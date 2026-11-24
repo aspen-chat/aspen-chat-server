@@ -54,6 +54,15 @@ impl StreamKind {
     }
 }
 
+impl std::fmt::Display for StreamKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            StreamKind::Video => "video",
+            StreamKind::Audio => "audio",
+        })
+    }
+}
+
 /// A change the bandwidth estimate asks for, applied by the capture on its own thread.
 pub trait Feedback: Send + Sync {
     fn set_bitrate_kbps(&self, kbps: u32);
@@ -64,8 +73,13 @@ pub trait Feedback: Send + Sync {
 const INITIAL_BITRATE_KBPS: u64 = 6_000;
 /// How often at most the encoder bitrate follows the estimate.
 const BITRATE_UPDATE_INTERVAL: Duration = Duration::from_millis(1500);
-/// The longest the network thread waits for a packet before str0m's timers are run again.
-const MAX_WAIT: Duration = Duration::from_millis(50);
+/// The longest the network thread waits for a packet before str0m's timers are run again. It
+/// otherwise waits until str0m's next timer (`State::next`), its pacer's among them; a frame
+/// written meanwhile on the capture's thread may bring that sooner, which the network thread
+/// sees only once it wakes, so this bounds how late the pacer's packets can go out.
+const MAX_WAIT: Duration = Duration::from_millis(10);
+/// The shortest wait a read timeout is given: a zero timeout means none on every platform.
+const MIN_WAIT: Duration = Duration::from_millis(1);
 /// Large enough for any datagram str0m or the server sends.
 const DATAGRAM: usize = 2048;
 
@@ -82,6 +96,8 @@ struct State {
     /// The mids of the latest offer's sections, which the senders choose theirs among.
     mids: Vec<Mid>,
     steering: Option<Steering>,
+    /// When str0m next needs time, as its last poll said; `None` before the first.
+    next: Option<Instant>,
 }
 
 /// One capture's connection to the voice server.
@@ -91,6 +107,8 @@ pub struct Connection {
     local: SocketAddr,
     stopped: AtomicBool,
     keyframes_wanted: AtomicU64,
+    /// The latest bandwidth estimate from the server's feedback, in kbps; 0 before the first.
+    estimate_kbps: AtomicU64,
     /// The capture clock's first presentation time, in microseconds, and the instant it was
     /// sent, shared by every stream of the capture: each frame is stamped with the instant its
     /// presentation time comes to on that anchor, not the instant it is sent, so the sender
@@ -170,11 +188,13 @@ pub fn connect(offer: &str) -> Result<String, String> {
             rtc,
             mids: mids(offer),
             steering: None,
+            next: None,
         }),
         socket,
         local,
         stopped: AtomicBool::new(false),
         keyframes_wanted: AtomicU64::new(0),
+        estimate_kbps: AtomicU64::new(0),
         epoch: Mutex::new(None),
     });
     connection.touch();
@@ -244,12 +264,15 @@ impl Connection {
         }
     }
 
-    /// Polls str0m until it waits, sending each transmission and handling each event; returns
-    /// when it next needs time.
-    fn drain(&self, state: &mut State) -> Option<Instant> {
+    /// Polls str0m until it waits, sending each transmission and handling each event, and notes
+    /// when it next needs time (`State::next`), which the network thread waits for.
+    fn drain(&self, state: &mut State) {
         loop {
             match state.rtc.poll_output() {
-                Ok(Output::Timeout(at)) => return Some(at),
+                Ok(Output::Timeout(at)) => {
+                    state.next = Some(at);
+                    return;
+                }
                 Ok(Output::Transmit(transmit)) => {
                     let _ = self
                         .socket
@@ -259,7 +282,7 @@ impl Connection {
                 Err(error) => {
                     eprintln!("aspen-capture: the connection failed: {error}");
                     self.stopped.store(true, Ordering::SeqCst);
-                    return None;
+                    return;
                 }
             }
         }
@@ -272,6 +295,8 @@ impl Connection {
                 self.keyframes_wanted.fetch_add(1, Ordering::Relaxed);
             }
             Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
+                self.estimate_kbps
+                    .store(estimate.as_u64() / 1000, Ordering::Relaxed);
                 let Some(steering) = state.steering.as_mut() else {
                     return;
                 };
@@ -292,10 +317,20 @@ impl Connection {
     }
 
     /// The network thread: hands str0m each datagram, and its timers their time, until the
-    /// capture ends or the connection dies.
+    /// capture ends or the connection dies. It waits for a datagram only until str0m's next
+    /// timer, so the pacer sends a frame's packets spread out as it schedules them rather than
+    /// in bursts, which a home router drops.
     fn run(self: Arc<Self>) {
         let mut buffer = vec![0u8; DATAGRAM];
         while !self.stopped.load(Ordering::SeqCst) {
+            let next = self.state.lock().expect("state lock").next;
+            let wait = next
+                .map_or(MAX_WAIT, |at| at.saturating_duration_since(Instant::now()))
+                .clamp(MIN_WAIT, MAX_WAIT);
+            if let Err(error) = self.socket.set_read_timeout(Some(wait)) {
+                eprintln!("aspen-capture: the capture's socket failed: {error}");
+                break;
+            }
             match self.socket.recv_from(&mut buffer) {
                 Ok((length, source)) => {
                     let mut state = self.state.lock().expect("state lock");
@@ -320,6 +355,10 @@ impl Connection {
                 Err(error)
                     if error.kind() == std::io::ErrorKind::WouldBlock
                         || error.kind() == std::io::ErrorKind::TimedOut => {}
+                // Windows reports an ICMP port unreachable for an earlier datagram as the next
+                // read's failure (WSAECONNRESET), which a UDP socket survives: a stray packet
+                // to a candidate that is gone ends nothing.
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
                 Err(error) => {
                     eprintln!("aspen-capture: the capture's socket failed: {error}");
                     break;
@@ -350,6 +389,30 @@ pub struct RtpSender {
     kind: StreamKind,
     /// The presentation time of the first frame, which the RTP clock counts from.
     first_pts_us: Mutex<Option<f64>>,
+    counts: Counts,
+}
+
+/// What became of the frames handed to a sender, counted since it started.
+#[derive(Default)]
+struct Counts {
+    /// Taken by str0m, and their bytes.
+    sent: AtomicU64,
+    sent_bytes: AtomicU64,
+    /// Refused by str0m's writer.
+    refused: AtomicU64,
+    /// With no section to go on yet, or after the connection ended.
+    unplaced: AtomicU64,
+}
+
+/// A sender's counts at one moment, for the capture's report (`obs::report`).
+#[derive(Clone, Copy, Default)]
+pub struct SendCounts {
+    pub sent: u64,
+    pub sent_bytes: u64,
+    pub refused: u64,
+    pub unplaced: u64,
+    pub keyframes_wanted: u64,
+    pub estimate_kbps: u64,
 }
 
 impl RtpSender {
@@ -384,7 +447,20 @@ impl RtpSender {
             connection,
             kind,
             first_pts_us: Mutex::new(None),
+            counts: Counts::default(),
         }))
+    }
+
+    pub fn counts(&self) -> SendCounts {
+        let counts = &self.counts;
+        SendCounts {
+            sent: counts.sent.load(Ordering::Relaxed),
+            sent_bytes: counts.sent_bytes.load(Ordering::Relaxed),
+            refused: counts.refused.load(Ordering::Relaxed),
+            unplaced: counts.unplaced.load(Ordering::Relaxed),
+            keyframes_wanted: self.connection.keyframes_wanted.load(Ordering::Relaxed),
+            estimate_kbps: self.connection.estimate_kbps.load(Ordering::Relaxed),
+        }
     }
 
     /// Sends one encoded frame: Annex B NAL units, with the parameter sets in front of
@@ -417,19 +493,25 @@ impl RtpSender {
                 captured
             }
         };
+        let counts = &self.counts;
         if connection.stopped.load(Ordering::SeqCst) {
+            counts.unplaced.fetch_add(1, Ordering::Relaxed);
             return;
         }
         let mut state = connection.state.lock().expect("state lock");
         let State { rtc, mids, .. } = &mut *state;
-        let Some(mid) = mids.iter().copied().find(|&mid| {
-            rtc.media(mid).is_some_and(|media| {
-                media.kind() == self.kind.media_kind() && media.direction() == Direction::SendOnly
+        let writer = mids
+            .iter()
+            .copied()
+            .find(|&mid| {
+                rtc.media(mid).is_some_and(|media| {
+                    media.kind() == self.kind.media_kind()
+                        && media.direction() == Direction::SendOnly
+                })
             })
-        }) else {
-            return;
-        };
-        let Some(writer) = rtc.writer(mid) else {
+            .and_then(|mid| rtc.writer(mid));
+        let Some(writer) = writer else {
+            counts.unplaced.fetch_add(1, Ordering::Relaxed);
             return;
         };
         let Some(pt) = writer
@@ -437,11 +519,28 @@ impl RtpSender {
             .find(|params| params.spec().codec == self.kind.codec())
             .map(|params| params.pt())
         else {
+            counts.unplaced.fetch_add(1, Ordering::Relaxed);
             return;
         };
         let time = MediaTime::new(samples, rate);
-        if writer.write(pt, captured, time, data).is_ok() {
-            connection.drain(&mut state);
+        match writer.write(pt, captured, time, data) {
+            Ok(()) => {
+                counts.sent.fetch_add(1, Ordering::Relaxed);
+                counts
+                    .sent_bytes
+                    .fetch_add(data.len() as u64, Ordering::Relaxed);
+                connection.drain(&mut state);
+            }
+            Err(error) => {
+                // Said once a capture, and counted after: a writer that refuses one frame tends
+                // to refuse them all.
+                if counts.refused.fetch_add(1, Ordering::Relaxed) == 0 {
+                    eprintln!(
+                        "aspen-capture: str0m refused a {} frame: {error}",
+                        self.kind
+                    );
+                }
+            }
         }
     }
 

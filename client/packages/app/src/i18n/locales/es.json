@@ -670,6 +670,8 @@
     "shareGameAudioUnknown": "Aplicación sin nombre",
     "shareGameAudioNobody": "Ninguna aplicación está reproduciendo sonido en este momento.",
     "shareGameNoAudio": "El OBS de esta plataforma no puede capturar el audio de una sola aplicación, así que el juego se comparte sin sonido.",
+    "shareLoading": "Cargando pantalla compartida…",
+    "shareFailed": "Aspen no pudo preparar tus pantallas y ventanas para compartir. Vuelve a intentarlo y, si sigue pasando, reinicia Aspen.",
     "pickSourceHeading": "¿Qué quieres compartir?",
     "pickScreens": "Pantallas",
     "pickWindows": "Ventanas",

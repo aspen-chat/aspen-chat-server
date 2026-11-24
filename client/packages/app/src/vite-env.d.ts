@@ -52,10 +52,16 @@ interface BackgroundChoices {
 interface AspenDesktopBridge {
   readonly platform: NodeJS.Platform;
   readonly versions: { electron: string; chrome: string };
-  /** Screen sharing's picker: the sources the main process lists, and the page's answer. */
+  /**
+   * Screen sharing's picker: the sources the main process lists, and the page's answer.
+   * `refusal` says, once, why the last share was refused with no source, which the refusal
+   * itself cannot: `declined` by the reader, `failed`, or `null` when it was not refused
+   * (`packages/desktop/src/main/index.ts`).
+   */
   readonly displayPicker: {
     onPick(listener: (request: unknown) => void): () => void;
     choose(choice: { id: string | null; systemAudio: boolean }): void;
+    refusal(): Promise<"declined" | "failed" | null>;
   };
   /** Passkey ceremonies in the system browser (`packages/desktop/src/main/passkeyHandoff.ts`). */
   readonly passkeyHandoff: {

@@ -4,6 +4,7 @@ import { Button, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-compone
 import { useSync, useVoiceCall } from "@/api/hooks";
 import { GameCaptureDialog } from "@/features/voice/GameCaptureDialog";
 import { gameCaptureBridge, type GameCaptureBridge } from "@/features/voice/gameCapture";
+import { shareFailure } from "@/features/voice/shareFailure";
 import { Tooltip } from "@/features/layout/Tooltip";
 import { callBarButtonClass } from "@/features/voice/callBarButton";
 import { useMessages } from "@/i18n/context";
@@ -21,7 +22,8 @@ function canShareScreen(): boolean {
 /**
  * The screen-share control, shared by the call bar and the voice channel screen so both offer
  * the same choices. In a browser it shares the screen straight away; on the desktop shell,
- * where the game-capture helper is present, it opens a menu to share the screen or a game.
+ * where the game-capture helper is present, it waits disabled while the helper lists what it can
+ * capture, and then opens a menu to share the screen or a game.
  * While a share is running it becomes a stop control. `variant` picks the presentation: `bar`
  * is the icon-only button in the call bar, `panel` the labelled button in the channel header.
  * A share error is reported through `onError` so the caller can place the message; declining
@@ -38,10 +40,14 @@ export function ShareControl({
   const sync = useSync();
   const call = useVoiceCall();
   const [gameBridge, setGameBridge] = useState<GameCaptureBridge | null>(null);
+  // Whether the desktop shell is still saying what it can share, during which nothing is
+  // offered: sharing the screen alone would leave out what the menu adds.
+  const [listing, setListing] = useState(() => gameCaptureBridge() !== null);
   const [choosingGame, setChoosingGame] = useState(false);
 
   // The desktop shell can share games; the option appears once it reports a way to: a game
-  // capture kind, or an application's sound to go with a screen share.
+  // capture kind, or an application's sound to go with a screen share. A shell that cannot
+  // say offers the screen alone.
   useEffect(() => {
     const bridge = gameCaptureBridge();
     if (bridge === null) {
@@ -50,14 +56,24 @@ export function ShareControl({
     let cancelled = false;
     bridge.kinds().then(
       (catalogue) => {
+        if (cancelled) {
+          return;
+        }
         if (
-          !cancelled &&
-          (catalogue.kinds.length > 0 || catalogue.applicationAudio !== null || import.meta.env.DEV)
+          catalogue.kinds.length > 0 ||
+          catalogue.applicationAudio !== null ||
+          import.meta.env.DEV
         ) {
           setGameBridge(bridge);
         }
+        setListing(false);
       },
-      () => undefined,
+      (error: unknown) => {
+        console.error("the desktop app could not say what it can share", error);
+        if (!cancelled) {
+          setListing(false);
+        }
+      },
     );
     return () => {
       cancelled = true;
@@ -69,9 +85,9 @@ export function ShareControl({
     try {
       await sync.voice.startScreenShare();
     } catch (error) {
-      // Declining the browser's picker is an ordinary outcome, not an error to show.
-      if (!(error instanceof DOMException && error.name === "NotAllowedError")) {
-        onError?.(error instanceof Error ? error.message : String(error));
+      const failure = await shareFailure(error, m);
+      if (failure !== null) {
+        onError?.(failure);
       }
     }
   };
@@ -118,6 +134,20 @@ export function ShareControl({
   // A call that does not allow sharing offers none.
   if (call.channelId !== null && !call.canShare && call.status === "connected") {
     return null;
+  }
+
+  if (listing) {
+    const waiting = (
+      <Button
+        aria-label={m.voice.shareLoading}
+        isDisabled
+        className={triggerClass + " disabled:opacity-50"}
+      >
+        <ScreencastIcon size={bar ? 24 : 18} aria-hidden="true" />
+        {!bar && m.voice.shareLoading}
+      </Button>
+    );
+    return bar ? <Tooltip text={m.voice.shareLoading}>{waiting}</Tooltip> : waiting;
   }
 
   if (gameBridge === null) {

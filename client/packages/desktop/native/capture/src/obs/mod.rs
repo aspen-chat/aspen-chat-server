@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 mod capture;
 mod hook;
+mod report;
 mod startup;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]

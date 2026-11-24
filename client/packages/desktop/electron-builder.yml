@@ -5,6 +5,13 @@
 appId: com.aspen_chat.client
 productName: Aspen
 copyright: "MPL-2.0"
+# The packaged app's own name, in place of the workspace package's `@aspen/desktop`. Electron calls
+# the app by it, which names its profile (`%APPDATA%\Aspen`, `~/.config/Aspen`, and the like), and
+# the Windows installer puts it in `%LOCALAPPDATA%\Programs\Aspen` and removes that profile when
+# asked to delete the app's data.
+extraMetadata:
+  name: Aspen
+  productName: Aspen
 directories:
   output: release
   buildResources: build

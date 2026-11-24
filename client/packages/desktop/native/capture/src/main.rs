@@ -269,8 +269,14 @@ fn shutdown() {
 // ---------------------------------------------------------------------------------------------
 // The process
 
+/// `rename_all` names the variants' tags and `rename_all_fields` their fields, both as the
+/// shell writes them (`pluginDir`).
 #[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 enum Request {
     Kinds {
         id: u64,
@@ -300,12 +306,15 @@ enum Request {
 }
 
 #[derive(Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 enum Reply {
     Kinds {
         id: u64,
         kinds: Vec<CaptureKind>,
-        #[serde(rename = "applicationAudio")]
         application_audio: Option<AudioKind>,
         /// Whether this helper can capture a picture at all (a build with libobs).
         pictures: bool,
@@ -501,6 +510,41 @@ mod tests {
             serde_json::to_value(unreadable(unknown, &error).unwrap()).unwrap()["id"],
             8
         );
+    }
+
+    #[test]
+    fn a_listing_reads_the_directories_as_the_shell_names_them() {
+        let line =
+            r#"{"type":"kinds","id":3,"pluginDir":"C:/obs/plugins","dataDir":"C:/obs/data"}"#;
+        let Ok(Request::Kinds {
+            id,
+            plugin_dir,
+            data_dir,
+        }) = serde_json::from_str::<Request>(line)
+        else {
+            panic!("a listing");
+        };
+        assert_eq!(id, 3);
+        assert_eq!(plugin_dir.as_deref(), Some("C:/obs/plugins"));
+        assert_eq!(data_dir.as_deref(), Some("C:/obs/data"));
+    }
+
+    #[test]
+    fn a_listing_names_its_fields_as_the_shell_reads_them() {
+        let reply = Reply::Kinds {
+            id: 4,
+            kinds: Vec::new(),
+            application_audio: None,
+            pictures: true,
+        };
+        let reply = serde_json::to_value(&reply).unwrap();
+        assert_eq!(reply["type"], "kinds");
+        assert!(
+            reply
+                .get("applicationAudio")
+                .is_some_and(|audio| audio.is_null())
+        );
+        assert_eq!(reply["pictures"], true);
     }
 
     #[test]

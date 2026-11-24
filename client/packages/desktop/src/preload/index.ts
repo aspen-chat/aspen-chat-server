@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld("aspenDesktop", {
     choose: (choice: unknown) => {
       ipcRenderer.send("display:source-chosen", choice);
     },
+    refusal: () => ipcRenderer.invoke("display:refusal"),
   },
   // Passkey ceremonies in the system browser; the main process listens for the browser's return.
   passkeyHandoff: {

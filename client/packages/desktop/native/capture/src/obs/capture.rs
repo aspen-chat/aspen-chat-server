@@ -4,6 +4,7 @@
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use super::OUTPUT_AUDIO_ID;
 use super::hook::{HOOK_RATE_FASTEST, watch_hook};
+use super::report::report_rates;
 use super::startup::{ensure_started, reset_video};
 use super::{
     EncoderFeedback, MIN_BITRATE_KBPS, OUTPUT_AV_ID, OUTPUT_ID, SESSION, SESSIONS_STARTED, SINK,
@@ -516,6 +517,7 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
         if options.kind == "game_capture" {
             watch_hook(serial, options.settings.clone());
         }
+        report_rates(serial);
         Ok(encoder_id)
     }
 }

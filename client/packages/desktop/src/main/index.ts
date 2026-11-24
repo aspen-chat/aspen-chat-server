@@ -178,18 +178,45 @@ interface SourceChoice {
   systemAudio: boolean;
 }
 
+/**
+ * Why the last screen share each page asked for was answered with no source: the reader declined
+ * (dismissed the picker, or the portal's), or it failed. Electron rejects the page's request
+ * with the same `AbortError` ("Invalid capture constraints") either way, so the page asks here
+ * once it has been refused (`display:refusal`), and says nothing of a decline.
+ */
+type Refusal = "declined" | "failed";
+const refusals = new WeakMap<Electron.WebContents, Refusal>();
+
 function serveDisplayMedia(): void {
+  ipcMain.handle("display:refusal", (event) => {
+    const refusal = refusals.get(event.sender) ?? null;
+    refusals.delete(event.sender);
+    return refusal;
+  });
   session.defaultSession.setDisplayMediaRequestHandler(
     (request, callback) => {
-      // Denying a video request with `{}` makes some Electron builds throw
-      // "Video was requested, but no video stream was provided"; that throw must not escape,
-      // or a cancelled or failed pick (a dismissed Wayland portal, say) becomes an unhandled
-      // rejection. So every path answers through here, and a throw is logged, not propagated.
+      const asker = request.frame === null ? undefined : webContents.fromFrame(request.frame);
+      // Every path answers through these two, and nothing they throw escapes: a throw from the
+      // handler would be an unhandled rejection.
       const answer = (streams: Electron.Streams) => {
+        if (asker !== undefined) {
+          refusals.delete(asker);
+        }
         try {
           callback(streams);
         } catch (error) {
           console.error("display media request could not be answered", error);
+        }
+      };
+      const refuse = (refusal: Refusal) => {
+        if (asker !== undefined) {
+          refusals.set(asker, refusal);
+        }
+        try {
+          callback({});
+        } catch {
+          // Electron throws "Video was requested, but no video stream was provided" after
+          // refusing the page, which is what an empty answer is for.
         }
       };
       desktopCapturer
@@ -199,12 +226,18 @@ function serveDisplayMedia(): void {
           fetchWindowIcons: true,
         })
         .then(async (sources) => {
+          // A dismissed portal lists nothing.
           const chosen = SYSTEM_PICKER
             ? { id: sources[0]?.id ?? null, systemAudio: false }
             : await askRenderer(request.frame, sources);
+          if (chosen.id === null) {
+            refuse("declined");
+            return;
+          }
           const source = sources.find((candidate) => candidate.id === chosen.id);
           if (source === undefined) {
-            answer({});
+            console.error("the chosen display media source was not among those listed");
+            refuse("failed");
             return;
           }
           answer(
@@ -215,7 +248,7 @@ function serveDisplayMedia(): void {
         })
         .catch((error: unknown) => {
           console.error("display media sources could not be listed", error);
-          answer({});
+          refuse("failed");
         });
     },
     { useSystemPicker: true },
@@ -236,13 +269,18 @@ function askRenderer(
   if (target === undefined) {
     return Promise.resolve({ id: null, systemAudio: false });
   }
-  const listed = sources.map((source) => ({
-    id: source.id,
-    name: source.name,
-    kind: source.id.startsWith("screen:") ? "screen" : "window",
-    thumbnail: source.thumbnail.toDataURL(),
-    icon: source.appIcon.isEmpty() ? null : source.appIcon.toDataURL(),
-  }));
+  const listed = sources.map((source) => {
+    // A screen, and a window whose application has no icon, come with none: `null`, though
+    // Electron's types say otherwise.
+    const appIcon = source.appIcon as Electron.NativeImage | null;
+    return {
+      id: source.id,
+      name: source.name,
+      kind: source.id.startsWith("screen:") ? "screen" : "window",
+      thumbnail: source.thumbnail.toDataURL(),
+      icon: appIcon === null || appIcon.isEmpty() ? null : appIcon.toDataURL(),
+    };
+  });
   return new Promise((resolve) => {
     const onChoice = (event: Electron.IpcMainEvent, choice: SourceChoice) => {
       if (event.sender === target) {

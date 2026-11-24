@@ -54,7 +54,10 @@ closes the connection it answered.
   (`captureReplies.ts`) rather than failing on it;
 - on Windows, starts the helper with the bundled libobs's libraries on the `PATH` and names its
   modules and data in every request (`bundledLibobs`; see
-  [building](building-the-helper.md#windows)).
+  [building](building-the-helper.md#windows)). The `PATH` finds `obs.dll` alone: libobs loads its
+  graphics module and `libobs-winrt` by a search that leaves the `PATH` out, and finds its shaders
+  from the working directory, so the helper adds `obs.dll`'s directory to the library search and
+  runs from there before libobs starts (`run_from_libobs_directory` in `obs/startup.rs`).
 
 The renderer reaches it over IPC: `voice:capture-kinds`, `voice:capture-start`,
 `voice:capture-start-audio`, `voice:capture-answer`, and `voice:capture-stop`, each answered with
@@ -117,8 +120,16 @@ server's offers like any WebRTC client, in str0m's frame mode.
   time and the instant it was sent. A frame sent sooner after its capture than any before becomes
   that pairing, so no stamp is in the future. The sender reports follow the stamps, so a viewer
   plays the game's picture and sound in sync, however long each encoder takes.
+- **str0m paces what it sends**, and the network thread wakes for its timers: it waits for a
+  datagram only until str0m next needs time, and at most 10 ms, so a frame's packets go out spread
+  as the pacer schedules them rather than in bursts. On Windows a read that reports an ICMP port
+  unreachable for an earlier datagram (`ConnectionReset`) is passed over; the socket goes on.
 - **Bandwidth estimation is on**, from the voice server's transport-wide feedback, starting at 6
   Mbps. Its estimate becomes the video encoder's bitrate (`Feedback`), at most every 1.5 seconds,
   between 500 kbps and the bitrate the capture was started with.
 - **Keyframe requests are counted**, and logged when the capture stops. libobs cannot be asked for a
   keyframe, so the one-second keyframe interval stands in for answering them.
+- **Every five seconds a running capture reports each stage** on stderr (`obs/report.rs`): libobs's
+  frame rate and its frames drawn and lagged, the encoder's frames and drops, the frames str0m took
+  (and their bitrate), refused, or had no section for, the bandwidth estimate, and the keyframes
+  asked for. The first frame str0m refuses is logged with its reason.
