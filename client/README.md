@@ -38,12 +38,14 @@ ask for a deployment on first launch.
 
 ```sh
 pnpm codegen          # regenerate TypeScript from the existing schema files
-pnpm codegen:regen    # ask the server (via cargo) for fresh schema files first
+pnpm codegen:regen    # get fresh schema files first: from CI, or from the server via cargo
 ```
 
 Output lands in `packages/protocol/src/generated/` and is gitignored. `pnpm install` and
-`pnpm build` both run `codegen`; if the schema files are missing it runs the server's generator
-automatically.
+`pnpm build` both run `codegen`; if the schema files are missing it gets them on its own. With the
+GitHub CLI signed in (`gh auth login`), and no change to the servers since a commit CI built, it
+downloads that commit's from CI's `schemas` artifact, which needs no Rust toolchain; otherwise it
+runs the server's generator.
 
 ## Everyday commands
 

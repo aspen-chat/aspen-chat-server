@@ -1,4 +1,5 @@
 import { BrowserWindow, app, ipcMain } from "electron";
+import { reveal } from "./background";
 
 /**
  * The `aspen://app/…` links invites and sign-in codes are shared as where a deployment names no
@@ -29,10 +30,7 @@ function deliver(url: string): void {
   }
   const window = BrowserWindow.getAllWindows()[0];
   if (window !== undefined) {
-    if (window.isMinimized()) {
-      window.restore();
-    }
-    window.focus();
+    reveal(window);
   }
   if (pageReady && window !== undefined) {
     window.webContents.send("app-link:open", url);
@@ -57,8 +55,11 @@ export function claimAppLinks(): boolean {
     if (url !== undefined) {
       deliver(url);
     } else {
+      // Opening the app again brings its window back, from the tray or where no tray is shown.
       const window = BrowserWindow.getAllWindows()[0];
-      window?.focus();
+      if (window !== undefined) {
+        reveal(window);
+      }
     }
   });
   // macOS hands links over as an event, and may do so before the app is ready.

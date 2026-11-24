@@ -42,6 +42,12 @@ interface AudioOptionsShape {
   bitrateKbps?: number;
 }
 
+/** What the desktop app offers for running without its window, `null` where not offered. */
+interface BackgroundChoices {
+  hideOnClose: boolean | null;
+  openAtLogin: boolean | null;
+}
+
 /** Injected by the Electron preload script; absent in browsers and Capacitor. */
 interface AspenDesktopBridge {
   readonly platform: NodeJS.Platform;
@@ -94,6 +100,28 @@ interface AspenDesktopBridge {
    */
   readonly sending: {
     set(question: { message: string; detail: string; stay: string; quit: string } | null): void;
+  };
+  /**
+   * Running without the window (`packages/desktop/src/main/background.ts`): `label` gives the
+   * tray's menu and its first notice their words, and `call` the call it shows; `onToggleMute`
+   * hears the menu's mute. In `choices` and what `choose` answers, a choice not offered here is
+   * `null`: hiding in the tray on closing (Windows and Linux), and opening at sign-in (an
+   * installed app, outside the Flatpak).
+   */
+  readonly background: {
+    label(labels: {
+      show: string;
+      hide: string;
+      mute: string;
+      quit: string;
+      tooltip: string;
+      hiddenTitle: string;
+      hiddenBody: string;
+    }): void;
+    call(state: { inCall: boolean; muted: boolean; canMute: boolean }): void;
+    onToggleMute(listener: () => void): () => void;
+    choices(): Promise<BackgroundChoices>;
+    choose(choice: { hideOnClose?: boolean; openAtLogin?: boolean }): Promise<BackgroundChoices>;
   };
   /**
    * The title bar the page draws (`packages/desktop/src/main/titleBar.ts`): `paint` gives the

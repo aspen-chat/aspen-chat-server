@@ -16,6 +16,7 @@ import { useEndSignIns } from "@/api/deploymentsContext";
 import { useSources } from "@/api/everywhere";
 import { useFollowSpeakerphone } from "@/api/audioRoute";
 import { useOneCallAtATime } from "@/api/calls";
+import { useDesktopBackground } from "@/features/desktop/useDesktopBackground";
 import { ShareBlocksAcrossDeployments } from "@/api/identity";
 import { WakeThisPhone } from "@/api/push";
 import { NotifyOnMessages } from "@/features/notifications/NotifyOnMessages";
@@ -65,10 +66,14 @@ export function RootLayout() {
   );
 }
 
-/** One call at a time, the phone's wakings, and ringing, across every account. */
+/**
+ * One call at a time, the phone's wakings, ringing, and the desktop app's tray, across every
+ * account.
+ */
 function OnceOnThisDevice() {
   useOneCallAtATime();
   useFollowSpeakerphone();
+  useDesktopBackground();
   return useAllSources().length === 0 ? null : (
     <>
       <WakeThisPhone />

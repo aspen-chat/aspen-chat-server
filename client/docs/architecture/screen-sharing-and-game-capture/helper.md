@@ -41,7 +41,9 @@ closes the connection it answered.
 
 `packages/desktop/src/main/gameCapture.ts`:
 
-- spawns the helper on first use;
+- spawns the helper on first use. On Windows the helper is a GUI-subsystem program
+  (`windows_subsystem` in its `main.rs`), and is started with `windowsHide`, so no console window
+  opens with it; its pipes are the same either way;
 - starts a capture only of a kind the helper's last listing offered (`captureKinds.ts`). The test
   pattern plays only the very clip offered. So the renderer cannot have libobs open a source of any
   other kind;

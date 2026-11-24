@@ -171,7 +171,12 @@ class CaptureHost {
       libobs === null
         ? {}
         : { pluginDir: join(libobs, "obs-plugins", "64bit"), dataDir: join(libobs, "data") };
-    const child = spawn(helper, [], { stdio: ["pipe", "pipe", "inherit"], env });
+    // windowsHide: the shell itself has no console, and Windows would give the child one.
+    const child = spawn(helper, [], {
+      stdio: ["pipe", "pipe", "inherit"],
+      env,
+      windowsHide: true,
+    });
     // stdout is a pipe, so it is present; readline turns it into whole lines.
     createInterface({ input: child.stdout }).on("line", (line) => {
       const reply = parseReply(line);

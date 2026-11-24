@@ -27,8 +27,12 @@ function questionOf(raw: unknown): Question | null {
     : null;
 }
 
-/** Holds `window` open, when the reader says so, while its page is still sending files. */
-export function guardSending(window: BrowserWindow): void {
+/**
+ * Follows what `window`'s page is sending, and answers whether the window may close: at once
+ * when nothing is on its way, and otherwise as the reader answers the question. A window that
+ * only hides (`background.ts`) keeps sending, and does not ask.
+ */
+export function guardSending(window: BrowserWindow): () => boolean {
   let question: Question | null = null;
   const set = (event: Electron.IpcMainEvent, raw: unknown) => {
     if (event.sender === window.webContents) {
@@ -36,23 +40,17 @@ export function guardSending(window: BrowserWindow): void {
     }
   };
   ipcMain.on("sending:set", set);
-  window.on("close", (event) => {
-    if (question === null) {
-      return;
-    }
-    const choice = dialog.showMessageBoxSync(window, {
+  window.once("closed", () => {
+    ipcMain.off("sending:set", set);
+  });
+  return () =>
+    question === null ||
+    dialog.showMessageBoxSync(window, {
       type: "question",
       message: question.message,
       detail: question.detail,
       buttons: [question.stay, question.quit],
       defaultId: 0,
       cancelId: 0,
-    });
-    if (choice === 0) {
-      event.preventDefault();
-    }
-  });
-  window.once("closed", () => {
-    ipcMain.off("sending:set", set);
-  });
+    }) !== 0;
 }

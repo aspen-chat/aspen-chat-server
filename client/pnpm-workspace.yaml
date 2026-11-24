@@ -1,6 +1,11 @@
 packages:
   - packages/*
 
+# Scripts run in pnpm's own POSIX shell on every platform, so their quoting (the globs in
+# `--filter './packages/*'` and `node --test 'src/**/*.test.ts'`) reads the same on Windows,
+# whose `cmd` would keep the quotes as part of the argument.
+shellEmulator: true
+
 # pnpm runs no dependency install scripts unless listed here.
 allowBuilds:
   # Downloads the esbuild binary Vite relies on.

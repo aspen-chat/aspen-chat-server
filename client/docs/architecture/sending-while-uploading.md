@@ -122,7 +122,9 @@ A browser's page sends the bytes itself, so they stop when it goes.
 - **Before it goes**, the tab asks, in the browser's own words, while a sent message still waits for
   an upload (`sendingGuard.ts`, `beforeunload`). The desktop app's window asks in the reader's
   language instead: the page tells the shell while that is so (`aspenDesktop.sending`), and the
-  shell asks as the window closes (`packages/desktop/src/main/sendingGuard.ts`).
+  shell asks as the window closes (`packages/desktop/src/main/sendingGuard.ts`). A window that only
+  hides in the tray keeps its page, and its uploads, and does not ask
+  ([running in the background](background-and-tray.md)).
 - **Afterwards**, the next page finds the message still held and no upload for it. Uploads handed
   over to the session are noted in `localStorage` for that (`AttachmentUploads`, `restore`), per
   account: the message says the app closed before its file arrived, and is deleted from there, or

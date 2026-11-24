@@ -6,6 +6,9 @@ release
 pnpm-lock.yaml
 packages/protocol/src/generated
 packages/desktop/native/capture/target
+# The OBS Project's release as `fetch:libobs` lays it out, which `check-libobs.mjs` holds to be
+# exactly as published.
+packages/desktop/native/libobs/
 # The Android project is Gradle's and Android Studio's to format, and holds their build output.
 packages/mobile/android/
 # License texts are kept exactly as their projects publish them.

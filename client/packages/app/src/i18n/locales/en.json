@@ -445,6 +445,22 @@
     "uploading": "Uploading picture…",
     "unreadable": "That file could not be read as a picture."
   },
+  "desktopBackground": {
+    "settings": "Desktop app",
+    "hideOnClose": "Keep Aspen running when its window closes",
+    "hideOnCloseHint": "Closing the window leaves Aspen in the system tray, so messages and calls still reach you. To stop it, choose Quit Aspen in the tray icon's menu. Only this device follows this setting.",
+    "hideOnCloseNoTray": "If your desktop shows no tray icons, open Aspen again from your apps to bring its window back.",
+    "openAtLogin": "Open Aspen when you sign in to this computer",
+    "openAtLoginHint": "Aspen starts in the system tray, without its window.",
+    "openAtLoginHintMac": "Aspen starts in the Dock, without its window.",
+    "show": "Show Aspen",
+    "hide": "Hide Aspen",
+    "mute": "Mute microphone",
+    "quit": "Quit Aspen",
+    "tooltip": "Aspen",
+    "hiddenTitle": "Aspen is still running",
+    "hiddenBody": "It's in the system tray, so messages and calls still reach you. To stop it, choose Quit Aspen in the tray icon's menu."
+  },
   "changeCommunityIcon": "Change community icon",
   "settings": {
     "motionSpeed": "Animation speed",

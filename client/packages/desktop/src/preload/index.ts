@@ -80,6 +80,27 @@ contextBridge.exposeInMainWorld("aspenDesktop", {
       ipcRenderer.send("sending:set", question);
     },
   },
+  // Running without the window: the tray's words and the call it shows, the menu's mute, and
+  // the choices Settings offers.
+  background: {
+    label: (labels: unknown) => {
+      ipcRenderer.send("background:labels", labels);
+    },
+    call: (state: unknown) => {
+      ipcRenderer.send("background:call", state);
+    },
+    onToggleMute: (listener: () => void) => {
+      const handler = () => {
+        listener();
+      };
+      ipcRenderer.on("background:toggle-mute", handler);
+      return () => {
+        ipcRenderer.off("background:toggle-mute", handler);
+      };
+    },
+    choices: () => ipcRenderer.invoke("background:choices"),
+    choose: (choice: unknown) => ipcRenderer.invoke("background:choose", choice),
+  },
   // The title bar the page draws: the window buttons' colours, and on Linux whether to draw it.
   titleBar: {
     paint: (colors: unknown) => {

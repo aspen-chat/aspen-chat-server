@@ -75,6 +75,9 @@ same commit, as with comments.
 - [`administration.md`](docs/architecture/administration.md): the dashboard's tabs, the permissions
   each needs, directories, moderation log, growth charts, registration invites, identity providers,
   and foreign users' bans.
+- [`background-and-tray.md`](docs/architecture/background-and-tray.md): the desktop app running
+  without its window: the tray icon and its menu, hiding the window on closing, and opening at
+  sign-in.
 - [`blocking.md`](docs/architecture/blocking.md): blocks as store state, collapsed runs of blocked
   messages, blocked DMs, and blocks in calls.
 - [`bots.md`](docs/architecture/bots.md): bot badges, developer mode and the ID wizard, the bots

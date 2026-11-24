@@ -28,6 +28,7 @@ import { Tooltip } from "@/features/layout/Tooltip";
 import { SecurityDialog } from "@/features/security/SecurityDialog";
 import { EmailDialog } from "@/features/email/EmailDialog";
 import { BlockedUsersSection } from "@/features/settings/BlockedUsers";
+import { DesktopSection } from "@/features/settings/DesktopSection";
 import { DeveloperSection } from "@/features/settings/DeveloperSection";
 import { FontsSection } from "@/features/settings/FontsSection";
 import { LanguageSection } from "@/features/settings/LanguageSection";
@@ -52,8 +53,10 @@ import { ZoomSlider } from "@/features/settings/ZoomSlider";
 /**
  * The user's preferences: first the account's sign-in and security settings and its email
  * address; whether this install holds several accounts, and which; then the microphone and speaker voice chat uses and the speaker for notification
- * sounds, kept with this install; whether this install notifies with the system and a sound; the
- * language, kept with the account; the appearance: the theme, palette, contrast, zoom, and whether
+ * sounds, kept with this install; whether this install notifies with the system and a sound; in
+ * the desktop app, whether it stays in the tray when its window closes and opens when the user
+ * signs in to the computer, kept with this install; the language, kept with the account; the
+ * appearance: the theme, palette, contrast, zoom, and whether
  * names take their roles' colours, kept with this install, and the message text size, line
  * spacing, and animation speed, kept with the account; whether emoticons typed become emoji, kept
  * with the account; whether new messages are read out, and the fonts text and code are drawn in,
@@ -89,6 +92,7 @@ export function SettingsDialog({ triggerClassName }: { triggerClassName: string 
                   <AccountsSection />
                   <AudioSection />
                   <NotificationsSection />
+                  <DesktopSection />
                   <LanguageSection />
                   <section aria-labelledby="settings-appearance" className={planeClass}>
                     <h3 id="settings-appearance" className="text-lg font-semibold text-ink-muted">

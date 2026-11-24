@@ -23,8 +23,13 @@
 //! takes it for the replies and points the process's stdout at stderr, where whatever a library
 //! prints goes. Every request with an `id` is answered, one that cannot be read with `failed`.
 //! One capture runs at a time.
+//!
+//! On Windows it is a GUI-subsystem program, so starting it opens no console window. The C
+//! runtime takes up the standard handles the shell starts it with whatever the subsystem, so the
+//! pipes work the same.
 
 #![allow(clippy::missing_safety_doc)]
+#![windows_subsystem = "windows"]
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod app_audio;

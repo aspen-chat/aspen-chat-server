@@ -10,6 +10,7 @@ import {
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { claimAppLinks, serveAppLinks } from "./appLinks";
+import { keepInBackground, reveal, serveBackground, takeStartHidden } from "./background";
 import { serveChromiumNotices } from "./chromiumNotices";
 import { serveGameCapture } from "./gameCapture";
 import { externalUrl, isAppPage, permitted } from "./navigation";
@@ -124,10 +125,11 @@ function createWindow(): void {
     },
   });
   zoomWindow(window);
-  guardSending(window);
+  keepInBackground(window, guardSending(window));
 
+  const startHidden = hidden || takeStartHidden();
   window.once("ready-to-show", () => {
-    if (!hidden) {
+    if (!startHidden) {
       window.show();
     }
   });
@@ -263,6 +265,7 @@ app
       return;
     }
     serveAppLinks();
+    serveBackground();
     serveChromiumNotices();
     serveDisplayMedia();
     servePermissions();
@@ -272,9 +275,13 @@ app
     serveTitleBar();
     serveZoom();
     createWindow();
+    // macOS's Dock: the window again, whether it was closed or opened hidden at login.
     app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
+      const window = BrowserWindow.getAllWindows()[0];
+      if (window === undefined) {
         createWindow();
+      } else {
+        reveal(window);
       }
     });
   })
