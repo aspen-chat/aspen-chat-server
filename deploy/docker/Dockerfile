@@ -6,8 +6,8 @@
 #     --build-arg ASPEN_COMMIT=$(git rev-parse --short=12 HEAD)
 #   docker build -f deploy/docker/Dockerfile --target voice -t aspen-voice .
 #
-# `api` holds aspen-chat-server, aspen-migrate, the web client, and the box's tool; `voice` holds
-# voice_server.
+# `api` holds aspen-chat-server, aspen-migrate, the web client, and aspen-svg-render with the fonts
+# it draws SVG previews' text in; `voice` holds voice_server.
 # Both hold curl, for asking a server's health from inside its container. Neither holds
 # configuration: each reads `aspen.toml` or `voice_server.toml` from its working directory,
 # /etc/aspen, and `ASPEN_` variables from its environment.
@@ -26,7 +26,7 @@ FROM debian:bookworm AS build
 ARG MIN_CA_CERTIFICATES
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git build-essential \
-        pkg-config libssl-dev libpq-dev \
+        pkg-config libssl-dev libpq-dev python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && dpkg --compare-versions "$(dpkg-query -Wf '${Version}' ca-certificates)" \
         ge "$MIN_CA_CERTIFICATES"
@@ -51,8 +51,10 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
     if [ "$TARGETARCH" = arm64 ]; then export JEMALLOC_SYS_WITH_LG_PAGE=16; fi \
     && cargo build --locked --release -p aspen-chat-server -p aspen-migrate -p voice_server \
+        -p aspen-svg-render \
     && mkdir -p /out/bin \
-    && cp target/release/aspen-chat-server target/release/aspen-migrate target/release/voice_server /out/bin/ \
+    && cp target/release/aspen-chat-server target/release/aspen-migrate target/release/voice_server \
+        target/release/aspen-svg-render /out/bin/ \
     && /out/bin/aspen-chat-server --gen-openapi-schema \
     && /out/bin/voice_server --gen-signal-schema
 # The crates' sources, which the attributions page reads their licences from, are in cargo's
@@ -68,6 +70,11 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     && ASPEN_BUILD_COMMIT="$ASPEN_COMMIT" ASPEN_BUILD_MODIFIED="$ASPEN_MODIFIED" \
         pnpm --filter @aspen/app build \
     && cp -r packages/app/dist /out/web
+# The fonts SVG previews' text is drawn in, from the web client's own (scripts/svg_fonts.py).
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python3 -m venv /tmp/fonttools \
+    && /tmp/fonttools/bin/pip install -r client/scripts/noto_emoji.requirements.txt \
+    && /tmp/fonttools/bin/python scripts/svg_fonts.py --out /out/svg-fonts
 
 FROM debian:bookworm-slim AS runtime
 ARG MIN_CA_CERTIFICATES
@@ -80,7 +87,7 @@ RUN apt-get update \
 
 # A user of its own, 10002, not the API server's: a machine running both tells them apart by
 # it, and refuses this one the cloud's instance metadata service
-# (deploy/aws-single/machine/voice-imds.service).
+# (deploy/aws/machine/voice-imds.service).
 FROM runtime AS voice
 RUN useradd --system --uid 10002 --home-dir /etc/aspen --shell /usr/sbin/nologin aspen-voice \
     && install -d -o aspen-voice -g aspen-voice -m 0700 /etc/aspen
@@ -93,18 +100,11 @@ FROM runtime AS api
 RUN useradd --system --uid 10001 --home-dir /etc/aspen --shell /usr/sbin/nologin aspen \
     && install -d -o aspen -g aspen -m 0700 /etc/aspen
 WORKDIR /etc/aspen
-# openssl makes the certificates a box opens NATS with to voice servers elsewhere
-# (deploy/box/aspen_box/nats_tls.py).
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends openssl \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=build /out/bin/aspen-chat-server /out/bin/aspen-migrate /usr/local/bin/
+COPY --from=build /out/bin/aspen-chat-server /out/bin/aspen-migrate /out/bin/aspen-svg-render \
+    /usr/local/bin/
 COPY --from=build /out/web /srv/aspen/web
-# The box's tool and the templates it fills, for a machine with Docker and no checkout of the
-# repository to take them from: `docker run --rm --entrypoint tar <image> -C /usr/share/aspen
-# -c . | tar -x` (deploy/box/README.md).
-COPY deploy/box /usr/share/aspen/box
-COPY deploy/templates /usr/share/aspen/templates
+# Where `[media.previews] svg_fonts` looks by default.
+COPY --from=build /out/svg-fonts /usr/share/aspen/svg-fonts
 # The environment overrides `aspen.toml`, so whichever one a deployment gives this image, the
 # server serves the web client built with it.
 ENV ASPEN_WEB_CLIENT__DIR=/srv/aspen/web

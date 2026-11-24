@@ -3,13 +3,19 @@
 # (`scripts/check_permissions.py`), and calls are made between real browsers through a real
 # voice server (`scripts/check_calls.py`); the servers write the schemas the client is generated from;
 # the client is formatted, typechecks, lints, and passes its tests, its browser tests split
-# across six runners; the desktop app is packaged for Windows, macOS, and as a Flatpak, and
-# the Android and iOS apps are built, the Android APK kept, `main`'s builds for Windows, macOS,
+# across six runners; the desktop app is packaged for Windows, macOS, and as a Flatpak; Google's
+# WebRTC is built from source for each phone platform (or taken from the cache of the last build at
+# the pinned milestone), the call engine is built on it for every target and its bindings checked,
+# and the Android and iOS apps are built with the engine in, the Android APK kept, the engine
+# proved in a call on the Android emulator, `main`'s builds for Windows, macOS,
 # and the App Store signed, the dmgs sent for notarization; two deployments federate and wake
-# a stand-in phone over real TLS; the box runs from images built here, and both AWS
-# configurations pass their plan tests; and the servers are built for 64-bit ARM two ways,
+# a stand-in phone over real TLS; the images are built and each server started in its own, and
+# the AWS configuration passes its plan tests; the servers are built for 64-bit ARM two ways,
 # natively and with the cross-compile script, and each build is started against real services
-# on an ARM machine.
+# on an ARM machine; and Ultra Lite (`aspen-ul`) is checked as the full deployment is, its
+# permissions, calls, and channel mana, started, used, and left for the full deployment, and
+# packaged for x86-64 and 64-bit ARM, each package installed and run under systemd on a machine
+# of its architecture. A tag `v*` runs it all and then publishes those packages as its release.
 #
 # The work is spread across runners so the whole run takes about as long as its longest job: the
 # debug servers are built once (`servers`) and every job that runs them unpacks that build
@@ -21,12 +27,19 @@
 # The ARM binaries are built against Debian 12 (bookworm, glibc 2.36), so they run on
 # Raspberry Pi OS Bookworm and newer, and with jemalloc built for 64 KiB pages, which also
 # serves the 16 KiB-page kernel a Raspberry Pi 5 boots by default.
+#
+# A tag `client-v<version>` on a commit of `main` runs all of it too, and once the client's checks
+# pass publishes the signed Windows installer that run built, to the downloads site and as a
+# GitHub Release (`publish-windows`; `client/docs/architecture/desktop-updates.md`).
 
 name: CI
 
 on:
   push:
     branches: [main]
+    # A release: everything below runs, and once it passes, Ultra Lite's packages are published
+    # with it (`release`).
+    tags: ["v*", "client-v*"]
   pull_request:
   workflow_dispatch:
 
@@ -90,12 +103,51 @@ jobs:
             cmp plugins/forum/views/bridge.js "$bridge"
           done
 
+  # The fonts SVG previews' text is drawn in, from the web client's Fontsource packages
+  # (`scripts/svg_fonts.py`), for the tests that draw SVGs and for Ultra Lite's packages. Its
+  # dependencies are installed without their scripts: the fonts need none, and the code
+  # generator, which installing runs, would need the schemas or cargo.
+  svg-fonts:
+    name: SVG previews' fonts — built
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: client/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+        working-directory: client
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r client/scripts/noto_emoji.requirements.txt
+      - run: python3 scripts/svg_fonts.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: svg-fonts
+          path: target/svg-fonts
+          retention-days: 1
+
   rust-test:
     name: Rust (x86-64) — tests
+    needs: svg-fonts
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      # Where the SVG renderer's tests look for them.
+      - uses: actions/download-artifact@v8
+        with:
+          name: svg-fonts
+          path: target/svg-fonts
       - name: System packages
         run: |
           sudo apt-get update
@@ -106,17 +158,21 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The second-factor failure limit's tests count attempts in a real Valkey, the one
-      # docker-compose.yaml runs.
-      - name: Valkey for the tests
+      # The short-lived store's tests run against a real Valkey, and the bus's against a real
+      # NATS as well as the one in memory, the ones docker-compose.yaml runs.
+      - name: Valkey and NATS for the tests
         run: |
-          docker compose up -d valkey
+          docker compose up -d valkey nats
           timeout 30 sh -c 'until docker compose exec -T valkey valkey-cli ping | grep -q PONG; do sleep 1; done'
+          timeout 30 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/4222) 2>/dev/null; do sleep 1; done'
       - run: cargo test --locked --workspace
+        env:
+          ASPEN_BUS_TEST_NATS: nats://127.0.0.1:4222
+          ASPEN_BUS_TEST_NATS_TOKEN: aspen_test
 
   # The debug servers, built once for every job that runs them (`.github/actions/debug-servers`),
-  # and the API, event, and signalling schemas they write, which the client's code generator
-  # reads.
+  # and the API, event, signalling, and call bridge schemas they and the call engine write, which
+  # the client's code generator reads.
   servers:
     name: Servers (x86-64) — debug build and schemas
     runs-on: ubuntu-24.04
@@ -133,11 +189,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo build --locked -p aspen-chat-server -p voice_server -p aspen-migrate
-      - name: Write the API and signalling schemas
+      - run: >-
+          cargo build --locked -p aspen-chat-server -p voice_server -p aspen-migrate -p aspen-ul
+          -p aspen-svg-render
+      - name: Write the API, signalling, and call bridge schemas
         run: |
           target/debug/aspen-chat-server --gen-openapi-schema
           target/debug/voice_server --gen-signal-schema
+          cargo run --locked -p voice_client --bin call-bridge-schema
       - uses: actions/upload-artifact@v7
         with:
           name: schemas
@@ -145,10 +204,13 @@ jobs:
             openapi.yaml
             event_schema.json
             voice_signal_schema.json
+            call_bridge_schema.json
       # Packed first, since an artifact keeps no file modes; already compressed, so the upload
       # does not compress it again.
       - name: Pack the servers
-        run: tar -C target/debug --zstd -cf servers-debug.tar.zst aspen-chat-server voice_server aspen-migrate
+        run: >-
+          tar -C target/debug --zstd -cf servers-debug.tar.zst aspen-chat-server voice_server
+          aspen-migrate aspen-ul aspen-svg-render
       - uses: actions/upload-artifact@v7
         with:
           name: servers-debug
@@ -156,26 +218,133 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  # The PostgreSQL Ultra Lite bundles, built from source against the baseline's sysroot for
+  # x86-64 (`scripts/package_ul.py --postgres-only`), which the checks run the debug aspen-ul with
+  # (`.github/actions/ul-postgres`) and its x86-64 package bundles. Built again only when the
+  # scripts that build it change, its build cached from `main`.
+  ul-postgres:
+    name: Ultra Lite — PostgreSQL (x86-64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: target/ul/x86_64
+          key: ul-postgres-x86_64-${{ hashFiles('scripts/package_ul.py', 'scripts/baseline_build.py') }}
+      - name: System packages
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm make patchelf
+      - name: Build
+        run: python3 scripts/package_ul.py --arch x86_64 --postgres-only
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: target/ul/x86_64
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      # The installation and the mark saying it is built, at the paths package_ul.py looks for
+      # them, without the build tree.
+      - name: Pack
+        run: |
+          prefix=$(python3 scripts/package_ul.py --arch x86_64 --postgres-only)
+          prefix=${prefix#"$PWD/"}
+          tar --zstd -cf ul-postgres.tar.zst "$prefix" "$(dirname "$prefix")/.built"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ul-postgres
+          path: ul-postgres.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  # The web client as a release serves it, which Ultra Lite's packages bundle.
+  web-client:
+    name: Web client — built
+    needs: servers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: client
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      # The code generator reads these from the repository root, and would otherwise run cargo.
+      - uses: actions/download-artifact@v8
+        with:
+          name: schemas
+          path: .
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: client/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+      # The Open Source Attributions list is made from `cargo metadata` when the app is built.
+      - name: Rust (the toolchain rust-toolchain.toml pins)
+        run: rustup toolchain install
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-client
+          path: client/packages/app/dist
+          retention-days: 1
+
   # Every change to access tried against a deployment of its own, watching what each side of it
   # already has open: REST, event streams, calls, operator commands, attachments. Each part runs
-  # every third scenario on a deployment of its own.
+  # every third scenario on a deployment of its own, the full one and Ultra Lite.
   permissions:
-    name: Changes to access reach everything already open (${{ matrix.shard }}/3)
-    needs: servers
+    name: Changes to access reach everything already open (${{ matrix.deployment }}, ${{ matrix.shard }}/3)
+    needs: [servers, ul-postgres]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       # Every part runs to the end, so one failure does not hide another's.
       fail-fast: false
       matrix:
+        deployment: [full, ultra-lite]
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/debug-servers
+      - uses: ./.github/actions/ul-postgres
+        if: matrix.deployment == 'ultra-lite'
       # The plugin scenarios build the example plugins for `wasm32-wasip2`.
       - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
         run: rustup toolchain install
-      - run: python3 scripts/check_permissions.py --bin target/debug --start-services --shard ${{ matrix.shard }}/3
+      - run: >-
+          python3 scripts/check_permissions.py --bin target/debug --shard ${{ matrix.shard }}/3
+          ${{ matrix.deployment == 'ultra-lite' && '--ul' || '--start-services' }}
+
+  # Ultra Lite's debug build started and used, channel mana in it, and a deployment leaving it for
+  # the full one, whose services are containers of the check's own.
+  ultra-lite:
+    name: Ultra Lite — starts and serves, channel mana, and leaving it
+    needs: [servers, ul-postgres, svg-fonts]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/debug-servers
+      - uses: ./.github/actions/ul-postgres
+      - uses: actions/download-artifact@v8
+        with:
+          name: svg-fonts
+          path: target/svg-fonts
+      - name: Starts and serves
+        run: python3 scripts/smoke_servers.py --bin target/debug --ul
+      - name: Channel mana spends, queues, drains by rank, and tells viewers
+        run: python3 scripts/check_mana.py --bin target/debug --ul
+      - name: A deployment leaves it whole, into a full deployment
+        run: >-
+          python3 scripts/check_ul_export.py --ul target/debug/aspen-ul --bin target/debug
+          --ul-postgres "$(python3 scripts/package_ul.py --arch x86_64 --postgres-only)"
 
   nats-and-mana:
     name: NATS memory and channel mana
@@ -191,17 +360,23 @@ jobs:
         run: python3 scripts/check_mana.py --bin target/debug
 
   # Calls between Chromium and Chromium, and Chromium and Firefox, made by the client's own call
-  # code through the voice server.
+  # code through the voice server: the full deployment's, and the one within Ultra Lite.
   calls:
-    name: Calls between real browsers
-    needs: servers
+    name: Calls between real browsers (${{ matrix.deployment }})
+    needs: [servers, ul-postgres]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        deployment: [full, ultra-lite]
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/debug-servers
+      - uses: ./.github/actions/ul-postgres
+        if: matrix.deployment == 'ultra-lite'
       # The code generator, which installing the client's dependencies runs, reads these from the
       # repository root, and would otherwise run cargo.
       - uses: actions/download-artifact@v8
@@ -226,7 +401,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends pulseaudio
           pulseaudio --start --exit-idle-time=-1
           pactl info
-      - run: python3 scripts/check_calls.py --bin target/debug --start-services
+      - run: >-
+          python3 scripts/check_calls.py --bin target/debug
+          ${{ matrix.deployment == 'ultra-lite' && '--ul' || '--start-services' }}
 
   client:
     name: Client — format, typecheck, lint, test
@@ -312,7 +489,8 @@ jobs:
   desktop-windows:
     name: Desktop (Windows) — installer with libobs
     needs: servers
-    environment: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'windows-signing' || '' }}
+    # Signed for `main` and release tags alone, which the `windows-signing` environment admits.
+    environment: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/client-v'))) && 'windows-signing' || '' }}
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -341,25 +519,29 @@ jobs:
         with:
           workspaces: client/packages/desktop/native/capture
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # A release tag must name the version the packages carry; told before an hour of building.
+      - if: startsWith(github.ref, 'refs/tags/client-v')
+        working-directory: client/packages/desktop
+        run: node src/release/version.ts check "$env:GITHUB_REF_NAME"
       - run: pnpm install --frozen-lockfile
       - run: pnpm codegen
       # The OBS Project's own signed release files, pinned by checksum (`scripts/fetch-libobs.mjs`).
       - run: pnpm --filter @aspen/desktop fetch:libobs
-      - if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+      - if: "!(github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/client-v')))"
         run: pnpm --filter @aspen/desktop package
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/client-v'))
         run: pnpm --filter @aspen/desktop package:signed
         env:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
       - name: Check that our files carry our signature, and the OBS Project's theirs
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/client-v'))
         shell: pwsh
         working-directory: client/packages/desktop/release
         run: |
-          # The start of the certificate's subject (`publisherName` in electron-builder.signed.yml).
-          $publisher = 'CN=Jacob Kiesel,'
+          # The start of the certificate's subject: the signer `signing.json` names.
+          $publisher = "CN=$((Get-Content ../signing.json -Raw | ConvertFrom-Json).windows.signer),"
           $ours = @(Get-ChildItem *.exe) + @(Get-Item win-unpacked/Aspen.exe, win-unpacked/resources/aspen-capture.exe)
           foreach ($file in $ours) {
             $signature = Get-AuthenticodeSignature $file
@@ -384,6 +566,55 @@ jobs:
         with:
           name: desktop-windows
           path: client/packages/desktop/release/*.exe
+
+  # A release: the signed installer `desktop-windows` built, once the client's checks pass, from a
+  # tag on `main` naming the packages' version. The files that never change go first (the
+  # installer and the source archives `sources.json` names), then the GitHub Release, and
+  # the update feed and `releases.json`, which point at them, last (`src/release/publishWindows.ts`).
+  # The `r2-publishing` environment, which only `client-v*` tags may use, holds the bucket's
+  # endpoint (`R2_ENDPOINT`) and a token for that bucket alone (`R2_ACCESS_KEY_ID`,
+  # `R2_SECRET_ACCESS_KEY`). One publish runs at a time, since each reads what the last wrote.
+  publish-windows:
+    name: Publish (Windows) — installer, sources, and update feed
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/client-v')
+    needs: [desktop-windows, client, client-browser]
+    environment: r2-publishing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: publish-client
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: client/packages/desktop
+    env:
+      ASPEN_DOWNLOADS_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Every branch's history, to tell whether the tag is on `main`.
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: ./.github/actions/release-tag
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-windows
+          path: client/packages/desktop/release
+      - name: Upload the installer and the source archives
+        run: node src/release/publishWindows.ts upload --installer "release/Aspen-Setup-$VERSION.exe"
+      - uses: ./.github/actions/github-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          file: client/packages/desktop/release/Aspen-Setup-${{ env.VERSION }}.exe
+      - name: Point the update feed and releases.json at it
+        run: node src/release/publishWindows.ts announce --installer "release/Aspen-Setup-$VERSION.exe"
 
   # The capture helper's macOS code (ScreenCaptureKit, CoreMedia), and on a pull request
   # unsigned dmgs for Apple Silicon and Intel; `main` signs and notarizes them in
@@ -562,14 +793,82 @@ jobs:
             client/packages/desktop/release/*.dmg
             client/packages/desktop/release/submissions.json
 
-  # The app and its UI tests built for the simulator, unsigned, and the extension's Web Push
-  # decryption checked against RFC 8291's example. The UI tests themselves need a deployment
-  # (`client/docs/architecture/ios-app.md`), which these runners cannot hold.
-  ios:
-    name: iOS — simulator build and Web Push check
-    needs: servers
+  # Google's WebRTC for the Android app, built from source at the milestone `scripts/webrtc_build.py`
+  # pins (`docs/development/webrtc-build.md`). The archive is cached by that milestone and the
+  # script's own text, so only a change to either builds again, and kept as an artifact for the
+  # Android jobs either way. The checkout (40 GB without history, beside 1.4 GB of depot_tools and
+  # 2 GB of build output) is never cached: it goes on the runner's temp disk, `/mnt`, which has
+  # about 66 GB free, where the root disk has about 20 GB.
+  webrtc-android:
+    name: WebRTC (Android) — build at the pinned milestone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - name: The pinned milestone
+        id: pin
+        run: echo "branch=$(python3 -c 'import sys; sys.path.insert(0, "scripts"); import webrtc_build; print(webrtc_build.WEBRTC_BRANCH)')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        id: cache
+        with:
+          path: target/webrtc/libwebrtc.aar
+          key: webrtc-android-${{ steps.pin.outputs.branch }}-${{ hashFiles('scripts/webrtc_build.py', 'scripts/webrtc_patches/**') }}
+      - name: Build it, with the checkout on the temp disk
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          df -h / /mnt
+          free_gib="$(df --output=avail -BG /mnt | tail -n 1 | tr -dc 0-9)"
+          [ "$free_gib" -ge 50 ] || { echo "/mnt has ${free_gib} GiB free; the WebRTC checkout needs about 45 GiB"; exit 1; }
+          sudo mkdir -p /mnt/webrtc-build
+          sudo chown "$(id -u):$(id -g)" /mnt/webrtc-build
+          python3 scripts/webrtc_build.py --root /mnt/webrtc-build build
+          df -h /mnt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: webrtc-android
+          path: target/webrtc/libwebrtc.aar
+
+  # The same for the iOS app, on a Mac: both arm64 slices, at three jobs for the runner's 7 GB
+  # (`docs/development/webrtc-build.md` has the figures). The framework is a directory, so it
+  # travels as a tar to keep its files' modes, which an artifact does not.
+  webrtc-ios:
+    name: WebRTC (iOS) — build at the pinned milestone
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - name: The pinned milestone
+        id: pin
+        run: echo "branch=$(python3 -c 'import sys; sys.path.insert(0, "scripts"); import webrtc_build; print(webrtc_build.WEBRTC_BRANCH)')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        id: cache
+        with:
+          path: target/webrtc/WebRTC.xcframework
+          key: webrtc-ios-${{ steps.pin.outputs.branch }}-${{ hashFiles('scripts/webrtc_build.py', 'scripts/webrtc_patches/**') }}
+      - name: Build it
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          df -h "$HOME"
+          python3 scripts/webrtc_build.py --root "$HOME/webrtc-build" build --jobs 3
+          df -h "$HOME"
+      - run: tar -C target/webrtc -czf webrtc-ios.tar.gz WebRTC.xcframework
+      - uses: actions/upload-artifact@v7
+        with:
+          name: webrtc-ios
+          path: webrtc-ios.tar.gz
+
+  # The call engine built for the simulator and for devices on the WebRTC framework, its Swift
+  # bindings checked against the engine built for the Mac, and the app and its UI tests built for
+  # the simulator, unsigned, with the engine in, and the extension's Web Push decryption checked
+  # against RFC 8291's example. The UI tests themselves need a deployment
+  # (`client/docs/architecture/ios-app.md`), which these runners cannot hold, and the engine's call
+  # on the simulator (`scripts/check_mobile_call.py --platform ios`) needs Docker beside it, which
+  # they lack too; both are run from a development machine.
+  ios:
+    name: iOS — call engine, simulator build, and Web Push check
+    needs: [servers, webrtc-ios]
+    runs-on: macos-26
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: client
@@ -581,6 +880,13 @@ jobs:
         with:
           name: schemas
           path: .
+      - uses: actions/download-artifact@v8
+        with:
+          name: webrtc-ios
+          path: .
+      - name: Unpack the WebRTC framework where the project reads it
+        run: mkdir -p target/webrtc && tar -C target/webrtc -xzf webrtc-ios.tar.gz
+        working-directory: .
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           package_json_file: client/package.json
@@ -590,9 +896,18 @@ jobs:
           cache: pnpm
           cache-dependency-path: client/pnpm-lock.yaml
       # The Open Source Attributions list is made from `cargo metadata` when the app is built
-      # (`client/packages/app/attributions/plugin.ts`).
-      - name: Rust (the toolchain rust-toolchain.toml pins)
+      # (`client/packages/app/attributions/plugin.ts`), and the engine is built for its targets.
+      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
         run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ios-engine
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: The call engine for the simulator and for devices, and its Swift bindings
+        run: python3 packages/mobile/ios/scripts/call_engine.py
+      - name: The Swift bindings talk to the engine
+        run: voice_client/bindings-check/swift.sh
+        working-directory: .
       - run: pnpm install --frozen-lockfile
       - run: pnpm codegen
       - name: Build the web shell and copy it into the iOS project
@@ -615,10 +930,10 @@ jobs:
   ios-testflight:
     name: iOS — App Store build for TestFlight
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: ios
+    needs: [ios, webrtc-ios]
     environment: apple-signing
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: client
@@ -630,6 +945,13 @@ jobs:
         with:
           name: schemas
           path: .
+      - uses: actions/download-artifact@v8
+        with:
+          name: webrtc-ios
+          path: .
+      - name: Unpack the WebRTC framework where the project reads it
+        run: mkdir -p target/webrtc && tar -C target/webrtc -xzf webrtc-ios.tar.gz
+        working-directory: .
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           package_json_file: client/package.json
@@ -638,8 +960,15 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: client/pnpm-lock.yaml
-      - name: Rust (the toolchain rust-toolchain.toml pins)
+      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
         run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ios-engine
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The archive links the device slice; the script builds the simulator's beside it.
+      - name: The call engine and its Swift bindings
+        run: python3 packages/mobile/ios/scripts/call_engine.py
       - run: pnpm install --frozen-lockfile
       - run: pnpm codegen
       - name: Build the web shell and copy it into the iOS project
@@ -720,6 +1049,12 @@ jobs:
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --noninteractive flathub \
             org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 org.electronjs.Electron2.BaseApp//25.08
+      # The base app's commit `sources.json` pins, whose libraries the package carries and the
+      # attributions list; `scripts/flatpak.mjs` refuses a build made on another.
+      - name: The pinned base app
+        run: |
+          commit="$(node -p 'JSON.parse(require("fs").readFileSync("packages/desktop/sources.json", "utf8")).flatpak.version')"
+          flatpak update --user --noninteractive --commit="$commit" org.electronjs.Electron2.BaseApp//25.08
       - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -743,11 +1078,85 @@ jobs:
           name: desktop-flatpak
           path: client/packages/desktop/release/flatpak/*.flatpak
 
-  android:
-    name: Android — build, unit, and device tests, and the APK
-    needs: servers
+  # A release's Flatpak: the bundle `desktop-flatpak` built, committed to Aspen's Flatpak
+  # repository on R2, signed, on the branch of each track it heads, once the client's checks pass,
+  # from a tag on `main` naming the packages' version (`src/release/publishFlatpak.ts`). The
+  # repository's new objects and the signed bundle go first, then the GitHub Release, and the
+  # repository's refs and summary, its `.flatpakrepo` and `.flatpakref` files, and `releases.json`
+  # last. The `r2-publishing` environment holds the bucket's endpoint and token, as for Windows,
+  # and the repository's signing subkey alone, armoured and with no passphrase
+  # (`FLATPAK_GPG_KEY`); its public key is `flatpak/aspen-packages.asc`. It runs in turn with the
+  # Windows job, since both write `releases.json`.
+  publish-flatpak:
+    name: Publish (Linux) — Flatpak repository and bundle
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/client-v')
+    needs: [desktop-flatpak, client, client-browser]
+    environment: r2-publishing
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    concurrency:
+      group: publish-client
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: client/packages/desktop
+    env:
+      ASPEN_DOWNLOADS_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Every branch's history, to tell whether the tag is on `main`.
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: ./.github/actions/release-tag
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak ostree
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-flatpak
+          path: client/packages/desktop/release/flatpak
+      - name: The repository's signing key
+        env:
+          FLATPAK_GPG_KEY: ${{ secrets.FLATPAK_GPG_KEY }}
+        # A job's `env` cannot read the `runner` context, so the keyring's place is set here for
+        # the steps after this one.
+        run: |
+          ASPEN_FLATPAK_GPG_HOMEDIR="$RUNNER_TEMP/gnupg"
+          echo "ASPEN_FLATPAK_GPG_HOMEDIR=$ASPEN_FLATPAK_GPG_HOMEDIR" >> "$GITHUB_ENV"
+          mkdir -m 700 "$ASPEN_FLATPAK_GPG_HOMEDIR"
+          printf '%s\n' "$FLATPAK_GPG_KEY" | gpg --homedir "$ASPEN_FLATPAK_GPG_HOMEDIR" --batch --import
+          key="$(gpg --homedir "$ASPEN_FLATPAK_GPG_HOMEDIR" --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')"
+          echo "ASPEN_FLATPAK_GPG_KEY=$key" >> "$GITHUB_ENV"
+      - name: Commit it to the repository, and upload its objects, the bundle, and the sources
+        run: |
+          node src/release/publishFlatpak.ts upload --bundle "release/flatpak/Aspen-$VERSION.flatpak" \
+            --work "$RUNNER_TEMP/flatpak" --timestamp "$(git log -1 --format=%cI)"
+      - uses: ./.github/actions/github-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          file: ${{ runner.temp }}/flatpak/Aspen-${{ env.VERSION }}.flatpak
+      - name: Point the repository, its install files, and releases.json at it
+        run: |
+          node src/release/publishFlatpak.ts announce --bundle "release/flatpak/Aspen-$VERSION.flatpak" \
+            --work "$RUNNER_TEMP/flatpak" --timestamp "$(git log -1 --format=%cI)"
+
+  # The call engine built for every ABI the app ships on the WebRTC archive, its Kotlin bindings
+  # checked on the JVM against the engine built for the runner, and the app built with the engine
+  # in: its unit tests, the APK, and its device tests on an emulator.
+  android:
+    name: Android — call engine, build, unit and device tests, and the APK
+    needs: [servers, webrtc-android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: client
@@ -759,6 +1168,10 @@ jobs:
         with:
           name: schemas
           path: .
+      - uses: actions/download-artifact@v8
+        with:
+          name: webrtc-android
+          path: target/webrtc
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           package_json_file: client/package.json
@@ -767,15 +1180,25 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: client/pnpm-lock.yaml
-      # Capacitor 8's Android build wants JDK 21; the runner already has the Android SDK.
+      # Capacitor 8's Android build wants JDK 21; the runner already has the Android SDK, its NDK
+      # (which `call_engine.py` finds through the runner's `ANDROID_NDK_HOME`), and `kotlinc`.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
       # The Open Source Attributions list is made from `cargo metadata` when the app is built
-      # or served (`client/packages/app/attributions/plugin.ts`).
-      - name: Rust (the toolchain rust-toolchain.toml pins)
+      # or served (`client/packages/app/attributions/plugin.ts`), and the engine is built for its targets.
+      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
         run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: android-engine
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: The call engine for every ABI, and its Kotlin bindings
+        run: python3 packages/mobile/android/scripts/call_engine.py
+      - name: The Kotlin bindings talk to the engine
+        run: voice_client/bindings-check/kotlin.sh
+        working-directory: .
       - run: pnpm install --frozen-lockfile
       - run: pnpm codegen
       - name: Build the web shell and copy it into the Android project
@@ -788,6 +1211,15 @@ jobs:
         env:
           ASPEN_BUILD_NUMBER: ${{ github.run_number }}
           ASPEN_BUILD_COMMIT: ${{ github.sha }}
+      # The APK packages the engine and WebRTC for the three ABIs; a build that left the layer out
+      # says so in Gradle's output and nowhere else, so it is checked here.
+      - name: The APK carries the call engine
+        working-directory: client/packages/mobile/android
+        run: |
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -l app/build/outputs/apk/debug/app-debug.apk "lib/$abi/libvoice_client.so" "lib/$abi/libjingle_peerconnection_so.so" \
+              | grep -c "lib/$abi/" | grep -qx 2 || { echo "the APK lacks the call engine or WebRTC for $abi"; exit 1; }
+          done
       # Kept before the device tests run, so a failing emulator still leaves the APK to install.
       - uses: actions/upload-artifact@v7
         with:
@@ -810,6 +1242,80 @@ jobs:
           disable-animations: true
           working-directory: client/packages/mobile/android
           script: ./gradlew --console=plain :app:connectedDebugAndroidTest
+
+  # The call engine with the whole Android platform under it, in a call against a deployment of
+  # its own, run on the `servers` job's debug servers: `CallEngineTest` on the emulator joins a
+  # voice channel, is heard by and hears Chromium as the second participant, survives its socket
+  # being cut, and leaves (`scripts/check_mobile_call.py`). The emulator has no audio here, so the
+  # test checks the browser hears its silence. The iOS half needs Docker beside the simulator,
+  # which the macOS runners lack; it is run from a development machine
+  # (`client/docs/architecture/ios-app.md`).
+  android-call:
+    name: Android — the call engine in a call on an emulator
+    needs: [servers, webrtc-android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/debug-servers
+      - uses: actions/download-artifact@v8
+        with:
+          name: schemas
+          path: .
+      - uses: actions/download-artifact@v8
+        with:
+          name: webrtc-android
+          path: target/webrtc
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: client/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: android-call
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: The call engine for the emulator, and its Kotlin bindings
+        run: python3 client/packages/mobile/android/scripts/call_engine.py --emulator-only
+      # The Gradle build that runs the test needs the web shell in the project, and the check
+      # builds the call page from the client's call code and drives Chromium as the second participant.
+      - name: The client's dependencies, the web shell, and Chromium
+        run: |
+          (cd client && pnpm install --frozen-lockfile && pnpm codegen)
+          (cd client && pnpm --filter @aspen/app build:shell)
+          (cd client/packages/mobile && npx cap sync android)
+          pnpm --dir client --filter @aspen/app exec playwright install --with-deps chromium
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: A call from the emulator, against a deployment of its own
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: python3 scripts/check_mobile_call.py --platform android --bin target/debug --start-services
+      - name: The check's logs
+        if: failure()
+        run: |
+          for log in target/mobile-call/test.log target/mobile-call/logcat.txt; do
+            [ -f "$log" ] && { echo "== $log"; tail -n 200 "$log"; }
+          done
+          grep -h "call-engine-test" target/mobile-call/logcat.txt 2>/dev/null | tail -n 100 || true
 
   federation-and-push:
     name: Federation and push — two deployments over TLS
@@ -845,24 +1351,23 @@ jobs:
           tofu_version: 1.13.1
           tofu_wrapper: false
       - run: tofu fmt -check -recursive deploy
-      # Each plans against made-up providers, so it needs no AWS account.
-      - name: Validate and test each
+      # It plans against made-up providers, so it needs no AWS account.
+      - name: Validate and test
         run: |
-          for configuration in deploy/aws deploy/aws-single; do
-            tofu -chdir="$configuration" init -backend=false -input=false
-            tofu -chdir="$configuration" validate
-            tofu -chdir="$configuration" test
-          done
+          tofu -chdir=deploy/aws init -backend=false -input=false
+          tofu -chdir=deploy/aws validate
+          tofu -chdir=deploy/aws test
+      # AWS's read path and the development one pass the prefixes the server stores public
+      # objects under, read from the files.
+      - run: python3 scripts/check_media_prefixes.py
 
-  box:
-    name: The box — start, upgrade, restore, export
+  # Both images built as `images.yml` publishes them, and each server started in its own.
+  images:
+    name: Images — built, and each server started
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
-      # The box's read path, AWS's, and the development one pass the prefixes the server stores
-      # public objects under, read from the files before anything is built.
-      - run: python3 scripts/check_media_prefixes.py
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # The images workflow's cache for this architecture, read but not written: a pull
       # request's build is not one to build from.
@@ -884,7 +1389,10 @@ jobs:
           load: true
           tags: aspen-voice:check
           cache-from: type=gha,scope=image-amd64
-      - run: python3 scripts/check_box.py --api-image aspen-api:check --voice-image aspen-voice:check
+      # Each writes its schemas and exits, which needs no configuration: a binary that does not
+      # start in its image fails here.
+      - run: docker run --rm aspen-api:check aspen-chat-server --gen-openapi-schema
+      - run: docker run --rm aspen-voice:check voice_server --gen-signal-schema
 
   # The release build and the workspace's tests in release, each on a runner of its own; the
   # tests' build, which holds every dependency the servers' build does and more, keeps the cache
@@ -912,13 +1420,16 @@ jobs:
         with:
           shared-key: arm64-bookworm
           save-if: false
-      - run: cargo build --locked --release -p aspen-chat-server -p voice_server -p aspen-migrate
+      - run: >-
+          cargo build --locked --release -p aspen-chat-server -p voice_server -p aspen-migrate
+          -p aspen-ul -p aspen-svg-render
       - name: Check the binaries (architecture, glibc, start-up, jemalloc's page size)
         run: python3 scripts/baseline_build.py --arch aarch64 check --dir target/release
       - name: Package
         run: |
           mkdir dist
-          cp target/release/aspen-chat-server target/release/voice_server target/release/aspen-migrate dist/
+          cp target/release/aspen-chat-server target/release/voice_server target/release/aspen-migrate \
+            target/release/aspen-svg-render dist/
           tar -C dist -czf aspen-aarch64-bookworm.tar.gz .
       - uses: actions/upload-artifact@v7
         with:
@@ -927,6 +1438,7 @@ jobs:
 
   arm64-native-test:
     name: ARM64 (Debian 12) — test natively
+    needs: svg-fonts
     runs-on: ubuntu-24.04-arm
     container: debian:bookworm
     timeout-minutes: 60
@@ -956,6 +1468,10 @@ jobs:
         with:
           shared-key: arm64-bookworm
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: svg-fonts
+          path: target/svg-fonts
       - run: cargo test --locked --release --workspace
 
   arm64-cross:
@@ -981,17 +1497,26 @@ jobs:
         run: |
           mkdir dist
           out=$(python3 scripts/baseline_build.py --arch aarch64 out)
-          for binary in aspen-chat-server voice_server aspen-migrate; do
+          for binary in aspen-chat-server voice_server aspen-migrate aspen-svg-render; do
             cp "$out/$binary" dist/
           done
+          # Packed with its runtime, with the SVG renderer, by `ul-aarch64`.
+          mkdir ul-binary
+          cp "$out/aspen-ul" "$out/aspen-svg-render" ul-binary/
           tar -C dist -czf aspen-aarch64-bookworm-cross.tar.gz .
       - uses: actions/upload-artifact@v7
         with:
           name: aspen-aarch64-bookworm-cross
           path: aspen-aarch64-bookworm-cross.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ul-binary-aarch64
+          path: ul-binary
+          retention-days: 1
 
   x86_64-baseline:
     name: x86-64 (Debian 12) — build against the baseline, start, and serve
+    needs: svg-fonts
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -1013,20 +1538,32 @@ jobs:
         run: |
           mkdir dist
           out=$(python3 scripts/baseline_build.py --arch x86_64 out)
-          for binary in aspen-chat-server voice_server aspen-migrate; do
+          for binary in aspen-chat-server voice_server aspen-migrate aspen-svg-render; do
             cp "$out/$binary" dist/
           done
+          # Packed with its runtime, with the SVG renderer, by `ul-x86_64`.
+          mkdir ul-binary
+          cp "$out/aspen-ul" "$out/aspen-svg-render" ul-binary/
           tar -C dist -czf aspen-x86_64-bookworm.tar.gz .
+      - uses: actions/download-artifact@v8
+        with:
+          name: svg-fonts
+          path: target/svg-fonts
       - name: Start the services, then the servers, and use them
         run: python3 scripts/smoke_servers.py --bin dist --start-services
       - uses: actions/upload-artifact@v7
         with:
           name: aspen-x86_64-bookworm
           path: aspen-x86_64-bookworm.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ul-binary-x86_64
+          path: ul-binary
+          retention-days: 1
 
   arm64-smoke:
     name: ARM64 — servers start and serve (${{ matrix.build }})
-    needs: [arm64-native, arm64-cross]
+    needs: [arm64-native, arm64-cross, svg-fonts]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     strategy:
@@ -1040,5 +1577,142 @@ jobs:
           name: ${{ matrix.build }}
       - name: Unpack
         run: mkdir dist && tar -C dist -xzf "${{ matrix.build }}.tar.gz"
+      - uses: actions/download-artifact@v8
+        with:
+          name: svg-fonts
+          path: target/svg-fonts
       - name: Start the services, then the servers, and use them
         run: python3 scripts/smoke_servers.py --bin dist --start-services
+
+  # Ultra Lite as it is released (`scripts/package_ul.py`): the baseline build of aspen-ul with
+  # the bundled PostgreSQL, the web client, and the SVG renderer and its fonts appended,
+  # installed and run as an operator runs it on a Debian 12 machine under systemd
+  # (`scripts/check_ul.py`), and kept as an artifact.
+  ul-x86_64:
+    name: Ultra Lite (x86-64) — packaged, installed, and run
+    needs: [x86_64-baseline, web-client, ul-postgres, svg-fonts]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/ul-postgres
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd
+      - uses: actions/download-artifact@v8
+        with:
+          name: ul-binary-x86_64
+          path: ul-binary
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-client
+          path: web-client
+      - uses: actions/download-artifact@v8
+        with:
+          name: svg-fonts
+          path: svg-fonts
+      - name: Package
+        run: |
+          chmod +x ul-binary/*
+          python3 scripts/package_ul.py --arch x86_64 --binary ul-binary/aspen-ul --web-client web-client \
+            --svg-fonts svg-fonts \
+            --out aspen-ul-x86_64
+      - name: Install it on Debian 12 under systemd and run it
+        run: python3 scripts/check_ul.py --ul aspen-ul-x86_64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aspen-ul-x86_64
+          path: aspen-ul-x86_64
+          compression-level: 0
+
+  # The 64-bit ARM package, its PostgreSQL cross-compiled here (with the x86-64 build's time zone
+  # compiler, so both are built), and checked on an ARM machine by `ul-aarch64-check`.
+  ul-aarch64:
+    name: Ultra Lite (64-bit ARM) — packaged
+    needs: [arm64-cross, web-client, svg-fonts]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: target/ul
+          key: ul-postgres-aarch64-${{ hashFiles('scripts/package_ul.py', 'scripts/baseline_build.py') }}
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm make patchelf zstd
+      - uses: actions/download-artifact@v8
+        with:
+          name: ul-binary-aarch64
+          path: ul-binary
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-client
+          path: web-client
+      - uses: actions/download-artifact@v8
+        with:
+          name: svg-fonts
+          path: svg-fonts
+      - name: Package
+        run: |
+          chmod +x ul-binary/*
+          python3 scripts/package_ul.py --arch aarch64 --binary ul-binary/aspen-ul --web-client web-client \
+            --svg-fonts svg-fonts \
+            --out aspen-ul-aarch64
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: target/ul
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aspen-ul-aarch64
+          path: aspen-ul-aarch64
+          compression-level: 0
+
+  ul-aarch64-check:
+    name: Ultra Lite (64-bit ARM) — installed and run
+    needs: ul-aarch64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd
+      - uses: actions/download-artifact@v8
+        with:
+          name: aspen-ul-aarch64
+      - name: Install it on Debian 12 under systemd and run it
+        run: |
+          chmod +x aspen-ul-aarch64
+          python3 scripts/check_ul.py --ul aspen-ul-aarch64
+
+  # A tag `v*` publishes Ultra Lite's two packages as its GitHub release, with their checksums,
+  # once every check of the servers has passed.
+  release:
+    name: Release — Ultra Lite's packages
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [rust-lint, rust-test, permissions, nats-and-mana, ultra-lite, calls, ul-x86_64, ul-aarch64-check, arm64-smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: aspen-ul-x86_64
+      - uses: actions/download-artifact@v8
+        with:
+          name: aspen-ul-aarch64
+      - run: sha256sum aspen-ul-x86_64 aspen-ul-aarch64 > SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          aspen-ul-x86_64 aspen-ul-aarch64 SHA256SUMS

@@ -18,8 +18,9 @@
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
 		A5E000000000000000000001 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000011 /* MainViewController.swift */; };
 		A5E000000000000000000002 /* AspenFilesPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000012 /* AspenFilesPlugin.swift */; };
+		A5E000000000000000000005 /* FileRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000016 /* FileRegistry.swift */; };
+		A5E000000000000000000245 /* CallFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000220 /* CallFiles.swift */; };
 		A5E000000000000000000004 /* AspenAgePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000015 /* AspenAgePlugin.swift */; };
-		A5E000000000000000000080 /* AspenAudioRoutePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000081 /* AspenAudioRoutePlugin.swift */; };
 		A5E000000000000000000088 /* AspenMediaPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000089 /* AspenMediaPlugin.swift */; };
 		A5E000000000000000000082 /* AspenUploadsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000083 /* AspenUploadsPlugin.swift */; };
 		A5E000000000000000000084 /* UploadCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000085 /* UploadCenter.swift */; };
@@ -36,6 +37,46 @@
 		A5E000000000000000000128 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000109 /* Localizable.strings */; };
 		A5E000000000000000000176 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000175 /* InfoPlist.strings */; };
 		A5E000000000000000000129 /* AspenNotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000110 /* AspenNotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A5E000000000000000000221 /* CallEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000201 /* CallEngine.swift */; };
+		A5E000000000000000000222 /* CallSnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000202 /* CallSnapshots.swift */; };
+		A5E000000000000000000223 /* CallHttp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000203 /* CallHttp.swift */; };
+		A5E000000000000000000224 /* CallSockets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000204 /* CallSockets.swift */; };
+		A5E000000000000000000225 /* CallCredentials.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000205 /* CallCredentials.swift */; };
+		A5E000000000000000000226 /* CallTracks.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000206 /* CallTracks.swift */; };
+		A5E000000000000000000227 /* CallPeerConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000207 /* CallPeerConnection.swift */; };
+		A5E000000000000000000228 /* CallAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000208 /* CallAudio.swift */; };
+		A5E000000000000000000237 /* CallSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000215 /* CallSystem.swift */; };
+		A5E000000000000000000238 /* CallRoutes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000216 /* CallRoutes.swift */; };
+		A5E000000000000000000229 /* TokenRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000209 /* TokenRefresh.swift */; };
+		A5E000000000000000000230 /* TokenRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000209 /* TokenRefresh.swift */; };
+		A5E000000000000000000231 /* VoiceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000210 /* VoiceClient.swift */; };
+		A5E000000000000000000232 /* WebRTC.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000211 /* WebRTC.xcframework */; };
+		A5E000000000000000000233 /* WebRTC.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000211 /* WebRTC.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		A5E000000000000000000234 /* CallEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000212 /* CallEngineTests.swift */; };
+		A5E000000000000000000235 /* WebRTC.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000211 /* WebRTC.xcframework */; };
+		A5E000000000000000000236 /* ToneAudioDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000214 /* ToneAudioDevice.swift */; };
+		A5E0000000000000000002C1 /* CallCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E0000000000000000002C0 /* CallCheck.swift */; };
+		A5E000000000000000000239 /* CallRoutesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000217 /* CallRoutesTests.swift */; };
+		A5E000000000000000000243 /* AspenCallPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000218 /* AspenCallPlugin.swift */; };
+		A5E000000000000000000244 /* AspenCallPluginTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000219 /* AspenCallPluginTests.swift */; };
+		A5E000000000000000000290 /* CallVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000280 /* CallVideo.swift */; };
+		A5E000000000000000000291 /* CallCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000281 /* CallCamera.swift */; };
+		A5E000000000000000000294 /* CallSounds.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000284 /* CallSounds.swift */; };
+		A5E000000000000000000295 /* aspen-sound-effects-pack in Resources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000285 /* aspen-sound-effects-pack */; };
+		A5E0000000000000000002B4 /* CallScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E0000000000000000002B2 /* CallScreen.swift */; };
+		A5E0000000000000000002B5 /* ShareAudioDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E0000000000000000002B3 /* ShareAudioDevice.swift */; };
+		A5E0000000000000000002D4 /* BroadcastChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E0000000000000000002C4 /* BroadcastChannel.swift */; };
+		A5E0000000000000000002D5 /* BroadcastChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E0000000000000000002C4 /* BroadcastChannel.swift */; };
+		A5E0000000000000000002D6 /* SampleHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E0000000000000000002C5 /* SampleHandler.swift */; };
+		A5E000000000000000000297 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000288 /* Localizable.strings */; };
+		A5E000000000000000000298 /* AspenBroadcast.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000289 /* AspenBroadcast.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A5E000000000000000000292 /* RootViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000282 /* RootViewController.swift */; };
+		A5E000000000000000000293 /* SyntheticVideoCapturer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000283 /* SyntheticVideoCapturer.swift */; };
+		A5E000000000000000000321 /* CallEngines.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000301 /* CallEngines.swift */; };
+		A5E000000000000000000322 /* CallRings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000302 /* CallRings.swift */; };
+		A5E000000000000000000323 /* CallRingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000303 /* CallRingsTests.swift */; };
+		A5E000000000000000000296 /* SoftwareSoundPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E000000000000000000286 /* SoftwareSoundPlayer.swift */; };
+		A5E0000000000000000002B7 /* SyntheticScreenCapturer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E0000000000000000002B6 /* SyntheticScreenCapturer.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -53,6 +94,20 @@
 			remoteGlobalIDString = A5E000000000000000000151;
 			remoteInfo = AspenNotificationService;
 		};
+		A5E000000000000000000265 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 504EC3031FED79650016851F;
+			remoteInfo = App;
+		};
+		A5E0000000000000000002A1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A5E0000000000000000002A0;
+			remoteInfo = AspenBroadcast;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
@@ -69,8 +124,9 @@
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		A5E000000000000000000011 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		A5E000000000000000000012 /* AspenFilesPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AspenFilesPlugin.swift; sourceTree = "<group>"; };
+		A5E000000000000000000016 /* FileRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileRegistry.swift; sourceTree = "<group>"; };
+		A5E000000000000000000220 /* CallFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallFiles.swift; sourceTree = "<group>"; };
 		A5E000000000000000000015 /* AspenAgePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AspenAgePlugin.swift; sourceTree = "<group>"; };
-		A5E000000000000000000081 /* AspenAudioRoutePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AspenAudioRoutePlugin.swift; sourceTree = "<group>"; };
 		A5E000000000000000000089 /* AspenMediaPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AspenMediaPlugin.swift; sourceTree = "<group>"; };
 		A5E000000000000000000083 /* AspenUploadsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AspenUploadsPlugin.swift; sourceTree = "<group>"; };
 		A5E000000000000000000085 /* UploadCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadCenter.swift; sourceTree = "<group>"; };
@@ -91,6 +147,46 @@
 		A5E000000000000000000173 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/Localizable.strings; sourceTree = "<group>"; };
 		A5E000000000000000000174 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		A5E000000000000000000110 /* AspenNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AspenNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A5E000000000000000000201 /* CallEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallEngine.swift; sourceTree = "<group>"; };
+		A5E000000000000000000202 /* CallSnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSnapshots.swift; sourceTree = "<group>"; };
+		A5E000000000000000000203 /* CallHttp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallHttp.swift; sourceTree = "<group>"; };
+		A5E000000000000000000204 /* CallSockets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSockets.swift; sourceTree = "<group>"; };
+		A5E000000000000000000205 /* CallCredentials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallCredentials.swift; sourceTree = "<group>"; };
+		A5E000000000000000000206 /* CallTracks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallTracks.swift; sourceTree = "<group>"; };
+		A5E000000000000000000207 /* CallPeerConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPeerConnection.swift; sourceTree = "<group>"; };
+		A5E000000000000000000208 /* CallAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallAudio.swift; sourceTree = "<group>"; };
+		A5E000000000000000000215 /* CallSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSystem.swift; sourceTree = "<group>"; };
+		A5E000000000000000000216 /* CallRoutes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallRoutes.swift; sourceTree = "<group>"; };
+		A5E000000000000000000209 /* TokenRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenRefresh.swift; sourceTree = "<group>"; };
+		A5E000000000000000000210 /* VoiceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceClient.swift; path = ../VoiceClient/VoiceClient.swift; sourceTree = SOURCE_ROOT; };
+		A5E000000000000000000211 /* WebRTC.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = WebRTC.xcframework; path = ../../../../../target/webrtc/WebRTC.xcframework; sourceTree = SOURCE_ROOT; };
+		A5E000000000000000000212 /* CallEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallEngineTests.swift; sourceTree = "<group>"; };
+		A5E000000000000000000214 /* ToneAudioDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToneAudioDevice.swift; sourceTree = "<group>"; };
+		A5E0000000000000000002C0 /* CallCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallCheck.swift; sourceTree = "<group>"; };
+		A5E000000000000000000217 /* CallRoutesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallRoutesTests.swift; sourceTree = "<group>"; };
+		A5E000000000000000000218 /* AspenCallPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AspenCallPlugin.swift; sourceTree = "<group>"; };
+		A5E000000000000000000219 /* AspenCallPluginTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AspenCallPluginTests.swift; sourceTree = "<group>"; };
+		A5E000000000000000000280 /* CallVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallVideo.swift; sourceTree = "<group>"; };
+		A5E000000000000000000281 /* CallCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallCamera.swift; sourceTree = "<group>"; };
+		A5E000000000000000000284 /* CallSounds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSounds.swift; sourceTree = "<group>"; };
+		A5E000000000000000000285 /* aspen-sound-effects-pack */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "aspen-sound-effects-pack"; path = "../../../../../app/src/features/notifications/sounds/aspen-sound-effects-pack"; sourceTree = "<group>"; };
+		A5E0000000000000000002B2 /* CallScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallScreen.swift; sourceTree = "<group>"; };
+		A5E0000000000000000002B3 /* ShareAudioDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareAudioDevice.swift; sourceTree = "<group>"; };
+		A5E0000000000000000002C4 /* BroadcastChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BroadcastChannel.swift; sourceTree = "<group>"; };
+		A5E0000000000000000002C5 /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
+		A5E0000000000000000002C6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A5E000000000000000000287 /* AspenBroadcast.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AspenBroadcast.entitlements; sourceTree = "<group>"; };
+		A5E00000000000000000028A /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		A5E00000000000000000028B /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/Localizable.strings; sourceTree = "<group>"; };
+		A5E000000000000000000289 /* AspenBroadcast.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AspenBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A5E000000000000000000282 /* RootViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootViewController.swift; sourceTree = "<group>"; };
+		A5E000000000000000000283 /* SyntheticVideoCapturer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyntheticVideoCapturer.swift; sourceTree = "<group>"; };
+		A5E000000000000000000286 /* SoftwareSoundPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoftwareSoundPlayer.swift; sourceTree = "<group>"; };
+		A5E0000000000000000002B6 /* SyntheticScreenCapturer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyntheticScreenCapturer.swift; sourceTree = "<group>"; };
+		A5E000000000000000000213 /* AppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A5E000000000000000000301 /* CallEngines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallEngines.swift; sourceTree = "<group>"; };
+		A5E000000000000000000302 /* CallRings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallRings.swift; sourceTree = "<group>"; };
+		A5E000000000000000000303 /* CallRingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallRingsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -99,6 +195,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */,
+				A5E000000000000000000232 /* WebRTC.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A5E000000000000000000252 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A5E000000000000000000235 /* WebRTC.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -116,6 +221,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A5E0000000000000000002A3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -126,7 +238,10 @@
 				504EC3061FED79650016851F /* App */,
 				A5E000000000000000000131 /* AspenPush */,
 				A5E000000000000000000132 /* AspenNotificationService */,
+				A5E0000000000000000002A6 /* AspenBroadcast */,
+				A5E000000000000000000241 /* AppTests */,
 				A5E000000000000000000021 /* AppUITests */,
+				A5E000000000000000000242 /* Frameworks */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -135,10 +250,65 @@
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				A5E000000000000000000213 /* AppTests.xctest */,
 				A5E000000000000000000014 /* AppUITests.xctest */,
 				A5E000000000000000000110 /* AspenNotificationService.appex */,
+				A5E000000000000000000289 /* AspenBroadcast.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A5E000000000000000000240 /* Call */ = {
+			isa = PBXGroup;
+			children = (
+				A5E000000000000000000201 /* CallEngine.swift */,
+				A5E000000000000000000202 /* CallSnapshots.swift */,
+				A5E000000000000000000203 /* CallHttp.swift */,
+				A5E000000000000000000204 /* CallSockets.swift */,
+				A5E000000000000000000205 /* CallCredentials.swift */,
+				A5E000000000000000000206 /* CallTracks.swift */,
+				A5E000000000000000000207 /* CallPeerConnection.swift */,
+				A5E000000000000000000220 /* CallFiles.swift */,
+				A5E000000000000000000208 /* CallAudio.swift */,
+				A5E000000000000000000215 /* CallSystem.swift */,
+				A5E000000000000000000216 /* CallRoutes.swift */,
+				A5E000000000000000000218 /* AspenCallPlugin.swift */,
+				A5E000000000000000000301 /* CallEngines.swift */,
+				A5E000000000000000000302 /* CallRings.swift */,
+				A5E000000000000000000210 /* VoiceClient.swift */,
+				A5E000000000000000000280 /* CallVideo.swift */,
+				A5E000000000000000000281 /* CallCamera.swift */,
+				A5E000000000000000000284 /* CallSounds.swift */,
+				A5E000000000000000000285 /* aspen-sound-effects-pack */,
+				A5E0000000000000000002B2 /* CallScreen.swift */,
+				A5E0000000000000000002B3 /* ShareAudioDevice.swift */,
+				A5E0000000000000000002C4 /* BroadcastChannel.swift */,
+			);
+			path = Call;
+			sourceTree = "<group>";
+		};
+		A5E000000000000000000241 /* AppTests */ = {
+			isa = PBXGroup;
+			children = (
+				A5E000000000000000000212 /* CallEngineTests.swift */,
+				A5E000000000000000000214 /* ToneAudioDevice.swift */,
+				A5E0000000000000000002C0 /* CallCheck.swift */,
+				A5E000000000000000000217 /* CallRoutesTests.swift */,
+				A5E000000000000000000219 /* AspenCallPluginTests.swift */,
+				A5E000000000000000000283 /* SyntheticVideoCapturer.swift */,
+				A5E000000000000000000303 /* CallRingsTests.swift */,
+				A5E000000000000000000286 /* SoftwareSoundPlayer.swift */,
+				A5E0000000000000000002B6 /* SyntheticScreenCapturer.swift */,
+			);
+			path = AppTests;
+			sourceTree = "<group>";
+		};
+		A5E000000000000000000242 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				A5E000000000000000000211 /* WebRTC.xcframework */,
+			);
+			name = Frameworks;
 			sourceTree = "<group>";
 		};
 		504EC3061FED79650016851F /* App */ = {
@@ -148,15 +318,17 @@
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				A5E000000000000000000011 /* MainViewController.swift */,
+				A5E000000000000000000282 /* RootViewController.swift */,
 				A5E000000000000000000012 /* AspenFilesPlugin.swift */,
+				A5E000000000000000000016 /* FileRegistry.swift */,
 				A5E000000000000000000015 /* AspenAgePlugin.swift */,
-				A5E000000000000000000081 /* AspenAudioRoutePlugin.swift */,
 				A5E000000000000000000089 /* AspenMediaPlugin.swift */,
 				A5E000000000000000000083 /* AspenUploadsPlugin.swift */,
 				A5E000000000000000000085 /* UploadCenter.swift */,
 				A5E000000000000000000087 /* UploadStore.swift */,
 				A5E000000000000000000103 /* AspenPushPlugin.swift */,
 				A5E0000000000000000001F0 /* AspenSecretsPlugin.swift */,
+				A5E000000000000000000240 /* Call */,
 				A5E000000000000000000107 /* App.entitlements */,
 				A5E000000000000000000108 /* Localizable.strings */,
 				A5E000000000000000000175 /* InfoPlist.strings */,
@@ -183,6 +355,7 @@
 			children = (
 				A5E000000000000000000101 /* WebPush.swift */,
 				A5E000000000000000000102 /* PushState.swift */,
+				A5E000000000000000000209 /* TokenRefresh.swift */,
 			);
 			path = AspenPush;
 			sourceTree = "<group>";
@@ -198,6 +371,17 @@
 			path = AspenNotificationService;
 			sourceTree = "<group>";
 		};
+		A5E0000000000000000002A6 /* AspenBroadcast */ = {
+			isa = PBXGroup;
+			children = (
+				A5E0000000000000000002C5 /* SampleHandler.swift */,
+				A5E0000000000000000002C6 /* Info.plist */,
+				A5E000000000000000000287 /* AspenBroadcast.entitlements */,
+				A5E000000000000000000288 /* Localizable.strings */,
+			);
+			path = AspenBroadcast;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -209,11 +393,13 @@
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
 				A5E000000000000000000144 /* Embed Foundation Extensions */,
+				A5E000000000000000000250 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				A5E000000000000000000152 /* PBXTargetDependency */,
+				A5E0000000000000000002A5 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -241,6 +427,24 @@
 			productReference = A5E000000000000000000014 /* AppUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		A5E000000000000000000260 /* AppTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A5E000000000000000000261 /* Build configuration list for PBXNativeTarget "AppTests" */;
+			buildPhases = (
+				A5E000000000000000000251 /* Sources */,
+				A5E000000000000000000252 /* Frameworks */,
+				A5E000000000000000000253 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A5E000000000000000000264 /* PBXTargetDependency */,
+			);
+			name = AppTests;
+			productName = AppTests;
+			productReference = A5E000000000000000000213 /* AppTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		A5E000000000000000000151 /* AspenNotificationService */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A5E000000000000000000161 /* Build configuration list for PBXNativeTarget "AspenNotificationService" */;
@@ -258,6 +462,23 @@
 			productReference = A5E000000000000000000110 /* AspenNotificationService.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		A5E0000000000000000002A0 /* AspenBroadcast */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A5E0000000000000000002A7 /* Build configuration list for PBXNativeTarget "AspenBroadcast" */;
+			buildPhases = (
+				A5E0000000000000000002A2 /* Sources */,
+				A5E0000000000000000002A3 /* Frameworks */,
+				A5E0000000000000000002A4 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AspenBroadcast;
+			productName = AspenBroadcast;
+			productReference = A5E000000000000000000289 /* AspenBroadcast.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -273,6 +494,10 @@
 						ProvisioningStyle = Automatic;
 					};
 					A5E000000000000000000031 = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = 504EC3031FED79650016851F;
+					};
+					A5E000000000000000000260 = {
 						CreatedOnToolsVersion = 27.0;
 						TestTargetID = 504EC3031FED79650016851F;
 					};
@@ -297,6 +522,8 @@
 			targets = (
 				504EC3031FED79650016851F /* App */,
 				A5E000000000000000000151 /* AspenNotificationService */,
+				A5E0000000000000000002A0 /* AspenBroadcast */,
+				A5E000000000000000000260 /* AppTests */,
 				A5E000000000000000000031 /* AppUITests */,
 			);
 		};
@@ -310,8 +537,20 @@
 			dstSubfolderSpec = 13;
 			files = (
 				A5E000000000000000000129 /* AspenNotificationService.appex in Embed Foundation Extensions */,
+				A5E000000000000000000298 /* AspenBroadcast.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A5E000000000000000000250 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				A5E000000000000000000233 /* WebRTC.xcframework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -329,10 +568,18 @@
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
 				A5E000000000000000000127 /* Localizable.strings in Resources */,
 				A5E000000000000000000176 /* InfoPlist.strings in Resources */,
+				A5E000000000000000000295 /* aspen-sound-effects-pack in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A5E000000000000000000053 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A5E000000000000000000253 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -347,6 +594,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A5E0000000000000000002A4 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A5E000000000000000000297 /* Localizable.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -358,8 +613,8 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				A5E000000000000000000001 /* MainViewController.swift in Sources */,
 				A5E000000000000000000002 /* AspenFilesPlugin.swift in Sources */,
+				A5E000000000000000000005 /* FileRegistry.swift in Sources */,
 				A5E000000000000000000004 /* AspenAgePlugin.swift in Sources */,
-				A5E000000000000000000080 /* AspenAudioRoutePlugin.swift in Sources */,
 				A5E000000000000000000088 /* AspenMediaPlugin.swift in Sources */,
 				A5E000000000000000000082 /* AspenUploadsPlugin.swift in Sources */,
 				A5E000000000000000000084 /* UploadCenter.swift in Sources */,
@@ -368,6 +623,29 @@
 				A5E0000000000000000001F1 /* AspenSecretsPlugin.swift in Sources */,
 				A5E000000000000000000121 /* WebPush.swift in Sources */,
 				A5E000000000000000000122 /* PushState.swift in Sources */,
+				A5E000000000000000000229 /* TokenRefresh.swift in Sources */,
+				A5E000000000000000000221 /* CallEngine.swift in Sources */,
+				A5E000000000000000000222 /* CallSnapshots.swift in Sources */,
+				A5E000000000000000000223 /* CallHttp.swift in Sources */,
+				A5E000000000000000000224 /* CallSockets.swift in Sources */,
+				A5E000000000000000000225 /* CallCredentials.swift in Sources */,
+				A5E000000000000000000226 /* CallTracks.swift in Sources */,
+				A5E000000000000000000227 /* CallPeerConnection.swift in Sources */,
+				A5E000000000000000000245 /* CallFiles.swift in Sources */,
+				A5E000000000000000000228 /* CallAudio.swift in Sources */,
+				A5E000000000000000000237 /* CallSystem.swift in Sources */,
+				A5E000000000000000000238 /* CallRoutes.swift in Sources */,
+				A5E000000000000000000243 /* AspenCallPlugin.swift in Sources */,
+				A5E000000000000000000321 /* CallEngines.swift in Sources */,
+				A5E000000000000000000322 /* CallRings.swift in Sources */,
+				A5E000000000000000000231 /* VoiceClient.swift in Sources */,
+				A5E000000000000000000290 /* CallVideo.swift in Sources */,
+				A5E000000000000000000291 /* CallCamera.swift in Sources */,
+				A5E000000000000000000294 /* CallSounds.swift in Sources */,
+				A5E0000000000000000002B4 /* CallScreen.swift in Sources */,
+				A5E0000000000000000002B5 /* ShareAudioDevice.swift in Sources */,
+				A5E0000000000000000002D4 /* BroadcastChannel.swift in Sources */,
+				A5E000000000000000000292 /* RootViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -386,6 +664,32 @@
 				A5E000000000000000000126 /* NotificationService.swift in Sources */,
 				A5E000000000000000000124 /* WebPush.swift in Sources */,
 				A5E000000000000000000125 /* PushState.swift in Sources */,
+				A5E000000000000000000230 /* TokenRefresh.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A5E0000000000000000002A2 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A5E0000000000000000002D6 /* SampleHandler.swift in Sources */,
+				A5E0000000000000000002D5 /* BroadcastChannel.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A5E000000000000000000251 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A5E000000000000000000234 /* CallEngineTests.swift in Sources */,
+				A5E000000000000000000236 /* ToneAudioDevice.swift in Sources */,
+				A5E0000000000000000002C1 /* CallCheck.swift in Sources */,
+				A5E000000000000000000239 /* CallRoutesTests.swift in Sources */,
+				A5E000000000000000000244 /* AspenCallPluginTests.swift in Sources */,
+				A5E000000000000000000293 /* SyntheticVideoCapturer.swift in Sources */,
+				A5E000000000000000000323 /* CallRingsTests.swift in Sources */,
+				A5E000000000000000000296 /* SoftwareSoundPlayer.swift in Sources */,
+				A5E0000000000000000002B7 /* SyntheticScreenCapturer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -401,6 +705,16 @@
 			isa = PBXTargetDependency;
 			target = A5E000000000000000000151 /* AspenNotificationService */;
 			targetProxy = A5E000000000000000000153 /* PBXContainerItemProxy */;
+		};
+		A5E000000000000000000264 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 504EC3031FED79650016851F /* App */;
+			targetProxy = A5E000000000000000000265 /* PBXContainerItemProxy */;
+		};
+		A5E0000000000000000002A5 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A5E0000000000000000002A0 /* AspenBroadcast */;
+			targetProxy = A5E0000000000000000002A1 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -445,6 +759,15 @@
 				A5E000000000000000000174 /* es */,
 			);
 			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+		A5E000000000000000000288 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				A5E00000000000000000028A /* en */,
+				A5E00000000000000000028B /* es */,
+			);
+			name = Localizable.strings;
 			sourceTree = "<group>";
 		};
 /* End PBXVariantGroup section */
@@ -570,13 +893,26 @@
 				DEVELOPMENT_TEAM = L2GS25U79G;
 				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = App/Info.plist;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(SRCROOT)/../../../../../target/aarch64-apple-ios/release",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(SRCROOT)/../../../../../target/aarch64-apple-ios-sim/release",
+				);
 				MARKETING_VERSION = 1.0;
-				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lvoice_client",
+				);
+				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\" -Xcc -fmodule-map-file=$(SRCROOT)/../VoiceClient/VoiceClientFFI.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = com.aspen-chat.client;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -595,12 +931,26 @@
 				DEVELOPMENT_TEAM = L2GS25U79G;
 				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = App/Info.plist;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(SRCROOT)/../../../../../target/aarch64-apple-ios/release",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(SRCROOT)/../../../../../target/aarch64-apple-ios-sim/release",
+				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lvoice_client",
+				);
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/../VoiceClient/VoiceClientFFI.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = com.aspen-chat.client;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
@@ -640,6 +990,57 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = App;
+			};
+			name = Release;
+		};
+		A5E000000000000000000262 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = L2GS25U79G;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/../VoiceClient/VoiceClientFFI.modulemap";
+				PRODUCT_BUNDLE_IDENTIFIER = com.aspen-chat.client.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
+			};
+			name = Debug;
+		};
+		A5E000000000000000000263 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = L2GS25U79G;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/../VoiceClient/VoiceClientFFI.modulemap";
+				PRODUCT_BUNDLE_IDENTIFIER = com.aspen-chat.client.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
 			};
 			name = Release;
 		};
@@ -690,6 +1091,55 @@
 			};
 			name = Release;
 		};
+		A5E0000000000000000002A8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = AspenBroadcast/AspenBroadcast.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = L2GS25U79G;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				INFOPLIST_FILE = AspenBroadcast/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aspen-chat.client.broadcast;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A5E0000000000000000002A9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = AspenBroadcast/AspenBroadcast.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = L2GS25U79G;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				INFOPLIST_FILE = AspenBroadcast/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aspen-chat.client.broadcast;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -720,11 +1170,29 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		A5E000000000000000000261 /* Build configuration list for PBXNativeTarget "AppTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A5E000000000000000000262 /* Debug */,
+				A5E000000000000000000263 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		A5E000000000000000000161 /* Build configuration list for PBXNativeTarget "AspenNotificationService" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				A5E000000000000000000162 /* Debug */,
 				A5E000000000000000000163 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A5E0000000000000000002A7 /* Build configuration list for PBXNativeTarget "AspenBroadcast" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A5E0000000000000000002A8 /* Debug */,
+				A5E0000000000000000002A9 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

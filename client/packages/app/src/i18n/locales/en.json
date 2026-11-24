@@ -521,6 +521,8 @@
     "unnamedMicrophone": "Microphone {index}",
     "unnamedSpeaker": "Speaker {index}",
     "unnamedCamera": "Camera {index}",
+    "frontCamera": "Front camera",
+    "backCamera": "Back camera",
     "camera": "Camera",
     "microphoneLocked": "Your microphones and speakers are listed once Aspen may use the microphone.",
     "allowMicrophone": "Allow microphone",
@@ -621,7 +623,10 @@
     "notPermittedSelf": "It stopped because you can no longer send files in this call.",
     "notPermittedPeer": "It stopped because {handle} can no longer send files in this call.",
     "linksLabel": "Transfers under way",
-    "link": "{sender} is sending a file to {receiver}"
+    "link": "{sender} is sending a file to {receiver}",
+    "offerFailed": "{name} couldn't be offered: {detail}",
+    "receiveFailed": "{name} couldn't be received: {detail}",
+    "dismissFailure": "Dismiss"
   },
   "voice": {
     "listeningOnly": "You can listen here but not speak",
@@ -660,6 +665,9 @@
     "cameraDenied": "Aspen isn't allowed to use your camera. Allow camera access in your browser or system settings, then try again.",
     "cameraFailed": "None of your cameras would start. Close any other app using one, then try again.",
     "cameraUnsent": "Your camera couldn't be sent to the call. Try again, or rejoin the call.",
+    "shareUnsupported": "This device can't share its screen.",
+    "shareFailed": "Your screen couldn't be shared. Try again.",
+    "shareUnsent": "Your screen couldn't be sent to the call. Try again, or rejoin the call.",
     "stateRefusedWait": "You're changing mute or deafen too often, so your last change didn't go through. Try again in {wait}.",
     "stateRefused": "Your last change to mute or deafen didn't go through. Try again, or rejoin the call.",
     "voiceVolume": "Voice volume",
@@ -670,6 +678,8 @@
     "stopSharing": "Stop sharing",
     "sharingMark": "Sharing a screen",
     "screensLabel": "Shared screens",
+    "callPage": "Page {page, number} of {pages, number}",
+    "callPages": "Pages of the call",
     "yourScreen": "Your screen",
     "usersScreen": "{name}'s screen",
     "startCall": "Start a call",
@@ -707,7 +717,6 @@
     "shareGameAudioNobody": "No application is playing sound right now.",
     "shareGameNoAudio": "This platform's OBS cannot capture one application's audio, so the game is shared without sound.",
     "shareLoading": "Screen share loading…",
-    "shareFailed": "Aspen could not get your screens and windows ready to share. Try again, and restart Aspen if it keeps happening.",
     "pickSourceHeading": "What do you want to share?",
     "pickScreens": "Screens",
     "pickWindows": "Windows",
@@ -1061,6 +1070,7 @@
     "license": "License",
     "licenseUndeclared": "See its license text",
     "website": "Website",
+    "sourceArchive": "Source: {file}",
     "showLicense": "License text",
     "standardText": "This package publishes no license file, so this is its license's standard wording.",
     "bundledIn": "As shipped in {release}",
@@ -1894,7 +1904,9 @@
     "confirmDeleteCategory": "Delete category"
   },
   "removeReactor": "Remove {name}'s reaction",
-  "removeSentAttachment": "Remove attachment {name}",
+  "removeSentAttachmentHeading": "Remove {name}?",
+  "removeSentAttachmentHint": "It will be taken off the message for everyone.",
+  "removeSentAttachmentAction": "Remove",
   "notifications": {
     "titleInChannel": "{name} in #{channel} ({community})",
     "poll": "Posted a poll",
@@ -2770,6 +2782,28 @@
     "ready": "A new version of Aspen is ready.",
     "reload": "Reload"
   },
+  "updates": {
+    "title": "Updates",
+    "follow": "Update to",
+    "hint": "Aspen downloads new versions in the background and installs them when you quit it.",
+    "choices": {
+      "stable": "Releases",
+      "beta": "Betas and releases",
+      "off": "Nothing"
+    },
+    "choiceHints": {
+      "stable": "Versions that have finished testing.",
+      "beta": "Each version before it is released, to try it early. Tell us what goes wrong.",
+      "off": "Aspen never contacts its update server. Download new versions from aspen-chat.com yourself."
+    },
+    "lockedAdministrator": "Your administrator has turned off updates on this computer. Ask them about installing new versions.",
+    "lockedInstaller": "Updates were turned off when Aspen was installed. To turn them on, install Aspen again without /DISABLEUPDATES.",
+    "checking": "Checking for updates…",
+    "downloading": "Downloading an update…",
+    "ready": "Aspen {version} is ready. It installs when you quit Aspen.",
+    "failed": "Aspen could not check for updates. It tries again in a few hours.",
+    "restart": "Restart now"
+  },
   "contextMenu": {
     "link": "Link",
     "attachment": "Attachment",
@@ -2777,6 +2811,7 @@
     "openOriginal": "Open original",
     "copyLinkAddress": "Copy link address",
     "copyFileAddress": "Copy file address",
+    "removeAttachment": "Remove attachment",
     "copiedAddress": "Copied the address",
     "joinMuted": "Join muted",
     "markRead": "Mark as read",
@@ -2795,6 +2830,10 @@
     "copiedPicture": "Copied the picture",
     "unreadableFile": "This server's file storage doesn't let the app read files, so this one can't be saved or copied. Its administrators need to let it, as Aspen's operator guide says.",
     "fileFailed": "The file couldn't be read: {problem}"
+  },
+  "attachmentMenu": {
+    "label": "Attachment actions",
+    "longPress": "Long press for attachment actions"
   },
   "pictureMenu": {
     "more": "More options",

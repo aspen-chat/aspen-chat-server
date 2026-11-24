@@ -13,7 +13,9 @@ import {
   allowLoopbackPlainText,
   browserVoiceMedia,
   type CallConnection,
+  type RemoteScreen,
   type Session,
+  type TransferMode,
   type VoiceCallState,
 } from "../src";
 
@@ -41,6 +43,31 @@ export interface SectionReport {
   readonly ssrcs: readonly number[];
 }
 
+/** The call's files as the page sees them (`VoiceCallState.files`), less what a browser alone holds. */
+export interface FilesReport {
+  readonly offers: readonly {
+    readonly id: string;
+    readonly from: string;
+    readonly name: string;
+    readonly size: number;
+    readonly allowDirect: boolean;
+    readonly own: boolean;
+  }[];
+  readonly transfers: readonly {
+    readonly offer: string;
+    readonly peer: string;
+    readonly role: "sender" | "receiver";
+    readonly mode: TransferMode;
+    readonly name: string;
+    readonly size: number;
+    readonly bytes: number;
+    readonly status: string;
+    readonly route: string | null;
+    readonly endedBy: string | null;
+  }[];
+  readonly relayMbps: number | null;
+}
+
 export interface CallReport {
   readonly status: VoiceCallState["status"];
   readonly error: string | null;
@@ -48,6 +75,8 @@ export interface CallReport {
   readonly cameras: readonly string[];
   readonly screens: readonly string[];
   readonly sharing: boolean;
+  /** The others the voice server says are on hold (`VoiceCallState.onHold`). */
+  readonly onHold: readonly string[];
   /** The media sections the server's description has, idle ones among them. */
   readonly sections: readonly SectionReport[];
   /** The media sections of the browser's own answer, as it last applied one. */
@@ -86,6 +115,18 @@ export interface DelayReport {
   readonly playout: number | null;
 }
 
+/**
+ * What a frame of someone's camera or screen, as the browser plays it, looks like: its size,
+ * the mean of its pixels' brightness (0 to 255), and the widest spread among its channels, which
+ * a picture with anything in it has and a black or blank one lacks.
+ */
+export interface CameraSample {
+  readonly width: number;
+  readonly height: number;
+  readonly brightness: number;
+  readonly spread: number;
+}
+
 declare global {
   interface Window {
     aspenCall?: {
@@ -99,11 +140,37 @@ declare global {
       soundOutput(): Promise<AudioContextState | "timedOut">;
       report(): Promise<CallReport>;
       loudness(): Promise<number>;
+      cameraSample(user: string): Promise<CameraSample | null>;
+      screenSample(user: string): Promise<CameraSample | null>;
       sync(streams: readonly string[], delayMs: number, seconds: number): Promise<SyncReport[]>;
       reference(delayMs: number, seconds: number): Promise<SyncReport>;
+      /**
+       * Offers `size` bytes of `pattern` as `name`, for a minute; the offer's id and the SHA-256
+       * of what was offered, as hex.
+       */
+      offerFile(
+        name: string,
+        size: number,
+        allowDirect: boolean,
+      ): Promise<{ offer: string; sha256: string }>;
+      files(): FilesReport;
+      /** Accepts `offer` in `mode`, holding the file in memory for `receivedHash`. */
+      acceptOffer(offer: string, mode: TransferMode): void;
+      /** The SHA-256 of the file received from `peer` for `offer`, as hex, once it has all arrived. */
+      receivedHash(offer: string, peer: string): Promise<string | null>;
       leave(): void;
     };
   }
+}
+
+/** Bytes that are not all alike, so a chunk out of place would show; the phones' tests write the same. */
+function pattern(size: number): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(new ArrayBuffer(size)).map((_, i) => i % 251);
+}
+
+async function sha256(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 allowLoopbackPlainText(true);
@@ -319,6 +386,63 @@ async function measure(
   }));
 }
 
+/** A frame of `shown`'s picture as the browser plays it (`CameraSample`), or `null`. */
+async function sample(shown: RemoteScreen | undefined): Promise<CameraSample | null> {
+  if (shown?.video.kind !== "track") {
+    return null;
+  }
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.srcObject = new MediaStream([shown.video.track]);
+  document.body.append(video);
+  try {
+    await video.play();
+    const painted = await new Promise<boolean>((resolve) => {
+      const timeout = setTimeout(() => {
+        resolve(false);
+      }, 2000);
+      // The second frame, so the first paint's black is never read.
+      video.requestVideoFrameCallback(() => {
+        video.requestVideoFrameCallback(() => {
+          clearTimeout(timeout);
+          resolve(true);
+        });
+      });
+    });
+    if (!painted || video.videoWidth === 0) {
+      return null;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      return null;
+    }
+    context.drawImage(video, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    let sum = 0;
+    let spread = 0;
+    for (let at = 0; at < pixels.length; at += 4) {
+      const r = pixels[at] ?? 0;
+      const g = pixels[at + 1] ?? 0;
+      const b = pixels[at + 2] ?? 0;
+      sum += (r + g + b) / 3;
+      spread = Math.max(spread, Math.abs(r - g), Math.abs(g - b), Math.abs(r - b));
+    }
+    return {
+      width: canvas.width,
+      height: canvas.height,
+      brightness: sum / (pixels.length / 4),
+      spread,
+    };
+  } finally {
+    video.srcObject = null;
+    video.remove();
+  }
+}
+
 window.aspenCall = {
   async join(session, channel) {
     const sessionStore = new MemorySessionStore();
@@ -399,6 +523,17 @@ window.aspenCall = {
     }
     await context.close();
     return peak;
+  },
+  /**
+   * A frame of `user`'s camera as the browser plays it, drawn to a canvas and read back, or
+   * `null` while the call shows no camera of theirs or no frame has arrived within two seconds.
+   */
+  cameraSample(user) {
+    return sample(call?.state.cameras.find((shown) => shown.user === user));
+  },
+  /** As `cameraSample`, of `user`'s shared screen. */
+  screenSample(user) {
+    return sample(call?.state.screens.find((shown) => shown.user === user));
   },
   /**
    * Measures each of `streams` as `measure` does, at once, on the call's connection. A stream
@@ -500,6 +635,52 @@ window.aspenCall = {
       receiver.close();
     }
   },
+  async offerFile(name, size, allowDirect) {
+    if (call === null) {
+      throw new Error("no call");
+    }
+    const bytes = pattern(size);
+    const offer = call.offerFile(new Blob([bytes]), name, allowDirect, 60);
+    return { offer, sha256: await sha256(bytes) };
+  },
+  files() {
+    const files = call?.state.files;
+    return {
+      offers: (files?.offers ?? []).map((o) => ({
+        id: o.id,
+        from: o.from,
+        name: o.name,
+        size: o.size,
+        allowDirect: o.allowDirect,
+        own: o.own,
+      })),
+      transfers: (files?.transfers ?? []).map((t) => ({
+        offer: t.offer,
+        peer: t.peer,
+        role: t.role,
+        mode: t.mode,
+        name: t.name,
+        size: t.size,
+        bytes: t.bytes,
+        status: t.status,
+        route: t.route,
+        endedBy: t.endedBy,
+      })),
+      relayMbps: files?.relayMbps ?? null,
+    };
+  },
+  acceptOffer(offer, mode) {
+    call?.acceptOffer(offer, mode);
+  },
+  async receivedHash(offer, peer) {
+    const transfer = call?.state.files.transfers.find(
+      (t) => t.offer === offer && t.peer === peer && t.role === "receiver",
+    );
+    if (transfer?.file == null) {
+      return null;
+    }
+    return sha256(await transfer.file.arrayBuffer());
+  },
   async report() {
     const state = call?.state;
     return {
@@ -509,6 +690,7 @@ window.aspenCall = {
       cameras: state?.cameras.map((camera) => camera.user) ?? [],
       screens: state?.screens.map((screen) => screen.user) ?? [],
       sharing: state?.sharingScreen ?? false,
+      onHold: state?.onHold ?? [],
       sections: remoteSections(),
       signalling: sockets.at(-1)?.extensions ?? null,
       answered: sectionsOf(

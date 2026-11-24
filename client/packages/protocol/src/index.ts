@@ -1,5 +1,12 @@
 export type { components, paths } from "./generated/openapi";
 export type { ClientMessage, ServerEvent, ServerMessage } from "./generated/events";
+/**
+ * The mobile call engine's snapshot, as its `Engine::state_json` writes it (`voice_client`'s
+ * `CallState`, `call_bridge_schema.json`), which the apps' `NativeCall` reads.
+ */
+export type { CallState as EngineCallState } from "./generated/callBridge";
+/** A video a call asks the voice server for, as the signalling's `watch` names it. */
+export type { WatchedVideo } from "./generated/voiceSignal";
 export {
   AspenClient,
   problemOf,
@@ -379,6 +386,8 @@ export {
   CallSetupError,
   CameraError,
   MicrophoneError,
+  ScreenShareError,
+  shareFailureOf,
   VoiceRequestRefused,
   VoiceServerError,
   DEAD_SERVER_RETRY_MS,
@@ -389,10 +398,16 @@ export {
   REJOIN_DELAY_MAX_MS,
   RESUME_ATTEMPTS,
   RESUME_DELAY_MAX_MS,
+  IDLE_CALL_STATE,
   VoiceCall,
   type AudioSource,
+  type Call,
   type CameraFailure,
   type RemoteScreen,
+  type ShareFailure,
+  trackSource,
+  type VideoFacing,
+  type VideoSource,
   type VoiceCallListener,
   type VoiceCallOptions,
   type VoiceCallState,
@@ -409,16 +424,19 @@ export type {
   ScreenCapture,
   VoiceMedia,
 } from "./voiceMedia";
+export { screenCaptureAvailable } from "./voiceMedia";
 export {
   DEFAULT_OFFER_SECONDS,
   MAX_OFFER_SECONDS,
   MIN_OFFER_SECONDS,
   NO_FILES,
   FileTransfers,
+  type FileFailure,
   type FileSink,
   routeOf,
   type FilesState,
   type OfferState,
+  type PickedFile,
   type TransferLink,
   type TransferMode,
   type TransferRoute,
@@ -426,6 +444,7 @@ export {
   type TransferStatus,
 } from "./transfers";
 export { browserVoiceMedia, canChooseOutput } from "./browserMedia";
+export { lazyBrowserMedia } from "./platform";
 export { playingSound } from "./soundActivity";
 export { nameHueOf, shownApartRole } from "./nameHue";
 export {

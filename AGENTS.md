@@ -47,8 +47,11 @@ explicit direction.
 - **Bot command patterns:** `regex`, with `regex-syntax` parsing each pattern so that only the
   subset JavaScript reads alike is accepted (`app::bot_command::pattern`); see Bots
 - **Attachment previews:** `image` (decoders written in Rust), `fast_image_resize`, `moxcms` (colour
-  profiles), and `webp` (libwebp, built from source) for pictures, and the operator's `ffmpeg` and
-  `ffprobe`, run as processes of their own, for videos' posters; see Attachment previews
+  profiles), and `webp` (libwebp, built from source) for pictures, `resvg` for SVGs, drawn by
+  `aspen-svg-render` (`server/svg_render/`), a program the API server runs for each one under
+  resource limits, behind a seccomp filter it installs on itself (`seccompiler`), with the web
+  client's own fonts (`scripts/svg_fonts.py`), and the operator's `ffmpeg` and `ffprobe`, run as
+  processes of their own, for videos' posters; see Attachment previews
 - **Voice media:** `str0m` in the voice server's `voice_media` crate (`voice_media/`), in its RTP
   mode and as an ICE-lite peer, with DTLS and SRTP through `aws-lc-rs`, so the voice server links no
   OpenSSL: media threads, each holding the WebRTC connections of the calls given to it on one UDP
@@ -172,13 +175,18 @@ or what an operator must open, route, or back up updates it in the same commit.
      `upload_url_ttl_seconds`. Clients upload straight to storage, so `public_endpoint` must be
      reachable from every client and allow their origins (`public_url`'s, and the desktop and mobile
      apps') by CORS.
+   - `[media.directory]` — the files in a directory of this machine instead (`path`), for a
+     deployment of one API server, which serves them itself at `public_base_url`, an origin of their
+     own that is never `public_url`'s (`app::media_store::Directory`, `api::media`)
    - `[media] max_attachment_bytes` — the largest attachment anyone may upload (256 MiB by default),
      which upload URLs are signed for; files a browser could run are stored and served as
      `application/octet-stream` (`app::attachment::INLINE_TYPES`)
    - `[media.previews]` — `make` (whether this server makes previews; every server queues them),
      `concurrency`, `max_picture_bytes` and `max_picture_pixels`, `ffmpeg` and `ffprobe` (the
-     programs that take videos' posters; empty, none are taken), `max_video_bytes`, and
-     `ffmpeg_memory_mib` (the address space each run of them may map); see Attachment previews
+     programs that take videos' posters; empty, none are taken), `max_video_bytes`,
+     `ffmpeg_memory_mib` (the address space each run of them may map), `svg_renderer` and
+     `svg_fonts` (the program that draws SVGs and the fonts it draws their text in; empty, none are
+     drawn), `max_svg_bytes`, and `svg_memory_mib`; see Attachment previews
    - `[limits] max_communities_per_user` — the most communities one user may belong to (500 by
      default); it bounds what an event stream connection reads and how far a profile change fans
      out. `max_event_streams_per_user` (20) and `max_event_streams_per_address` (200) cap the event
@@ -282,11 +290,13 @@ or what an operator must open, route, or back up updates it in the same commit.
 
    This writes `openapi.yaml`, `event_schema.json`, and `federation_schema.json` (what deployments
    exchange; see Federation) to the working directory and then exits. The voice server's
-   `--gen-signal-schema` writes `voice_signal_schema.json` the same way. Both files are gitignored;
-   the client's code generator (`pnpm codegen` in `client/`) reads them from the repository root and
-   can get them itself: from CI's `schemas` artifact, through a signed-in GitHub CLI, when the
-   servers are as they were at a commit CI built, and otherwise by running both servers. Regenerate
-   them whenever API types change.
+   `--gen-signal-schema` writes `voice_signal_schema.json` the same way, and the mobile call
+   engine's `cargo run -p voice_client --bin call-bridge-schema` writes `call_bridge_schema.json`
+   (the snapshot the apps' web views read of it, `voice_client::state::CallState`). All of them are
+   gitignored; the client's code generator (`pnpm codegen` in `client/`) reads them from the
+   repository root and can get them itself: from CI's `schemas` artifact, through a signed-in GitHub
+   CLI, when the Rust code is as it was at a commit CI built, and otherwise by running the
+   generators. Regenerate them whenever API types change.
 
 5. Build servers that run elsewhere, on x86-64 or 64-bit ARM (a Raspberry Pi 5, say), on an x86-64
    Linux machine:
@@ -312,6 +322,22 @@ or what an operator must open, route, or back up updates it in the same commit.
    by hand. Every ARM build sets `JEMALLOC_SYS_WITH_LG_PAGE=16`: jemalloc fixes its page size when
    compiled, a Raspberry Pi 5 boots a 16 KiB-page kernel by default, and a jemalloc built for 4 KiB
    pages aborts at startup there, while 64 KiB pages serve every smaller kernel page size.
+
+   `scripts/package_ul.py --arch ARCH` makes Ultra Lite as it is released, one file in
+   `target/ul/<arch>/aspen-ul`: the baseline build of `aspen-ul` with its runtime appended, the
+   bundled PostgreSQL (built from source against the same sysroot once per version, into
+   `target/ul/<arch>/`; `--postgres-version` bundles another), the built web client, and the SVG
+   renderer with the fonts `scripts/svg_fonts.py` builds into `target/svg-fonts/`. `--binary` packs
+   a binary already built, a debug one for development, with the `aspen-svg-render` beside it; it
+   also needs `make`, `patchelf`, and `zstd` (see Ultra Lite). `--postgres-only` builds the
+   PostgreSQL alone and prints where it is, which a build of `aspen-ul` runs with `--runtime` (a
+   directory holding it as `pgsql/`, a web client as `web-client/`, and the renderer and its fonts
+   as `svg-render/`). `scripts/check_ul.py --ul target/ul/<arch>/aspen-ul` checks a package as an
+   operator runs it, on a Debian 12 machine under systemd in a container of its own: install, init
+   with a certificate, the plain HTTP redirect, restarts and a crash, backup and restore, an upgrade
+   to another runtime, and export.
+   `scripts/check_ul_export.py --ul BIN [--runtime DIR] --bin target/debug` checks that a deployment
+   leaves Ultra Lite whole, into a full deployment on services of its own.
 
 6. Run two deployments that federate, for developing federation:
 
@@ -352,13 +378,20 @@ or what an operator must open, route, or back up updates it in the same commit.
    ```
 
    It migrates a database of its own, runs a NATS of its own, starts both servers on ports of their
-   own (a development stack keeps running beside it), registers and signs in a user, joins a call
-   through the voice server, reads both metrics endpoints, runs `estimate-capacity`, and checks that
-   a voice server whose id is not registered is listed in the fleet and stops when started, then
-   drops the database. `scripts/stack.py` is the deployment both this and the next check run
-   against, serving a stand-in web client (`scripts/web_client.py`), with a WebSocket client of the
-   standard library. In a worktree, set `COMPOSE_PROJECT_NAME` to the main checkout's directory name
-   so they find its running services.
+   own (a development stack keeps running beside it), registers and signs in a user, has an SVG's
+   preview drawn (with the `aspen-svg-render` of `--bin` and the fonts in `target/svg-fonts/`, or
+   those `ASPEN_SVG_FONTS` names), joins a call through the voice server, reads both metrics
+   endpoints, runs `estimate-capacity`, and checks that a voice server whose id is not registered is
+   listed in the fleet and stops when started, then drops the database. `scripts/stack.py` is the
+   deployment both this and the next check run against, serving a stand-in web client
+   (`scripts/web_client.py`), with a WebSocket client of the standard library. In a worktree, set
+   `COMPOSE_PROJECT_NAME` to the main checkout's directory name so they find its running services.
+   With `--ul`, this check, `check_permissions.py`, `check_mana.py`, and `check_calls.py` run
+   against Ultra Lite instead (`stack.UlStack`): `aspen-ul` from `--bin`, run with the PostgreSQL
+   `scripts/package_ul.py --postgres-only` built for this machine (`--ul-postgres` names another),
+   keeping its files in its data directory, and needing no service. A check of what only one kind of
+   deployment has says so and checks nothing there (the permissions check's Valkey losing presence
+   keys, the smoke check's `estimate-capacity`).
 
    Check that changes to access reach everything already open:
 
@@ -408,6 +441,35 @@ or what an operator must open, route, or back up updates it in the same commit.
    client's dependencies installed, Playwright's Chromium and Firefox
    (`pnpm --filter @aspen/app exec playwright install chromium firefox`), and a sound server
    (PulseAudio, or PipeWire's), without which Firefox plays and records only silence.
+
+   Check the mobile call engine (`voice_client/`) with its iOS layer on a Mac's simulator or on an
+   iPhone paired with the Mac, or its Android layer on the emulator here or on a phone attached by
+   USB:
+
+   ```
+   scripts/check_mobile_call.py --platform ios --bin target/debug --build
+   scripts/check_mobile_call.py --platform ios --bin target/debug --build --device <udid>
+   scripts/check_mobile_call.py --platform android --bin target/debug --build --avd aspen-test
+   scripts/check_mobile_call.py --platform android --bin target/debug --build --device <serial>
+   ```
+
+   It runs a deployment here, reaches it from the simulator's or emulator's loopback (SSH tunnels to
+   the Mac, `adb reverse` to the emulator or the Android phone), and runs the app's tests of the
+   engine (`CallEngineTests` on iOS, `CallEngineTest` on Android) and of the web view's bridge to it
+   (`AspenCallPluginTests`, `AspenCallPluginTest`, driving the `AspenCall` plugin from the app's own
+   page) against it, with a browser here as the second participant; with `--avd` it starts the
+   emulator headless, and with `--device` (an Android phone's serial from `adb devices`, never an
+   emulator's) it builds the engine for the phone's ABI, expects the browser to hear the phone's
+   live microphone rather than an emulator's silence, and runs `CallDeviceTest` too, what only a
+   phone can show: the earpiece and loudspeaker routes with the proximity wake lock, the call
+   through the screen off and Doze, and a ring on the locked screen answered and declined. Whichever
+   it drives, every `adb` and Gradle command is pinned to it (`ANDROID_SERIAL`), so whatever else is
+   attached is never touched. On iOS, `--device` (an iPhone's UDID from
+   `xcrun devicectl list devices` on the Mac) serves the deployment and the helper to the phone over
+   TLS at this machine's address on the network it shares with the Mac, with a certificate from the
+   development authority the phone must trust (`scripts/dev_ca.py profile`), builds and signs the
+   app and its tests for a device, and expects what a phone's CallKit and microphone give
+   (`client/docs/architecture/ios-app.md`, The proof, and `android-builds.md`, The call engine).
 
 9. Watch the API server's async tasks with [tokio-console](https://github.com/tokio-rs/console),
    which shows each task's busy and idle time, how often it is woken, and which have waited longest,
@@ -459,62 +521,73 @@ docker build -f deploy/docker/Dockerfile --target api -t aspen-api .
 docker build -f deploy/docker/Dockerfile --target voice -t aspen-voice .
 ```
 
-`api` holds `aspen-chat-server`, `aspen-migrate`, the web client, `curl`, and the box's tool
-(`/usr/share/aspen`), and no ffmpeg; `voice` holds `voice_server` and `curl`. Both read their
-configuration from `/etc/aspen`. `deploy/box/aspen-box` (Python 3.9's standard library alone,
-`deploy/box/aspen_box/`) runs a whole small deployment on one Linux machine with Docker Compose:
-every service on loopback behind Caddy, PostgreSQL and storage each bundled (storage as Garage) or
-kept elsewhere, voice servers on other machines (each a box of its own, `init-voice`, reaching NATS
-over TLS from the box's own authority), upgrades that start the new API server beside the old,
-backups, `export` (the database and people's files, for a deployment that replaces the box), and
-`doctor`, which checks the machine, DNS, certificates, what plain HTTP is answered with, and the
-storage's read path and says what to fix; `scripts/check_box.py` checks all of it against built
-images. `deploy/aws/` is an OpenTofu configuration for a whole deployment on AWS, and
-`deploy/aws-single/` runs the box on one AWS machine with its files in S3, releasing through Session
-Manager; both are prototypes that have been planned (`tofu test` in each, which needs no account)
-and never applied. All three write `aspen.toml`, `voice_server.toml`, and NATS's configuration from
-`deploy/templates/`, which hold only `${name}` placeholders so that OpenTofu and `aspen-box` fill
-them alike: a setting a deployment cannot start without is added there and to each caller.
-`deploy/aws/migrate.py` moves a box to the larger configuration: a box from `aws-single` hands over
-its bucket and read path (`media_bucket`, the media module's `handed_over`), any other has its files
-copied from its export, and both have their database restored from a dump, so whatever a deployment
-keeps outside PostgreSQL and the bucket must be added to `aspen-box export` and that move. See
-`deploy/README.md`, and `docs/architecture/operations/deploying-from-files-design-notes.md` for why
-it is the way it is.
+`api` holds `aspen-chat-server`, `aspen-migrate`, the web client, `aspen-svg-render` and its fonts,
+and `curl`, and no ffmpeg; `voice` holds `voice_server` and `curl`. Both read their configuration
+from `/etc/aspen`. `deploy/aws/` is an OpenTofu configuration for a whole deployment on AWS, a
+prototype that has been planned (`tofu test`, which needs no account) and never applied. It writes
+`aspen.toml`, `voice_server.toml`, and NATS's configuration from `deploy/templates/`, which hold
+only `${name}` placeholders: a setting a deployment cannot start without is added there and to
+`deploy/aws`. `deploy/aws/migrate.py` moves an Ultra Lite deployment there, its database restored
+from its export's dump and its files uploaded by `storage import`, so whatever a deployment keeps
+outside PostgreSQL and its files must be added to `aspen-ul export` and that move. A whole
+deployment on one machine is Ultra Lite (above, and see Ultra Lite). See `deploy/README.md`, and
+`docs/architecture/operations/deploying-from-files-design-notes.md` for why it is the way it is.
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request: `cargo fmt --check`,
-`cargo clippy -- -D warnings`, and the workspace tests on x86-64; the example plugins' format,
-lints, tests, and builds for `wasm32-wasip2` (`plugins/word_filter`, `plugins/forum`,
-`plugins/calendar`, and `plugins/blackjack`, each a workspace of its own), whose copies of
-`views/bridge.js` must be the same; the debug servers, built once in a job of their own (`servers`),
-which writes the API, event, and signalling schemas the client, Android, Windows, macOS, iOS, and
-Flatpak jobs wait for, and which every job that runs those servers unpacks
+`.github/workflows/ci.yml` runs on every push to `main`, every pull request, and every `client-v*`
+tag, from which it also publishes the signed Windows installer and its update feed
+(`publish-windows`) and the Flatpak to Aspen's Flatpak repository (`publish-flatpak`;
+`client/docs/architecture/desktop-updates.md`): `cargo fmt --check`, `cargo clippy -- -D warnings`,
+and the workspace tests on x86-64, with the fonts SVG previews' text is drawn in built once from the
+client's packages (`svg-fonts`) for them, the smoke checks, and Ultra Lite's packages; the example
+plugins' format, lints, tests, and builds for `wasm32-wasip2` (`plugins/word_filter`,
+`plugins/forum`, `plugins/calendar`, and `plugins/blackjack`, each a workspace of its own), whose
+copies of `views/bridge.js` must be the same; the debug servers, built once in a job of their own
+(`servers`), which writes the API, event, and signalling schemas the client, Android, Windows,
+macOS, iOS, and Flatpak jobs wait for, and which every job that runs those servers unpacks
 (`.github/actions/debug-servers`) rather than building them again; the client's format
 (`pnpm format:check`), typecheck, lint, and tests, with its browser tests on Chromium (a desktop and
-a phone) split across six runners; the Android app's build, its unit tests, and its device tests on
-an emulator, the debug APK kept as an artifact (`client/docs/architecture/android-builds.md`); the
-desktop app's Flatpak, built with `package:flatpak`, installed, and its capture helper asked what it
-can capture inside the sandbox; on macOS, the capture helper's lints and tests, the iOS app built
-for the simulator with the extension's Web Push check, and on a pull request an unsigned dmg, while
-`main` builds signed dmgs, sent to Apple's notary service without waiting, and an App Store build
-for TestFlight from the `apple-signing` environment (`client/docs/architecture/apple-builds.md`);
+a phone) split across six runners; Google's WebRTC built from source for Android on `ubuntu-24.04`
+and for iOS on `macos-26` by `scripts/webrtc_build.py` at the milestone it pins, in a job per
+platform (`webrtc-android`, `webrtc-ios`) that the Android and iOS jobs wait for, the archive and
+the framework cached by that milestone and the script's text and kept as artifacts
+(`docs/development/webrtc-build.md`); the call engine (`voice_client/`) built on them for every
+target the apps ship by the two `call_engine.py` scripts, its Kotlin bindings checked on the JVM
+(`voice_client/bindings-check/kotlin.sh`) and its Swift bindings on the Mac (`swift.sh`); the
+Android app's build with the engine in, its unit tests, the APK checked to carry the engine and
+WebRTC for each ABI and kept as an artifact, and its device tests on an emulator
+(`client/docs/architecture/android-builds.md`); the engine proved in a call on an emulator against a
+deployment of its own, run on the debug servers (`scripts/check_mobile_call.py --platform android`,
+in `android-call`), while the iOS half of that check needs Docker beside the simulator and is run
+from a development machine; the desktop app's Flatpak, built with `package:flatpak`, installed, and
+its capture helper asked what it can capture inside the sandbox; on macOS, the capture helper's
+lints and tests, the iOS app built for the simulator with the engine in and the extension's Web Push
+check, and on a pull request an unsigned dmg, while `main` builds signed dmgs, sent to Apple's
+notary service without waiting, and an App Store build for TestFlight from the `apple-signing`
+environment (`client/docs/architecture/apple-builds.md`);
 `scripts/dev_federation.py up --start-services`, `check`, and `scripts/dev_push.py` against the
-debug servers; both AWS configurations' `tofu test`, `scripts/check_media_prefixes.py` (every list
-of the public media prefixes against the server's, `media_store::PublicPrefix`), and
-`scripts/check_box.py` against images built in the job; an ARM build in a `debian:bookworm`
-container on GitHub's arm64 runner, and the workspace's tests in another; the baseline build script
-on x86-64 for both architectures; and `scripts/smoke_servers.py` against all three builds, the ARM
-ones on an arm64 runner, each kept as an artifact; `scripts/check_permissions.py`,
-`scripts/check_nats_memory.py`, `scripts/check_mana.py`, and `scripts/check_calls.py` run against
-the debug servers, each on a runner of its own, the first split across three (`--shard`) and
-building and installing the example plugins, the last calling between Chromium and Firefox through
-Playwright. Lints, tests, and checks run on runners of their own, so a run takes about as long as
-its longest job, and Rust caches are saved from `main` alone: the repository's caches share 10 GB,
-and every pull request reads `main`'s. Every job runs the toolchain `rust-toolchain.toml` pins,
-which lists the `wasm32-wasip2` target the example plugins need, so rustup installs both wherever
-the repository is built. Clippy warnings fail the build.
+debug servers; the AWS configuration's `tofu test` and `scripts/check_media_prefixes.py` (every list
+of the public media prefixes against the server's, `media_store::PublicPrefix`); both images built,
+each server started in its own; an ARM build in a `debian:bookworm` container on GitHub's arm64
+runner, and the workspace's tests in another; the baseline build script on x86-64 for both
+architectures; and `scripts/smoke_servers.py` against all three builds, the ARM ones on an arm64
+runner, each kept as an artifact; `scripts/check_permissions.py`, `scripts/check_nats_memory.py`,
+`scripts/check_mana.py`, and `scripts/check_calls.py` run against the debug servers, each on a
+runner of its own, the first split across three (`--shard`) and building and installing the example
+plugins, the last calling between Chromium and Firefox through Playwright; Ultra Lite's debug build
+run through the permissions and calls checks too (`--ul`), and through `scripts/smoke_servers.py`,
+`scripts/check_mana.py`, and `scripts/check_ul_export.py` in a job of their own, with the bundled
+PostgreSQL built once (`ul-postgres`) and unpacked where `package_ul.py` builds it
+(`.github/actions/ul-postgres`); and Ultra Lite packaged for both architectures from the baseline
+builds and the built web client (`web-client`), each package run through `scripts/check_ul.py` on a
+runner of its architecture and kept as an artifact. A tag `v*` runs the whole workflow and then
+publishes the two packages and their `SHA256SUMS` as the tag's GitHub release (`release`). Lints,
+tests, and checks run on runners of their own, so a run takes about as long as its longest job, and
+Rust caches, and the bundled PostgreSQL's build, are saved from `main` alone: the repository's
+caches share 10 GB, and every pull request reads `main`'s. Every job runs the toolchain
+`rust-toolchain.toml` pins, which lists the `wasm32-wasip2` target the example plugins need, so
+rustup installs both wherever the repository is built. Clippy warnings fail the build.
 
 The version of every action a workflow uses (`uses: actions/checkout@v7`), and of anything else a
 workflow pins (a runner image, a Node.js or Java release), is looked up when it is written or
@@ -532,7 +605,7 @@ commit, or an annotated tag to follow to it with `git/tags/<sha>`.
 `.github/workflows/images.yml` publishes both images to the GitHub Container Registry
 (`ghcr.io/aspen-chat/aspen-api` and `aspen-voice`) for x86-64 and 64-bit ARM, each built on a runner
 of its architecture: every push to `main` as `main` and its commit's first twelve characters, and
-every tag `v*` as itself. The box and both AWS configurations run them by tag.
+every tag `v*` as itself. The AWS configuration runs them by tag.
 
 `.github/workflows/emoji-font.yml` runs every week: when `googlefonts/noto-emoji` has changed its
 fonts, it rebuilds the client's bundled emoji fonts with `client/scripts/noto_emoji.py update` and
@@ -567,8 +640,9 @@ Operator subcommands read the same configuration, log to stderr, and exit:
 `admin grant|revoke|list|allow|deny`, `invites create|list|revoke`, `settings show|set`, and
 `documents show|set|withdraw`, described under Administration, `communities unowned|set-owner`,
 under Roles and permissions, `jobs list|retry|cancel`, under Jobs,
-`attachments purge --message|--attachment`, under Reports, `voice-servers list|add|set|remove`,
-under Voice, `identity-providers list|add|set|remove`, under Identity providers,
+`attachments purge --message|--attachment`, under Reports, `storage import`, under Ultra Lite,
+`voice-servers list|add|set|remove`, under Voice, `identity-providers list|add|set|remove`, under
+Identity providers,
 `federation status|list|add|remove|contact|accept-key|list-add|list-remove|rotate-key --planned|--compromised`,
 under Federation, and `plugins install|list|show|settings|mode|order|enable|disable|remove|purge`,
 under Plugins.
@@ -815,17 +889,22 @@ The server is split into three layers, each a crate of its own:
   `cargo run -p aspen-migrate -- up`, and then running `diesel print-schema > src/schema.rs` from
   `server/schema/`.
 
-`server/src/` is the `aspen-chat-server` binary itself: `main.rs`, the listener's connection limits
-(`connections`), and the operator subcommands (`operator`). Beneath `app` are crates that need
-nothing of it, each re-exported from the `app` module that uses it, so a path through `app` names it
-wherever it lives:
+`server/src/` is the `aspen-chat-server` package: its process (`main.rs`: the allocator, command
+line, logging, and runtime) and a library the process runs and other processes can share, the
+listener (`serve`, with its connection limits in `connections`) and the operator subcommands
+(`run_command`, `operator`). `server/ul/` is `aspen-ul`, a deployment in one program, which runs
+that library, the API, and the voice server inside one process (see Ultra Lite). Beneath `app` are
+crates that need nothing of it, each re-exported from the `app` module that uses it, so a path
+through `app` names it wherever it lives:
 
 - `aspen_wire` (`server/wire/`): what the server and its clients exchange, the IDs, and the SQL
   trait macros (`wire_name_traits!` and the rest).
 - `aspen_locale` (`server/locale/`): the catalogue, `t!`, and each request's language
   (`app::locale`).
-- `aspen_previews` (`server/previews/`): decoding, resizing, and encoding attachments' previews, and
-  videos' posters.
+- `aspen_previews` (`server/previews/`): decoding, resizing, and encoding attachments' previews,
+  running the SVG renderer, and videos' posters. It names `aspen_svg_render` (`server/svg_render/`)
+  without its `render` feature, for the protocol alone; with it, that crate is the program
+  `aspen-svg-render`, which needs nothing of the workspace.
 - `aspen_search_text` (`server/search_text/`, `app::search::search_text`): what a message is
   searched by, its content with a space between every two words written without one, which
   `aspen-migrate` uses too.
@@ -842,6 +921,17 @@ wherever it lives:
   machine without a family leaves out.
 - `aspen_tls` (`tls/`, shared with the voice server): each service's TLS files, NATS connections
   made with them, and the warning for NATS reached without TLS.
+- `aspen_bus` (`bus/`): the message bus behind Aspen's own types (subjects, streams and their
+  consumers, key-value buckets), which `GlobalServerContext::bus` and `app::events::Publishing` hand
+  out, shared with the voice server, `aspen_limits`, and `aspen-bench`; NATS JetStream is
+  `aspen_bus::Bus::Nats`, and of their code only what connects names `async_nats`; `Bus::Memory`
+  holds the same in the process, for a deployment of one API server.
+- `aspen_ephemeral` (`server/ephemeral/`): the short-lived state every API server shares behind
+  Aspen's own types (keys that expire, counters, sets, pipelines, and each Lua script as a method of
+  its own: rate limit buckets, channel mana, attention, attempt counts, badges), which
+  `GlobalServerContext::ephemeral` hands out; Valkey is `aspen_ephemeral::Ephemeral::Valkey`, and of
+  `app` only `context`, which builds the client, names `fred`; `Ephemeral::Memory` holds the same in
+  the process, bounded in bytes, for a deployment of one API server.
 - `aspen_outbound` (`server/outbound/`, `app::outbound`) and `aspen_link_preview`
   (`server/link_preview/`): requests to other hosts, and fetching and reading pages for link
   previews.
@@ -915,9 +1005,9 @@ a NATS stream or subject, or a client package updates them in the same commit.
 - `docs/architecture/federation/index.md` — every phase of federation: identity and keys, gates and
   lists, the directory, signing in abroad, protocol versions, DMs across deployments, and standing
 - `docs/architecture/push.md` — waking phones through Web Push
-- `docs/architecture/attachment-previews/index.md` — previews of pictures and videos' posters, how
-  they are made and queued, messages held for them, and messages sent while their files are still
-  uploading
+- `docs/architecture/attachment-previews/index.md` — previews of pictures, SVGs drawn behind a
+  sandbox, and videos' posters, how they are made and queued, messages held for them, and messages
+  sent while their files are still uploading
 - `docs/architecture/channel-mana/index.md` — channel mana: the budget a busy channel spends as
   messages are posted, its pools, costs, and settings, the queue of what waits for it, by rank and
   tenure, and its drainer, Bypass channel mana, and the bar viewers see
@@ -948,6 +1038,8 @@ a NATS stream or subject, or a client package updates them in the same commit.
   queue without expiring, and failed ones kept for their author
 - `docs/architecture/roles-and-permissions/index.md` — community permissions, roles, overrides,
   ranking, bans, large communities, and member search
+- `docs/architecture/ul/index.md` — Ultra Lite (`aspen-ul`): a whole deployment in one program, its
+  bundled PostgreSQL, the in-process bus, store, and voice server, and its data directory
 - `docs/architecture/web-client/index.md` — the web client every API server serves at `public_url`,
   its files and caching, and its pages' Open Graph tags: the deployment's, and an invite's
   community's
@@ -1421,6 +1513,11 @@ when reviewing.
     that exists, a field present and null), never the absence of a log phrase or of an error.
     Confirm the setup did what the scenario needs before judging the outcome, and refuse an input
     the check does not know (a scenario name, a status) rather than pass on it.
+14. **What correctness or security needs kept lives in PostgreSQL.** Valkey is never durable: it
+    restarts, fails over, and is emptied, so it holds only what may vanish, counters that may reset
+    and records whose loss means a retry. A record that keeps something from being used twice, or a
+    count whose loss hands a guesser a fresh allowance, is a row (`app::used_once`,
+    `app::attempt_count`), with an index on when it ends and a sweep.
 
 ## Comments document the current code, not its history
 

@@ -1,23 +1,27 @@
 /**
  * Generates TypeScript from the server's machine-readable API descriptions.
  *
- * Inputs (repository root, both gitignored, both produced by
+ * Inputs (repository root, all gitignored; the first two produced by
  * `cargo run -p aspen-chat-server -- --gen-openapi-schema`):
  *   - openapi.yaml        REST API
  *   - event_schema.json   JSON Schema (draft 2020-12) of the WebSocket protocol: `ClientMessage`,
  *                         `ServerMessage`, and the `ServerEvent` union they carry
  *   - voice_signal_schema.json  JSON Schema of the voice server's signalling frames, produced by
  *                         `cargo run -p voice_server -- --gen-signal-schema`
+ *   - call_bridge_schema.json  JSON Schema of the mobile call engine's snapshot, which the apps'
+ *                         web views read of it, produced by
+ *                         `cargo run -p voice_client --bin call-bridge-schema`
  *
  * Outputs (src/generated/, gitignored):
  *   - openapi.ts          `paths` and `components` types consumed by openapi-fetch
  *   - events.ts           `ClientMessage`, `ServerMessage`, `ServerEvent`, and the record types
  *   - event_schema.json   verbatim copy, loaded by the runtime validator in ../src/events.ts
  *   - voiceSignal.ts      `ClientMessage` and `ServerMessage` of the voice signalling protocol
+ *   - callBridge.ts       `CallState` and its parts, as the mobile apps' `NativeCall` reads them
  *
  * Usage: `pnpm codegen [--regen]`. When an input is missing, or `--regen` asks for them afresh so
  * the client never builds against a stale description, they are fetched from CI if it wrote them
- * for this checkout's server (`schemasFromCi`), and otherwise the servers are asked to produce
+ * for this checkout's Rust code (`schemasFromCi`), and otherwise its generators are asked to produce
  * them, which needs a Rust toolchain. Consuming them needs neither.
  */
 
@@ -35,6 +39,7 @@ const repoRoot = resolve(here, "../../../..");
 const openapiPath = resolve(repoRoot, "openapi.yaml");
 const eventSchemaPath = resolve(repoRoot, "event_schema.json");
 const voiceSchemaPath = resolve(repoRoot, "voice_signal_schema.json");
+const callBridgeSchemaPath = resolve(repoRoot, "call_bridge_schema.json");
 const outDir = resolve(here, "../src/generated");
 
 const banner = `/* eslint-disable */
@@ -46,11 +51,16 @@ const banner = `/* eslint-disable */
 `;
 
 /** The inputs, by their names at the repository root and in CI's `schemas` artifact. */
-const SCHEMA_FILES = ["openapi.yaml", "event_schema.json", "voice_signal_schema.json"] as const;
+const SCHEMA_FILES = [
+  "openapi.yaml",
+  "event_schema.json",
+  "voice_signal_schema.json",
+  "call_bridge_schema.json",
+] as const;
 
 /**
  * What cannot change the schemas: the client and the documentation. A checkout that differs from
- * a commit only here has that commit's schemas.
+ * a commit only here has that commit's schemas, which the servers and the call engine write.
  */
 const OUTSIDE_THE_SERVERS = [":(exclude)client", ":(exclude)docs", ":(exclude,glob)**/*.md"];
 
@@ -198,6 +208,11 @@ function regenerateServerSchemas(): void {
     cwd: repoRoot,
     stdio: "inherit",
   });
+  console.log("codegen: running the call engine's schema generator via cargo");
+  execFileSync("cargo", ["run", "-p", "voice_client", "--bin", "call-bridge-schema"], {
+    cwd: repoRoot,
+    stdio: "inherit",
+  });
 }
 
 /**
@@ -272,13 +287,28 @@ async function generateVoiceSignal(): Promise<void> {
   await writeFile(resolve(outDir, "voiceSignal.ts"), source);
 }
 
+async function generateCallBridge(): Promise<void> {
+  const raw = await readFile(callBridgeSchemaPath, "utf8");
+  const schema = JSON.parse(raw) as JSONSchema;
+  const compilable = liftRefSiblings(schema) as JSONSchema;
+  const source = await compile(compilable, "CallState", {
+    bannerComment: banner,
+    additionalProperties: false,
+    strictIndexSignatures: true,
+    unknownAny: true,
+    cwd: dirname(callBridgeSchemaPath),
+    $refOptions: { resolve: { external: false } },
+  });
+  await writeFile(resolve(outDir, "callBridge.ts"), source);
+}
+
 async function main(): Promise<void> {
   const regen = process.argv.includes("--regen");
-  const missing =
-    !existsSync(openapiPath) || !existsSync(eventSchemaPath) || !existsSync(voiceSchemaPath);
-  if (regen || missing) {
-    if (missing) {
-      console.log(`codegen: ${openapiPath}, ${eventSchemaPath}, or ${voiceSchemaPath} is missing`);
+  const inputs = [openapiPath, eventSchemaPath, voiceSchemaPath, callBridgeSchemaPath];
+  const missing = inputs.filter((path) => !existsSync(path));
+  if (regen || missing.length > 0) {
+    if (missing.length > 0) {
+      console.log(`codegen: ${missing.join(", ")} missing`);
     }
     if (!schemasFromCi()) {
       try {
@@ -286,17 +316,22 @@ async function main(): Promise<void> {
       } catch (error) {
         console.error(
           "codegen: could not run the server's schema generator. Install a Rust toolchain, or " +
-            "produce openapi.yaml, event_schema.json, and voice_signal_schema.json at the " +
-            "repository root some other way.",
+            "produce openapi.yaml, event_schema.json, voice_signal_schema.json, and " +
+            "call_bridge_schema.json at the repository root some other way.",
         );
         throw error;
       }
     }
   }
   await mkdir(outDir, { recursive: true });
-  await Promise.all([generateOpenApi(), generateEvents(), generateVoiceSignal()]);
+  await Promise.all([
+    generateOpenApi(),
+    generateEvents(),
+    generateVoiceSignal(),
+    generateCallBridge(),
+  ]);
   console.log(
-    `codegen: wrote openapi.ts, events.ts, event_schema.json, voiceSignal.ts to ${outDir}`,
+    `codegen: wrote openapi.ts, events.ts, event_schema.json, voiceSignal.ts, callBridge.ts to ${outDir}`,
   );
 }
 

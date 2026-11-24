@@ -12,12 +12,16 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
+        <!-- A call's picture may go on in the system's picture-in-picture window as the user leaves
+             (call/AspenCallPlugin.kt); the configuration changes named keep the activity, and so
+             the call's page, through the shrink and the turn. -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
+            android:supportsPictureInPicture="true"
             android:exported="true">
 
             <intent-filter>
@@ -34,6 +38,22 @@
             </intent-filter>
 
         </activity>
+
+        <!-- A DM's call ringing the phone, shown over the lock screen with the screen turned on
+             (call/IncomingCallActivity.kt): the incoming call notification's full-screen intent
+             opens it, in a task of its own that the recents never list. The app's own activity
+             above shows nothing over the lock screen. A build without the call layer has no such
+             class, and posts no notification that would open it. -->
+        <activity
+            android:name=".call.IncomingCallActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/AppTheme.IncomingCall"
+            android:turnScreenOn="true" />
 
         <!-- Every FCM message comes here, and the push plugin's own service is removed: this one
              shows the relay's pushes (spec/push.md) and hands the rest to the plugin. -->
@@ -66,6 +86,15 @@
             </intent-filter>
             <meta-data android:name="photopicker_activity:0:required" android:value="" />
         </service>
+        <!-- Keeps the process alive for the length of a call the call engine holds, with the
+             ongoing call's notification (call/CallService.kt), of the camera's kind too while the
+             call's camera is on, and of the media projection's while the screen is shared. A
+             build without the call layer (client/docs/architecture/android-builds.md) has no such
+             class and never starts it. -->
+        <service
+            android:name=".call.CallService"
+            android:exported="false"
+            android:foregroundServiceType="phoneCall|microphone|camera|mediaProjection" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -102,4 +131,17 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- The call engine's calls are the app's own calls in Telecom (call/CallTelecom.kt), and
+         the service that keeps the process alive for one is of the two kinds a call is
+         (call/CallService.kt). -->
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- A DM call ringing the phone shows its call notification over the lock screen
+         (call/CallService.kt, the incoming call's full-screen intent). -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Sharing the screen in a call (call/CallScreen.kt): the service's kind while a media
+         projection captures it, which the system requires from Android 14. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 </manifest>

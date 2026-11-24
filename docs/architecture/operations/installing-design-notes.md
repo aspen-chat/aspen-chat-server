@@ -19,6 +19,18 @@ Why the operator's installation guide
   the crypto rustls uses in both servers, so the voice server has one crypto library compiled in and
   nothing of the system's to match, and its build needs only a C compiler and `make`.
 
+## Migrating
+
+- **`aspen-migrate` refuses a connection through a pooler rather than working through one.** Runs
+  take turns through a session-level advisory lock, which lasts as long as the session, so that
+  nothing has to let it go when a run fails or is killed. A pooler lends its server connections to
+  one client after another, so the lock stays on the server connection after the run exits, where
+  nothing ends it, and every later run waits for it without end. A lock held by a transaction would
+  survive a pooler, but migrations run in transactions of their own, and some statements cannot run
+  in one at all. A connection is told to be a pooler's by its cancellation key, which a pooler makes
+  up and PostgreSQL makes from the process serving the session (`aspen_database::session`). See
+  [Step 3](../../operators/installing/3-configuring.md#create-the-tables).
+
 ## The deployment's address
 
 - **`public_url` is chosen for good.** Its host is the federation domain and the domain passkeys
@@ -40,9 +52,9 @@ Why the operator's installation guide
 ## Plain HTTP
 
 - **The proxy answers port 80, not the server.** The server listens on one port, and behind a proxy
-  it never sees port 80. The box's Caddy (`deploy/box/caddy/api.tmpl`), the development one
-  (`scripts/caddy/Caddyfile`), and the AWS load balancer (`deploy/aws/servers.tf`) each do what the
-  guide asks of a proxy.
+  it never sees port 80. The development Caddy (`scripts/caddy/Caddyfile`) and the AWS load balancer
+  (`deploy/aws/servers.tf`) each do what the guide asks of a proxy, and Ultra Lite answers port 80
+  itself the same way (`server/ul/src/redirect.rs`).
 - **Requests under `/api/` are refused, never redirected.** A client set up with an `http://`
   address follows a redirect and goes on working, sending its token unencrypted ahead of every
   request, and nobody notices. A refusal fails the first time it is tried. A browser's preflight is

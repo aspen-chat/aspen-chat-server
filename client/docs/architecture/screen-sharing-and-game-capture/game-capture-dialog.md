@@ -13,7 +13,8 @@ It lists the windows the capture sources can be pointed at, each once, with a ch
 sound. A window two kinds can capture is offered by the first the helper lists, its best: on Windows
 a game is offered by game capture, whose hook falls back on a window capture of it
 ([Windows game capture](windows-capture.md#the-game-hook)), and only the windows game capture does
-not list come from window capture. Windows are matched by their target's value, which both kinds share.
+not list come from window capture. Windows are matched by their target's value, which both kinds
+share.
 
 ## Linux
 

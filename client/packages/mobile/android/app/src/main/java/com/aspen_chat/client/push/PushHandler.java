@@ -11,12 +11,8 @@ import android.service.notification.StatusBarNotification;
 import android.util.Base64;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -28,13 +24,13 @@ import org.json.JSONObject;
 /**
  * What the phone does with a push while the app may be closed (spec/push.md, The app): finds the
  * account its subscription names, decrypts the pointer, and shows the message or plugin's notice
- * it points to, or takes down what was shown for a channel read elsewhere or a message deleted.
+ * it points to, takes down what was shown for a channel read elsewhere or a message deleted, or
+ * hands a DM's call ringing the phone to the call layer.
  */
 public final class PushHandler {
 
     private static final String TAG = "AspenPush";
     private static final String CHANNEL = "messages";
-    private static final int TIMEOUT_MILLISECONDS = 8000;
     /**
      * What a message is read with: who wrote it, where, and what its notification says, written
      * out by the deployment ({@code notificationTexts}), with the people it tags for a
@@ -43,6 +39,11 @@ public final class PushHandler {
     private static final String MESSAGE_INCLUDE = "?include=authors,channels,mentions,memberships,notificationTexts";
     private static final Pattern USER_TAG = Pattern.compile("<@([0-9a-fA-F-]{36})>");
     private static final Pattern ROLE_TAG = Pattern.compile("<@&[0-9a-fA-F-]{36}>");
+    /**
+     * The call layer's entry for a ring (call/CallRings.kt), by name: a build without the layer
+     * (app/build.gradle, {@code callLayer}) has no such class, and shows nothing for a call.
+     */
+    private static final String CALL_RINGS = "com.aspen_chat.client.call.CallRings";
 
     private final Context context;
     private final PushStore store;
@@ -84,6 +85,9 @@ public final class PushHandler {
                     break;
                 case "notice":
                     showNotice(subscription, account, channel, pointer.getString("notice"));
+                    break;
+                case "call":
+                    ring(account, pointer);
                     break;
                 default:
                     // A kind this app does not know yet.
@@ -141,6 +145,22 @@ public final class PushHandler {
             where == null ? name : name + " · " + where,
             text
         );
+    }
+
+    /**
+     * Hands a DM's call ringing the phone to the call layer, which shows it as an incoming call
+     * within the five seconds a service started by a push has; nothing is fetched first, the
+     * pointer carrying what the call shows.
+     */
+    private void ring(JSONObject account, JSONObject pointer) {
+        try {
+            Class<?> rings = Class.forName(CALL_RINGS);
+            rings.getMethod("incoming", Context.class, JSONObject.class, JSONObject.class).invoke(null, context, account, pointer);
+        } catch (ClassNotFoundException e) {
+            Log.i(TAG, "a call rang the phone, but this build has no call layer to show it");
+        } catch (ReflectiveOperationException e) {
+            Log.w(TAG, "the call layer could not show a ring", e);
+        }
     }
 
     /** Shows a plugin's notice: the plugin's name, and what it says. */
@@ -384,63 +404,23 @@ public final class PushHandler {
     private JSONObject fetch(String subscription, JSONObject account, String url) throws IOException, JSONException {
         String token = account.getString("sessionToken");
         for (int attempt = 0; attempt < 2; attempt++) {
-            HttpURLConnection connection = open(url);
+            HttpURLConnection connection = SessionRefresh.open(context, url);
             connection.setRequestProperty("Authorization", "Bearer " + token);
             int status = connection.getResponseCode();
             if (status == 200) {
-                return new JSONObject(body(connection.getInputStream()));
+                return new JSONObject(SessionRefresh.body(connection.getInputStream()));
             }
             connection.disconnect();
             if (status != 401 || attempt > 0) {
                 return null;
             }
-            token = refresh(account);
+            token = SessionRefresh.refresh(context, account);
             if (token == null) {
                 return null;
             }
             store.setSessionToken(subscription, token);
         }
         return null;
-    }
-
-    private String refresh(JSONObject account) throws IOException, JSONException {
-        HttpURLConnection connection = open(account.getString("origin") + "/api/v1/auth/token-refresh");
-        connection.setRequestMethod("POST");
-        connection.setDoOutput(true);
-        connection.setRequestProperty("Content-Type", "application/json");
-        JSONObject body = new JSONObject().put("refreshToken", account.getString("refreshToken"));
-        try (OutputStream out = connection.getOutputStream()) {
-            out.write(body.toString().getBytes(StandardCharsets.UTF_8));
-        }
-        if (connection.getResponseCode() != 200) {
-            return null;
-        }
-        return new JSONObject(body(connection.getInputStream())).optString("sessionToken", null);
-    }
-
-    /** Opens a request that asks for its answer in the languages the phone shows the app in. */
-    private HttpURLConnection open(String url) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(TIMEOUT_MILLISECONDS);
-        connection.setReadTimeout(TIMEOUT_MILLISECONDS);
-        connection.setRequestProperty("Accept", "application/json");
-        String languages = context.getResources().getConfiguration().getLocales().toLanguageTags();
-        if (!languages.isEmpty()) {
-            connection.setRequestProperty("Accept-Language", languages);
-        }
-        return connection;
-    }
-
-    private static String body(InputStream in) throws IOException {
-        try (InputStream stream = in) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = stream.read(buffer)) != -1) {
-                out.write(buffer, 0, read);
-            }
-            return out.toString("UTF-8");
-        }
     }
 
     private static byte[] decode(String base64url) {

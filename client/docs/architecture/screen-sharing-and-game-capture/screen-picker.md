@@ -23,10 +23,10 @@ works only because the main process answers it in `setDisplayMediaRequestHandler
 
 The main process answers a dismissed picker (or portal) and a failure alike with no source, and
 Electron refuses the page's `getDisplayMedia` with one `AbortError`, "Invalid capture constraints",
-either way. So the main process notes which it was for the asking page, and the page asks once it
-has been refused (`displayPicker.refusal`). `shareFailure`
-(`packages/app/src/features/voice/shareFailure.ts`), which the share control and the game capture
-dialog both use, says nothing of a decline (nor of a browser's `NotAllowedError`), and tells a
-failure in the app's words (`voice.shareFailed`).
+either way. So the main process notes which it was for the asking page, and the call's media in the
+desktop app (`desktopShareMedia`, `packages/app/src/api/desktopShareMedia.ts`, given to every
+`AspenSync`) asks once it has been refused (`displayPicker.refusal`) and throws the
+`ScreenShareError` it was: `denied`, which the call keeps as its `shareError` and `ShareProblem`
+shows nothing of, as for a browser's `NotAllowedError`, or `failed`.
 
 See [voice media](../voice/media.md#screen-sharing) for what the share sends.

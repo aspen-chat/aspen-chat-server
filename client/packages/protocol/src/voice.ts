@@ -39,6 +39,7 @@ import {
   FileTransfers,
   type FilesState,
   NO_FILES,
+  type PickedFile,
   type TransferMode,
 } from "./transfers";
 import { Signal, VoiceServerError } from "./signalSocket";
@@ -166,11 +167,11 @@ export interface VoiceCallState {
    * sent from outside the browser is previewed from the voice server, while video is shown
    * (`showVideo`).
    */
-  localScreen: MediaStreamTrack | null;
+  localScreen: VideoSource | null;
   /** The screens other participants are sharing, while video is shown, in the order they arrived. */
   screens: readonly RemoteScreen[];
   /** This client's camera while it is on, for its own tile; `null` when off. */
-  localCamera: MediaStreamTrack | null;
+  localCamera: VideoSource | null;
   /** The cameras other participants have on, while video is shown, in the order they arrived. */
   cameras: readonly RemoteScreen[];
   /**
@@ -178,6 +179,14 @@ export interface VoiceCallState {
    * (`clearCameraError`), or the call ends.
    */
   cameraError: CameraFailure | null;
+  /**
+   * Why the screen last failed to be shared, until a share starts, the user dismisses it
+   * (`clearShareError`), or the call ends: `denied` (the user declined the system's picker or
+   * consent, which the UI shows nothing of), `unsupported` (this device cannot capture its
+   * screen), `failed` (the capture would not start, or ended on its own), or `unsent` (the voice
+   * server refused the share).
+   */
+  shareError: ShareFailure | null;
   /**
    * What failed when `status` is `failed`: the microphone (permission refused, no device, or an
    * insecure page origin, which browsers refuse media on), every voice server, the voice
@@ -207,12 +216,33 @@ export interface VoiceCallState {
   readonly endedReason: VoiceSessionEndReason | "kicked" | "accessLost" | null;
 }
 
-/** A screen another participant is sharing, or their camera, as a playable video track. */
+/** Which way a camera looks: toward its user (`front`), or away from them (`back`). */
+export type VideoFacing = "front" | "back";
+
+/**
+ * A picture the call screen draws. Where the browser carries the call's media it is a
+ * `MediaStreamTrack`, which a `<video>` plays; in the mobile apps, whose calls the phone's
+ * engine carries (`NativeCall`), it is a surface the phone draws natively behind the page,
+ * named by the engine's track id, and the page leaves a hole for it where the picture goes
+ * (`ScreenTile`). A native camera of the user's own says which way it faces, so its preview
+ * can be mirrored as a mirror would show them; a picture received from someone else says
+ * nothing of it. Every reader decides by `kind`.
+ */
+export type VideoSource =
+  | { readonly kind: "track"; readonly track: MediaStreamTrack }
+  | { readonly kind: "native"; readonly surface: string; readonly facing: VideoFacing | null };
+
+/** `track` as the picture the call screen draws. */
+export function trackSource(track: MediaStreamTrack): VideoSource {
+  return { kind: "track", track };
+}
+
+/** A screen another participant is sharing, or their camera, as a picture to draw. */
 export interface RemoteScreen {
   readonly user: string;
   /** The media section carrying it, unique in the call for as long as it is shown. */
   readonly id: string;
-  readonly track: MediaStreamTrack;
+  readonly video: VideoSource;
 }
 
 export interface VoiceCallOptions {
@@ -235,7 +265,8 @@ export interface VoiceCallOptions {
 
 export type VoiceCallListener = () => void;
 
-const IDLE: VoiceCallState = {
+/** The state of a call no one is in, as `VoiceCall` and `NativeCall` both start and end. */
+export const IDLE_CALL_STATE: VoiceCallState = {
   status: "idle",
   channelId: null,
   session: null,
@@ -254,6 +285,7 @@ const IDLE: VoiceCallState = {
   screens: [],
   localCamera: null,
   cameraError: null,
+  shareError: null,
   cameras: [],
   errorKind: null,
   retryAfterSeconds: null,
@@ -261,6 +293,8 @@ const IDLE: VoiceCallState = {
   stateRefused: null,
   endedReason: null,
 };
+
+const IDLE = IDLE_CALL_STATE;
 
 function sameChoice(a: DeviceChoice, b: DeviceChoice): boolean {
   if (a === DEFAULT_DEVICE || b === DEFAULT_DEVICE) {
@@ -275,6 +309,42 @@ function sameChoice(a: DeviceChoice, b: DeviceChoice): boolean {
  * server did not take the picture (`unsent`).
  */
 export type CameraFailure = "none" | "denied" | "failed" | "unsent";
+
+/** Why a screen could not be shared, as `VoiceCallState.shareError` names it. */
+export type ShareFailure = "denied" | "unsupported" | "failed" | "unsent";
+
+/** The screen could not be shared, for the reason `failure` names; `cause` is the underlying error. */
+export class ScreenShareError extends Error {
+  constructor(
+    readonly failure: ShareFailure,
+    cause?: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : failure, { cause });
+    this.name = "ScreenShareError";
+  }
+}
+
+/**
+ * `error`, thrown by `getDisplayMedia` or a native share, as a share failure: the user declining
+ * the picker is `denied`, a browser or device that cannot capture a screen `unsupported`, and
+ * anything else `failed`.
+ */
+export function shareFailureOf(error: unknown): ShareFailure {
+  if (error instanceof ScreenShareError) {
+    return error.failure;
+  }
+  if (error instanceof DOMException) {
+    switch (error.name) {
+      case "NotAllowedError":
+        return "denied";
+      case "NotSupportedError":
+        return "unsupported";
+      default:
+        return "failed";
+    }
+  }
+  return "failed";
+}
 
 /** The camera could not be turned on, for the reason `failure` names; `cause` is the underlying error. */
 export class CameraError extends Error {
@@ -387,7 +457,122 @@ function isVideo(source: MediaSource): source is "screen" | "camera" {
   return source === "screen" || source === "camera";
 }
 
-export class VoiceCall {
+/**
+ * The user's own call, as the app commands and reads it, whether or not a browser carries its
+ * media: `VoiceCall` runs the call in the browser (desktop and web), and the mobile apps'
+ * `NativeCall` forwards each command to the phone's call engine and mirrors its state. The app
+ * reads `state` and hears every change through `subscribe`; `AspenSync.voice` is one of these,
+ * made by its `createCall` option.
+ */
+export interface Call {
+  readonly state: VoiceCallState;
+  /** Calls `listener` after every change to `state`, until the function returned is called. */
+  readonly subscribe: (listener: VoiceCallListener) => () => void;
+  /**
+   * Joins a channel's call, leaving any current one first. Resolves once the call is connected
+   * (or left meanwhile), and rejects with what failed when it is not.
+   */
+  join(channelId: string): Promise<void>;
+  /** Leaves the call, if any. */
+  leave(): void;
+  /** Clears `endedReason` once the user has seen it. */
+  acknowledgeEnd(): void;
+  /** Shows other participants' video until the function returned is called. */
+  showVideo(): () => void;
+  /**
+   * Offers a file to everyone else in the call for `validForSeconds`; the offer's id. A browser's
+   * call takes a `Blob`, a native call a `PickedFile` its platform holds; each refuses the other.
+   */
+  offerFile(
+    file: Blob | PickedFile,
+    name: string,
+    allowDirect: boolean,
+    validForSeconds: number,
+  ): string;
+  /** Takes back one of the user's offers; transfers already started go on. */
+  withdrawOffer(offer: string): void;
+  /** Accepts an offer in the transfer mode the user acknowledged, writing it to `sink` when given. */
+  acceptOffer(offer: string, mode: TransferMode, sink?: FileSink): void;
+  /** Cancels one transfer, which ends at once on both sides. */
+  cancelTransfer(offer: string, peer: string): void;
+  /** Forgets a finished transfer, and any file it received. */
+  dismissTransfer(offer: string, peer: string): void;
+  /** Clears `files.failure` once the user has seen it. */
+  dismissFileFailure(): void;
+  setMuted(muted: boolean): void;
+  setDeafened(deafened: boolean): void;
+  /** Puts the call on hold, or takes it off, as `VoiceCallState.held` describes. */
+  setHeld(held: boolean): void;
+  /** Follows a moderator's mute of the user in the call's community being made or lifted. */
+  setServerMuted(serverMuted: boolean): void;
+  /** Forgets a refusal to unmute or undeafen once the user has seen it. */
+  clearStateRefusal(): void;
+  /**
+   * Whether this call can capture the screen to share: a browser with `getDisplayMedia` (so not
+   * a mobile browser), or a mobile app's native call, whose phone captures its screen itself.
+   * The share control is offered only where it is true.
+   */
+  readonly hasScreenCapture: boolean;
+  /**
+   * Shares the screen, as `VoiceCall.startScreenShare` describes its options. A failure to start
+   * is kept as `shareError` and thrown as a `ScreenShareError`.
+   */
+  startScreenShare(options?: {
+    prepared?: ScreenCapture;
+    audio?: ExternalAudio;
+    contentHint?: "motion" | "detail" | "text";
+  }): Promise<void>;
+  /** Shares something sent from outside the browser, resolving once its first offer is answered. */
+  startExternalScreenShare(share: ExternalShare): Promise<void>;
+  /** Stops sharing the screen, if sharing. Safe to call at any time. */
+  stopScreenShare(): void;
+  /** Dismisses the reason the screen last failed to be shared. */
+  clearShareError(): void;
+  /** Turns the camera on; a failure to open it is kept as `cameraError` and thrown. */
+  startCamera(): Promise<void>;
+  /** Dismisses the reason the camera last failed. */
+  clearCameraError(): void;
+  /** Turns the camera off, if it is on. */
+  stopCamera(): void;
+  /** The devices the call uses, from the user's preferences; takes effect at once. */
+  setAudioDevices(devices: {
+    input: DeviceChoice;
+    output: DeviceChoice;
+    camera?: DeviceChoice;
+  }): Promise<void>;
+  /**
+   * Whether `setInputVolume` can change how loud the microphone is sent. A browser scales the
+   * microphone itself; the phones' audio device modules apply no gain over what they capture, so
+   * the mobile apps' calls say `false`, the input volume slider is not shown for them, and
+   * `setInputVolume` is never called on them.
+   */
+  readonly hasInputVolume: boolean;
+  /** How loud the user's microphone is sent: a gain, 1 as captured. Only where `hasInputVolume`. */
+  setInputVolume(gain: number): void;
+  /**
+   * Whether the call plays its own sounds (joining, leaving, shares, transfers, losing and
+   * regaining it) through the audio path it runs on. The mobile apps' native calls do, in the
+   * call engine, so they are heard on the receiver, loudspeaker, or headset the call uses and
+   * with the app in the background; `watchCallSounds` then plays none for the call. A browser's
+   * call plays none itself.
+   */
+  readonly playsOwnSounds: boolean;
+  /**
+   * Whether `setAudioDevices` can choose the microphone and the speaker by device id. A
+   * browser's call can; the mobile apps' native calls send the phone's one microphone and play
+   * where the phone's routes say (`AspenCall.setRoute`), and reject a choice by id, so the
+   * device selects are not shown for them.
+   */
+  readonly hasAudioDeviceChoice: boolean;
+  /** Sets every received sound's gain again from `userVolume`, after what it answers has changed. */
+  refreshVolumes(): void;
+  /** How loud `userId`'s voice, or with `source` `screenAudio` the sound of their share, is heard. */
+  setUserVolume(userId: string, gain: number, source?: AudioSource): void;
+  /** Called by the sync layer with every `voiceSessionEnded` event. */
+  onSessionEnded(event: { id: string; channel: string; reason: VoiceSessionEndReason }): void;
+}
+
+export class VoiceCall implements Call {
   readonly #client: AspenClient;
   readonly #media: VoiceMedia;
   readonly #Socket: typeof globalThis.WebSocket;
@@ -475,6 +660,7 @@ export class VoiceCall {
   constructor(options: VoiceCallOptions) {
     this.#client = options.client;
     this.#media = options.media;
+    this.hasScreenCapture = options.media.hasScreenCapture;
     this.#Socket = options.WebSocket ?? globalThis.WebSocket;
     this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.#setTimeout = options.setTimeout ?? globalThis.setTimeout.bind(globalThis);
@@ -599,7 +785,15 @@ export class VoiceCall {
    * starts sending on its own, whether or not the user is watching. `allowDirect` lets
    * receivers connect directly, which could expose this device's address to them.
    */
-  offerFile(file: Blob, name: string, allowDirect: boolean, validForSeconds: number): string {
+  offerFile(
+    file: Blob | PickedFile,
+    name: string,
+    allowDirect: boolean,
+    validForSeconds: number,
+  ): string {
+    if (!(file instanceof Blob)) {
+      throw new Error("a browser's call sends a Blob; a PickedFile is a native call's");
+    }
     return this.#files.offer(file, name, allowDirect, validForSeconds);
   }
 
@@ -624,6 +818,11 @@ export class VoiceCall {
   /** Forgets a finished transfer, and any file it received. */
   dismissTransfer(offer: string, peer: string): void {
     this.#files.dismiss(offer, peer);
+  }
+
+  /** A browser's offers and acceptances cannot fail before a transfer, so there is never one to clear. */
+  dismissFileFailure(): void {
+    // `files.failure` is always `null` here.
   }
 
   setMuted(muted: boolean): void {
@@ -719,7 +918,16 @@ export class VoiceCall {
       return;
     }
     const generation = this.#generation;
-    const capture = prepared ?? (await this.#media.getScreen());
+    let capture: ScreenCapture;
+    try {
+      capture = prepared ?? (await this.#media.getScreen());
+    } catch (error) {
+      const failure = new ScreenShareError(shareFailureOf(error), error);
+      if (generation === this.#generation) {
+        this.#set({ shareError: failure.failure });
+      }
+      throw failure;
+    }
     // The picker took time; the call may have moved on or another share started meanwhile.
     if (generation !== this.#generation || this.#sharing()) {
       capture.video.stop();
@@ -734,7 +942,7 @@ export class VoiceCall {
       capture.video.contentHint = contentHint;
     }
     this.#screen = capture;
-    this.#set({ sharingScreen: true, localScreen: capture.video });
+    this.#set({ sharingScreen: true, localScreen: trackSource(capture.video), shareError: null });
     capture.video.addEventListener("ended", () => {
       if (this.#screen === capture) {
         this.stopScreenShare();
@@ -770,7 +978,7 @@ export class VoiceCall {
     }
     this.#externalShare = share;
     const started = this.#startCapture(share);
-    this.#set({ sharingScreen: true });
+    this.#set({ sharingScreen: true, shareError: null });
     this.#pending.add("screen");
     this.#send({ type: "send", source: "screen", external: true });
     if (share.audio) {
@@ -861,7 +1069,7 @@ export class VoiceCall {
     }
     const camera = { track };
     this.#camera = camera;
-    this.#set({ localCamera: track, cameraError: null });
+    this.#set({ localCamera: trackSource(track), cameraError: null });
     this.#endWithTrack(camera, track);
     this.#startSending("camera", { track, encoding: CAMERA_ENCODING });
   }
@@ -869,6 +1077,11 @@ export class VoiceCall {
   /** Dismisses the reason the camera last failed. */
   clearCameraError(): void {
     this.#set({ cameraError: null });
+  }
+
+  /** Dismisses the reason the screen last failed to be shared. */
+  clearShareError(): void {
+    this.#set({ shareError: null });
   }
 
   /** Whether the camera is on, read afresh where an `await` may have changed it. */
@@ -944,7 +1157,7 @@ export class VoiceCall {
       return;
     }
     if (current()) {
-      this.#set({ localCamera: track });
+      this.#set({ localCamera: trackSource(track) });
     }
   }
 
@@ -981,6 +1194,16 @@ export class VoiceCall {
       this.#holdMicrophone();
     }
   }
+
+  readonly hasInputVolume: boolean = true;
+
+  /** The browser plays no sound of its own for the call: `watchCallSounds` plays them. */
+  readonly playsOwnSounds: boolean = false;
+
+  /** The browser's call opens the microphone and plays through the speaker `setAudioDevices` names. */
+  readonly hasAudioDeviceChoice: boolean = true;
+
+  readonly hasScreenCapture: boolean;
 
   /**
    * How loud the user's microphone is sent, from their preference: a gain, 1 as captured.
@@ -1255,9 +1478,10 @@ export class VoiceCall {
     if (
       this.#state.screens.length > 0 ||
       this.#state.cameras.length > 0 ||
-      this.#state.cameraError !== null
+      this.#state.cameraError !== null ||
+      this.#state.shareError !== null
     ) {
-      this.#set({ screens: [], cameras: [], cameraError: null });
+      this.#set({ screens: [], cameras: [], cameraError: null, shareError: null });
     }
     for (const mid of this.#heard.keys()) {
       this.#media.stop(mid);
@@ -1784,28 +2008,31 @@ export class VoiceCall {
         }
         const transceiver = this.#transceiver(mid);
         if (transceiver !== null) {
-          kept.push({ user: section.user, id: mid, track: transceiver.receiver.track });
+          kept.push({
+            user: section.user,
+            id: mid,
+            video: trackSource(transceiver.receiver.track),
+          });
         }
       }
       return kept;
     };
     const preview =
       this.#externalShare === null
-        ? null
+        ? undefined
         : [...this.#sections].find(
             ([, section]) =>
               section.carries === "video" && section.source === "screen" && section.user === self,
           )?.[0];
+    const previewTrack =
+      preview === undefined ? undefined : this.#transceiver(preview)?.receiver.track;
     this.#set({
       screens: shown("screen", this.#state.screens),
       cameras: shown("camera", this.#state.cameras),
       ...(this.#externalShare === null
         ? {}
         : {
-            localScreen:
-              preview === undefined || preview === null
-                ? null
-                : (this.#transceiver(preview)?.receiver.track ?? null),
+            localScreen: previewTrack === undefined ? null : trackSource(previewTrack),
           }),
     });
   }
@@ -1984,6 +2211,7 @@ export class VoiceCall {
     }
     if (pending.includes("screen") || pending.includes("screenAudio")) {
       this.stopScreenShare();
+      this.#set({ shareError: "unsent" });
     }
     if (pending.includes("microphone")) {
       this.#sent.delete("microphone");

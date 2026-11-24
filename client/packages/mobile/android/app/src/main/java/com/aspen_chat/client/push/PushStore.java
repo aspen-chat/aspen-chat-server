@@ -2,6 +2,7 @@ package com.aspen_chat.client.push;
 
 import android.content.Context;
 import com.aspen_chat.client.secrets.SecretStore;
+import java.util.function.Predicate;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -32,24 +33,32 @@ public final class PushStore {
         store.write(KEY, state);
     }
 
+    /** Forgets the state, as before the app wrote one. */
+    public synchronized void remove() {
+        store.remove(KEY);
+    }
+
     /**
      * The account a push's subscription names; {@code null} when none does, or when the state is
      * of a version this code does not know, whose fields may mean something else.
      */
     public synchronized JSONObject account(String subscription) {
-        String state = load();
-        if (state == null) {
+        return accountWhere(account -> subscription.equals(account.optString("subscription")));
+    }
+
+    /**
+     * The first account {@code wanted} accepts; {@code null} when none does, or as {@link #account}
+     * is.
+     */
+    public synchronized JSONObject accountWhere(Predicate<JSONObject> wanted) {
+        JSONArray accounts = accounts();
+        if (accounts == null) {
             return null;
         }
         try {
-            JSONObject parsed = new JSONObject(state);
-            if (parsed.optInt("version") != VERSION) {
-                return null;
-            }
-            JSONArray accounts = parsed.getJSONArray("accounts");
             for (int i = 0; i < accounts.length(); i++) {
                 JSONObject account = accounts.getJSONObject(i);
-                if (subscription.equals(account.optString("subscription"))) {
+                if (wanted.test(account)) {
                     return account;
                 }
             }
@@ -57,6 +66,20 @@ public final class PushStore {
             return null;
         }
         return null;
+    }
+
+    /** The accounts kept; {@code null} when there is no state, or one of a version this code does not know. */
+    private JSONArray accounts() {
+        String state = load();
+        if (state == null) {
+            return null;
+        }
+        try {
+            JSONObject parsed = new JSONObject(state);
+            return parsed.optInt("version") == VERSION ? parsed.getJSONArray("accounts") : null;
+        } catch (JSONException e) {
+            return null;
+        }
     }
 
     /** Keeps a session token the notification code got, so the next push need not get another. */

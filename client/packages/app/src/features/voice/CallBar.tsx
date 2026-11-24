@@ -13,7 +13,7 @@ import { useAccountsHub } from "@/api/accounts";
 import { useCallSource } from "@/api/calls";
 import type { ReactNode } from "react";
 import { Button } from "react-aria-components";
-import { isDm, type CameraFailure, type Channel } from "@aspen/protocol";
+import { isDm, type CameraFailure, type Channel, type ShareFailure } from "@aspen/protocol";
 import { useChannel, useSync, useVoiceCall } from "@/api/hooks";
 import { useDmTitle } from "@/features/dms/useDmTitle";
 import { channelLink, useDomain } from "@/features/messages/links";
@@ -29,7 +29,11 @@ import {
   SpeakerphoneButton,
   WithDeviceArrow,
 } from "@/features/voice/DeviceArrows";
-import { useCameraFlip, useSpeakerphoneButton } from "@/features/voice/deviceControls";
+import {
+  useCameraFlip,
+  useMicrophoneOptions,
+  useSpeakerphoneButton,
+} from "@/features/voice/deviceControls";
 import { FilesButton } from "@/features/voice/FilesPanel";
 import { isMobilePlatform } from "@/features/layout/platform";
 import { MEDIUM_WIDTH, useMediaQuery } from "@/features/layout/useMediaQuery";
@@ -44,7 +48,8 @@ const SECONDS: Intl.NumberFormatOptions = { style: "unit", unit: "second", unitD
 /**
  * The call the user is in, above their user bar: where they are (a voice channel, or a DM's
  * people), which opens that room, and below it its buttons (`CallControls`). Mute, deafen,
- * and camera each have an arrow at their end for choosing their device.
+ * and camera each have an arrow at their end for choosing their device, mute's only where
+ * there is a microphone or a volume to choose (`useMicrophoneOptions`).
  */
 export function CallBar() {
   const m = useMessages();
@@ -52,6 +57,7 @@ export function CallBar() {
   const call = useVoiceCall();
   const channel = useChannel(call.channelId ?? "");
   const seconds = useNumberFormat(SECONDS);
+  const microphoneOptions = useMicrophoneOptions();
   if (call.status === "idle" || call.channelId === null) {
     return null;
   }
@@ -132,7 +138,7 @@ export function CallBar() {
               )
             }
           >
-            <InputDevices />
+            {microphoneOptions ? <InputDevices /> : null}
           </WithDeviceArrow>
         }
         deafen={
@@ -190,6 +196,9 @@ export function CallBar() {
       )}
       {call.status === "connected" && call.cameraError !== null && (
         <CameraProblem failure={call.cameraError} />
+      )}
+      {call.status === "connected" && call.shareError !== null && (
+        <ShareProblem failure={call.shareError} />
       )}
     </div>
   );
@@ -363,6 +372,33 @@ function CameraProblem({ failure }: { failure: CameraFailure }) {
       text={text}
       onDismiss={() => {
         sync.voice.clearCameraError();
+      }}
+    />
+  );
+}
+
+/**
+ * Why the screen did not get shared, and what to do about it, until dismissed or tried again;
+ * nothing for a share the user declined in the system's own picker, which is their choice and
+ * no problem.
+ */
+export function ShareProblem({ failure }: { failure: ShareFailure }) {
+  const m = useMessages();
+  const sync = useSync();
+  const text = {
+    denied: null,
+    unsupported: m.voice.shareUnsupported,
+    failed: m.voice.shareFailed,
+    unsent: m.voice.shareUnsent,
+  }[failure];
+  if (text === null) {
+    return null;
+  }
+  return (
+    <CallProblem
+      text={text}
+      onDismiss={() => {
+        sync.voice.clearShareError();
       }}
     />
   );

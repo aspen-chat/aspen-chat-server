@@ -82,6 +82,8 @@ win:
   icon: build/icon.ico
   target:
     - nsis
+  # The name the downloads site and the update feeds give it (`src/release/releases.ts`).
+  artifactName: Aspen-Setup-${version}.${ext}
   extraResources:
     # The tray's icon (`background.ts`), whose small sizes Windows picks from.
     - from: build/icon.ico
@@ -114,3 +116,8 @@ win:
     - "!obs-nvenc-test.exe"
     - "!obs-qsv-test.exe"
     - "!obs-amf-test.exe"
+nsis:
+  # Updates download whole (`docs/architecture/desktop-updates.md`), so no blockmap is made.
+  differentialPackage: false
+  # `/DISABLEUPDATES`, which turns the app's updater off as it installs.
+  include: build/installer.nsh

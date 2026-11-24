@@ -40,7 +40,7 @@ import {
   type GameCaptureBridge,
 } from "@/features/voice/gameCapture";
 import { DialogHeading } from "@/features/layout/DialogHeading";
-import { shareFailure } from "@/features/voice/shareFailure";
+import { ScreenShareError } from "@aspen/protocol";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 import { RowsSkeleton } from "@/features/layout/ScreenSkeletons";
@@ -154,9 +154,11 @@ export function GameCaptureDialog({
       await share();
       onClose();
     } catch (error) {
-      const failure = await shareFailure(error, m);
-      if (failure !== null) {
-        setError(failure);
+      // A screen the call could not share is its `shareError`, which `ShareProblem` shows under
+      // the call bar (nothing for a declined picker); what the helper's own capture threw is
+      // shown here.
+      if (!(error instanceof ScreenShareError)) {
+        setError(error instanceof Error ? error.message : String(error));
       }
       setStarting(false);
     }

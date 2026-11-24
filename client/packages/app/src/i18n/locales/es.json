@@ -32,6 +32,42 @@
   "orDivider": "o",
   "passkeyWaiting": "Esperando tu llave de acceso…",
   "passkeyWaitingBrowser": "Continúa en tu navegador…",
+  "accounts": {
+    "heading": "Cuentas",
+    "useSeveral": "Usar varias cuentas",
+    "useSeveralHint": "Mantén la sesión iniciada en varias cuentas en este dispositivo, en cualquier servidor al que llegue la app. Siguen conectadas, y se muestra una a la vez.",
+    "useSeveralHintWeb": "Mantén la sesión iniciada en varias cuentas de este servidor en este navegador. Siguen conectadas, y se muestra una a la vez. Las apps de escritorio y para celular también pueden tener cuentas de otros servidores.",
+    "turnOffConfirm": "Al desactivar esto, se cierra la sesión de {count, plural, one {# otra cuenta} other {# otras cuentas}} en este dispositivo.",
+    "turnOff": "Cerrar sesión y desactivar",
+    "keep": "Conservarlas",
+    "add": "Agregar cuenta",
+    "addHeading": "Agregar una cuenta",
+    "limit": "Este dispositivo ya tiene todas las cuentas que puede ({count, number}). Cierra la sesión de una para agregar otra.",
+    "already": "Esa cuenta ya tiene una sesión iniciada aquí.",
+    "full": "Este dispositivo ya tiene todas las cuentas que puede.",
+    "switch": "Cambiar de cuenta",
+    "switchTo": "Cambiar",
+    "switchToNamed": "Cambiar a {name}",
+    "signOutNamed": "Cerrar la sesión de {name}",
+    "signOutConfirm": "Confirmar cierre de sesión",
+    "current": "En pantalla",
+    "signedOut": "Sesión cerrada. Cambia a esta cuenta para iniciar sesión de nuevo.",
+    "connecting": "Conectando",
+    "actingAs": "Publicando como {name}",
+    "notificationTitle": "{title} ({account})",
+    "unreadTags": "{name}, {count, plural, one {# mención no leída} other {# menciones no leídas}}",
+    "unread": "{name}, mensajes no leídos"
+  },
+  "savedSignIns": {
+    "opening": "Abriendo tus sesiones guardadas",
+    "unavailableHeading": "Aquí no se pueden guardar tus sesiones de forma segura",
+    "unavailableBody": "Aspen guarda las sesiones solo en el almacenamiento seguro de tu sistema, y no hay ninguno disponible. En Linux, eso significa un llavero como GNOME Keyring o KWallet. Inicia uno e intenta de nuevo, o continúa e inicia sesión cada vez que abras Aspen.",
+    "unreadableHeading": "No se pudieron abrir tus sesiones guardadas",
+    "unreadableBody": "El almacenamiento seguro de tu sistema está bloqueado o rechazó a Aspen. Desbloquéalo e intenta de nuevo. Si se restableció, empieza de cero: Aspen olvida las sesiones guardadas en este dispositivo, y vuelves a iniciar sesión.",
+    "tryAgain": "Intenta de nuevo",
+    "continueWithoutSaving": "Continuar sin guardar",
+    "startOver": "Empezar de cero"
+  },
   "deployments": {
     "notSignedIn": "No has iniciado sesión en {domain}. ¿Quieres iniciar sesión ahí con tu cuenta de origen?",
     "signIn": "Iniciar sesión",
@@ -485,6 +521,8 @@
     "unnamedMicrophone": "Micrófono {index}",
     "unnamedSpeaker": "Altavoz {index}",
     "unnamedCamera": "Cámara {index}",
+    "frontCamera": "Cámara frontal",
+    "backCamera": "Cámara trasera",
     "camera": "Cámara",
     "microphoneLocked": "Tus micrófonos y altavoces aparecen en la lista cuando Aspen tenga permiso para usar el micrófono.",
     "allowMicrophone": "Permitir el micrófono",
@@ -585,7 +623,10 @@
     "notPermittedSelf": "Se detuvo porque ya no puedes enviar archivos en esta llamada.",
     "notPermittedPeer": "Se detuvo porque {handle} ya no puede enviar archivos en esta llamada.",
     "linksLabel": "Transferencias en curso",
-    "link": "{sender} está enviando un archivo a {receiver}"
+    "link": "{sender} está enviando un archivo a {receiver}",
+    "offerFailed": "No se pudo ofrecer {name}: {detail}",
+    "receiveFailed": "No se pudo recibir {name}: {detail}",
+    "dismissFailure": "Descartar"
   },
   "voice": {
     "listeningOnly": "Aquí puedes escuchar, pero no hablar",
@@ -624,6 +665,9 @@
     "cameraDenied": "Aspen no tiene permiso para usar tu cámara. Permite el acceso a la cámara en la configuración de tu navegador o de tu sistema e intenta de nuevo.",
     "cameraFailed": "Ninguna de tus cámaras arrancó. Cierra cualquier otra app que esté usando una e intenta de nuevo.",
     "cameraUnsent": "Tu cámara no se pudo enviar a la llamada. Intenta de nuevo, o vuelve a unirte a la llamada.",
+    "shareUnsupported": "Este dispositivo no puede compartir su pantalla.",
+    "shareFailed": "Tu pantalla no se pudo compartir. Intenta de nuevo.",
+    "shareUnsent": "Tu pantalla no se pudo enviar a la llamada. Intenta de nuevo, o vuelve a unirte a la llamada.",
     "stateRefusedWait": "Estás cambiando el micrófono o el audio demasiado seguido, así que tu último cambio no se aplicó. Intenta de nuevo en {wait}.",
     "stateRefused": "Tu último cambio al micrófono o al audio no se aplicó. Intenta de nuevo, o vuelve a unirte a la llamada.",
     "voiceVolume": "Volumen de voz",
@@ -634,6 +678,8 @@
     "stopSharing": "Dejar de compartir",
     "sharingMark": "Compartiendo una pantalla",
     "screensLabel": "Pantallas compartidas",
+    "callPage": "Página {page, number} de {pages, number}",
+    "callPages": "Páginas de la llamada",
     "yourScreen": "Tu pantalla",
     "usersScreen": "Pantalla de {name}",
     "startCall": "Iniciar una llamada",
@@ -671,7 +717,6 @@
     "shareGameAudioNobody": "Ninguna aplicación está reproduciendo sonido en este momento.",
     "shareGameNoAudio": "El OBS de esta plataforma no puede capturar el audio de una sola aplicación, así que el juego se comparte sin sonido.",
     "shareLoading": "Cargando pantalla compartida…",
-    "shareFailed": "Aspen no pudo preparar tus pantallas y ventanas para compartir. Vuelve a intentarlo y, si sigue pasando, reinicia Aspen.",
     "pickSourceHeading": "¿Qué quieres compartir?",
     "pickScreens": "Pantallas",
     "pickWindows": "Ventanas",
@@ -1025,6 +1070,7 @@
     "license": "Licencia",
     "licenseUndeclared": "Ver el texto de su licencia",
     "website": "Sitio web",
+    "sourceArchive": "Código fuente: {file}",
     "showLicense": "Texto de la licencia",
     "standardText": "Este paquete no publica un archivo de licencia, así que este es el texto estándar de su licencia.",
     "bundledIn": "Como se incluye en {release}",
@@ -1858,7 +1904,9 @@
     "confirmDeleteCategory": "Eliminar categoría"
   },
   "removeReactor": "Quitar la reacción de {name}",
-  "removeSentAttachment": "Quitar el archivo adjunto {name}",
+  "removeSentAttachmentHeading": "¿Quitar {name}?",
+  "removeSentAttachmentHint": "Se quitará del mensaje para todos.",
+  "removeSentAttachmentAction": "Quitar",
   "notifications": {
     "titleInChannel": "{name} en #{channel} ({community})",
     "poll": "Publicó una encuesta",
@@ -2734,6 +2782,28 @@
     "ready": "Hay una nueva versión de Aspen lista.",
     "reload": "Recargar"
   },
+  "updates": {
+    "title": "Actualizaciones",
+    "follow": "Actualizar a",
+    "hint": "Aspen descarga las versiones nuevas en segundo plano y las instala cuando lo cierras.",
+    "choices": {
+      "stable": "Versiones",
+      "beta": "Betas y versiones",
+      "off": "Nada"
+    },
+    "choiceHints": {
+      "stable": "Versiones que ya terminaron sus pruebas.",
+      "beta": "Cada versión antes de que salga, para probarla antes. Cuéntanos qué falla.",
+      "off": "Aspen nunca se comunica con su servidor de actualizaciones. Descarga tú mismo las versiones nuevas de aspen-chat.com."
+    },
+    "lockedAdministrator": "Tu administrador desactivó las actualizaciones en esta computadora. Pregúntale cómo instalar las versiones nuevas.",
+    "lockedInstaller": "Las actualizaciones se desactivaron al instalar Aspen. Para activarlas, vuelve a instalar Aspen sin /DISABLEUPDATES.",
+    "checking": "Buscando actualizaciones…",
+    "downloading": "Descargando una actualización…",
+    "ready": "Aspen {version} está listo. Se instala cuando cierras Aspen.",
+    "failed": "Aspen no pudo buscar actualizaciones. Lo vuelve a intentar en unas horas.",
+    "restart": "Reiniciar ahora"
+  },
   "contextMenu": {
     "link": "Enlace",
     "attachment": "Archivo adjunto",
@@ -2741,6 +2811,7 @@
     "openOriginal": "Abrir el original",
     "copyLinkAddress": "Copiar dirección del enlace",
     "copyFileAddress": "Copiar dirección del archivo",
+    "removeAttachment": "Quitar archivo adjunto",
     "copiedAddress": "Se copió la dirección",
     "joinMuted": "Unirse en silencio",
     "markRead": "Marcar como leído",
@@ -2759,6 +2830,10 @@
     "copiedPicture": "Se copió la imagen",
     "unreadableFile": "El almacenamiento de archivos de este servidor no deja que la app lea archivos, así que este no se puede guardar ni copiar. Sus administradores deben permitirlo, como indica la guía para operadores de Aspen.",
     "fileFailed": "No se pudo leer el archivo: {problem}"
+  },
+  "attachmentMenu": {
+    "label": "Acciones del archivo adjunto",
+    "longPress": "Mantén presionado para las acciones del archivo adjunto"
   },
   "pictureMenu": {
     "more": "Más opciones",

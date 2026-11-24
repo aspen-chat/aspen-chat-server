@@ -8,8 +8,12 @@
 //! only after the transaction that published it has written it. It wakes the people a new
 //! message is for, and, for the phones it woke, says when that channel was read elsewhere or the
 //! message deleted, so the phone can take its notification down. What it woke whom for is kept
-//! in Valkey for [`REMEMBERED`]. An event is acknowledged once its pushes are decided and
-//! queued ([`queue`]); push services' answers are waited for there, never by the dispatcher.
+//! in Valkey for [`REMEMBERED`]. A DM's call ringing someone (`app::voice::ring`) wakes every
+//! phone of theirs with a `call` pointer, which carries what a phone must show before it reaches
+//! the network; nothing is pushed when the ring ends, which the phone learns of through the
+//! event stream and the ring's own end by the clock. An event is acknowledged once its pushes
+//! are decided and queued ([`queue`]); push services' answers are waited for there, never by the
+//! dispatcher.
 
 pub use aspen_webpush as webpush;
 
@@ -25,11 +29,11 @@ use crate::two_factor::Caller;
 use crate::visibility::viewers;
 use crate::{
     ASPEN_NATS_STREAM_NAME, ChannelId, CommunityId, MessageId, PluginNoticeId, PushKeyId,
-    PushSubscriptionId, UserId,
+    PushSubscriptionId, UserId, VoiceSessionId,
 };
 use aspen_schema::{
     self as schema, channel, community_user, dm_recipient, message, push_key, push_subscription,
-    read_state, refresh_token,
+    read_state, refresh_token, voice_ring, voice_session,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -38,7 +42,6 @@ use diesel::prelude::*;
 use diesel::sql_types::{Array, Bool, Nullable, Text, Uuid as PgUuid};
 use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
-use fred::prelude::{KeysInterface as _, LuaInterface as _, SetsInterface as _};
 use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -64,8 +67,13 @@ const FIRST_LOOK_AGAIN: Duration = Duration::from_millis(50);
 /// How long whom a message woke, and for what, is remembered: longer than anyone leaves a
 /// notification unread on a phone that has not been turned on meanwhile.
 const REMEMBERED: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-/// How long a push is worth delivering to a phone that cannot be reached now.
+/// How long a push is worth delivering to a phone that cannot be reached now. A `call` pointer
+/// is worth delivering only until its ring ends (`Pointer::time_to_live`).
 const TIME_TO_LIVE: Duration = Duration::from_secs(24 * 60 * 60);
+/// The header that tells the relay a push is a call, which it cannot read from the ciphertext,
+/// so that it sends the push as the platform's call push (`spec/push.md`, Calls). Sent on `call`
+/// pointers alone; the relay learns that a call is ringing the phone, and nothing else.
+const KIND_HEADER: &str = "Aspen-Push-Kind";
 /// Above this many people woken by one message, the badge count is left out: working out one
 /// not kept (`badge_of`) is several queries per person.
 const MAX_BADGED: usize = 100;
@@ -73,13 +81,6 @@ const MAX_BADGED: usize = 100;
 /// (`badge_of`). A change no push follows (a role taken away, a channel hidden from them) shows
 /// on their phone within it.
 const BADGE_KEPT: Duration = Duration::from_secs(300);
-/// Adds one to a kept badge, answering it, or nothing when none is kept.
-const BADGE_ADD: &str = r#"
-if redis.call('EXISTS', KEYS[1]) == 1 then
-    return redis.call('INCR', KEYS[1])
-end
-return false
-"#;
 /// The longest endpoint URL taken.
 const MAX_ENDPOINT_CHARS: usize = 2048;
 /// The most phones one account has woken. Subscribing another lets go of the oldest beyond it,
@@ -267,7 +268,7 @@ pub async fn unsubscribe(
 }
 
 /// What a push says (`spec/push.md`, The pointer).
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum Pointer {
     /// A message the person should be told of.
@@ -290,6 +291,20 @@ pub enum Pointer {
         channel: ChannelId,
         notice: PluginNoticeId,
     },
+    /// A DM's call is ringing the person (`app::voice::ring`). The phone shows the call before
+    /// it reaches the network, so this one pointer names a person: the caller, as they are
+    /// shown (`callerName`, their display name or else their username, at most
+    /// `user::DISPLAY_NAME_MAX_CHARS` characters). `until` is when the ring ends, on the
+    /// server's clock; the phone stops ringing then, or sooner when the event stream says the
+    /// ring ended.
+    #[serde(rename_all = "camelCase")]
+    Call {
+        channel: ChannelId,
+        session: VoiceSessionId,
+        caller: UserId,
+        caller_name: String,
+        until: DateTime<Utc>,
+    },
 }
 
 impl Pointer {
@@ -298,7 +313,8 @@ impl Pointer {
             Pointer::Message { channel, .. }
             | Pointer::Read { channel, .. }
             | Pointer::Deleted { channel, .. }
-            | Pointer::Notice { channel, .. } => *channel,
+            | Pointer::Notice { channel, .. }
+            | Pointer::Call { channel, .. } => *channel,
         }
     }
 
@@ -306,8 +322,49 @@ impl Pointer {
     /// which a relay whose app cannot hide a notification leaves undelivered (`spec/push.md`).
     fn urgency(&self) -> &'static str {
         match self {
-            Pointer::Message { .. } | Pointer::Notice { .. } => "high",
+            Pointer::Message { .. } | Pointer::Notice { .. } | Pointer::Call { .. } => "high",
             Pointer::Read { .. } | Pointer::Deleted { .. } => "low",
+        }
+    }
+
+    /// RFC 8030's topic: a later push with the same one replaces this one at the push service if
+    /// it has not been delivered. A channel's pushes share one, so a burst in one channel wakes
+    /// the phone once; a call's is its session's, so a ring never replaces a message's push, nor
+    /// the other way round. An id without its hyphens is 32 characters of the alphabet RFC 8030
+    /// allows.
+    fn topic(&self) -> String {
+        match self {
+            Pointer::Message { .. }
+            | Pointer::Read { .. }
+            | Pointer::Deleted { .. }
+            | Pointer::Notice { .. } => self.channel().0.simple().to_string(),
+            Pointer::Call { session, .. } => session.0.simple().to_string(),
+        }
+    }
+
+    /// How long the push is worth delivering to a phone that cannot be reached now: a ring, only
+    /// until it ends (`now` is the clock it is judged by; a ring already over is worth nothing);
+    /// everything else, [`TIME_TO_LIVE`].
+    fn time_to_live(&self, now: DateTime<Utc>) -> Duration {
+        match self {
+            Pointer::Message { .. }
+            | Pointer::Read { .. }
+            | Pointer::Deleted { .. }
+            | Pointer::Notice { .. } => TIME_TO_LIVE,
+            Pointer::Call { until, .. } => (*until - now).to_std().unwrap_or(Duration::ZERO),
+        }
+    }
+
+    /// What the relay is told of the push besides the Web Push headers: that it is a call, for
+    /// the one kind the relay must send differently (`spec/push.md`, Calls); nothing of any
+    /// other.
+    fn kind_header(&self) -> Option<&'static str> {
+        match self {
+            Pointer::Message { .. }
+            | Pointer::Read { .. }
+            | Pointer::Deleted { .. }
+            | Pointer::Notice { .. } => None,
+            Pointer::Call { .. } => Some("call"),
         }
     }
 }
@@ -352,11 +409,11 @@ async fn phones_of(
 async fn wake(
     state: &GlobalServerContext,
     phones: &[PushSubscription],
-    pointer: Pointer,
+    pointer: &Pointer,
     badge: Option<i64>,
 ) {
     for subscription in phones {
-        queue::enqueue(state, subscription.clone(), pointer, badge).await;
+        queue::enqueue(state, subscription.clone(), pointer.clone(), badge).await;
     }
 }
 
@@ -399,6 +456,15 @@ async fn send(
     if subscription.push_key != *key_id {
         return Ok(Delivery::Gone);
     }
+    let now = Utc::now();
+    let time_to_live = pointer.time_to_live(now);
+    if time_to_live.is_zero() {
+        // A ring already over wakes no one.
+        return Ok(Delivery::Accepted);
+    }
+    let kind_header = pointer.kind_header();
+    let urgency = pointer.urgency();
+    let topic = pointer.topic();
     let payload = serde_json::to_vec(&Payload {
         v: 1,
         pointer,
@@ -418,18 +484,20 @@ async fn send(
         .domain
         .as_ref()
         .map(|domain| format!("https://{domain}"));
-    let authorization = key.authorization(&audience, subject.as_deref(), Utc::now().timestamp())?;
-    let response = state
+    let authorization = key.authorization(&audience, subject.as_deref(), now.timestamp())?;
+    let mut request = state
         .push_client
         .post(url)
         .header("Content-Encoding", "aes128gcm")
         .header("Content-Type", "application/octet-stream")
-        .header("TTL", TIME_TO_LIVE.as_secs().to_string())
-        .header("Urgency", pointer.urgency())
-        // A channel's id without its hyphens is 32 characters of the alphabet RFC 8030 allows,
-        // so a burst in one channel replaces what the phone has not yet received.
-        .header("Topic", pointer.channel().0.simple().to_string())
-        .header("Authorization", authorization)
+        .header("TTL", time_to_live.as_secs().max(1).to_string())
+        .header("Urgency", urgency)
+        .header("Topic", topic)
+        .header("Authorization", authorization);
+    if let Some(kind) = kind_header {
+        request = request.header(KIND_HEADER, kind);
+    }
+    let response = request
         .timeout(queue::SEND_TIMEOUT)
         .body(body)
         .send()
@@ -519,7 +587,7 @@ pub async fn notice(
         wake(
             state,
             phones.get(&user).map_or(&[], Vec::as_slice),
-            Pointer::Notice { channel, notice },
+            &Pointer::Notice { channel, notice },
             badge,
         )
         .await;
@@ -550,42 +618,34 @@ pub fn spawn_dispatcher(state: GlobalServerContext) {
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 
 async fn dispatch(state: &GlobalServerContext) -> anyhow::Result<()> {
-    use async_nats::jetstream::AckKind;
-    use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, pull};
-    let stream = state
-        .nats_context
-        .get_stream(ASPEN_NATS_STREAM_NAME)
-        .await?;
-    let consumer = stream
-        .get_or_create_consumer(
-            CONSUMER,
-            pull::Config {
-                durable_name: Some(CONSUMER.into()),
-                deliver_policy: DeliverPolicy::New,
-                ack_policy: AckPolicy::Explicit,
+    state
+        .bus
+        .durable(
+            ASPEN_NATS_STREAM_NAME,
+            aspen_bus::DurableConfig {
+                name: CONSUMER.into(),
+                filter: format!("{}.>", crate::events::SUBJECT_ROOT),
+                deliver: aspen_bus::Deliver::New,
                 ack_wait: Duration::from_secs(60),
-                max_deliver: 3,
-                filter_subject: format!("{}.>", crate::events::SUBJECT_ROOT),
-                ..Default::default()
+                max_deliver: Some(3),
+                max_ack_pending: None,
             },
         )
-        .await?;
-    consumer
-        .messages()
         .await?
         .for_each_concurrent(CONCURRENCY, |received| async move {
             let Ok(received) = received else {
                 return;
             };
+            let event = &received.message;
             // A failure is delivered again, up to `max_deliver` times in all.
-            let ack = match handle(state, &received.subject, &received.payload).await {
-                Ok(()) => AckKind::Ack,
+            let acknowledged = match handle(state, &event.subject, &event.payload).await {
+                Ok(()) => received.ack().await,
                 Err(e) => {
                     tracing::warn!("handling an event for push failed: {e}");
-                    AckKind::Nak(Some(RETRY_AFTER))
+                    received.nak(Some(RETRY_AFTER)).await
                 }
             };
-            if let Err(e) = received.ack_with(ack).await {
+            if let Err(e) = acknowledged {
                 tracing::warn!("acknowledging an event for push failed: {e}");
             }
         })
@@ -604,6 +664,9 @@ struct Seen {
     channel: Option<ChannelId>,
     last_read: Option<MessageId>,
     last_message: Option<MessageId>,
+    /// A `voiceRing`'s call, and whom it rings.
+    session: Option<VoiceSessionId>,
+    user: Option<UserId>,
 }
 
 async fn handle(state: &GlobalServerContext, subject: &str, payload: &[u8]) -> crate::Result<()> {
@@ -641,6 +704,16 @@ async fn handle(state: &GlobalServerContext, subject: &str, payload: &[u8]) -> c
                 channel_marked_unread(state, user, channel, last_read, seen.last_message).await?;
             }
         }
+        // A ring's `create` is published once to each person of the DM, and only the one rung
+        // is woken; its `delete` wakes no one, as Apple's rules for call pushes ask.
+        ("voiceRing", Some("create")) => {
+            if let (Some(session), Some(user)) = (seen.session, seen.user) {
+                let key = format!("push:ring:{}:{}", session.0, user.0);
+                if first_time(state, &key).await? {
+                    released_on_failure(state, &key, ring_made(state, session, user).await).await?;
+                }
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -649,17 +722,15 @@ async fn handle(state: &GlobalServerContext, subject: &str, payload: &[u8]) -> c
 /// Whether this is the first time `key` is seen: a DM's events are published once for each of
 /// its people, and each copy must wake them once.
 async fn first_time(state: &GlobalServerContext, key: &str) -> crate::Result<bool> {
-    let set: Option<String> = state
-        .valkey
+    Ok(state
+        .ephemeral
         .set(
             key,
             1,
-            Some(fred::types::Expiration::EX(600)),
-            Some(fred::types::SetOptions::NX),
-            false,
+            Some(aspen_ephemeral::Expiry::Seconds(600)),
+            Some(aspen_ephemeral::Condition::Absent),
         )
-        .await?;
-    Ok(set.is_some())
+        .await?)
 }
 
 /// `result`, of handling what `first_time` claimed as `key`; a failure lets the claim go, so
@@ -670,7 +741,7 @@ async fn released_on_failure(
     result: crate::Result<()>,
 ) -> crate::Result<()> {
     if result.is_err()
-        && let Err(e) = state.valkey.del::<(), _>(key).await
+        && let Err(e) = state.ephemeral.del(key).await
     {
         tracing::warn!("letting go of a push claim failed: {e}");
     }
@@ -748,32 +819,32 @@ async fn message_created(state: &GlobalServerContext, id: MessageId) -> crate::R
         message: id,
     };
     let badge = recipients.len() <= MAX_BADGED;
-    let _: () = state
-        .valkey
+    state
+        .ephemeral
         .sadd(
-            message_key(id),
+            &message_key(id),
             recipients
                 .iter()
                 .map(|u| u.0.to_string())
                 .collect::<Vec<_>>(),
         )
         .await?;
-    let _: () = state
-        .valkey
-        .expire(message_key(id), REMEMBERED.as_secs() as i64, None)
+    state
+        .ephemeral
+        .expire(&message_key(id), REMEMBERED.as_secs() as i64)
         .await?;
     let phones = &phones_of(state, &recipients).await?;
     let tagged = &tagged;
+    let pointer = &pointer;
     futures_util::stream::iter(recipients)
         .for_each_concurrent(FAN_OUT, |user| async move {
-            let _: Result<(), _> = state
-                .valkey
+            let _ = state
+                .ephemeral
                 .set(
-                    woken_key(user, channel_id),
+                    &woken_key(user, channel_id),
                     id.0.to_string(),
-                    Some(fred::types::Expiration::EX(REMEMBERED.as_secs() as i64)),
+                    Some(aspen_ephemeral::Expiry::Seconds(REMEMBERED.as_secs() as i64)),
                     None,
-                    false,
                 )
                 .await;
             // A kept badge follows the message whether or not this push carries it.
@@ -802,8 +873,60 @@ async fn message_created(state: &GlobalServerContext, id: MessageId) -> crate::R
     Ok(())
 }
 
+/// Wakes every phone of `user` for the call of `session` ringing them: all of them, whether or
+/// not they are in front of Aspen elsewhere (`app::attention`), since a ring reaches every
+/// device, as a phone call does. Who is rung at all (not those in do not disturb) is
+/// `app::voice::ring`'s decision, made before the ring exists; this only carries it to the phones.
+async fn ring_made(
+    state: &GlobalServerContext,
+    session: VoiceSessionId,
+    user: UserId,
+) -> crate::Result<()> {
+    use aspen_schema::user as user_table;
+    // The ring, with its channel and its caller's shown name, once the transaction that rang has
+    // committed. A ring already ended (`end_ring` deletes its row) is not found, and wakes no
+    // one: there is nothing left to answer. Waiting for it costs `COMMIT_WAIT` at most.
+    let found = once_committed(|| async move {
+        let mut conn = state.connection_pool.get().await?;
+        Ok(voice_ring::table
+            .inner_join(voice_session::table)
+            .inner_join(user_table::table.on(user_table::id.eq(voice_ring::caller)))
+            .select((
+                voice_session::channel,
+                voice_ring::caller,
+                user_table::name,
+                user_table::display_name,
+                voice_ring::until,
+            ))
+            .filter(voice_ring::session.eq(session))
+            .filter(voice_ring::user.eq(user))
+            .first::<(ChannelId, UserId, String, Option<String>, DateTime<Utc>)>(conn.as_mut())
+            .await
+            .optional()?)
+    })
+    .await?;
+    let Some((channel, caller, name, display_name, until)) = found else {
+        return Ok(());
+    };
+    let phones = phones_of(state, &[user]).await?;
+    wake(
+        state,
+        phones.get(&user).map_or(&[], Vec::as_slice),
+        &Pointer::Call {
+            channel,
+            session,
+            caller,
+            caller_name: display_name.unwrap_or(name),
+            until,
+        },
+        None,
+    )
+    .await;
+    Ok(())
+}
+
 async fn message_deleted(state: &GlobalServerContext, id: MessageId) -> crate::Result<()> {
-    let woken: Vec<String> = state.valkey.smembers(message_key(id)).await?;
+    let woken: Vec<String> = state.ephemeral.smembers(&message_key(id)).await?;
     if woken.is_empty() {
         return Ok(());
     }
@@ -829,8 +952,8 @@ async fn message_deleted(state: &GlobalServerContext, id: MessageId) -> crate::R
     let phones = phones_of(state, &woken).await?;
     // The message no longer counts toward their badges, which are counted afresh when next
     // shown.
-    let _: () = state
-        .valkey
+    state
+        .ephemeral
         .del(
             woken
                 .iter()
@@ -839,9 +962,9 @@ async fn message_deleted(state: &GlobalServerContext, id: MessageId) -> crate::R
         )
         .await?;
     // Forgotten only now, so that a failure before here leaves it for the event's next delivery.
-    let _: () = state.valkey.del(message_key(id)).await?;
+    state.ephemeral.del(message_key(id)).await?;
     futures_util::stream::iter(phones.values())
-        .for_each_concurrent(FAN_OUT, |phones| wake(state, phones, pointer, None))
+        .for_each_concurrent(FAN_OUT, |phones| wake(state, phones, &pointer, None))
         .await;
     Ok(())
 }
@@ -852,7 +975,7 @@ async fn channel_read(
     channel: ChannelId,
     last_read: MessageId,
 ) -> crate::Result<()> {
-    let woken: Option<String> = state.valkey.get(woken_key(user, channel)).await?;
+    let woken: Option<String> = state.ephemeral.get(&woken_key(user, channel)).await?;
     let Some(woken) = woken.and_then(|w| w.parse().ok().map(MessageId)) else {
         return Ok(());
     };
@@ -861,7 +984,7 @@ async fn channel_read(
     if woken > last_read {
         return Ok(());
     }
-    let _: () = state.valkey.del(woken_key(user, channel)).await?;
+    state.ephemeral.del(woken_key(user, channel)).await?;
     forget_badge(state, user).await;
     // The badge is counted once the position has moved.
     once_committed(|| async move {
@@ -888,7 +1011,7 @@ async fn channel_read(
     wake(
         state,
         phones,
-        Pointer::Read {
+        &Pointer::Read {
             channel,
             message: last_read,
         },
@@ -939,7 +1062,7 @@ async fn channel_marked_unread(
     wake(
         state,
         phones,
-        Pointer::Read {
+        &Pointer::Read {
             channel,
             message: last_read,
         },
@@ -1122,8 +1245,8 @@ const RECIPIENTS_SQL: &str = concat!(
 /// Pushes that tell of something new never reach them then, so only these need it.
 async fn shown_badge(state: &GlobalServerContext, user: UserId) -> crate::Result<i64> {
     let chosen: Option<String> = state
-        .valkey
-        .get(crate::presence_override::override_key(user))
+        .ephemeral
+        .get(&crate::presence_override::override_key(user))
         .await?;
     if chosen.and_then(|c| c.parse().ok())
         == Some(crate::presence_override::PresenceOverride::DoNotDisturb)
@@ -1139,19 +1262,18 @@ async fn shown_badge(state: &GlobalServerContext, user: UserId) -> crate::Result
 /// when a DM speaks, or when a message that woke them is deleted ([`forget_badge`]), so a busy
 /// community's tags cost a person one count, not one per message.
 async fn badge_of(state: &GlobalServerContext, user: UserId) -> crate::Result<i64> {
-    let kept: Option<i64> = state.valkey.get(badge_key(user)).await?;
+    let kept: Option<i64> = state.ephemeral.get(&badge_key(user)).await?;
     if let Some(kept) = kept {
         return Ok(kept);
     }
     let counted = count_badge(state, user).await?;
-    let _: Result<(), _> = state
-        .valkey
+    let _ = state
+        .ephemeral
         .set(
-            badge_key(user),
+            &badge_key(user),
             counted,
-            Some(fred::types::Expiration::EX(BADGE_KEPT.as_secs() as i64)),
+            Some(aspen_ephemeral::Expiry::Seconds(BADGE_KEPT.as_secs() as i64)),
             None,
-            false,
         )
         .await;
     Ok(counted)
@@ -1160,11 +1282,7 @@ async fn badge_of(state: &GlobalServerContext, user: UserId) -> crate::Result<i6
 /// Grows `user`'s kept badge by one more unread message tagging them, answering it; `None` when
 /// none is kept, and a count afresh then finds the message, already committed.
 async fn grow_badge(state: &GlobalServerContext, user: UserId) -> Option<i64> {
-    match state
-        .valkey
-        .eval::<Option<i64>, _, _, _>(BADGE_ADD, badge_key(user), Vec::<String>::new())
-        .await
-    {
+    match state.ephemeral.badge_add(&badge_key(user)).await {
         Ok(grown) => grown,
         Err(e) => {
             tracing::warn!("growing a badge failed: {e}");
@@ -1176,7 +1294,7 @@ async fn grow_badge(state: &GlobalServerContext, user: UserId) -> Option<i64> {
 
 /// Forgets `user`'s kept badge, so it is counted afresh when next shown.
 async fn forget_badge(state: &GlobalServerContext, user: UserId) {
-    if let Err(e) = state.valkey.del::<(), _>(badge_key(user)).await {
+    if let Err(e) = state.ephemeral.del(badge_key(user)).await {
         tracing::warn!("forgetting a badge failed: {e}");
     }
 }
@@ -1206,4 +1324,75 @@ async fn count_badge(state: &GlobalServerContext, user: UserId) -> crate::Result
         .filter(|s| s.last_message.is_some_and(|last| last > s.last_read))
         .count() as i64;
     Ok(tags + unread_dms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_pointer_names_the_ring_and_fits_a_push() {
+        let channel = ChannelId::new();
+        let session = VoiceSessionId::new();
+        let caller = UserId::new();
+        let until = DateTime::parse_from_rfc3339("2026-11-15T12:00:30Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let pointer = Pointer::Call {
+            channel,
+            session,
+            caller,
+            // The longest name a person can have, of the widest characters.
+            caller_name: "\u{1F600}".repeat(crate::user::DISPLAY_NAME_MAX_CHARS),
+            until,
+        };
+        let json = serde_json::to_value(Payload {
+            v: 1,
+            pointer: pointer.clone(),
+            badge: None,
+        })
+        .unwrap();
+        assert_eq!(json["kind"], "call");
+        assert_eq!(json["channel"], channel.0.to_string());
+        assert_eq!(json["session"], session.0.to_string());
+        assert_eq!(json["caller"], caller.0.to_string());
+        assert_eq!(json["callerName"].as_str().unwrap().chars().count(), 32);
+        assert_eq!(json["until"], "2026-11-15T12:00:30Z");
+        assert!(json.get("badge").is_none());
+        // `spec/push.md`: a pointer is at most 1024 bytes, so its ciphertext fits an APNs payload.
+        assert!(serde_json::to_vec(&json).unwrap().len() <= 1024);
+
+        assert_eq!(pointer.urgency(), "high");
+        assert_eq!(pointer.kind_header(), Some("call"));
+        assert_eq!(pointer.topic(), session.0.simple().to_string());
+        let before = until - chrono::Duration::seconds(12);
+        assert_eq!(pointer.time_to_live(before), Duration::from_secs(12));
+        assert_eq!(pointer.time_to_live(until), Duration::ZERO);
+        assert_eq!(
+            pointer.time_to_live(until + chrono::Duration::seconds(1)),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn every_other_pointer_is_topic_by_channel_with_a_day_to_live_and_no_kind_header() {
+        let channel = ChannelId::new();
+        let message = MessageId::new();
+        let now = Utc::now();
+        for pointer in [
+            Pointer::Message { channel, message },
+            Pointer::Read { channel, message },
+            Pointer::Deleted { channel, message },
+            Pointer::Notice {
+                channel,
+                notice: PluginNoticeId::new(),
+            },
+        ] {
+            assert_eq!(pointer.topic(), channel.0.simple().to_string());
+            assert_eq!(pointer.time_to_live(now), TIME_TO_LIVE);
+            assert_eq!(pointer.kind_header(), None);
+        }
+        assert_eq!(Pointer::Read { channel, message }.urgency(), "low");
+        assert_eq!(Pointer::Message { channel, message }.urgency(), "high");
+    }
 }
