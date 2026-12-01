@@ -6,6 +6,7 @@ import { DeploymentsProvider } from "./deployments";
 import { guardSending, wordSendingGuard } from "./sendingGuard";
 import { tellUploadFailures, wordUploadFailures } from "./uploadFailures";
 import { wordCallNames } from "./callName";
+import { desktopShareMedia } from "./desktopShareMedia";
 import { nativeCallFactory } from "./nativeCallFactory";
 import { nativeSendsUploads, nativeUploadTransport, wordNativeUploads } from "./uploadsBridge";
 import { AspenSyncContext, HomeSyncContext } from "./syncContext";
@@ -34,6 +35,7 @@ export function SyncProvider({
       client,
       ...(nativeSendsUploads() ? { uploadTransport: nativeUploadTransport(client) } : {}),
       ...nativeCallFactory(() => made.sync),
+      ...desktopShareMedia(),
       validateEvents: import.meta.env.DEV,
       onInvalidEvent: (raw, errors) => {
         console.warn("dropped a server event that does not match the schema", errors, raw);

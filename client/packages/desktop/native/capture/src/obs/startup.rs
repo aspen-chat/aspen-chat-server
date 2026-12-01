@@ -18,6 +18,8 @@ pub(super) fn ensure_started(plugin_dir: &str, data_dir: &str) -> Result<()> {
 }
 
 fn start_libobs(plugin_dir: &str, data_dir: &str) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    run_from_libobs_directory()?;
     unsafe {
         logging::install();
         #[cfg(target_os = "linux")]
@@ -56,6 +58,67 @@ fn start_libobs(plugin_dir: &str, data_dir: &str) -> Result<()> {
         register_output();
     }
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    fn GetModuleFileNameW(module: *mut c_void, file_name: *mut u16, size: u32) -> u32;
+    fn AddDllDirectory(directory: *const u16) -> *mut c_void;
+}
+
+/// Runs libobs from its own directory, as OBS does, since it finds its files from there on
+/// Windows:
+///
+/// - The libraries it loads by name as it runs: its graphics module (`libobs-d3d11`), and those
+///   its modules load (`libobs-winrt`, for window capture). It loads them with the search that
+///   leaves out the `PATH` and takes in directories added with `AddDllDirectory`, and they lie
+///   beside `obs.dll`, not beside the helper.
+/// - Its own data (the shaders in `data/libobs`), which it looks for at `../../data/libobs/`
+///   from the working directory and not on the paths `obs_add_data_path` gives it.
+///
+/// `obs.dll` is found through the `PATH`, as the shell starts the helper (`bundledLibobs` in
+/// `gameCapture.ts`), so its directory is the one used. Every path the helper is given is
+/// absolute, so the working directory matters to nothing else.
+#[cfg(target_os = "windows")]
+fn run_from_libobs_directory() -> Result<()> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let name: Vec<u16> = std::ffi::OsStr::new("obs.dll")
+        .encode_wide()
+        .chain([0])
+        .collect();
+    let module = unsafe { GetModuleHandleW(name.as_ptr()) };
+    if module.is_null() {
+        return Err("obs.dll is not loaded".into());
+    }
+    // Long enough for any path Windows allows.
+    let mut path = vec![0u16; 32_768];
+    let length = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) };
+    if length == 0 || length as usize >= path.len() {
+        return Err("obs.dll's location could not be read".into());
+    }
+    path.truncate(length as usize);
+    let file = std::path::PathBuf::from(std::ffi::OsString::from_wide(&path));
+    let Some(directory) = file.parent() else {
+        return Err(format!(
+            "obs.dll's location has no directory: {}",
+            file.display()
+        ));
+    };
+    let directory_wide: Vec<u16> = directory.as_os_str().encode_wide().chain([0]).collect();
+    if unsafe { AddDllDirectory(directory_wide.as_ptr()) }.is_null() {
+        return Err(format!(
+            "libobs's directory could not be added to the library search: {}",
+            directory.display()
+        ));
+    }
+    std::env::set_current_dir(directory).map_err(|error| {
+        format!(
+            "libobs's directory could not be entered: {}: {error}",
+            directory.display()
+        )
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -111,6 +174,7 @@ const MODULES: &[&str] = &[
     "image-source",
     "win-wasapi",
     "win-capture",
+    "obs-filters",
 ];
 
 /// The capture plugin of macOS, which no Windows package holds.

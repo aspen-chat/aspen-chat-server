@@ -23,8 +23,13 @@
 //! takes it for the replies and points the process's stdout at stderr, where whatever a library
 //! prints goes. Every request with an `id` is answered, one that cannot be read with `failed`.
 //! One capture runs at a time.
+//!
+//! On Windows it is a GUI-subsystem program, so starting it opens no console window. The C
+//! runtime takes up the standard handles the shell starts it with whatever the subsystem, so the
+//! pipes work the same.
 
 #![allow(clippy::missing_safety_doc)]
+#![windows_subsystem = "windows"]
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod app_audio;
@@ -38,6 +43,7 @@ mod sck_audio;
 
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
+use std::sync::Mutex;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -264,8 +270,14 @@ fn shutdown() {
 // ---------------------------------------------------------------------------------------------
 // The process
 
+/// `rename_all` names the variants' tags and `rename_all_fields` their fields, both as the
+/// shell writes them (`pluginDir`).
 #[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 enum Request {
     Kinds {
         id: u64,
@@ -295,12 +307,15 @@ enum Request {
 }
 
 #[derive(Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 enum Reply {
     Kinds {
         id: u64,
         kinds: Vec<CaptureKind>,
-        #[serde(rename = "applicationAudio")]
         application_audio: Option<AudioKind>,
         /// Whether this helper can capture a picture at all (a build with libobs).
         pictures: bool,
@@ -318,6 +333,10 @@ enum Reply {
     },
     Failed {
         id: u64,
+        reason: String,
+    },
+    /// The running capture ended on its own (`announce_ended`), answering no request.
+    Ended {
         reason: String,
     },
 }
@@ -373,20 +392,48 @@ fn reply_pipe() -> std::io::Result<std::fs::File> {
     Ok(replies.into())
 }
 
+/// The reply pipe, shared by the request loop and whatever ends a capture on its own
+/// (`announce_ended`); each reply is written whole under its lock, so no two interleave.
+static REPLIES: Mutex<Option<std::io::BufWriter<std::fs::File>>> = Mutex::new(None);
+
 /// Writes one reply as a line; false when the shell no longer reads them.
-fn send(out: &mut impl Write, reply: &Reply) -> bool {
+fn send(reply: &Reply) -> bool {
     let json = serde_json::to_string(reply).expect("reply serialises");
+    let mut replies = REPLIES.lock().expect("reply pipe lock");
+    let Some(out) = replies.as_mut() else {
+        return false;
+    };
     writeln!(out, "{json}").and_then(|()| out.flush()).is_ok()
 }
 
+/// Held while a request is handled, and while a capture is ended on its own, so the capture an
+/// ending checks is the one it stops, never one a request started meanwhile.
+static CONTROL: Mutex<()> = Mutex::new(());
+
+/// Ends the capture `serial` on its own, for `reason`, if it is still the one running, and tells
+/// the shell, so the page stops its share; no request asked for this, and none is answered.
+#[cfg(obs)]
+pub fn end_on_its_own(serial: u64, reason: String) {
+    let control = CONTROL.lock().expect("control lock");
+    if obs::running_serial() != Some(serial) {
+        return;
+    }
+    stop_capture();
+    drop(control);
+    eprintln!("aspen-capture: the capture ended: {reason}");
+    send(&Reply::Ended { reason });
+}
+
 fn main() {
-    let mut out = match reply_pipe() {
-        Ok(replies) => std::io::BufWriter::new(replies),
+    match reply_pipe() {
+        Ok(replies) => {
+            *REPLIES.lock().expect("reply pipe lock") = Some(std::io::BufWriter::new(replies));
+        }
         Err(error) => {
             eprintln!("aspen-capture: no pipe to reply on: {error}");
             return;
         }
-    };
+    }
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
@@ -398,11 +445,12 @@ fn main() {
             Err(error) => {
                 eprintln!("aspen-capture: unreadable request: {error}");
                 match unreadable(&line, &error) {
-                    Some(reply) if !send(&mut out, &reply) => break,
+                    Some(reply) if !send(&reply) => break,
                     _ => continue,
                 }
             }
         };
+        let control = CONTROL.lock().expect("control lock");
         let reply = match request {
             Request::Kinds {
                 id,
@@ -459,7 +507,8 @@ fn main() {
             }
             Request::Shutdown => break,
         };
-        if !send(&mut out, &reply) {
+        drop(control);
+        if !send(&reply) {
             break;
         }
     }
@@ -496,6 +545,41 @@ mod tests {
             serde_json::to_value(unreadable(unknown, &error).unwrap()).unwrap()["id"],
             8
         );
+    }
+
+    #[test]
+    fn a_listing_reads_the_directories_as_the_shell_names_them() {
+        let line =
+            r#"{"type":"kinds","id":3,"pluginDir":"C:/obs/plugins","dataDir":"C:/obs/data"}"#;
+        let Ok(Request::Kinds {
+            id,
+            plugin_dir,
+            data_dir,
+        }) = serde_json::from_str::<Request>(line)
+        else {
+            panic!("a listing");
+        };
+        assert_eq!(id, 3);
+        assert_eq!(plugin_dir.as_deref(), Some("C:/obs/plugins"));
+        assert_eq!(data_dir.as_deref(), Some("C:/obs/data"));
+    }
+
+    #[test]
+    fn a_listing_names_its_fields_as_the_shell_reads_them() {
+        let reply = Reply::Kinds {
+            id: 4,
+            kinds: Vec::new(),
+            application_audio: None,
+            pictures: true,
+        };
+        let reply = serde_json::to_value(&reply).unwrap();
+        assert_eq!(reply["type"], "kinds");
+        assert!(
+            reply
+                .get("applicationAudio")
+                .is_some_and(|audio| audio.is_null())
+        );
+        assert_eq!(reply["pictures"], true);
     }
 
     #[test]

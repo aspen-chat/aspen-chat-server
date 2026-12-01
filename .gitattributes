@@ -1,0 +1,8 @@
+# Text is LF in the repository and in every checkout, whatever `core.autocrlf` says, so Prettier,
+# rustfmt, and the shell scripts see the same bytes on Windows as on Linux and macOS. Git tells
+# text from binary on its own.
+* text=auto eol=lf
+
+# Windows' command interpreter reads its scripts with CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf

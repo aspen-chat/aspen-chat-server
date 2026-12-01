@@ -3,9 +3,18 @@
 `GameCaptureDialog` is opened from `ShareControl`, the share button the call bar and the voice
 channel header both use. It follows the platform.
 
+In the desktop app the button waits, disabled and labelled "Screen share loading…", until the helper
+has said what it can capture, and then offers its menu (your screen, or a game). Only a shell whose
+helper cannot say offers the screen alone.
+
 ## Windows and macOS
 
-It lists the windows the capture source can be pointed at, with a checkbox for their sound.
+It lists the windows the capture sources can be pointed at, each once, with a checkbox for their
+sound. A window two kinds can capture is offered by the first the helper lists, its best: on Windows
+a game is offered by game capture, whose hook falls back on a window capture of it
+([Windows game capture](windows-capture.md#the-game-hook)), and only the windows game capture does
+not list come from window capture. Windows are matched by their target's value, which both kinds
+share.
 
 ## Linux
 

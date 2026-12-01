@@ -19,6 +19,10 @@ void describe("parseReply", () => {
       parseReply('{"type":"kinds","id":6,"kinds":[],"applicationAudio":null,"pictures":true}'),
       { type: "kinds", id: 6, kinds: [], applicationAudio: null, pictures: true },
     );
+    assert.deepEqual(parseReply('{"type":"ended","reason":"the game quit"}'), {
+      type: "ended",
+      reason: "the game quit",
+    });
   });
 
   void it("takes a line that is not a reply for none", () => {
@@ -32,6 +36,8 @@ void describe("parseReply", () => {
       '{"type":"done","id":"4"}',
       '{"type":"progress","id":4}',
       '{"id":4}',
+      '{"type":"ended"}',
+      '{"type":"ended","reason":4}',
     ]) {
       assert.equal(parseReply(line), null, line);
     }

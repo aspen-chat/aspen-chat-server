@@ -1,7 +1,7 @@
 /**
  * Generates TypeScript from the server's machine-readable API descriptions.
  *
- * Inputs (repository root, both gitignored, both produced by
+ * Inputs (repository root, all gitignored; the first two produced by
  * `cargo run -p aspen-chat-server -- --gen-openapi-schema`):
  *   - openapi.yaml        REST API
  *   - event_schema.json   JSON Schema (draft 2020-12) of the WebSocket protocol: `ClientMessage`,
@@ -19,15 +19,17 @@
  *   - voiceSignal.ts      `ClientMessage` and `ServerMessage` of the voice signalling protocol
  *   - callBridge.ts       `CallState` and its parts, as the mobile apps' `NativeCall` reads them
  *
- * Usage: `pnpm codegen [--regen]`. When either input is missing the server is asked to produce
- * them; `--regen` forces that even when they exist so the client never builds against a stale
- * description. Producing the inputs needs a Rust toolchain; consuming them does not.
+ * Usage: `pnpm codegen [--regen]`. When an input is missing, or `--regen` asks for them afresh so
+ * the client never builds against a stale description, they are fetched from CI if it wrote them
+ * for this checkout's Rust code (`schemasFromCi`), and otherwise its generators are asked to produce
+ * them, which needs a Rust toolchain. Consuming them needs neither.
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { compile, type JSONSchema } from "json-schema-to-typescript";
 import openapiTS, { astToString } from "openapi-typescript";
@@ -47,6 +49,153 @@ const banner = `/* eslint-disable */
  * schema output. Change the Rust types and regenerate instead.
  */
 `;
+
+/** The inputs, by their names at the repository root and in CI's `schemas` artifact. */
+const SCHEMA_FILES = [
+  "openapi.yaml",
+  "event_schema.json",
+  "voice_signal_schema.json",
+  "call_bridge_schema.json",
+] as const;
+
+/**
+ * What cannot change the schemas: the client and the documentation. A checkout that differs from
+ * a commit only here has that commit's schemas, which the servers and the call engine write.
+ */
+const OUTSIDE_THE_SERVERS = [":(exclude)client", ":(exclude)docs", ":(exclude,glob)**/*.md"];
+
+/** How far back through this checkout's history to look for a commit CI built. */
+const ANCESTORS_SEARCHED = 500;
+/** How many of CI's latest runs to look among. */
+const RUNS_LISTED = 200;
+
+function capture(command: string, args: string[]): string {
+  return execFileSync(command, args, {
+    cwd: repoRoot,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+/**
+ * Whether the working tree's servers are `commit`'s: no tracked change since it outside
+ * `OUTSIDE_THE_SERVERS`, and no new file there either. `git diff --quiet` answers 1 for a
+ * difference; any other failure propagates.
+ */
+function serversAsAt(commit: string): boolean {
+  const untracked = capture("git", [
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "--",
+    ".",
+    ...OUTSIDE_THE_SERVERS,
+  ]);
+  if (untracked.trim() !== "") {
+    return false;
+  }
+  try {
+    execFileSync("git", ["diff", "--quiet", commit, "--", ".", ...OUTSIDE_THE_SERVERS], {
+      cwd: repoRoot,
+      stdio: "ignore",
+    });
+    return true;
+  } catch (error) {
+    if ((error as { status?: unknown }).status === 1) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+interface CiRun {
+  databaseId: number;
+  headSha: string;
+  status: string;
+}
+
+/**
+ * Fetches the inputs from the `schemas` artifact CI's `servers` job uploads (`ci.yml`), through
+ * the GitHub CLI, which must be signed in, since GitHub serves artifacts to signed-in users alone.
+ * It takes the newest commit of this checkout's history that a finished CI run built, and only
+ * when the servers have not changed since it (`serversAsAt`): the artifact describes that
+ * commit's servers and no other. A run whose servers job failed, or whose artifact has expired,
+ * has none, and the next run of the commit, or an older commit, is tried. Answers whether the
+ * inputs are now in place; each way it can come up empty is said, and the caller generates them.
+ */
+function schemasFromCi(): boolean {
+  let runs: CiRun[];
+  try {
+    runs = JSON.parse(
+      capture("gh", [
+        "run",
+        "list",
+        "--workflow",
+        "ci.yml",
+        "--limit",
+        String(RUNS_LISTED),
+        "--json",
+        "databaseId,headSha,status",
+      ]),
+    ) as CiRun[];
+  } catch (error) {
+    console.log(
+      "codegen: CI's runs could not be listed through the GitHub CLI (`gh`); install it and " +
+        "sign in with `gh auth login` to fetch the schemas CI wrote.",
+      error instanceof Error ? error.message.trim() : error,
+    );
+    return false;
+  }
+  const runsOf = new Map<string, number[]>();
+  for (const run of runs) {
+    if (run.status === "completed") {
+      runsOf.set(run.headSha, [...(runsOf.get(run.headSha) ?? []), run.databaseId]);
+    }
+  }
+  const history = capture("git", ["rev-list", `--max-count=${String(ANCESTORS_SEARCHED)}`, "HEAD"])
+    .split("\n")
+    .filter((commit) => commit !== "");
+  for (const commit of history) {
+    const ids = runsOf.get(commit);
+    if (ids === undefined) {
+      continue;
+    }
+    // Older commits differ from the servers here by at least as much.
+    if (!serversAsAt(commit)) {
+      console.log(
+        `codegen: the servers have changed since ${commit.slice(0, 12)}, the newest commit CI ` +
+          "built, so its schemas do not describe them.",
+      );
+      return false;
+    }
+    for (const id of ids) {
+      const into = mkdtempSync(join(tmpdir(), "aspen-schemas-"));
+      try {
+        try {
+          capture("gh", ["run", "download", String(id), "--name", "schemas", "--dir", into]);
+        } catch {
+          console.log(`codegen: CI run ${String(id)} has no schemas to fetch; trying another.`);
+          continue;
+        }
+        if (SCHEMA_FILES.some((file) => !existsSync(join(into, file)))) {
+          console.log(`codegen: CI run ${String(id)}'s schemas lack a file; trying another.`);
+          continue;
+        }
+        for (const file of SCHEMA_FILES) {
+          copyFileSync(join(into, file), resolve(repoRoot, file));
+        }
+        console.log(
+          `codegen: fetched the schemas of ${commit.slice(0, 12)} from CI run ${String(id)}`,
+        );
+        return true;
+      } finally {
+        rmSync(into, { recursive: true, force: true });
+      }
+    }
+  }
+  console.log("codegen: no CI run of this checkout's history has schemas left to fetch.");
+  return false;
+}
 
 function regenerateServerSchemas(): void {
   console.log("codegen: running the server's schema generator via cargo");
@@ -161,15 +310,17 @@ async function main(): Promise<void> {
     if (missing.length > 0) {
       console.log(`codegen: ${missing.join(", ")} missing`);
     }
-    try {
-      regenerateServerSchemas();
-    } catch (error) {
-      console.error(
-        "codegen: could not run the server's schema generator. Install a Rust toolchain, or " +
-          "produce openapi.yaml, event_schema.json, voice_signal_schema.json, and " +
-          "call_bridge_schema.json at the repository root some other way.",
-      );
-      throw error;
+    if (!schemasFromCi()) {
+      try {
+        regenerateServerSchemas();
+      } catch (error) {
+        console.error(
+          "codegen: could not run the server's schema generator. Install a Rust toolchain, or " +
+            "produce openapi.yaml, event_schema.json, voice_signal_schema.json, and " +
+            "call_bridge_schema.json at the repository root some other way.",
+        );
+        throw error;
+      }
     }
   }
   await mkdir(outDir, { recursive: true });

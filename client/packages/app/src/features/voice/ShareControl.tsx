@@ -14,22 +14,28 @@ import { useMessages } from "@/i18n/context";
  * the same choices. In a browser it shares the screen straight away; in the mobile apps the
  * phone captures its own screen through the system's consent, which is the choice of what to
  * share, so no picker of the page's is shown; on the desktop shell, where the game-capture
- * helper is present, it opens a menu to share the screen or a game. It is offered only where
- * the call can capture a screen (`Call.hasScreenCapture`: a browser with `getDisplayMedia`, or a
- * native call). While a share is running it becomes a stop control. `variant` picks the
- * presentation: `bar` is the icon-only button in the call bar, `panel` the labelled button in
- * the channel header. Why a share failed is the call's `shareError`, which `ShareProblem` shows
- * under the bar and in the channel's header; declining the system's picker is silent.
+ * helper is present, it waits disabled while the helper lists what it can capture, and then
+ * opens a menu to share the screen or a game. It is offered only where the call can capture a
+ * screen (`Call.hasScreenCapture`: a browser with `getDisplayMedia`, or a native call). While a
+ * share is running it becomes a stop control. `variant` picks the presentation: `bar` is the
+ * icon-only button in the call bar, `panel` the labelled button in the channel header. Why a
+ * share failed is the call's `shareError`, which `ShareProblem` shows under the bar and in the
+ * channel's header; declining the system's picker, or the desktop app's
+ * (`desktopShareMedia`), is silent.
  */
 export function ShareControl({ variant }: { variant: "bar" | "panel" }) {
   const m = useMessages();
   const sync = useSync();
   const call = useVoiceCall();
   const [gameBridge, setGameBridge] = useState<GameCaptureBridge | null>(null);
+  // Whether the desktop shell is still saying what it can share, during which nothing is
+  // offered: sharing the screen alone would leave out what the menu adds.
+  const [listing, setListing] = useState(() => gameCaptureBridge() !== null);
   const [choosingGame, setChoosingGame] = useState(false);
 
   // The desktop shell can share games; the option appears once it reports a way to: a game
-  // capture kind, or an application's sound to go with a screen share.
+  // capture kind, or an application's sound to go with a screen share. A shell that cannot
+  // say offers the screen alone.
   useEffect(() => {
     const bridge = gameCaptureBridge();
     if (bridge === null) {
@@ -38,14 +44,24 @@ export function ShareControl({ variant }: { variant: "bar" | "panel" }) {
     let cancelled = false;
     bridge.kinds().then(
       (catalogue) => {
+        if (cancelled) {
+          return;
+        }
         if (
-          !cancelled &&
-          (catalogue.kinds.length > 0 || catalogue.applicationAudio !== null || import.meta.env.DEV)
+          catalogue.kinds.length > 0 ||
+          catalogue.applicationAudio !== null ||
+          import.meta.env.DEV
         ) {
           setGameBridge(bridge);
         }
+        setListing(false);
       },
-      () => undefined,
+      (error: unknown) => {
+        console.error("the desktop app could not say what it can share", error);
+        if (!cancelled) {
+          setListing(false);
+        }
+      },
     );
     return () => {
       cancelled = true;
@@ -106,6 +122,20 @@ export function ShareControl({ variant }: { variant: "bar" | "panel" }) {
   // A call that does not allow sharing offers none.
   if (call.channelId !== null && !call.canShare && call.status === "connected") {
     return null;
+  }
+
+  if (listing) {
+    const waiting = (
+      <Button
+        aria-label={m.voice.shareLoading}
+        isDisabled
+        className={triggerClass + " disabled:opacity-50"}
+      >
+        <ScreencastIcon size={bar ? 24 : 18} aria-hidden="true" />
+        {!bar && m.voice.shareLoading}
+      </Button>
+    );
+    return bar ? <Tooltip text={m.voice.shareLoading}>{waiting}</Tooltip> : waiting;
   }
 
   if (gameBridge === null) {

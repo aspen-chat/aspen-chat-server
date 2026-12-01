@@ -29,6 +29,7 @@ import {
 import { guardSending } from "./sendingGuard";
 import { sessionStore } from "./sessions";
 import { tellUploadFailures } from "./uploadFailures";
+import { desktopShareMedia } from "./desktopShareMedia";
 import { nativeCallFactory } from "./nativeCallFactory";
 import { nativeSendsUploads, nativeUploadTransport } from "./uploadsBridge";
 import { AspenSyncContext, HomeSyncContext } from "./syncContext";
@@ -76,6 +77,7 @@ export function DeploymentsProvider({
             client,
             ...(nativeSendsUploads() ? { uploadTransport: nativeUploadTransport(client) } : {}),
             ...nativeCallFactory(() => made.sync),
+            ...desktopShareMedia(),
             preferences: homeSync.preferences,
             validateEvents: import.meta.env.DEV,
             onInvalidEvent: (raw, errors) => {

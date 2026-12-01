@@ -37,6 +37,8 @@ finish-args:
   - --talk-name=org.freedesktop.Notifications
   # Saved sign-ins are encrypted with a key kept in the desktop's keyring.
   - --talk-name=org.freedesktop.secrets
+  # The tray's icon, a StatusNotifierItem, which registers with the desktop's watcher.
+  - --talk-name=org.kde.StatusNotifierWatcher
 modules:
   - name: aspen
     buildsystem: simple

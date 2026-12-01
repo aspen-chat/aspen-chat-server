@@ -11,6 +11,7 @@ import {
   type Offered,
 } from "./captureKinds";
 import { parseReply, type Answer, type Reply } from "./captureReplies";
+import { logTime } from "./logTime";
 
 /**
  * Game capture through libobs, for the renderer. The helper `aspen-capture` (the Rust
@@ -131,6 +132,18 @@ function bundledLibobs(): string | null {
   );
 }
 
+/**
+ * Where the bundled libobs's modules and data are, named in every request; empty without one.
+ * Read for each request rather than kept from starting the helper, since the first request is
+ * built before the helper starts.
+ */
+function libobsDirs(): { pluginDir?: string; dataDir?: string } {
+  const libobs = bundledLibobs();
+  return libobs === null
+    ? {}
+    : { pluginDir: join(libobs, "obs-plugins", "64bit"), dataDir: join(libobs, "data") };
+}
+
 /** The capture connection's answer a reply carries, which a start and an `answer` must. */
 function answerOf(reply: Answer): string {
   if (reply.type !== "done" || reply.answer === undefined) {
@@ -143,8 +156,6 @@ class CaptureHost {
   #child: ChildProcess | null = null;
   #owner: WebContents | null = null;
   #nextId = 1;
-  /** Where the helper's libobs modules and data are, when the build ships them. */
-  #dirs: { pluginDir?: string; dataDir?: string } = {};
   /** What the last listing offered, the only kinds a capture may be started with. */
   #offered: Offered = NOTHING_OFFERED;
   readonly #pending = new Map<
@@ -160,18 +171,25 @@ class CaptureHost {
     if (helper === null) {
       return null;
     }
-    // With a bundled libobs, the helper finds obs.dll and what it loads through the PATH, and
-    // is told where the modules and their data are with every request.
+    // With a bundled libobs, the helper finds obs.dll through the PATH (and the rest from
+    // obs.dll's directory, `run_from_libobs_directory` in its `obs/startup.rs`), and is told
+    // where the modules and their data are with every request (`libobsDirs`).
     const libobs = bundledLibobs();
     const env =
       libobs === null
         ? process.env
         : { ...process.env, PATH: `${join(libobs, "bin", "64bit")};${process.env.PATH ?? ""}` };
-    this.#dirs =
-      libobs === null
-        ? {}
-        : { pluginDir: join(libobs, "obs-plugins", "64bit"), dataDir: join(libobs, "data") };
-    const child = spawn(helper, [], { stdio: ["pipe", "pipe", "inherit"], env });
+    // windowsHide: the shell itself has no console, and Windows would give the child one.
+    const child = spawn(helper, [], {
+      stdio: ["pipe", "pipe", "pipe"],
+      env,
+      windowsHide: true,
+    });
+    // The helper's own lines and libobs's, each with the time it was written, so a log taken
+    // while a capture misbehaves lines up with what the reader did.
+    createInterface({ input: child.stderr }).on("line", (line) => {
+      process.stderr.write(`${logTime(new Date())} ${line}\n`);
+    });
     // stdout is a pipe, so it is present; readline turns it into whole lines.
     createInterface({ input: child.stdout }).on("line", (line) => {
       const reply = parseReply(line);
@@ -200,6 +218,17 @@ class CaptureHost {
   }
 
   #onReply(reply: Reply): void {
+    if (reply.type === "ended") {
+      // The capture ended on its own (the shared game quit); the page stops its share, as when
+      // the helper exits.
+      console.log("the capture helper ended the capture:", reply.reason);
+      const owner = this.#owner;
+      this.#owner = null;
+      if (owner !== null && !owner.isDestroyed()) {
+        owner.send(CAPTURE_ENDED_CHANNEL);
+      }
+      return;
+    }
     const pending = this.#pending.get(reply.id);
     this.#pending.delete(reply.id);
     if (reply.type === "failed") {
@@ -227,7 +256,7 @@ class CaptureHost {
     if (helperPath() === null) {
       return { kinds: [], applicationAudio: null, testMedia };
     }
-    const listed = await this.#request({ type: "kinds", ...this.#dirs });
+    const listed = await this.#request({ type: "kinds", ...libobsDirs() });
     if (listed.type !== "kinds") {
       throw new Error(`the capture helper answered a listing with "${listed.type}"`);
     }
@@ -246,7 +275,10 @@ class CaptureHost {
     if (!startOffered(this.#offered, options)) {
       throw new Error(`capture of a kind not offered (${options.kind})`);
     }
-    const started = await this.#request({ type: "start", options: { ...options, ...this.#dirs } });
+    const started = await this.#request({
+      type: "start",
+      options: { ...options, ...libobsDirs() },
+    });
     this.#own(sender);
     return answerOf(started);
   }
@@ -258,7 +290,7 @@ class CaptureHost {
     }
     const started = await this.#request({
       type: "startAudio",
-      options: { ...options, ...this.#dirs },
+      options: { ...options, ...libobsDirs() },
     });
     this.#own(sender);
     return answerOf(started);

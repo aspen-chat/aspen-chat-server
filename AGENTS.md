@@ -294,7 +294,9 @@ or what an operator must open, route, or back up updates it in the same commit.
    engine's `cargo run -p voice_client --bin call-bridge-schema` writes `call_bridge_schema.json`
    (the snapshot the apps' web views read of it, `voice_client::state::CallState`). All of them are
    gitignored; the client's code generator (`pnpm codegen` in `client/`) reads them from the
-   repository root and can regenerate them itself. Regenerate them whenever API types change.
+   repository root and can get them itself: from CI's `schemas` artifact, through a signed-in GitHub
+   CLI, when the Rust code is as it was at a commit CI built, and otherwise by running the
+   generators. Regenerate them whenever API types change.
 
 5. Build servers that run elsewhere, on x86-64 or 64-bit ARM (a Raspberry Pi 5, say), on an x86-64
    Linux machine:
@@ -491,20 +493,26 @@ or what an operator must open, route, or back up updates it in the same commit.
 sudo pacman -S sccache    # or: cargo install --locked sccache
 ```
 
-`.cargo/config.toml` names `scripts/sccache.sh` as Cargo's rustc wrapper, which compiles through
-sccache when it is on the `PATH` and with the compiler alone when it is not. Each worktree keeps a
-target directory of its own, and a compile the cache holds is fetched rather than run again. Most of
-a cold build's work is C (aws-lc, ring, jemalloc, and libwebp, which the `cc` crate sends through
-the wrapper), and those hit in any worktree. A Rust dependency hits in another worktree only when
-sccache's server was started with `SCCACHE_BASEDIRS` naming both worktrees' roots (separated by `:`;
+and name it as Cargo's rustc wrapper in that machine's own `~/.cargo/config.toml`:
+
+```toml
+[build]
+rustc-wrapper = "sccache"
+```
+
+The repository names no wrapper: a project's Cargo configuration overrides the user's and cannot
+differ by platform, so a wrapper named there would have to be installed, and runnable, on every
+machine that builds it, Windows among them. Each worktree keeps a target directory of its own, and a
+compile the cache holds is fetched rather than run again. Most of a cold build's work is C (aws-lc,
+ring, jemalloc, and libwebp, which the `cc` crate sends through a rustc wrapper named `sccache` as
+well), and those hit in any worktree. A Rust dependency hits in another worktree only when sccache's
+server was started with `SCCACHE_BASEDIRS` naming both worktrees' roots (separated by `:`;
 `sccache --stop-server` makes the next build start it afresh) and both builds give
 `CARGO_TARGET_DIR` the same value or none, since its value is part of the cache key. The workspace's
 own crates (Cargo compiles them incrementally), proc-macro crates, and linking are never cached, so
 sccache shortens a worktree's first build, not rebuilds after an edit. The cache is
 `~/.cache/sccache`, 10 GiB unless `SCCACHE_CACHE_SIZE` says otherwise, of which a debug build of the
-servers takes about 2 GiB; `sccache --show-stats` counts its hits. `client/.cargo/config.toml` turns
-the wrapper off under `client/`, whose capture helper is built on Windows, where the script cannot
-run.
+servers takes about 2 GiB; `sccache --show-stats` counts its hits.
 
 11. Build the container images, and describe a deployment in files:
 

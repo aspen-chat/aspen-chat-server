@@ -40,6 +40,7 @@ import {
   type GameCaptureBridge,
 } from "@/features/voice/gameCapture";
 import { DialogHeading } from "@/features/layout/DialogHeading";
+import { ScreenShareError } from "@aspen/protocol";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 import { RowsSkeleton } from "@/features/layout/ScreenSkeletons";
@@ -152,10 +153,12 @@ export function GameCaptureDialog({
     try {
       await share();
       onClose();
-    } catch (failure) {
-      // Dismissing the system picker is an ordinary outcome, not an error to show.
-      if (!(failure instanceof DOMException && failure.name === "NotAllowedError")) {
-        setError(failure instanceof Error ? failure.message : String(failure));
+    } catch (error) {
+      // A screen the call could not share is its `shareError`, which `ShareProblem` shows under
+      // the call bar (nothing for a declined picker); what the helper's own capture threw is
+      // shown here.
+      if (!(error instanceof ScreenShareError)) {
+        setError(error instanceof Error ? error.message : String(error));
       }
       setStarting(false);
     }
@@ -338,10 +341,21 @@ function applicationLabel(application: AudioTarget, m: ReturnType<typeof useMess
   return m.voice.shareGameAudioUnknown;
 }
 
+/**
+ * One option per window: the helper lists its kinds best first (`KINDS` in its
+ * `obs/capture.rs`), and a window two kinds can capture (a game, which Windows's game capture
+ * and window capture both list) is offered by the first, whose capture falls back on the
+ * other's where it must. A window is known by its target's value, which the kinds share.
+ */
 function optionsFor(catalogue: CaptureCatalogue, m: ReturnType<typeof useMessages>): Option[] {
   const options: Option[] = [];
+  const offered = new Set<string>();
   for (const kind of catalogue.kinds) {
     for (const target of kind.targets) {
+      if (offered.has(target.value)) {
+        continue;
+      }
+      offered.add(target.value);
       options.push({
         id: `${kind.kind}:${target.value}`,
         label: target.name,

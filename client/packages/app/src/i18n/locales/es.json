@@ -445,6 +445,22 @@
     "uploading": "Subiendo la imagen…",
     "unreadable": "Ese archivo no se pudo leer como imagen."
   },
+  "desktopBackground": {
+    "settings": "App de escritorio",
+    "hideOnClose": "Mantener Aspen abierto al cerrar su ventana",
+    "hideOnCloseHint": "Al cerrar la ventana, Aspen queda en la bandeja del sistema, así que te siguen llegando los mensajes y las llamadas. Para cerrarlo, elige Salir de Aspen en el menú del ícono de la bandeja. Solo este dispositivo sigue esta configuración.",
+    "hideOnCloseNoTray": "Si tu escritorio no muestra íconos en la bandeja, vuelve a abrir Aspen desde tus apps para recuperar su ventana.",
+    "openAtLogin": "Abrir Aspen al iniciar sesión en esta computadora",
+    "openAtLoginHint": "Aspen se inicia en la bandeja del sistema, sin su ventana.",
+    "openAtLoginHintMac": "Aspen se inicia en el Dock, sin su ventana.",
+    "show": "Mostrar Aspen",
+    "hide": "Ocultar Aspen",
+    "mute": "Silenciar micrófono",
+    "quit": "Salir de Aspen",
+    "tooltip": "Aspen",
+    "hiddenTitle": "Aspen sigue abierto",
+    "hiddenBody": "Está en la bandeja del sistema, así que te siguen llegando los mensajes y las llamadas. Para cerrarlo, elige Salir de Aspen en el menú del ícono de la bandeja."
+  },
   "changeCommunityIcon": "Cambiar el ícono de la comunidad",
   "settings": {
     "motionSpeed": "Velocidad de las animaciones",
@@ -700,6 +716,7 @@
     "shareGameAudioUnknown": "Aplicación sin nombre",
     "shareGameAudioNobody": "Ninguna aplicación está reproduciendo sonido en este momento.",
     "shareGameNoAudio": "El OBS de esta plataforma no puede capturar el audio de una sola aplicación, así que el juego se comparte sin sonido.",
+    "shareLoading": "Cargando pantalla compartida…",
     "pickSourceHeading": "¿Qué quieres compartir?",
     "pickScreens": "Pantallas",
     "pickWindows": "Ventanas",

@@ -42,6 +42,12 @@ interface AudioOptionsShape {
   bitrateKbps?: number;
 }
 
+/** What the desktop app offers for running without its window, `null` where not offered. */
+interface BackgroundChoices {
+  hideOnClose: boolean | null;
+  openAtLogin: boolean | null;
+}
+
 /** The track the desktop app follows for updates, or none. */
 type DesktopUpdateChoice = "stable" | "beta" | "off";
 
@@ -59,10 +65,16 @@ interface DesktopUpdateState {
 interface AspenDesktopBridge {
   readonly platform: NodeJS.Platform;
   readonly versions: { electron: string; chrome: string };
-  /** Screen sharing's picker: the sources the main process lists, and the page's answer. */
+  /**
+   * Screen sharing's picker: the sources the main process lists, and the page's answer.
+   * `refusal` says, once, why the last share was refused with no source, which the refusal
+   * itself cannot: `declined` by the reader, `failed`, or `null` when it was not refused
+   * (`packages/desktop/src/main/index.ts`).
+   */
   readonly displayPicker: {
     onPick(listener: (request: unknown) => void): () => void;
     choose(choice: { id: string | null; systemAudio: boolean }): void;
+    refusal(): Promise<"declined" | "failed" | null>;
   };
   /** Passkey ceremonies in the system browser (`packages/desktop/src/main/passkeyHandoff.ts`). */
   readonly passkeyHandoff: {
@@ -107,6 +119,28 @@ interface AspenDesktopBridge {
    */
   readonly sending: {
     set(question: { message: string; detail: string; stay: string; quit: string } | null): void;
+  };
+  /**
+   * Running without the window (`packages/desktop/src/main/background.ts`): `label` gives the
+   * tray's menu and its first notice their words, and `call` the call it shows; `onToggleMute`
+   * hears the menu's mute. In `choices` and what `choose` answers, a choice not offered here is
+   * `null`: hiding in the tray on closing (Windows and Linux), and opening at sign-in (an
+   * installed app, outside the Flatpak).
+   */
+  readonly background: {
+    label(labels: {
+      show: string;
+      hide: string;
+      mute: string;
+      quit: string;
+      tooltip: string;
+      hiddenTitle: string;
+      hiddenBody: string;
+    }): void;
+    call(state: { inCall: boolean; muted: boolean; canMute: boolean }): void;
+    onToggleMute(listener: () => void): () => void;
+    choices(): Promise<BackgroundChoices>;
+    choose(choice: { hideOnClose?: boolean; openAtLogin?: boolean }): Promise<BackgroundChoices>;
   };
   /**
    * The title bar the page draws (`packages/desktop/src/main/titleBar.ts`): `paint` gives the
@@ -172,7 +206,7 @@ interface AspenDesktopBridge {
     /** Answers a later offer of the running capture's connection. */
     answer(offer: string): Promise<string>;
     stop(): Promise<void>;
-    /** The capture ended without being asked to: the helper process died. */
+    /** The capture ended without being asked to: the program it showed exited, or the helper died. */
     onEnded(listener: () => void): () => void;
   };
 }

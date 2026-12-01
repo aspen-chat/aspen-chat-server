@@ -6,11 +6,11 @@ and joins them into one universal binary with `lipo`, adding both Rust targets w
 
 ## What each platform needs
 
-| Platform | Links libobs                           | Build needs                                                  |
-| -------- | -------------------------------------- | ------------------------------------------------------------ |
-| Windows  | Always (`src/obs/`, behind `cfg(obs)`) | The bundled libobs from `pnpm fetch:libobs` (below).         |
-| Linux    | Only with the `libobs` feature         | PipeWire's and libopus's development files. No libobs.       |
-| macOS    | Only with the `libobs` feature         | Xcode's toolchain and `cmake`. libopus is built from source. |
+| Platform | Links libobs                           | Build needs                                                                    |
+| -------- | -------------------------------------- | ------------------------------------------------------------------------------ |
+| Windows  | Always (`src/obs/`, behind `cfg(obs)`) | The bundled libobs from `pnpm fetch:libobs`, and LLVM's libclang (both below). |
+| Linux    | Only with the `libobs` feature         | PipeWire's and libopus's development files. No libobs.                         |
+| macOS    | Only with the `libobs` feature         | Xcode's toolchain and `cmake`. libopus is built from source.                   |
 
 The `libobs` feature on Linux and macOS is for developing the picture path there.
 
@@ -19,6 +19,9 @@ Every platform's build takes its WebRTC from str0m, built without its default fe
 crypto (see [the helper's connection](helper.md#its-connection)).
 
 ## Windows
+
+bindgen reads libobs's headers through LLVM's `libclang.dll` (`winget install LLVM.LLVM`); set
+`LIBCLANG_PATH` to LLVM's `bin` when it is not on the `PATH`, as CI does.
 
 On Windows the libobs is the build's own. `pnpm fetch:libobs` (`scripts/fetch-libobs.mjs`) lays the
 OBS Project's release, pinned by version and SHA-256, out in `native/libobs` (gitignored).
@@ -29,7 +32,8 @@ game hook by that signature.
 `native/libobs` holds, where the helper's build script finds them:
 
 - `obs.dll` and the libraries it and the modules need;
-- the seven modules the helper loads, the NVIDIA, Intel, and AMD encoders' among them;
+- the eight modules the helper loads, the NVIDIA, Intel, and AMD encoders' among them, and
+  `obs-filters` for its HDR tone mapping filter;
 - their data, with the hook's files;
 - headers from the same tag's source;
 - `obs.lib`, written from `obs.dll`'s exports (MSVC's `lib` or LLVM's `llvm-dlltool`).

@@ -21,12 +21,19 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, OnceLock};
 
 mod capture;
+#[cfg(all(test, target_os = "windows"))]
+mod desktop_test;
+#[cfg(target_os = "windows")]
+mod display;
 mod hook;
+#[cfg(target_os = "windows")]
+mod process_watch;
+mod report;
 mod startup;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub use capture::start_audio_capture;
-pub use capture::{capture_kinds, shutdown, start_capture, stop_capture};
+pub use capture::{capture_kinds, running_serial, shutdown, start_capture, stop_capture};
 
 #[allow(
     non_upper_case_globals,
@@ -149,6 +156,10 @@ struct Session {
     source: *mut ffi::obs_source,
     scene: *mut ffi::obs_scene,
     item: *mut ffi::obs_scene_item,
+    /// Beneath a game capture, a window capture of the same window, shown while the hook
+    /// delivers nothing (`hook::watch_hook`); null for every other kind.
+    window_source: *mut ffi::obs_source,
+    window_item: *mut ffi::obs_scene_item,
     encoder: *mut ffi::obs_encoder,
     output: *mut ffi::obs_output,
     audio_source: *mut ffi::obs_source,

@@ -5,6 +5,13 @@
 appId: com.aspen_chat.client
 productName: Aspen
 copyright: "MPL-2.0"
+# The packaged app's own name, in place of the workspace package's `@aspen/desktop`. Electron calls
+# the app by it, which names its profile (`%APPDATA%\Aspen`, `~/.config/Aspen`, and the like), and
+# the Windows installer puts it in `%LOCALAPPDATA%\Programs\Aspen` and removes that profile when
+# asked to delete the app's data.
+extraMetadata:
+  name: Aspen
+  productName: Aspen
 directories:
   output: release
   buildResources: build
@@ -42,6 +49,10 @@ linux:
   # The package's own name, `@aspen/desktop`, is no file name.
   executableName: aspen
   icon: build/icons
+  # The tray's icon (`background.ts`), at the small level of detail.
+  extraResources:
+    - from: build/icons/32x32.png
+      to: tray.png
   target:
     - AppImage
     - deb
@@ -73,9 +84,12 @@ win:
     - nsis
   # The name the downloads site and the update feeds give it (`src/release/releases.ts`).
   artifactName: Aspen-Setup-${version}.${ext}
-  # The libobs the helper uses, the OBS Project's own signed release files as
-  # `scripts/fetch-libobs.mjs` lays them out (`pnpm fetch:libobs` before packaging).
   extraResources:
+    # The tray's icon (`background.ts`), whose small sizes Windows picks from.
+    - from: build/icon.ico
+      to: tray.ico
+    # The libobs the helper uses, the OBS Project's own signed release files as
+    # `scripts/fetch-libobs.mjs` lays them out (`pnpm fetch:libobs` before packaging).
     - from: native/libobs
       to: libobs
       filter:

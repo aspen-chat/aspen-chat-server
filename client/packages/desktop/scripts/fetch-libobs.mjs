@@ -57,6 +57,7 @@ const MODULES = [
   "image-source",
   "win-wasapi",
   "win-capture",
+  "obs-filters",
 ];
 /**
  * The programs `obs-nvenc`, `obs-qsv11`, and `obs-ffmpeg` (AMD's encoder) run as they load to

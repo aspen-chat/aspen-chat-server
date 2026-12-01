@@ -47,9 +47,20 @@ See [building the helper](building-the-helper.md).
 
 See [Windows game capture](windows-capture.md).
 
-- **A hook with no frame within `HOOK_TIMEOUT` falls back to window capture.** The game may never
-  have presented, an anti-cheat may have refused the hook (after which the source never tries
-  again), or the window may not be a game.
+- **A game capture lies over a window capture of the same window, shown whenever the hook delivers
+  nothing.** The game may not have presented yet, an anti-cheat may have refused the hook (after
+  which the source never tries again), the window may not be a game, or a hook that ran may stop: a
+  stale hook left in a process can answer each new injection with a stop signal, round after round.
+  No wait can tell those cases from a hook still on its way, so neither waits: the window is in the
+  picture from the first frame, and the hook's picture covers it the moment it comes. The window
+  capture is hidden while the hook delivers, so it is not drawn.
+- **HDR is tone-mapped by BT.2408 maxRGB, from the display's peak to its SDR white.** The stream is
+  SDR (H.264 constrained baseline), so an HDR picture must be brought down; libobs's own mapping is
+  Reinhard's curve, which puts SDR white at half brightness and flattens the picture. maxRGB leaves
+  everything up to near SDR white as it is and rolls off only the highlights above, so an HDR game
+  looks as it would in SDR. The display's peak is what the game's picture reaches on that display,
+  so it is the input's ceiling; OBS's filter does the mapping, rather than a shader of the helper's
+  own, so it stays in step with libobs's colour handling.
 - **The GPU's encoder is tried before x264.** The game and x264 want the same cores, and a GPU
   encoder takes the picture as a texture. Every encoder is set to the same H.264 constrained
   baseline, no B-frames, constant bitrate, and one-second keyframes, so the voice server and every
