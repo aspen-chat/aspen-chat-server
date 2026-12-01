@@ -43,6 +43,7 @@ mod sck_audio;
 
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
+use std::sync::Mutex;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -334,6 +335,10 @@ enum Reply {
         id: u64,
         reason: String,
     },
+    /// The running capture ended on its own (`announce_ended`), answering no request.
+    Ended {
+        reason: String,
+    },
 }
 
 /// What is read of a request that is not a `Request`: the id its failure is answered to.
@@ -387,20 +392,48 @@ fn reply_pipe() -> std::io::Result<std::fs::File> {
     Ok(replies.into())
 }
 
+/// The reply pipe, shared by the request loop and whatever ends a capture on its own
+/// (`announce_ended`); each reply is written whole under its lock, so no two interleave.
+static REPLIES: Mutex<Option<std::io::BufWriter<std::fs::File>>> = Mutex::new(None);
+
 /// Writes one reply as a line; false when the shell no longer reads them.
-fn send(out: &mut impl Write, reply: &Reply) -> bool {
+fn send(reply: &Reply) -> bool {
     let json = serde_json::to_string(reply).expect("reply serialises");
+    let mut replies = REPLIES.lock().expect("reply pipe lock");
+    let Some(out) = replies.as_mut() else {
+        return false;
+    };
     writeln!(out, "{json}").and_then(|()| out.flush()).is_ok()
 }
 
+/// Held while a request is handled, and while a capture is ended on its own, so the capture an
+/// ending checks is the one it stops, never one a request started meanwhile.
+static CONTROL: Mutex<()> = Mutex::new(());
+
+/// Ends the capture `serial` on its own, for `reason`, if it is still the one running, and tells
+/// the shell, so the page stops its share; no request asked for this, and none is answered.
+#[cfg(obs)]
+pub fn end_on_its_own(serial: u64, reason: String) {
+    let control = CONTROL.lock().expect("control lock");
+    if obs::running_serial() != Some(serial) {
+        return;
+    }
+    stop_capture();
+    drop(control);
+    eprintln!("aspen-capture: the capture ended: {reason}");
+    send(&Reply::Ended { reason });
+}
+
 fn main() {
-    let mut out = match reply_pipe() {
-        Ok(replies) => std::io::BufWriter::new(replies),
+    match reply_pipe() {
+        Ok(replies) => {
+            *REPLIES.lock().expect("reply pipe lock") = Some(std::io::BufWriter::new(replies));
+        }
         Err(error) => {
             eprintln!("aspen-capture: no pipe to reply on: {error}");
             return;
         }
-    };
+    }
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
@@ -412,11 +445,12 @@ fn main() {
             Err(error) => {
                 eprintln!("aspen-capture: unreadable request: {error}");
                 match unreadable(&line, &error) {
-                    Some(reply) if !send(&mut out, &reply) => break,
+                    Some(reply) if !send(&reply) => break,
                     _ => continue,
                 }
             }
         };
+        let control = CONTROL.lock().expect("control lock");
         let reply = match request {
             Request::Kinds {
                 id,
@@ -473,7 +507,8 @@ fn main() {
             }
             Request::Shutdown => break,
         };
-        if !send(&mut out, &reply) {
+        drop(control);
+        if !send(&reply) {
             break;
         }
     }

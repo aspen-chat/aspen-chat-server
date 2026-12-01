@@ -15,14 +15,62 @@ feedback steers it.
 
 - A game capture is made with the fastest hook rate. A hook that ran but captured nothing is tried
   again every 0.4 s.
-- If the hook delivers no frame within `HOOK_TIMEOUT` (three seconds), the capture is replaced in
-  the scene by a window capture of the same window. That happens when:
-  - the game never presented;
+- Beneath it in the scene lies a window capture of the same window, through Windows.Graphics.Capture
+  (`window_capture` with the Windows 10 method, `libobs-winrt`; `hook::window_layer`), so the share
+  shows the window from its first frame whatever the hook does. The hook delivers nothing when:
+  - the game has not presented yet;
   - an anti-cheat refused the hook (after which the source never tries again);
-  - the window is not a game.
-- The window capture goes through Windows.Graphics.Capture (`window_capture` with the Windows 10
-  method, `libobs-winrt`).
-- The replacement is logged on stderr. The sound is unchanged.
+  - the window is not a game;
+  - a hook that ran stopped, or a stale one left in the process answers each injection with a stop
+    signal.
+- For as long as the share runs, `hook::watch_hook` looks four times a second: while the game
+  capture has a size (its hook is delivering frames) the window capture is hidden, and whenever it
+  has none the window capture is shown. Each change is logged on stderr, and the five-second report
+  says which is shown. The sound is unchanged.
+
+## The display's brightness and HDR
+
+As a capture of a window starts, the helper reads the display the window is on (`obs/display.rs`):
+from Windows's display configuration, whether it shows HDR and the brightness it gives SDR content
+("SDR content brightness"); from DXGI, the brightest it shows (what Windows HDR Calibration set, or
+the display's own report).
+
+- That brightness becomes libobs's SDR white level (`obs_set_video_levels`). On an HDR display,
+  Windows.Graphics.Capture hands libobs a window in scRGB, where SDR white sits at that brightness,
+  and libobs divides by its own level to bring the picture back to SDR. Left unset that level is
+  zero, and every window capture comes out black.
+- On an HDR display, a game capture is told that a 10-bit picture is HDR10 (`rgb10a2_space`
+  `2100pq`), which libobs's hook cannot tell from SDR, so libobs tone-maps it rather than drawing PQ
+  values as SDR colour, which looks washed out. A game that presents 10-bit SDR on an HDR display
+  comes out too dark. Floating-point (scRGB) pictures need no telling.
+- On an HDR display, every source is tone-mapped onto the SDR stream by OBS's HDR tone mapping
+  filter (`hdr_tonemap_filter`, from `obs-filters`) in its BT.2408 maxRGB mode (`tone_map` in
+  `obs/capture.rs`). The display's SDR white becomes the stream's white, and only what lies above it
+  is rolled off: a game's picture is mapped from the display's peak, a window's from SDR white to
+  itself, which leaves SDR content as drawn. Without it libobs maps HDR to SDR by Reinhard's curve,
+  which halves SDR white and flattens the whole picture. The filter passes an SDR picture untouched.
+- A display that cannot be read takes OBS Studio's default level, 300 nits, and the colour space is
+  left as it is, both logged; a display whose peak DXGI does not report takes 1000 nits.
+
+`obs/desktop_test.rs` checks this on a real desktop: it captures a Notepad window as a share does,
+by window capture and by game capture over the window capture beneath it, and Paint's white canvas
+with the tone mapping and without, and judges the picture libobs makes for the encoder by its
+brightness. It is ignored by default: run it with `cargo test -- --ignored`, with
+`ASPEN_TEST_LIBOBS` naming the bundled libobs and its `bin/64bit` on the `PATH`.
+
+## When the game quits
+
+A capture of a game or a window ends on its own once the program it shows exits
+(`obs/process_watch.rs`), and the page's share with it (`ended`, then `voice:capture-ended`).
+
+- The program is found as the capture starts: the visible window whose title, class, and executable
+  the capture's `window` setting names (OBS's `title:class:executable`), or, when none has that
+  title any longer, whose class and executable it names. Only a match whose windows all belong to
+  one process is taken; otherwise the helper logs that the capture will not end on its own.
+- Its process is held open and waited on, not its window, which a game may close and open again
+  (switching to fullscreen) without quitting.
+- The capture it ends is the one it was started for: under one lock with the requests the helper
+  handles (`end_on_its_own` in `main.rs`), a capture started since is left running.
 
 ## The window's sound
 
@@ -42,10 +90,11 @@ alone, as [Application audio](application-audio.md) describes.
 ## The encoder
 
 Every encoder produces H.264 constrained baseline, which every browser decodes, with no B-frames, at
-a constant bitrate, with a keyframe every second. The bitrate it starts at is the one the capture
-was started with (12 Mbps from the app), and the connection's bandwidth estimate moves it from
-there. Which one encodes is decided as the capture starts (`VIDEO_ENCODERS` in `obs/capture.rs`):
-the first of these whose module registered it and that starts.
+a constant bitrate, with a keyframe every second. Its bitrate is four fifths of the connection's
+bandwidth estimate from the start, up to the one the capture was started with (12 Mbps from the app;
+see [the helper's connection](helper.md#its-connection)). Which one encodes is decided as the
+capture starts (`VIDEO_ENCODERS` in `obs/capture.rs`): the first of these whose module registered it
+and that starts.
 
 | Encoder                             | OBS module   | Registered when                                                                      |
 | ----------------------------------- | ------------ | ------------------------------------------------------------------------------------ |
@@ -73,8 +122,8 @@ the first of these whose module registered it and that starts.
 
 ## Following the server's feedback
 
-| Feedback from the server | What the helper does                                                                                                                                                                                   |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| NACK                     | str0m resends from what it sent.                                                                                                                                                                       |
-| Transport-wide feedback  | str0m's bandwidth estimate follows it, and re-tunes the encoder's bitrate at most every 1.5 seconds, from 500 kbps to the bitrate started with (NVENC answers each change with a keyframe of its own). |
-| Keyframe request         | Counted; the one-second keyframe interval answers it, since libobs cannot be asked for one.                                                                                                            |
+| Feedback from the server | What the helper does                                                                                                                                                                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| NACK                     | str0m resends from what it sent.                                                                                                                                                                                                                                          |
+| Transport-wide feedback  | str0m's bandwidth estimate follows it, and the encoder's bitrate follows four fifths of the estimate: a sharp fall at once, any other change at most every 1.5 seconds, from 500 kbps to the bitrate started with (NVENC answers each change with a keyframe of its own). |
+| Keyframe request         | Counted; the one-second keyframe interval answers it, since libobs cannot be asked for one.                                                                                                                                                                               |

@@ -87,7 +87,7 @@ export interface GameCaptureBridge {
   /** Answers a later offer of the running capture's connection. */
   answer(offer: string): Promise<string>;
   stop(): Promise<void>;
-  /** The capture ended without being asked to: the helper process died. */
+  /** The capture ended without being asked to: the program it showed exited, or the helper died. */
   onEnded(listener: () => void): () => void;
 }
 
@@ -189,8 +189,8 @@ export function testPattern(testMedia: string): CaptureChoice {
 /**
  * A sender outside the browser through the helper: the first offer of the capture connection
  * starts the capture with `start`, each later one is answered by the running capture, and
- * `stop` ends it. `onEnded` is called when the helper dies mid-share, so the caller can end the
- * share.
+ * `stop` ends it. `onEnded` is called when the capture ends mid-share (its program exited, or the
+ * helper died), so the caller can end the share.
  */
 function helperSender(
   bridge: GameCaptureBridge,

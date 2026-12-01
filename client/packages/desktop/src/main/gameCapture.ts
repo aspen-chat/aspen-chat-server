@@ -11,6 +11,7 @@ import {
   type Offered,
 } from "./captureKinds";
 import { parseReply, type Answer, type Reply } from "./captureReplies";
+import { logTime } from "./logTime";
 
 /**
  * Game capture through libobs, for the renderer. The helper `aspen-capture` (the Rust
@@ -180,9 +181,14 @@ class CaptureHost {
         : { ...process.env, PATH: `${join(libobs, "bin", "64bit")};${process.env.PATH ?? ""}` };
     // windowsHide: the shell itself has no console, and Windows would give the child one.
     const child = spawn(helper, [], {
-      stdio: ["pipe", "pipe", "inherit"],
+      stdio: ["pipe", "pipe", "pipe"],
       env,
       windowsHide: true,
+    });
+    // The helper's own lines and libobs's, each with the time it was written, so a log taken
+    // while a capture misbehaves lines up with what the reader did.
+    createInterface({ input: child.stderr }).on("line", (line) => {
+      process.stderr.write(`${logTime(new Date())} ${line}\n`);
     });
     // stdout is a pipe, so it is present; readline turns it into whole lines.
     createInterface({ input: child.stdout }).on("line", (line) => {
@@ -212,6 +218,17 @@ class CaptureHost {
   }
 
   #onReply(reply: Reply): void {
+    if (reply.type === "ended") {
+      // The capture ended on its own (the shared game quit); the page stops its share, as when
+      // the helper exits.
+      console.log("the capture helper ended the capture:", reply.reason);
+      const owner = this.#owner;
+      this.#owner = null;
+      if (owner !== null && !owner.isDestroyed()) {
+        owner.send(CAPTURE_ENDED_CHANNEL);
+      }
+      return;
+    }
     const pending = this.#pending.get(reply.id);
     this.#pending.delete(reply.id);
     if (reply.type === "failed") {

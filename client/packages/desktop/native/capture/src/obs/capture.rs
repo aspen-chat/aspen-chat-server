@@ -3,7 +3,7 @@
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use super::OUTPUT_AUDIO_ID;
-use super::hook::{HOOK_RATE_FASTEST, watch_hook};
+use super::hook::{HOOK_RATE_FASTEST, watch_hook, window_layer};
 use super::report::report_rates;
 use super::startup::{ensure_started, reset_video};
 use super::{
@@ -384,13 +384,15 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
         .bitrate_kbps
         .unwrap_or(6000)
         .clamp(MIN_BITRATE_KBPS, 100_000);
-    let bitrate = i64::from(bitrate_kbps);
     let sender = RtpSender::start(
         StreamKind::Video,
         Arc::new(EncoderFeedback),
         MIN_BITRATE_KBPS,
         bitrate_kbps,
     )?;
+    // The encoder starts where the sender's steering does, below what the path is thought to
+    // carry, and rises from there with the estimate to at most the bitrate asked for.
+    let bitrate = i64::from(sender.starting_kbps().unwrap_or(bitrate_kbps));
     let audio_sender = match &options.audio {
         Some(_) => Some(RtpSender::start(
             StreamKind::Audio,
@@ -426,6 +428,8 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
         {
             ffi::obs_data_set_int(settings, c"hook_rate".as_ptr(), HOOK_RATE_FASTEST);
         }
+        #[cfg(target_os = "windows")]
+        let hdr = follow_display(&options.kind, options.settings.as_deref(), settings);
         let source = ffi::obs_source_create(
             kind.as_ptr(),
             source_name.as_ptr(),
@@ -436,12 +440,22 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
         if source.is_null() {
             return Err(format!("libobs has no source of kind {}", options.kind));
         }
+        #[cfg(target_os = "windows")]
+        if let Some(hdr) = hdr {
+            let input_nits = if options.kind == "game_capture" {
+                hdr.peak_nits
+            } else {
+                hdr.sdr_white_nits
+            };
+            tone_map(
+                source,
+                &format!("aspen-tone-map-{serial}"),
+                input_nits,
+                hdr.sdr_white_nits,
+            );
+        }
 
         let scene = ffi::obs_scene_create(scene_name.as_ptr());
-        let item = ffi::obs_scene_add(scene, source);
-        // The picture fits inside the output, centred, keeping its shape.
-        ffi::obs_sceneitem_set_bounds_type(item, ffi::OBS_BOUNDS_SCALE_INNER);
-        ffi::obs_sceneitem_set_bounds_alignment(item, 0);
         let bounds = ffi::vec2 {
             __bindgen_anon_1: ffi::vec2__bindgen_ty_1 {
                 __bindgen_anon_1: ffi::vec2__bindgen_ty_1__bindgen_ty_1 {
@@ -450,6 +464,27 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
                 },
             },
         };
+        let (window_source, window_item) = if options.kind == "game_capture" {
+            #[cfg(target_os = "windows")]
+            let white = hdr.map(|hdr| hdr.sdr_white_nits);
+            #[cfg(not(target_os = "windows"))]
+            let white = None;
+            match window_layer(serial, options.settings.as_deref(), scene, &bounds, white) {
+                Ok(layer) => layer,
+                Err(reason) => {
+                    eprintln!(
+                        "aspen-capture: no window capture beneath the game capture: {reason}"
+                    );
+                    (ptr::null_mut(), ptr::null_mut())
+                }
+            }
+        } else {
+            (ptr::null_mut(), ptr::null_mut())
+        };
+        let item = ffi::obs_scene_add(scene, source);
+        // The picture fits inside the output, centred, keeping its shape.
+        ffi::obs_sceneitem_set_bounds_type(item, ffi::OBS_BOUNDS_SCALE_INNER);
+        ffi::obs_sceneitem_set_bounds_alignment(item, 0);
         ffi::obs_sceneitem_set_bounds(item, &bounds);
         ffi::obs_set_output_source(0, ffi::obs_scene_get_source(scene));
 
@@ -466,6 +501,8 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
                         source,
                         scene,
                         item,
+                        window_source,
+                        window_item,
                         encoder: ptr::null_mut(),
                         output: ptr::null_mut(),
                         audio_source: ptr::null_mut(),
@@ -495,6 +532,8 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
                     source,
                     scene,
                     item,
+                    window_source,
+                    window_item,
                     encoder: ptr::null_mut(),
                     output: ptr::null_mut(),
                     audio_source,
@@ -509,16 +548,154 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
             source,
             scene,
             item,
+            window_source,
+            window_item,
             encoder,
             output,
             audio_source,
             audio_encoder,
         });
-        if options.kind == "game_capture" {
-            watch_hook(serial, options.settings.clone());
+        if !window_item.is_null() {
+            watch_hook(serial);
+        }
+        #[cfg(target_os = "windows")]
+        if options.kind == "game_capture" || options.kind == "window_capture" {
+            super::process_watch::watch_process(serial, options.settings.clone());
         }
         report_rates(serial);
         Ok(encoder_id)
+    }
+}
+
+/// An HDR display's brightness, for mapping an HDR picture onto the SDR stream.
+#[cfg(target_os = "windows")]
+#[derive(Debug, Clone, Copy)]
+pub(super) struct HdrDisplay {
+    /// The brightest the display shows: what a game's picture reaches at most.
+    pub peak_nits: f32,
+    /// SDR white on the display, which becomes the stream's white.
+    pub sdr_white_nits: f32,
+}
+
+/// Sets libobs up for the display the captured window is on (`super::display`): its SDR white
+/// level, which libobs leaves at zero, blacking out any capture that arrives in scRGB (every
+/// window capture on an HDR display), and, for a game capture on an HDR display, that a 10-bit
+/// picture is HDR10 (`rgb10a2_space` `2100pq`), which the hook cannot tell from SDR, unless the
+/// share's settings already say. A display that cannot be read takes OBS Studio's default level
+/// and leaves the colour space as it is. Answers the display's brightness when it shows HDR, for
+/// `tone_map`.
+#[cfg(target_os = "windows")]
+pub(super) unsafe fn follow_display(
+    kind: &str,
+    settings_json: Option<&str>,
+    settings: *mut ffi::obs_data,
+) -> Option<HdrDisplay> {
+    use super::display::{FALLBACK_SDR_WHITE_NITS, display_of};
+    use super::process_watch::window_named;
+    /// libobs's own default, which only an HDR output uses, and the peak taken for a display
+    /// DXGI reports none for.
+    const HDR_NOMINAL_PEAK_NITS: f32 = 1000.0;
+    let display = settings_json
+        .ok_or_else(|| "the capture names no window".to_string())
+        .and_then(window_named)
+        .and_then(display_of);
+    let (white, hdr) = match display {
+        Ok(display) => {
+            let peak_nits = match &display.peak_nits {
+                Ok(nits) => *nits,
+                Err(reason) => {
+                    if display.hdr {
+                        eprintln!(
+                            "aspen-capture: {reason}; taking the display's peak at {HDR_NOMINAL_PEAK_NITS} nits"
+                        );
+                    }
+                    HDR_NOMINAL_PEAK_NITS
+                }
+            };
+            eprintln!(
+                "aspen-capture: the window's display shows {}, its SDR white at {} nits, its peak at {peak_nits} nits",
+                if display.hdr { "HDR" } else { "SDR" },
+                display.sdr_white_nits
+            );
+            if display.hdr
+                && kind == "game_capture"
+                && !unsafe { ffi::obs_data_has_user_value(settings, c"rgb10a2_space".as_ptr()) }
+            {
+                unsafe {
+                    ffi::obs_data_set_string(
+                        settings,
+                        c"rgb10a2_space".as_ptr(),
+                        c"2100pq".as_ptr(),
+                    );
+                }
+            }
+            (
+                display.sdr_white_nits,
+                display.hdr.then_some(HdrDisplay {
+                    peak_nits: peak_nits.max(display.sdr_white_nits),
+                    sdr_white_nits: display.sdr_white_nits,
+                }),
+            )
+        }
+        Err(reason) => {
+            eprintln!(
+                "aspen-capture: {reason}; taking SDR white at {FALLBACK_SDR_WHITE_NITS} nits"
+            );
+            (FALLBACK_SDR_WHITE_NITS, None)
+        }
+    };
+    unsafe { ffi::obs_set_video_levels(white, HDR_NOMINAL_PEAK_NITS) };
+    hdr
+}
+
+/// Maps `source`'s HDR picture onto the SDR stream with OBS's tone mapping filter in its
+/// BT.2408 maxRGB mode: brightness up to `input_nits` is brought within `output_nits`, which
+/// becomes the stream's white, with only what lies near the top rolled off. Without it libobs
+/// maps HDR to SDR by Reinhard's curve, which halves SDR white and flattens the whole picture.
+/// A game's picture is mapped from the display's peak; a window's, SDR content, from SDR white
+/// to itself, which leaves it as drawn. An SDR picture passes through the filter untouched.
+#[cfg(target_os = "windows")]
+pub(super) unsafe fn tone_map(
+    source: *mut ffi::obs_source,
+    name: &str,
+    input_nits: f32,
+    output_nits: f32,
+) {
+    /// `TRANSFORM_SDR_MAXRGB` in obs-filters' `hdr-tonemap-filter.c`.
+    const TRANSFORM_SDR_MAXRGB: i64 = 2;
+    unsafe {
+        let Ok(name_c) = cstring(name) else {
+            return;
+        };
+        let settings = ffi::obs_data_create();
+        ffi::obs_data_set_int(settings, c"transform".as_ptr(), TRANSFORM_SDR_MAXRGB);
+        ffi::obs_data_set_int(
+            settings,
+            c"sdr_input_maximum_nits".as_ptr(),
+            input_nits.round() as i64,
+        );
+        ffi::obs_data_set_int(
+            settings,
+            c"sdr_output_maximum_nits".as_ptr(),
+            output_nits.round() as i64,
+        );
+        let filter = ffi::obs_source_create_private(
+            c"hdr_tonemap_filter".as_ptr(),
+            name_c.as_ptr(),
+            settings,
+        );
+        ffi::obs_data_release(settings);
+        if filter.is_null() {
+            eprintln!(
+                "aspen-capture: libobs has no HDR tone mapping filter, so HDR comes out flat"
+            );
+            return;
+        }
+        ffi::obs_source_filter_add(source, filter);
+        ffi::obs_source_release(filter);
+        eprintln!(
+            "aspen-capture: {name} maps HDR up to {input_nits} nits onto SDR white at {output_nits} nits"
+        );
     }
 }
 
@@ -625,6 +802,8 @@ pub fn start_audio_capture(options: AudioStart) -> Result<()> {
             source: ptr::null_mut(),
             scene: ptr::null_mut(),
             item: ptr::null_mut(),
+            window_source: ptr::null_mut(),
+            window_item: ptr::null_mut(),
             encoder: ptr::null_mut(),
             output,
             audio_source,
@@ -662,6 +841,15 @@ pub fn start_audio_capture(options: AudioStart) -> Result<()> {
         *session = Some(sound_only(output));
     }
     Ok(())
+}
+
+/// Which capture is running, if one is (`Session::serial`).
+pub fn running_serial() -> Option<u64> {
+    SESSION
+        .lock()
+        .expect("session lock")
+        .as_ref()
+        .map(|session| session.serial)
 }
 
 /// Stops the capture, if one runs. Safe to call at any time.
@@ -725,11 +913,17 @@ unsafe fn release(session: Session) {
         if !session.item.is_null() {
             ffi::obs_sceneitem_remove(session.item);
         }
+        if !session.window_item.is_null() {
+            ffi::obs_sceneitem_remove(session.window_item);
+        }
         if !session.scene.is_null() {
             ffi::obs_scene_release(session.scene);
         }
         if !session.source.is_null() {
             ffi::obs_source_release(session.source);
+        }
+        if !session.window_source.is_null() {
+            ffi::obs_source_release(session.window_source);
         }
     }
 }

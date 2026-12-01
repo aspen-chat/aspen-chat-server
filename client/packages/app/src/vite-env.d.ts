@@ -206,7 +206,7 @@ interface AspenDesktopBridge {
     /** Answers a later offer of the running capture's connection. */
     answer(offer: string): Promise<string>;
     stop(): Promise<void>;
-    /** The capture ended without being asked to: the helper process died. */
+    /** The capture ended without being asked to: the program it showed exited, or the helper died. */
     onEnded(listener: () => void): () => void;
   };
 }

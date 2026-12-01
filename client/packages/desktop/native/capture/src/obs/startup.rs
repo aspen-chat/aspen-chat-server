@@ -174,6 +174,7 @@ const MODULES: &[&str] = &[
     "image-source",
     "win-wasapi",
     "win-capture",
+    "obs-filters",
 ];
 
 /// The capture plugin of macOS, which no Windows package holds.

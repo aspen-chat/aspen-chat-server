@@ -32,7 +32,8 @@ game hook by that signature.
 `native/libobs` holds, where the helper's build script finds them:
 
 - `obs.dll` and the libraries it and the modules need;
-- the seven modules the helper loads, the NVIDIA, Intel, and AMD encoders' among them;
+- the eight modules the helper loads, the NVIDIA, Intel, and AMD encoders' among them, and
+  `obs-filters` for its HDR tone mapping filter;
 - their data, with the hook's files;
 - headers from the same tag's source;
 - `obs.lib`, written from `obs.dll`'s exports (MSVC's `lib` or LLVM's `llvm-dlltool`).

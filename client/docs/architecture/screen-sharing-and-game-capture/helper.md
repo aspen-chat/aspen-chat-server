@@ -51,7 +51,10 @@ closes the connection it answered.
   helper keeps that pipe for replies alone: as it starts it takes the pipe for itself and points its
   stdout at stderr, where libobs's log lines and anything else a library prints go. It answers a
   request it cannot read with a failure, and the shell logs a line that is not a reply
-  (`captureReplies.ts`) rather than failing on it;
+  (`captureReplies.ts`) rather than failing on it. One line answers no request: `ended`, which the
+  helper writes when the running capture ends on its own (below);
+- passes on the helper's stderr, its own lines and libobs's, a line at a time, each with the time of
+  day it was written to the millisecond (`logTime.ts`), so a log lines up with what was done;
 - on Windows, starts the helper with the bundled libobs's libraries on the `PATH` and names its
   modules and data in every request (`bundledLibobs`; see
   [building](building-the-helper.md#windows)). The `PATH` finds `obs.dll` alone: libobs loads its
@@ -62,9 +65,10 @@ closes the connection it answered.
 The renderer reaches it over IPC: `voice:capture-kinds`, `voice:capture-start`,
 `voice:capture-start-audio`, `voice:capture-answer`, and `voice:capture-stop`, each answered with
 the helper's reply. Only the renderer that started the capture may answer its offers or stop it, and
-the capture stops when that renderer goes away. When the helper exits, the renderer that owned the
-capture is sent `voice:capture-ended`. The preload exposes it as `window.aspenDesktop.gameCapture`
-(`GameCaptureBridge` in the app's `gameCapture.ts`, declared in `vite-env.d.ts`).
+the capture stops when that renderer goes away. When the helper exits, or ends the capture on its
+own, the renderer that owned the capture is sent `voice:capture-ended`. The preload exposes it as
+`window.aspenDesktop.gameCapture` (`GameCaptureBridge` in the app's `gameCapture.ts`, declared in
+`vite-env.d.ts`).
 
 A shell without the helper on disk shows no game option.
 
@@ -87,12 +91,13 @@ shares are:
    user's own screen, which comes back on the call connection as a `video` section (see
    [media](../voice/media.md#screen-sharing)). The share's sound is never sent back to the sharer.
 
-The share ends when the user stops it (`stop`), when the helper dies (`onEnded`), and when the voice
-server stops receiving it: a capture connection that fails stops its sources there and answers the
-`send` that asked for them with an `error` naming it (`refused: "send"`). The call stops a share
-whose sources the server never sent on, as it does any refused `send`, and one already sent on when
-it sees its own `screen` gone from `sources`. A helper that cannot reach the voice server over UDP,
-the only way it tries, so ends its share within the server's connect timeout.
+The share ends when the user stops it (`stop`), when the helper dies or the program it shows exits
+(`onEnded`), and when the voice server stops receiving it: a capture connection that fails stops its
+sources there and answers the `send` that asked for them with an `error` naming it
+(`refused: "send"`). The call stops a share whose sources the server never sent on, as it does any
+refused `send`, and one already sent on when it sees its own `screen` gone from `sources`. A helper
+that cannot reach the voice server over UDP, the only way it tries, so ends its share within the
+server's connect timeout.
 
 Where the helper supplies only the sound (macOS and Linux), the renderer uses
 `VoiceCall.startScreenShare({ audio })` instead (see [application audio](application-audio.md)).
@@ -122,14 +127,26 @@ server's offers like any WebRTC client, in str0m's frame mode.
   plays the game's picture and sound in sync, however long each encoder takes.
 - **str0m paces what it sends**, and the network thread wakes for its timers: it waits for a
   datagram only until str0m next needs time, and at most 10 ms, so a frame's packets go out spread
-  as the pacer schedules them rather than in bursts. On Windows a read that reports an ICMP port
-  unreachable for an earlier datagram (`ConnectionReset`) is passed over; the socket goes on.
+  as the pacer schedules them rather than in bursts. Whenever str0m is polled, every timer of its
+  already due is run before the thread waits again (`drain`): the pacer releases a packet per timer,
+  and Windows wakes a socket's read timeout only every 15.6 ms or so, so a timer run once per wake
+  would send a packet per wake, and the picture's backlog, and its delay, would grow for as long as
+  it ran. On Windows a read that reports an ICMP port unreachable for an earlier datagram
+  (`ConnectionReset`) is passed over; the socket goes on. A datagram the socket would not send is
+  counted, in the report below.
 - **Bandwidth estimation is on**, from the voice server's transport-wide feedback, starting at 6
-  Mbps. Its estimate becomes the video encoder's bitrate (`Feedback`), at most every 1.5 seconds,
-  between 500 kbps and the bitrate the capture was started with.
+  Mbps. The video encoder's bitrate (`Feedback`) is four fifths of the estimate, between 500 kbps
+  and the bitrate the capture was started with, from the start: the rest carries the sound, the
+  headers, retransmissions, and the estimate's error, since a picture encoded at the whole estimate
+  sends more than the path carries and what waits in its buffers arrives ever later. A fall of more
+  than a tenth is followed at once, and any other change at most every 1.5 seconds, since NVENC
+  answers each change with a keyframe.
 - **Keyframe requests are counted**, and logged when the capture stops. libobs cannot be asked for a
   keyframe, so the one-second keyframe interval stands in for answering them.
 - **Every five seconds a running capture reports each stage** on stderr (`obs/report.rs`): libobs's
   frame rate and its frames drawn and lagged, the encoder's frames and drops, the frames str0m took
   (and their bitrate), refused, or had no section for, the bandwidth estimate, and the keyframes
-  asked for. The first frame str0m refuses is logged with its reason.
+  asked for; then the path, from str0m's statistics (`STATS_INTERVAL`): what went on the wire, the
+  round trip, the loss, the NACKs for the picture, and how far the sound's stamps run behind the
+  picture's, since a receiver holds the picture back to its sound. The first frame str0m refuses is
+  logged with its reason.

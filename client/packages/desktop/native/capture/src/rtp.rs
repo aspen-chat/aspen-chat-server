@@ -71,8 +71,18 @@ pub trait Feedback: Send + Sync {
 /// What the estimate starts at, before the server's feedback says more: a share's picture is
 /// sharp from its first seconds, and the estimate comes down within a second where it must.
 const INITIAL_BITRATE_KBPS: u64 = 6_000;
-/// How often at most the encoder bitrate follows the estimate.
+/// The share of the estimate the picture is encoded at. The rest carries the sound, the RTP and
+/// SRTP headers, retransmissions, and the estimate's own error: an encoder at the whole estimate
+/// sends more than the path carries, and what does not fit waits in the path's buffers, so the
+/// picture arrives later and later.
+const VIDEO_SHARE_OF_ESTIMATE: f64 = 0.8;
+/// How often at most the encoder bitrate follows the estimate, but for a sharp fall.
 const BITRATE_UPDATE_INTERVAL: Duration = Duration::from_millis(1500);
+/// A target below this share of the bitrate set is followed at once: every moment the picture
+/// is encoded above what the path carries adds to its delay.
+const SHARP_FALL: f64 = 0.9;
+/// How often str0m reports the path's statistics, which the capture's report reads.
+const STATS_INTERVAL: Duration = Duration::from_secs(1);
 /// The longest the network thread waits for a packet before str0m's timers are run again. It
 /// otherwise waits until str0m's next timer (`State::next`), its pacer's among them; a frame
 /// written meanwhile on the capture's thread may bring that sooner, which the network thread
@@ -80,6 +90,9 @@ const BITRATE_UPDATE_INTERVAL: Duration = Duration::from_millis(1500);
 const MAX_WAIT: Duration = Duration::from_millis(10);
 /// The shortest wait a read timeout is given: a zero timeout means none on every platform.
 const MIN_WAIT: Duration = Duration::from_millis(1);
+/// The most due timers one drain runs before handing the thread back: enough for any burst of
+/// packets str0m's pacer has fallen behind on, and a bound should a timer never stop being due.
+const MAX_DUE_TIMERS: u32 = 10_000;
 /// Large enough for any datagram str0m or the server sends.
 const DATAGRAM: usize = 2048;
 
@@ -88,7 +101,52 @@ struct Steering {
     feedback: Arc<dyn Feedback>,
     min_kbps: u32,
     max_kbps: u32,
+    /// When the bitrate was last set, and to what.
     last: Option<Instant>,
+    set_kbps: u32,
+}
+
+impl Steering {
+    /// The picture's bitrate for an estimate of `estimate_kbps`, within the capture's limits.
+    fn target_kbps(&self, estimate_kbps: u64) -> u32 {
+        let share = (estimate_kbps as f64 * VIDEO_SHARE_OF_ESTIMATE) as u64;
+        u32::try_from(share)
+            .unwrap_or(u32::MAX)
+            .clamp(self.min_kbps, self.max_kbps)
+    }
+
+    /// The bitrate to set the encoder to at `now` for an estimate of `estimate_kbps`, noted as
+    /// set, or `None` to leave it: a fall past `SHARP_FALL` is followed at once, and any other
+    /// change at most every `BITRATE_UPDATE_INTERVAL`, since the estimate wavers and NVENC
+    /// answers every change with a keyframe.
+    fn follow(&mut self, estimate_kbps: u64, now: Instant) -> Option<u32> {
+        let kbps = self.target_kbps(estimate_kbps);
+        if kbps == self.set_kbps {
+            return None;
+        }
+        let sharp_fall = f64::from(kbps) < f64::from(self.set_kbps) * SHARP_FALL;
+        let too_soon = self
+            .last
+            .is_some_and(|last| now.saturating_duration_since(last) < BITRATE_UPDATE_INTERVAL);
+        if too_soon && !sharp_fall {
+            return None;
+        }
+        self.set_kbps = kbps;
+        self.last = Some(now);
+        Some(kbps)
+    }
+}
+
+/// What str0m last reported of the path, for the capture's report.
+#[derive(Clone, Copy, Default)]
+pub struct PathStats {
+    pub rtt: Option<Duration>,
+    /// The fraction of packets lost on the way to the server over the last second.
+    pub loss: Option<f32>,
+    /// Every byte sent on the connection, media, retransmissions, and RTCP alike.
+    pub sent_bytes: u64,
+    /// The NACKs the server sent for the picture.
+    pub video_nacks: u64,
 }
 
 struct State {
@@ -109,6 +167,9 @@ pub struct Connection {
     keyframes_wanted: AtomicU64,
     /// The latest bandwidth estimate from the server's feedback, in kbps; 0 before the first.
     estimate_kbps: AtomicU64,
+    path: Mutex<PathStats>,
+    /// Datagrams the socket would not send.
+    failed_sends: AtomicU64,
     /// The capture clock's first presentation time, in microseconds, and the instant it was
     /// sent, shared by every stream of the capture: each frame is stamped with the instant its
     /// presentation time comes to on that anchor, not the instant it is sent, so the sender
@@ -174,7 +235,7 @@ pub fn connect(offer: &str) -> Result<String, String> {
         .enable_h264(true)
         .enable_opus(true, false)
         .enable_bwe(Some(Bitrate::kbps(INITIAL_BITRATE_KBPS)))
-        .set_stats_interval(None)
+        .set_stats_interval(Some(STATS_INTERVAL))
         .build(Instant::now());
     let candidate = Candidate::host(local, "udp").map_err(|e| format!("candidate: {e}"))?;
     rtc.add_local_candidate(candidate);
@@ -195,6 +256,8 @@ pub fn connect(offer: &str) -> Result<String, String> {
         stopped: AtomicBool::new(false),
         keyframes_wanted: AtomicU64::new(0),
         estimate_kbps: AtomicU64::new(0),
+        path: Mutex::new(PathStats::default()),
+        failed_sends: AtomicU64::new(0),
         epoch: Mutex::new(None),
     });
     connection.touch();
@@ -266,17 +329,37 @@ impl Connection {
 
     /// Polls str0m until it waits, sending each transmission and handling each event, and notes
     /// when it next needs time (`State::next`), which the network thread waits for.
+    ///
+    /// A timer already due is run at once, again and again until str0m waits for a time to
+    /// come: its pacer releases a packet per timer and names when the next is due, so a thread
+    /// that ran it only once per wake would send a packet per wake, and Windows wakes a socket's
+    /// read timeout only every 15.6 ms or so. Sending would then fall short of the encoder, and
+    /// the picture's backlog, and its delay, would grow for as long as the capture ran.
     fn drain(&self, state: &mut State) {
+        let mut due_timers = 0;
         loop {
             match state.rtc.poll_output() {
                 Ok(Output::Timeout(at)) => {
-                    state.next = Some(at);
-                    return;
+                    let now = Instant::now();
+                    if at > now || due_timers >= MAX_DUE_TIMERS {
+                        state.next = Some(at);
+                        return;
+                    }
+                    due_timers += 1;
+                    if let Err(error) = state.rtc.handle_input(Input::Timeout(now)) {
+                        eprintln!("aspen-capture: the connection failed: {error}");
+                        self.stopped.store(true, Ordering::SeqCst);
+                        return;
+                    }
                 }
                 Ok(Output::Transmit(transmit)) => {
-                    let _ = self
+                    if self
                         .socket
-                        .send_to(&transmit.contents, transmit.destination);
+                        .send_to(&transmit.contents, transmit.destination)
+                        .is_err()
+                    {
+                        self.failed_sends.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
                 Ok(Output::Event(event)) => self.event(state, event),
                 Err(error) => {
@@ -295,22 +378,29 @@ impl Connection {
                 self.keyframes_wanted.fetch_add(1, Ordering::Relaxed);
             }
             Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
-                self.estimate_kbps
-                    .store(estimate.as_u64() / 1000, Ordering::Relaxed);
+                let estimate_kbps = estimate.as_u64() / 1000;
+                self.estimate_kbps.store(estimate_kbps, Ordering::Relaxed);
                 let Some(steering) = state.steering.as_mut() else {
                     return;
                 };
-                if steering
-                    .last
-                    .is_some_and(|last| last.elapsed() < BITRATE_UPDATE_INTERVAL)
-                {
-                    return;
+                if let Some(kbps) = steering.follow(estimate_kbps, Instant::now()) {
+                    steering.feedback.set_bitrate_kbps(kbps);
                 }
-                let kbps = u32::try_from(estimate.as_u64() / 1000).unwrap_or(u32::MAX);
-                steering
-                    .feedback
-                    .set_bitrate_kbps(kbps.clamp(steering.min_kbps, steering.max_kbps));
-                steering.last = Some(Instant::now());
+            }
+            Event::PeerStats(stats) => {
+                let mut path = self.path.lock().expect("path lock");
+                path.rtt = stats.rtt;
+                path.loss = stats.egress_loss_fraction;
+                path.sent_bytes = stats.peer_bytes_tx;
+            }
+            Event::MediaEgressStats(stats) => {
+                let video = state
+                    .rtc
+                    .media(stats.mid)
+                    .is_some_and(|media| media.kind() == MediaKind::Video);
+                if video {
+                    self.path.lock().expect("path lock").video_nacks = stats.nacks;
+                }
             }
             _ => {}
         }
@@ -389,6 +479,8 @@ pub struct RtpSender {
     kind: StreamKind,
     /// The presentation time of the first frame, which the RTP clock counts from.
     first_pts_us: Mutex<Option<f64>>,
+    /// The presentation time of the last frame str0m took, in microseconds.
+    last_pts_us: Mutex<Option<f64>>,
     counts: Counts,
 }
 
@@ -413,6 +505,9 @@ pub struct SendCounts {
     pub unplaced: u64,
     pub keyframes_wanted: u64,
     pub estimate_kbps: u64,
+    pub last_pts_us: Option<f64>,
+    pub path: PathStats,
+    pub failed_sends: u64,
 }
 
 impl RtpSender {
@@ -431,12 +526,19 @@ impl RtpSender {
             .ok_or("the capture's connection has not been answered")?;
         if kind == StreamKind::Video {
             let mut state = connection.state.lock().expect("state lock");
-            state.steering = Some(Steering {
+            let mut steering = Steering {
                 feedback,
                 min_kbps,
                 max_kbps,
                 last: None,
-            });
+                set_kbps: max_kbps,
+            };
+            let estimate = match connection.estimate_kbps.load(Ordering::Relaxed) {
+                0 => INITIAL_BITRATE_KBPS,
+                known => known,
+            };
+            steering.set_kbps = steering.target_kbps(estimate);
+            state.steering = Some(steering);
             state.rtc.bwe().set_bitrate(
                 Bitrate::kbps(u64::from(min_kbps)),
                 Bitrate::kbps(u64::from(max_kbps)),
@@ -447,8 +549,20 @@ impl RtpSender {
             connection,
             kind,
             first_pts_us: Mutex::new(None),
+            last_pts_us: Mutex::new(None),
             counts: Counts::default(),
         }))
+    }
+
+    /// The bitrate a video sender's encoder starts at: the picture's share of the estimate, so the
+    /// first seconds send no more than the path is thought to carry. `None` for a sender that
+    /// steers no encoder.
+    pub fn starting_kbps(&self) -> Option<u32> {
+        let state = self.connection.state.lock().expect("state lock");
+        match self.kind {
+            StreamKind::Video => state.steering.as_ref().map(|steering| steering.set_kbps),
+            StreamKind::Audio => None,
+        }
     }
 
     pub fn counts(&self) -> SendCounts {
@@ -460,6 +574,9 @@ impl RtpSender {
             unplaced: counts.unplaced.load(Ordering::Relaxed),
             keyframes_wanted: self.connection.keyframes_wanted.load(Ordering::Relaxed),
             estimate_kbps: self.connection.estimate_kbps.load(Ordering::Relaxed),
+            last_pts_us: *self.last_pts_us.lock().expect("pts lock"),
+            path: *self.connection.path.lock().expect("path lock"),
+            failed_sends: self.connection.failed_sends.load(Ordering::Relaxed),
         }
     }
 
@@ -525,6 +642,7 @@ impl RtpSender {
         let time = MediaTime::new(samples, rate);
         match writer.write(pt, captured, time, data) {
             Ok(()) => {
+                *self.last_pts_us.lock().expect("pts lock") = Some(pts_us);
                 counts.sent.fetch_add(1, Ordering::Relaxed);
                 counts
                     .sent_bytes
@@ -549,5 +667,64 @@ impl RtpSender {
         if self.kind == StreamKind::Video {
             self.connection.state.lock().expect("state lock").steering = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Ignored;
+
+    impl Feedback for Ignored {
+        fn set_bitrate_kbps(&self, _: u32) {}
+    }
+
+    fn steering(set_kbps: u32) -> Steering {
+        Steering {
+            feedback: Arc::new(Ignored),
+            min_kbps: 500,
+            max_kbps: 12_000,
+            last: None,
+            set_kbps,
+        }
+    }
+
+    #[test]
+    fn the_picture_takes_its_share_of_the_estimate_within_its_limits() {
+        let steering = steering(0);
+        assert_eq!(steering.target_kbps(10_000), 8_000);
+        assert_eq!(steering.target_kbps(100), 500);
+        assert_eq!(steering.target_kbps(0), 500);
+        assert_eq!(steering.target_kbps(100_000), 12_000);
+        assert_eq!(steering.target_kbps(u64::MAX), 12_000);
+    }
+
+    #[test]
+    fn a_sharp_fall_is_followed_at_once_and_a_slight_one_waits() {
+        let start = Instant::now();
+        let mut steering = steering(8_000);
+        assert_eq!(steering.follow(10_000, start), None, "unchanged");
+        assert_eq!(steering.follow(5_000, start), Some(4_000));
+        // Another sharp fall within the interval is followed too.
+        let soon = start + Duration::from_millis(10);
+        assert_eq!(steering.follow(2_500, soon), Some(2_000));
+        // A fall of a tenth or less waits for the interval.
+        assert_eq!(steering.follow(2_300, soon), None);
+        assert_eq!(steering.set_kbps, 2_000);
+        let later = soon + BITRATE_UPDATE_INTERVAL;
+        assert_eq!(steering.follow(2_300, later), Some(1_840));
+    }
+
+    #[test]
+    fn a_rising_estimate_is_followed_at_most_every_interval() {
+        let start = Instant::now();
+        let mut steering = steering(4_000);
+        assert_eq!(steering.follow(6_250, start), Some(5_000), "the first rise");
+        let soon = start + BITRATE_UPDATE_INTERVAL - Duration::from_millis(1);
+        assert_eq!(steering.follow(10_000, soon), None);
+        assert_eq!(steering.set_kbps, 5_000);
+        let later = start + BITRATE_UPDATE_INTERVAL;
+        assert_eq!(steering.follow(10_000, later), Some(8_000));
     }
 }
