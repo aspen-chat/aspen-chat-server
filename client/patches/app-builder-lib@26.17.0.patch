@@ -1,0 +1,30 @@
+diff --git a/out/targets/nsis/NsisTarget.js b/out/targets/nsis/NsisTarget.js
+index 2eea3d627af1937d09aad77503b4bddf4b65b708..e9b3fc4c77b5e1153bcd1f3836f8bb13ac5bbbd5 100644
+--- a/out/targets/nsis/NsisTarget.js
++++ b/out/targets/nsis/NsisTarget.js
+@@ -572,7 +572,7 @@ class NsisTarget extends core_1.Target {
+         const makensis = await (0, windows_1.getMakeNsisPath)((_a = this.packager.config.toolsets) === null || _a === void 0 ? void 0 : _a.nsis, this.options.customNsisBinary);
+         const { stdout, stderr } = await (0, builder_util_1.spawnAndWriteWithOutput)(makensis.path, args, script, {
+             env: { ...process.env, ...((_b = makensis.env) !== null && _b !== void 0 ? _b : {}) },
+-            cwd: nsisUtil_1.nsisTemplatesDir,
++            cwd: nsisUtil_1.nsisTemplatesPlainDir,
+         });
+         (0, nsisValidation_1.checkMakensisOutput)(stdout, stderr);
+         // Only verify output size for the final, non-web installer.
+diff --git a/out/targets/nsis/nsisUtil.js b/out/targets/nsis/nsisUtil.js
+index 50a36740683c454a14652b4e257a0b00c50edb60..e4238151df01bce47324db0275b764c22d938246 100644
+--- a/out/targets/nsis/nsisUtil.js
++++ b/out/targets/nsis/nsisUtil.js
+@@ -9,7 +9,11 @@ const windows_1 = require("../../toolsets/windows");
+ const _7zip_1 = require("../../toolsets/7zip");
+ const pathManager_1 = require("../../util/pathManager");
+ const archive_1 = require("../archive");
+-exports.nsisTemplatesDir = (0, pathManager_1.getTemplatePath)("nsis");
++// Aspen: makensis opens no path longer than MAX_PATH unless it is written \\?\-prefixed, and
++// the templates under a pnpm store in a nested worktree pass that. The plain path stays the
++// working directory makensis starts in, which a \\?\ path cannot be.
++exports.nsisTemplatesPlainDir = (0, pathManager_1.getTemplatePath)("nsis");
++exports.nsisTemplatesDir = process.platform === "win32" ? "\\\\?\\" + exports.nsisTemplatesPlainDir : exports.nsisTemplatesPlainDir;
+ class AppPackageHelper {
+     constructor(elevateHelper) {
+         this.elevateHelper = elevateHelper;

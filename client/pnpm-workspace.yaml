@@ -17,3 +17,6 @@ allowBuilds:
 # compromised eMudhra intermediates (https://emudhra.we-have-a-problem.com/).
 minimumReleaseAgeExclude:
   - electron@44.9.1
+
+patchedDependencies:
+  app-builder-lib@26.17.0: patches/app-builder-lib@26.17.0.patch

@@ -211,3 +211,15 @@ include the signer. CI checks that the installer and the app carry the signer's 
 To move signing to another publisher, add it to `updatesFrom`, release that build, and only then
 change `signer`: every installed copy must already accept the new publisher before a build signed by
 it is offered.
+
+## The installer's long paths
+
+electron-builder hands NSIS its own installer templates by their absolute path, which in a worktree
+nested in a checkout (`.claude/worktrees/<name>`) runs past 260 characters inside pnpm's store, and
+`makensis` opens no path that long unless it is written with the `\\?\` prefix, whatever Windows's
+long path setting. `patches/app-builder-lib@<version>.patch` (`patchedDependencies` in
+`pnpm-workspace.yaml`) gives NSIS the templates with that prefix on Windows, and starts `makensis`
+in their plain path, since a working directory cannot take it; that path is still bounded by 260
+characters, which leaves about 25 to spare in such a worktree. pnpm refuses to install when a patch
+no longer applies, so an upgrade of electron-builder remakes it (`pnpm patch app-builder-lib`, then
+`pnpm patch-commit`).
