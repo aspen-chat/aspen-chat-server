@@ -180,14 +180,16 @@ What a client receives is bounded whatever the size of the call, so an offer's s
 - Packets are forwarded as they arrive (str0m's RTP mode), never decoded. Each section a client
   receives has its own SSRC, with sequence numbers and timestamps rebased whenever the source it
   carries starts over (a new slot occupant, a source paused and resumed, a section resumed).
-- Each packet is written with when its sender captured it: the time the sender's latest sender
-  report gives, carried forward by the RTP time since, placed on the server's clock by one pairing
-  per participant of a sender time and its arrival (`on_server_clock` in
-  `voice_media/src/thread.rs`). The pairing is the soonest any packet has arrived after its sending,
-  so no packet is placed after its arrival. The server's sender reports to each receiver follow
-  those times, so a receiver synchronizes a person's streams by them, whatever the network and the
-  sender's encoders add to each. Before a stream's first sender report, its packets' arrival stands
-  in.
+- Each packet is written with when its sender captured it: the time its RTP time falls at on the
+  line fitted through the stream's last 20 sender reports (`SenderClock` in
+  `voice_media/src/sender_clock.rs`), as a receiver connected straight to the sender fits it, since
+  one report alone may pair the two times several milliseconds off (Chromium's microphone reports
+  scatter by up to ±9 ms), placed on the server's clock by one pairing per participant of a sender
+  time and its arrival (`on_server_clock` in `voice_media/src/thread.rs`). The pairing is the
+  soonest any packet has arrived after its sending, so no packet is placed after its arrival. The
+  server's sender reports to each receiver follow those times, so a receiver synchronizes a person's
+  streams by them, whatever the network and the sender's encoders add to each. Before a stream's
+  first sender report, its packets' arrival stands in.
 - Payload types are mapped to the receiving connection's own.
 - NACK and retransmission are per leg, video only. A retransmission from before a source began on a
   section is dropped. A sending stream resends from its last three seconds, up to 1,024 packets, and
