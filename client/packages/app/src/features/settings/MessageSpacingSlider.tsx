@@ -20,6 +20,7 @@ export function MessageSpacingSlider() {
   return (
     <StepSlider
       label={m.settings.messageSpacing}
+      setting="user.appearance.messageSpacing"
       values={MESSAGE_SPACINGS}
       value={kept}
       describe={(spacing) => names[spacing]}

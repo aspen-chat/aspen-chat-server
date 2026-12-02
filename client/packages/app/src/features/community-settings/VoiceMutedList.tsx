@@ -10,6 +10,7 @@ import { PersonAvatar, PersonName } from "@/features/users/PersonName";
 import { useDateFormat } from "@/i18n/format";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 const WHEN: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
 
@@ -23,7 +24,11 @@ export function VoiceMutedList({ communityId }: { communityId: string }) {
   const sync = useSync();
   const mutes = useVoiceMutes(communityId);
   return (
-    <section className={planeClass} aria-labelledby="voice-muted-heading">
+    <section
+      className={planeClass}
+      aria-labelledby="voice-muted-heading"
+      {...settingAnchor("community.voiceMuted")}
+    >
       <h3 id="voice-muted-heading" className="font-medium">
         {m.members.voiceMutedHeading}
       </h3>

@@ -50,6 +50,12 @@ import { AccessibilitySection } from "@/features/settings/AccessibilitySection";
 import { TitleBarCheckbox } from "@/features/settings/TitleBarCheckbox";
 import { ZoomSlider } from "@/features/settings/ZoomSlider";
 import { UpdatesSection } from "@/features/updates/UpdatesSection";
+import { settingAnchor } from "@/features/settings-search/anchor";
+import { SettingSearch } from "@/features/settings-search/SettingSearch";
+import { useSettingJump } from "@/features/settings-search/useSettingJump";
+import { SettingDialogsProvider } from "@/features/settings-search/settingDialogs";
+import { USER_SETTINGS, type UserSettingsContext } from "@/features/settings-search/userSettings";
+import { useUserSettingsContext } from "@/features/settings/useUserSettingsContext";
 
 /**
  * The user's preferences: first the account's sign-in and security settings and its email
@@ -66,6 +72,8 @@ import { UpdatesSection } from "@/features/updates/UpdatesSection";
  * app updates to, where it updates itself; developer mode, with the user's bots; and, beneath them, the way out of
  * the account and the button that opens About Aspen. The small planes follow Audio and video so
  * they fill the first column beneath it rather than leave it short. Sections for account-wide preferences slot in beside them.
+ * Above them all, a search finds any of them, and what the Sign-in and security and Email
+ * dialogs hold, by name (`SettingSearch`, `USER_SETTINGS`).
  */
 export function SettingsDialog({ triggerClassName }: { triggerClassName: string }) {
   const m = useMessages();
@@ -83,40 +91,51 @@ export function SettingsDialog({ triggerClassName }: { triggerClassName: string 
             {({ close }) => (
               <>
                 <DialogHeading>{m.settings.title}</DialogHeading>
-                <PlaneColumns>
-                  <section aria-labelledby="settings-account" className={planeClass}>
-                    <h3 id="settings-account" className="text-lg font-semibold text-ink-muted">
-                      {m.settings.account}
-                    </h3>
-                    <SecurityDialog />
-                    <EmailDialog />
-                  </section>
-                  <AccountsSection />
-                  <AudioSection />
-                  <NotificationsSection />
-                  <DesktopSection />
-                  <LanguageSection />
-                  <section aria-labelledby="settings-appearance" className={planeClass}>
-                    <h3 id="settings-appearance" className="text-lg font-semibold text-ink-muted">
-                      {m.settings.appearance}
-                    </h3>
-                    <ThemePicker />
-                    <ZoomSlider />
-                    <MessageTextSizeSlider />
-                    <MessageSpacingSlider />
-                    <MotionSpeedSlider />
-                    <NameColorsCheckbox />
-                    <TitleBarCheckbox />
-                  </section>
-                  <MessagesSection />
-                  <AccessibilitySection />
-                  <FontsSection />
-                  <PrivacySection />
-                  <BlockedUsersSection />
-                  <OtherServersSection />
-                  <UpdatesSection />
-                  <DeveloperSection />
-                </PlaneColumns>
+                <SettingDialogsProvider>
+                  <UserSettingSearch />
+                  <PlaneColumns>
+                    <section
+                      aria-labelledby="settings-account"
+                      className={planeClass}
+                      {...settingAnchor("user.account")}
+                    >
+                      <h3 id="settings-account" className="text-lg font-semibold text-ink-muted">
+                        {m.settings.account}
+                      </h3>
+                      <SecurityDialog />
+                      <EmailDialog />
+                    </section>
+                    <AccountsSection />
+                    <AudioSection />
+                    <NotificationsSection />
+                    <DesktopSection />
+                    <LanguageSection />
+                    <section
+                      aria-labelledby="settings-appearance"
+                      className={planeClass}
+                      {...settingAnchor("user.appearance")}
+                    >
+                      <h3 id="settings-appearance" className="text-lg font-semibold text-ink-muted">
+                        {m.settings.appearance}
+                      </h3>
+                      <ThemePicker />
+                      <ZoomSlider />
+                      <MessageTextSizeSlider />
+                      <MessageSpacingSlider />
+                      <MotionSpeedSlider />
+                      <NameColorsCheckbox />
+                      <TitleBarCheckbox />
+                    </section>
+                    <MessagesSection />
+                    <AccessibilitySection />
+                    <FontsSection />
+                    <PrivacySection />
+                    <BlockedUsersSection />
+                    <OtherServersSection />
+                    <UpdatesSection />
+                    <DeveloperSection />
+                  </PlaneColumns>
+                </SettingDialogsProvider>
                 <div className="flex items-center justify-between gap-2">
                   <Button
                     onPress={() => {
@@ -139,6 +158,20 @@ export function SettingsDialog({ triggerClassName }: { triggerClassName: string 
   );
 }
 
+/** Settings' search, which finds what this dialog and the dialogs it opens hold. */
+function UserSettingSearch() {
+  const context = useUserSettingsContext();
+  const jump = useSettingJump<UserSettingsContext, never>();
+  return (
+    <SettingSearch
+      entries={USER_SETTINGS}
+      context={context}
+      onPick={jump}
+      className="w-full max-w-sm"
+    />
+  );
+}
+
 function AudioSection() {
   const m = useMessages();
   const inCall = useVoiceCall().status === "connected";
@@ -148,7 +181,11 @@ function AudioSection() {
   const inputVolume = usePreference(INPUT_VOLUME);
   const outputVolume = usePreference(OUTPUT_VOLUME);
   return (
-    <section aria-labelledby="settings-audio" className={planeClass}>
+    <section
+      aria-labelledby="settings-audio"
+      className={planeClass}
+      {...settingAnchor("user.audio")}
+    >
       <h3 id="settings-audio" className="text-lg font-semibold text-ink-muted">
         {m.settings.audio}
       </h3>
@@ -158,6 +195,7 @@ function AudioSection() {
           <DeviceSelect
             label={m.settings.microphone}
             definition={AUDIO_INPUT}
+            setting="user.audio.microphone"
             devices={devices.inputs}
             defaults={[{ id: DEFAULT_DEVICE, label: m.settings.systemDefault }]}
           />
@@ -167,6 +205,7 @@ function AudioSection() {
         <VolumeSlider
           label={m.voice.inputVolume}
           gain={inputVolume}
+          setting="user.audio.inputVolume"
           onChange={(value) => {
             void sync.preferences.set(INPUT_VOLUME, value);
           }}
@@ -176,6 +215,7 @@ function AudioSection() {
         <DeviceSelect
           label={m.settings.speaker}
           definition={AUDIO_OUTPUT}
+          setting="user.audio.speaker"
           devices={outputs ? devices.outputs : []}
           defaults={[{ id: DEFAULT_DEVICE, label: m.settings.systemDefault }]}
           disabled={!outputs}
@@ -185,6 +225,7 @@ function AudioSection() {
       <VolumeSlider
         label={m.voice.outputVolume}
         gain={outputVolume}
+        setting="user.audio.outputVolume"
         onChange={(value) => {
           void sync.preferences.set(OUTPUT_VOLUME, value);
         }}
@@ -192,6 +233,7 @@ function AudioSection() {
       <DeviceSelect
         label={m.settings.notificationOutput}
         definition={NOTIFICATION_OUTPUT}
+        setting="user.audio.notificationOutput"
         devices={outputs ? devices.outputs : []}
         defaults={[
           { id: SAME_AS_VOICE, label: m.settings.sameAsVoice },
@@ -203,6 +245,7 @@ function AudioSection() {
       <DeviceSelect
         label={m.settings.camera}
         definition={VIDEO_INPUT}
+        setting="user.audio.camera"
         devices={devices.cameras}
         defaults={[{ id: DEFAULT_DEVICE, label: m.settings.systemDefault }]}
       />

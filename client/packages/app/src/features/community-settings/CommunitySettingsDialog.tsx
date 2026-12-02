@@ -1,7 +1,7 @@
 import type { Community, CommunityUpdateRequest, User } from "@aspen/protocol";
 import { CaretDownIcon, WrenchIcon } from "@phosphor-icons/react";
 import { useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Button,
   Dialog,
@@ -22,7 +22,6 @@ import {
   Tabs,
   Text,
   TextField,
-  type Key,
 } from "react-aria-components";
 import {
   useAccess,
@@ -75,6 +74,18 @@ import { useNameIn } from "@/features/users/nameIn";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 import { problemText } from "@/api/problemText";
+import { settingAnchor } from "@/features/settings-search/anchor";
+import { SettingSearch } from "@/features/settings-search/SettingSearch";
+import { useSettingJump } from "@/features/settings-search/useSettingJump";
+import {
+  COMMUNITY_SETTINGS,
+  type CommunitySettingsContext,
+} from "@/features/settings-search/communitySettings";
+import {
+  COMMUNITY_TABS,
+  communityTabsFor,
+  type CommunityTab,
+} from "@/features/community-settings/communityTabs";
 
 const tabClass =
   "cursor-default rounded-md px-3 py-1.5 text-sm outline-none hover:bg-surface-hover " +
@@ -125,7 +136,8 @@ export function CommunitySettingsDialog({
  * four columns (`PermissionChecklist`), and narrower for the rest, which read best as a column.
  * Closing it on a form with unsaved changes (the name, a nickname, a role, an emoji's name, a
  * plugin's settings) asks first: through the `UnsavedChangesGuard` of the trigger it is in, or
- * one of its own when it is opened by `isOpen`.
+ * one of its own when it is opened by `isOpen`. Above the tabs, a search finds its settings by
+ * name and opens the tab each is on (`COMMUNITY_SETTINGS`).
  */
 export function CommunitySettingsModal({
   community,
@@ -158,12 +170,11 @@ export function CommunitySettingsModal({
 function CommunitySettingsFrame({ community }: { community: Community }) {
   const m = useMessages();
   const access = useAccess(community.id);
-  const manageRoles = access?.has("manageRoles") ?? false;
-  const roleTab = manageRoles || (access?.has("assignRoles") ?? false);
-  const layoutTab =
-    (access?.has("manageChannels") ?? false) || (access?.has("manageCategories") ?? false);
-  const pluginTab = access?.has("managePlugins") === true;
-  const [tab, setTab] = useState<Key>("overview");
+  const tabs = communityTabsFor(access);
+  const layoutTab = tabs.has("layout");
+  const roleTab = tabs.has("roles");
+  const pluginTab = tabs.has("plugins");
+  const [tab, setTab] = useState<CommunityTab>("overview");
   return (
     <Modal
       className={
@@ -176,29 +187,39 @@ function CommunitySettingsFrame({ community }: { community: Community }) {
         <DialogHeading>
           {format(m.communitySettings.heading, { community: community.name })}
         </DialogHeading>
-        <Tabs selectedKey={tab} onSelectionChange={setTab} className="flex flex-col gap-4">
+        <CommunitySettingSearch community={community} tabs={tabs} onTab={setTab} />
+        <Tabs
+          selectedKey={tab}
+          onSelectionChange={(key) => {
+            const chosen = COMMUNITY_TABS.find((t) => t === key);
+            if (chosen !== undefined) {
+              setTab(chosen);
+            }
+          }}
+          className="flex flex-col gap-4"
+        >
           <TabList aria-label={m.communitySettings.open} className="flex flex-wrap gap-1">
-            <Tab id="overview" className={tabClass}>
+            <Tab id="overview" className={tabClass} {...settingAnchor("community.tab.overview")}>
               {m.communitySettings.overviewTab}
             </Tab>
             {layoutTab && (
-              <Tab id="layout" className={tabClass}>
+              <Tab id="layout" className={tabClass} {...settingAnchor("community.tab.layout")}>
                 {m.channelLayout.tab}
               </Tab>
             )}
             {roleTab && (
-              <Tab id="roles" className={tabClass}>
+              <Tab id="roles" className={tabClass} {...settingAnchor("community.tab.roles")}>
                 {m.communitySettings.rolesTab}
               </Tab>
             )}
-            <Tab id="members" className={tabClass}>
+            <Tab id="members" className={tabClass} {...settingAnchor("community.tab.members")}>
               {m.communitySettings.membersTab}
             </Tab>
-            <Tab id="emoji" className={tabClass}>
+            <Tab id="emoji" className={tabClass} {...settingAnchor("community.tab.emoji")}>
               {m.communitySettings.emojiTab}
             </Tab>
             {pluginTab && (
-              <Tab id="plugins" className={tabClass}>
+              <Tab id="plugins" className={tabClass} {...settingAnchor("community.tab.plugins")}>
                 {m.plugins.tab}
               </Tab>
             )}
@@ -233,6 +254,46 @@ function CommunitySettingsFrame({ community }: { community: Community }) {
   );
 }
 
+/** The search of the community's settings, which opens the tab a setting it finds is on. */
+function CommunitySettingSearch({
+  community,
+  tabs,
+  onTab,
+}: {
+  community: Community;
+  tabs: ReadonlySet<CommunityTab>;
+  onTab: (tab: CommunityTab) => void;
+}) {
+  const access = useAccess(community.id);
+  const me = useMe();
+  const member = useMemberRoles(community.id, me?.id ?? "") !== undefined;
+  const nickname = useNickname(community.id, me?.id ?? "");
+  const context = useMemo(
+    (): CommunitySettingsContext => ({
+      tabs,
+      manage: access?.has("manageCommunity") === true,
+      moderator: access?.moderator === true,
+      member,
+      owner: access?.owner === true,
+      nickname: access?.has("changeNickname") === true || nickname !== undefined,
+      manageEmoji: access?.has("manageCustomEmoji") === true,
+      banMembers: access?.has("banMembers") === true,
+      manageCalls: access?.has("manageCalls") === true,
+      defaultChannels: community.defaultChannel !== undefined,
+    }),
+    [tabs, access, member, nickname, community.defaultChannel],
+  );
+  const jump = useSettingJump<CommunitySettingsContext, CommunityTab>(onTab);
+  return (
+    <SettingSearch
+      entries={COMMUNITY_SETTINGS}
+      context={context}
+      onPick={jump}
+      className="w-full max-w-sm"
+    />
+  );
+}
+
 function Overview({ community }: { community: Community }) {
   const m = useMessages();
   const access = useAccess(community.id);
@@ -250,12 +311,12 @@ function Overview({ community }: { community: Community }) {
       {/* A deployment that predates default channels leaves the field out. */}
       {manage && community.defaultChannel !== undefined && <Joining community={community} />}
       {member && (
-        <div className={planeClass}>
+        <div className={planeClass} {...settingAnchor("community.notifications")}>
           <CommunityNotifications communityId={community.id} />
         </div>
       )}
       {member && me !== null && <OwnNickname communityId={community.id} me={me} />}
-      <section className={planeClass}>
+      <section className={planeClass} {...settingAnchor("community.ownership")}>
         <h3 className="text-sm font-semibold text-ink-muted">{m.communitySettings.ownerHeading}</h3>
         <p className={hintClass}>
           {owner === undefined
@@ -278,7 +339,7 @@ function OwnNickname({ communityId, me }: { communityId: string; me: User }) {
     return null;
   }
   return (
-    <div className={planeClass}>
+    <div className={planeClass} {...settingAnchor("community.nickname")}>
       <NicknameForm communityId={communityId} me={me} />
     </div>
   );
@@ -311,7 +372,7 @@ function Rename({ community, icon }: { community: Community; icon: boolean }) {
       className={planeClass}
     >
       {icon && (
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3" {...settingAnchor("community.icon")}>
           <Avatar name={community.name} iconId={community.icon} />
           <IconPicker
             onIcon={async (iconId) => {
@@ -334,7 +395,13 @@ function Rename({ community, icon }: { community: Community; icon: boolean }) {
           {iconError}
         </p>
       )}
-      <TextField value={name} onChange={setName} isRequired className={fieldClass}>
+      <TextField
+        value={name}
+        onChange={setName}
+        isRequired
+        className={fieldClass}
+        {...settingAnchor("community.name")}
+      >
         <Label className={labelClass}>{m.communitySettings.nameLabel}</Label>
         <Input className={inputClass} />
       </TextField>
@@ -371,7 +438,7 @@ function Joining({ community }: { community: Community }) {
     });
   };
   return (
-    <section className={planeClass}>
+    <section className={planeClass} {...settingAnchor("community.joining")}>
       <h3 className="text-sm font-semibold text-ink-muted">{m.communitySettings.joiningHeading}</h3>
       {textChannels.length === 0 ? (
         <p className={hintClass}>{m.communitySettings.noTextChannels}</p>
@@ -389,6 +456,7 @@ function Joining({ community }: { community: Community }) {
             }
           }}
           className={fieldClass + " max-w-sm"}
+          {...settingAnchor("community.defaultChannel")}
         >
           <Label className={labelClass}>{m.communitySettings.defaultChannelLabel}</Label>
           <Button className={selectButtonClass + " py-2"}>
@@ -415,6 +483,7 @@ function Joining({ community }: { community: Community }) {
           save({ suppressJoinMessages });
         }}
         label={m.communitySettings.suppressJoinMessages}
+        setting="community.suppressJoinMessages"
         hint={m.communitySettings.suppressJoinMessagesHint}
       />
       {error !== null && (
@@ -435,7 +504,7 @@ function Transfer({ community }: { community: Community }) {
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2" {...settingAnchor("community.transfer")}>
       <MemberPicker
         communityId={community.id}
         label={m.communitySettings.transferLabel}
@@ -496,7 +565,7 @@ function Delete({ community }: { community: Community }) {
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
-    <section className={dangerPlaneClass}>
+    <section className={dangerPlaneClass} {...settingAnchor("community.delete")}>
       <h3 className="text-sm font-semibold text-danger">{m.communitySettings.deleteHeading}</h3>
       <p className={hintClass}>{m.communitySettings.deleteHint}</p>
       <TextField value={typed} onChange={setTyped} className={fieldClass}>
@@ -539,7 +608,7 @@ function Leave({ community }: { community: Community }) {
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
-    <section className={planeClass}>
+    <section className={planeClass} {...settingAnchor("community.leave")}>
       {confirming && (
         <p className="text-sm">
           {format(m.communitySettings.leaveConfirm, { community: community.name })}

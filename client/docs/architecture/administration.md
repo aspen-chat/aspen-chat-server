@@ -22,6 +22,8 @@ identity providers, roles, and plugins.
   the rail's foot.
 - On a one-pane screen, the tabs are set across the top, with the user bar at the screen's foot.
 - Each section on a tab is a plane.
+- A search at the top of the rail finds the tabs and settings and opens the tab one is on (see
+  [settings-search.md](settings-search.md)).
 
 ## Who sees it
 

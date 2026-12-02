@@ -39,6 +39,7 @@ import { LoadingLabel, Skeleton } from "@/features/layout/Skeleton";
 import { useIdentityProviders, useProviderFlow } from "@/features/auth/identityProviders";
 import { toast } from "@/features/layout/toast";
 import { Tooltip } from "@/features/layout/Tooltip";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 function errorText(e: unknown): string | null {
   if (e instanceof PasskeyCancelledError) {
@@ -245,7 +246,11 @@ function PasswordSection({ hasPassword, onSet }: { hasPassword: boolean; onSet: 
   }
 
   return (
-    <section aria-labelledby="security-password" className={planeClass}>
+    <section
+      aria-labelledby="security-password"
+      className={planeClass}
+      {...settingAnchor("user.security.password")}
+    >
       <SectionHeading id="security-password">{m.security.passwordHeading}</SectionHeading>
       {!open ? (
         <div className="flex items-center justify-between gap-2">
@@ -415,7 +420,11 @@ function AuthenticatorSection({
   }
 
   return (
-    <section aria-labelledby="security-authenticator" className={planeClass}>
+    <section
+      aria-labelledby="security-authenticator"
+      className={planeClass}
+      {...settingAnchor("user.security.authenticator")}
+    >
       <SectionHeading id="security-authenticator">{m.security.authenticatorHeading}</SectionHeading>
       {enrollment === null ? (
         <div className="flex items-center justify-between gap-2">
@@ -513,7 +522,11 @@ function PasskeySection({
   const withReauth = useReauth();
   const [pending, setPending] = useState(false);
   return (
-    <section aria-labelledby="security-passkeys" className={planeClass}>
+    <section
+      aria-labelledby="security-passkeys"
+      className={planeClass}
+      {...settingAnchor("user.security.passkeys")}
+    >
       <SectionHeading id="security-passkeys">{m.security.passkeysHeading}</SectionHeading>
       <p className={hintClass}>{m.security.passkeysHint}</p>
       {settings.passkeys.length === 0 ? (
@@ -686,7 +699,11 @@ function IdentitySection({ settings, change }: { settings: api.SecuritySettings;
     return null;
   }
   return (
-    <section aria-labelledby="security-identities" className={planeClass}>
+    <section
+      aria-labelledby="security-identities"
+      className={planeClass}
+      {...settingAnchor("user.security.identities")}
+    >
       <SectionHeading id="security-identities">{m.security.identitiesHeading}</SectionHeading>
       <p className={hintClass}>{m.security.identitiesHint}</p>
       {linked.length === 0 ? (
@@ -776,7 +793,11 @@ function IdentityRow({ identity, change }: { identity: LinkedIdentity; change: C
 function OtherDevicesSection() {
   const m = useMessages();
   return (
-    <section aria-labelledby="security-devices" className={planeClass}>
+    <section
+      aria-labelledby="security-devices"
+      className={planeClass}
+      {...settingAnchor("user.security.devices")}
+    >
       <SectionHeading id="security-devices">{m.deviceLink.heading}</SectionHeading>
       <p className={hintClass}>
         {detectShell() === "mobile" ? m.deviceLink.sectionHintPhone : m.deviceLink.sectionHint}
@@ -797,7 +818,11 @@ function SignOutEverywhereSection() {
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
-    <section aria-labelledby="security-sign-ins" className={planeClass}>
+    <section
+      aria-labelledby="security-sign-ins"
+      className={planeClass}
+      {...settingAnchor("user.security.signIns")}
+    >
       <SectionHeading id="security-sign-ins">{m.security.signInsHeading}</SectionHeading>
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm">{done ? m.security.signedOutElsewhere : m.security.signInsHint}</p>
@@ -841,7 +866,11 @@ function SignOutEverywhereSection() {
 function DeleteAccountSection() {
   const m = useMessages();
   return (
-    <section aria-labelledby="security-delete-account" className={planeClass}>
+    <section
+      aria-labelledby="security-delete-account"
+      className={planeClass}
+      {...settingAnchor("user.security.deleteAccount")}
+    >
       <SectionHeading id="security-delete-account">
         {m.security.deleteAccountHeading}
       </SectionHeading>
@@ -858,7 +887,11 @@ function RecoverySection({ settings, change }: { settings: api.SecuritySettings;
   const client = useAspenClient();
   const withReauth = useReauth();
   return (
-    <section aria-labelledby="security-recovery" className={planeClass}>
+    <section
+      aria-labelledby="security-recovery"
+      className={planeClass}
+      {...settingAnchor("user.security.recovery")}
+    >
       <SectionHeading id="security-recovery">{m.security.recoveryHeading}</SectionHeading>
       {settings.twoFactorEnabled ? (
         <div className="flex items-center justify-between gap-2">

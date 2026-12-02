@@ -28,6 +28,7 @@ import {
   type RefusedFont,
 } from "@/theme/fontLibrary";
 import { FONT_ROLES, aliasStack, applyFont, storedFont, type FontRole } from "@/theme/fonts";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 /**
  * The files the picker offers: by extension, and by type, under the older names too, for
@@ -139,7 +140,11 @@ export function FontsSection() {
   };
 
   return (
-    <section aria-labelledby="settings-fonts" className={planeClass}>
+    <section
+      aria-labelledby="settings-fonts"
+      className={planeClass}
+      {...settingAnchor("user.fonts")}
+    >
       <div>
         <h3 id="settings-fonts" className="text-lg font-semibold text-ink-muted">
           {m.fonts.heading}

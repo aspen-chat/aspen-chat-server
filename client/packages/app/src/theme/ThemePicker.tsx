@@ -40,6 +40,7 @@ import {
   type ThemeMode,
 } from "./palettes";
 import { selectPopoverClass } from "@/features/invites/dialog";
+import { settingAnchor, type SettingId } from "@/features/settings-search/anchor";
 
 const MODE_ICONS: Record<ThemeMode, Icon> = {
   system: DesktopIcon,
@@ -74,6 +75,7 @@ function ModePicker() {
   return (
     <Segments
       label={m.themeModeLabel}
+      setting="user.appearance.theme"
       values={THEME_MODES}
       value={mode}
       icons={MODE_ICONS}
@@ -94,6 +96,7 @@ function ContrastPicker() {
   return (
     <Segments
       label={m.contrastLabel}
+      setting="user.appearance.contrast"
       values={CONTRAST_MODES}
       value={mode}
       icons={CONTRAST_ICONS}
@@ -118,6 +121,7 @@ function Segments<T extends string>({
   names,
   hint,
   onChange,
+  setting,
 }: {
   label: string;
   values: readonly T[];
@@ -126,6 +130,7 @@ function Segments<T extends string>({
   names: Record<T, string>;
   hint?: string;
   onChange: (value: string) => void;
+  setting: SettingId;
 }) {
   return (
     <RadioGroup
@@ -133,6 +138,7 @@ function Segments<T extends string>({
       onChange={onChange}
       orientation="horizontal"
       className="flex flex-col gap-1"
+      {...settingAnchor(setting)}
     >
       <Label className="text-sm font-medium">{label}</Label>
       <div className="grid grid-cols-3 gap-1 rounded-md border border-line bg-surface p-0.5">
@@ -170,6 +176,7 @@ function PalettePicker() {
         }
       }}
       className="flex flex-col gap-1"
+      {...settingAnchor("user.appearance.palette")}
     >
       <Label className="text-sm font-medium">{m.paletteLabel}</Label>
       <Button className="flex w-full items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 py-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent/50">

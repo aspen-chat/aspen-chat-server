@@ -5,6 +5,7 @@ import { usePreference, useSync } from "@/api/hooks";
 import { SliderRail } from "@/features/layout/SliderRail";
 import { useLanguageSetting, useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 /** How finely the speed is set. */
 const STEP = 0.25;
@@ -50,6 +51,7 @@ export function MotionSpeedSlider() {
         }
       }}
       className="flex w-full flex-col gap-1"
+      {...settingAnchor("user.appearance.motionSpeed")}
     >
       <div className="flex items-center justify-between gap-2">
         <Label className="text-sm font-medium">{m.settings.motionSpeed}</Label>

@@ -56,6 +56,7 @@ import { useMessages } from "@/i18n/context";
 import { format, type Messages } from "@/i18n/messages";
 import { LoadingLabel, Skeleton } from "@/features/layout/Skeleton";
 import { problemText } from "@/api/problemText";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 /** The longest note kept on a deployment, as the server's `MAX_NOTE_CHARS`. */
 const MAX_NOTE_CHARS = 200;
@@ -282,6 +283,7 @@ function GatesForm({ initial, onSaved }: { initial: FederationOverview; onSaved:
   return (
     <Form
       aria-label={m.federation.gates}
+      {...settingAnchor("admin.federation.gates")}
       onSubmit={(event) => {
         event.preventDefault();
         setSaving(true);
@@ -462,6 +464,7 @@ function AddDeployment({ onAdded }: { onAdded: () => void }) {
   return (
     <Form
       aria-label={m.federation.add}
+      {...settingAnchor("admin.federation.add")}
       onSubmit={(event) => {
         event.preventDefault();
         void add();

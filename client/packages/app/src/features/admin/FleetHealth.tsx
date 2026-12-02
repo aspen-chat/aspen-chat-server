@@ -37,7 +37,12 @@ export function FleetHealth() {
   // means copying the right one.
   const showIds = useIdWizard() || unregistered.length > 0;
   return (
-    <Section id="admin-fleet" title={m.admin.fleet} hint={m.admin.fleetUpdated}>
+    <Section
+      id="admin-fleet"
+      title={m.admin.fleet}
+      hint={m.admin.fleetUpdated}
+      setting="admin.fleetHealth"
+    >
       {error !== null && <ReadFailed error={error} onRetry={reload} />}
       <h3 className="text-sm font-semibold text-ink-muted">{m.admin.apiServers}</h3>
       {data?.apiServers.length === 0 ? (

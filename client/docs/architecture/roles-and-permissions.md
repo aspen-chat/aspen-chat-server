@@ -82,7 +82,9 @@ Without Speak the call joins to listen, opening no microphone.
 
 Opened from the wrench in the sidebar's header, by pressing or right-clicking the community's name
 above its channels, and from its menu on the rail (`CommunitySettingsModal`, the same modal without
-the wrench).
+the wrench). A search above the tabs finds its settings and opens the tab each is on (see
+[settings-search.md](settings-search.md)). Which tabs the caller's access opens is
+`communityTabsFor`.
 
 | Section  | Holds                                                                                                                                                                                                                                                                                                   |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

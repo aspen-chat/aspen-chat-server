@@ -23,6 +23,7 @@ export function AccessibilitySection() {
           void sync.preferences.set(ANNOUNCE_MESSAGES, selected);
         }}
         label={m.settings.announceMessages}
+        setting="user.accessibility.announce"
         hint={m.settings.announceMessagesHint}
       />
     </section>

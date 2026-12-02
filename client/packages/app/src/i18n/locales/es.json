@@ -534,6 +534,13 @@
     "noCamera": "No hay ninguna cámara conectada.",
     "outputUnsupported": "Este navegador no puede elegir un altavoz; se usa el predeterminado del sistema."
   },
+  "settingSearch": {
+    "label": "Buscar en la configuración",
+    "placeholder": "Buscar en la configuración",
+    "none": "Ninguna opción coincide.",
+    "accessDenied": "(Acceso denegado)",
+    "unavailable": "(No disponible)"
+  },
   "fonts": {
     "heading": "Fuentes",
     "hint": "Se guardan solo en este dispositivo. Agrega también los archivos en negrita y cursiva de la familia, o un solo archivo de fuente variable, para que el énfasis se dibuje con ella.",
@@ -857,6 +864,7 @@
     "developerModeHint": "Crea bots: cuentas que usan Aspen a través de su API en lugar de esta app.",
     "idWizard": "Asistente de IDs",
     "idWizardHint": "Ofrece copiar el ID de todo lo que tiene uno: personas, mensajes, canales, comunidades, roles y más.",
+    "developerModeRequired": "Activa el modo de desarrollador para usar esto",
     "copyId": "Copiar ID de {thing}",
     "copiedId": "ID de {thing} copiado",
     "idColumn": "ID",

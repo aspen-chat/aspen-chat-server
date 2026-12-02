@@ -16,6 +16,7 @@ Preferences are `PreferenceStore`, reached as `AspenSync.preferences` and read i
 | Contrast                      | `applyContrastMode` (`src/theme/palettes.ts`)                           |
 | Message text size and spacing | `useFollowMessageTextSize`, `.message-text` in `styles.css`             |
 | Step slider                   | `StepSlider` (`src/features/layout/StepSlider.tsx`)                     |
+| Finding a setting             | See [settings-search.md](settings-search.md)                            |
 
 ## Definitions and scopes
 

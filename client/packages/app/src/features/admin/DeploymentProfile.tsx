@@ -18,6 +18,7 @@ import { secondaryButtonClass } from "@/features/invites/dialog";
 import { IconPicker } from "@/features/media/IconPicker";
 import { useMessages } from "@/i18n/context";
 import { mediaUrl } from "@/features/layout/safeUrl";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 /** The longest display name, as the server's `DISPLAY_NAME_MAX_CHARS`. */
 const DISPLAY_NAME_MAX_CHARS = 64;
@@ -53,11 +54,16 @@ export function DeploymentProfileSection() {
 
   const icon = profile.data?.icon ?? null;
   return (
-    <Section id="deployment-profile" title={m.admin.profileTitle} hint={m.admin.profileHint}>
+    <Section
+      id="deployment-profile"
+      title={m.admin.profileTitle}
+      hint={m.admin.profileHint}
+      setting="admin.profile"
+    >
       {profile.error !== null && <ReadFailed error={profile.error} onRetry={profile.reload} />}
       {profile.data !== undefined && (
         <>
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2" {...settingAnchor("admin.profile.icon")}>
             <h3 className={labelClass}>{m.admin.deploymentIcon}</h3>
             <p className={hintClass}>{m.admin.deploymentIconHint}</p>
             <div className="flex flex-wrap items-center gap-3">
@@ -148,6 +154,7 @@ function DisplayNameForm({
         }}
         maxLength={DISPLAY_NAME_MAX_CHARS}
         className={fieldClass}
+        {...settingAnchor("admin.profile.displayName")}
       >
         <Label className={labelClass}>{m.admin.displayName}</Label>
         <Input className={inputClass} />

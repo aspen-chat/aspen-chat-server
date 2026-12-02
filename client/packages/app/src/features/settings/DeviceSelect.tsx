@@ -24,6 +24,7 @@ import {
 import { type AudioDevice } from "@/features/settings/audioDevices";
 import { type DeviceAccess, type DeviceKind } from "@/features/settings/useAudioDevices";
 import { useMessages } from "@/i18n/context";
+import { settingAnchor, type SettingId } from "@/features/settings-search/anchor";
 
 /**
  * What stands in for a list of devices the browser will not name yet: a button that asks for the
@@ -84,6 +85,7 @@ export function DeviceSelect({
   defaults,
   disabled,
   hint,
+  setting,
 }: {
   label: string;
   definition: PreferenceDefinition<NotificationChoice>;
@@ -92,6 +94,8 @@ export function DeviceSelect({
   defaults: readonly AudioDevice[];
   disabled?: boolean | undefined;
   hint?: string | undefined;
+  /** The setting it is, which the settings search goes to. */
+  setting?: SettingId;
 }) {
   const m = useMessages();
   const sync = useSync();
@@ -109,7 +113,7 @@ export function DeviceSelect({
   const options =
     selectedKey === MISSING ? [...known, { id: MISSING, label: m.settings.missingDevice }] : known;
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1" {...settingAnchor(setting)}>
       <Select
         value={selectedKey}
         onChange={(key) => {

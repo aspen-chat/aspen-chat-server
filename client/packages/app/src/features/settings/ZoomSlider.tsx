@@ -5,6 +5,10 @@ import { format } from "@/i18n/messages";
 import { Capacitor } from "@capacitor/core";
 import { detectShell } from "@/config";
 import { ZOOM_STEPS, setZoom, useZoom, zoomAvailable } from "@/theme/zoom";
+import { settingAnchor, type SettingId } from "@/features/settings-search/anchor";
+
+/** What the search goes to: the slider, or what says what zooms instead where there is none. */
+const SETTING: SettingId = "user.appearance.zoom";
 
 /** The step nearest `factor`, for a factor the shell kept from elsewhere. */
 function nearestStep(factor: number): number {
@@ -29,7 +33,11 @@ export function ZoomSlider() {
         : Capacitor.getPlatform() === "ios"
           ? m.settings.zoomOnIos
           : m.settings.zoomOnAndroid;
-    return <p className="text-xs text-ink-muted">{hint}</p>;
+    return (
+      <p className="text-xs text-ink-muted" {...settingAnchor(SETTING)}>
+        {hint}
+      </p>
+    );
   }
   if (factor === null) {
     return null;
@@ -38,6 +46,7 @@ export function ZoomSlider() {
   return (
     <StepSlider
       label={m.settings.zoom}
+      setting={SETTING}
       values={ZOOM_STEPS}
       value={nearestStep(factor)}
       describe={(step) => percent.format(step)}

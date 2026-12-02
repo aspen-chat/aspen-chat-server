@@ -47,7 +47,12 @@ export function VoiceServersSection() {
   // The server just added shows how to set it up at once; the others when asked.
   const [added, setAdded] = useState<string | null>(null);
   return (
-    <Section id="admin-voice-servers" title={m.admin.voiceServers} hint={v.hint}>
+    <Section
+      id="admin-voice-servers"
+      title={m.admin.voiceServers}
+      hint={v.hint}
+      setting="admin.voiceServers"
+    >
       {read.error !== null && <ReadFailed error={read.error} onRetry={read.reload} />}
       {list === undefined ? (
         read.error === null && (

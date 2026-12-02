@@ -20,6 +20,7 @@ export function PrivacySection() {
           void sync.preferences.set(TYPING_NOTICES, selected);
         }}
         label={m.settings.typingNotices}
+        setting="user.privacy.typing"
         hint={m.settings.typingNoticesHint}
       />
     </section>

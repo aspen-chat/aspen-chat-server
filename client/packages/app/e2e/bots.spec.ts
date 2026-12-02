@@ -31,12 +31,16 @@ test("a bot is marked as one in the member list and on its card", async ({ page 
   await expect(card.getByText("Made by Kate")).toBeVisible();
 });
 
-test("developer mode shows the user's bots, makes one, and shows its token once", async ({
+test("developer mode opens the user's bots, makes one, and shows its token once", async ({
   page,
 }) => {
   const settings = await openSettings(page);
-  await expect(settings.getByRole("button", { name: "Your bots" })).toHaveCount(0);
+  await expect(settings.getByRole("button", { name: "Your bots" })).toBeDisabled();
+  await expect(settings.getByRole("checkbox", { name: /ID wizard/ })).toBeDisabled();
+  await settings.getByRole("button", { name: "Your bots" }).hover({ force: true });
+  await expect(page.getByRole("tooltip")).toHaveText("Enable developer mode to use this");
   await settings.getByText("Developer mode", { exact: true }).last().click();
+  await expect(settings.getByRole("checkbox", { name: /ID wizard/ })).toBeEnabled();
   await settings.getByRole("button", { name: "Your bots" }).click();
   const bots = page.getByRole("dialog", { name: "Your bots" });
   await expect(bots.getByRole("list", { name: "Your bots" }).getByText("Helper")).toBeVisible();

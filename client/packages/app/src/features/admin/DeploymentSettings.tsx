@@ -16,6 +16,7 @@ import {
 import { ChoiceCheckbox } from "@/features/layout/choices";
 import { LoadingLabel } from "@/features/layout/Skeleton";
 import { useMessages } from "@/i18n/context";
+import { settingAnchor, type SettingId } from "@/features/settings-search/anchor";
 
 /** The largest count the server keeps, as `INTEGER`. */
 const MAX_COUNT = 2_147_483_647;
@@ -56,7 +57,12 @@ export function DeploymentSettingsSection() {
   const load = useCallback(() => sync.admin.deploymentSettings(), [sync]);
   const settings = useAdminRead(load);
   return (
-    <Section id="deployment-policies" title={m.admin.policiesTitle} hint={m.admin.policiesHint}>
+    <Section
+      id="deployment-policies"
+      title={m.admin.policiesTitle}
+      hint={m.admin.policiesHint}
+      setting="admin.policies"
+    >
       {settings.error !== null && <ReadFailed error={settings.error} onRetry={settings.reload} />}
       {settings.data === undefined && settings.error === null && <LoadingLabel />}
       {settings.data !== undefined && <PoliciesForm initial={settings.data} />}
@@ -88,8 +94,15 @@ function PoliciesForm({ initial }: { initial: DeploymentSettings }) {
     setDone(false);
   }
 
-  const toggle = (key: Toggle, label: string, hint?: string, isDisabled = false) => (
+  const toggle = (
+    key: Toggle,
+    setting: SettingId,
+    label: string,
+    hint?: string,
+    isDisabled = false,
+  ) => (
     <ChoiceCheckbox
+      setting={setting}
       isSelected={draft[key]}
       onChange={(value) => {
         set(key, value);
@@ -101,10 +114,11 @@ function PoliciesForm({ initial }: { initial: DeploymentSettings }) {
   );
   // Without mail, what needs it cannot be turned on; one already on can still be turned off.
   const noMail = !draft.emailAvailable;
-  const emailToggle = (key: Toggle, label: string, hint: string) =>
-    toggle(key, label, hint, noMail && !draft[key]);
-  const count = (key: Count, label: string, hint?: string, least = 0) => (
+  const emailToggle = (key: Toggle, setting: SettingId, label: string, hint: string) =>
+    toggle(key, setting, label, hint, noMail && !draft[key]);
+  const count = (key: Count, setting: SettingId, label: string, hint?: string, least = 0) => (
     <NumberField
+      {...settingAnchor(setting)}
       value={draft[key]}
       onChange={(value) => {
         set(key, Number.isNaN(value) ? saved[key] : value);
@@ -124,8 +138,9 @@ function PoliciesForm({ initial }: { initial: DeploymentSettings }) {
     </NumberField>
   );
   // Empty is automatic, which the server keeps as `null`.
-  const streamSize = (key: StreamSize, label: string) => (
+  const streamSize = (key: StreamSize, setting: SettingId, label: string) => (
     <NumberField
+      {...settingAnchor(setting)}
       value={draft[key] ?? NaN}
       onChange={(value) => {
         set(key, Number.isNaN(value) ? null : value);
@@ -166,60 +181,109 @@ function PoliciesForm({ initial }: { initial: DeploymentSettings }) {
       <div className="flex flex-col gap-2">
         {toggle(
           "registrationInviteRequired",
+          "admin.policies.registrationInviteRequired",
           m.admin.registrationInviteRequired,
           m.admin.registrationInviteRequiredHint,
         )}
-        {toggle("requireTwoFactor", m.admin.requireTwoFactor, m.admin.requireTwoFactorHint)}
-        {toggle("botsEnabled", m.admin.botsEnabled, m.admin.botsEnabledHint)}
-        {toggle("fileTransfers", m.admin.fileTransfersAllowed, m.admin.fileTransfersAllowedHint)}
+        {toggle(
+          "requireTwoFactor",
+          "admin.policies.requireTwoFactor",
+          m.admin.requireTwoFactor,
+          m.admin.requireTwoFactorHint,
+        )}
+        {toggle(
+          "botsEnabled",
+          "admin.policies.botsEnabled",
+          m.admin.botsEnabled,
+          m.admin.botsEnabledHint,
+        )}
+        {toggle(
+          "fileTransfers",
+          "admin.policies.fileTransfers",
+          m.admin.fileTransfersAllowed,
+          m.admin.fileTransfersAllowedHint,
+        )}
       </div>
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-sm font-semibold text-ink-muted">
           {m.admin.emailHeading}
         </legend>
         {noMail && <p className={hintClass}>{m.admin.emailUnavailable}</p>}
-        {emailToggle("emailRequired", m.admin.emailRequired, m.admin.emailRequiredHint)}
+        {emailToggle(
+          "emailRequired",
+          "admin.policies.emailRequired",
+          m.admin.emailRequired,
+          m.admin.emailRequiredHint,
+        )}
         {emailToggle(
           "emailVerificationRequired",
+          "admin.policies.emailVerificationRequired",
           m.admin.emailVerificationRequired,
           m.admin.emailVerificationRequiredHint,
         )}
-        {emailToggle("newsletterEnabled", m.admin.newsletterEnabled, m.admin.newsletterEnabledHint)}
+        {emailToggle(
+          "newsletterEnabled",
+          "admin.policies.newsletterEnabled",
+          m.admin.newsletterEnabled,
+          m.admin.newsletterEnabledHint,
+        )}
       </fieldset>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {count("botsMaxPerUser", m.admin.botsMaxPerUser)}
+        {count("botsMaxPerUser", "admin.policies.botsMaxPerUser", m.admin.botsMaxPerUser)}
         {count(
           "largeCommunityMembers",
+          "admin.policies.largeCommunityMembers",
           m.admin.largeCommunityMembers,
           m.admin.largeCommunityMembersHint,
         )}
-        {count("customEmojiLimit", m.admin.customEmojiLimit)}
-        {count("uploadQuotaGib", m.admin.uploadQuotaGib, m.admin.uploadQuotaGibHint)}
+        {count("customEmojiLimit", "admin.policies.customEmojiLimit", m.admin.customEmojiLimit)}
+        {count(
+          "uploadQuotaGib",
+          "admin.policies.uploadQuotaGib",
+          m.admin.uploadQuotaGib,
+          m.admin.uploadQuotaGibHint,
+        )}
         {count(
           "evidenceRetentionDays",
+          "admin.policies.evidenceRetentionDays",
           m.admin.evidenceRetentionDays,
           m.admin.evidenceRetentionDaysHint,
         )}
       </div>
-      <fieldset className="flex flex-col gap-2">
+      <fieldset className="flex flex-col gap-2" {...settingAnchor("admin.policies.mana")}>
         <legend className="mb-2 text-sm font-semibold text-ink-muted">{m.admin.manaHeading}</legend>
         <p className={hintClass}>{m.admin.manaHint}</p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {count("manaMaxRecharge", m.admin.manaMaxRecharge, m.admin.manaMaxRechargeHint, 1)}
-          {count("manaMax", m.admin.manaMax, m.admin.manaMaxHint, 1)}
-          {count("manaAttachmentCost", m.admin.manaAttachmentCost, m.admin.manaAttachmentCostHint)}
+          {count(
+            "manaMaxRecharge",
+            "admin.policies.manaMaxRecharge",
+            m.admin.manaMaxRecharge,
+            m.admin.manaMaxRechargeHint,
+            1,
+          )}
+          {count("manaMax", "admin.policies.manaMax", m.admin.manaMax, m.admin.manaMaxHint, 1)}
+          {count(
+            "manaAttachmentCost",
+            "admin.policies.manaAttachmentCost",
+            m.admin.manaAttachmentCost,
+            m.admin.manaAttachmentCostHint,
+          )}
         </div>
       </fieldset>
       {/* A deployment that predates the sizes gives none, and would refuse them. */}
       {saved.eventStreamMib !== undefined && saved.voiceReportStreamMib !== undefined && (
-        <fieldset className="flex flex-col gap-2">
+        <fieldset className="flex flex-col gap-2" {...settingAnchor("admin.policies.streams")}>
           <legend className="mb-2 text-sm font-semibold text-ink-muted">
             {m.admin.streamsHeading}
           </legend>
           <p className={hintClass}>{m.admin.streamsHint}</p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {streamSize("eventStreamMib", m.admin.eventStreamMib)}
-            {streamSize("voiceReportStreamMib", m.admin.voiceReportStreamMib)}
+            {streamSize("eventStreamMib", "admin.policies.eventStreamMib", m.admin.eventStreamMib)}
+            {streamSize(
+              "voiceReportStreamMib",
+              "admin.policies.voiceReportStreamMib",
+              m.admin.voiceReportStreamMib,
+            )}
           </div>
         </fieldset>
       )}
