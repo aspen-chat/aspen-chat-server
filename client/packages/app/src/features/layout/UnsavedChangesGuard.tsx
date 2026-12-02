@@ -13,6 +13,8 @@ export interface GuardedOpenState {
   onOpenChange: (open: boolean) => void;
   /** Closes without asking, for right after a save, when the form's state has not caught up. */
   close: () => void;
+  /** Opens the modal, as its trigger does, for the settings search (`OpensForSetting`). */
+  open: () => void;
 }
 
 /**
@@ -47,7 +49,7 @@ export function UnsavedChangesGuard({
 }) {
   const m = useMessages();
   const [ownOpen, setOwnOpen] = useState(false);
-  const open = isOpen ?? ownOpen;
+  const shown = isOpen ?? ownOpen;
   const [asking, setAsking] = useState(false);
   // One registry for the guard's life; the state never changes, only what it holds.
   const [registry] = useState(unsavedChangesRegistry);
@@ -74,9 +76,12 @@ export function UnsavedChangesGuard({
   const close = useCallback(() => {
     change(false);
   }, [change]);
+  const open = useCallback(() => {
+    change(true);
+  }, [change]);
   return (
     <UnsavedChangesContext.Provider value={registry}>
-      {children({ isOpen: open, onOpenChange: request, close })}
+      {children({ isOpen: shown, onOpenChange: request, close, open })}
       <ConfirmModal
         heading={m.unsaved.heading}
         explanation={m.unsaved.explanation}

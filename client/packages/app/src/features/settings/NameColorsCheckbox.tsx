@@ -15,6 +15,7 @@ export function NameColorsCheckbox() {
         void sync.preferences.set(NAME_COLORS, selected);
       }}
       label={m.settings.nameColors}
+      setting="user.appearance.nameColors"
       hint={m.settings.nameColorsHint}
     />
   );

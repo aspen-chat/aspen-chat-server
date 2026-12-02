@@ -6,6 +6,7 @@ import { detectShell } from "@/config";
 import { ChoiceCheckbox } from "@/features/layout/choices";
 import { useMessages } from "@/i18n/context";
 import { planeClass } from "@/features/invites/dialog";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 /**
  * How this install tells the user of messages their notification settings ask for: the system's
@@ -22,7 +23,11 @@ export function NotificationsSection() {
   const mobile = detectShell() === "mobile";
   const push = usePushStatus();
   return (
-    <section aria-labelledby="settings-notifications" className={planeClass}>
+    <section
+      aria-labelledby="settings-notifications"
+      className={planeClass}
+      {...settingAnchor("user.notifications")}
+    >
       <h3 id="settings-notifications" className="text-lg font-semibold text-ink-muted">
         {m.notifications.settings}
       </h3>
@@ -42,6 +47,7 @@ export function NotificationsSection() {
             });
           }}
           label={m.notifications.desktop}
+          setting="user.notifications.system"
           hint={
             !supported
               ? m.notifications.desktopUnsupported
@@ -58,6 +64,7 @@ export function NotificationsSection() {
             choosePush(selected ? "on" : "off");
           }}
           label={m.notifications.push}
+          setting="user.notifications.push"
           hint={push.denied ? m.notifications.pushDenied : m.notifications.pushHint}
         />
       )}
@@ -67,6 +74,7 @@ export function NotificationsSection() {
           void sync.preferences.set(NOTIFICATION_SOUNDS, selected);
         }}
         label={m.notifications.sounds}
+        setting="user.notifications.sounds"
         hint={m.notifications.soundsHint}
       />
     </section>

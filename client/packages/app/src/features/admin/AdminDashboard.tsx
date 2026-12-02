@@ -17,10 +17,10 @@ import {
   UsersThreeIcon,
   type Icon,
 } from "@phosphor-icons/react";
-import { Link, Navigate } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { Button } from "react-aria-components";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { planeClass } from "@/features/invites/dialog";
 import { useDeploymentPermissions, useIsAdmin, useOpenReports, useSync } from "@/api/hooks";
 import { ReportCategoriesSection } from "@/features/admin/ReportCategories";
@@ -52,6 +52,13 @@ import { RegistrationInvites } from "@/features/admin/RegistrationInvites";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 import { useDocumentTitle } from "@/features/layout/documentTitle";
+import { settingAnchor, type SettingId } from "@/features/settings-search/anchor";
+import { SettingSearch } from "@/features/settings-search/SettingSearch";
+import { useSettingJump } from "@/features/settings-search/useSettingJump";
+import {
+  ADMIN_SETTINGS,
+  type AdminSettingsContext,
+} from "@/features/settings-search/adminSettings";
 
 /** Which tabs the caller may open: each needs the deployment permission its content does. */
 function useAllowedTabs(): AdminTab[] {
@@ -83,6 +90,26 @@ function useAllowedTabs(): AdminTab[] {
   };
   return ADMIN_TABS.filter((tab) => allowed[tab]);
 }
+
+/** The search's entry for each tab, which its rail link carries. */
+const TAB_SETTINGS: Record<AdminTab, SettingId> = {
+  overview: "admin.tab.overview",
+  fleet: "admin.tab.fleet",
+  invites: "admin.tab.invites",
+  roles: "admin.tab.roles",
+  reports: "admin.tab.reports",
+  reportCategories: "admin.tab.reportCategories",
+  users: "admin.tab.users",
+  communities: "admin.tab.communities",
+  settings: "admin.tab.settings",
+  newsletter: "admin.tab.newsletter",
+  federation: "admin.tab.federation",
+  identityProviders: "admin.tab.identityProviders",
+  plugins: "admin.tab.plugins",
+  moderation: "admin.tab.moderation",
+  transfers: "admin.tab.transfers",
+  jobs: "admin.tab.jobs",
+};
 
 const TAB_ICONS: Record<AdminTab, Icon> = {
   overview: ChartLineUpIcon,
@@ -135,6 +162,7 @@ export function AdminDashboard({ tab }: { tab: string | undefined }) {
       rail={
         <>
           <h1 className="px-2 text-lg font-semibold">{m.admin.title}</h1>
+          {admin && <AdminSettingSearch allowed={allowed} />}
           {admin && (
             <ul className="-mx-1 flex gap-1 overflow-x-auto px-1 md:-my-1 md:min-h-0 md:flex-col md:overflow-y-auto md:py-1">
               {allowed.map((t) => {
@@ -146,6 +174,7 @@ export function AdminDashboard({ tab }: { tab: string | undefined }) {
                       params={{ tab: t }}
                       aria-current={t === open ? "page" : undefined}
                       ref={t === open ? showOpenTab : undefined}
+                      {...settingAnchor(TAB_SETTINGS[t])}
                       className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm whitespace-nowrap text-ink-muted md:whitespace-normal outline-none hover:bg-surface-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent/50 aria-[current=page]:bg-surface-raised aria-[current=page]:font-medium aria-[current=page]:text-accent aria-[current=page]:shadow-sm"
                     >
                       <TabIcon size={18} aria-hidden="true" />
@@ -179,6 +208,26 @@ export function AdminDashboard({ tab }: { tab: string | undefined }) {
         <TabContent tab={open} />
       )}
     </RailPage>
+  );
+}
+
+/** The dashboard's search, which opens the tab a setting it finds is on. */
+function AdminSettingSearch({ allowed }: { allowed: readonly AdminTab[] }) {
+  const permissions = useDeploymentPermissions();
+  const navigate = useNavigate();
+  const context = useMemo(
+    (): AdminSettingsContext => ({ tabs: new Set(allowed), permissions }),
+    [allowed, permissions],
+  );
+  const openTab = useCallback(
+    (tab: AdminTab) => {
+      void navigate({ to: "/admin/$tab", params: { tab } });
+    },
+    [navigate],
+  );
+  const jump = useSettingJump<AdminSettingsContext, AdminTab>(openTab);
+  return (
+    <SettingSearch entries={ADMIN_SETTINGS} context={context} onPick={jump} className="px-1" />
   );
 }
 
@@ -269,15 +318,18 @@ export function Section({
   id,
   title,
   hint,
+  setting,
   children,
 }: {
   id: string;
   title: string;
   hint?: string;
+  /** The setting it is, which the dashboard's search goes to. */
+  setting?: SettingId;
   children: ReactNode;
 }) {
   return (
-    <section aria-labelledby={id} className={planeClass}>
+    <section aria-labelledby={id} className={planeClass} {...settingAnchor(setting)}>
       <div>
         <h2 id={id} className="text-lg font-semibold">
           {title}

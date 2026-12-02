@@ -27,7 +27,9 @@ commands from the message box.
 ## Developer mode and the ID wizard
 
 Developer mode is the account preference `DEVELOPER_MODE`, turned on in Settings. It brings the ID
-wizard and `BotsDialog`.
+wizard and `BotsDialog`. Until it is on, Settings shows both disabled: the ID wizard keeping its
+choice, and each saying "Enable developer mode to use this" in a tooltip where the pointer rests on
+it (`DisabledReason`, `src/features/layout/Tooltip.tsx`).
 
 The ID wizard (`ID_WIZARD`, on unless turned off; `useIdWizard`):
 

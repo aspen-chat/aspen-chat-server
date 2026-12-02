@@ -12,6 +12,8 @@ import { UnsavedChangesGuard } from "@/features/layout/UnsavedChangesGuard";
 import { useMessages } from "@/i18n/context";
 import { EmailPanel } from "./EmailPanel";
 import { useEmailPolicy } from "./policy";
+import { settingAnchor } from "@/features/settings-search/anchor";
+import { OpensForSetting } from "@/features/settings-search/settingDialogs";
 
 /**
  * Opens the account's email settings from the settings dialog, where the deployment sends email
@@ -30,7 +32,11 @@ export function EmailDialog() {
     <UnsavedChangesGuard>
       {(guard) => (
         <DialogTrigger isOpen={guard.isOpen} onOpenChange={guard.onOpenChange}>
-          <Button className={secondaryButtonClass + " flex items-center gap-1.5 self-start"}>
+          <OpensForSetting dialog="email" open={guard.open} />
+          <Button
+            className={secondaryButtonClass + " flex items-center gap-1.5 self-start"}
+            {...settingAnchor("user.email")}
+          >
             <EnvelopeSimpleIcon size={16} aria-hidden="true" />
             {m.email.open}
           </Button>

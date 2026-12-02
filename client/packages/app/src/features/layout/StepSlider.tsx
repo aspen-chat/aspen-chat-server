@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Label, Slider, SliderOutput, Text } from "react-aria-components";
 import { SliderRail } from "@/features/layout/SliderRail";
+import { settingAnchor, type SettingId } from "@/features/settings-search/anchor";
 
 /**
  * A slider over a few set values, unevenly spaced (text sizes, zoom factors), moving from one to
@@ -16,6 +17,7 @@ export function StepSlider<T>({
   onChoose,
   hint,
   preview,
+  setting,
 }: {
   label: string;
   /** The values, in order along the slider. */
@@ -27,6 +29,8 @@ export function StepSlider<T>({
   hint?: string;
   /** What the value under the thumb looks like, shown beneath it while it moves too. */
   preview?: (value: T) => ReactNode;
+  /** The setting it is, which the settings search goes to. */
+  setting?: SettingId;
 }) {
   const at = (index: number): T => values[index] ?? values[0];
   const [moving, setMoving] = useState<number | null>(null);
@@ -57,6 +61,7 @@ export function StepSlider<T>({
         }
       }}
       className="flex w-full flex-col gap-1"
+      {...settingAnchor(setting)}
     >
       <div className="flex items-center justify-between gap-2">
         <Label className="text-sm font-medium">{label}</Label>

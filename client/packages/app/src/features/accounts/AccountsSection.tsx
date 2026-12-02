@@ -12,6 +12,7 @@ import { AccountPicture } from "./AccountPicture";
 import { AddAccountDialog } from "./AddAccountDialog";
 import { accountHost, useAccountSummary } from "./useAccountSummary";
 import { useSwitchAccount } from "./useSwitchAccount";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 /**
  * Whether this install holds several accounts, and which. It is the install's choice rather than
@@ -25,7 +26,11 @@ export function AccountsSection() {
   const [adding, setAdding] = useState(false);
   const others = entries.length - 1;
   return (
-    <section aria-labelledby="settings-accounts" className={planeClass}>
+    <section
+      aria-labelledby="settings-accounts"
+      className={planeClass}
+      {...settingAnchor("user.accounts")}
+    >
       <h3 id="settings-accounts" className="text-lg font-semibold text-ink-muted">
         {m.heading}
       </h3>
@@ -41,6 +46,7 @@ export function AccountsSection() {
           }
         }}
         label={m.useSeveral}
+        setting="user.accounts.useSeveral"
         hint={detectShell() === "web" ? m.useSeveralHintWeb : m.useSeveralHint}
       />
       {confirmingOff && (

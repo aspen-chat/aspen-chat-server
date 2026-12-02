@@ -19,6 +19,7 @@ import {
 import { useUnsavedChanges } from "@/features/layout/unsavedChanges";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 /**
  * The community's own emoji, by name, each with its picture; holders of Manage custom emoji
@@ -127,7 +128,11 @@ function AddEmoji({ communityId }: { communityId: string }) {
   }
 
   return (
-    <section className={planeClass} aria-labelledby="emoji-add-heading">
+    <section
+      className={planeClass}
+      aria-labelledby="emoji-add-heading"
+      {...settingAnchor("community.emoji.add")}
+    >
       <h3 id="emoji-add-heading" className="font-medium">
         {m.emojiPanel.addHeading}
       </h3>

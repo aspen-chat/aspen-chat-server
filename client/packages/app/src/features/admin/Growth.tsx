@@ -45,7 +45,7 @@ export function Growth() {
   const loading = shown?.range !== range;
   const describe = series === undefined ? () => "" : describer(m, locale, series.unit);
   return (
-    <Section id="admin-growth" title={m.admin.growth}>
+    <Section id="admin-growth" title={m.admin.growth} setting="admin.growth">
       <div className="flex flex-wrap items-center gap-2">
         <ToggleButtonGroup
           aria-label={m.admin.growthRange}

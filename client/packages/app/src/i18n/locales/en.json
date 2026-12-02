@@ -534,6 +534,13 @@
     "noCamera": "No camera is connected.",
     "outputUnsupported": "This browser cannot choose a speaker; the system default is used."
   },
+  "settingSearch": {
+    "label": "Search settings",
+    "placeholder": "Search settings",
+    "none": "No settings match.",
+    "accessDenied": "(Access Denied)",
+    "unavailable": "(Not Available)"
+  },
   "fonts": {
     "heading": "Fonts",
     "hint": "Kept on this device only. Add a family's bold and italic files too, or one variable font file, so emphasis is drawn in it.",
@@ -857,6 +864,7 @@
     "developerModeHint": "Make bots: accounts that use Aspen through its API rather than this app.",
     "idWizard": "ID wizard",
     "idWizardHint": "Offer to copy the ID of everything that has one: people, messages, channels, communities, roles, and more.",
+    "developerModeRequired": "Enable developer mode to use this",
     "copyId": "Copy {thing} ID",
     "copiedId": "Copied {thing} ID",
     "idColumn": "ID",

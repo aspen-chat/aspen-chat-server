@@ -1,6 +1,7 @@
 import { CheckIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { CheckboxButton, CheckboxField } from "react-aria-components";
+import { settingAnchor, type SettingId } from "@/features/settings-search/anchor";
 
 /** A bordered choice (a radio button or checkbox) with its mark, label, and hint. */
 export const choiceClass =
@@ -24,6 +25,7 @@ export function ChoiceCheckbox({
   hint,
   isDisabled = false,
   className,
+  setting,
 }: {
   isSelected: boolean;
   onChange: (selected: boolean) => void;
@@ -32,9 +34,16 @@ export function ChoiceCheckbox({
   isDisabled?: boolean;
   /** Added to the choice's own, to size it among others. */
   className?: string;
+  /** The setting it is, which the settings search goes to. */
+  setting?: SettingId;
 }) {
   return (
-    <CheckboxField isSelected={isSelected} onChange={onChange} isDisabled={isDisabled}>
+    <CheckboxField
+      isSelected={isSelected}
+      onChange={onChange}
+      isDisabled={isDisabled}
+      {...settingAnchor(setting)}
+    >
       <CheckboxButton
         className={className === undefined ? choiceClass : choiceClass + " " + className}
       >

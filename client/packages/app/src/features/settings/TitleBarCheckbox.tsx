@@ -36,6 +36,7 @@ export function TitleBarCheckbox() {
           });
         }}
         label={m.settings.titleBar}
+        setting="user.appearance.titleBar"
         hint={m.settings.titleBarHint}
       />
       {choice.next !== choice.drawn && (

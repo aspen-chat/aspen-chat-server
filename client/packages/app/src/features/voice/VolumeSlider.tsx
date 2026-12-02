@@ -1,6 +1,7 @@
 import { MAX_USER_VOLUME } from "@aspen/protocol";
 import { Label, Slider, SliderOutput } from "react-aria-components";
 import { SliderRail } from "@/features/layout/SliderRail";
+import { settingAnchor, type SettingId } from "@/features/settings-search/anchor";
 
 const STEP = 5;
 
@@ -10,11 +11,14 @@ export function VolumeSlider({
   gain,
   isDisabled,
   onChange,
+  setting,
 }: {
   label: string;
   gain: number;
   isDisabled?: boolean;
   onChange: (gain: number) => void;
+  /** The setting it is, which the settings search goes to. */
+  setting?: SettingId;
 }) {
   return (
     <Slider
@@ -29,6 +33,7 @@ export function VolumeSlider({
         }
       }}
       className="flex w-full flex-col gap-1 px-1 disabled:opacity-60"
+      {...settingAnchor(setting)}
     >
       <div className="flex items-center justify-between gap-2">
         <Label className="truncate text-sm font-medium">{label}</Label>

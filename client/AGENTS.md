@@ -149,6 +149,8 @@ same commit, as with comments.
   feed, its tabs and filters, marking read from it, and the rows and pages they share.
 - [`search.md`](docs/architecture/search.md): message search across channels, communities, and
   deployments.
+- [`settings-search.md`](docs/architecture/settings-search.md): finding a setting in Settings,
+  community settings, and the dashboard, its indexes and anchors, and going to it and outlining it.
 - [`sending-while-uploading.md`](docs/architecture/sending-while-uploading.md): the session's
   uploads, sending a message before its files arrive, the unsent messages at the foot of the list,
   taking one back, what the page's going loses, and a phone's native uploads in the background.

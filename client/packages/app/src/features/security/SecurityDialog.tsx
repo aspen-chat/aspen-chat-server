@@ -12,6 +12,8 @@ import { DialogHeading } from "@/features/layout/DialogHeading";
 import { UnsavedChangesGuard } from "@/features/layout/UnsavedChangesGuard";
 import { useMessages } from "@/i18n/context";
 import { SecurityPanel } from "./SecurityPanel";
+import { settingAnchor } from "@/features/settings-search/anchor";
+import { OpensForSetting } from "@/features/settings-search/settingDialogs";
 
 /** Opens the security settings from the settings dialog. */
 export function SecurityDialog() {
@@ -21,7 +23,11 @@ export function SecurityDialog() {
     <UnsavedChangesGuard>
       {(guard) => (
         <DialogTrigger isOpen={guard.isOpen} onOpenChange={guard.onOpenChange}>
-          <Button className={secondaryButtonClass + " flex items-center gap-1.5 self-start"}>
+          <OpensForSetting dialog="security" open={guard.open} />
+          <Button
+            className={secondaryButtonClass + " flex items-center gap-1.5 self-start"}
+            {...settingAnchor("user.security")}
+          >
             <ShieldCheckIcon size={16} aria-hidden="true" />
             {m.security.open}
           </Button>

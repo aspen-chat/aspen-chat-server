@@ -23,6 +23,7 @@ import { useLanguageSetting, useMessages } from "@/i18n/context";
 import { formatNodes } from "@/i18n/formatNodes";
 import { AUTOMATIC, BETA, LANGUAGES, NATIVE_NAMES, type Language } from "@/i18n/locales";
 import { format, type Messages } from "@/i18n/messages";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 /** A language's name in itself, as its speakers would look for it. */
 function bareName(language: Language, m: Messages): string {
@@ -75,6 +76,7 @@ export function LanguageSection() {
           void sync.preferences.set(LANGUAGE, key).catch(() => undefined);
         }}
         className="flex flex-col gap-1"
+        {...settingAnchor("user.language")}
       >
         <Label className="text-sm font-medium">{m.settings.languageLabel}</Label>
         <Button className={selectButtonClass}>

@@ -11,6 +11,7 @@ import { PersonAvatar, PersonName } from "@/features/users/PersonName";
 import { useDateFormat } from "@/i18n/format";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 const WHEN: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
 
@@ -30,7 +31,11 @@ export function BannedList({ communityId }: { communityId: string }) {
     (ban) => ban.until == null || Date.parse(ban.until) > now,
   );
   return (
-    <section className={planeClass} aria-labelledby="banned-heading">
+    <section
+      className={planeClass}
+      aria-labelledby="banned-heading"
+      {...settingAnchor("community.banned")}
+    >
       <h3 id="banned-heading" className="font-medium">
         {m.members.bannedHeading}
       </h3>

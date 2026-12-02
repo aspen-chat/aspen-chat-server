@@ -47,6 +47,7 @@ import { format } from "@/i18n/messages";
 import * as api from "./api";
 import { useEmailPolicy } from "./policy";
 import { deviceTimeZone, timeZones } from "./timeZones";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 /**
  * The account's email address and what it receives there: the address, which can be added,
@@ -201,7 +202,11 @@ function AddressSection({
   }
 
   return (
-    <section aria-labelledby="email-address" className={planeClass}>
+    <section
+      aria-labelledby="email-address"
+      className={planeClass}
+      {...settingAnchor("user.email.address")}
+    >
       <h3 id="email-address" className="text-sm font-semibold text-ink-muted">
         {m.email.addressHeading}
       </h3>
@@ -443,6 +448,7 @@ function PreferencesSection({
           void change({ shown });
         }}
         label={m.email.showOnProfile}
+        setting="user.email.showOnProfile"
         hint={m.email.showOnProfileHint}
       />
       {(newsletter || account.newsletter) && (
@@ -469,6 +475,7 @@ function PreferencesSection({
           );
         }}
         label={m.email.digest}
+        setting="user.email.digest"
         hint={m.email.digestHint}
       />
       {account.digest && (

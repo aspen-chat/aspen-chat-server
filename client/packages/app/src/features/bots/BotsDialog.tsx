@@ -42,6 +42,7 @@ import { useReauth } from "@/features/security/reauthContext";
 import { useSecuritySettings } from "@/features/security/useSecuritySettings";
 import { CopyIdButton } from "@/features/layout/CopyId";
 import { problemText } from "@/api/problemText";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 const EVERY_PERMISSION: ReadonlySet<Permission> = new Set(ALL_PERMISSIONS);
 
@@ -51,11 +52,15 @@ const EVERY_PERMISSION: ReadonlySet<Permission> = new Set(ALL_PERMISSIONS);
  * offering it to someone (and withdrawing the offer), and deleting it. A token is shown once,
  * when it is issued. A new token and an offer need a recent verification, which they ask for.
  */
-export function BotsDialog() {
+export function BotsDialog({ isDisabled = false }: { isDisabled?: boolean }) {
   const m = useMessages();
   return (
     <DialogTrigger>
-      <Button className={secondaryButtonClass + " flex items-center gap-1.5 self-start"}>
+      <Button
+        isDisabled={isDisabled}
+        className={secondaryButtonClass + " flex items-center gap-1.5 self-start"}
+        {...settingAnchor("user.developer.bots")}
+      >
         <RobotIcon size={16} aria-hidden="true" />
         {m.bots.manage}
       </Button>

@@ -4,6 +4,7 @@ import { choiceClass, RadioMark } from "@/features/layout/choices";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 import { useDesktopUpdates } from "./useDesktopUpdates";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 const CHOICES: readonly DesktopUpdateChoice[] = ["stable", "beta", "off"];
 
@@ -35,7 +36,11 @@ export function UpdatesSection() {
     }
   })();
   return (
-    <section aria-labelledby="settings-updates" className={planeClass}>
+    <section
+      aria-labelledby="settings-updates"
+      className={planeClass}
+      {...settingAnchor("user.updates")}
+    >
       <h3 id="settings-updates" className="text-lg font-semibold text-ink-muted">
         {m.updates.title}
       </h3>

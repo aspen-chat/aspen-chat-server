@@ -19,6 +19,7 @@ export function MessageTextSizeSlider() {
   return (
     <StepSlider
       label={m.settings.messageTextSize}
+      setting="user.appearance.messageTextSize"
       values={MESSAGE_TEXT_SIZES}
       value={kept}
       describe={(size) => format(m.settings.messageTextSizeValue, { size: number.format(size) })}

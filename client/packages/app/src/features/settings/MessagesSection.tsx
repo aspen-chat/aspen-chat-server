@@ -20,6 +20,7 @@ export function MessagesSection() {
           void sync.preferences.set(EMOTICON_EMOJI, selected);
         }}
         label={m.settings.emoticonEmoji}
+        setting="user.messages.emoticons"
         hint={m.settings.emoticonEmojiHint}
       />
     </section>

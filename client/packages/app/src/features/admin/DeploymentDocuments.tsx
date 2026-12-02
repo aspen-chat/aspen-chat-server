@@ -31,7 +31,12 @@ const MAX_CHARS = 65_536;
 export function DeploymentDocumentsSection() {
   const m = useMessages();
   return (
-    <Section id="deployment-documents" title={m.admin.documentsTitle} hint={m.admin.documentsHint}>
+    <Section
+      id="deployment-documents"
+      title={m.admin.documentsTitle}
+      hint={m.admin.documentsHint}
+      setting="admin.documents"
+    >
       <DocumentForm kind="privacyPolicy" page="/privacy" />
       <DocumentForm kind="termsOfUse" page="/terms" />
     </Section>

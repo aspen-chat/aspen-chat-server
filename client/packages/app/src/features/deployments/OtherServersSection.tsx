@@ -5,6 +5,7 @@ import { useDeploymentsHub, useForeignDeployments } from "@/api/deploymentsConte
 import { dangerButtonClass, planeClass, secondaryButtonClass } from "@/features/invites/dialog";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 /**
  * The other servers the user signs in to with their home account, each to leave: signing out
@@ -17,7 +18,11 @@ export function OtherServersSection() {
     return null;
   }
   return (
-    <section aria-labelledby="settings-servers" className={planeClass}>
+    <section
+      aria-labelledby="settings-servers"
+      className={planeClass}
+      {...settingAnchor("user.otherServers")}
+    >
       <h3 id="settings-servers" className="text-lg font-semibold text-ink-muted">
         {m.deployments.otherServers}
       </h3>

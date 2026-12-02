@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ChoiceCheckbox } from "@/features/layout/choices";
 import { planeClass } from "@/features/invites/dialog";
 import { useMessages } from "@/i18n/context";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 /**
  * The desktop app's choices for running without its window
@@ -48,7 +49,11 @@ export function DesktopSection() {
   const words = m.desktopBackground;
   const mac = window.aspenDesktop?.platform === "darwin";
   return (
-    <section aria-labelledby="settings-desktop" className={planeClass}>
+    <section
+      aria-labelledby="settings-desktop"
+      className={planeClass}
+      {...settingAnchor("user.desktop")}
+    >
       <h3 id="settings-desktop" className="text-lg font-semibold text-ink-muted">
         {words.settings}
       </h3>
@@ -59,6 +64,7 @@ export function DesktopSection() {
             choose({ hideOnClose });
           }}
           label={words.hideOnClose}
+          setting="user.desktop.hideOnClose"
           hint={
             window.aspenDesktop?.platform === "linux"
               ? `${words.hideOnCloseHint} ${words.hideOnCloseNoTray}`
@@ -73,6 +79,7 @@ export function DesktopSection() {
             choose({ openAtLogin });
           }}
           label={words.openAtLogin}
+          setting="user.desktop.openAtLogin"
           hint={mac ? words.openAtLoginHintMac : words.openAtLoginHint}
         />
       )}

@@ -32,6 +32,7 @@ import { PersonAvatar, PersonName } from "@/features/users/PersonName";
 import { displayNameOf, handleOf } from "@/features/users/profile";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
+import { settingAnchor } from "@/features/settings-search/anchor";
 
 /** A row's height before it is measured: its picture, name, and button on one line. */
 const ROW_HEIGHT = 44;
@@ -44,7 +45,11 @@ export function BlockedUsersSection() {
   const m = useMessages();
   const count = useBlockedUsers().length;
   return (
-    <section aria-labelledby="settings-blocked" className={planeClass}>
+    <section
+      aria-labelledby="settings-blocked"
+      className={planeClass}
+      {...settingAnchor("user.blocked")}
+    >
       <div>
         <h3 id="settings-blocked" className="text-lg font-semibold text-ink-muted">
           {m.blocking.blockedUsers}
