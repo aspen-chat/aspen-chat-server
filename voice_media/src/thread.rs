@@ -15,6 +15,7 @@ use crate::connection::{Connection, Want};
 use crate::keyframe::is_keyframe;
 use crate::levels::{INTERVAL, Levels};
 use crate::net::{self, Listener, Stream};
+use crate::sender_clock::SenderClock;
 use crate::{CallId, Command, Event, Events, Failure, MediaConfig, ParticipantId};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
@@ -208,6 +209,9 @@ struct Sending {
     paused: bool,
     live: bool,
     ssrc: Option<u32>,
+    /// The sender's reports of the stream `ssrc` names, fitted to tell when it captured each
+    /// packet (`SenderClock`).
+    reports: SenderClock,
     levels: Levels,
     last_keyframe_request: Option<Instant>,
 }
@@ -310,7 +314,9 @@ struct Forwarded {
     audio_level: Option<i8>,
     voice_activity: Option<bool>,
     payload: Arc<[u8]>,
-    /// When it was captured, on the server's clock (`sender_time`).
+    /// When it was captured, on the server's clock (`SenderClock::sent_at`, `on_server_clock`).
+    /// Every stream of one sender keeps its timing against the others this way, whatever the
+    /// network or the sender's encoders add to one of them, so a receiver synchronizes them.
     wallclock: Instant,
 }
 
@@ -319,33 +325,6 @@ enum Sent {
     /// A video section starting on a new source, which waits for its keyframe.
     WantsKeyframe,
     Not,
-}
-
-/// When the sender captured `packet`, on this server's clock: the time its latest sender report
-/// gives, carried forward by the RTP time since, mapped onto the server's clock by `clock`
-/// (`on_server_clock`). Every stream of one sender keeps its timing against the others this way,
-/// whatever the network or the sender's encoders add to one of them, so a receiver synchronizes
-/// them. Before the stream's first report, when it arrived stands in.
-fn sender_time(
-    clock: &mut Option<(SystemTime, Instant)>,
-    packet: &RtpPacket,
-    rate: u32,
-) -> Instant {
-    let Some(info) = &packet.last_sender_info else {
-        return packet.timestamp;
-    };
-    // RTP times wrap at 32 bits; the packet is within half the range of the report either way.
-    let ticks = packet
-        .header
-        .timestamp
-        .wrapping_sub(info.rtp_time.numer() as u32) as i32;
-    let since = Duration::from_secs_f64(f64::from(ticks.unsigned_abs()) / f64::from(rate));
-    let sent = if ticks >= 0 {
-        info.ntp_time + since
-    } else {
-        info.ntp_time - since
-    };
-    on_server_clock(clock, sent, packet.timestamp)
 }
 
 /// `sent`, a time on the sender's clock, on this server's: `clock` pairs a time of the sender's
@@ -756,6 +735,10 @@ impl Thread {
                 paused: false,
                 live: false,
                 ssrc: None,
+                reports: SenderClock::new(match source.kind() {
+                    MediaKind::Audio => 48_000,
+                    MediaKind::Video => 90_000,
+                }),
                 levels: Levels::default(),
                 last_keyframe_request: None,
             },
@@ -1631,7 +1614,15 @@ impl Thread {
         let Some(sending) = p.sending.get_mut(&source) else {
             return;
         };
-        sending.ssrc = Some(ssrc);
+        if sending.ssrc.replace(ssrc) != Some(ssrc) {
+            sending.reports.reset();
+        }
+        if let Some(info) = &packet.last_sender_info {
+            sending
+                .reports
+                .report(info.ntp_time, info.rtp_time.numer() as u32);
+        }
+        let sent = sending.reports.sent_at(packet.header.timestamp);
         let became_live = !std::mem::replace(&mut sending.live, true);
         let paused = sending.paused;
         if !paused
@@ -1651,7 +1642,10 @@ impl Thread {
         }
         let key = (participant, source);
         let audio = source.kind() == MediaKind::Audio;
-        let wallclock = sender_time(&mut p.clock, &packet, if audio { 48_000 } else { 90_000 });
+        // Before the stream's first report, when it arrived stands in.
+        let wallclock = sent.map_or(packet.timestamp, |sent| {
+            on_server_clock(&mut p.clock, sent, packet.timestamp)
+        });
         let forwarded = Forwarded {
             key,
             ssrc,
