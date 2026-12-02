@@ -145,6 +145,18 @@ declare global {
       sync(streams: readonly string[], delayMs: number, seconds: number): Promise<SyncReport[]>;
       reference(delayMs: number, seconds: number): Promise<SyncReport>;
       /**
+       * The sending half of a reference between two pages (`acrossOffer`, `acrossAnswer`,
+       * `acrossAccept`, `acrossMeasure`, `acrossStop`): this browser's camera and microphone sent
+       * straight to another page, whose browser measures them as `sync` does, so the call's
+       * streams are judged against the same sending and receiving browsers without the server.
+       * Each description carries every candidate, so nothing else is exchanged.
+       */
+      acrossOffer(): Promise<RTCSessionDescriptionInit>;
+      acrossAnswer(offer: RTCSessionDescriptionInit): Promise<RTCSessionDescriptionInit>;
+      acrossAccept(answer: RTCSessionDescriptionInit): Promise<void>;
+      acrossMeasure(delayMs: number, seconds: number): Promise<SyncReport>;
+      acrossStop(): void;
+      /**
        * Offers `size` bytes of `pattern` as `name`, for a minute; the offer's id and the SHA-256
        * of what was offered, as hex.
        */
@@ -194,6 +206,31 @@ class RecordedSocket extends WebSocket {
 
 function number(value: unknown): number {
   return typeof value === "number" ? value : 0;
+}
+
+/** The reference between two pages, on whichever side of it this page is. */
+let across: {
+  pc: RTCPeerConnection;
+  tracks: MediaStreamTrack[];
+  media: ReturnType<typeof browserVoiceMedia>;
+} | null = null;
+
+/** Once `pc` has gathered every candidate it will, so its local description carries them all. */
+async function gathered(pc: RTCPeerConnection): Promise<RTCSessionDescriptionInit> {
+  if (pc.iceGatheringState !== "complete") {
+    await new Promise<void>((resolve) => {
+      pc.addEventListener("icegatheringstatechange", () => {
+        if (pc.iceGatheringState === "complete") {
+          resolve();
+        }
+      });
+    });
+  }
+  const local = pc.localDescription;
+  if (local === null) {
+    throw new Error("no local description");
+  }
+  return local.toJSON();
 }
 
 const NO_SIDES: SyncReport["sides"] = { audio: null, video: null };
@@ -634,6 +671,74 @@ window.aspenCall = {
       sender.close();
       receiver.close();
     }
+  },
+  async acrossOffer() {
+    const own = browserVoiceMedia();
+    const pc = (await own.createConnection()) as RTCPeerConnection;
+    const tracks = [
+      await own.getMicrophone(DEFAULT_DEVICE, 1),
+      await own.getCamera(DEFAULT_DEVICE),
+    ];
+    across = { pc, tracks, media: own };
+    const stream = new MediaStream(tracks);
+    for (const track of tracks) {
+      pc.addTrack(track, stream);
+    }
+    await pc.setLocalDescription(await pc.createOffer());
+    return gathered(pc);
+  },
+  async acrossAnswer(offer) {
+    const own = browserVoiceMedia();
+    const pc = (await own.createConnection()) as RTCPeerConnection;
+    across = { pc, tracks: [], media: own };
+    pc.ontrack = (event) => {
+      if (event.track.kind === "audio") {
+        own.play("across", event.track);
+      }
+    };
+    await pc.setRemoteDescription(offer);
+    await pc.setLocalDescription(await pc.createAnswer());
+    return gathered(pc);
+  },
+  async acrossAccept(answer) {
+    if (across === null) {
+      throw new Error("no reference offered");
+    }
+    await across.pc.setRemoteDescription(answer);
+  },
+  async acrossMeasure(delayMs, seconds) {
+    if (across === null) {
+      throw new Error("no reference answered");
+    }
+    const { pc } = across;
+    const transceiver = (kind: string) =>
+      pc.getTransceivers().find((t) => t.receiver.track.kind === kind);
+    const audio = transceiver("audio");
+    const video = transceiver("video");
+    if (audio?.mid == null || video?.mid == null) {
+      throw new Error("the reference has no sound or no picture");
+    }
+    const [measured] = await measure(
+      pc,
+      [{ stream: "across", audioMid: audio.mid, videoMid: video.mid, video: video.receiver }],
+      delayMs,
+      seconds,
+    );
+    if (measured === undefined) {
+      throw new Error("the reference was not measured");
+    }
+    return measured;
+  },
+  acrossStop() {
+    if (across === null) {
+      return;
+    }
+    across.media.stop("across");
+    for (const track of across.tracks) {
+      track.stop();
+    }
+    across.pc.close();
+    across = null;
   },
   async offerFile(name, size, allowDirect) {
     if (call === null) {

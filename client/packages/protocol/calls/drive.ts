@@ -165,6 +165,48 @@ async function syncWithReference(
   return { reports, reference: referenced };
 }
 
+/**
+ * `sync` on `receiving`, beside `sending`'s camera and microphone sent straight to it over a
+ * connection of their own (`acrossOffer` and the rest in `page.ts`), measured over the same time.
+ */
+async function syncAcross(
+  sending: Page,
+  receiving: Page,
+  streams: readonly string[],
+): Promise<{ reports: SyncReport[]; across: SyncReport }> {
+  const made = await sending.evaluate(() => {
+    if (window.aspenCall === undefined) {
+      throw new Error("no page");
+    }
+    return window.aspenCall.acrossOffer();
+  });
+  const answer = await receiving.evaluate((o) => {
+    if (window.aspenCall === undefined) {
+      throw new Error("no page");
+    }
+    return window.aspenCall.acrossAnswer(o);
+  }, made);
+  await sending.evaluate((a) => window.aspenCall?.acrossAccept(a), answer);
+  try {
+    const across = receiving.evaluate(
+      async ([delay, seconds]) => {
+        const reported = await window.aspenCall?.acrossMeasure(delay, seconds);
+        if (reported === undefined) {
+          throw new Error("no page");
+        }
+        return reported;
+      },
+      [SYNC_DELAY_MS, SYNC_SECONDS] as const,
+    );
+    const [reports, measured] = await Promise.all([sync(receiving, streams), across]);
+    return { reports, across: measured };
+  } finally {
+    await Promise.all(
+      [sending, receiving].map((page) => page.evaluate(() => window.aspenCall?.acrossStop())),
+    );
+  }
+}
+
 /** The median of a report's last `SETTLED_READINGS` offsets, `null` unless every one is read. */
 function settled(report: SyncReport): number | null {
   const last = report.offsets.slice(-SETTLED_READINGS);
@@ -469,6 +511,28 @@ async function syncScenario(bobBrowser: BrowserName): Promise<void> {
       if (share.audioMid !== null) {
         check(what.share, inStep(share, reference), syncDetail(share, reference));
       }
+      // Diagnostic, judged by nothing: the same streams again beside Ann's camera and
+      // microphone sent straight to Bob, the same two browsers without the server.
+      const {
+        reports: [cameraAgain, shareAgain],
+        across,
+      } = await syncAcross(ann, bob, streams);
+      console.log(
+        `  diagnostic: ${JSON.stringify({
+          judged: {
+            camera: settled(camera),
+            share: settled(share),
+            samePage: settled(reference),
+          },
+          second: {
+            camera: cameraAgain === undefined ? null : settled(cameraAgain),
+            share: shareAgain === undefined ? null : settled(shareAgain),
+            directFromAnn: settled(across),
+            cameraLast: cameraAgain?.offsets.slice(-8),
+            directLast: across.offsets.slice(-8),
+          },
+        })}`,
+      );
     };
     await inSync({
       camera: "Bob hears Ann's voice in step with her camera",
