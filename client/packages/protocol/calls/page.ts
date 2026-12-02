@@ -149,7 +149,8 @@ declare global {
        * `sync` does, so the call's streams are judged against the same sending and receiving
        * browsers without the server. It is opened when the call is joined and kept until the call
        * is left, its microphone first and its camera joining the same stream when the call's
-       * camera starts, because a browser's sync drifts over a stream's life: see `drive.ts`.
+       * camera starts, and starting again when it does, because a browser's sync drifts over a
+       * stream's life and starts afresh on a new SSRC: see `drive.ts`.
        * Each description carries every candidate, so nothing else is exchanged.
        *
        * Sending: `referenceOffer`, then `referenceAddCamera` and `referenceRestartCamera`, each
@@ -157,8 +158,14 @@ declare global {
        */
       referenceOffer(): Promise<RTCSessionDescriptionInit>;
       referenceAddCamera(): Promise<RTCSessionDescriptionInit>;
-      /** A new camera on the reference's picture, as the call's camera starting again has. */
-      referenceRestartCamera(): Promise<void>;
+      /**
+       * A new camera on a sender of its own, in the stream the microphone is in, the old one's
+       * stopped: as the call's camera starting again arrives on a new SSRC, so the receiving
+       * browser synchronizes it with the microphone from the start again. The old one is
+       * stopped rather than left inactive because libwebrtc synchronizes only the first picture
+       * it receives in a stream, which an inactive section's would stay.
+       */
+      referenceRestartCamera(): Promise<RTCSessionDescriptionInit>;
       referenceAnswer(offer: RTCSessionDescriptionInit): Promise<RTCSessionDescriptionInit>;
       referenceAccept(answer: RTCSessionDescriptionInit): Promise<void>;
       referenceMeasure(delayMs: number, seconds: number): Promise<SyncReport>;
@@ -643,15 +650,22 @@ window.aspenCall = {
     return gathered(reference.pc);
   },
   async referenceRestartCamera() {
-    const sender = reference?.pc.getSenders().find((s) => s.track?.kind === "video");
-    if (reference === null || sender?.track == null) {
+    const sending = reference?.pc
+      .getTransceivers()
+      .find((t) => t.currentDirection !== "stopped" && t.sender.track?.kind === "video");
+    const old = sending?.sender.track;
+    if (reference?.stream == null || sending === undefined || old == null) {
       throw new Error("the reference has no camera");
     }
-    const stopped = sender.track;
+    sending.stop();
+    reference.stream.removeTrack(old);
+    old.stop();
     const camera = await reference.media.getCamera(DEFAULT_DEVICE);
-    await sender.replaceTrack(camera);
-    stopped.stop();
-    reference.tracks = reference.tracks.filter((t) => t !== stopped).concat(camera);
+    reference.tracks = reference.tracks.filter((t) => t !== old).concat(camera);
+    reference.stream.addTrack(camera);
+    reference.pc.addTrack(camera, reference.stream);
+    await reference.pc.setLocalDescription(await reference.pc.createOffer());
+    return gathered(reference.pc);
   },
   async referenceAnswer(offer) {
     if (reference === null) {

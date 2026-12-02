@@ -67,8 +67,14 @@ const BROWSERS: Record<"chromium" | "firefox", { type: BrowserType; launch: obje
  * to play no part: DTX and the silences it leaves, Chromium's fake microphone, the audio slot the
  * microphone arrives on, the server's pairing of each sender's clock with its own, and the
  * sender's pacing. So the reference is opened as soon as both have joined, with Ann's microphone
- * alone, her camera joins its stream when her camera starts in the call, and it gets a new camera
- * when hers starts again.
+ * alone, and her camera joins its stream when her camera starts in the call.
+ *
+ * When her camera and screen start again, each arrives at Bob on a new SSRC, which his browser
+ * synchronizes with its sound from the start, closing the hold's gap again over most of a window.
+ * A reference whose camera only changed track kept its SSRC and its settled sync, and the call's
+ * streams, judged while still closing that gap or settled where a fresh start left them, missed
+ * it by 40 to 100 ms on CI's runners. So as soon as hers start again the reference's camera starts
+ * again on a sender of its own, and closes the gap beside them.
  */
 const SYNC_DELAY_MS = 400;
 const SYNC_SECONDS = 45;
@@ -187,15 +193,20 @@ async function openReference(ann: Page, bob: Page): Promise<void> {
   await answerReference(ann, bob, offer);
 }
 
-/** Adds Ann's camera to the reference's stream, beside the microphone already on it. */
-async function addReferenceCamera(ann: Page, bob: Page): Promise<void> {
-  const offer = await ann.evaluate(async () => {
-    const offered = await window.aspenCall?.referenceAddCamera();
+/**
+ * Gives the reference Ann's camera, beside the microphone already on it: added when hers starts
+ * in the call, and on a new sender when hers starts again (`referenceRestartCamera`).
+ */
+async function referenceCamera(ann: Page, bob: Page, again: boolean): Promise<void> {
+  const offer = await ann.evaluate(async (restart) => {
+    const offered = await (restart
+      ? window.aspenCall?.referenceRestartCamera()
+      : window.aspenCall?.referenceAddCamera());
     if (offered === undefined) {
       throw new Error("no page");
     }
     return offered;
-  });
+  }, again);
   await answerReference(ann, bob, offer);
 }
 
@@ -295,11 +306,13 @@ const decoding = (r: CallReport, before: CallReport) =>
 
 /**
  * Has Ann stop her camera and her screen and start both again, once Bob has seen each stop: what
- * Bob received while both were stopped, and once he decodes both again.
+ * Bob received while both were stopped, and once he decodes both again. `started` runs as soon
+ * as both have started again.
  */
 async function restartVideo(
   ann: Page,
   bob: Page,
+  started?: () => Promise<void>,
 ): Promise<{ idle: CallReport; again: CallReport }> {
   await ann.evaluate(() => {
     window.aspenCall?.stopCamera();
@@ -314,6 +327,7 @@ async function restartVideo(
     await window.aspenCall?.startScreenShare();
     await window.aspenCall?.startCamera();
   });
+  await started?.();
   const again = await until(
     bob,
     (r) =>
@@ -492,7 +506,7 @@ async function syncScenario(bobBrowser: BrowserName): Promise<void> {
       await window.aspenCall?.startCamera();
       await window.aspenCall?.startScreenShare();
     });
-    await addReferenceCamera(ann, bob);
+    await referenceCamera(ann, bob, false);
     await bob.evaluate(() => {
       window.aspenCall?.showVideo();
     });
@@ -523,8 +537,7 @@ async function syncScenario(bobBrowser: BrowserName): Promise<void> {
       camera: "Bob hears Ann's voice in step with her camera",
       share: "and her screen's sound in step with her screen",
     });
-    const { idle, again } = await restartVideo(ann, bob);
-    await ann.evaluate(() => window.aspenCall?.referenceRestartCamera());
+    const { idle, again } = await restartVideo(ann, bob, () => referenceCamera(ann, bob, true));
     check(
       "Bob decodes them again once Ann starts them again",
       decoding(again, idle),

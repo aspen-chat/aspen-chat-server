@@ -341,15 +341,19 @@ its sound, play in step wherever the media carries what synchronizing them needs
   microphone and camera sent from its page straight to the receiver's, the same two browsers without
   the server, and requires the call's to settle within 30 ms of it: where each settles wanders by
   about 10 ms either way. The direct stream lives as long as the call and begins as the call's
-  streams do, the microphone when both have joined and the camera joining its stream when the call's
-  camera starts, because a browser's sync drifts over a stream's life, by 10 to 25 ms within a few
-  minutes, in both browsers, through the server and directly alike, mostly with the sound falling
-  behind. Against a direct stream made afresh for each window, the call's streams, minutes old,
-  carried that drift as though the server had added it: on CI the camera's sound settled 7 to 35 ms
-  behind in every window. DTX and its silences, Chromium's fake microphone, the audio slot, the
-  server's clock pairing, and the sender's pacing were each measured and play no part. On a machine
-  short of CPU neither settles at all, the direct stream's offset swinging by hundreds of
-  milliseconds, so sync is measured in a call of its own after every other call check has finished.
+  streams do, the microphone when both have joined, the camera joining its stream when the call's
+  camera starts, and a camera on a new sender as soon as the call's starts again, because a
+  browser's sync drifts over a stream's life, by 10 to 25 ms within a few minutes, in both browsers,
+  through the server and directly alike, mostly with the sound falling behind. Against a direct
+  stream made afresh for each window, the call's streams, minutes old, carried that drift as though
+  the server had added it: on CI the camera's sound settled 7 to 35 ms behind in every window. A
+  camera or screen started again reaches the receiver on a new SSRC, whose sync the browser starts
+  afresh, closing the hold's gap over most of a window; against a direct camera that had only
+  changed track, and kept its sync, they missed by 40 to 100 ms. DTX and its silences, Chromium's
+  fake microphone, the audio slot, the server's clock pairing, and the sender's pacing were each
+  measured and play no part. On a machine short of CPU neither settles at all, the direct stream's
+  offset swinging by hundreds of milliseconds, so sync is measured in a call of its own after every
+  other call check has finished.
 - **Someone a listener plays at nothing takes none of their slots.** Slots go to the loudest, and
   without the listener's volumes the server would fill one with a person the listener never hears,
   leaving a voice they would hear out. The list goes to the server rather than each volume, since
