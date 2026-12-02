@@ -497,7 +497,7 @@ function PreferencesSection({
               <SelectValue className="truncate" />
               <CaretDownIcon size={14} aria-hidden="true" className="shrink-0 text-ink-faint" />
             </Button>
-            <Popover className={selectPopoverClass + " max-h-72 overflow-y-auto"}>
+            <Popover className={selectPopoverClass + " max-h-72"}>
               <ListBox items={hours}>
                 {(item) => (
                   <ListBoxItem id={item.id} textValue={item.label} className={optionClass}>
@@ -559,7 +559,7 @@ function ZonePicker({
           <CaretDownIcon size={14} aria-hidden="true" />
         </Button>
       </div>
-      <Popover className={selectPopoverClass + " max-h-72 overflow-y-auto"}>
+      <Popover className={selectPopoverClass + " max-h-72"}>
         <ListBox className="outline-none">
           {(item: { id: string }) => (
             <ListBoxItem id={item.id} textValue={item.id} className={optionClass}>

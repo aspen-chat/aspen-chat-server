@@ -83,8 +83,12 @@ export const selectButtonClass =
   "focus-visible:ring-2 focus-visible:ring-accent/50 disabled:opacity-60";
 export const optionClass =
   "cursor-default rounded px-2 py-1 text-sm outline-none focus:bg-surface-hover selected:font-medium selected:text-accent";
+/**
+ * React Aria caps the popover's height at the room the window leaves it (an inline
+ * `max-height`); the list scrolls within that, however many options there are.
+ */
 export const selectPopoverClass =
-  "min-w-(--trigger-width) rounded-md border border-line bg-surface-raised p-1 shadow-lg";
+  "min-w-(--trigger-width) overflow-y-auto rounded-md border border-line bg-surface-raised p-1 shadow-lg";
 /** A chip that toggles on and off, alone or as one of a group of choices. */
 export const toggleChipClass =
   "rounded-md border border-line px-3 py-1 text-sm text-ink-muted outline-none hover:bg-surface-hover " +
