@@ -388,7 +388,11 @@ export class FileTransfers {
       case "transferEnded": {
         const live = this.#live.get(key(frame.offer, frame.peer));
         if (live !== undefined) {
-          this.#end(live, frame.reason, "peer");
+          if (frame.reason === "completed") {
+            void this.#complete(live, "peer");
+          } else {
+            this.#end(live, frame.reason, "peer");
+          }
         }
         return true;
       }
@@ -573,7 +577,7 @@ export class FileTransfers {
     // so that it always comes first; its `endTransfer` tells the server.
     channel.onmessage = (event: MessageEvent) => {
       if (event.data === DONE) {
-        this.#end(live, "completed", "peer");
+        void this.#complete(live, "peer");
       }
     };
     channel.onclose = () => {
@@ -625,7 +629,7 @@ export class FileTransfers {
         peer: live.state.peer,
         reason: "completed",
       });
-      this.#end(live, "completed", "self", file);
+      await this.#complete(live, "self", file);
     };
     channel.onopen = () => {
       this.#update(live, { status: "moving" }, true);
@@ -673,6 +677,25 @@ export class FileTransfers {
     } catch {
       // A closed connection has no stats; its last route stands.
     }
+  }
+
+  /**
+   * Ends a transfer as completed, reading its route first when it was never read: one that
+   * finishes within the first read's round trip (a small file over a fast path) would otherwise
+   * end with none, and its connection closes as it ends, leaving no statistics to read.
+   */
+  async #complete(live: Live, endedBy: "self" | "peer", file: Blob | null = null): Promise<void> {
+    if (live.state.route === null) {
+      try {
+        const route = await routeOf(live.pc);
+        if (route !== null && this.#isLive(live)) {
+          live.state = { ...live.state, route };
+        }
+      } catch {
+        // A closed connection has no stats; the route stays unknown.
+      }
+    }
+    this.#end(live, "completed", endedBy, file);
   }
 
   #isLive(live: Live): boolean {

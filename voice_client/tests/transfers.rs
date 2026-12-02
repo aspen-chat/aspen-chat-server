@@ -410,6 +410,52 @@ async fn an_accepted_file_is_written_where_the_receiver_chose_as_it_arrives() {
     assert!(pc.is_closed());
 }
 
+/// `transfers.test.ts`: "knows the route of a transfer that completes before its route was first
+/// read": every byte arrives while the first reading of the route is still on its way, and the
+/// transfer completes with its route rather than none.
+#[tokio::test(start_paused = true)]
+async fn a_transfer_completing_before_its_route_was_first_read_keeps_its_route() {
+    let bytes = pattern(50_000);
+    let (w, server, _, sink) = in_call(Vec::new()).await;
+    let offer = Uuid::now_v7();
+    let alice = Uuid::now_v7();
+    let pc = receiving(
+        &w,
+        &server,
+        offer,
+        alice,
+        "quick.bin",
+        50_000,
+        TransferMode::DirectPreferred,
+    )
+    .await;
+    pc.set_stats(
+        r#"[
+            {"id":"T","type":"transport","selectedCandidatePairId":"P"},
+            {"id":"P","type":"candidate-pair","localCandidateId":"L","remoteCandidateId":"R"},
+            {"id":"L","type":"local-candidate","candidateType":"host"},
+            {"id":"R","type":"remote-candidate","candidateType":"host"}
+        ]"#,
+    );
+    pc.hold_stats();
+    pc.report(ConnectionState::Connected);
+    let channel = channel_arrives(&pc);
+    settle().await;
+    deliver_all(&channel, &bytes);
+    settle().await;
+    assert!(sink.is_finished(), "every byte is written");
+    assert!(!pc.is_closed(), "the connection stays open for its route");
+
+    pc.release_stats();
+    settle().await;
+    let transfer = transfer_of(&w);
+    assert_eq!(
+        (transfer.status, transfer.route),
+        (TransferStatus::Completed, Some(TransferRoute::Direct))
+    );
+    assert!(pc.is_closed());
+}
+
 /// `transfers.test.ts`: "relays only when the receiver chose relayOnly", with the route read
 /// from the connection's statistics and read again as ICE moves it.
 #[tokio::test(start_paused = true)]

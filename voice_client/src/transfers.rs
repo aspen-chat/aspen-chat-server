@@ -646,6 +646,9 @@ impl Transfers {
                 reason,
             } => {
                 if let Some(id) = self.live_id(offer, peer) {
+                    if reason == TransferEnd::Completed {
+                        self.settle_route(id).await;
+                    }
                     self.end(id, reason.into(), EndedBy::Peer, None);
                 }
             }
@@ -1063,6 +1066,7 @@ impl Transfers {
                 // The receiver's word that every byte arrived, sent down the channel ahead of
                 // its closing so that it always comes first; its `endTransfer` tells the server.
                 if live.state.role == TransferRole::Sender && text == DONE {
+                    self.settle_route(id).await;
                     self.end(id, TransferStatus::Completed, EndedBy::Peer, None);
                 }
             }
@@ -1111,6 +1115,7 @@ impl Transfers {
                     })
                     .await;
                 }
+                self.settle_route(id).await;
                 self.end(id, TransferStatus::Completed, EndedBy::ThisDevice, None);
             }
             TransferEvent::RouteRead(route) => {
@@ -1193,6 +1198,28 @@ impl Transfers {
                 event: TransferEvent::RouteRead(route),
             }));
         });
+    }
+
+    /// Reads the route of a transfer about to complete whose route was never read: one that
+    /// finishes within the first read's round trip (a small file over a fast path) would
+    /// otherwise end with none, and its connection closes as it ends, leaving no statistics to
+    /// read afterwards.
+    async fn settle_route(&mut self, id: u64) {
+        let Some(live) = self.live_mut(id) else {
+            return;
+        };
+        if live.state.route.is_some() {
+            return;
+        }
+        let pc = live.pc.clone();
+        // A connection with no statistics leaves the route unknown, as `read_route` does.
+        let route = match pc.stats(StatsOf::Connection).await {
+            Ok(json) => route_of(&json),
+            Err(_) => None,
+        };
+        if let Some(live) = self.live_mut(id) {
+            live.state.route = route;
+        }
     }
 
     /// Ends a transfer as failed on this side: the other side is told, and what was written is

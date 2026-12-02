@@ -535,6 +535,8 @@ pub struct FakePeerConnection {
     pub ops: Mutex<Vec<Op>>,
     /// The data channel the engine opened on this connection, a transfer's sender's.
     pub channel: Mutex<Option<Arc<FakeDataChannel>>>,
+    /// While true, `stats` answers only once it turns false, as a slow reading does.
+    stats_held: tokio::sync::watch::Sender<bool>,
 }
 
 impl FakePeerConnection {
@@ -566,6 +568,15 @@ impl FakePeerConnection {
 
     pub fn fail_next_channel(&self) {
         self.inner.lock().unwrap().fail_channel = true;
+    }
+
+    /// Holds every reading of `stats`, taken now or later, until `release_stats`.
+    pub fn hold_stats(&self) {
+        self.stats_held.send_replace(true);
+    }
+
+    pub fn release_stats(&self) {
+        self.stats_held.send_replace(false);
     }
 
     /// What `stats` answers from now on.
@@ -803,7 +814,9 @@ impl PeerConnection for FakePeerConnection {
         Ok(())
     }
 
+    /// A connection closed before the answer has none to give, as the platform's refuses.
     async fn stats(&self, _: StatsOf) -> Result<String, PeerConnectionError> {
+        let _ = self.stats_held.subscribe().wait_for(|held| !held).await;
         let inner = self.inner.lock().unwrap();
         if inner.closed {
             return Err(PeerConnectionError("closed".to_string()));
@@ -873,6 +886,7 @@ impl PeerConnectionFactory for FakePeerConnections {
             parameters: Mutex::new(HashMap::new()),
             ops: Mutex::new(Vec::new()),
             channel: Mutex::new(None),
+            stats_held: tokio::sync::watch::Sender::new(false),
         });
         created.push(pc.clone());
         Ok(pc)

@@ -53,6 +53,8 @@ class FakeChannel {
 /** A peer connection that connects to its partner once both descriptions are set. */
 class FakePeerConnection {
   static made: FakePeerConnection[] = [];
+  /** When set, statistics are answered only once it resolves, as a slow `getStats` is. */
+  static statsHeld: Promise<void> | null = null;
   readonly configuration: RTCConfiguration;
   localDescription: { type: string; toJSON(): RTCSessionDescriptionInit } | null = null;
   remoteDescription: RTCSessionDescriptionInit | null = null;
@@ -119,8 +121,15 @@ class FakePeerConnection {
     return Promise.resolve();
   }
 
-  /** The selected pair as Chromium reports it: relay candidates when only the relay was allowed. */
-  getStats(): Promise<Map<string, object>> {
+  /**
+   * The selected pair as Chromium reports it: relay candidates when only the relay was allowed.
+   * A connection closed before the answer has none to give, as a browser's refuses.
+   */
+  async getStats(): Promise<Map<string, object>> {
+    await FakePeerConnection.statsHeld;
+    if (this.closed) {
+      throw new DOMException("The connection is closed", "InvalidStateError");
+    }
     const type = this.configuration.iceTransportPolicy === "relay" ? "relay" : "host";
     return Promise.resolve(
       new Map<string, object>([
@@ -145,6 +154,7 @@ const OFFER = "00000000-0000-0000-0000-0000000000f1";
 /** Two devices in one call, and a voice server between them that routes the way the real one does. */
 function call(relayMbps: number | null = 50) {
   FakePeerConnection.made = [];
+  FakePeerConnection.statsHeld = null;
   FakeChannel.stalled = false;
   const devices = new Map<string, FileTransfers>();
   const tell = (user: string, frame: ServerMessage): void => {
@@ -324,6 +334,28 @@ describe("FileTransfers", () => {
       "relay",
     ]);
     expect(transferOf(receiver.state)).toMatchObject({ mode: "relayOnly", route: "relayed" });
+  });
+
+  it("knows the route of a transfer that completes before its route was first read", async () => {
+    const { sender, receiver } = call();
+    let answerStats = (): void => undefined;
+    FakePeerConnection.statsHeld = new Promise((resolve) => {
+      answerStats = resolve;
+    });
+    const bytes = new Uint8Array(50_000).map((_, i) => i % 251);
+    sender.offer(new Blob([bytes]), "quick.bin", true, 60);
+    await settle();
+    receiver.accept(OFFER, "directPreferred");
+    await settle();
+    // Every byte has moved while the first reading of the route is still on its way.
+    expect(transferOf(receiver.state)?.bytes).toBe(50_000);
+    expect(FakePeerConnection.made.every((pc) => !pc.closed)).toBe(true);
+
+    answerStats();
+    await settle();
+    expect(transferOf(receiver.state)).toMatchObject({ status: "completed", route: "direct" });
+    expect(transferOf(sender.state)).toMatchObject({ status: "completed", route: "direct" });
+    expect(FakePeerConnection.made.every((pc) => pc.closed)).toBe(true);
   });
 
   it("closes both sides at once when either cancels", async () => {
