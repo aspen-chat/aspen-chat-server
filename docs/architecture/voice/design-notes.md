@@ -337,11 +337,19 @@ its sound, play in step wherever the media carries what synchronizing them needs
   ten seconds. Under the hold, Chromium and Firefox settle with the sound 25 to 50 ms ahead of the
   picture whether a stream comes through the voice server or straight from another peer connection
   of the same page, and without the hold the voice server's streams settle within 15 ms, as a direct
-  connection's do. So the check measures such a direct stream in the receiving browser at the same
-  time and requires the call's to settle within 30 ms of it: where each settles wanders by about 10
-  ms either way, and the two differed by up to 23 ms on an idle machine. On a machine short of CPU
-  neither settles at all, the direct stream's offset swinging by hundreds of milliseconds, so sync
-  is measured in a call of its own after every other call check has finished.
+  connection's do. So the check measures a direct stream over the same window, the sender's
+  microphone and camera sent from its page straight to the receiver's, the same two browsers without
+  the server, and requires the call's to settle within 30 ms of it: where each settles wanders by
+  about 10 ms either way. The direct stream lives as long as the call and begins as the call's
+  streams do, the microphone when both have joined and the camera joining its stream when the call's
+  camera starts, because a browser's sync drifts over a stream's life, by 10 to 25 ms within a few
+  minutes, in both browsers, through the server and directly alike, mostly with the sound falling
+  behind. Against a direct stream made afresh for each window, the call's streams, minutes old,
+  carried that drift as though the server had added it: on CI the camera's sound settled 7 to 35 ms
+  behind in every window. DTX and its silences, Chromium's fake microphone, the audio slot, the
+  server's clock pairing, and the sender's pacing were each measured and play no part. On a machine
+  short of CPU neither settles at all, the direct stream's offset swinging by hundreds of
+  milliseconds, so sync is measured in a call of its own after every other call check has finished.
 - **Someone a listener plays at nothing takes none of their slots.** Slots go to the loudest, and
   without the listener's volumes the server would fill one with a person the listener never hears,
   leaving a voice they would hear out. The list goes to the server rather than each volume, since

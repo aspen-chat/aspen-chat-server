@@ -143,19 +143,26 @@ declare global {
       cameraSample(user: string): Promise<CameraSample | null>;
       screenSample(user: string): Promise<CameraSample | null>;
       sync(streams: readonly string[], delayMs: number, seconds: number): Promise<SyncReport[]>;
-      reference(delayMs: number, seconds: number): Promise<SyncReport>;
       /**
-       * The sending half of a reference between two pages (`acrossOffer`, `acrossAnswer`,
-       * `acrossAccept`, `acrossMeasure`, `acrossStop`): this browser's camera and microphone sent
-       * straight to another page, whose browser measures them as `sync` does, so the call's
-       * streams are judged against the same sending and receiving browsers without the server.
+       * The reference the call's sync is judged against (`drive.ts`, Sync): this browser's
+       * microphone and then camera sent straight to another page, whose browser measures them as
+       * `sync` does, so the call's streams are judged against the same sending and receiving
+       * browsers without the server. It is opened when the call is joined and kept until the call
+       * is left, its microphone first and its camera joining the same stream when the call's
+       * camera starts, because a browser's sync drifts over a stream's life: see `drive.ts`.
        * Each description carries every candidate, so nothing else is exchanged.
+       *
+       * Sending: `referenceOffer`, then `referenceAddCamera` and `referenceRestartCamera`, each
+       * offer answered by the receiving page's `referenceAnswer` and taken by `referenceAccept`.
        */
-      acrossOffer(): Promise<RTCSessionDescriptionInit>;
-      acrossAnswer(offer: RTCSessionDescriptionInit): Promise<RTCSessionDescriptionInit>;
-      acrossAccept(answer: RTCSessionDescriptionInit): Promise<void>;
-      acrossMeasure(delayMs: number, seconds: number): Promise<SyncReport>;
-      acrossStop(): void;
+      referenceOffer(): Promise<RTCSessionDescriptionInit>;
+      referenceAddCamera(): Promise<RTCSessionDescriptionInit>;
+      /** A new camera on the reference's picture, as the call's camera starting again has. */
+      referenceRestartCamera(): Promise<void>;
+      referenceAnswer(offer: RTCSessionDescriptionInit): Promise<RTCSessionDescriptionInit>;
+      referenceAccept(answer: RTCSessionDescriptionInit): Promise<void>;
+      referenceMeasure(delayMs: number, seconds: number): Promise<SyncReport>;
+      referenceStop(): void;
       /**
        * Offers `size` bytes of `pattern` as `name`, for a minute; the offer's id and the SHA-256
        * of what was offered, as hex.
@@ -208,10 +215,14 @@ function number(value: unknown): number {
   return typeof value === "number" ? value : 0;
 }
 
-/** The reference between two pages, on whichever side of it this page is. */
-let across: {
+/**
+ * The reference between two pages (`window.aspenCall.referenceOffer` and the rest), on whichever
+ * side of it this page is: the sender keeps its tracks and the stream they share.
+ */
+let reference: {
   pc: RTCPeerConnection;
   tracks: MediaStreamTrack[];
+  stream: MediaStream | null;
   media: ReturnType<typeof browserVoiceMedia>;
 } | null = null;
 
@@ -610,107 +621,64 @@ window.aspenCall = {
         measured.find((m) => m.stream === stream) ?? empty(stream, audioMid, videoMid),
     );
   },
-  /**
-   * Measures, as `sync` does, a camera and microphone of this browser's sent straight to it over
-   * a second pair of peer connections, played as the call plays sound: how far this browser
-   * itself leaves the two apart under the hold, which the call's streams are judged against.
-   */
-  async reference(delayMs, seconds) {
+  async referenceOffer() {
     const own = browserVoiceMedia();
-    const sender = (await own.createConnection()) as RTCPeerConnection;
-    const receiver = (await own.createConnection()) as RTCPeerConnection;
-    const tracks = [
-      await own.getMicrophone(DEFAULT_DEVICE, 1),
-      await own.getCamera(DEFAULT_DEVICE),
-    ];
-    try {
-      const candidates = (to: RTCPeerConnection) => (event: RTCPeerConnectionIceEvent) => {
-        if (event.candidate !== null) {
-          void to.addIceCandidate(event.candidate);
-        }
-      };
-      sender.onicecandidate = candidates(receiver);
-      receiver.onicecandidate = candidates(sender);
-      receiver.ontrack = (event) => {
+    const pc = (await own.createConnection()) as RTCPeerConnection;
+    const microphone = await own.getMicrophone(DEFAULT_DEVICE, 1);
+    const stream = new MediaStream([microphone]);
+    reference = { pc, tracks: [microphone], stream, media: own };
+    pc.addTrack(microphone, stream);
+    await pc.setLocalDescription(await pc.createOffer());
+    return gathered(pc);
+  },
+  async referenceAddCamera() {
+    if (reference?.stream == null) {
+      throw new Error("no reference offered");
+    }
+    const camera = await reference.media.getCamera(DEFAULT_DEVICE);
+    reference.tracks.push(camera);
+    reference.stream.addTrack(camera);
+    reference.pc.addTrack(camera, reference.stream);
+    await reference.pc.setLocalDescription(await reference.pc.createOffer());
+    return gathered(reference.pc);
+  },
+  async referenceRestartCamera() {
+    const sender = reference?.pc.getSenders().find((s) => s.track?.kind === "video");
+    if (reference === null || sender?.track == null) {
+      throw new Error("the reference has no camera");
+    }
+    const stopped = sender.track;
+    const camera = await reference.media.getCamera(DEFAULT_DEVICE);
+    await sender.replaceTrack(camera);
+    stopped.stop();
+    reference.tracks = reference.tracks.filter((t) => t !== stopped).concat(camera);
+  },
+  async referenceAnswer(offer) {
+    if (reference === null) {
+      const own = browserVoiceMedia();
+      const pc = (await own.createConnection()) as RTCPeerConnection;
+      pc.ontrack = (event) => {
         if (event.track.kind === "audio") {
           own.play("reference", event.track);
         }
       };
-      const stream = new MediaStream(tracks);
-      for (const track of tracks) {
-        sender.addTrack(track, stream);
-      }
-      const offer = await sender.createOffer();
-      await sender.setLocalDescription(offer);
-      await receiver.setRemoteDescription(offer);
-      const answer = await receiver.createAnswer();
-      await receiver.setLocalDescription(answer);
-      await sender.setRemoteDescription(answer);
-      const mid = (kind: string) =>
-        receiver.getTransceivers().find((t) => t.receiver.track.kind === kind);
-      const audio = mid("audio");
-      const video = mid("video");
-      if (audio?.mid == null || video?.mid == null) {
-        throw new Error("the reference connection has no sound or no picture");
-      }
-      const [measured] = await measure(
-        receiver,
-        [{ stream: "reference", audioMid: audio.mid, videoMid: video.mid, video: video.receiver }],
-        delayMs,
-        seconds,
-      );
-      if (measured === undefined) {
-        throw new Error("the reference was not measured");
-      }
-      return measured;
-    } finally {
-      own.stop("reference");
-      for (const track of tracks) {
-        track.stop();
-      }
-      sender.close();
-      receiver.close();
+      reference = { pc, tracks: [], stream: null, media: own };
     }
+    await reference.pc.setRemoteDescription(offer);
+    await reference.pc.setLocalDescription(await reference.pc.createAnswer());
+    return gathered(reference.pc);
   },
-  async acrossOffer() {
-    const own = browserVoiceMedia();
-    const pc = (await own.createConnection()) as RTCPeerConnection;
-    const tracks = [
-      await own.getMicrophone(DEFAULT_DEVICE, 1),
-      await own.getCamera(DEFAULT_DEVICE),
-    ];
-    across = { pc, tracks, media: own };
-    const stream = new MediaStream(tracks);
-    for (const track of tracks) {
-      pc.addTrack(track, stream);
-    }
-    await pc.setLocalDescription(await pc.createOffer());
-    return gathered(pc);
-  },
-  async acrossAnswer(offer) {
-    const own = browserVoiceMedia();
-    const pc = (await own.createConnection()) as RTCPeerConnection;
-    across = { pc, tracks: [], media: own };
-    pc.ontrack = (event) => {
-      if (event.track.kind === "audio") {
-        own.play("across", event.track);
-      }
-    };
-    await pc.setRemoteDescription(offer);
-    await pc.setLocalDescription(await pc.createAnswer());
-    return gathered(pc);
-  },
-  async acrossAccept(answer) {
-    if (across === null) {
+  async referenceAccept(answer) {
+    if (reference === null) {
       throw new Error("no reference offered");
     }
-    await across.pc.setRemoteDescription(answer);
+    await reference.pc.setRemoteDescription(answer);
   },
-  async acrossMeasure(delayMs, seconds) {
-    if (across === null) {
+  async referenceMeasure(delayMs, seconds) {
+    if (reference === null) {
       throw new Error("no reference answered");
     }
-    const { pc } = across;
+    const { pc } = reference;
     const transceiver = (kind: string) =>
       pc.getTransceivers().find((t) => t.receiver.track.kind === kind);
     const audio = transceiver("audio");
@@ -720,7 +688,7 @@ window.aspenCall = {
     }
     const [measured] = await measure(
       pc,
-      [{ stream: "across", audioMid: audio.mid, videoMid: video.mid, video: video.receiver }],
+      [{ stream: "reference", audioMid: audio.mid, videoMid: video.mid, video: video.receiver }],
       delayMs,
       seconds,
     );
@@ -729,16 +697,16 @@ window.aspenCall = {
     }
     return measured;
   },
-  acrossStop() {
-    if (across === null) {
+  referenceStop() {
+    if (reference === null) {
       return;
     }
-    across.media.stop("across");
-    for (const track of across.tracks) {
+    reference.media.stop("reference");
+    for (const track of reference.tracks) {
       track.stop();
     }
-    across.pc.close();
-    across = null;
+    reference.pc.close();
+    reference = null;
   },
   async offerFile(name, size, allowDirect) {
     if (call === null) {

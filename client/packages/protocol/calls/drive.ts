@@ -52,10 +52,23 @@ const BROWSERS: Record<"chromium" | "firefox", { type: BrowserType; launch: obje
  * which come every few seconds, and then closes the gap tens of milliseconds a second, so each
  * stream is read for `SYNC_SECONDS` and judged by the median of its last `SETTLED_READINGS`.
  * Under the hold a browser settles with the sound tens of milliseconds ahead of the picture
- * whatever sends it, so the call's streams are judged against a stream the same browser
- * receives at the same time straight from itself, settled within `SYNC_MARGIN_MS` of it. Where
- * each settles wanders by about ten milliseconds either way from one measurement to the next,
- * and the call and the reference differed by up to 23 ms on a machine doing nothing else.
+ * whatever sends it, so each of the call's streams is judged against a reference measured over
+ * the same window: Ann's microphone and camera sent straight from her browser to Bob's, the same
+ * two browsers without the server (`referenceOffer` and the rest in `page.ts`), settled within
+ * `SYNC_MARGIN_MS` of it. Where each settles wanders by about ten milliseconds either way from
+ * one measurement to the next.
+ *
+ * The reference is as old as the streams it judges, and begun as they are. A browser's sync drifts
+ * over a stream's life: by 10 to 25 ms within a few minutes, in Chromium and in Firefox, through
+ * the server and straight between two pages alike, mostly with the sound falling behind. Against
+ * a reference made afresh for each window, the call's streams, minutes old by then, carried that
+ * drift as though the server had added it: on CI's runners the camera's sound settled 7 to 35 ms
+ * behind such a reference in every window, and now and then past the margin. Measured and found
+ * to play no part: DTX and the silences it leaves, Chromium's fake microphone, the audio slot the
+ * microphone arrives on, the server's pairing of each sender's clock with its own, and the
+ * sender's pacing. So the reference is opened as soon as both have joined, with Ann's microphone
+ * alone, her camera joins its stream when her camera starts in the call, and it gets a new camera
+ * when hers starts again.
  */
 const SYNC_DELAY_MS = 400;
 const SYNC_SECONDS = 45;
@@ -146,14 +159,50 @@ function sync(page: Page, streams: readonly string[]): Promise<SyncReport[]> {
   );
 }
 
-/** `sync`, and the page's own reference measured over the same time. */
-async function syncWithReference(
-  page: Page,
-  streams: readonly string[],
-): Promise<{ reports: SyncReport[]; reference: SyncReport }> {
-  const reference = page.evaluate(
+/** Has Bob's page answer `offer` on the reference and Ann's take the answer. */
+async function answerReference(
+  ann: Page,
+  bob: Page,
+  offer: RTCSessionDescriptionInit,
+): Promise<void> {
+  const answer = await bob.evaluate(async (o) => {
+    const answered = await window.aspenCall?.referenceAnswer(o);
+    if (answered === undefined) {
+      throw new Error("no page");
+    }
+    return answered;
+  }, offer);
+  await ann.evaluate((a) => window.aspenCall?.referenceAccept(a), answer);
+}
+
+/** Opens the reference from Ann's page to Bob's, with her microphone alone. */
+async function openReference(ann: Page, bob: Page): Promise<void> {
+  const offer = await ann.evaluate(async () => {
+    const offered = await window.aspenCall?.referenceOffer();
+    if (offered === undefined) {
+      throw new Error("no page");
+    }
+    return offered;
+  });
+  await answerReference(ann, bob, offer);
+}
+
+/** Adds Ann's camera to the reference's stream, beside the microphone already on it. */
+async function addReferenceCamera(ann: Page, bob: Page): Promise<void> {
+  const offer = await ann.evaluate(async () => {
+    const offered = await window.aspenCall?.referenceAddCamera();
+    if (offered === undefined) {
+      throw new Error("no page");
+    }
+    return offered;
+  });
+  await answerReference(ann, bob, offer);
+}
+
+function measureReference(bob: Page): Promise<SyncReport> {
+  return bob.evaluate(
     async ([delay, seconds]) => {
-      const reported = await window.aspenCall?.reference(delay, seconds);
+      const reported = await window.aspenCall?.referenceMeasure(delay, seconds);
       if (reported === undefined) {
         throw new Error("no page");
       }
@@ -161,50 +210,6 @@ async function syncWithReference(
     },
     [SYNC_DELAY_MS, SYNC_SECONDS] as const,
   );
-  const [reports, referenced] = await Promise.all([sync(page, streams), reference]);
-  return { reports, reference: referenced };
-}
-
-/**
- * `sync` on `receiving`, beside `sending`'s camera and microphone sent straight to it over a
- * connection of their own (`acrossOffer` and the rest in `page.ts`), measured over the same time.
- */
-async function syncAcross(
-  sending: Page,
-  receiving: Page,
-  streams: readonly string[],
-): Promise<{ reports: SyncReport[]; across: SyncReport }> {
-  const made = await sending.evaluate(() => {
-    if (window.aspenCall === undefined) {
-      throw new Error("no page");
-    }
-    return window.aspenCall.acrossOffer();
-  });
-  const answer = await receiving.evaluate((o) => {
-    if (window.aspenCall === undefined) {
-      throw new Error("no page");
-    }
-    return window.aspenCall.acrossAnswer(o);
-  }, made);
-  await sending.evaluate((a) => window.aspenCall?.acrossAccept(a), answer);
-  try {
-    const across = receiving.evaluate(
-      async ([delay, seconds]) => {
-        const reported = await window.aspenCall?.acrossMeasure(delay, seconds);
-        if (reported === undefined) {
-          throw new Error("no page");
-        }
-        return reported;
-      },
-      [SYNC_DELAY_MS, SYNC_SECONDS] as const,
-    );
-    const [reports, measured] = await Promise.all([sync(receiving, streams), across]);
-    return { reports, across: measured };
-  } finally {
-    await Promise.all(
-      [sending, receiving].map((page) => page.evaluate(() => window.aspenCall?.acrossStop())),
-    );
-  }
 }
 
 /** The median of a report's last `SETTLED_READINGS` offsets, `null` unless every one is read. */
@@ -475,17 +480,19 @@ async function scenario(bobBrowser: BrowserName): Promise<void> {
 /**
  * Sync, measured in a call of its own once every other check has finished, so nothing else the
  * machine runs moves what the browsers settle on: Ann's camera and screen, each with its sound,
- * on fresh sections and again on sections taken over, both measured at once beside Bob's
- * reference.
+ * on fresh sections and again on sections taken over, both measured at once beside the reference
+ * (Sync, above), which lives as long as the call.
  */
 async function syncScenario(bobBrowser: BrowserName): Promise<void> {
   console.log(`Sync: Ann in Chromium, Bob in ${bobBrowser}`);
   await inCall(bobBrowser, async (ann, bob) => {
     await Promise.all([until(ann, connected), until(bob, connected)]);
+    await openReference(ann, bob);
     await ann.evaluate(async () => {
       await window.aspenCall?.startCamera();
       await window.aspenCall?.startScreenShare();
     });
+    await addReferenceCamera(ann, bob);
     await bob.evaluate(() => {
       window.aspenCall?.showVideo();
     });
@@ -500,10 +507,10 @@ async function syncScenario(bobBrowser: BrowserName): Promise<void> {
     );
     const streams = [`${args.ann.userId}-camera`, `${args.ann.userId}-share`];
     const inSync = async (what: { camera: string; share: string }) => {
-      const {
-        reports: [camera, share],
-        reference,
-      } = await syncWithReference(bob, streams);
+      const [[camera, share], reference] = await Promise.all([
+        sync(bob, streams),
+        measureReference(bob),
+      ]);
       if (camera === undefined || share === undefined) {
         throw new Error("a stream measured went unreported");
       }
@@ -511,34 +518,13 @@ async function syncScenario(bobBrowser: BrowserName): Promise<void> {
       if (share.audioMid !== null) {
         check(what.share, inStep(share, reference), syncDetail(share, reference));
       }
-      // Diagnostic, judged by nothing: the same streams again beside Ann's camera and
-      // microphone sent straight to Bob, the same two browsers without the server.
-      const {
-        reports: [cameraAgain, shareAgain],
-        across,
-      } = await syncAcross(ann, bob, streams);
-      console.log(
-        `  diagnostic: ${JSON.stringify({
-          judged: {
-            camera: settled(camera),
-            share: settled(share),
-            samePage: settled(reference),
-          },
-          second: {
-            camera: cameraAgain === undefined ? null : settled(cameraAgain),
-            share: shareAgain === undefined ? null : settled(shareAgain),
-            directFromAnn: settled(across),
-            cameraLast: cameraAgain?.offsets.slice(-8),
-            directLast: across.offsets.slice(-8),
-          },
-        })}`,
-      );
     };
     await inSync({
       camera: "Bob hears Ann's voice in step with her camera",
       share: "and her screen's sound in step with her screen",
     });
     const { idle, again } = await restartVideo(ann, bob);
+    await ann.evaluate(() => window.aspenCall?.referenceRestartCamera());
     check(
       "Bob decodes them again once Ann starts them again",
       decoding(again, idle),
@@ -551,6 +537,7 @@ async function syncScenario(bobBrowser: BrowserName): Promise<void> {
     await Promise.all(
       [ann, bob].map((page) =>
         page.evaluate(() => {
+          window.aspenCall?.referenceStop();
           window.aspenCall?.leave();
         }),
       ),
