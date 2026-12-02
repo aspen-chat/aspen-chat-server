@@ -351,7 +351,7 @@ class CallDeviceTest {
                     delay(3_000)
                     assertTrue("Do Not Disturb keeps the screen dark, as the phone asks (${wakefulness()})", wakefulness() != "Awake")
                 }
-                ring.notification.fullScreenIntent.send()
+                CallTestSupport.sendAsTheSystem(ring.notification.fullScreenIntent)
             }
             fullScreenSentBySystem = fullScreenSentBySystem ?: !suppressed
             awaitTrue("the screen turns on", 5) { wakefulness() == "Awake" }

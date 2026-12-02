@@ -1,9 +1,12 @@
 package com.aspen_chat.client.call
 
 import android.app.Activity
+import android.app.ActivityOptions
 import android.app.ActivityManager
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.ParcelUuid
 import android.os.Process
@@ -128,6 +131,28 @@ object CallTestSupport {
     /** Whether the activity the system holds resumed is the incoming call screen, as `dumpsys activity` says. */
     fun incomingCallScreenShown(): Boolean =
         shell("dumpsys activity activities").lines().any { it.contains("ResumedActivity") && it.contains(IncomingCallActivity::class.java.simpleName) }
+
+    /**
+     * Sends a notification's full-screen intent as the system does for a locked or dark phone,
+     * free to start its activity while the app is in the background. The system holds that right
+     * itself; a test sending it from the app's process must ask for it, or since Android 14 the
+     * start is blocked (`Background activity launch blocked`) unless an activity of the app
+     * happens to be visible.
+     */
+    fun sendAsTheSystem(intent: PendingIntent) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            intent.send()
+            return
+        }
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+        } else {
+            @Suppress("DEPRECATION")
+            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+        }
+        val options = ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(mode).toBundle()
+        intent.send(InstrumentationRegistry.getInstrumentation().targetContext, 0, null, null, null, null, options)
+    }
 
     /** The incoming call screen of this process while it is resumed, else `null`. */
     fun incomingCallScreen(): IncomingCallActivity? {

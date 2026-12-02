@@ -145,7 +145,7 @@ class CallRingsTest {
 
         // The full-screen intent, as the system sends it for a locked or dark phone, shows the
         // incoming call screen with the caller and the deployment.
-        shown.fullScreenIntent.send()
+        CallTestSupport.sendAsTheSystem(shown.fullScreenIntent)
         assertTrue("the incoming call screen is shown", waitFor("the screen", 5_000) { if (incomingCallScreenShown()) true else null } == true)
         val screen = waitFor("the screen of this process", 5_000) { incomingCallScreen() }!!
         assertEquals("Alice", textOf(screen, R.id.incoming_call_caller))
