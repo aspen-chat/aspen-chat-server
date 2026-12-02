@@ -7,7 +7,7 @@ active at once. It runs on one machine only: it cannot be spread across several.
 
 **Ultra Lite has no horizontal scalability, no redundancy, and requires scheduled downtime for
 upgrades and maintenance.** Ultra Lite is provided for ease of use and is intended for casual usage.
-If this can't meet your use case, consider a full Aspen deployment instead. Ultra Lite deployments 
+If this can't meet your use case, consider a full Aspen deployment instead. Ultra Lite deployments
 can migrate to a full Aspen deployment later.
 
 | Page                              | What it covers                                                                    |

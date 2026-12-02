@@ -497,6 +497,7 @@ struct Counts {
 }
 
 /// A sender's counts at one moment, for the capture's report (`obs::report`).
+#[cfg(obs)]
 #[derive(Clone, Copy, Default)]
 pub struct SendCounts {
     pub sent: u64,
@@ -557,6 +558,7 @@ impl RtpSender {
     /// The bitrate a video sender's encoder starts at: the picture's share of the estimate, so the
     /// first seconds send no more than the path is thought to carry. `None` for a sender that
     /// steers no encoder.
+    #[cfg(obs)]
     pub fn starting_kbps(&self) -> Option<u32> {
         let state = self.connection.state.lock().expect("state lock");
         match self.kind {
@@ -565,6 +567,7 @@ impl RtpSender {
         }
     }
 
+    #[cfg(obs)]
     pub fn counts(&self) -> SendCounts {
         let counts = &self.counts;
         SendCounts {

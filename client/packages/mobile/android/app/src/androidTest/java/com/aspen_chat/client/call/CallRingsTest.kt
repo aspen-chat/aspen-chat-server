@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.media.RingtoneManager
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -85,6 +86,16 @@ class CallRingsTest {
             InstrumentationRegistry.getInstrumentation().uiAutomation
                 .grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
+        // A freshly wiped emulator has no default ringtone until the media scanner has read the
+        // system's sounds, about twenty seconds past `boot_completed`, and until then a call rings
+        // silently as it does for someone who chose None (`CallRinger`), which is not the case
+        // this test is about.
+        assertNotNull(
+            "the system has a default ringtone",
+            waitFor("the default ringtone", DEFAULT_RINGTONE_WAIT_MILLIS) {
+                RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)
+            },
+        )
         server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         origin = "http://127.0.0.1:${server.localPort}"
         Thread { serve() }.apply { isDaemon = true }.start()
@@ -300,5 +311,8 @@ class CallRingsTest {
         const val SUBSCRIPTION = "0190f0a0-0000-7000-8000-00000000bbbb"
         const val USER = "0190f0a0-0000-7000-8000-000000000001"
         const val CALLER = "0190f0a0-0000-7000-8000-000000000002"
+
+        /** Well past the media scanner's first pass on a freshly wiped emulator, about 20 s. */
+        const val DEFAULT_RINGTONE_WAIT_MILLIS = 120_000L
     }
 }

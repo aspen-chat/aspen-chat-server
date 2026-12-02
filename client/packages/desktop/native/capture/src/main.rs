@@ -335,7 +335,8 @@ enum Reply {
         id: u64,
         reason: String,
     },
-    /// The running capture ended on its own (`announce_ended`), answering no request.
+    /// The running capture ended on its own (`end_on_its_own`), answering no request.
+    #[cfg(obs)]
     Ended {
         reason: String,
     },
@@ -393,7 +394,7 @@ fn reply_pipe() -> std::io::Result<std::fs::File> {
 }
 
 /// The reply pipe, shared by the request loop and whatever ends a capture on its own
-/// (`announce_ended`); each reply is written whole under its lock, so no two interleave.
+/// (`end_on_its_own`); each reply is written whole under its lock, so no two interleave.
 static REPLIES: Mutex<Option<std::io::BufWriter<std::fs::File>>> = Mutex::new(None);
 
 /// Writes one reply as a line; false when the shell no longer reads them.

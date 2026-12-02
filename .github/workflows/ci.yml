@@ -863,11 +863,13 @@ jobs:
   # against RFC 8291's example. The UI tests themselves need a deployment
   # (`client/docs/architecture/ios-app.md`), which these runners cannot hold, and the engine's call
   # on the simulator (`scripts/check_mobile_call.py --platform ios`) needs Docker beside it, which
-  # they lack too; both are run from a development machine.
+  # they lack too; both are run from a development machine. The app is built against the iOS 27
+  # SDK (`CallSystem.swift` observes its audio session's iOS 27 notifications), which only the
+  # `xcode-27` image's Xcode has.
   ios:
     name: iOS — call engine, simulator build, and Web Push check
     needs: [servers, webrtc-ios]
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     defaults:
       run:
@@ -932,7 +934,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [ios, webrtc-ios]
     environment: apple-signing
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 75
     defaults:
       run:

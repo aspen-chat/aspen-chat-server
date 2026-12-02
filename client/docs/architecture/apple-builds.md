@@ -1,9 +1,11 @@
 # Apple builds in CI
 
-CI builds the iOS app and the macOS desktop app on GitHub's macOS runners (`macos-26`, Apple
-Silicon). A pull request's builds are unsigned. A push to `main` also signs both: the desktop app's
-dmgs with the Developer ID Application identity, sent to Apple to be notarized and stapled once
-Apple accepts them, and the iOS app for the App Store, which can be sent to TestFlight.
+CI builds the iOS app and the macOS desktop app on GitHub's Apple Silicon macOS runners: the iOS app
+on `xcode-27`, the image with Xcode 27, whose iOS 27 SDK the app is built against, and the desktop
+app and WebRTC on `macos-26`. A pull request's builds are unsigned. A push to `main` also signs
+both: the desktop app's dmgs with the Developer ID Application identity, sent to Apple to be
+notarized and stapled once Apple accepts them, and the iOS app for the App Store, which can be sent
+to TestFlight.
 
 ## Where it lives
 
