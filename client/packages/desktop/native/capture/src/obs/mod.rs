@@ -1,15 +1,16 @@
-//! Game and window capture through libobs, on the platforms that use it: Windows, and Linux
-//! or macOS when built with the `libobs` feature, for developing the picture path there.
+//! Game and window capture through libobs, on the platforms that use it: Windows and macOS, and
+//! Linux when built with the `libobs` feature, for developing the picture path there.
 //!
 //! libobs is used for one thing: its capture sources, which reach games that ordinary display
-//! capture cannot (`game_capture` hooks Direct3D and OpenGL on Windows). The picture goes
-//! through a scene sized to the requested output, an H.264 encoder (the GPU's where OBS has a
-//! module for it, NVIDIA's NVENC, Intel's Quick Sync, or AMD's AMF, and `obs_x264` otherwise;
-//! constrained baseline either way, so every browser can decode it), and an output registered
-//! in `startup` whose only job is to hand every encoded packet to its sender in `rtp`, which
-//! delivers it straight to the voice server on the capture connection. The application's sound
-//! goes with the picture where the platform's OBS source can capture it on its own, encoded as
-//! Opus by obs-ffmpeg and sent on the same connection.
+//! capture cannot (`game_capture` hooks Direct3D and OpenGL on Windows; `screen_capture` follows
+//! every window of an application on macOS, `mac`). The picture goes through a scene sized to
+//! the requested output, an H.264 encoder (the GPU's where OBS has a module for it, NVIDIA's
+//! NVENC, Intel's Quick Sync, AMD's AMF, or VideoToolbox, and `obs_x264` otherwise; constrained
+//! baseline either way, so every browser can decode it), and an output registered in `startup`
+//! whose only job is to hand every encoded packet to its sender in `rtp`, which delivers it
+//! straight to the voice server on the capture connection. The application's sound goes with
+//! the picture where the platform's OBS sources capture it, encoded as Opus by obs-ffmpeg and
+//! sent on the same connection.
 //!
 //! libobs itself is started once and kept for the life of the process, since it does not
 //! support a second startup.
@@ -25,13 +26,18 @@ mod capture;
 mod desktop_test;
 #[cfg(target_os = "windows")]
 mod display;
+mod h264;
 mod hook;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(all(test, target_os = "macos"))]
+mod mac_test;
 #[cfg(target_os = "windows")]
 mod process_watch;
 mod report;
 mod startup;
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(target_os = "linux"))]
 pub use capture::start_audio_capture;
 pub use capture::{capture_kinds, running_serial, shutdown, start_capture, stop_capture};
 
@@ -72,11 +78,21 @@ const OUTPUT_AUDIO_ID: &CStr = c"aspen_packet_output_audio";
 /// shell's own, unless `ASPEN_CAPTURE_VERBOSE` is set, which lets its information through too
 /// (how much audio buffering it added, which encoder settings it took). Formatting a C
 /// `va_list` is platform-specific; where it is not done here, libobs's own handler stands.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(
+    all(any(target_os = "linux", target_os = "macos"), target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 mod logging {
     use super::ffi;
     use std::ffi::{CStr, c_char, c_int, c_void};
     use std::sync::OnceLock;
+
+    /// How the System V ABI passes a `va_list`: a pointer to its one tag.
+    #[cfg(target_arch = "x86_64")]
+    type VaList = *mut ffi::__va_list_tag;
+    /// How Apple's arm64 ABI passes a `va_list`: a pointer into the arguments.
+    #[cfg(target_arch = "aarch64")]
+    type VaList = ffi::va_list;
 
     fn verbose() -> bool {
         static VERBOSE: OnceLock<bool> = OnceLock::new();
@@ -88,14 +104,14 @@ mod logging {
             buffer: *mut c_char,
             size: usize,
             format: *const c_char,
-            args: *mut ffi::__va_list_tag,
+            args: VaList,
         ) -> c_int;
     }
 
     unsafe extern "C" fn handler(
         level: c_int,
         format: *const c_char,
-        args: *mut ffi::__va_list_tag,
+        args: VaList,
         _: *mut c_void,
     ) {
         if level > ffi::LOG_WARNING as c_int && !verbose() {
@@ -121,7 +137,10 @@ mod logging {
     }
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(any(
+    all(any(target_os = "linux", target_os = "macos"), target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+)))]
 mod logging {
     pub unsafe fn install() {}
 }
@@ -137,12 +156,13 @@ impl Feedback for EncoderFeedback {
         let Some(session) = session.as_ref() else {
             return;
         };
-        if session.encoder.is_null() {
+        let Some(video_encoder) = session.video_encoder.filter(|_| !session.encoder.is_null())
+        else {
             return;
-        }
+        };
         unsafe {
             let settings = ffi::obs_data_create();
-            ffi::obs_data_set_int(settings, c"bitrate".as_ptr(), i64::from(kbps));
+            (video_encoder.set_bitrate)(settings, i64::from(kbps));
             ffi::obs_encoder_update(session.encoder, settings);
             ffi::obs_data_release(settings);
         }
@@ -161,6 +181,8 @@ struct Session {
     window_source: *mut ffi::obs_source,
     window_item: *mut ffi::obs_scene_item,
     encoder: *mut ffi::obs_encoder,
+    /// Which of `capture::VIDEO_ENCODERS` `encoder` is; `None` while there is none.
+    video_encoder: Option<&'static capture::VideoEncoder>,
     output: *mut ffi::obs_output,
     audio_source: *mut ffi::obs_source,
     audio_encoder: *mut ffi::obs_encoder,

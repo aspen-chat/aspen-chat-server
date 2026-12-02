@@ -1,6 +1,12 @@
-// Fetches the libobs the Windows build ships (`native/libobs/`, gitignored): the OBS Project's
-// own release, pinned by version and checksum, with its files kept exactly as signed, because
-// the game hook it injects (`graphics-hook64.dll`, with `inject-helper64.exe` and
+// Fetches the libobs the Windows and macOS builds ship: the OBS Project's own release, pinned by
+// version and checksum, with its files kept exactly as signed.
+//
+//   node scripts/fetch-libobs.mjs            # this machine's platform
+//   node scripts/fetch-libobs.mjs --windows  # Windows's, on any platform
+//   node scripts/fetch-libobs.mjs --mac      # macOS's, on a Mac (it mounts the release's dmgs)
+//
+// Windows (`native/libobs/`, gitignored): the files are kept as signed because the game hook it
+// injects (`graphics-hook64.dll`, with `inject-helper64.exe` and
 // `get-graphics-offsets64.exe`) is whitelisted by anti-cheat systems and tolerated by antivirus
 // software by that signature, which a build of our own would not carry. From the release zip:
 // `obs.dll` and the libraries it and the seven modules the helper loads need (ffmpeg, x264,
@@ -13,23 +19,56 @@
 // provides (`include/`, with `obsconfig.h` written from its template). The helper's build
 // script finds all of it without being told. The three test programs the GPU encoder modules
 // run go beside the helper instead (`native/`): libobs looks for them beside the executable that
-// loaded it, and the installer lays them beside the helper the same way.
+// loaded it, and the installer lays them beside the helper the same way. The hook and the
+// `win-capture` module share a versioned interface, so everything comes from the one release.
 //
-//   node scripts/fetch-libobs.mjs            # into native/libobs, and native/obs-*-test.exe
-//
-// The hook and the `win-capture` module share a versioned interface, so everything comes from
-// the one release.
+// macOS (`native/libobs-mac/`, gitignored): for each architecture, as Electron names them
+// (`arm64`, `x64`), the release's dmg for it is mounted and copied from with `ditto`, which keeps
+// each file's signature, its symbolic links, and its extended attributes: into `<arch>/PlugIns`
+// the modules the helper loads on macOS (`MAC_MODULES` in its `obs/startup.rs`, read from the
+// source), and into `<arch>/Frameworks` `libobs.framework`, the OpenGL graphics module, and every
+// library of OBS's own that they need, followed through their `@rpath` load commands. The app
+// lays both out as OBS Studio's bundle does, beside the helper in `Contents/MacOS`, since OBS's
+// modules find their libraries at `@executable_path/../Frameworks`. The headers are the same
+// tag's source's, with SIMD Everywhere's (`include/simde`), which they include on every
+// compiler but MSVC, at the version OBS's macOS dependencies pin.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { inflateRawSync } from "node:zlib";
+import { helperModules } from "./check-libobs.mjs";
 
 const OBS_VERSION = "32.2.2";
-const RELEASE_URL = `https://github.com/obsproject/obs-studio/releases/download/${OBS_VERSION}/OBS-Studio-${OBS_VERSION}-Windows-x64.zip`;
+const RELEASES = `https://github.com/obsproject/obs-studio/releases/download/${OBS_VERSION}`;
+const RELEASE_URL = `${RELEASES}/OBS-Studio-${OBS_VERSION}-Windows-x64.zip`;
 const RELEASE_SHA256 = "4d6e40e3ab155f56b30de517380566a206d74b63cdf5ad49aa596924768f97e1";
+/** The macOS releases, by the architecture names Electron gives them. */
+const MAC_RELEASES = {
+  arm64: {
+    file: `OBS-Studio-${OBS_VERSION}-macOS-Apple.dmg`,
+    sha256: "920d6f26703d2df6e4085bd3c1cbed30488325084136c7a6e9e37021fbd6aaf7",
+  },
+  x64: {
+    file: `OBS-Studio-${OBS_VERSION}-macOS-Intel.dmg`,
+    sha256: "f8d8afe3dffdc86efa0698c02ff0c997866bac3e6208ddaf56d37108baacf197",
+  },
+};
 const SOURCE_URL = `https://github.com/obsproject/obs-studio/archive/refs/tags/${OBS_VERSION}.zip`;
+/** SIMD Everywhere, as `deps.macos/80-simde.zsh` of the obs-deps tag `sources.json` names pins it. */
+const SIMDE_COMMIT = "71fd833d9666141edcd1d3c109a80e228303d8d7";
+const SIMDE_URL = `https://github.com/simd-everywhere/simde/archive/${SIMDE_COMMIT}.zip`;
+const SIMDE_SHA256 = "816dbecb155126c4f412e112d1e3492c92d176aaab0932b9ffe8607ffb15e6e4";
 
 // What the GPL and the MPL oblige whoever ships these files to offer: the source of OBS Studio
 // and of the copyleft libraries its release is built with, which `sources.json` names under `obs`
@@ -45,7 +84,7 @@ if (sourcesFor !== OBS_VERSION) {
 }
 
 /**
- * The modules the helper loads that Windows has (`MODULES` in its `obs/startup.rs`).
+ * The modules the helper loads that Windows has (`WINDOWS_MODULES` in its `obs/startup.rs`).
  * `check-libobs.mjs` fails a package lacking one the helper names there, so a module added to
  * the helper and not here cannot ship missing.
  */
@@ -77,6 +116,7 @@ const NOT_NEEDED =
 
 const desktop = dirname(import.meta.dirname);
 const out = join(desktop, "native", "libobs");
+const macOut = join(desktop, "native", "libobs-mac");
 const cache = join(desktop, "native", "libobs-cache");
 
 async function download(url, name, sha256) {
@@ -90,6 +130,12 @@ async function download(url, name, sha256) {
     }
     writeFileSync(path, Buffer.from(await response.arrayBuffer()));
   }
+  checkDigest(path, name, sha256);
+  return readFileSync(path);
+}
+
+/** Removes and refuses a downloaded file that is not the one pinned; `null` pins nothing. */
+function checkDigest(path, name, sha256) {
   const data = readFileSync(path);
   if (sha256 !== null) {
     const digest = createHash("sha256").update(data).digest("hex");
@@ -100,7 +146,6 @@ async function download(url, name, sha256) {
       );
     }
   }
-  return data;
 }
 
 /** The entries of a zip archive, by name, each able to give its bytes. */
@@ -148,13 +193,13 @@ function zipEntries(data) {
   return entries;
 }
 
-function extract(entries, keep, rename) {
+function extract(entries, into, keep, rename) {
   let files = 0;
   for (const [name, read] of entries) {
     if (name.endsWith("/") || !keep(name)) {
       continue;
     }
-    const target = join(out, rename(name));
+    const target = join(into, rename(name));
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, read());
     files += 1;
@@ -248,7 +293,38 @@ function importLibrary() {
   return false;
 }
 
-async function main() {
+/**
+ * The headers: the libobs directory of the same tag's source, with the config header its build
+ * would have written, naming `pluginDir` and `dataDir` as the defaults.
+ */
+async function writeHeaders(include, pluginDir, dataDir) {
+  const source = zipEntries(
+    await download(SOURCE_URL, `obs-studio-${OBS_VERSION}-source.zip`, null),
+  );
+  const prefix = `obs-studio-${OBS_VERSION}/libobs/`;
+  const headers = extract(
+    source,
+    include,
+    (name) => name.startsWith(prefix) && /\.(h|hpp|inc)$/.test(name),
+    (name) => name.slice(prefix.length),
+  );
+  const escape = (path) => path.replace(/\\/g, "\\\\");
+  writeFileSync(
+    join(include, "obsconfig.h"),
+    [
+      "#pragma once",
+      `#define OBS_DATA_PATH "${escape(dataDir)}"`,
+      `#define OBS_PLUGIN_PATH "${escape(pluginDir)}"`,
+      `#define OBS_PLUGIN_DESTINATION "${escape(pluginDir)}"`,
+      "#define OBS_RELEASE_CANDIDATE 0",
+      "#define OBS_BETA 0",
+      "",
+    ].join("\n"),
+  );
+  console.log(`kept ${headers} headers`);
+}
+
+async function fetchWindows() {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
 
@@ -258,6 +334,7 @@ async function main() {
   const modules = new Set(MODULES);
   const kept = extract(
     release,
+    out,
     (name) =>
       (name.startsWith("bin/64bit/") && !NOT_NEEDED.test(name.slice("bin/64bit/".length))) ||
       MODULES.some((module) => name === `obs-plugins/64bit/${module}.dll`) ||
@@ -283,38 +360,151 @@ async function main() {
   }
   console.log(`wrote ${TEST_PROGRAMS.join(", ")} beside the helper`);
   writeFileSync(join(out, "obs.def"), exportsOf(readFileSync(join(out, "bin/64bit/obs.dll"))));
-
-  // The headers: the libobs directory of the same tag's source, with the config header its
-  // build would have written, naming this directory's plugins and data as the defaults.
-  const source = zipEntries(
-    await download(SOURCE_URL, `obs-studio-${OBS_VERSION}-source.zip`, null),
-  );
-  const prefix = `obs-studio-${OBS_VERSION}/libobs/`;
-  const headers = extract(
-    source,
-    (name) => name.startsWith(prefix) && /\.(h|hpp|inc)$/.test(name),
-    (name) => join("include", name.slice(prefix.length)),
-  );
-  const escape = (path) => path.replace(/\\/g, "\\\\");
-  writeFileSync(
-    join(out, "include", "obsconfig.h"),
-    [
-      "#pragma once",
-      `#define OBS_DATA_PATH "${escape(join(out, "data"))}"`,
-      `#define OBS_PLUGIN_PATH "${escape(join(out, "obs-plugins", "64bit"))}"`,
-      `#define OBS_PLUGIN_DESTINATION "${escape(join(out, "obs-plugins", "64bit"))}"`,
-      "#define OBS_RELEASE_CANDIDATE 0",
-      "#define OBS_BETA 0",
-      "",
-    ].join("\n"),
-  );
-  console.log(`kept ${headers} headers`);
+  await writeHeaders(join(out, "include"), join(out, "obs-plugins", "64bit"), join(out, "data"));
   writeFileSync(join(out, "VERSION"), `${OBS_VERSION}\n`);
   importLibrary();
   console.log(`libobs ${OBS_VERSION} is in ${out}`);
 }
 
-main().catch((error) => {
-  console.error(error.message);
-  process.exit(1);
-});
+function run(command, args) {
+  const result = spawnSync(command, args, { encoding: "utf8" });
+  if (result.error !== undefined) {
+    throw new Error(`${command}: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    throw new Error(`${command} ${args.join(" ")} failed: ${result.stderr.trim()}`);
+  }
+  return result.stdout;
+}
+
+/**
+ * The bundle-relative paths, under `Frameworks`, of the libraries `binary` loads through its
+ * rpath: `@rpath/libavcodec.dylib` is `libavcodec.dylib`, `@rpath/libobs.framework/Versions/A/libobs`
+ * is `libobs.framework`. What the system provides (an absolute path) is left out; a library
+ * named relative to the executable or the loader is not how OBS's bundle names them, and is
+ * refused rather than guessed at.
+ */
+export function rpathLibraries(otoolOutput) {
+  const libraries = [];
+  // The first line names the file; each line after names one library it loads.
+  for (const line of otoolOutput.split("\n").slice(1)) {
+    const name = line.trim().split(" (compatibility")[0];
+    if (name === "" || name.startsWith("/")) {
+      continue;
+    }
+    if (!name.startsWith("@rpath/")) {
+      throw new Error(`a library of OBS's is loaded as ${name}, which this script does not follow`);
+    }
+    libraries.push(name.slice("@rpath/".length).split("/")[0]);
+  }
+  return libraries;
+}
+
+/** The Mach-O file of a framework, a plugin bundle, or a library, by its bundle-relative path. */
+function binaryOf(contents, item) {
+  if (item.endsWith(".framework")) {
+    return join(contents, "Frameworks", item, item.slice(0, -".framework".length));
+  }
+  if (item.endsWith(".plugin")) {
+    return join(contents, "PlugIns", item, "Contents", "MacOS", item.slice(0, -".plugin".length));
+  }
+  return join(contents, "Frameworks", item);
+}
+
+/**
+ * What of `OBS.app/Contents` the helper needs: the modules it loads, as bundles under
+ * `PlugIns`, and under `Frameworks` libobs, its OpenGL graphics module, and every library those
+ * load through their rpath, followed until none is new.
+ */
+function macClosure(contents, modules) {
+  const plugins = modules.map((module) => `${module}.plugin`);
+  const frameworks = new Set(["libobs.framework", "libobs-opengl.dylib"]);
+  const pending = [...plugins, ...frameworks];
+  while (pending.length > 0) {
+    const item = pending.pop();
+    const binary = binaryOf(contents, item);
+    if (!existsSync(binary)) {
+      throw new Error(`OBS Studio ${OBS_VERSION}'s bundle has no ${item}`);
+    }
+    for (const library of rpathLibraries(run("otool", ["-L", binary]))) {
+      if (!frameworks.has(library)) {
+        frameworks.add(library);
+        pending.push(library);
+      }
+    }
+  }
+  return { plugins, frameworks: [...frameworks].sort() };
+}
+
+async function fetchMac() {
+  if (process.platform !== "darwin") {
+    throw new Error("macOS's libobs is copied from the release's dmgs, which only a Mac can mount");
+  }
+  const startup = readFileSync(
+    join(desktop, "native", "capture", "src", "obs", "startup.rs"),
+    "utf8",
+  );
+  const modules = helperModules(startup, "MAC_MODULES");
+  rmSync(macOut, { recursive: true, force: true });
+  mkdirSync(macOut, { recursive: true });
+  for (const [arch, release] of Object.entries(MAC_RELEASES)) {
+    await download(`${RELEASES}/${release.file}`, release.file, release.sha256);
+    const mount = mkdtempSync(join(tmpdir(), "aspen-obs-"));
+    run("hdiutil", [
+      "attach",
+      "-nobrowse",
+      "-readonly",
+      "-noautoopen",
+      "-mountpoint",
+      mount,
+      join(cache, release.file),
+    ]);
+    try {
+      const contents = join(mount, "OBS.app", "Contents");
+      const { plugins, frameworks } = macClosure(contents, modules);
+      for (const plugin of plugins) {
+        run("ditto", [join(contents, "PlugIns", plugin), join(macOut, arch, "PlugIns", plugin)]);
+      }
+      for (const framework of frameworks) {
+        run("ditto", [
+          join(contents, "Frameworks", framework),
+          join(macOut, arch, "Frameworks", framework),
+        ]);
+      }
+      console.log(`${arch}: ${plugins.join(", ")}; ${frameworks.join(", ")}`);
+    } finally {
+      run("hdiutil", ["detach", mount]);
+      rmSync(mount, { recursive: true, force: true });
+    }
+  }
+  const include = join(macOut, "include");
+  await writeHeaders(include, "", "");
+  const simde = zipEntries(await download(SIMDE_URL, `simde-${SIMDE_COMMIT}.zip`, SIMDE_SHA256));
+  const simdePrefix = `simde-${SIMDE_COMMIT}/simde/`;
+  extract(
+    simde,
+    include,
+    (name) => name.startsWith(simdePrefix) && name.endsWith(".h"),
+    (name) => join("simde", name.slice(simdePrefix.length)),
+  );
+  writeFileSync(join(macOut, "VERSION"), `${OBS_VERSION}\n`);
+  console.log(`libobs ${OBS_VERSION} for macOS is in ${macOut}`);
+}
+
+async function main() {
+  const platform = process.argv.includes("--mac")
+    ? "mac"
+    : process.argv.includes("--windows")
+      ? "windows"
+      : process.platform === "darwin"
+        ? "mac"
+        : "windows";
+  await (platform === "mac" ? fetchMac() : fetchWindows());
+}
+
+if (process.argv[1] === import.meta.filename) {
+  main().catch((error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
+}

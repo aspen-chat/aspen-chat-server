@@ -3,5 +3,6 @@ native/aspen-capture
 native/aspen-capture.exe
 native/aspen-capture*.new
 native/libobs/
+native/libobs-mac/
 native/libobs-cache/
 native/obs-*-test.exe

@@ -12,7 +12,8 @@
   <true/>
   <key>com.apple.security.device.camera</key>
   <true/>
-  <!-- The capture helper loads OBS Studio's libraries from its own install. -->
+  <!-- The capture helper loads the OBS Project's libraries and modules, which the app carries
+       under the OBS Project's own signature (`scripts/fetch-libobs.mjs`). -->
   <key>com.apple.security.cs.disable-library-validation</key>
   <true/>
 </dict>

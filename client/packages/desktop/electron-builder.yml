@@ -22,12 +22,6 @@ extraResources:
   # The renderer: the @aspen/app production build, loaded from `resources/app/index.html`.
   - from: ../app/dist
     to: app
-  # The capture helper, built by `pnpm build:native` (`aspen-capture.exe` on Windows).
-  - from: native
-    to: .
-    filter:
-      - aspen-capture
-      - aspen-capture.exe
   # Chromium's notices, which the Open Source Attributions page opens (`chromiumNotices.ts`).
   - from: node_modules/electron/dist/LICENSES.chromium.html
     to: LICENSES.chromium.html
@@ -45,6 +39,7 @@ protocols:
       - aspen
 npmRebuild: false
 afterPack: ./scripts/check-libobs.mjs
+afterSign: ./scripts/check-libobs-signed.mjs
 linux:
   # The package's own name, `@aspen/desktop`, is no file name.
   executableName: aspen
@@ -53,6 +48,11 @@ linux:
   extraResources:
     - from: build/icons/32x32.png
       to: tray.png
+    # The capture helper, built by `pnpm build:native`.
+    - from: native
+      to: .
+      filter:
+        - aspen-capture
   target:
     - AppImage
     - deb
@@ -62,7 +62,8 @@ mac:
   appId: com.aspen-chat.client
   icon: build/icon-mac.png
   # A dmg for Apple Silicon and one for Intel, each carrying the universal capture helper
-  # (`scripts/build-native.mjs`); a universal app would make every download carry both.
+  # (`scripts/build-native.mjs`) and the OBS files of its own architecture; a universal app would
+  # make every download carry both.
   target:
     - target: dmg
       arch: [arm64, x64]
@@ -78,6 +79,31 @@ mac:
     NSMicrophoneUsageDescription: Aspen uses the microphone in voice calls.
     NSCameraUsageDescription: Aspen shows your camera to a call when you turn it on.
     NSScreenCaptureUsageDescription: Aspen shares a screen or window with a call when you choose one.
+  # The capture helper, built by `pnpm build:native`, and the libobs it links, the OBS Project's
+  # own signed release files of the dmg's architecture as `scripts/fetch-libobs.mjs` lays them out
+  # (`pnpm fetch:libobs` before packaging), all where OBS Studio's own bundle has them: OBS's
+  # modules find their libraries at `@executable_path/../Frameworks`, so the helper is in
+  # `Contents/MacOS`, OBS's libraries in `Contents/Frameworks`, and its modules in
+  # `Contents/PlugIns`.
+  extraFiles:
+    - from: native
+      to: MacOS
+      filter:
+        - aspen-capture
+    - from: native/libobs-mac/${arch}/Frameworks
+      to: Frameworks
+    - from: native/libobs-mac/${arch}/PlugIns
+      to: PlugIns
+  # electron-builder signs all the code it packages, which would put our signature over the OBS
+  # Project's; the helper takes their libraries under `disable-library-validation`
+  # (`build/entitlements.mac.plist`). Electron puts no loose libraries in `Frameworks` and nothing
+  # in `PlugIns`, so these name only OBS's. `scripts/check-libobs-signed.mjs` fails a signed build
+  # when any of the OBS files differs from the one fetched, which is how an OBS release with a file
+  # these miss shows up here.
+  signIgnore:
+    - '/Contents/Frameworks/libobs\.framework(/|$)'
+    - '/Contents/Frameworks/[^/]+\.dylib$'
+    - "/Contents/PlugIns/"
 win:
   icon: build/icon.ico
   target:
@@ -85,6 +111,11 @@ win:
   # The name the downloads site and the update feeds give it (`src/release/releases.ts`).
   artifactName: Aspen-Setup-${version}.${ext}
   extraResources:
+    # The capture helper, built by `pnpm build:native`.
+    - from: native
+      to: .
+      filter:
+        - aspen-capture.exe
     # The tray's icon (`background.ts`), whose small sizes Windows picks from.
     - from: build/icon.ico
       to: tray.ico

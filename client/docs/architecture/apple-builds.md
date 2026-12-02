@@ -18,12 +18,12 @@ to TestFlight.
 
 ## The jobs
 
-| Job                    | Runs on   | What it does                                                                                                                                                                                                                                                                                                                             |
-| ---------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `desktop-macos`        | every run | The capture helper's clippy and tests on macOS. On a pull request, also unsigned dmgs, kept as an artifact                                                                                                                                                                                                                               |
-| `desktop-macos-signed` | `main`    | Apps and dmgs signed, then checked: each app's architecture, a universal capture helper, the identity, the hardened runtime and a timestamp on the app and the capture helper, and the identity and a timestamp on each dmg. The dmgs are then sent to the notary service and kept, with their submissions, as `desktop-macos-unstapled` |
-| `ios`                  | every run | The call engine built for the simulator and for devices on the WebRTC framework from `webrtc-ios` (`docs/development/webrtc-build.md`), its Swift bindings checked (`voice_client/bindings-check/swift.sh`), the app and its UI tests built for the simulator with the engine in, unsigned, and `check_webpush.sh`                       |
-| `ios-testflight`       | `main`    | The engine built again on that framework, then an App Store build, sent to App Store Connect while `TESTFLIGHT_UPLOAD` is `true`; otherwise its `.ipa` is kept as an artifact                                                                                                                                                            |
+| Job                    | Runs on   | What it does                                                                                                                                                                                                                                                                                                                                                                                     |
+| ---------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `desktop-macos`        | every run | The OBS Project's macOS release files fetched, and the capture helper's clippy and tests on macOS against them. On a pull request, also unsigned dmgs, kept as an artifact                                                                                                                                                                                                                       |
+| `desktop-macos-signed` | `main`    | Apps and dmgs signed, then checked: each app's architecture, a universal capture helper, the identity, the hardened runtime and a timestamp on the app and the capture helper, the OBS Project's valid signature on each of its files, and the identity and a timestamp on each dmg. The dmgs are then sent to the notary service and kept, with their submissions, as `desktop-macos-unstapled` |
+| `ios`                  | every run | The call engine built for the simulator and for devices on the WebRTC framework from `webrtc-ios` (`docs/development/webrtc-build.md`), its Swift bindings checked (`voice_client/bindings-check/swift.sh`), the app and its UI tests built for the simulator with the engine in, unsigned, and `check_webpush.sh`                                                                               |
+| `ios-testflight`       | `main`    | The engine built again on that framework, then an App Store build, sent to App Store Connect while `TESTFLIGHT_UPLOAD` is `true`; otherwise its `.ipa` is kept as an artifact                                                                                                                                                                                                                    |
 
 The UI tests themselves are not run, nor the call engine's call on the simulator
 (`scripts/check_mobile_call.py --platform ios`): both need a whole deployment (`ios-app.md`), and
@@ -32,7 +32,9 @@ these runners have no Docker to run one in.
 There are two dmgs, `Aspen-<version>-arm64.dmg` for Apple Silicon and `Aspen-<version>-x64.dmg` for
 Intel, both built on the Apple Silicon runner. **Why not one universal app:** every download would
 carry both architectures' Electron, about twice the size. The capture helper is small, so it is one
-universal binary that both apps carry (`scripts/build-native.mjs`).
+universal binary that both apps carry (`scripts/build-native.mjs`); the OBS files it links are not,
+so each dmg carries its own architecture's
+(`screen-sharing-and-game-capture/building-the-helper.md`).
 
 ## Notarization
 

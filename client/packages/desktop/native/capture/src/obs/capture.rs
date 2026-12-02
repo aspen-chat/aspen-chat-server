@@ -1,7 +1,7 @@
 //! The captures: the kinds this platform has, starting a capture of a picture with its sound or
 //! of sound alone, and stopping it, releasing its libobs objects, and shutting libobs down.
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(target_os = "linux"))]
 use super::OUTPUT_AUDIO_ID;
 use super::hook::{HOOK_RATE_FASTEST, watch_hook, window_layer};
 use super::report::report_rates;
@@ -10,7 +10,7 @@ use super::{
     EncoderFeedback, MIN_BITRATE_KBPS, OUTPUT_AV_ID, OUTPUT_ID, SESSION, SESSIONS_STARTED, SINK,
     STARTUP, Session, Sink, cstring, ffi,
 };
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(target_os = "linux"))]
 use crate::AudioStart;
 use crate::rtp::{RtpSender, StreamKind};
 use crate::{AudioOptions, CaptureKind, CaptureTarget, Result, StartOptions};
@@ -32,39 +32,59 @@ fn data_dir(options: Option<&String>) -> String {
 }
 
 /// One capture kind this platform can use for a game: the video source, the setting that
-/// names its window, and the audio source that captures the same window's application, with
-/// its own application setting, which takes the video source's window value.
+/// names its window, and where the same application's sound comes from.
 struct KindEntry {
     kind: &'static str,
     property: &'static str,
-    audio: Option<(&'static str, &'static str)>,
+    audio: KindAudio,
+}
+
+/// Where a capture kind's sound comes from. Each platform's kinds use one of the two.
+enum KindAudio {
+    /// The video source makes it itself, so the audio kind is listed empty: macOS's
+    /// `screen_capture` takes the application's sound from the same ScreenCaptureKit stream as
+    /// its picture.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Own,
+    /// A source of its own, whose `property` takes the video source's window value.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    Source {
+        kind: &'static str,
+        property: &'static str,
+    },
 }
 
 /// The kinds, best first. Windows captures a process's audio by the same window string
-/// (`wasapi_process_output_capture`, OBS's "Application Audio Capture", a beta feature); macOS
-/// captures an application's audio by bundle id (`sck_audio_capture`, likewise beta), so there
-/// the video source targets an application too (`screen_capture` type 2). Linux has none: its
-/// window and screen capture goes through the desktop portal, which only the process owning
-/// the requesting window can raise, so the shell shares the picture through the browser's own
-/// screen share and this helper supplies only the sound, through its own PipeWire capture.
+/// (`wasapi_process_output_capture`, OBS's "Application Audio Capture", a beta feature). macOS
+/// captures an application (`screen_capture` type 2, by bundle id), every window it has on one
+/// display, with its sound. Linux has none: its window and screen capture goes through the
+/// desktop portal, which only the process owning the requesting window can raise, so the shell
+/// shares the picture through the browser's own screen share and this helper supplies only the
+/// sound, through its own PipeWire capture.
 #[cfg(target_os = "windows")]
 const KINDS: &[KindEntry] = &[
     KindEntry {
         kind: "game_capture",
         property: "window",
-        audio: Some(("wasapi_process_output_capture", "window")),
+        audio: KindAudio::Source {
+            kind: "wasapi_process_output_capture",
+            property: "window",
+        },
     },
     KindEntry {
         kind: "window_capture",
         property: "window",
-        audio: Some(("wasapi_process_output_capture", "window")),
+        audio: KindAudio::Source {
+            kind: "wasapi_process_output_capture",
+            property: "window",
+        },
     },
 ];
 #[cfg(target_os = "macos")]
 const KINDS: &[KindEntry] = &[KindEntry {
     kind: "screen_capture",
     property: "application",
-    audio: Some(("sck_audio_capture", "application")),
+    audio: KindAudio::Own,
 }];
 #[cfg(target_os = "linux")]
 const KINDS: &[KindEntry] = &[];
@@ -104,7 +124,12 @@ pub fn capture_kinds(
             continue;
         }
         let audio = match entry.audio {
-            Some((kind, property)) => {
+            KindAudio::Own => Some(crate::AudioKind {
+                kind: String::new(),
+                property: String::new(),
+                targets: None,
+            }),
+            KindAudio::Source { kind, property } => {
                 let audio_id = cstring(kind)?;
                 unsafe { registered(&audio_id, ffi::obs_enum_source_types) }.then(|| {
                     crate::AudioKind {
@@ -114,19 +139,33 @@ pub fn capture_kinds(
                     }
                 })
             }
-            None => None,
         };
         kinds.push(CaptureKind {
             kind: entry.kind.to_string(),
             property: entry.property.to_string(),
-            targets: unsafe { window_targets(&id, entry.property)? },
+            targets: unsafe { targets_of(&id, entry.property)? },
             audio,
         });
     }
     Ok(kinds)
 }
 
+/// What a kind can be pointed at. On macOS, the applications ScreenCaptureKit lists with a
+/// window (`super::mac`), which are what `screen_capture`'s own application list holds, less
+/// those with nothing to share.
+#[cfg(target_os = "macos")]
+unsafe fn targets_of(_: &CStr, _: &str) -> Result<Vec<CaptureTarget>> {
+    super::mac::applications()
+}
+
+/// What a kind can be pointed at: the items of its window list.
+#[cfg(not(target_os = "macos"))]
+unsafe fn targets_of(id: &CStr, property: &str) -> Result<Vec<CaptureTarget>> {
+    unsafe { window_targets(id, property) }
+}
+
 /// Asks a throwaway source of `id` for the items of its window list property.
+#[cfg(not(target_os = "macos"))]
 unsafe fn window_targets(id: &CStr, property: &str) -> Result<Vec<CaptureTarget>> {
     let property_c = cstring(property)?;
     let source = unsafe {
@@ -165,56 +204,84 @@ unsafe fn window_targets(id: &CStr, property: &str) -> Result<Vec<CaptureTarget>
     Ok(targets)
 }
 
-/// One H.264 encoder the picture may go through: a libobs encoder id, and what it alone needs
-/// set beside the settings every encoder gets (`encoder_settings`).
-struct VideoEncoder {
-    id: &'static CStr,
+/// One H.264 encoder the picture may go through: a libobs encoder id, what it alone needs set
+/// beside the settings every encoder gets (`encoder_settings`), and how a new bitrate is set.
+pub(super) struct VideoEncoder {
+    pub(super) id: &'static CStr,
     configure: unsafe fn(*mut ffi::obs_data),
+    pub(super) set_bitrate: unsafe fn(*mut ffi::obs_data, i64),
 }
 
-/// The encoders, best first. The GPU's spares the game its cores, so the three GPU encoders come
-/// before `obs_x264`, which every build has. Each GPU module registers its encoder only when the
-/// test program it runs at load (`obs-nvenc-test`, `obs-qsv-test`, `obs-amf-test`, found beside
-/// this executable) finds that vendor's GPU, so with one GPU the order decides nothing; with two,
-/// the first vendor present wins, and when the picture is rendered on another adapter the
-/// module reroutes to its own non-texture encoder, which reads each frame back through the CPU.
+/// The encoders, best first. The GPU's spares the game its cores, so the GPU encoders come
+/// before `obs_x264`, which every build has.
+///
+/// On Windows each GPU module registers its encoder only when the test program it runs at load
+/// (`obs-nvenc-test`, `obs-qsv-test`, `obs-amf-test`, found beside this executable) finds that
+/// vendor's GPU, so with one GPU the order decides nothing; with two, the first vendor present
+/// wins, and when the picture is rendered on another adapter the module reroutes to its own
+/// non-texture encoder, which reads each frame back through the CPU.
+///
+/// On macOS `mac-videotoolbox` registers an encoder for each H.264 encoder VideoToolbox lists,
+/// under VideoToolbox's own ids: Apple silicon's media engine, and the Intel GPU of an Intel Mac
+/// that has one. VideoToolbox's software encoder is left to x264, whose output is the same on
+/// every platform.
+///
 /// `ASPEN_CAPTURE_ENCODER` names one of these ids to use alone, for finding out whether a GPU's
 /// encoder is what is going wrong.
 const VIDEO_ENCODERS: &[VideoEncoder] = &[
     VideoEncoder {
         id: c"obs_nvenc_h264_tex",
         configure: configure_nvenc,
+        set_bitrate: set_plain_bitrate,
     },
     VideoEncoder {
         id: c"obs_qsv11_v2",
         configure: configure_qsv,
+        set_bitrate: set_plain_bitrate,
     },
     VideoEncoder {
         id: c"h264_texture_amf",
         configure: configure_amf,
+        set_bitrate: set_plain_bitrate,
+    },
+    VideoEncoder {
+        id: c"com.apple.videotoolbox.videoencoder.ave.avc",
+        configure: configure_videotoolbox,
+        set_bitrate: set_videotoolbox_bitrate,
+    },
+    VideoEncoder {
+        id: c"com.apple.videotoolbox.videoencoder.h264.gva",
+        configure: configure_videotoolbox,
+        set_bitrate: set_videotoolbox_bitrate,
     },
     VideoEncoder {
         id: c"obs_x264",
         configure: configure_x264,
+        set_bitrate: set_plain_bitrate,
     },
 ];
 
+unsafe fn set_plain_bitrate(settings: *mut ffi::obs_data, kbps: i64) {
+    unsafe { ffi::obs_data_set_int(settings, c"bitrate".as_ptr(), kbps) };
+}
+
 /// What every encoder is told: a constant bitrate, the baseline profile (the constrained one as
-/// each names it: x264 and NVENC set the constraint flag on `baseline`, AMF has a name for it),
-/// which every browser decodes, Firefox's OpenH264 included, no B-frames, so none can be lost
+/// each names it: x264 and NVENC set the constraint flag on `baseline`, AMF has a name for it,
+/// and VideoToolbox's is marked constrained by the output, `h264::constrain_baseline`), which
+/// every browser decodes, Firefox's OpenH264 included, no B-frames, so none can be lost
 /// (`bf`, which QSV reads over its own `bframes`; x264 has none under the zero-latency tune), and
 /// a keyframe every second, which is how long a new viewer waits, since libobs cannot be asked
-/// for one. None repeats its headers in the stream: the output puts the parameter sets in front
-/// of every keyframe itself (`startup`).
+/// for one. The output puts the parameter sets in front of every keyframe that does not carry
+/// its own (`startup`): only VideoToolbox's do.
 unsafe fn encoder_settings(encoder: &VideoEncoder, bitrate_kbps: i64) -> *mut ffi::obs_data {
     unsafe {
         let settings = ffi::obs_data_create();
-        ffi::obs_data_set_int(settings, c"bitrate".as_ptr(), bitrate_kbps);
         ffi::obs_data_set_string(settings, c"rate_control".as_ptr(), c"CBR".as_ptr());
         ffi::obs_data_set_string(settings, c"profile".as_ptr(), c"baseline".as_ptr());
         ffi::obs_data_set_int(settings, c"bf".as_ptr(), 0);
         ffi::obs_data_set_int(settings, c"keyint_sec".as_ptr(), 1);
         (encoder.configure)(settings);
+        (encoder.set_bitrate)(settings, bitrate_kbps);
         settings
     }
 }
@@ -248,6 +315,26 @@ unsafe fn configure_amf(settings: *mut ffi::obs_data) {
             c"profile".as_ptr(),
             c"constrained_baseline".as_ptr(),
         );
+    }
+}
+
+/// VideoToolbox: no frame reordering (its own `bframes`, which it reads over `bf`). Its constant
+/// bitrate needs Apple silicon; on an Intel Mac the module takes an average bitrate instead, so
+/// that one is capped at the bitrate over each second (`set_videotoolbox_bitrate`), which Apple
+/// silicon's constant bitrate leaves unread.
+unsafe fn configure_videotoolbox(settings: *mut ffi::obs_data) {
+    unsafe {
+        ffi::obs_data_set_bool(settings, c"bframes".as_ptr(), false);
+        ffi::obs_data_set_bool(settings, c"limit_bitrate".as_ptr(), true);
+        ffi::obs_data_set_double(settings, c"max_bitrate_window".as_ptr(), 1.0);
+    }
+}
+
+/// VideoToolbox's bitrate, with the cap an Intel Mac's average bitrate is held under.
+unsafe fn set_videotoolbox_bitrate(settings: *mut ffi::obs_data, kbps: i64) {
+    unsafe {
+        ffi::obs_data_set_int(settings, c"bitrate".as_ptr(), kbps);
+        ffi::obs_data_set_int(settings, c"max_bitrate".as_ptr(), kbps);
     }
 }
 
@@ -292,14 +379,18 @@ unsafe fn video_encoders() -> Result<Vec<&'static VideoEncoder>> {
 /// Makes the picture's encoder and the output and starts them, trying each encoder in turn
 /// until one starts. A module registers its encoder on finding the GPU, but libobs makes the
 /// encoder itself only as the output starts, and that is where a driver without the codec, or
-/// a GPU already encoding all it can, turns it down. Returns the output, the encoder, and its id;
-/// on failure nothing made here is left behind, and the sink is cleared.
-unsafe fn start_output(
+/// a GPU already encoding all it can, turns it down. Returns the output, the encoder, and which
+/// one it is; on failure nothing made here is left behind, and the sink is cleared.
+pub(super) unsafe fn start_output(
     serial: u64,
     bitrate_kbps: i64,
     audio_encoder: *mut ffi::obs_encoder,
     sink: impl Fn() -> Sink,
-) -> Result<(*mut ffi::obs_output, *mut ffi::obs_encoder, &'static str)> {
+) -> Result<(
+    *mut ffi::obs_output,
+    *mut ffi::obs_encoder,
+    &'static VideoEncoder,
+)> {
     let encoders = unsafe { video_encoders()? };
     if encoders.is_empty() {
         return Err("libobs has no H.264 encoder".into());
@@ -344,7 +435,7 @@ unsafe fn start_output(
             }
             *SINK.lock().expect("sink lock") = Some(sink());
             if ffi::obs_output_start(output) {
-                return Ok((output, encoder, id));
+                return Ok((output, encoder, candidate));
             }
             let reason = ffi::obs_output_get_last_error(output);
             let reason = if reason.is_null() {
@@ -430,6 +521,18 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
         }
         #[cfg(target_os = "windows")]
         let hdr = follow_display(&options.kind, options.settings.as_deref(), settings);
+        #[cfg(target_os = "macos")]
+        let placement = match place_application(&options.kind, settings) {
+            Ok(placement) => placement,
+            Err(reason) => {
+                ffi::obs_data_release(settings);
+                sender.stop();
+                if let Some(audio) = &audio_sender {
+                    audio.stop();
+                }
+                return Err(reason);
+            }
+        };
         let source = ffi::obs_source_create(
             kind.as_ptr(),
             source_name.as_ptr(),
@@ -504,6 +607,7 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
                         window_source,
                         window_item,
                         encoder: ptr::null_mut(),
+                        video_encoder: None,
                         output: ptr::null_mut(),
                         audio_source: ptr::null_mut(),
                         audio_encoder: ptr::null_mut(),
@@ -519,29 +623,31 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
             parameter_sets: None,
             audio: audio_sender.clone(),
         };
-        let (output, encoder, encoder_id) = match start_output(serial, bitrate, audio_encoder, sink)
-        {
-            Ok(started) => started,
-            Err(reason) => {
-                sender.stop();
-                if let Some(audio) = &audio_sender {
-                    audio.stop();
+        let (output, encoder, video_encoder) =
+            match start_output(serial, bitrate, audio_encoder, sink) {
+                Ok(started) => started,
+                Err(reason) => {
+                    sender.stop();
+                    if let Some(audio) = &audio_sender {
+                        audio.stop();
+                    }
+                    release(Session {
+                        serial,
+                        source,
+                        scene,
+                        item,
+                        window_source,
+                        window_item,
+                        encoder: ptr::null_mut(),
+                        video_encoder: None,
+                        output: ptr::null_mut(),
+                        audio_source,
+                        audio_encoder,
+                    });
+                    return Err(reason);
                 }
-                release(Session {
-                    serial,
-                    source,
-                    scene,
-                    item,
-                    window_source,
-                    window_item,
-                    encoder: ptr::null_mut(),
-                    output: ptr::null_mut(),
-                    audio_source,
-                    audio_encoder,
-                });
-                return Err(reason);
-            }
-        };
+            };
+        let encoder_id = video_encoder.id.to_str().expect("encoder ids are ASCII");
         eprintln!("aspen-capture: encoding with {encoder_id}");
         *session = Some(Session {
             serial,
@@ -551,6 +657,7 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
             window_source,
             window_item,
             encoder,
+            video_encoder: Some(video_encoder),
             output,
             audio_source,
             audio_encoder,
@@ -562,8 +669,58 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
         if options.kind == "game_capture" || options.kind == "window_capture" {
             super::process_watch::watch_process(serial, options.settings.clone());
         }
+        #[cfg(target_os = "macos")]
+        match placement {
+            Some(super::mac::Placement {
+                pid: Some(pid),
+                name,
+                ..
+            }) => super::mac::end_with_process(serial, pid, name),
+            Some(super::mac::Placement {
+                pid: None, name, ..
+            }) => eprintln!(
+                "aspen-capture: {name} does not run as one process, so its capture will not end on its own"
+            ),
+            None => {}
+        }
         report_rates(serial);
         Ok(encoder_id)
+    }
+}
+
+/// Points a capture of an application (`screen_capture` type 2) at the display holding its
+/// largest window, unless its settings already name one, and answers where the application is;
+/// `None` for every other capture.
+#[cfg(target_os = "macos")]
+unsafe fn place_application(
+    kind: &str,
+    settings: *mut ffi::obs_data,
+) -> Result<Option<super::mac::Placement>> {
+    /// `ScreenCaptureApplicationStream` in mac-capture's `mac-sck-common.h`.
+    const APPLICATION_STREAM: i64 = 2;
+    unsafe {
+        if kind != "screen_capture"
+            || ffi::obs_data_get_int(settings, c"type".as_ptr()) != APPLICATION_STREAM
+        {
+            return Ok(None);
+        }
+        let bundle = ffi::obs_data_get_string(settings, c"application".as_ptr());
+        let bundle = if bundle.is_null() {
+            String::new()
+        } else {
+            CStr::from_ptr(bundle).to_string_lossy().into_owned()
+        };
+        if bundle.is_empty() {
+            return Err("the capture names no application".into());
+        }
+        let placement = super::mac::place(&bundle)?;
+        if !ffi::obs_data_has_user_value(settings, c"display".as_ptr())
+            && !ffi::obs_data_has_user_value(settings, c"display_uuid".as_ptr())
+        {
+            // The legacy display id, which the source turns into the display's UUID itself.
+            ffi::obs_data_set_int(settings, c"display".as_ptr(), i64::from(placement.display));
+        }
+        Ok(Some(placement))
     }
 }
 
@@ -768,7 +925,7 @@ unsafe fn create_audio(
 
 /// Starts capturing the application's sound alone, encoded as Opus and sent on the capture
 /// connection (`rtp`). One capture at a time, with or without a picture.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(target_os = "linux"))]
 pub fn start_audio_capture(options: AudioStart) -> Result<()> {
     ensure_started(
         &plugin_dir(options.plugin_dir.as_ref()),
@@ -805,6 +962,7 @@ pub fn start_audio_capture(options: AudioStart) -> Result<()> {
             window_source: ptr::null_mut(),
             window_item: ptr::null_mut(),
             encoder: ptr::null_mut(),
+            video_encoder: None,
             output,
             audio_source,
             audio_encoder,

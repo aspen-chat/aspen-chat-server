@@ -1,15 +1,14 @@
 //! Decides whether this build links libobs, and where it does, generates the bindings the
 //! helper uses and tells the linker where libobs is.
 //!
-//! libobs is linked on Windows, and on Linux and macOS only with the `libobs` feature (the
+//! libobs is linked on Windows and macOS, and on Linux only with the `libobs` feature (the
 //! picture path, for developing it there); the code that needs it is behind `cfg(obs)`. On
-//! Linux `pkg-config` finds libobs. On Windows it is the release the build ships, fetched by
-//! `scripts/fetch-libobs.mjs` into `native/libobs` (headers in `include/`, `obs.lib` beside
-//! them), found there unless `LIBOBS_INCLUDE_DIR` and `LIBOBS_LIB_DIR` name another. On
-//! macOS OBS Studio ships no development files, so those must be set: `LIBOBS_INCLUDE_DIR`
-//! (the `libobs` directory of an OBS Studio source checkout matching the installed version,
-//! with an `obsconfig.h` written from its template) and `LIBOBS_LIB_DIR` (a `libobs.dylib`
-//! linking to OBS.app's `Contents/Frameworks/libobs.framework/Versions/A/libobs`).
+//! Linux `pkg-config` finds libobs. On Windows and macOS it is the release the build ships,
+//! fetched by `scripts/fetch-libobs.mjs`, found there unless `LIBOBS_INCLUDE_DIR` and
+//! `LIBOBS_LIB_DIR` name another: on Windows `native/libobs` (headers in `include/`, `obs.lib`
+//! beside them); on macOS `native/libobs-mac` (headers in `include/`, and for each
+//! architecture, as Electron names them, the `Frameworks` holding `libobs.framework` and the
+//! `PlugIns` holding OBS's modules).
 
 use std::env;
 use std::path::PathBuf;
@@ -20,8 +19,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=LIBOBS_INCLUDE_DIR");
     println!("cargo:rerun-if-env-changed=LIBOBS_LIB_DIR");
 
-    let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
-    if !windows && env::var_os("CARGO_FEATURE_LIBOBS").is_none() {
+    let target_os = env::var("CARGO_CFG_TARGET_OS").expect("target OS");
+    if target_os == "linux" && env::var_os("CARGO_FEATURE_LIBOBS").is_none() {
         return;
     }
     println!("cargo:rustc-cfg=obs");
@@ -37,36 +36,68 @@ fn main() {
 
     let mut plugin_dir = None;
     let mut data_dir = None;
-    // On Windows the libobs the build ships is what `scripts/fetch-libobs.mjs` put beside this
-    // crate, unless the environment names another.
-    let fetched = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir"))
-        .join("..")
-        .join("libobs");
-    let include_dir = env::var("LIBOBS_INCLUDE_DIR").ok().or_else(|| {
-        (env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
-            && fetched.join("include").is_dir())
-        .then(|| fetched.join("include").to_string_lossy().into_owned())
-    });
-    let lib_dir = env::var("LIBOBS_LIB_DIR").ok().or_else(|| {
-        fetched
-            .join("obs.lib")
-            .is_file()
-            .then(|| fetched.to_string_lossy().into_owned())
-    });
-    if let Some(include) = include_dir {
-        builder = builder.clang_arg(format!("-I{include}"));
-        if let Some(lib) = lib_dir {
-            println!("cargo:rustc-link-search=native={lib}");
+    let native = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir")).join("..");
+    if target_os == "windows" {
+        // The libobs the build ships is what `scripts/fetch-libobs.mjs` put beside this crate,
+        // unless the environment names another.
+        let fetched = native.join("libobs");
+        let include = env::var("LIBOBS_INCLUDE_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| fetched.join("include"));
+        let lib = env::var("LIBOBS_LIB_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| fetched.clone());
+        if !lib.join("obs.lib").is_file() {
+            panic!(
+                "{} holds no obs.lib: run `pnpm fetch:libobs` in packages/desktop",
+                lib.display()
+            );
         }
+        builder = builder.clang_arg(format!("-I{}", include.display()));
+        println!("cargo:rustc-link-search=native={}", lib.display());
         println!("cargo:rustc-link-lib=obs");
-        // On macOS the headers come from a source checkout and the library from OBS Studio's
-        // own bundle (`libobs.framework`, named by its `@rpath` install name, so the helper
-        // carries the bundle's Frameworks directory as its rpath), which is also where its
-        // plugins and data are at run time.
-        if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-            println!("cargo:rustc-link-arg=-Wl,-rpath,/Applications/OBS.app/Contents/Frameworks");
-            plugin_dir = Some("/Applications/OBS.app/Contents/PlugIns".to_string());
-            data_dir = Some("/Applications/OBS.app/Contents/Resources/data".to_string());
+    } else if target_os == "macos" {
+        // `libobs.framework` from the OBS Studio release of this architecture, linked by its
+        // `@rpath` install name. The packaged helper is `Contents/MacOS/aspen-capture`, with OBS's
+        // frameworks in `Contents/Frameworks`, as OBS Studio's own executable has them, since
+        // OBS's modules find their libraries at `@executable_path/../Frameworks`; in
+        // development it is `native/aspen-capture`, beside `libobs-mac`.
+        let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+            Ok("aarch64") => "arm64",
+            Ok("x86_64") => "x64",
+            other => panic!("no OBS Studio release for macOS on {other:?}"),
+        };
+        let fetched = native.join("libobs-mac");
+        let include = env::var("LIBOBS_INCLUDE_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| fetched.join("include"));
+        let frameworks = env::var("LIBOBS_LIB_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| fetched.join(arch).join("Frameworks"));
+        if !frameworks.join("libobs.framework").is_dir() {
+            panic!(
+                "{} holds no libobs.framework: run `pnpm fetch:libobs` in packages/desktop",
+                frameworks.display()
+            );
+        }
+        builder = builder
+            .clang_arg(format!("-I{}", include.display()))
+            .clang_arg(format!("-F{}", frameworks.display()));
+        println!("cargo:rustc-link-search=framework={}", frameworks.display());
+        println!("cargo:rustc-link-lib=framework=libobs");
+        println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
+        println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/libobs-mac/{arch}/Frameworks");
+        // A debug build (`cargo test`, `cargo run`) runs from `target/`, so it also names this
+        // machine's copy; a release build, which is what ships, names no path of the machine it
+        // was built on.
+        if env::var("PROFILE").as_deref() == Ok("debug") {
+            println!(
+                "cargo:rustc-link-arg=-Wl,-rpath,{}",
+                frameworks
+                    .canonicalize()
+                    .expect("libobs-mac's frameworks")
+                    .display()
+            );
         }
     } else {
         let libobs = pkg_config::Config::new()

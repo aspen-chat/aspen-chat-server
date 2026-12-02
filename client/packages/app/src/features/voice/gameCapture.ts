@@ -5,8 +5,9 @@ import type { CaptureOffer, ExternalAudio, ExternalShare } from "@aspen/protocol
  * `packages/desktop/native/capture`), which captures a game or window, encodes it to
  * H.264, and sends it straight to the voice server over a WebRTC connection of its own, the
  * capture connection; the renderer only passes the voice server's offers of that connection to
- * the helper and its answers back. On Linux the helper captures one application's sound only,
- * and the picture is the browser's own screen share. Nothing here exists in a browser:
+ * the helper and its answers back. On Windows and macOS it captures a game's picture and its
+ * sound; on Linux it captures one application's sound only, and the picture is the browser's own
+ * screen share. Nothing here exists in a browser:
  * `gameCaptureBridge()` is `null` there.
  */
 
@@ -27,6 +28,8 @@ export interface AudioTarget {
 /**
  * An audio source: pointed at a captured window's application through `property`, which takes
  * the window's value, when `targets` is null; otherwise at one of `targets`, chosen on its own.
+ * An empty `kind` (and `property`) is the sound the picture's own source makes, as macOS's
+ * application capture takes it from the same stream as the picture.
  */
 export interface AudioKind {
   readonly kind: string;
@@ -110,8 +113,8 @@ export interface CaptureChoice {
 /**
  * The settings that make a capture kind capture one window, in each source's own vocabulary:
  * `game_capture` wants a capture mode along with the window, and macOS's `screen_capture`
- * captures an application (type 2) so its audio source can name the same one. The audio
- * source, where the platform has one, is pointed at the same window.
+ * captures an application (type 2), every window it has. The audio source, where the platform
+ * has one of its own, is pointed at the same window.
  */
 export function captureChoice(kind: CaptureKind, target: CaptureTarget): CaptureChoice {
   const settings: Record<string, unknown> = { [kind.property]: target.value };
@@ -123,7 +126,10 @@ export function captureChoice(kind: CaptureKind, target: CaptureTarget): Capture
   const audio =
     kind.audio === null
       ? null
-      : { kind: kind.audio.kind, settings: { [kind.audio.property]: target.value } };
+      : {
+          kind: kind.audio.kind,
+          settings: kind.audio.property === "" ? {} : { [kind.audio.property]: target.value },
+        };
   return { kind: kind.kind, settings, audio };
 }
 

@@ -7,7 +7,8 @@ Rationale behind the [screen sharing and game capture](index.md) pages.
 See [the capture helper](helper.md).
 
 - **Game capture goes through libobs.** Its `game_capture` hooks Direct3D and OpenGL on Windows,
-  which reaches games that display capture cannot.
+  which reaches games that display capture cannot. On macOS its application capture streams games
+  that a browser's share of the system picker's choice could not.
 - **The helper is a separate executable, not a Node addon.** x264's aligned allocations trip
   Chromium's allocator in every Electron process, and native capture code must not be able to take
   the app down.
@@ -42,10 +43,17 @@ See [building the helper](building-the-helper.md).
 
 - **Windows ships the OBS Project's release files exactly as signed.** Anti-cheat systems whitelist
   the injected game hook by that signature.
+- **macOS ships them as signed too, under the OBS Project's signature rather than Aspen's.** The
+  files are the ones OBS Studio runs, byte for byte, which `check-libobs-signed.mjs` can prove of a
+  package, and Aspen's release takes on nothing of their signing. The cost is that the helper needs
+  `disable-library-validation`, which it would need for any library not signed by Aspen's team.
+- **macOS takes the release's own files rather than building libobs.** OBS's macOS build needs its
+  own dependency builds and Xcode project; the release is what the OBS Project tests, and the same
+  version as Windows's.
 
 ## Windows capture
 
-See [Windows game capture](windows-capture.md).
+See [game capture](game-capture.md).
 
 - **A game capture lies over a window capture of the same window, shown whenever the hook delivers
   nothing.** The game may not have presented yet, an anti-cheat may have refused the hook (after
@@ -75,12 +83,24 @@ See [Windows game capture](windows-capture.md).
 - **The encoders' test programs sit beside the helper, not under `libobs/`.** libobs runs them from
   beside the executable that loaded it.
 
-## macOS and Linux
+## macOS capture
+
+See [game capture](game-capture.md#macos-an-applications-picture-and-sound).
+
+- **A game is captured as an application, not a window.** A game replaces its window as it goes in
+  and out of full screen, and its launcher and the game may be one application; the application's
+  capture survives both, as a window's would not.
+- **One pick gives the picture and its sound.** ScreenCaptureKit carries an application's sound in
+  the same stream as its picture, so there is nothing to choose separately, and no list of every
+  application playing sound for the sharer to scroll through.
+- **The display is the one showing most of the application's largest window.** OBS's application
+  capture shows one display; the largest window is the game's rather than a launcher's or a
+  toolbar's.
+
+## Linux
 
 See [application audio](application-audio.md).
 
-- **On macOS the picture is the browser's own share.** The system picker on macOS 15 and later uses
-  the same framework libobs's window capture uses, with nothing there a hook could add.
 - **On Linux the picture is the browser's own share.** The desktop portal's picker can be raised
   only by the process owning the requesting window, which the helper is not.
 - **On Linux the application's ports are linked to the helper's stream.** The game keeps playing to

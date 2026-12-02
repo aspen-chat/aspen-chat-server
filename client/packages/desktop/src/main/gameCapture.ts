@@ -1,7 +1,7 @@
 import { app, ipcMain, type WebContents } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import {
   NOTHING_OFFERED,
@@ -20,7 +20,8 @@ import { logTime } from "./logTime";
  * whose offers the renderer passes in (the first with `start` or `startAudio`, each later one
  * with `answer`) and whose answers it passes back; the shell never touches the video. On Linux
  * it captures only one application's sound (`startAudio`), since there the picture comes from
- * the browser's own screen share. The helper is a process of its own, spawned on first use and
+ * the browser's own screen share; on Windows and macOS it captures a game's picture with its
+ * sound (`start`). The helper is a process of its own, spawned on first use and
  * spoken to over its pipes: one JSON request per line on its stdin, one JSON reply per line on
  * its stdout (the requests are described at the top of the crate's `main.rs`). The helper answers
  * every request, one it cannot read with a failure, and a line that is not a reply is logged
@@ -106,20 +107,27 @@ export const CAPTURE_STOP_CHANNEL = "voice:capture-stop";
 /** Sent to the renderer whose capture ended without it asking: the helper died. */
 export const CAPTURE_ENDED_CHANNEL = "voice:capture-ended";
 
+/**
+ * Built by `pnpm build:native` next to the crate in development. A packaged build carries it as
+ * a resource, or on macOS in `Contents/MacOS` beside the app's own executable, where OBS's
+ * modules find their libraries (`electron-builder.yml`).
+ */
 function helperPath(): string | null {
   const name = process.platform === "win32" ? "aspen-capture.exe" : "aspen-capture";
-  // Built by `pnpm build:native` next to the crate; packaged builds carry it as a resource.
-  const candidates = [join(process.resourcesPath, name), join(app.getAppPath(), "native", name)];
+  const packaged =
+    process.platform === "darwin"
+      ? join(dirname(process.execPath), name)
+      : join(process.resourcesPath, name);
+  const candidates = [packaged, join(app.getAppPath(), "native", name)];
   return candidates.find((candidate) => existsSync(candidate)) ?? null;
 }
 
 /**
  * The libobs the Windows build ships (`scripts/fetch-libobs.mjs`): `bin/64bit` with the
  * libraries, `obs-plugins/64bit` with the modules, and `data`. Packaged builds carry it as a
- * resource; in development it is beside the crate. Elsewhere `null`, and the helper uses the
- * paths it was built with.
+ * resource; in development it is beside the crate. Elsewhere `null`.
  */
-function bundledLibobs(): string | null {
+function bundledWindowsLibobs(): string | null {
   if (process.platform !== "win32") {
     return null;
   }
@@ -133,15 +141,34 @@ function bundledLibobs(): string | null {
 }
 
 /**
+ * The OBS modules the macOS build ships, each a bundle holding its data too: the app's
+ * `Contents/PlugIns`, or in development those `fetch-libobs.mjs` fetched for this architecture,
+ * beside the crate, which the development helper's rpath also names (its `build.rs`).
+ * Elsewhere `null`.
+ */
+function bundledMacPlugins(): string | null {
+  if (process.platform !== "darwin") {
+    return null;
+  }
+  const candidates = [
+    join(dirname(process.execPath), "..", "PlugIns"),
+    join(app.getAppPath(), "native", "libobs-mac", process.arch, "PlugIns"),
+  ];
+  return candidates.find((candidate) => existsSync(join(candidate, "mac-capture.plugin"))) ?? null;
+}
+
+/**
  * Where the bundled libobs's modules and data are, named in every request; empty without one.
  * Read for each request rather than kept from starting the helper, since the first request is
  * built before the helper starts.
  */
 function libobsDirs(): { pluginDir?: string; dataDir?: string } {
-  const libobs = bundledLibobs();
-  return libobs === null
-    ? {}
-    : { pluginDir: join(libobs, "obs-plugins", "64bit"), dataDir: join(libobs, "data") };
+  const windows = bundledWindowsLibobs();
+  if (windows !== null) {
+    return { pluginDir: join(windows, "obs-plugins", "64bit"), dataDir: join(windows, "data") };
+  }
+  const mac = bundledMacPlugins();
+  return mac === null ? {} : { pluginDir: mac };
 }
 
 /** The capture connection's answer a reply carries, which a start and an `answer` must. */
@@ -171,10 +198,11 @@ class CaptureHost {
     if (helper === null) {
       return null;
     }
-    // With a bundled libobs, the helper finds obs.dll through the PATH (and the rest from
-    // obs.dll's directory, `run_from_libobs_directory` in its `obs/startup.rs`), and is told
-    // where the modules and their data are with every request (`libobsDirs`).
-    const libobs = bundledLibobs();
+    // On Windows the helper finds obs.dll through the PATH (and the rest from obs.dll's
+    // directory, `run_from_libobs_directory` in its `obs/startup.rs`); on macOS it finds
+    // libobs.framework through its rpath. Either way it is told where the modules and their data
+    // are with every request (`libobsDirs`).
+    const libobs = bundledWindowsLibobs();
     const env =
       libobs === null
         ? process.env

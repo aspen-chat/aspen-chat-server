@@ -123,8 +123,9 @@ The Apple builds are signed today by Jacob Kiesel as an individual (Apple team `
 move to Bitcrafters. A new Apple team changes the Team ID, and an installed app cannot update to one
 signed by another team; people would reinstall once. Moving before the first public dmg avoids that.
 
-The libobs files shipped on Windows are the OBS Project's own signed releases and are never
-re-signed (`scripts/check-libobs.mjs`).
+The libobs files shipped on Windows and macOS are the OBS Project's own signed releases and are
+never re-signed (`scripts/check-libobs.mjs`); on macOS the helper takes them under
+`disable-library-validation`.
 
 ## The stores
 
@@ -189,6 +190,8 @@ deployment and account for the stores' reviewers, and calls that keep running in
 - Android `versionCode` from the CI run number (`android-builds.md`).
 - The site, kept in a repository of its own, whose download page can read `releases.json`.
 
-Only the Windows installer and the Flatpak are published to R2. No APT, DNF, or F-Droid repository
-exists, the macOS app has no updater, the dashboard has no update notice, and Android has neither
-flavour nor release signing.
+Only the Windows installer and the Flatpak are published to R2. The macOS dmgs carry the OBS
+Project's libraries as the Windows installer does, and a release of them must publish the source
+archives beside them likewise (`desktop-updates.md`). No APT, DNF, or F-Droid repository exists, the
+macOS app has no updater, the dashboard has no update notice, and Android has neither flavour nor
+release signing.

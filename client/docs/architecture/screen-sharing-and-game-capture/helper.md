@@ -6,18 +6,18 @@ protocol is documented at the top of its `main.rs`.
 
 ## What it does on each platform
 
-| Platform                | Picture                                                                                                        | Sound                                                                                       |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Windows                 | The helper, through libobs: a game hook, or a window capture (see [Windows game capture](windows-capture.md)). | The captured window's own sound, through libobs.                                            |
-| macOS                   | The browser's own screen share.                                                                                | The helper, through ScreenCaptureKit (see [application audio](application-audio.md#macos)). |
-| Linux (X11 and Wayland) | The browser's own screen share, picked in the system's picker.                                                 | The helper, through PipeWire (see [application audio](application-audio.md#linux)).         |
+| Platform                | Picture                                                                                                                                             | Sound                                                                         |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Windows                 | The helper, through libobs: a game hook, or a window capture (see [game capture](game-capture.md)).                                                 | The captured window's own sound, through libobs.                              |
+| macOS                   | The helper, through libobs: an application, through ScreenCaptureKit (see [game capture](game-capture.md#macos-an-applications-picture-and-sound)). | The same source's sound.                                                      |
+| Linux (X11 and Wayland) | The browser's own screen share, picked in the system's picker.                                                                                      | The helper, through PipeWire (see [application audio](application-audio.md)). |
 
-On Windows the helper encodes the picture as H.264 constrained baseline, with the GPU's encoder
-where OBS has a module for it and x264 otherwise (see
-[Windows game capture](windows-capture.md#the-encoder)), and sends it straight to the voice server
-over a WebRTC connection of its own, the capture connection (see [its connection](#its-connection)).
-The video never passes through the shell or the browser, so it is encoded once. On macOS and Linux
-the sound goes the same way.
+On Windows and macOS the helper encodes the picture as H.264 constrained baseline, with the GPU's
+encoder where OBS has a module for it and x264 otherwise (see
+[game capture](game-capture.md#the-encoder)), and sends it straight to the voice server over a
+WebRTC connection of its own, the capture connection (see [its connection](#its-connection)). The
+video never passes through the shell or the browser, so it is encoded once. On Linux the sound goes
+the same way.
 
 ## Its requests
 
@@ -56,11 +56,14 @@ closes the connection it answered.
 - passes on the helper's stderr, its own lines and libobs's, a line at a time, each with the time of
   day it was written to the millisecond (`logTime.ts`), so a log lines up with what was done;
 - on Windows, starts the helper with the bundled libobs's libraries on the `PATH` and names its
-  modules and data in every request (`bundledLibobs`; see
+  modules and data in every request (`bundledWindowsLibobs`; see
   [building](building-the-helper.md#windows)). The `PATH` finds `obs.dll` alone: libobs loads its
   graphics module and `libobs-winrt` by a search that leaves the `PATH` out, and finds its shaders
   from the working directory, so the helper adds `obs.dll`'s directory to the library search and
-  runs from there before libobs starts (`run_from_libobs_directory` in `obs/startup.rs`).
+  runs from there before libobs starts (`run_from_libobs_directory` in `obs/startup.rs`);
+- on macOS, runs the helper from the app's `Contents/MacOS`, where it finds `libobs.framework`
+  through its rpath, and names the modules' directory in every request (`bundledMacPlugins`; see
+  [building](building-the-helper.md#macos)).
 
 The renderer reaches it over IPC: `voice:capture-kinds`, `voice:capture-start`,
 `voice:capture-start-audio`, `voice:capture-answer`, and `voice:capture-stop`, each answered with
@@ -99,7 +102,7 @@ refused `send`, and one already sent on when it sees its own `screen` gone from 
 that cannot reach the voice server over UDP, the only way it tries, so ends its share within the
 server's connect timeout.
 
-Where the helper supplies only the sound (macOS and Linux), the renderer uses
+Where the helper supplies only the sound (Linux), the renderer uses
 `VoiceCall.startScreenShare({ audio })` instead (see [application audio](application-audio.md)).
 
 ## Its connection

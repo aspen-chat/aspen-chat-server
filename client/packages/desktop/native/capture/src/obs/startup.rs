@@ -4,7 +4,7 @@
 
 #[cfg(target_os = "linux")]
 use super::display;
-use super::{OUTPUT_AUDIO_ID, OUTPUT_AV_ID, OUTPUT_ID, SINK, STARTUP, cstring, ffi, logging};
+use super::{OUTPUT_AUDIO_ID, OUTPUT_AV_ID, OUTPUT_ID, SINK, STARTUP, cstring, ffi, h264, logging};
 use crate::Result;
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
@@ -44,8 +44,12 @@ fn start_libobs(plugin_dir: &str, data_dir: &str) -> Result<()> {
         if !ffi::obs_startup(c"en-US".as_ptr(), ptr::null(), ptr::null_mut()) {
             return Err("libobs did not start".into());
         }
-        let libobs_data = cstring(&format!("{data_dir}/libobs/"))?;
-        ffi::obs_add_data_path(libobs_data.as_ptr());
+        // On macOS libobs finds its own data in its framework's resources, and the shell names
+        // no data directory.
+        if !data_dir.is_empty() {
+            let libobs_data = cstring(&format!("{data_dir}/libobs/"))?;
+            ffi::obs_add_data_path(libobs_data.as_ptr());
+        }
         reset_video(1280, 720, 30)?;
         let audio = ffi::obs_audio_info {
             samples_per_sec: 48_000,
@@ -123,7 +127,11 @@ fn run_from_libobs_directory() -> Result<()> {
 
 #[cfg(target_os = "windows")]
 const GRAPHICS_MODULE: &CStr = c"libobs-d3d11";
-#[cfg(not(target_os = "windows"))]
+/// Beside `libobs.framework` in the bundle's `Frameworks`, which the helper's rpath names. OBS
+/// Studio's Metal renderer is still experimental, so OpenGL it is, as OBS Studio's default.
+#[cfg(target_os = "macos")]
+const GRAPHICS_MODULE: &CStr = c"@rpath/libobs-opengl.dylib";
+#[cfg(target_os = "linux")]
 const GRAPHICS_MODULE: &CStr = c"libobs-opengl";
 
 pub(super) unsafe fn reset_video(width: u32, height: u32, fps: u32) -> Result<()> {
@@ -157,16 +165,18 @@ pub(super) unsafe fn reset_video(width: u32, height: u32, fps: u32) -> Result<()
     }
 }
 
-/// The modules the capture needs that the Windows build ships, by file name without extension.
-/// Every platform loads those of them it has; missing ones are skipped, since each platform
-/// has its own capture plugin. `obs-nvenc`, `obs-qsv11`, and `obs-ffmpeg` (AMD's encoder,
-/// beside the Opus one) each register their H.264 encoder only when the test program they run
-/// finds that vendor's GPU; `obs-x264` always has one (see `capture::VIDEO_ENCODERS`).
+/// The modules the capture needs on each platform, by name. A module that is not there is
+/// skipped, with a line on stderr. On Windows `obs-nvenc`, `obs-qsv11`, and `obs-ffmpeg` (AMD's
+/// encoder, beside the Opus one) each register their H.264 encoder only when the test program
+/// they run finds that vendor's GPU; `mac-videotoolbox` registers VideoToolbox's; `obs-x264`
+/// always has one (see `capture::VIDEO_ENCODERS`). `obs-ffmpeg` also has the Opus encoder and
+/// the test pattern's media source.
 ///
-/// `scripts/check-libobs.mjs` reads this list from this file, by the declaration's first line
-/// as written here, and fails a Windows package that lacks one of them, since a module
-/// skipped here takes its sources or encoder with it without a word.
-const MODULES: &[&str] = &[
+/// `scripts/check-libobs.mjs` reads the Windows and macOS lists from this file, by each
+/// declaration's first line as written here, and fails a package that lacks one of them, since
+/// a module skipped here takes its sources or encoder with it without a word.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const WINDOWS_MODULES: &[&str] = &[
     "obs-nvenc",
     "obs-qsv11",
     "obs-x264",
@@ -176,24 +186,52 @@ const MODULES: &[&str] = &[
     "win-capture",
     "obs-filters",
 ];
-
-/// The capture plugin of macOS, which no Windows package holds.
-const MAC_MODULES: &[&str] = &["mac-capture"];
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MAC_MODULES: &[&str] = &["mac-capture", "mac-videotoolbox", "obs-x264", "obs-ffmpeg"];
+/// Linux's, for the test pattern of a build with the `libobs` feature.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const LINUX_MODULES: &[&str] = &["obs-x264", "obs-ffmpeg"];
 
 #[cfg(target_os = "windows")]
-const MODULE_EXTENSION: &str = "dll";
-#[cfg(not(target_os = "windows"))]
-const MODULE_EXTENSION: &str = "so";
+const MODULES: &[&str] = WINDOWS_MODULES;
+#[cfg(target_os = "macos")]
+const MODULES: &[&str] = MAC_MODULES;
+#[cfg(target_os = "linux")]
+const MODULES: &[&str] = LINUX_MODULES;
+
+/// A module's library and its data directory: on Windows and Linux a file in the plugin
+/// directory and a directory under the data directory's `obs-plugins`; on macOS a bundle in the
+/// plugin directory, holding both, as OBS Studio's own `PlugIns` does.
+#[cfg(not(target_os = "macos"))]
+fn module_paths(plugin_dir: &str, data_dir: &str, name: &str) -> (String, String) {
+    #[cfg(target_os = "windows")]
+    const EXTENSION: &str = "dll";
+    #[cfg(not(target_os = "windows"))]
+    const EXTENSION: &str = "so";
+    (
+        format!("{plugin_dir}/{name}.{EXTENSION}"),
+        format!("{data_dir}/obs-plugins/{name}"),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn module_paths(plugin_dir: &str, _: &str, name: &str) -> (String, String) {
+    (
+        format!("{plugin_dir}/{name}.plugin/Contents/MacOS/{name}"),
+        format!("{plugin_dir}/{name}.plugin/Contents/Resources"),
+    )
+}
 
 unsafe fn load_modules(plugin_dir: &str, data_dir: &str) -> Result<()> {
     let mut loaded = 0;
-    for name in MODULES.iter().chain(MAC_MODULES) {
-        let path = format!("{plugin_dir}/{name}.{MODULE_EXTENSION}");
+    for name in MODULES {
+        let (path, data) = module_paths(plugin_dir, data_dir, name);
         if !std::path::Path::new(&path).exists() {
+            eprintln!("aspen-capture: the OBS module {name} is not at {path}");
             continue;
         }
         let path_c = cstring(&path)?;
-        let data_c = cstring(&format!("{data_dir}/obs-plugins/{name}"))?;
+        let data_c = cstring(&data)?;
         let mut module: *mut ffi::obs_module = ptr::null_mut();
         if unsafe { ffi::obs_open_module(&mut module, path_c.as_ptr(), data_c.as_ptr()) }
             == ffi::MODULE_SUCCESS as i32
@@ -274,21 +312,26 @@ unsafe extern "C" fn output_encoded_packet(data: *mut c_void, packet: *mut ffi::
         if unsafe { ffi::obs_encoder_get_extra_data(encoder, &mut extra, &mut size) }
             && !extra.is_null()
         {
-            sink.parameter_sets = Some(unsafe { std::slice::from_raw_parts(extra, size) }.to_vec());
+            let mut sets = unsafe { std::slice::from_raw_parts(extra, size) }.to_vec();
+            h264::constrain_baseline(&mut sets);
+            sink.parameter_sets = Some(sets);
         }
     }
     let frame = unsafe { std::slice::from_raw_parts(packet.data, packet.size) };
     let timestamp_us = packet.pts as f64 * 1_000_000.0 * f64::from(packet.timebase_num)
         / f64::from(packet.timebase_den.max(1));
-    match (&sink.parameter_sets, packet.keyframe) {
-        (Some(sets), true) => {
-            let mut with_sets = Vec::with_capacity(sets.len() + frame.len());
-            with_sets.extend_from_slice(sets);
-            with_sets.extend_from_slice(frame);
-            video.send_frame(&with_sets, timestamp_us);
-        }
-        _ => video.send_frame(frame, timestamp_us),
+    if !packet.keyframe {
+        video.send_frame(frame, timestamp_us);
+        return;
     }
+    // A keyframe that carries its own parameter sets (VideoToolbox's) is sent with those.
+    let mut keyframe = frame.to_vec();
+    if !h264::constrain_baseline(&mut keyframe)
+        && let Some(sets) = &sink.parameter_sets
+    {
+        keyframe.splice(0..0, sets.iter().copied());
+    }
+    video.send_frame(&keyframe, timestamp_us);
 }
 
 unsafe fn register_output() {
