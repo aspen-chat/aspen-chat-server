@@ -99,11 +99,15 @@ reads what the last wrote.
 
 ### The source archives
 
-The installer ships OBS Studio's own files (`screen-sharing-and-game-capture/windows-capture.md`),
-which include copyleft libraries: OBS Studio and x264 (GPL), FFmpeg (GPL, as obs-deps builds it),
-LAME and pthreads-win32 (LGPL), and libdatachannel, libjuice, and SRT (MPL). Their licences oblige
-whoever distributes them to offer their source, so the publish job mirrors it beside the installer,
-and the Open Source Attributions page links each library to its archives (`about.md`).
+The Windows installer and the macOS dmgs ship OBS Studio's own files
+(`screen-sharing-and-game-capture/game-capture.md`), which include copyleft libraries: OBS Studio
+and x264 (GPL), FFmpeg (GPL, as obs-deps builds it), LAME and pthreads-win32 (LGPL), and
+libdatachannel, libjuice, and SRT (MPL); the dmgs carry all of them but pthreads-win32,
+libdatachannel, and libjuice. obs-deps builds each library at the same revision for both platforms,
+so one set of archives covers both. Their licences oblige whoever distributes them to offer their
+source, so the publish job mirrors it beside the installer, and the Open Source Attributions page
+links each library to its archives (`about.md`). No job publishes the dmgs yet; one that does
+mirrors the same archives.
 
 Electron ships FFmpeg too, as Chromium's copy of it, built as a library of its own (`ffmpeg.dll`,
 `libffmpeg.so`, `libffmpeg.dylib`) under the LGPL, so its source is offered the same way: Chromium's

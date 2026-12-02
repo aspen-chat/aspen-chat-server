@@ -200,7 +200,7 @@ function ReportForm({ target, close }: { target: ReportTarget; close: () => void
             <CaretDownIcon size={14} aria-hidden="true" className="shrink-0 text-ink-faint" />
           </Button>
           {chosen?.description != null && <p className={hintClass}>{chosen.description}</p>}
-          <Popover className={selectPopoverClass + " max-h-80 overflow-y-auto"}>
+          <Popover className={selectPopoverClass + " max-h-80"}>
             <ListBox>
               {categories.map((c) => (
                 <ListBoxItem

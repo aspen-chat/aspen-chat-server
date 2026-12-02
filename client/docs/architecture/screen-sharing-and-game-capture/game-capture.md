@@ -1,15 +1,13 @@
-# Windows game capture
+# Game capture on Windows and macOS
 
-The capture pipeline on this page is Windows's. On macOS and Linux the picture is the browser's own
-screen share, and the helper captures only the sound (see
+On Windows and macOS the helper captures one source through libobs, encodes it as H.264 constrained
+baseline, with the GPU's encoder where OBS has a module for it and x264 otherwise, and sends it
+straight to the voice server on the capture connection (see
+[the helper's connection](helper.md#its-connection)), whose feedback steers it. On Linux the picture
+is the browser's own screen share, and the helper captures only the sound (see
 [application audio](application-audio.md)).
 
-The helper captures one source through libobs, encodes it as H.264 constrained baseline, with the
-GPU's encoder where OBS has a module for it and x264 otherwise, and sends it straight to the voice
-server on the capture connection (see [the helper's connection](helper.md#its-connection)), whose
-feedback steers it.
-
-## The game hook
+## Windows: the game hook
 
 `game_capture` hooks Direct3D and OpenGL, which reaches games that display capture cannot.
 
@@ -28,7 +26,7 @@ feedback steers it.
   has none the window capture is shown. Each change is logged on stderr, and the five-second report
   says which is shown. The sound is unchanged.
 
-## The display's brightness and HDR
+## Windows: the display's brightness and HDR
 
 As a capture of a window starts, the helper reads the display the window is on (`obs/display.rs`):
 from Windows's display configuration, whether it shows HDR and the brightness it gives SDR content
@@ -58,10 +56,35 @@ with the tone mapping and without, and judges the picture libobs makes for the e
 brightness. It is ignored by default: run it with `cargo test -- --ignored`, with
 `ASPEN_TEST_LIBOBS` naming the bundled libobs and its `bin/64bit` on the `PATH`.
 
+## macOS: an application's picture and sound
+
+A game is captured as an application: OBS's `screen_capture` source in its application mode (`type`
+2), named by bundle id, which shows every window the application has on one display, with its menu
+bar, through ScreenCaptureKit (`obs/mac.rs`).
+
+- **The applications offered** are those ScreenCaptureKit lists with an ordinary window (window
+  layer 0) at least 64 points on each side, one entry each by bundle id, named by the application
+  and ordered by that name lowercased, by code point. A window off screen counts: a game in full
+  screen has a Space of its own, which is off screen while the sharer looks at Aspen to choose it,
+  and so is a minimised window. Aspen and its helper are left out.
+- **The display** is the one showing the most of the application's largest window, read as the
+  capture starts and set as the source's `display`; an application without a window, or whose window
+  is on no display, is refused with a reason saying so. A window moved to another display afterwards
+  is not followed.
+- **Its sound comes from the same source**, the same ScreenCaptureKit stream as the picture, so one
+  pick gives both and there is no audio source of its own: the listing names its audio kind empty,
+  and the output's audio encoder takes the libobs mix the source plays into. With the dialog's sound
+  checkbox off, the output has no audio encoder and none of it is sent.
+- **It captures only with the Screen & System Audio Recording permission**, granted to Aspen in
+  System Settings, Privacy & Security. The helper's errors say so.
+- libobs draws through its OpenGL module (`libobs-opengl`); its Metal one is experimental.
+
 ## When the game quits
 
-A capture of a game or a window ends on its own once the program it shows exits
-(`obs/process_watch.rs`), and the page's share with it (`ended`, then `voice:capture-ended`).
+A capture of a game or a window ends on its own once the program it shows exits, and the page's
+share with it (`ended`, then `voice:capture-ended`).
+
+On Windows (`obs/process_watch.rs`):
 
 - The program is found as the capture starts: the visible window whose title, class, and executable
   the capture's `window` setting names (OBS's `title:class:executable`), or, when none has that
@@ -69,18 +92,20 @@ A capture of a game or a window ends on its own once the program it shows exits
   one process is taken; otherwise the helper logs that the capture will not end on its own.
 - Its process is held open and waited on, not its window, which a game may close and open again
   (switching to fullscreen) without quitting.
-- The capture it ends is the one it was started for: under one lock with the requests the helper
-  handles (`end_on_its_own` in `main.rs`), a capture started since is left running.
 
-## The window's sound
+On macOS (`end_with_process` in `obs/mac.rs`), the application's process is watched through a
+kqueue, which reports the exit of the process it was registered for and never of a later one given
+the same id. Only an application with one process under its bundle id is watched; otherwise the
+helper logs that the capture will not end on its own.
 
-With the picture goes the captured window's own sound, through `wasapi_process_output_capture`
-(OBS's "Application Audio Capture", a beta feature), pointed at the same window as the picture.
+Either way, the capture it ends is the one it was started for: under one lock with the requests the
+helper handles (`end_on_its_own` in `main.rs`), a capture started since is left running.
 
-On macOS, only a helper built with the `libobs` feature, for developing the picture path, captures
-through libobs: an application's picture (`screen_capture` type 2) and its sound
-(`sck_audio_capture`, likewise beta), both chosen by bundle id. Builds without it capture sound
-alone, as [Application audio](application-audio.md) describes.
+## The sound
+
+With the picture goes the captured program's own sound: on Windows through
+`wasapi_process_output_capture` (OBS's "Application Audio Capture", a beta feature), pointed at the
+same window as the picture; on macOS from the picture's own source (above).
 
 - It is encoded as Opus by obs-ffmpeg.
 - It is sent on the same capture connection, in a `sending` section of its own for the share's
@@ -96,18 +121,20 @@ see [the helper's connection](helper.md#its-connection)). Which one encodes is d
 capture starts (`VIDEO_ENCODERS` in `obs/capture.rs`): the first of these whose module registered it
 and that starts.
 
-| Encoder                             | OBS module   | Registered when                                                                      |
-| ----------------------------------- | ------------ | ------------------------------------------------------------------------------------ |
-| NVIDIA NVENC (`obs_nvenc_h264_tex`) | `obs-nvenc`  | `obs-nvenc-test.exe` finds an NVIDIA GPU with an H.264 encoder.                      |
-| Intel Quick Sync (`obs_qsv11_v2`)   | `obs-qsv11`  | `obs-qsv-test.exe` finds an Intel GPU.                                               |
-| AMD AMF (`h264_texture_amf`)        | `obs-ffmpeg` | AMD's runtime is installed and `obs-amf-test.exe` finds a GPU with an H.264 encoder. |
-| x264 (`obs_x264`)                   | `obs-x264`   | Always.                                                                              |
+| Encoder                                                                             | OBS module         | Registered when                                                                      |
+| ----------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------ |
+| NVIDIA NVENC (`obs_nvenc_h264_tex`)                                                 | `obs-nvenc`        | `obs-nvenc-test.exe` finds an NVIDIA GPU with an H.264 encoder.                      |
+| Intel Quick Sync (`obs_qsv11_v2`)                                                   | `obs-qsv11`        | `obs-qsv-test.exe` finds an Intel GPU.                                               |
+| AMD AMF (`h264_texture_amf`)                                                        | `obs-ffmpeg`       | AMD's runtime is installed and `obs-amf-test.exe` finds a GPU with an H.264 encoder. |
+| VideoToolbox on Apple silicon (`com.apple.videotoolbox.videoencoder.ave.avc`)       | `mac-videotoolbox` | VideoToolbox lists the media engine's H.264 encoder.                                 |
+| VideoToolbox on an Intel Mac's GPU (`com.apple.videotoolbox.videoencoder.h264.gva`) | `mac-videotoolbox` | VideoToolbox lists the GPU's H.264 encoder.                                          |
+| x264 (`obs_x264`)                                                                   | `obs-x264`         | Always.                                                                              |
 
 - A GPU encoder leaves the game its cores. It takes the picture as a texture, with no copy through
   memory, when the picture is rendered on that GPU; rendered on another (a laptop's integrated GPU,
   say), the module reads each frame back and encodes it the same.
-- Each module runs its test program as it loads, from beside the helper's executable, where
-  `fetch-libobs.mjs` and the installer put them (see
+- On Windows each module runs its test program as it loads, from beside the helper's executable,
+  where `fetch-libobs.mjs` and the installer put them (see
   [building the helper](building-the-helper.md#windows)). Without its program a module registers no
   encoder.
 - A module registers its encoder on finding the GPU, but libobs makes the encoder itself as the
@@ -119,6 +146,18 @@ and that starts.
 - NVENC runs preset p4 with the low-latency tuning, one pass, and no lookahead; Quick Sync the
   balanced target usage with one frame in flight; AMF the quality preset, which the module lowers to
   what the GPU keeps up with at the size and rate; x264 veryfast, tuned for zero latency.
+- VideoToolbox is told not to reorder frames. Its constant bitrate needs Apple silicon; on an Intel
+  Mac the module takes an average bitrate instead, which the helper caps at the bitrate over each
+  second. VideoToolbox's software encoder is left to x264.
+- OBS's VideoToolbox module offers only plain baseline, so its SPS lacks the constrained flags. The
+  output sets them on every baseline SPS it sends (`obs/h264.rs`): constrained baseline is baseline
+  without flexible macroblock ordering, arbitrary slice order, or redundant slices, which no encoder
+  libobs has uses, and it is what the capture connection offers (`42e01f`). VideoToolbox puts the
+  parameter sets in every keyframe itself; the output puts the encoder's in front of a keyframe that
+  lacks them.
+- `obs/mac_test.rs` checks on a Mac, against the fetched OBS files, that VideoToolbox is chosen over
+  x264 and sent as constrained baseline, encoding libobs's empty picture, which needs no permission.
+  It is ignored by default: run it with `cargo test -- --ignored` after `pnpm fetch:libobs`.
 
 ## Following the server's feedback
 

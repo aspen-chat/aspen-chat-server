@@ -616,8 +616,8 @@ jobs:
       - name: Point the update feed and releases.json at it
         run: node src/release/publishWindows.ts announce --installer "release/Aspen-Setup-$VERSION.exe"
 
-  # The capture helper's macOS code (ScreenCaptureKit, CoreMedia), and on a pull request
-  # unsigned dmgs for Apple Silicon and Intel; `main` signs and notarizes them in
+  # The capture helper's macOS code, linked against the OBS Project's release files, and on a
+  # pull request unsigned dmgs for Apple Silicon and Intel; `main` signs and notarizes them in
   # `desktop-macos-signed`.
   desktop-macos:
     name: Desktop (macOS) — capture helper and dmg
@@ -647,6 +647,11 @@ jobs:
         with:
           workspaces: client/packages/desktop/native/capture
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The OBS Project's own signed release files for both architectures, pinned by checksum,
+      # which the helper links (`scripts/fetch-libobs.mjs`; it needs no dependencies installed).
+      - run: node packages/desktop/scripts/fetch-libobs.mjs --mac
+      # `obs/mac_test.rs`, which encodes through VideoToolbox, is left out: a runner's virtual Mac
+      # may have no media engine to encode on.
       - name: Capture helper — lints and tests
         run: |
           cargo clippy --locked --manifest-path packages/desktop/native/capture/Cargo.toml --all-targets -- -D warnings
@@ -701,6 +706,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm codegen
+      - run: node packages/desktop/scripts/fetch-libobs.mjs --mac
       # Without the `APPLE_API_*` variables electron-builder signs the apps and skips notarizing
       # them, with a warning.
       - run: pnpm --filter @aspen/desktop package:signed
@@ -740,7 +746,7 @@ jobs:
         env:
           MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
           MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
-      - name: Check each app's architecture, signature, and hardened runtime, and each dmg's signature
+      - name: Check each app's architecture, signature, and hardened runtime, the OBS Project's signature on its files, and each dmg's signature
         working-directory: client/packages/desktop/release
         run: |
           signed_by_us() {
@@ -755,13 +761,22 @@ jobs:
             lipo "$app/Contents/MacOS/Aspen" -verify_arch "${pair##*:}" \
               || { echo "$app is not built for ${pair##*:}"; exit 1; }
             for arch in arm64 x86_64; do
-              lipo "$app/Contents/Resources/aspen-capture" -verify_arch "$arch" \
+              lipo "$app/Contents/MacOS/aspen-capture" -verify_arch "$arch" \
                 || { echo "$app's capture helper is not built for $arch"; exit 1; }
             done
             codesign --verify --deep --strict --verbose=2 "$app"
-            for file in "$app" "$app/Contents/Resources/aspen-capture"; do
+            for file in "$app" "$app/Contents/MacOS/aspen-capture"; do
               signed_by_us "$file"
               codesign -dvv "$file" 2>&1 | grep -q 'flags=.*runtime' || { echo "$file lacks the hardened runtime"; exit 1; }
+            done
+            # The OBS files are the OBS Project's, as fetched (`scripts/check-libobs-signed.mjs`
+            # compared them byte for byte); here, that their signature is valid and theirs.
+            obs=("$app/Contents/Frameworks/libobs.framework" "$app"/Contents/Frameworks/*.dylib "$app"/Contents/PlugIns/*.plugin)
+            [ "${#obs[@]}" -gt 3 ] || { echo "$app holds too few of OBS's files: ${obs[*]}"; exit 1; }
+            for file in "${obs[@]}"; do
+              codesign --verify --strict "$file"
+              codesign -dvv "$file" 2>&1 | grep -q '^TeamIdentifier=2MMRE5MTB8$' \
+                || { echo "$file is not signed by the OBS Project"; exit 1; }
             done
           done
           for dmg in *.dmg; do

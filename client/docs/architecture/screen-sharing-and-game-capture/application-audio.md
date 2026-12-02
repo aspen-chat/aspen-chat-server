@@ -1,23 +1,8 @@
-# Application audio on macOS and Linux
+# Application audio on Linux
 
-On macOS and Linux the picture is the browser's own screen share, and the helper captures only one
-application's sound.
-
-## macOS
-
-- The picture is the browser's own screen share: the system picker on macOS 15 and later. That is
-  the same framework libobs's window capture uses, with nothing there a hook could add.
-- The helper captures the sound through ScreenCaptureKit (`native/capture/src/sck_audio.rs`, which
-  the catalogue names `aspen_sck_app_audio`).
-- The stream's content filter includes the one application. The stream then carries only its audio,
-  besides the smallest, slowest picture the framework allows.
-- The audio is handed to the same libopus path as Linux's.
-- The framework lists running applications with a window. The catalogue offers them as
-  `applicationAudio`.
-- **It captures only with the Screen & System Audio Recording permission**, granted to Aspen in
-  System Settings. The helper's errors say so.
-
-## Linux
+On Linux the picture is the browser's own screen share, and the helper captures only one
+application's sound. On Windows and macOS the helper captures a game's picture and its sound
+together (see [game capture](game-capture.md)).
 
 Linux has no game hook. Its window and screen capture goes through the desktop portal, whose picker
 only the process owning the requesting window can raise. The helper is not that process.
@@ -35,7 +20,7 @@ from the helper instead of the browser:
    alone. Later offers go to `answer` (see [the helper](helper.md#its-requests)). `startScreenShare`
    resolves once the first offer is answered.
 
-### The PipeWire capture
+## The PipeWire capture
 
 `native/capture/src/pipewire_audio.rs`, which the catalogue names `aspen_pipewire_app_audio`:
 
@@ -53,7 +38,7 @@ unless asked otherwise), and sends them on the capture connection (see
 [the helper's connection](helper.md#its-connection)). Its bitrate does not follow the bandwidth
 estimate.
 
-### What the helper offers on Linux
+## What the helper offers on Linux
 
 - No video kinds. Its catalogue says `pictures: false`, so the shell offers no test pattern either.
 - The applications playing sound, as `applicationAudio`.
