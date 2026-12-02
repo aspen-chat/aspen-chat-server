@@ -86,9 +86,16 @@ Then:
   `Contents/MacOS`, OBS's libraries in `Contents/Frameworks`, and its modules in `Contents/PlugIns`
   (`mac.extraFiles` in `electron-builder.yml`). electron-builder is told not to sign them
   (`mac.signIgnore`), and the helper takes them under `disable-library-validation`
-  (`build/entitlements.mac.plist`), since their signature is not the app's team's.
-  `check-libobs.mjs` compares them with the fetched files as electron-builder's `afterPack` hook,
-  and `check-libobs-signed.mjs` again as its `afterSign` hook, once it has signed what it signs.
+  (`build/entitlements.mac.plist`), since their signature is not the app's team's. Nor is it told to
+  sign the app's own executable on its own: the bundle's signature, made last, signs it, and signing
+  it first would fail while the helper beside it is unsigned, since `@electron/osx-sign` orders the
+  files of one directory as the file system lists them. What it signs, it signs through
+  `scripts/sign-mac.mjs` (`mac.sign`), which gives a signature of its own only to a file whose first
+  bytes are a Mach-O or universal header, reached by its own path rather than through a link: the
+  bundles and frameworks around everything else seal it, and osx-sign alone would sign every file
+  that is not text, some several times over. `check-libobs.mjs` compares OBS's files with the
+  fetched files as electron-builder's `afterPack` hook, and `check-libobs-signed.mjs` again as its
+  `afterSign` hook, once it has signed what it signs.
 - The shell names the modules' directory in every request (`bundledMacPlugins` in `gameCapture.ts`);
   each module bundle holds its own data.
 

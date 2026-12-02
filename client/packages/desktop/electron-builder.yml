@@ -73,6 +73,9 @@ mac:
   # capture helper need allowed (`build/entitlements.mac.plist`), and the reasons macOS shows
   # when it asks for the microphone, the camera, and the screen.
   hardenedRuntime: true
+  # Gives a signature of its own only to Mach-O code, each file once; the bundles around the rest
+  # seal it.
+  sign: ./scripts/sign-mac.mjs
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
@@ -100,7 +103,14 @@ mac:
   # in `PlugIns`, so these name only OBS's. `scripts/check-libobs-signed.mjs` fails a signed build
   # when any of the OBS files differs from the one fetched, which is how an OBS release with a file
   # these miss shows up here.
+  #
+  # The app's own executable is left to the signature of the bundle, which @electron/osx-sign
+  # makes last and which writes it there. Signed on its own it would be signed as the bundle's
+  # main executable too, which `codesign` refuses while the capture helper beside it in
+  # `Contents/MacOS` is unsigned, and osx-sign orders files of one depth as the directory lists
+  # them, so nothing would put the helper first.
   signIgnore:
+    - '/Aspen\.app/Contents/MacOS/Aspen$'
     - '/Contents/Frameworks/libobs\.framework(/|$)'
     - '/Contents/Frameworks/[^/]+\.dylib$'
     - "/Contents/PlugIns/"

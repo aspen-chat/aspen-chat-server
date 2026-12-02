@@ -14,6 +14,7 @@ to TestFlight.
 | The jobs                                      | `desktop-macos`, `desktop-macos-signed`, `ios`, and `ios-testflight` in `.github/workflows/ci.yml` |
 | Stapling the notarized dmgs                   | `.github/workflows/notarized-dmg.yml`                                                              |
 | Signing the dmg                               | `mac` in `packages/desktop/electron-builder.signed.mjs`                                            |
+| Which files of the app get signatures         | `packages/desktop/scripts/sign-mac.mjs`, and `mac.signIgnore` in `electron-builder.yml`            |
 | Archiving, signing, and uploading the iOS app | `packages/mobile/ios/scripts/app_store.py`                                                         |
 
 ## The jobs
