@@ -16,7 +16,7 @@
 //! <user> <true|false>`, `state <session> <channel> <user> <muted> <deafened> [<sharing>
 //! [<held>]]`, `ended <session>
 //! <channel>`. Also `verify <token>
-//! <public key> <server>` checks a signed join token against the base64url Ed25519 public key
+//! <public key> <server>` checks a signed join token against the base64url ML-DSA-44 public key
 //! the way a voice server would, and `command-kick
 //! <server> <session> <user>` / `command-mute <server> <session> <user> <muted>` /
 //! `command-close <server> <session>` send a command to a voice server the way the API server

@@ -52,10 +52,26 @@ The voice server holds the participant to the grants as they now stand, which
 
 ## The signing key
 
-1. The first API server to start makes an Ed25519 key (`JoinTokenKey`) and keeps it in
-   `server_secret`.
-2. API servers sign tokens with it. A token is the key's id, the claims, and the signature.
-3. A voice server holds only the public half. It can check tokens but never make one.
+1. The first API server to start makes an ML-DSA-44 key (`JoinTokenKey`,
+   `voice_protocol::token::SigningKey`) and keeps its PKCS #8 document, which holds its 32-byte
+   seed, as the `joinTokensMlDsa44` row of `server_secret`.
+2. API servers sign tokens with it. A token is the key's id, the claims, and the signature, each
+   base64url and joined by dots.
+3. A voice server holds only the public half (1312 bytes). It can check tokens but never make one.
+4. ML-DSA-44 is the only algorithm a voice server checks a signed token with. A token signed any
+   other way, an Ed25519 one among them, is refused.
+
+### Size
+
+An ML-DSA-44 signature is 2420 bytes, so a token naming one server is about 3.7 KB of text, and each
+further server it names adds 52 bytes (about 4.2 KB at `[voice] candidate_limit`'s default of ten).
+It travels in two places only, both JSON bodies:
+
+- the Join voice response (`VoiceJoinOffer.token`), which no limit of the API server's bounds;
+- the `identify` frame on the voice server's WebSocket, which `max_message_bytes` (256 KiB) bounds.
+
+It is never put in a URL, a query string, or a header. Its key's public half travels in the
+`TokenKey` answer over NATS, about 1.8 KB, far below NATS's `max_payload`.
 
 ### How a voice server gets the public half
 

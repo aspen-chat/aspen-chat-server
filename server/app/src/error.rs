@@ -130,6 +130,9 @@ pub enum Error {
     PreviewUnmade(String),
     #[error("the server is too busy to do this now")]
     Busy,
+    /// The join token key could not sign a token (`voice_protocol::token::sign`).
+    #[error("a join token could not be signed")]
+    JoinTokenUnsigned,
     /// An upload would take its uploader past the deployment's daily quota
     /// (`app::upload_quota`); `detail` names the quota and when there will be room, which
     /// `retry_after` gives too, unless the file alone is larger than the quota.
