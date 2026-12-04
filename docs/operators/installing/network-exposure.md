@@ -60,6 +60,10 @@ Variations:
   its certificate does not name.
 - Where PostgreSQL authenticates by certificate (`cert` in `pg_hba.conf`), add
   `&sslcert=…&sslkey=…`.
+- The API server offers the hybrid post-quantum key exchange X25519MLKEM768 when its OpenSSL is 3.5
+  or later, as in the images Aspen publishes. PostgreSQL 18 accepts only X25519 and P-256 unless
+  told otherwise, so to use it set `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'` on a PostgreSQL
+  whose OpenSSL is 3.5 or later.
 - The servers sign in with SCRAM bound to the TLS session whenever PostgreSQL offers it.
   `&channel_binding=require` refuses any other sign-in.
 

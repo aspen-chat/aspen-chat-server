@@ -12,17 +12,20 @@
 # configuration: each reads `aspen.toml` or `voice_server.toml` from its working directory,
 # /etc/aspen, and `ASPEN_` variables from its environment.
 
-# The oldest ca-certificates either stage may hold: Debian 12's first that no longer trusts the
+# The oldest ca-certificates either stage may hold: Debian 13's first that no longer trusts the
 # roots the compromised eMudhra intermediates chain to (https://emudhra.we-have-a-problem.com/,
 # https://bugs.debian.org/1151413). The build stage fetches toolchains and crates over TLS, and
 # the runtime stage's trust store is what OpenSSL checks PostgreSQL's certificate against. A
 # layer cached from before the package changed fails the build rather than ship.
-ARG MIN_CA_CERTIFICATES=20250419~deb12u2
+ARG MIN_CA_CERTIFICATES=20250419+deb13u1
 
-# Debian 12, as the ARM build in CI: its glibc and OpenSSL 3 are what the runtime stages have.
-# One stage builds the servers and the web client, because the web client's build needs both
-# toolchains: its attributions page lists the servers' crates, which it asks cargo for.
-FROM debian:bookworm AS build
+# Debian 13, as the runtime stage: the servers are built against the glibc and OpenSSL they run
+# with. Debian 13's OpenSSL is 3.5, which offers the hybrid post-quantum key exchange
+# X25519MLKEM768 by default, so the API server's connections to PostgreSQL use it once PostgreSQL
+# accepts that group too (its `ssl_groups`). One stage builds the servers and the web client,
+# because the web client's build needs both toolchains: its attributions page lists the servers'
+# crates, which it asks cargo for.
+FROM debian:trixie AS build
 ARG MIN_CA_CERTIFICATES
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git build-essential \
@@ -30,7 +33,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && dpkg --compare-versions "$(dpkg-query -Wf '${Version}' ca-certificates)" \
         ge "$MIN_CA_CERTIFICATES"
-COPY --from=node:22-bookworm-slim /usr/local /usr/local
+COPY --from=node:22-trixie-slim /usr/local /usr/local
 ENV PATH=/root/.cargo/bin:$PATH
 WORKDIR /src
 # The toolchains alone first, so a change to the source does not install them again.
@@ -76,11 +79,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && /tmp/fonttools/bin/pip install -r client/scripts/noto_emoji.requirements.txt \
     && /tmp/fonttools/bin/python scripts/svg_fonts.py --out /out/svg-fonts
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 ARG MIN_CA_CERTIFICATES
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libssl3 zlib1g libbrotli1 libzstd1 \
-        curl \
+    && apt-get install -y --no-install-recommends ca-certificates libssl3t64 zlib1g libbrotli1 \
+        libzstd1 curl \
     && rm -rf /var/lib/apt/lists/* \
     && dpkg --compare-versions "$(dpkg-query -Wf '${Version}' ca-certificates)" \
         ge "$MIN_CA_CERTIFICATES"

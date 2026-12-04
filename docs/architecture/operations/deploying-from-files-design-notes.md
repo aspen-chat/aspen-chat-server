@@ -14,6 +14,15 @@ Why `deploy/` is the way it is. How to use it is in `deploy/README.md` and `depl
 - **The images hold no configuration, and the `api` image names its own web client** through
   `ASPEN_WEB_CLIENT__DIR`. The environment overrides `aspen.toml`, so whatever file a deployment
   mounts, the server serves the web client it was built with.
+- **The images are Debian 13, and the servers in them are built on Debian 13.** The API server
+  reaches PostgreSQL over TLS through the system's OpenSSL, which chooses the key exchanges it
+  offers when it runs, from the library it loads. Debian 13's is OpenSSL 3.5, which offers the
+  hybrid post-quantum X25519MLKEM768 first, so a connection recorded today cannot be read later by a
+  quantum computer once PostgreSQL accepts that group too (its `ssl_groups`). The build stage is the
+  same release as the runtime stage, so the binaries are built against exactly the libraries they
+  run with. The native binaries and Ultra Lite are built against Debian 12 instead
+  (`scripts/baseline_build.py`), to run on the oldest systems operators install them on; an image
+  brings its own system and need not.
 - **The image is told its commit** (`ASPEN_COMMIT`, `ASPEN_MODIFIED`), since `.git` is left out of
   the build: what is sent to the builder is then the files alone, and an image built from a checkout
   with changes says so in About Aspen.
