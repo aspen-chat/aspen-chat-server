@@ -1003,6 +1003,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn the_largest_request_and_answer_fit_in_a_statement() {
         let (_, key) = composite::KeyPair::generate().unwrap();
         let (asker, home) = (longest_domain('a'), longest_domain('e'));

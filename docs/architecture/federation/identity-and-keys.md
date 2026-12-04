@@ -38,8 +38,13 @@ pinned in the deployment settings as `federation_domain`; see
   - a signature is an ML-DSA-65 signature followed by an Ed25519 one, 3373 bytes, both of the same
     message representative (the prefix, label, and SHA-512 of what is signed), and verifies only
     when both halves do.
-- The ML-DSA-65 half is signed with the empty context string, which is all `aws-lc-rs` offers, where
-  RFC 10073 passes its label; `spec/federation.md` says exactly what is signed.
+- It follows RFC 10073 exactly: the ML-DSA-65 half is signed and verified with the label as its
+  context string, and `spec/federation.md` says exactly what is signed. `aws-lc-rs` offers ML-DSA
+  with a context string only once aws/aws-lc-rs#1340 lands (`PqdsaKeyPair::sign_with_context`,
+  `PqdsaVerifier::verify_with_context`). Until then the two calls are `todo!`, so this deployment
+  can neither sign nor verify a statement, and the tests that do are ignored.
+- The composite's tests include RFC 10073's test vector for `id-MLDSA65-Ed25519-SHA512`
+  (`server/federation_core/testdata/`).
 - The document names the algorithm of each key, `ML-DSA-65-Ed25519`, and statements name it as their
   `alg`. A key of any other algorithm, an Ed25519 key alone among them, is never used.
 - The current key is the one not retired.

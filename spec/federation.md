@@ -27,10 +27,10 @@ too, are described by those two.
   (3309 bytes) followed by an Ed25519 one (64 bytes), each over the same message representative
   `M'`: the ASCII `CompositeAlgorithmSignatures2025`, the ASCII label
   `COMPSIG-MLDSA65-Ed25519-SHA512`, a zero byte (the length of an empty context), and the SHA-512 of
-  the JWS signing input, as RFC 10073 builds it. The ML-DSA-65 half is signed with the empty context
-  string, where RFC 10073 passes the label, so these signatures are not RFC 10073's. A verifier
-  accepts a statement only when both halves verify with the key it pinned. The header's `typ` names
-  the kind, and a verifier checks it, so no statement passes for another:
+  the JWS signing input, as RFC 10073 builds it. Each half is RFC 10073's: the ML-DSA-65 half is
+  signed with the label as its context string. A verifier accepts a statement only when both halves
+  verify with the key it pinned. The header's `typ` names the kind, and a verifier checks it, so no
+  statement passes for another:
   - `aspen-assertion+jwt`: a home deployment says who one of its users is, how they signed in, and
     their profile, to one other deployment (`aud`), for at most five minutes, once (`jti`).
   - `aspen-key-handover+jwt`: a deployment's outgoing key vouches for its next.
