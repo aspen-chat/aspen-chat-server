@@ -1,16 +1,23 @@
-//! Compact JSON Web Signatures (RFC 7515) with EdDSA over Ed25519 (RFC 8037): what one
-//! deployment signs for another. Each kind of statement has its own `typ`, checked when it is
-//! verified, so a statement of one kind is never accepted as another.
+//! Compact JSON Web Signatures (RFC 7515) signed with a [`composite`] key, ML-DSA-65 and
+//! Ed25519 together: what one deployment signs for another. Each kind of statement has its own
+//! `typ`, checked when it is verified, so a statement of one kind is never accepted as another.
 
+use crate::composite;
 use aspen_wire::FederationKeyId;
-use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, UnparsedPublicKey};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-/// The longest statement read, in bytes; a profile snapshot is the largest part.
-pub const MAX_LENGTH: usize = 16 * 1024;
+/// The JOSE `alg` of a statement, as draft-ietf-jose-pq-composite-sigs-07 names its composite
+/// algorithms (it registers ML-DSA-44 with Ed25519, and ML-DSA-65 only with ECDSA; this is the
+/// same name for RFC 10073's ML-DSA-65 with Ed25519). A deployment's document names its keys'
+/// algorithm by it too.
+pub const ALGORITHM: &str = "ML-DSA-65-Ed25519";
+
+/// The longest statement read, in bytes; a profile snapshot is the largest part. The signature
+/// takes 4,498 of them ([`composite::SIGNATURE_LEN`] bytes in base64url).
+pub const MAX_LENGTH: usize = 24 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Header {
@@ -23,7 +30,7 @@ struct Header {
 pub enum JwsError {
     #[error("not a compact JWS")]
     Malformed,
-    #[error("not an EdDSA signature")]
+    #[error("not an ML-DSA-65-Ed25519 signature")]
     Algorithm,
     #[error("a statement of another kind")]
     Type,
@@ -33,21 +40,27 @@ pub enum JwsError {
     Claims,
 }
 
+/// Signing failed inside the cryptographic library, which it does only when the library itself
+/// fails.
+#[derive(Debug, thiserror::Error)]
+#[error("a statement could not be signed")]
+pub struct SigningFailed;
+
 /// Signs `claims` as a statement of kind `typ` with `key`, named `kid`.
 pub fn sign<T: Serialize>(
     typ: &str,
     kid: FederationKeyId,
-    key: &Ed25519KeyPair,
+    key: &composite::KeyPair,
     claims: &T,
-) -> String {
+) -> Result<String, SigningFailed> {
     let header = Header {
-        alg: "EdDSA".into(),
+        alg: ALGORITHM.into(),
         typ: typ.into(),
         kid,
     };
     let input = format!("{}.{}", encode(&header), encode(claims));
-    let signature = key.sign(input.as_bytes());
-    format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature.as_ref()))
+    let signature = key.sign(input.as_bytes()).map_err(|_| SigningFailed)?;
+    Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature)))
 }
 
 fn encode<T: Serialize + ?Sized>(value: &T) -> String {
@@ -80,7 +93,7 @@ pub fn parse(token: &str) -> Result<Unverified<'_>, JwsError> {
     };
     let header: Header =
         serde_json::from_slice(&decode(header)?).map_err(|_| JwsError::Malformed)?;
-    if header.alg != "EdDSA" {
+    if header.alg != ALGORITHM {
         return Err(JwsError::Algorithm);
     }
     Ok(Unverified {
@@ -105,14 +118,13 @@ impl Unverified<'_> {
         self.kid
     }
 
-    /// The claims, once the signature verifies with `public_key` and the statement is of kind
-    /// `typ`.
+    /// The claims, once the signature verifies with `public_key`, a [`composite`] public key,
+    /// and the statement is of kind `typ`.
     pub fn verify<T: DeserializeOwned>(&self, typ: &str, public_key: &[u8]) -> Result<T, JwsError> {
         if self.typ != typ {
             return Err(JwsError::Type);
         }
-        UnparsedPublicKey::new(&ED25519, public_key)
-            .verify(self.signing_input.as_bytes(), &self.signature)
+        composite::verify(public_key, self.signing_input.as_bytes(), &self.signature)
             .map_err(|_| JwsError::Signature)?;
         serde_json::from_slice(&self.payload).map_err(|_| JwsError::Claims)
     }
@@ -121,12 +133,9 @@ impl Unverified<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aws_lc_rs::rand::SystemRandom;
-    use aws_lc_rs::signature::KeyPair;
 
-    fn key() -> Ed25519KeyPair {
-        let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
-        Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap()
+    fn key() -> composite::KeyPair {
+        composite::KeyPair::generate().unwrap().1
     }
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -134,20 +143,38 @@ mod tests {
         said: String,
     }
 
+    fn claims() -> Claims {
+        Claims {
+            said: "hello".into(),
+        }
+    }
+
+    /// A token's three parts, the signature decoded.
+    fn parts(token: &str) -> (&str, &str, Vec<u8>) {
+        let mut parts = token.split('.');
+        let (header, payload, signature) = (
+            parts.next().unwrap(),
+            parts.next().unwrap(),
+            parts.next().unwrap(),
+        );
+        (header, payload, URL_SAFE_NO_PAD.decode(signature).unwrap())
+    }
+
+    fn joined(header: &str, payload: &str, signature: &[u8]) -> String {
+        format!("{header}.{payload}.{}", URL_SAFE_NO_PAD.encode(signature))
+    }
+
     #[test]
     fn a_statement_verifies_only_with_its_key_and_kind() {
         let (signer, other) = (key(), key());
         let kid = FederationKeyId::new();
-        let claims = Claims {
-            said: "hello".into(),
-        };
-        let token = sign("test", kid, &signer, &claims);
+        let token = sign("test", kid, &signer, &claims()).unwrap();
         let read = parse(&token).unwrap();
-        let public = signer.public_key().as_ref();
-        assert_eq!(read.verify::<Claims>("test", public).unwrap(), claims);
+        let public = signer.public_key();
+        assert_eq!(read.verify::<Claims>("test", public).unwrap(), claims());
         assert_eq!(read.verify::<Claims>("other", public), Err(JwsError::Type));
         assert_eq!(
-            read.verify::<Claims>("test", other.public_key().as_ref()),
+            read.verify::<Claims>("test", other.public_key()),
             Err(JwsError::Signature)
         );
     }
@@ -155,24 +182,103 @@ mod tests {
     #[test]
     fn a_changed_statement_does_not_verify() {
         let signer = key();
-        let token = sign(
-            "test",
-            FederationKeyId::new(),
-            &signer,
-            &Claims { said: "a".into() },
-        );
-        let (header, rest) = token.split_once('.').unwrap();
-        let (_, signature) = rest.split_once('.').unwrap();
-        let forged = format!(
-            "{header}.{}.{signature}",
-            URL_SAFE_NO_PAD.encode(br#"{"said":"b"}"#)
+        let token = sign("test", FederationKeyId::new(), &signer, &claims()).unwrap();
+        let (header, _, signature) = parts(&token);
+        let forged = joined(
+            header,
+            &URL_SAFE_NO_PAD.encode(br#"{"said":"b"}"#),
+            &signature,
         );
         assert_eq!(
             parse(&forged)
                 .unwrap()
-                .verify::<Claims>("test", signer.public_key().as_ref()),
+                .verify::<Claims>("test", signer.public_key()),
             Err(JwsError::Signature)
         );
         assert_eq!(parse("a.b").unwrap_err(), JwsError::Malformed);
+    }
+
+    /// Two keys sign the same statement, and a signature is spliced from one half of each:
+    /// each half is a valid signature of the statement by its own key, and the whole verifies
+    /// with neither key.
+    #[test]
+    fn a_statement_with_only_one_valid_half_is_refused() {
+        let (signer, other) = (key(), key());
+        let kid = FederationKeyId::new();
+        let ours = sign("test", kid, &signer, &claims()).unwrap();
+        let theirs = sign("test", kid, &other, &claims()).unwrap();
+        let (header, payload, our_signature) = parts(&ours);
+        let (_, _, their_signature) = parts(&theirs);
+        assert_eq!(parts(&theirs).0, header);
+        let split = composite::SIGNATURE_LEN - 64;
+        let only_ed25519 = [&their_signature[..split], &our_signature[split..]].concat();
+        let only_ml_dsa = [&our_signature[..split], &their_signature[split..]].concat();
+        for signature in [only_ed25519, only_ml_dsa] {
+            let token = joined(header, payload, &signature);
+            for key in [&signer, &other] {
+                assert_eq!(
+                    parse(&token)
+                        .unwrap()
+                        .verify::<Claims>("test", key.public_key()),
+                    Err(JwsError::Signature)
+                );
+            }
+        }
+        let token = joined(header, payload, &our_signature);
+        assert!(
+            parse(&token)
+                .unwrap()
+                .verify::<Claims>("test", signer.public_key())
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_changed_header_does_not_verify() {
+        let signer = key();
+        let token = sign("test", FederationKeyId::new(), &signer, &claims()).unwrap();
+        let (_, payload, signature) = parts(&token);
+        let header = Header {
+            alg: ALGORITHM.into(),
+            typ: "test".into(),
+            kid: FederationKeyId::new(),
+        };
+        let forged = joined(&encode(&header), payload, &signature);
+        assert_eq!(
+            parse(&forged)
+                .unwrap()
+                .verify::<Claims>("test", signer.public_key()),
+            Err(JwsError::Signature)
+        );
+    }
+
+    #[test]
+    fn a_statement_of_another_algorithm_is_refused_before_its_signature_is_read() {
+        let signer = key();
+        let token = sign("test", FederationKeyId::new(), &signer, &claims()).unwrap();
+        let (_, payload, signature) = parts(&token);
+        for alg in ["EdDSA", "ML-DSA-65", "ML-DSA-44-Ed25519", "none", ""] {
+            let header = Header {
+                alg: alg.into(),
+                typ: "test".into(),
+                kid: FederationKeyId::new(),
+            };
+            let token = joined(&encode(&header), payload, &signature);
+            assert_eq!(parse(&token).unwrap_err(), JwsError::Algorithm, "{alg}");
+        }
+    }
+
+    #[test]
+    fn a_statement_too_long_is_not_read() {
+        let signer = key();
+        let fits = Claims {
+            said: "a".repeat(MAX_LENGTH / 2),
+        };
+        assert!(parse(&sign("test", FederationKeyId::new(), &signer, &fits).unwrap()).is_ok());
+        let long = Claims {
+            said: "a".repeat(MAX_LENGTH),
+        };
+        let token = sign("test", FederationKeyId::new(), &signer, &long).unwrap();
+        assert_eq!(parse(&token).unwrap_err(), JwsError::Malformed);
     }
 }

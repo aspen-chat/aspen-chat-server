@@ -1,7 +1,7 @@
 # Identity and keys
 
-A deployment is its domain and an Ed25519 key pair. It publishes both, with its gates, in a document
-other deployments read.
+A deployment is its domain and a key pair of ML-DSA-65 and Ed25519 together. It publishes both, with
+its gates, in a document other deployments read.
 
 ## Where it lives
 
@@ -10,7 +10,8 @@ other deployments read.
 | Domains               | `app::federation::Domain` (`parse`, `blocked_by`) |
 | Keys and rotation     | `app::federation::keys`, table `federation_key`   |
 | The document          | `DeploymentDocument`, `GET /.well-known/aspen`    |
-| Signing and verifying | `aws-lc-rs`                                       |
+| The key pair          | `aspen_federation_core::composite` (`aws-lc-rs`)  |
+| Signing and verifying | `aspen_federation_core::jws`                      |
 
 ## The domain
 
@@ -30,7 +31,17 @@ pinned in the deployment settings as `federation_domain`; see
 
 ## The key
 
-- The key pair is Ed25519, in `federation_key`.
+- The key pair is ML-DSA-65 and Ed25519 together, composed as RFC 10073 composes
+  `id-MLDSA65-Ed25519-SHA512`, in `federation_key`:
+  - the public key is the ML-DSA-65 public key followed by the Ed25519 one, 1984 bytes;
+  - the private key is the two 32-byte seeds, ML-DSA-65's first;
+  - a signature is an ML-DSA-65 signature followed by an Ed25519 one, 3373 bytes, both of the same
+    message representative (the prefix, label, and SHA-512 of what is signed), and verifies only
+    when both halves do.
+- The ML-DSA-65 half is signed with the empty context string, which is all `aws-lc-rs` offers, where
+  RFC 10073 passes its label; `spec/federation.md` says exactly what is signed.
+- The document names the algorithm of each key, `ML-DSA-65-Ed25519`, and statements name it as their
+  `alg`. A key of any other algorithm, an Ed25519 key alone among them, is never used.
 - The current key is the one not retired.
 - It is made by the first server to start with a domain, with `aws-lc-rs`, which also signs and
   verifies.
@@ -63,5 +74,5 @@ How other deployments follow a handover, or suspend this one, is in
 
 ## Fingerprints
 
-Fingerprints are `SHA256:` followed by the key's SHA-256 digest in base64, as SSH prints them.
-`federation accept-key` takes one.
+Fingerprints are `SHA256:` followed by the SHA-256 digest of the key's 1984 bytes, both halves, in
+base64, as SSH prints them. `federation accept-key` takes one.

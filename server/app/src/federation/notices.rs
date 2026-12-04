@@ -269,10 +269,8 @@ pub async fn deliver_step(state: &GlobalServerContext, job: &Claimed) -> crate::
         return Ok(Outcome::Done);
     };
     let now = Utc::now();
-    let notice = jws::sign(
+    let notice = key.sign(
         NOTICE_TYPE,
-        key.id,
-        &key.pair,
         &Notice {
             iss: here,
             aud: to.clone(),
@@ -282,7 +280,7 @@ pub async fn deliver_step(state: &GlobalServerContext, job: &Claimed) -> crate::
             jti: Uuid::new_v4(),
             about,
         },
-    );
+    )?;
     let url = format!("https://{to}{}{NOTICES_PATH}", aspen_wire::API_PREFIX);
     let body = serde_json::json!({ "notice": notice });
     let failure = match state.federation_client.post(&url).json(&body).send().await {

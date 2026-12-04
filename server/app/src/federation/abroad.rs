@@ -12,7 +12,7 @@
 use crate::context::GlobalServerContext;
 use crate::federation::keys::signing_key;
 use crate::federation::received::{Received, Senders, Statement, invalid, receive, refused};
-use crate::federation::{Direction, Domain, Subject, admits, jws, lists_of, own_domain};
+use crate::federation::{Direction, Domain, Subject, admits, lists_of, own_domain};
 use crate::login::{Session, SignInMethod, issue_session};
 use crate::t;
 use crate::two_factor::Caller;
@@ -182,10 +182,8 @@ pub async fn issue(
         .ok_or(crate::Error::FederationRefused(t!("federationOff")))?;
     let now = Utc::now();
     let expires_at = now + ASSERTION_LIFETIME;
-    let assertion = jws::sign(
+    let assertion = key.sign(
         ASSERTION_TYPE,
-        key.id,
-        &key.pair,
         &Assertion {
             iss: home,
             aud: audience.clone(),
@@ -204,7 +202,7 @@ pub async fn issue(
                 public_email: user.public_email.clone(),
             },
         },
-    );
+    )?;
     conn.transaction(|conn| {
         async move {
             // A row it made has no deleting transaction (`xmax`) yet; one it updated has.

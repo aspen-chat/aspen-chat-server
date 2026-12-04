@@ -399,8 +399,7 @@ pub fn refused(from: &Domain, direction: Direction) -> crate::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aws_lc_rs::rand::SystemRandom;
-    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+    use crate::federation::composite;
 
     #[derive(serde::Serialize, Deserialize)]
     struct Claims {
@@ -427,16 +426,15 @@ mod tests {
         }
     }
 
-    fn key() -> Ed25519KeyPair {
-        let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
-        Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap()
+    fn key() -> composite::KeyPair {
+        composite::KeyPair::generate().unwrap().1
     }
 
     #[test]
     fn only_a_signature_of_another_key_leaves_a_statement_to_another_key() {
         let from = Domain::parse("b.example").unwrap();
         let (signer, other) = (key(), key());
-        let (public, kid) = (signer.public_key().as_ref(), crate::FederationKeyId::new());
+        let (public, kid) = (signer.public_key(), crate::FederationKeyId::new());
         let claims = Claims {
             iss: from.clone(),
             jti: Uuid::now_v7(),
@@ -446,21 +444,21 @@ mod tests {
             _ => panic!("not refused"),
         };
 
-        let token = jws::sign(Claims::TYPE, kid, &signer, &claims);
+        let token = jws::sign(Claims::TYPE, kid, &signer, &claims).unwrap();
         let statement = jws::parse(&token).unwrap();
         let read = signed_with::<Claims>(&from, &statement, public).unwrap();
         assert_eq!(read.map(|claims| claims.jti), Some(claims.jti));
-        let read = signed_with::<Claims>(&from, &statement, other.public_key().as_ref());
+        let read = signed_with::<Claims>(&from, &statement, other.public_key());
         assert!(matches!(read, Ok(None)));
 
-        let token = jws::sign("aspen-other+jwt", kid, &signer, &claims);
+        let token = jws::sign("aspen-other+jwt", kid, &signer, &claims).unwrap();
         let statement = jws::parse(&token).unwrap();
         assert_eq!(
             reason(signed_with::<Claims>(&from, &statement, public)),
             t!("statementWrongKind", domain = from.as_str())
         );
 
-        let token = jws::sign(Claims::TYPE, kid, &signer, &serde_json::json!({"iss": 1}));
+        let token = jws::sign(Claims::TYPE, kid, &signer, &serde_json::json!({"iss": 1})).unwrap();
         let statement = jws::parse(&token).unwrap();
         assert_eq!(
             reason(signed_with::<Claims>(&from, &statement, public)),
@@ -468,7 +466,7 @@ mod tests {
         );
         // Unreadable claims under a signature that is not this key's say nothing of the
         // sender: another key may have signed them.
-        let read = signed_with::<Claims>(&from, &statement, other.public_key().as_ref());
+        let read = signed_with::<Claims>(&from, &statement, other.public_key());
         assert!(matches!(read, Ok(None)));
     }
 

@@ -487,13 +487,13 @@ mod tests {
              ('offered.prune.test', 'firstContact', now() - interval '60 days', NULL),
              ('added.prune.test', 'administrator', now() - interval '60 days', NULL),
              ('listed.prune.test', 'firstContact', now() - interval '60 days', NULL);
-             UPDATE federated_deployment SET public_key = decode(repeat('01', 32), 'hex'),
+             UPDATE federated_deployment SET public_key = decode(repeat('01', 1984), 'hex'),
                  first_contact_at = now() - interval '60 days',
                  last_contact_at = now() - interval '40 days'
                  WHERE domain LIKE '%.prune.test' AND domain <> 'never.prune.test';
              UPDATE federated_deployment SET last_contact_at = now() - interval '2 days'
                  WHERE domain = 'recent.prune.test';
-             UPDATE federated_deployment SET offered_key = decode(repeat('02', 32), 'hex'), offered_key_at = now()
+             UPDATE federated_deployment SET offered_key = decode(repeat('02', 1984), 'hex'), offered_key_at = now()
                  WHERE domain = 'offered.prune.test';
              INSERT INTO federation_list_entry (domain, list) VALUES ('listed.prune.test', 'usersImmigrationAllow');",
         )

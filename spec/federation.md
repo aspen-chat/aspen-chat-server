@@ -16,10 +16,21 @@ too, are described by those two.
   domain, its keys (the current one first, then those it replaced within the handover window, each
   with the handover that vouches for it), its gates, its `protocol`, and its `software`. A reader
   follows handovers through no more than the first sixteen keys a document lists, so a deployment
-  lists at most that many.
-- **Signed statements**: compact JWS (RFC 7515) with EdDSA over Ed25519 (RFC 8037), at most 16 KiB
-  (16384 bytes) each, since a reader refuses a longer one. The header's `typ` names the kind, and a
-  verifier checks it, so no statement passes for another:
+  lists at most that many. Each key names its `algorithm`; the one there is, `ML-DSA-65-Ed25519`, is
+  a key of 1984 bytes in unpadded base64url, the ML-DSA-65 public key (FIPS 204, 1952 bytes)
+  followed by the Ed25519 one (RFC 8032, 32 bytes), as RFC 10073 serializes its
+  `id-MLDSA65-Ed25519-SHA512` keys. A reader uses no key of an algorithm it does not know, and the
+  current key (the first) must be one it knows. A reader reads at most 256 KiB of a document.
+- **Signed statements**: compact JWS (RFC 7515) with `alg` `ML-DSA-65-Ed25519`, named as
+  draft-ietf-jose-pq-composite-sigs-07 names its composite algorithms, at most 24 KiB (24576 bytes)
+  each, since a reader refuses a longer one. The signature is 3373 bytes, an ML-DSA-65 signature
+  (3309 bytes) followed by an Ed25519 one (64 bytes), each over the same message representative
+  `M'`: the ASCII `CompositeAlgorithmSignatures2025`, the ASCII label
+  `COMPSIG-MLDSA65-Ed25519-SHA512`, a zero byte (the length of an empty context), and the SHA-512 of
+  the JWS signing input, as RFC 10073 builds it. The ML-DSA-65 half is signed with the empty context
+  string, where RFC 10073 passes the label, so these signatures are not RFC 10073's. A verifier
+  accepts a statement only when both halves verify with the key it pinned. The header's `typ` names
+  the kind, and a verifier checks it, so no statement passes for another:
   - `aspen-assertion+jwt`: a home deployment says who one of its users is, how they signed in, and
     their profile, to one other deployment (`aud`), for at most five minutes, once (`jti`).
   - `aspen-key-handover+jwt`: a deployment's outgoing key vouches for its next.

@@ -58,8 +58,8 @@ const LIFETIME: Duration = Duration::minutes(2);
 /// request and answer alike, within the longest statement any version of Aspen reads
 /// (`jws::MAX_LENGTH`). A user takes 68 bytes of an answer (`{"sub":"…","standing":"refused"},`)
 /// and base64 makes that 91; the two domains, the other claims, the header, and the signature
-/// take at most about 1.3 KiB more. At 128 users an answer is at most about 12.4 KiB, which
-/// leaves room for standings a newer home names at greater length.
+/// (4,498 bytes of it) take at most about 5.3 KiB more. At 128 users an answer is at most about
+/// 16.7 KiB, which leaves room for standings a newer home names at greater length.
 pub const MAX_USERS: usize = 128;
 /// The largest answer read: its statement, and the JSON around it.
 const MAX_ANSWER_BYTES: usize = jws::MAX_LENGTH + 1024;
@@ -141,7 +141,7 @@ async fn sign<T: Serialize>(
     let key = signing_key(conn).await?.ok_or_else(|| {
         crate::Error::Config(config::ConfigError::Message("no federation key yet".into()))
     })?;
-    Ok(jws::sign(typ, key.id, &key.pair, claims))
+    key.sign(typ, claims)
 }
 
 // ---------------------------------------------------------------------------
@@ -697,10 +697,8 @@ async fn confirm_home(
         let answer = if reached {
             asked = true;
             let now = Utc::now();
-            let request = jws::sign(
+            let request = context.key.sign(
                 REQUEST_TYPE,
-                context.key.id,
-                &context.key.pair,
                 &StandingRequest {
                     iss: context.here.clone(),
                     aud: home.clone(),
@@ -709,7 +707,7 @@ async fn confirm_home(
                     jti: Uuid::new_v4(),
                     users: chunk.iter().map(|due| due.home_id).collect(),
                 },
-            );
+            )?;
             // Each chunk has its own time to be answered in, so a home with many users here is
             // not taken as unreached for the time its earlier chunks took.
             match tokio::time::timeout(BUDGET, ask(state, home, request)).await {
@@ -989,8 +987,7 @@ async fn end_stay(
 mod tests {
     use super::*;
     use crate::FederationKeyId;
-    use aws_lc_rs::rand::SystemRandom;
-    use aws_lc_rs::signature::Ed25519KeyPair;
+    use crate::federation::composite;
 
     /// The longest domain there can be: a 253-byte name and a five-digit port.
     fn longest_domain(first: char) -> Domain {
@@ -1007,8 +1004,7 @@ mod tests {
 
     #[test]
     fn the_largest_request_and_answer_fit_in_a_statement() {
-        let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
-        let key = Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap();
+        let (_, key) = composite::KeyPair::generate().unwrap();
         let (asker, home) = (longest_domain('a'), longest_domain('e'));
         assert_eq!(asker.as_str().len(), 259);
         let users: Vec<Uuid> = (0..MAX_USERS).map(|_| Uuid::new_v4()).collect();
@@ -1025,7 +1021,8 @@ mod tests {
                 jti: Uuid::new_v4(),
                 users: users.clone(),
             },
-        );
+        )
+        .unwrap();
         let answer = jws::sign(
             ANSWER_TYPE,
             FederationKeyId::new(),
@@ -1044,7 +1041,8 @@ mod tests {
                     })
                     .collect(),
             },
-        );
+        )
+        .unwrap();
         assert!(jws::parse(&request).is_ok(), "{} bytes", request.len());
         assert!(jws::parse(&answer).is_ok(), "{} bytes", answer.len());
         // Room to spare for standings with names up to 16 bytes longer.

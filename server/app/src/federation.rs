@@ -1,6 +1,7 @@
 //! Federation: this deployment among others. A deployment is known by its domain
-//! ([`Domain`]) and proves what it says with an Ed25519 key pair, whose public half it
-//! publishes at `https://{domain}/.well-known/aspen` ([`DeploymentDocument`]) with its policy.
+//! ([`Domain`]) and proves what it says with a key pair of ML-DSA-65 and Ed25519 together
+//! ([`composite`]), whose public half it publishes at `https://{domain}/.well-known/aspen`
+//! ([`DeploymentDocument`]) with its policy.
 //!
 //! The policy is two gates each for users and for bots (deployment settings): who may
 //! go from here to other deployments (emigration) and who may come here from them
@@ -14,6 +15,7 @@
 //! deployment's offered key until an administrator accepts it ([`accept_key`]).
 
 pub mod abroad;
+pub use aspen_federation_core::composite;
 pub mod contact;
 pub mod directory;
 pub mod domain;

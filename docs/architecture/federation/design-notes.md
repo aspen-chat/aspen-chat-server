@@ -117,7 +117,7 @@ Why federation works as it does. The how is in the [Federation pages](index.md).
 - **No pooled connection is held while waiting on a home.**
 - **A failing home is backed off, but the grace still applies.** Its users lose their sessions at
   `standing_grace_seconds` however long the back-off.
-- **Requests name at most 128 users.** So a request and its answer fit within the 16 KiB a statement
+- **Requests name at most 128 users.** So a request and its answer fit within the 24 KiB a statement
   may be. See [Standing](standing.md#limits).
 - **A home answers only for users who signed in at the asker, and `refused` for any other id.** So
   an answer reveals nothing of accounts the asker was never given.

@@ -98,7 +98,7 @@ impl Software {
 }
 
 /// Every payload one deployment sends another, as `federation_schema.json` describes them: the
-/// document each publishes, and the claims of the statements it signs (compact JWS, EdDSA,
+/// document each publishes, and the claims of the statements it signs (compact JWS, `ML-DSA-65-Ed25519`,
 /// each kind with its own `typ`). Never instantiated, as `EventStreamProtocol` is not.
 #[derive(JsonSchema)]
 #[serde(rename_all = "camelCase")]

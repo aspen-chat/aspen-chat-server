@@ -1,5 +1,10 @@
 # Keys
 
+A deployment's key is ML-DSA-65 and Ed25519 together (`ML-DSA-65-Ed25519`): everything it signs for
+other deployments carries both signatures, and is believed only when both verify. A deployment whose
+key is of any other kind is refused (see
+[`deploymentUnreachable`](../troubleshooting/federation.md#deploymentunreachable)).
+
 ## Other deployments' keys
 
 The first time this deployment reads another's document, it remembers that deployment's key. From
