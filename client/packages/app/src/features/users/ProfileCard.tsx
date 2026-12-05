@@ -72,7 +72,8 @@ import { UserMenu } from "@/features/users/UserMenu";
  * except for a holder of Message any user, who reaches anyone. The system account's card offers
  * none of these: it sends notices, and is not messaged, called, blocked, or reported. What the
  * deployment's plugins say about the person shows beneath who they are, and a plugin's own
- * account names its plugin. `extra`, when given, is a plane of its own at the end.
+ * account names its plugin. Their picture spans the card beside its menu, with their names
+ * beneath it. `extra`, when given, is a plane of its own at the end.
  */
 export function ProfileCard({ user, extra }: { user: User; extra?: ReactNode }) {
   const m = useMessages();
@@ -90,29 +91,9 @@ export function ProfileCard({ user, extra }: { user: User; extra?: ReactNode }) 
   return (
     <div className="flex w-72 flex-col gap-2 p-2">
       <div className={planeClass}>
-        <div className="flex items-center gap-3">
-          <AvatarZoom name={name} iconId={user.icon} />
+        <div className="flex items-start gap-1">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-base font-semibold" style={{ color: nameColor }}>
-                {name}
-              </span>
-              {user.bot && <BotBadge />}
-              {user.system && <SystemBadge />}
-            </div>
-            {nickname !== undefined && (
-              <div className="truncate text-sm">{displayNameOf(user)}</div>
-            )}
-            <div className="truncate text-sm text-ink-muted">
-              {handleOf(user)}
-              {user.pronouns != null && <span> · {user.pronouns}</span>}
-            </div>
-            {blocked && (
-              <div className="mt-0.5 flex items-center gap-1 text-xs font-medium text-ink-faint">
-                <ProhibitIcon size={12} aria-hidden="true" />
-                {m.blocking.blocked}
-              </div>
-            )}
+            <Avatar name={name} iconId={user.icon} size="fill" />
           </div>
           <MoreActions
             user={user}
@@ -120,6 +101,26 @@ export function ProfileCard({ user, extra }: { user: User; extra?: ReactNode }) 
             communityId={communityId ?? null}
             channelId={channelId ?? null}
           />
+        </div>
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-base font-semibold" style={{ color: nameColor }}>
+              {name}
+            </span>
+            {user.bot && <BotBadge />}
+            {user.system && <SystemBadge />}
+          </div>
+          {nickname !== undefined && <div className="truncate text-sm">{displayNameOf(user)}</div>}
+          <div className="truncate text-sm text-ink-muted">
+            {handleOf(user)}
+            {user.pronouns != null && <span> · {user.pronouns}</span>}
+          </div>
+          {blocked && (
+            <div className="mt-0.5 flex items-center gap-1 text-xs font-medium text-ink-faint">
+              <ProhibitIcon size={12} aria-hidden="true" />
+              {m.blocking.blocked}
+            </div>
+          )}
         </div>
         {user.plugin != null ? (
           <PluginAccount pluginId={user.plugin} />
@@ -194,65 +195,6 @@ export function ProfileCard({ user, extra }: { user: User; extra?: ReactNode }) 
         </div>
       )}
     </div>
-  );
-}
-
-/** How long the pointer rests on the card's picture before it opens larger, as a tooltip waits. */
-const ZOOM_HOVER_DELAY_MS = 400;
-
-/**
- * The card's picture, which opens four times as large in a popover of its own when the pointer
- * rests on it or when it is clicked or tapped. That popover is a child of the card's, so it goes
- * when the card does, and a click anywhere else, the card included, puts it away. Initials are
- * not worth enlarging, so a user without an icon gets the picture alone.
- */
-function AvatarZoom({ name, iconId }: { name: string; iconId: string | null | undefined }) {
-  const m = useMessages();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const hover = useRef<number | undefined>(undefined);
-  const [open, setOpen] = useState(false);
-  useEffect(
-    () => () => {
-      window.clearTimeout(hover.current);
-    },
-    [],
-  );
-  if (iconId == null) {
-    return <Avatar name={name} iconId={iconId} size="lg" />;
-  }
-  return (
-    <>
-      <Button
-        ref={trigger}
-        aria-label={format(m.profile.enlargePicture, { name })}
-        onHoverStart={() => {
-          hover.current = window.setTimeout(() => {
-            setOpen(true);
-          }, ZOOM_HOVER_DELAY_MS);
-        }}
-        onHoverEnd={() => {
-          window.clearTimeout(hover.current);
-        }}
-        onPress={() => {
-          window.clearTimeout(hover.current);
-          setOpen(true);
-        }}
-        className="shrink-0 cursor-zoom-in rounded-full outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-      >
-        <Avatar name={name} iconId={iconId} size="lg" />
-      </Button>
-      <Popover
-        triggerRef={trigger}
-        isOpen={open}
-        onOpenChange={setOpen}
-        placement="bottom start"
-        className="rounded-lg border border-line bg-surface p-2 shadow-lg"
-      >
-        <Dialog aria-label={format(m.profile.pictureLabel, { name })} className="outline-none">
-          <Avatar name={name} iconId={iconId} size="xl" />
-        </Dialog>
-      </Popover>
-    </>
   );
 }
 

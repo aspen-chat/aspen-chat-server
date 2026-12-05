@@ -49,14 +49,12 @@ Profiles are fields on the user record.
 
 `ProfileCard.tsx` is the card any user control opens.
 
-### The picture, larger
+### The picture
 
-The card's picture of a user with an icon is a button (`AvatarZoom`) that opens the picture four
-times as large (`Avatar`'s `xl`, 12rem to the card's 3rem) in a popover of its own, when the pointer
-rests on it for as long as a tooltip waits (`ZOOM_HOVER_DELAY_MS`), or when it is clicked, tapped,
-or pressed from the keyboard. The popover is rendered inside the card's, so it goes when the card
-does; it is modal, so the first click anywhere else, on the card or beyond it, puts it away and does
-nothing more, and Escape puts it away before the card. Initials are not enlarged.
+The card's picture (`Avatar`'s `fill`) is a square as wide as the card's first plane less its menu
+button, which stands beside it at the top; the user's names, handle, and pronouns are beneath it.
+Icons are stored fitted within 512 pixels ([icons.md](../../../docs/architecture/icons.md)), which
+is sharp at that size on a screen of two device pixels to one. The picture opens nothing.
 
 ### Roles on the card
 

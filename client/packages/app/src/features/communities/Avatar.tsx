@@ -8,7 +8,7 @@ import { initials } from "@/features/communities/initials";
  * with the initials of their name. Icons are records fetched by id on demand; while the record
  * or its picture is on its way the circle pulses as a skeleton, so the initials never flash
  * before a picture replaces them. An icon that is gone, or whose picture will not load, shows
- * the initials.
+ * the initials. `fill` takes the width of what holds it, as a square.
  */
 export function Avatar({
   name,
@@ -17,7 +17,7 @@ export function Avatar({
 }: {
   name: string;
   iconId?: string | null | undefined;
-  size?: "xs" | "sm" | "md" | "lg" | "xl";
+  size?: "xs" | "sm" | "md" | "lg" | "fill";
 }) {
   const icon = useIcon(iconId ?? undefined);
   const src = mediaUrl(icon?.downloadUrl);
@@ -27,7 +27,7 @@ export function Avatar({
   // Initials fill a circle of a set size, so they keep their size however large the text
   // around them is drawn (`type-scale` in `styles.css`).
   const dimensions = {
-    xl: "h-48 w-48 text-[4rem]",
+    fill: "aspect-square w-full text-[4.5rem]",
     lg: "h-12 w-12 text-[1rem]",
     md: "h-11 w-11 text-[0.9375rem]",
     sm: "h-7 w-7 text-[0.75rem]",
