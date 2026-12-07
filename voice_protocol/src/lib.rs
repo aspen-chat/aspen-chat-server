@@ -9,7 +9,7 @@
 //! WebSocket.
 //!
 //! The mobile apps' call engine (`voice_client`) needs [`signal`] alone, so [`control`] (NATS,
-//! and the limits' bucket names) and [`token`] (Ed25519 and HMAC) are each behind a feature of
+//! and the limits' bucket names) and [`token`] (ML-DSA-44 and HMAC) are each behind a feature of
 //! the same name, both on by default; a phone's build turns the defaults off and links neither.
 
 #[cfg(feature = "control")]

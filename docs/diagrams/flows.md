@@ -57,7 +57,7 @@ sequenceDiagram
     C->>A: POST /api/v1/channels/{channel}/voice/join
     A->>A: permissions, choose candidates
     A->>K: note the servers offered
-    A-->>C: join token (Ed25519), candidates, grants
+    A-->>C: join token (ML-DSA-44), candidates, grants
     C->>V: GET /health on each candidate, nearest first
     C->>V: WebSocket GET /ws: identify with the token
     V->>V: verify the token, use it once

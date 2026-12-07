@@ -75,7 +75,7 @@ pub struct TokenKeyRequest {
 pub struct TokenKey {
     /// `token::key_id` of the key, as the tokens it signs name it.
     pub key_id: String,
-    /// The Ed25519 public key, base64url without padding.
+    /// The raw ML-DSA-44 public key (1312 bytes), base64url without padding.
     pub public_key: String,
     /// Whether the id the `TokenKeyRequest` named is a registered voice server; absent when the
     /// request named none or the answering API server could not tell.

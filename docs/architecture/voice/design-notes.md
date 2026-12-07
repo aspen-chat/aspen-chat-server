@@ -11,8 +11,18 @@ Why the voice pieces are shaped as they are. The how is in the [voice pages](ind
 
 ## Join tokens
 
-- **Tokens are signed with an Ed25519 key, and voice servers hold only the public half.** A voice
+- **Tokens are signed with an asymmetric key, and voice servers hold only the public half.** A voice
   server can check tokens but never make one. ([Join tokens](join-tokens.md))
+- **The key is ML-DSA-44, alone, not a hybrid with a classical curve.** A forged token joins any
+  call, and signatures over 256-bit elliptic curves, Ed25519 among them, can no longer be trusted
+  against someone holding the public key, while ML-DSA's can. A hybrid guards against a flaw in the
+  new algorithm while it is young, which matters for keys others pin for years; this key is
+  internal, its public half is never published, and a token lives a minute, so a replacement
+  algorithm would be a key change away. ML-DSA-44 is the smallest parameter set, and its 2420-byte
+  signature still fits every place a token travels. ([Join tokens](join-tokens.md#size))
+- **One algorithm.** API servers and voice servers are upgraded together
+  ([Upgrading](../../operators/installing/upgrading.md)), so a voice server never needs to check a
+  token signed any other way, and accepting one would leave a forgeable path open.
 - **The public half is fetched over NATS from the API servers' queue group.** Only the API servers
   may publish to a voice server's inbox, so the answer is theirs. Asking again for an unknown key is
   capped at once every five seconds.

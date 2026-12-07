@@ -1,8 +1,15 @@
 //! The join token: what a client presents to a voice server to prove the API server let it
-//! into a channel. The API servers sign it with an Ed25519 key of their own (`sign`), whose
-//! public half the voice servers ask them for over NATS (`control::TOKEN_KEY_SUBJECT`), so a
-//! voice server can check a token but never make one. A voice server given `token_secret` also
-//! takes the shared-secret form (`verify_shared`).
+//! into a channel. The API servers sign it with an ML-DSA-44 key of their own (`SigningKey`,
+//! `sign`), whose public half the voice servers ask them for over NATS
+//! (`control::TOKEN_KEY_SUBJECT`), so a voice server can check a token but never make one. A
+//! voice server given `token_secret` also takes the shared-secret form (`verify_shared`).
+//!
+//! ML-DSA-44 is the one algorithm: a token signed any other way, with an Ed25519 key among
+//! them, is refused. Its signature is 2420 bytes, so a signed token naming one server is about
+//! 3.7 KB of text and each further server adds 52 bytes (4.2 KB at `[voice] candidate_limit`'s
+//! default of ten). It travels only in the join offer's JSON body and the `identify` frame,
+//! never in a URL or a header, and the frame is far below the voice server's
+//! `max_message_bytes`.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -82,6 +89,44 @@ pub enum TokenError {
     Used,
 }
 
+/// The key the API servers sign join tokens with: ML-DSA-44 (FIPS 204), in its pure form.
+pub struct SigningKey(aws_lc_rs::signature::PqdsaKeyPair);
+
+impl std::fmt::Debug for SigningKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SigningKey(..)")
+    }
+}
+
+impl SigningKey {
+    pub fn generate() -> Result<Self, aws_lc_rs::error::Unspecified> {
+        aws_lc_rs::signature::PqdsaKeyPair::generate(&aws_lc_rs::signature::ML_DSA_44_SIGNING)
+            .map(Self)
+    }
+
+    /// Reads a key from its PKCS #8 document, refusing one of any algorithm but ML-DSA-44.
+    pub fn from_pkcs8(document: &[u8]) -> Result<Self, aws_lc_rs::error::KeyRejected> {
+        aws_lc_rs::signature::PqdsaKeyPair::from_pkcs8(
+            &aws_lc_rs::signature::ML_DSA_44_SIGNING,
+            document,
+        )
+        .map(Self)
+    }
+
+    /// The key as a PKCS #8 document holding its 32-byte seed, which `from_pkcs8` reads.
+    pub fn to_pkcs8(&self) -> Result<Vec<u8>, aws_lc_rs::error::Unspecified> {
+        self.0
+            .to_pkcs8v1()
+            .map(|document| document.as_ref().to_vec())
+    }
+
+    /// The public half, raw (1312 bytes), as `verify` takes it and `key_id` names it.
+    pub fn public_key(&self) -> &[u8] {
+        use aws_lc_rs::signature::KeyPair;
+        self.0.public_key().as_ref()
+    }
+}
+
 /// Names a signing key by its public half: the first twelve bytes of its SHA-256, base64url.
 /// A token names the key it is signed with by this, so a voice server finds which key to verify
 /// it with (`control::TokenKey`).
@@ -91,17 +136,21 @@ pub fn key_id(public_key: &[u8]) -> String {
 }
 
 /// Signs `claims` with the API servers' join token key: the key's id, the base64url claims, and
-/// the base64url Ed25519 signature of the first two parts as they stand, joined by dots.
-pub fn sign(claims: &JoinClaims, key: &aws_lc_rs::signature::Ed25519KeyPair) -> String {
-    use aws_lc_rs::signature::KeyPair;
+/// the base64url ML-DSA-44 signature of the first two parts as they stand, joined by dots.
+pub fn sign(
+    claims: &JoinClaims,
+    key: &SigningKey,
+) -> Result<String, aws_lc_rs::error::Unspecified> {
     let payload = serde_json::to_vec(claims).expect("claims serialize");
     let signed = format!(
         "{}.{}",
-        key_id(key.public_key().as_ref()),
+        key_id(key.public_key()),
         URL_SAFE_NO_PAD.encode(payload)
     );
-    let signature = key.sign(signed.as_bytes());
-    format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature.as_ref()))
+    let mut signature = vec![0; key.0.algorithm().signature_len()];
+    let length = key.0.sign(signed.as_bytes(), &mut signature)?;
+    signature.truncate(length);
+    Ok(format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature)))
 }
 
 /// The id of the key `token` says it is signed with, or `None` when it is not a signed token
@@ -116,7 +165,7 @@ pub fn key_of(token: &str) -> Option<&str> {
     Some(key)
 }
 
-/// Verifies a signed `token` with `public_key`, the Ed25519 key its id names, for `server` at
+/// Verifies a signed `token` with `public_key`, the raw ML-DSA-44 key its id names, for `server` at
 /// time `now` (seconds since the Unix epoch), and returns its claims. The signature is checked
 /// before the claims are read.
 pub fn verify(
@@ -133,7 +182,7 @@ pub fn verify(
     let signature = URL_SAFE_NO_PAD
         .decode(signature)
         .map_err(|_| TokenError::Malformed)?;
-    aws_lc_rs::signature::UnparsedPublicKey::new(&aws_lc_rs::signature::ED25519, public_key)
+    aws_lc_rs::signature::UnparsedPublicKey::new(&aws_lc_rs::signature::ML_DSA_44, public_key)
         .verify(signed.as_bytes(), &signature)
         .map_err(|_| TokenError::BadSignature)?;
     let (_, payload) = signed.split_once('.').ok_or(TokenError::Malformed)?;
@@ -202,60 +251,196 @@ mod tests {
         }
     }
 
-    fn key() -> aws_lc_rs::signature::Ed25519KeyPair {
+    fn key() -> SigningKey {
+        SigningKey::generate().unwrap()
+    }
+
+    /// `token` with its claims replaced by `claims`, under the same key id and signature.
+    fn with_claims(token: &str, claims: &JoinClaims) -> String {
+        let (kid, rest) = token.split_once('.').unwrap();
+        let (_, signature) = rest.rsplit_once('.').unwrap();
+        format!(
+            "{kid}.{}.{signature}",
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap())
+        )
+    }
+
+    /// `token` with its signature replaced by `signature`.
+    fn with_signature(token: &str, signature: &[u8]) -> String {
+        let (signed, _) = token.rsplit_once('.').unwrap();
+        format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature))
+    }
+
+    fn signature_of(token: &str) -> Vec<u8> {
+        URL_SAFE_NO_PAD
+            .decode(token.rsplit_once('.').unwrap().1)
+            .unwrap()
+    }
+
+    #[test]
+    fn signed_tokens_round_trip() {
+        let key = key();
+        let public = key.public_key().to_vec();
+        assert_eq!(public.len(), 1312);
+        let claims = claims();
+        let token = sign(&claims, &key).unwrap();
+        assert_eq!(signature_of(&token).len(), 2420);
+        assert_eq!(key_of(&token), Some(key_id(&public).as_str()));
+        for server in &claims.servers {
+            assert_eq!(verify(&token, &public, *server, 999), Ok(claims.clone()));
+        }
+    }
+
+    #[test]
+    fn a_key_survives_its_document_and_no_other_algorithm_is_read() {
+        let key = key();
+        let document = key.to_pkcs8().unwrap();
+        let read = SigningKey::from_pkcs8(&document).unwrap();
+        assert_eq!(read.public_key(), key.public_key());
+        let token = sign(&claims(), &read).unwrap();
+        assert!(verify(&token, key.public_key(), claims_server(&token), 999).is_ok());
+        let ed25519 = aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8(
+            &aws_lc_rs::rand::SystemRandom::new(),
+        )
+        .unwrap();
+        assert!(SigningKey::from_pkcs8(ed25519.as_ref()).is_err());
+        let ml_dsa_65 =
+            aws_lc_rs::signature::PqdsaKeyPair::generate(&aws_lc_rs::signature::ML_DSA_65_SIGNING)
+                .unwrap()
+                .to_pkcs8v1()
+                .unwrap();
+        assert!(SigningKey::from_pkcs8(ml_dsa_65.as_ref()).is_err());
+    }
+
+    /// The first server a token names, read without checking it.
+    fn claims_server(token: &str) -> Uuid {
+        let payload = token.split('.').nth(1).unwrap();
+        let claims: JoinClaims =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
+        claims.servers[0]
+    }
+
+    #[test]
+    fn expired_tokens_and_other_servers_are_refused() {
+        let key = key();
+        let claims = claims();
+        let token = sign(&claims, &key).unwrap();
+        let server = claims.servers[0];
+        for now in [1_000, 1_001, i64::MAX] {
+            assert_eq!(
+                verify(&token, key.public_key(), server, now),
+                Err(TokenError::Expired)
+            );
+        }
+        assert_eq!(
+            verify(&token, key.public_key(), Uuid::now_v7(), 999),
+            Err(TokenError::WrongServer)
+        );
+        let mut nowhere = claims.clone();
+        nowhere.servers.clear();
+        assert_eq!(
+            verify(
+                &sign(&nowhere, &key).unwrap(),
+                key.public_key(),
+                server,
+                999
+            ),
+            Err(TokenError::WrongServer)
+        );
+    }
+
+    #[test]
+    fn another_keys_tokens_are_refused() {
+        let (key, other) = (key(), key());
+        let claims = claims();
+        let server = claims.servers[0];
+        let theirs = sign(&claims, &other).unwrap();
+        // Under its own id, which this key does not have.
+        assert_eq!(
+            verify(&theirs, key.public_key(), server, 999),
+            Err(TokenError::UnknownKey)
+        );
+        // Under this key's id: the signature is checked, not the id.
+        let (_, rest) = theirs.split_once('.').unwrap();
+        let kid = key_id(key.public_key());
+        assert_eq!(
+            verify(&format!("{kid}.{rest}"), key.public_key(), server, 999),
+            Err(TokenError::BadSignature)
+        );
+    }
+
+    #[test]
+    fn ed25519_tokens_are_refused() {
+        use aws_lc_rs::signature::KeyPair;
         let document = aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8(
             &aws_lc_rs::rand::SystemRandom::new(),
         )
         .unwrap();
-        aws_lc_rs::signature::Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap()
+        let ed25519 = aws_lc_rs::signature::Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap();
+        let public = ed25519.public_key().as_ref();
+        let claims = claims();
+        let signed = format!(
+            "{}.{}",
+            key_id(public),
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap())
+        );
+        let token = format!(
+            "{signed}.{}",
+            URL_SAFE_NO_PAD.encode(ed25519.sign(signed.as_bytes()).as_ref())
+        );
+        // Even checked against the Ed25519 key it names, as a voice server holding one would.
+        assert_eq!(
+            verify(&token, public, claims.servers[0], 999),
+            Err(TokenError::BadSignature)
+        );
     }
 
     #[test]
-    fn signed_tokens_round_trip_and_refuse_what_they_should() {
-        use aws_lc_rs::signature::KeyPair;
-        let (key, other) = (key(), key());
-        let public = key.public_key().as_ref().to_vec();
+    fn changed_claims_and_signatures_are_refused() {
+        let key = key();
+        let public = key.public_key();
         let claims = claims();
-        let token = sign(&claims, &key);
-        let server = claims.servers[1];
-        assert_eq!(key_of(&token), Some(key_id(&public).as_str()));
-        assert_eq!(verify(&token, &public, server, 999), Ok(claims.clone()));
-        assert_eq!(
-            verify(&token, &public, server, 1_000),
-            Err(TokenError::Expired)
-        );
-        assert_eq!(
-            verify(&token, other.public_key().as_ref(), server, 999),
-            Err(TokenError::UnknownKey)
-        );
-        assert_eq!(
-            verify(&token, &public, Uuid::now_v7(), 999),
-            Err(TokenError::WrongServer)
-        );
-        // Claims changed under the signature, or another key's signature under this key's id.
-        let (signed, _) = token.rsplit_once('.').unwrap();
-        let (kid, payload) = signed.split_once('.').unwrap();
-        let mut changed = claims.clone();
-        changed.speak = false;
-        let forged = format!(
-            "{kid}.{}.{}",
-            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&changed).unwrap()),
-            token.rsplit_once('.').unwrap().1
-        );
-        assert_eq!(
-            verify(&forged, &public, server, 999),
-            Err(TokenError::BadSignature)
-        );
-        let impostor = sign(&claims, &other);
-        let (_, rest) = impostor.split_once('.').unwrap();
-        assert_eq!(
-            verify(&format!("{kid}.{rest}"), &public, server, 999),
-            Err(TokenError::BadSignature)
-        );
-        assert_ne!(payload, "");
+        let token = sign(&claims, &key).unwrap();
+        let server = claims.servers[0];
+        let mut changes = Vec::new();
+        let mut speak = claims.clone();
+        speak.speak = false;
+        changes.push(speak);
+        let mut later = claims.clone();
+        later.expires_at = i64::MAX;
+        changes.push(later);
+        let mut someone = claims.clone();
+        someone.user = Uuid::now_v7();
+        changes.push(someone);
+        let mut elsewhere = claims.clone();
+        elsewhere.servers.push(Uuid::now_v7());
+        changes.push(elsewhere);
+        for changed in &changes {
+            assert_eq!(
+                verify(&with_claims(&token, changed), public, server, 999),
+                Err(TokenError::BadSignature)
+            );
+        }
+        let signature = signature_of(&token);
+        let mut flipped = signature.clone();
+        flipped[1000] ^= 1;
+        let mut longer = signature.clone();
+        longer.push(0);
+        for forged in [
+            &signature[..signature.len() - 1],
+            &signature[..64],
+            &[][..],
+            &flipped,
+            &longer,
+        ] {
+            assert_eq!(
+                verify(&with_signature(&token, forged), public, server, 999),
+                Err(TokenError::BadSignature)
+            );
+        }
         assert_eq!(key_of("one.two"), None);
         assert_eq!(
-            verify("one.two", &public, server, 999),
+            verify("one.two", public, server, 999),
             Err(TokenError::Malformed)
         );
     }

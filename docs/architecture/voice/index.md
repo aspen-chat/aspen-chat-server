@@ -9,8 +9,8 @@ the API server signs.
 
 - [Voice servers and the registry](servers.md): the `voice_server` table, the `/voice-servers`
   endpoints, and the `voice-servers` operator command.
-- [Join tokens](join-tokens.md): Join voice, the token's claims and grants, the Ed25519 key, and one
-  connection per token.
+- [Join tokens](join-tokens.md): Join voice, the token's claims and grants, the ML-DSA-44 key, and
+  one connection per token.
 - [Choosing a server](server-selection.md): candidates, failure reports, and suspension.
 - [Rechecks and grants](rechecks.md): keeping calls in line when access changes, kicks, ended
   sign-ins, and grants.

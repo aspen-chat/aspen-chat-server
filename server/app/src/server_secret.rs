@@ -13,8 +13,9 @@ use rand::RngExt;
 
 /// The name of the secret that keys [`CodeKey`].
 const CODES: &str = "codes";
-/// The name of the secret that is [`JoinTokenKey`], an Ed25519 key's PKCS#8 document.
-const JOIN_TOKENS: &str = "joinTokens";
+/// The name of the secret that is [`JoinTokenKey`], an ML-DSA-44 key's PKCS #8 document. The
+/// name says the algorithm, so a key of another is never read as one of this.
+const JOIN_TOKENS: &str = "joinTokensMlDsa44";
 /// The name of the secret device credentials and their challenges are signed with
 /// (`app::device_credential`).
 pub const DEVICES: &str = "devices";
@@ -64,39 +65,30 @@ fn key_error(message: &str) -> crate::Error {
 /// servers hold only its public half, which they ask for over NATS
 /// (`app::voice::spawn_token_key_answerer`), so a voice server taken over can check tokens but
 /// not make them.
-#[derive(Clone)]
-pub struct JoinTokenKey(std::sync::Arc<aws_lc_rs::signature::Ed25519KeyPair>);
-
-impl std::fmt::Debug for JoinTokenKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("JoinTokenKey(..)")
-    }
-}
+#[derive(Clone, Debug)]
+pub struct JoinTokenKey(std::sync::Arc<voice_protocol::token::SigningKey>);
 
 impl JoinTokenKey {
     /// Makes the deployment's join token key when it has none, and reads it.
     pub async fn load(conn: &mut AsyncPgConnection) -> crate::Result<Self> {
-        let invalid = |_| key_error("the join token key is not an Ed25519 key");
         let document = load_or_make(conn, JOIN_TOKENS, || {
-            aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8(
-                &aws_lc_rs::rand::SystemRandom::new(),
-            )
-            .map(|document| document.as_ref().to_vec())
-            .map_err(|_| key_error("could not make a join token key"))
+            voice_protocol::token::SigningKey::generate()
+                .and_then(|key| key.to_pkcs8())
+                .map_err(|_| key_error("could not make a join token key"))
         })
         .await?;
-        let pair = aws_lc_rs::signature::Ed25519KeyPair::from_pkcs8(&document).map_err(invalid)?;
-        Ok(Self(std::sync::Arc::new(pair)))
+        let key = voice_protocol::token::SigningKey::from_pkcs8(&document)
+            .map_err(|_| key_error("the join token key is not an ML-DSA-44 key"))?;
+        Ok(Self(std::sync::Arc::new(key)))
     }
 
-    pub fn pair(&self) -> &aws_lc_rs::signature::Ed25519KeyPair {
+    pub fn key(&self) -> &voice_protocol::token::SigningKey {
         &self.0
     }
 
     /// Its public half, as voice servers are given it.
     pub fn public(&self) -> voice_protocol::control::TokenKey {
-        use aws_lc_rs::signature::KeyPair;
-        let public = self.0.public_key().as_ref();
+        let public = self.0.public_key();
         voice_protocol::control::TokenKey {
             key_id: voice_protocol::token::key_id(public),
             public_key: BASE64_URL_SAFE_NO_PAD.encode(public),

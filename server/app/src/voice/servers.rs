@@ -473,7 +473,8 @@ pub async fn join_offer(
     Ok(JoinOffer {
         session,
         candidates,
-        token: sign(&claims, state.join_token_key.pair()),
+        token: sign(&claims, state.join_token_key.key())
+            .map_err(|_| crate::Error::JoinTokenUnsigned)?,
         expires_at,
         speak,
         share_screen,
