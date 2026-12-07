@@ -1,31 +1,31 @@
 # Bulk bans
 
 A bulk ban bans many accounts at once, picked by when they joined: the answer to a raid, where many
-accounts join within minutes of each other. It bans from a community, by holders of Ban members
-(see [Bans](bans.md)), or from the whole deployment, by holders of Ban users (see
+accounts join within minutes of each other. It bans from a community, by holders of Ban members (see
+[Bans](bans.md)), or from the whole deployment, by holders of Ban users (see
 [Bans from the deployment](../administration/deployment-bans.md)). Each account is banned exactly as
 a ban of that one person would ban them.
 
 ## Where it lives
 
-| Part                        | Code                                                                     |
-| --------------------------- | ------------------------------------------------------------------------ |
-| Previews, requests, the job | `app::bulk_ban`                                                          |
-| HTTP                        | `api::bulk_ban`                                                          |
-| Wire types                  | `wire::bulk_ban` (`BulkBan`, `BulkBanCandidate`, `BulkBanSkip`)          |
-| Stored in                   | `bulk_ban`, one row per bulk ban, and its `bulkBan` job                  |
-| Each ban                    | `app::ban::ban_with` in a community, `app::user_ban::ban_one` otherwise  |
-| The dialog                  | `BulkBanDialog` in the client's `features/community-settings`            |
+| Part                        | Code                                                                         |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| Previews, requests, the job | `app::bulk_ban`                                                              |
+| HTTP                        | `api::bulk_ban`                                                              |
+| Wire types                  | `wire::bulk_ban` (`BulkBan`, `BulkBanCandidate`, `BulkBanSkip`)              |
+| Stored in                   | `bulk_ban`, one row per bulk ban, and its `bulkBan` job                      |
+| Each ban                    | `app::ban::ban_with` in a community, `app::user_ban::ban_one` otherwise      |
+| The dialog                  | `BulkBanDialog` in the client's `features/community-settings`                |
 | Entries                     | Community settings' Members (Ban members), the dashboard's Users (Ban users) |
 
 ## Endpoints
 
-| Endpoint                                           | Does                                                  | Takes        |
-| -------------------------------------------------- | ----------------------------------------------------- | ------------ |
-| `GET /communities/{community}/bulk-ban-candidates` | A page of the members who joined in a window          | Ban members  |
-| `POST /communities/{community}/bulk-bans`          | Bans the accounts named from the community            | Ban members  |
-| `GET /admin/bulk-ban-candidates`                   | A page of the accounts made in a window               | Ban users    |
-| `POST /admin/bulk-bans`                            | Bans the accounts named from the deployment           | Ban users    |
+| Endpoint                                           | Does                                                   | Takes       |
+| -------------------------------------------------- | ------------------------------------------------------ | ----------- |
+| `GET /communities/{community}/bulk-ban-candidates` | A page of the members who joined in a window           | Ban members |
+| `POST /communities/{community}/bulk-bans`          | Bans the accounts named from the community             | Ban members |
+| `GET /admin/bulk-ban-candidates`                   | A page of the accounts made in a window                | Ban users   |
+| `POST /admin/bulk-bans`                            | Bans the accounts named from the deployment            | Ban users   |
 | `GET /bulk-bans/{ban}`                             | The bulk ban as it stands, to the one who asked for it | (asking it) |
 
 A deletion window takes Manage messages besides in a community, and Remove content besides on the
@@ -37,8 +37,8 @@ deployment, as a ban of one person does. Each write endpoint has its own rate li
 The two candidate reads take `from` (required), `until` (absent for until now, otherwise after
 `from`, or `bulkBanWindowEmpty`), `cursor`, and `include=users`. They answer
 `{data, included, nextCursor, maxAccounts}`, earliest first, at most `LIST_PAGE` (100) rows a page,
-paged by an `app::cursor` of the last row's join time and id
-(`CommunityBulkBanCandidates`, `DeploymentBulkBanCandidates`).
+paged by an `app::cursor` of the last row's join time and id (`CommunityBulkBanCandidates`,
+`DeploymentBulkBanCandidates`).
 
 - **A community's window** is its memberships whose `joined_at` falls in it, through
   `community_user_by_joined` (`community, joined_at, user`). Deleted accounts are left out.
@@ -50,20 +50,21 @@ paged by an `app::cursor` of the last row's join time and id
 
 Each row carries `skip`, the reason a ban by the caller would pass the account over, or none:
 
-| `skip`          | When                                                                                                     |
-| --------------- | -------------------------------------------------------------------------------------------------------- |
-| `caller`        | The caller                                                                                               |
-| `owner`         | The community's owner (a community's window)                                                             |
-| `systemAccount` | The system account                                                                                       |
-| `alreadyBanned` | Banned already, from the community or the deployment as the bulk ban would ban                           |
+| `skip`          | When                                                                                                                                                                                    |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `caller`        | The caller                                                                                                                                                                              |
+| `owner`         | The community's owner (a community's window)                                                                                                                                            |
+| `systemAccount` | The system account                                                                                                                                                                      |
+| `alreadyBanned` | Banned already, from the community or the deployment as the bulk ban would ban                                                                                                          |
 | `outranks`      | In a community, at or above the caller's highest role (or, for a deployment moderator's ban, the caller's deployment rank); on the deployment, at or above the caller's deployment rank |
 
 A community's reasons come from `ban::ranking`, the same function `ban::ban_with` ranks by. The
-deployment's come from `user_ban::skip_sql`, which a [community takedown](../administration/community-takedowns.md)
-also chooses whom to ban by, ranking as `DeploymentAccess::require_above` does
-(`deployment::RANK_SQL`). Whether a deletion window would make a community ban moderation (the
-window reaching channels only Moderate any community lets the caller view) is not known before it
-is chosen, so the preview cannot say; the job passes over whomever a ban then refuses.
+deployment's come from `user_ban::skip_sql`, which a
+[community takedown](../administration/community-takedowns.md) also chooses whom to ban by, ranking
+as `DeploymentAccess::require_above` does (`deployment::RANK_SQL`). Whether a deletion window would
+make a community ban moderation (the window reaching channels only Moderate any community lets the
+caller view) is not known before it is chosen, so the preview cannot say; the job passes over
+whomever a ban then refuses.
 
 The client reads pages until the last or until it holds `maxAccounts` rows, passed-over rows
 included, and then says more joined than one bulk ban takes and to narrow the window.
@@ -84,8 +85,8 @@ ban of one person would.
 
 ## The job
 
-`bulkBan` (`bulk_ban::step`) takes `BATCH` (50) accounts a step, in the order named, in a transaction
-of its own:
+`bulkBan` (`bulk_ban::step`) takes `BATCH` (50) accounts a step, in the order named, in a
+transaction of its own:
 
 1. It reads the banner's authority again: their account standing (not deleted, not banned from the
    deployment), and Ban members in the community (as a member) or Ban users on the deployment, with
@@ -94,10 +95,11 @@ of its own:
    ends.
 2. It drops the accounts no ban reaches: deleted, the banner, the system account, and anyone banned
    already. A standing ban is left as it was, where a ban of one person would replace it.
-3. It bans each of the rest in a savepoint of its own through `ban::ban_with` or `user_ban::ban_one`,
-   which rank, log moderation, queue the deletion window, end memberships, sign out, and announce,
-   as for one person. A refusal (`Forbidden`, `Validation`, `NotFound`: someone whose rank or
-   account changed since the preview) passes that account over; anything else fails the step.
+3. It bans each of the rest in a savepoint of its own through `ban::ban_with` or
+   `user_ban::ban_one`, which rank, log moderation, queue the deletion window, end memberships, sign
+   out, and announce, as for one person. A refusal (`Forbidden`, `Validation`, `NotFound`: someone
+   whose rank or account changed since the preview) passes that account over; anything else fails
+   the step.
 4. It adds what it did to the row's `banned`, `skipped`, and `deletedMessages` counts, setting
    `done` after the last batch, and publishes the row as it then stands.
 
@@ -122,11 +124,11 @@ table's key (a UUIDv7, bounded by `aspen_uuid_floor`) and the job's `(kind, key)
    query, answering anyone else `404`.
 3. **When the deciding permission is lost, what happens to what is already open?** The next step
    finds it gone and stops the job: nobody more is banned, and the banner's devices hear `stopped`.
-   A batch already running finishes, as a ban of one person already sent would. Losing the
-   community (removed, banned, leaving), a deleted account, or a ban from the deployment stops it
-   too. An open preview is a page already read; the next page, and the request, are refused. Each
-   ban closes the banned person's streams, takes them out of calls, and prunes their client as a ban
-   of one person does.
+   A batch already running finishes, as a ban of one person already sent would. Losing the community
+   (removed, banned, leaving), a deleted account, or a ban from the deployment stops it too. An open
+   preview is a page already read; the next page, and the request, are refused. Each ban closes the
+   banned person's streams, takes them out of calls, and prunes their client as a ban of one person
+   does.
 4. **When it is gained, how does a client already open find out without a reload?** Ban members and
    Ban users reach clients as they always do (`access` and `deploymentAccessChanged`), which show
    the entry points then.
@@ -138,8 +140,8 @@ table's key (a UUIDv7, bounded by `aspen_uuid_floor`) and the job's `(kind, key)
 
 ## What a client already holds stays in step
 
-1. **Who holds this record, and by which routes?** The banner's devices: the device that asked
-   (from the `202`), every device of theirs from `bulkBanChanged`, and any device that reads
+1. **Who holds this record, and by which routes?** The banner's devices: the device that asked (from
+   the `202`), every device of theirs from `bulkBanChanged`, and any device that reads
    `GET /bulk-bans/{ban}`. Nobody else holds it.
 2. **Is every field changed only through an event?** Every column is written in a transaction that
    publishes the row as it then stands.
@@ -148,10 +150,10 @@ table's key (a UUIDv7, bounded by `aspen_uuid_floor`) and the job's `(kind, key)
 4. **Counts:** absolute. Each event carries the row's totals, never increments.
 5. **What does a REST read overwrite?** `RecordStore.putBulkBan` keeps whichever record is further
    along (`furtherAlong`): an ended one over a running one, and of two running, the one that has
-   come to more accounts. The counts only grow and a bulk ban ends once, so this orders every
-   record of one bulk ban whichever arrives last, a replayed event and a stale `202` included.
+   come to more accounts. The counts only grow and a bulk ban ends once, so this orders every record
+   of one bulk ban whichever arrives last, a replayed event and a stale `202` included.
 6. **What does the client infer from a parent's deletion?** Nothing: a bulk ban has no parent a
    client holds. The store keeps the latest `BULK_BANS_HELD` (20) by id and drops older ones.
-7. **What does a catch-up leave out?** Nothing beyond any user-scoped event; the record is read again
-   by its id when wanted.
+7. **What does a catch-up leave out?** Nothing beyond any user-scoped event; the record is read
+   again by its id when wanted.
 8. **Server state changed outside the stream:** only the sweep's deletion, of records a week old.

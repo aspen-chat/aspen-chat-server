@@ -306,6 +306,11 @@ pub(crate) async fn ban_with(
     if member == caller {
         return Err(crate::Error::Validation(t!("banSelf")));
     }
+    // It is no member and speaks only in its own DMs, so a ban would shut out nothing, and a
+    // ban of it would read in the ban list as one of a person.
+    if crate::system_account::is(conn, member).await? {
+        return Err(crate::Error::Validation(t!("banSystemAccount")));
+    }
     if delete_messages_seconds.is_some() && !access.has(Permissions::MANAGE_MESSAGES) {
         return Err(crate::permissions::missing(Permissions::MANAGE_MESSAGES));
     }

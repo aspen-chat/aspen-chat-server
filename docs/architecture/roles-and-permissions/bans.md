@@ -57,7 +57,9 @@ them (see [job kinds](../jobs/kinds.md)).
 ## Ranking
 
 Banning ranks as removal does: only someone below the banner's highest role, never the owner.
-Someone who has already left may be banned by their id.
+Someone who has already left may be banned by their id. The deployment's system account is never
+banned, as it is never banned from the deployment: it belongs to no community, so a ban would shut
+out nothing.
 
 ## Deployment moderators
 

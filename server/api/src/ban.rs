@@ -116,7 +116,7 @@ pub async fn read_community_bans(
     responses(
         (status = CREATED, description = "Banned", body = CommunityBanOutcome),
         (status = OK, description = "A ban stood already and is replaced", body = CommunityBanOutcome),
-        (status = BAD_REQUEST, description = "`validation`: the caller themself, the reason, the duration, or the deletion window", body = Problem),
+        (status = BAD_REQUEST, description = "`validation`: the caller themself, the deployment's system account, the reason, the duration, or the deletion window", body = Problem),
         (status = UNAUTHORIZED, body = Problem),
         (status = FORBIDDEN, description = "`forbidden`: lacks Ban members (or Manage messages, to delete), outranked, or the owner", body = Problem),
         (status = NOT_FOUND, body = Problem),

@@ -2587,6 +2587,33 @@ def ban_deletions(world: World, check: Checks) -> None:
           stack.status("GET", f"/messages/{in_hidden}", token=world.owner["token"]) == 200)
 
 
+def system_account_bans(world: World, check: Checks) -> None:
+    say("the deployment's system account is banned neither from a community nor from the deployment")
+    stack, member = world.stack, world.member
+    # Offering a bot to someone tells them by the system account, which makes it.
+    giver, heir = world.account("sysgiver"), world.account("sysheir")
+    bot = stack.api("POST", "/users/@me/bots", {"name": f"sysbot{world.run}"}, giver["token"])["bot"]["id"]
+    stack.api("POST", "/auth/reauthenticate", {"method": "password", "secret": PASSWORD}, giver["token"])
+    stack.api("PUT", f"/bots/{bot}/transfer", {"owner": heir["id"]}, giver["token"])
+    stack.api("DELETE", f"/bots/{bot}/transfer", token=giver["token"])
+    system = stack.sql('SELECT id FROM "user" WHERE system').strip()
+    check("the deployment has its system account", bool(system), system)
+    banners = world.role("SystemBanners", ["banMembers"])
+    world.give(banners)
+    refused = stack.request("PUT", f"/communities/{world.community}/bans/{system}", {}, member["token"])
+    check("Ban members does not ban it from a community",
+          refused[0] == 400 and code_of(refused[1]) == "validation", refused)
+    check("and no ban of it is kept", stack.sql(
+        f"SELECT count(*) FROM community_ban WHERE \"user\" = '{system}'").strip() == "0")
+    stack.command("admin", "grant", world.owner["name"])
+    stack.command("admin", "allow", "banUsers")
+    refused = stack.request("PUT", f"/admin/users/{system}/ban", {}, world.owner["token"])
+    check("nor does the deployment's administrator ban it from the deployment",
+          refused[0] == 400 and code_of(refused[1]) == "validation", refused)
+    stack.command("admin", "deny", "banUsers")
+    stack.command("admin", "revoke", world.owner["name"])
+
+
 def server_now(stack: Deployment) -> str:
     """The database's clock, which stamps join times, as an RFC 3339 instant."""
     return stack.sql("SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')").strip()
@@ -4482,7 +4509,7 @@ SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_an
              poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, attachments,
              operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, channel_online, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
              passkeys,
-             nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, bot_transfers, moderator_ranks, ban_deletions, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
+             nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, bot_transfers, moderator_ranks, ban_deletions, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
              group_dm_moderators, plugins, profile_annotations, calendar_channels, blackjack_tables, plugin_removal, email, invite_previews,
              deleted_communities, previews, icons, uploads, saved_messages, thread_follows, activity_feed, activity_views,
              marking_unread, join_messages, identity_providers, sent_files, invite_codes, usernames, large_communities,
