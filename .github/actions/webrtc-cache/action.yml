@@ -1,0 +1,56 @@
+# A WebRTC build from Aspen's own store of them (`docs/development/webrtc-build.md`, In continuous
+# integration): the R2 bucket `aspen-webrtc`, read by anyone at webrtc-cache.aspen-chat.com and
+# written only by the CI workflow's `webrtc-publish` job on `main`. A build is kept under the
+# pinned milestone and the hash of what builds it, so the same key always names the same inputs.
+name: WebRTC from the store
+description: Fetches a stored WebRTC build for this checkout's pin, saying whether one was there.
+inputs:
+  platform:
+    description: "`android` or `ios`"
+    required: true
+  file:
+    description: The build's file in the store (`libwebrtc.aar`, `webrtc-ios.tar.gz`)
+    required: true
+  path:
+    description: Where to put the file
+    required: true
+outputs:
+  key:
+    description: Where this pin's build is kept in the bucket, without the file's name
+    value: ${{ steps.fetch.outputs.key }}
+  found:
+    description: "`true` when the store held it and it is at `path`, `false` when it did not"
+    value: ${{ steps.fetch.outputs.found }}
+runs:
+  using: composite
+  steps:
+    - id: fetch
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        FILE: ${{ inputs.file }}
+        DESTINATION: ${{ inputs.path }}
+        INPUTS_HASH: ${{ hashFiles('scripts/webrtc_build.py', 'scripts/webrtc_patches/**') }}
+      run: |
+        branch="$(python3 -c 'import sys; sys.path.insert(0, "scripts"); import webrtc_build; print(webrtc_build.WEBRTC_BRANCH)')"
+        key="webrtc/$PLATFORM/$branch-$INPUTS_HASH"
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+        mkdir -p "$(dirname "$DESTINATION")"
+        # curl tries again after a timeout or a server's error; a 404 is an answer, not a failure.
+        status="$(curl --silent --show-error --location --retry 4 --output "$DESTINATION" \
+          --write-out '%{http_code}' "https://webrtc-cache.aspen-chat.com/$key/$FILE")"
+        case "$status" in
+          200)
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "fetched $key/$FILE ($(du -h "$DESTINATION" | cut -f1))"
+            ;;
+          404)
+            rm -f "$DESTINATION"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "the store holds no $key/$FILE; it is built here"
+            ;;
+          *)
+            echo "::error::the store answered $status for $key/$FILE"
+            exit 1
+            ;;
+        esac

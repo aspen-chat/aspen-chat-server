@@ -811,27 +811,29 @@ jobs:
             client/packages/desktop/release/submissions.json
 
   # Google's WebRTC for the Android app, built from source at the milestone `scripts/webrtc_build.py`
-  # pins (`docs/development/webrtc-build.md`). The archive is cached by that milestone and the
-  # script's own text, so only a change to either builds again, and kept as an artifact for the
-  # Android jobs either way. The checkout (40 GB without history, beside 1.4 GB of depot_tools and
-  # 2 GB of build output) is never cached: it goes on the runner's temp disk, `/mnt`, which has
-  # about 66 GB free, where the root disk has about 20 GB.
+  # pins (`docs/development/webrtc-build.md`). A build is kept in Aspen's own store of them, under
+  # that milestone and the hash of the script and its patches (`.github/actions/webrtc-cache`), so
+  # only a change to either builds again, and `webrtc-publish` stores what `main` built. Either way
+  # it is kept as an artifact for the Android jobs. The checkout (40 GB without history, beside
+  # 1.4 GB of depot_tools and 2 GB of build output) goes on the runner's temp disk, `/mnt`, which
+  # has about 66 GB free, where the root disk has about 20 GB.
   webrtc-android:
     name: WebRTC (Android) — build at the pinned milestone
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    outputs:
+      key: ${{ steps.store.outputs.key }}
+      found: ${{ steps.store.outputs.found }}
     steps:
       - uses: actions/checkout@v7
-      - name: The pinned milestone
-        id: pin
-        run: echo "branch=$(python3 -c 'import sys; sys.path.insert(0, "scripts"); import webrtc_build; print(webrtc_build.WEBRTC_BRANCH)')" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
-        id: cache
+      - uses: ./.github/actions/webrtc-cache
+        id: store
         with:
+          platform: android
+          file: libwebrtc.aar
           path: target/webrtc/libwebrtc.aar
-          key: webrtc-android-${{ steps.pin.outputs.branch }}-${{ hashFiles('scripts/webrtc_build.py', 'scripts/webrtc_patches/**') }}
       - name: Build it, with the checkout on the temp disk
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.store.outputs.found == 'false'
         run: |
           df -h / /mnt
           free_gib="$(df --output=avail -BG /mnt | tail -n 1 | tr -dc 0-9)"
@@ -846,33 +848,76 @@ jobs:
           path: target/webrtc/libwebrtc.aar
 
   # The same for the iOS app, on a Mac: both arm64 slices, at three jobs for the runner's 7 GB
-  # (`docs/development/webrtc-build.md` has the figures). The framework is a directory, so it
-  # travels as a tar to keep its files' modes, which an artifact does not.
+  # (`docs/development/webrtc-build.md` has the figures). The framework is a directory, so it is
+  # stored and travels as a tar, which keeps its files' modes where an artifact does not.
   webrtc-ios:
     name: WebRTC (iOS) — build at the pinned milestone
     runs-on: macos-26
     timeout-minutes: 150
+    outputs:
+      key: ${{ steps.store.outputs.key }}
+      found: ${{ steps.store.outputs.found }}
     steps:
       - uses: actions/checkout@v7
-      - name: The pinned milestone
-        id: pin
-        run: echo "branch=$(python3 -c 'import sys; sys.path.insert(0, "scripts"); import webrtc_build; print(webrtc_build.WEBRTC_BRANCH)')" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
-        id: cache
+      - uses: ./.github/actions/webrtc-cache
+        id: store
         with:
-          path: target/webrtc/WebRTC.xcframework
-          key: webrtc-ios-${{ steps.pin.outputs.branch }}-${{ hashFiles('scripts/webrtc_build.py', 'scripts/webrtc_patches/**') }}
+          platform: ios
+          file: webrtc-ios.tar.gz
+          path: webrtc-ios.tar.gz
       - name: Build it
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.store.outputs.found == 'false'
         run: |
           df -h "$HOME"
           python3 scripts/webrtc_build.py --root "$HOME/webrtc-build" build --jobs 3
           df -h "$HOME"
-      - run: tar -C target/webrtc -czf webrtc-ios.tar.gz WebRTC.xcframework
+          tar -C target/webrtc -czf webrtc-ios.tar.gz WebRTC.xcframework
       - uses: actions/upload-artifact@v7
         with:
           name: webrtc-ios
           path: webrtc-ios.tar.gz
+
+  # What `main` built of WebRTC, stored for every later run, of any branch or pull request, to
+  # fetch (`.github/actions/webrtc-cache`). Only this job holds the store's write credentials,
+  # through the `r2-webrtc-cache` environment, which only `main` may use: the builds run Google's
+  # build tools and what they download, and never see them. A key always names the same inputs,
+  # so storing a build again where a concurrent run already stored one changes nothing that
+  # matters.
+  webrtc-publish:
+    name: WebRTC — stored for later runs
+    needs: [webrtc-android, webrtc-ios]
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      ((needs.webrtc-android.result == 'success' && needs.webrtc-android.outputs.found == 'false') ||
+      (needs.webrtc-ios.result == 'success' && needs.webrtc-ios.outputs.found == 'false'))
+    environment: r2-webrtc-cache
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.WEBRTC_CACHE_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.WEBRTC_CACHE_SECRET_ACCESS_KEY }}
+      AWS_ENDPOINT_URL: ${{ vars.R2_ENDPOINT }}
+      AWS_DEFAULT_REGION: auto
+      # R2 takes the checksums the S3 API requires, not the ones the AWS CLI adds by default.
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+    steps:
+      - uses: actions/download-artifact@v8
+        if: needs.webrtc-android.result == 'success' && needs.webrtc-android.outputs.found == 'false'
+        with:
+          name: webrtc-android
+          path: android
+      - name: Store the Android build
+        if: needs.webrtc-android.result == 'success' && needs.webrtc-android.outputs.found == 'false'
+        run: aws s3 cp android/libwebrtc.aar "s3://aspen-webrtc/${{ needs.webrtc-android.outputs.key }}/libwebrtc.aar"
+      - uses: actions/download-artifact@v8
+        if: needs.webrtc-ios.result == 'success' && needs.webrtc-ios.outputs.found == 'false'
+        with:
+          name: webrtc-ios
+          path: ios
+      - name: Store the iOS build
+        if: needs.webrtc-ios.result == 'success' && needs.webrtc-ios.outputs.found == 'false'
+        run: aws s3 cp ios/webrtc-ios.tar.gz "s3://aspen-webrtc/${{ needs.webrtc-ios.outputs.key }}/webrtc-ios.tar.gz"
 
   # The call engine built for the simulator and for devices on the WebRTC framework, its Swift
   # bindings checked against the engine built for the Mac, and the app and its UI tests built for

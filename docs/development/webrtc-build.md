@@ -34,25 +34,30 @@ slices build in about 17 minutes that way, with free memory at the floor but swa
 `.github/workflows/ci.yml` builds both artifacts in a job per platform, `webrtc-android` on
 `ubuntu-24.04` and `webrtc-ios` on `macos-26`, which the Android and iOS jobs wait for and take them
 from as the artifacts `webrtc-android` (`libwebrtc.aar`) and `webrtc-ios` (`WebRTC.xcframework` as
-`webrtc-ios.tar.gz`, since an artifact keeps no file modes). Each is cached with `actions/cache`
-under `target/webrtc/`, keyed `webrtc-<platform>-<WEBRTC_BRANCH>-<hash of this script>`, so a run
-builds only when the pin or the script has changed since the last build on `main` or that branch, or
-when GitHub has evicted the cache (one unused for seven days), and a cache hit takes seconds. The
-checkout is never cached, and never fits the 10 GB a repository's caches share:
+`webrtc-ios.tar.gz`, since an artifact keeps no file modes). Each job first fetches the build from
+Aspen's own store of them (`.github/actions/webrtc-cache`): the Cloudflare R2 bucket `aspen-webrtc`,
+which anyone reads at `https://webrtc-cache.aspen-chat.com/`, keyed
+`webrtc/<platform>/<WEBRTC_BRANCH>-<hash of this script and its patches>/<file>`. A fetch takes
+seconds; only a key the store lacks is built, which happens when the pin, the script, or a patch has
+changed. What `main` builds, `webrtc-publish` stores, the one job holding the bucket's write
+credentials, through the `r2-webrtc-cache` environment, which only `main` may use. A pull request,
+from a fork too, reads the store and never writes it. The store is kept outside the Actions cache,
+whose 10 GB the Rust caches share and which evicts what has gone unused. The checkout is never
+stored:
 
 | Platform | Runner                                                    | The checkout                                                                                                                                 | The build                                                                         |
 | -------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Android  | 4 cores, 16 GB, root disk ~20 GB free, `/mnt` ~66 GB free | 40 GB without history, 1.4 GB of `depot_tools`, 2 GB of output: on `/mnt` (`--root /mnt/webrtc-build`), after a check that it has 50 GB free | 4.7 minutes on 32 cores here; the runner's four are allowed 150 for the whole job |
 | iOS      | 3 cores (M1), 7 GB, ~170 GB free                          | About 30 GB, in `~/webrtc-build`                                                                                                             | `--jobs 3`, as on an 8 GB M1 (about 17 minutes); 150 for the job                  |
 
-A pull request that moves the pin builds on its own runners and its cache stays with its branch; the
-first run on `main` after it merges builds once more and every run after takes the cache.
+A pull request that moves the pin builds on its own runners on every run; the first run on `main`
+after it merges builds once more and stores the result, and every run after fetches it.
 
 ## What we change in Google's source
 
 `scripts/webrtc_patches/` holds our changes to the source, each a unified diff against the pinned
 milestone with the reason at its head, applied to the checkout after every sync and before every
-build (`PATCHES` in the script; one already applied is left alone). CI's cache keys hash them with
+build (`PATCHES` in the script; one already applied is left alone). The store's keys hash them with
 the script, so a change rebuilds both artifacts.
 
 - `android-audio-record-factory.patch`: `JavaAudioDeviceModule.Builder.setAudioRecordFactory`, which
