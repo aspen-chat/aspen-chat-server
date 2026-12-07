@@ -77,10 +77,10 @@ the mobile call engine's `cargo run -p voice_client --bin call-bridge-schema` wr
 `call_bridge_schema.json` (the snapshot the apps' web views read of it,
 `voice_client::state::CallState`).
 
-All of them are gitignored. The client's code generator (`pnpm codegen` in `client/`) reads them
-from the repository root and can get them itself: from CI's `schemas` artifact, through a signed-in
-GitHub CLI, when the Rust code is as it was at a commit CI built, and otherwise by running the
-generators. Regenerate them whenever API types change.
+All of them are gitignored. The client's code generator reads them from the repository root and can
+get them itself: from CI's `schemas` artifact, through a signed-in GitHub CLI, when the Rust code is
+as it was at a commit CI built, and otherwise by running the generators. `client/AGENTS.md`, under
+The server contract is generated, says which of its commands to run when.
 
 Every API server also serves each of them, made by the same functions from its own build, under
 `/api/v1/meta`, beside `version` (the commit it was built from, which `ASPEN_BUILD_COMMIT` and

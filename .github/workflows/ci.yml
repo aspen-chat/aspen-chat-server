@@ -1440,14 +1440,11 @@ jobs:
           tofu -chdir=deploy/aws init -backend=false -input=false
           tofu -chdir=deploy/aws validate
           tofu -chdir=deploy/aws test
-      # AWS's read path and the development one pass the prefixes the server stores public
-      # objects under, read from the files.
-      - run: python3 scripts/check_media_prefixes.py
 
   # The places that must say the same thing do: the PostgreSQL minimum, the migrations'
   # extensions, the checks' service images, the diagrams against the crates, packages, and NATS
-  # names, the translations' languages, pinned actions, and the Rust toolchain
-  # (`scripts/check_lockstep.py`, which names each rule).
+  # names, the translations' languages, pinned actions, the Rust toolchain, and the public media
+  # prefixes (`scripts/check_lockstep.py`, which names each rule).
   lockstep:
     name: Places that must agree
     runs-on: ubuntu-24.04

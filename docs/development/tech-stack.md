@@ -1,12 +1,13 @@
 # Tech stack
 
-What the servers are built with, and where each piece is used. The client's stack is in
-[`client/AGENTS.md`](../../client/AGENTS.md) and the [client README](../../client/README.md).
+What the servers are built with, and where each piece is used. The client's packages and what each
+is built on are in the [client README](../../client/README.md), and the libraries its code uses in
+[`client/AGENTS.md`](../../client/AGENTS.md).
 
 - **Web framework:** Axum (with `utoipa-axum` for OpenAPI integration)
 - **Async runtime:** Tokio (multi-threaded)
 - **ORM:** Diesel with `diesel-async` and `deadpool` connection pooling
-- **Database:** PostgreSQL 18 or later (see PostgreSQL version in `AGENTS.md`)
+- **Database:** PostgreSQL, at the minimum PostgreSQL version in `AGENTS.md` names or later
 - **Message broker:** NATS JetStream (via `async-nats`)
 - **Short-lived shared state:** Valkey through `fred` (`aspen_ephemeral`; never durable, see
   Assumptions nothing enforces in `AGENTS.md`)

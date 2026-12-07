@@ -22,7 +22,7 @@ entity and its fields. From this single definition, the macro generates:
 - **ServerEvent enum** in `aspen_wire::message_enum::server_event` — with `Create`, `Update`,
   `Delete` variants per entity, used in the WebSocket event stream
 
-## Field Annotations
+## Field annotations
 
 - `#[message_gen(id)]` — Marks the primary identifier field. Required for each entity.
   Server-authoritative by default (server generates the ID).
@@ -53,9 +53,16 @@ entity and its fields. From this single definition, the macro generates:
   genuinely secret inputs (passwords, invite codes) and for inputs the server transforms rather than
   stores (`Poll.duration_seconds`, which becomes `closes_at`).
 
-## Entity-Level Annotations
+## Entity-level annotations
 
-- `#[message_gen(no_commands)]` — Skip generating REST CRUD commands for this entity (e.g.,
-  `UserStatus` which is managed internally).
-- `#[message_gen(no_events)]` — Skip generating WebSocket server events for this entity (e.g.,
-  `Attachment`, `Icon`).
+- `#[message_gen(no_commands)]` — No request structs are generated for the entity, and it needs no
+  `id` field: the server writes it itself, or a request of another shape does (`VoiceSession`,
+  `VoiceParticipant`, `CommunityBan`, `Invite`). Its record and its `Create`, `Update`, and `Delete`
+  events are generated as for any entity.
+- `#[message_gen(custom_event)]` — The variant is no entity but one server event, copied into
+  `ServerEvent` as written (its fields its own, its other attributes kept), with no record, request
+  structs, or `Create`/`Update`/`Delete` wrapper: `UserPreferencesChanged`, `ChannelRead`, and the
+  others the enum marks so. Its `serverEvent` tag is its name in camelCase.
+- `#[message_gen(no_events)]` — The macro still accepts it, and then generates no `Create`,
+  `Update`, or `Delete` event for the entity, only its record and requests; no entity in the enum
+  uses it.

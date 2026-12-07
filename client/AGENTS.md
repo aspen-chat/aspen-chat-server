@@ -23,16 +23,22 @@ through the preload bridge (`window.aspenDesktop`), whose shape is declared in
 
 ## The server contract is generated, never hand-written
 
-`packages/protocol/src/generated/` is produced by `pnpm codegen` from `../openapi.yaml` and
-`../event_schema.json`, which the server produces with `cargo run -- --gen-openapi-schema`, from
-`../voice_signal_schema.json` (the voice server's `--gen-signal-schema`), and from
-`../call_bridge_schema.json` (the mobile call engine's snapshot,
-`cargo run -p voice_client --bin call-bridge-schema`). Do not edit generated files, do not declare
-server types by hand, and do not build a request URL as a string. Use the typed openapi-fetch client
+`packages/protocol/src/generated/` is generated from four schemas the Rust code writes at the
+repository root ([Building and running](../docs/development/building-and-running.md#4-the-schemas)
+names them and their generators). Do not edit generated files, do not declare server types by hand,
+and do not build a request URL as a string. Use the typed openapi-fetch client
 (`client.api.GET("/api/v1/channels/{channel}", …)`) so a server-side change surfaces as a compile
 error here.
 
-When the server API changes, run `pnpm codegen:regen` and fix whatever stops compiling.
+Which command to run:
+
+- **`pnpm codegen:regen`** whenever the Rust code may have changed what it describes (an API, event,
+  signalling, or call engine type changed here, or a pull or a branch switch brought such a change):
+  it writes all four schemas afresh, from CI's `schemas` artifact when the Rust code is as it was at
+  a commit CI built and otherwise by running the generators through cargo, then generates from them.
+  Then fix whatever stops compiling.
+- **`pnpm codegen`** (which `pnpm install` runs) generates from the schemas already at the root,
+  getting only those missing; it never notices that one present is stale.
 
 ## Architecture reference
 
@@ -93,11 +99,11 @@ same commit, as with comments.
   on phones, the member drawer, touch and long presses, toasts, and skeletons.
 - [`localization.md`](docs/architecture/localization.md): the string catalogue and its ICU
   templates, the language shown, the native shells' strings, and both directions.
-- [`message-list.md`](docs/architecture/message-list/index.md): how the message list scrolls itself
-  on iOS, keeps what is in view still, renders pages, moves between messages by keyboard, reads out
+- [`message-list/`](docs/architecture/message-list/index.md): how the message list scrolls itself on
+  iOS, keeps what is in view still, renders pages, moves between messages by keyboard, reads out
   arrivals, what a row and the store hold in memory, and the tests that hold it to that.
-- [`message-rendering.md`](docs/architecture/message-rendering/index.md): Markdown, code
-  highlighting, spoilers, linkifying, attachments, inline images, and video cards.
+- [`message-rendering/`](docs/architecture/message-rendering/index.md): Markdown, code highlighting,
+  spoilers, linkifying, attachments, inline images, and video cards.
 - [`modals.md`](docs/architecture/modals.md): the overlay, frame, and title row every modal shares,
   the title row staying at the top while a modal scrolls, and the modals that fill a touch-only
   screen.
@@ -107,7 +113,7 @@ same commit, as with comments.
   since replaced, the strip that offers to reload, and reloading when a part fails to load.
 - [`notifications.md`](docs/architecture/notifications.md): notification levels, the chime, system
   notifications, and every sound the app plays.
-- [`plugins.md`](docs/architecture/plugins/index.md): the plugin catalogue, annotations on messages
+- [`plugins/`](docs/architecture/plugins/index.md): the plugin catalogue, annotations on messages
   and people, messages changed by plugins, plugins' accounts, the DM notice, the plugin settings in
   community settings and the dashboard, channels of a plugin's kind and their views' bridge, cards,
   and notices.
@@ -134,7 +140,7 @@ same commit, as with comments.
   community settings, bans, access presets, member search, and pins.
 - [`saved-and-activity.md`](docs/architecture/saved-and-activity.md): saved messages, the activity
   feed, its tabs and filters, marking read from it, and the rows and pages they share.
-- [`screen-sharing-and-game-capture.md`](docs/architecture/screen-sharing-and-game-capture/index.md):
+- [`screen-sharing-and-game-capture/`](docs/architecture/screen-sharing-and-game-capture/index.md):
   the desktop shell's libobs helper, Linux's application audio, the game capture dialog, and the
   screen picker.
 - [`search.md`](docs/architecture/search.md): message search across channels, communities, and
@@ -161,7 +167,7 @@ same commit, as with comments.
   marking read, the New Messages line, and muting.
 - [`unsaved-changes.md`](docs/architecture/unsaved-changes.md): asking before a modal with a Save
   button closes on changes not yet saved.
-- [`voice.md`](docs/architecture/voice/index.md): `VoiceCall`: joining, media, screens and cameras,
+- [`voice/`](docs/architecture/voice/index.md): `VoiceCall`: joining, media, screens and cameras,
   call state, per-person volume, the call screen, DM calls and rings, and moderation.
 
 [`docs/development/testing.md`](docs/development/testing.md) is the browser suite: its projects, the
@@ -169,68 +175,42 @@ stubbed world, and running WebKit through Docker.
 
 ## Talking to the server
 
-[Talking to the server](docs/architecture/server-connection.md) holds each of these in full, with
-the mechanisms behind them.
+Each rule below is said in brief; [Talking to the server](docs/architecture/server-connection.md)
+holds it in full, with the mechanisms behind it, under the heading linked.
 
-- Every request goes through `AspenClient` (`packages/protocol/src/http.ts`), which attaches the
-  bearer token, refreshes the session token before it expires and on a `401`, and replays the
-  request once. Do not call `fetch` directly for API traffic.
-- A session the server refuses with `twoFactorEnrollmentRequired` or `emailVerificationRequired` is
-  flagged by `AspenClient`, and the root layout shows the enrollment or verification screen instead
-  of the app. Security changes the server says need a fresh verification go through `useReauth()`
-  (`src/features/security/reauthContext.ts`), which resolves to `undefined` when the user declines,
-  so an action that has no result of its own returns one to tell success apart.
-- Every endpoint may answer `429` `rateLimited`; `AspenClient` retries a read once when the wait is
-  short (`RATE_LIMIT_RETRY_MAX_MS`). Code that polls stays well inside the server's built-in limits
-  (`server/app/src/rate_limits.toml`), as presence polling does.
-- Errors are RFC 9457 Problems. Branch on `problem.code`, never on `title` or `detail`, which are
-  localized prose for display. `unwrap()` converts a failed openapi-fetch result into an
-  `ApiProblemError` for callers that prefer exceptions.
-- The event stream (`packages/protocol/src/events.ts`) resumes from the last sequence it delivered.
-  When it reports `onResyncRequired`, throw away cached state and re-bootstrap from REST before
-  applying further events; what `ready` says the replay could not vouch for (`replayComplete`,
-  `replayedSince`) makes `AspenSync` read its state again. Supply `authenticate` from
-  `AspenClient.freshSessionToken` so a rejected token is refreshed rather than retried.
-- The server routes events to whoever may see them, so the client filters nothing itself; an event
-  that may arrive more than once carries an `eventId`, and `EventStream` drops repeats.
-- Whatever tries the server again after a failure waits a random time in a window that grows with
-  each failure (`reconnectDelayMs`), and at least what the server asked, spread over as long again
-  (`serverDelayMs`). Never retry at a fixed interval or at once: when a server restarts, or an ISP's
-  customers come back from an outage, every client would return at the same moment.
-- Prefer one read with `include` over a fan-out of per-community or per-message requests. A list
-  read by cursor ends at `nextCursor === null`, never at a short page (`useCursorPages`,
-  `useCursorLog`, `RecordStore.listCursor`); a channel's window ends where `moreBefore` and
-  `moreAfter` say.
-- Server state lives in `RecordStore` (`packages/protocol/src/store.ts`), kept current by
-  `AspenSync` (`sync.ts`). Components read it through the hooks in `src/api/hooks.ts`; never copy
-  server records into component state or fetch them with `client.api` from a component. New reads
-  and writes go in `AspenSync`, and new record types go in the store with their event handling.
-- The store is bounded, so a message's record may be gone whenever nothing subscribes to it:
-  whatever shows a message by id reads it on demand (`useMessageOnDemand`), and a new map keyed by
-  message, channel, or user says what removes its entries.
-- Every `RecordStore` method that changes what a topic shows does so inside `#batch`, which is what
-  tells listeners; a write outside one changes the store and re-renders nothing.
-- A REST response never overwrites a record the stream touched while the request was in flight (What
-  a client already holds stays in step, 5, in the root `AGENTS.md`). A write's response only fills
-  in a record the stream has not delivered yet. A new read installer takes the time its request was
-  sent (`since`) like the rest; a new record type gets a touch time, and a tombstone if events can
-  remove it.
-- Counts kept up by events are idempotent under replay (the same checklist, 4): the event carries
-  the total, or the client can tell a repeat. When the server can send the total, ask for it rather
-  than counting.
-- Update events and update requests are JSON Merge Patches. Apply them field by field; never replace
-  a cached record wholesale with an update payload.
-- Ids are ordered with `compareIds` and instants with `compareInstants`
-  (`packages/protocol/src/order.ts`), never `localeCompare`; names are compared with `toLowerCase`,
-  as the server compares them, not a collator (Assumptions nothing enforces, 6).
-- A time the server stamped is judged on that deployment's clock, `AspenClient.clock`
-  (`ServerClock`), never against `Date.now()`; anything that cannot be undone waits for
-  `ServerClock.heard`. What the device stamped itself, on receipt, it judges with its own clock
-  (Assumptions nothing enforces, 7).
-- A read that fails is not a read that found nothing (Assumptions nothing enforces, 8). Only the
-  answer that means it (a Problem's `notFound`, through `refusedWith`; a `404` from an endpoint an
-  older deployment may lack) is taken as absent. Any other failure is surfaced or tried again, never
-  installed as an empty list.
+- Every request goes through `AspenClient`, never `fetch`
+  ([Requests](docs/architecture/server-connection.md#requests-aspenclient)).
+- A session owing a second factor or a verified address shows its screen instead of the app, and a
+  security change goes through `useReauth()`, whose `undefined` means declined
+  ([Second factors](docs/architecture/server-connection.md#second-factors-verified-addresses-and-reverification)).
+- Code that polls stays well inside the server's built-in rate limits
+  ([Rate limits](docs/architecture/server-connection.md#rate-limits)).
+- Branch on `problem.code`, never on `title` or `detail`
+  ([Problems](docs/architecture/server-connection.md#problems)).
+- On `onResyncRequired`, or what `ready` says the replay could not vouch for, cached state is read
+  again from REST; the client filters no event itself
+  ([The event stream](docs/architecture/server-connection.md#the-event-stream)).
+- Whatever tries the server again waits a random, growing time, never a fixed one
+  ([Trying again](docs/architecture/server-connection.md#trying-again)).
+- One read with `include` rather than a fan-out; a list ends at `nextCursor === null`, a channel's
+  window where `moreBefore` and `moreAfter` say, never at a short page
+  ([Sideloads and lists](docs/architecture/server-connection.md#sideloads-and-lists)).
+- Server state lives in `RecordStore`, read through `src/api/hooks.ts` and written by `AspenSync`; a
+  message's record may be gone whenever nothing subscribes to it, and a store change outside
+  `#batch` re-renders nothing ([The store](docs/architecture/server-connection.md#the-store)).
+- A REST response never overwrites what the stream touched while it was in flight: a new read passes
+  `since`, a new record type gets a touch time and a tombstone (What a client already holds stays in
+  step, 5, in the root `AGENTS.md`;
+  [Reads that land after events](docs/architecture/server-connection.md#reads-that-land-after-events)).
+- A count kept up by events carries the total or tells a repeat (the same checklist, 4;
+  [Counts](docs/architecture/server-connection.md#counts)).
+- Update events and requests are merge patches, applied field by field
+  ([Updates](docs/architecture/server-connection.md#updates)).
+- Ids, instants, and names compare as the server compares them, never by a collator, and a time the
+  server stamped is judged on `AspenClient.clock` (Assumptions nothing enforces, 6 and 7;
+  [Order and time](docs/architecture/server-connection.md#order-and-time)).
+- A read that fails is not a read that found nothing (Assumptions nothing enforces, 8;
+  [Failed reads](docs/architecture/server-connection.md#failed-reads)).
 
 ## UI
 
@@ -356,20 +336,16 @@ the mechanisms behind them.
 
 ### Strings and languages
 
-[Localization](docs/architecture/localization.md) has the catalogue, how the language is chosen, and
-the native shells' strings.
+[Localization](docs/architecture/localization.md) holds each of these in full.
 
-- User-facing strings live in `packages/app/src/i18n/locales/en.json`, nested by feature, with
-  camelCase keys matching the server's locale files. Each is an ICU MessageFormat template: a count
-  is given as a number, and words that change with it are a plural in the template
-  (`{count, plural, one {# reply} other {# replies}}`), never a second key for one. Server Problem
-  text is already localized and is shown as-is.
-- Dates and numbers are formatted through `useDateFormat` and `useNumberFormat`
-  (`src/i18n/format.ts`) and the dashboard's `useFigures`, never `Intl` with the browser's default.
-- Layout is written for both directions: logical utilities (`ms-`, `pe-`, `start-`, `border-s`,
-  `text-start`), never `ml-`, `pr-`, `left-`, `border-l`, or `text-left`, and an icon that points
-  somewhere (a back arrow, a next caret) mirrors with `rtl:-scale-x-100`; a chart of time keeps
-  `dir="ltr"`.
+- Every string a person reads is in `packages/app/src/i18n/locales/en.json`, an ICU MessageFormat
+  template whose counts are plurals in the template, never a second key
+  ([The catalogue](docs/architecture/localization.md#the-catalogue)).
+- Dates and numbers go through `useDateFormat`, `useNumberFormat`, or `useFigures`, never `Intl`
+  with the browser's default
+  ([The language shown](docs/architecture/localization.md#the-language-shown)).
+- Layout is written for both directions, with logical utilities only
+  ([Both directions](docs/architecture/localization.md#both-directions)).
 
 ### Builds and routes
 
@@ -423,8 +399,8 @@ the native shells' strings.
 npm run format && pnpm typecheck && pnpm lint && pnpm test
 ```
 
-`npm run format` runs after every change to a client file or to any Markdown file (see the root
-`AGENTS.md`, under Standards and Expectations). Run `pnpm e2e` when a change touches the login flow,
-the layout, or anything the Playwright specs cover;
-[Testing the client](docs/development/testing.md) says what the suite runs, the stubbed world specs
-sign in to, and how to run the WebKit projects where WebKit has no build.
+`npm run format` runs after every change to a client file or to any Markdown file (see Before
+handing work back in the root `AGENTS.md`). Run `pnpm e2e` when a change touches the login flow, the
+layout, or anything the Playwright specs cover; [Testing the client](docs/development/testing.md)
+says what the suite runs, the stubbed world specs sign in to, and how to run the WebKit projects
+where WebKit has no build.

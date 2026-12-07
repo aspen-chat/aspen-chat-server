@@ -9,5 +9,9 @@ description = "How settings that are lists or tables are read, both from a confi
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.140"
 
+[features]
+# `test_support`, for the servers' tests.
+test-support = []
+
 [dev-dependencies]
 config = { version = "0.15.14", features = ["toml"] }

@@ -33,10 +33,10 @@ annotations of step 2.
 7. **Decide who may use it** — check permissions in the app function
    (`app::permissions::require_member` or `channel_access`, then `require`), and document `403` on
    the handler when a permission can refuse. Answer the revocation checklist and the stays-in-step
-   checklist (under Standards and Expectations in `AGENTS.md`) for it, in its architecture file, and
+   checklist (under Standards and expectations in `AGENTS.md`) for it, in its architecture file, and
    add its scenario to `scripts/check_permissions.py` ([Checks](checks.md#access-and-held-state)).
 8. **Consider its rate limits** — the defaults cover every endpoint, but one that writes or is
    expensive usually wants its own entry in `server/app/src/rate_limits.toml`.
-9. **Regenerate schemas** — run `cargo run -- --gen-openapi-schema`, then `pnpm codegen` in
-   `client/`, and fix whatever stops compiling there; the schema files are gitignored
-   ([Building and running](building-and-running.md#4-the-schemas)).
+9. **Regenerate schemas** — run `pnpm codegen:regen` in `client/`, which writes the schemas afresh
+   and generates the client's code from them, and fix whatever stops compiling there; the schema
+   files are gitignored ([Building and running](building-and-running.md#4-the-schemas)).

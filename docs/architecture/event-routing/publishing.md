@@ -43,3 +43,23 @@ The stream keeps them in the order given, while the caller waits one round trip 
 
 Operator commands that change what someone may do (`admin`, `communities set-owner`) publish through
 `app::events::Publisher`. It is the same publishing, without a server context.
+
+## Adding an event
+
+1. Add its variant to `MessageEnumSource` (`server/wire/src/message_enum.rs`): an entity, whose
+   `Create`, `Update`, and `Delete` events are generated, or one event of its own, marked
+   `custom_event` ([`message_gen`](../../development/message-gen.md#entity-level-annotations)).
+2. Give it an arm in `expected_kind`, the kind of scope it is published with, and in
+   `app::events::rechecks_of`, whether it changes who may be in a call or what they may do there.
+   Neither match has a wildcard, so the server does not build until both are decided.
+3. Publish it with `publish_event` inside the transaction that makes the change, to a scope that
+   reaches everyone who holds the record (What a client already holds stays in step, in
+   `AGENTS.md`).
+4. When it can change who may view a channel or category, `ModelChange::read` (`app::visibility`)
+   reads it, so the event feed's community model follows it
+   ([The community model](visibility.md#the-community-model)).
+5. In the client, `RecordStore.applyEvent` (`client/packages/protocol/src/store.ts`) gains a case
+   for it, with the children a deletion takes, after the client's code is regenerated
+   (`client/AGENTS.md`, The server contract is generated).
+6. When it grants or shows something, `scripts/check_permissions.py` gains a scenario for it
+   ([Checks](../../development/checks.md#access-and-held-state)).

@@ -76,8 +76,8 @@ flowchart LR
     openapi & events & signal --> codegen --> generated
 ```
 
-- The four files are written to the repository root and are gitignored; `pnpm codegen:regen`
-  regenerates them from the servers before generating.
+- The four files are written to the repository root and are gitignored; `pnpm codegen:regen` writes
+  them afresh (from CI, or by running the generators) before generating.
 - `openapi.yaml` becomes the types the openapi-fetch client is typed with; `event_schema.json` is
   copied verbatim for the event stream's runtime validator; `voice_signal_schema.json` types the
   voice server's signalling frames.

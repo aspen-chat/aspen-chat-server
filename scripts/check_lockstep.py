@@ -8,7 +8,7 @@ change, when they disagree. With no arguments every rule runs; naming rules runs
 name it does not know is refused.
 
 - `postgres-minimum`: the oldest PostgreSQL Aspen supports, which `docker-compose.yaml` runs,
-  against every other place it is written or run.
+  against every other place it is written or run, `AGENTS.md` and `docs/development/` among them.
 - `postgres-extensions`: the extensions the migrations create, against the operator guide's
   PostgreSQL row, and how the migrations create them.
 - `service-images`: the services the checks run (`IMAGES` in `scripts/stack.py`), against the
@@ -24,9 +24,11 @@ name it does not know is refused.
   with its tag beside it, and one tag names one commit everywhere.
 - `rust-toolchain`: nothing that builds Rust names a toolchain of its own instead of the one
   `rust-toolchain.toml` pins.
+- `media-prefixes`: the prefixes the server stores public objects under (`PublicPrefix`), against
+  each read path's list of them: AWS's bucket policy and the development Caddy.
 
 It reads files alone and needs PyYAML (`python3-yaml`) for the YAML it reads. Formats with no
-parser in Python (Mermaid, HCL, Rust, Xcode's project file, `.strings`) are read by patterns
+parser in Python (Mermaid, HCL, Rust, Caddy, Xcode's project file, `.strings`) are read by patterns
 anchored to the whole line or block, which refuse what they cannot read rather than skip it.
 """
 
@@ -113,6 +115,12 @@ STACK = REPO / "scripts" / "stack.py"
 PACKAGE_UL = REPO / "scripts" / "package_ul.py"
 AWS_VARIABLES = REPO / "deploy" / "aws" / "variables.tf"
 SERVICES_GUIDE = REPO / "docs" / "operators" / "installing" / "1-services.md"
+AGENTS = REPO / "AGENTS.md"
+DEVELOPMENT_DOCS = REPO / "docs" / "development"
+# The sentence that states the minimum, opening `AGENTS.md`'s PostgreSQL version section.
+MINIMUM_SENTENCE = re.compile(r"Aspen\s+runs\s+on\s+PostgreSQL\s+(\d+)\s+or\s+later\b")
+# The minimum written in prose anywhere `postgres-minimum` reads it.
+MINIMUM_IN_PROSE = re.compile(r"\bPostgreSQL\s+(\d+)\s+or\s+later\b")
 LEAVING_UL = REPO / "docs" / "operators" / "ultra-lite" / "leaving.md"
 
 # The official image's tags: a major alone, or with its minor, and a variant (`18-alpine`).
@@ -154,6 +162,19 @@ def postgres_minimum() -> None:
                          'of a major alone and one description saying "PostgreSQL <major> or later"')
     found[f"{named(AWS_VARIABLES)} (database.engine_version's default)"] = int(engines[0])
     found[f"{named(AWS_VARIABLES)} (database's description)"] = int(descriptions[0])
+
+    sections = re.findall(r"^### PostgreSQL version\n\n(.*?)(?=^#)", read(AGENTS), re.M | re.S)
+    if len(sections) != 1:
+        raise Unreadable(f"{named(AGENTS)} has {len(sections)} `### PostgreSQL version` sections, not one")
+    said = MINIMUM_SENTENCE.match(sections[0])
+    if said is None:
+        raise Unreadable(f"{named(AGENTS)}'s PostgreSQL version section does not open with "
+                         "`Aspen runs on PostgreSQL <major> or later`")
+    found[f"{named(AGENTS)} (PostgreSQL version's first sentence)"] = int(said[1])
+    for path in [AGENTS, *sorted(DEVELOPMENT_DOCS.glob("*.md"))]:
+        text = read(path)
+        for said in MINIMUM_IN_PROSE.finditer(text):
+            found[f"{named(path)}:{text.count(chr(10), 0, said.start()) + 1}"] = int(said[1])
 
     row = markdown_table_row(SERVICES_GUIDE, "PostgreSQL")
     said = re.match(r"(\d+) or later\b", row[1])
@@ -658,6 +679,94 @@ def rust_toolchain() -> None:
     finish(findings)
 
 
+# --- media-prefixes ---------------------------------------------------------------------------
+
+MEDIA_STORE = REPO / "server" / "app" / "src" / "media_store.rs"
+DEV_CADDY = REPO / "scripts" / "caddy" / "Caddyfile"
+MEDIA_TOFU = REPO / "deploy" / "aws" / "modules" / "media" / "main.tf"
+
+# The server's one list of the public prefixes: the arms of `PublicPrefix::as_str`.
+PREFIX_LIST = re.compile(r"impl PublicPrefix \{\s*pub const fn as_str\(self\) -> &'static str \{\s*match self \{(.*?)\n\s*\}", re.S)
+PREFIX_ARM = re.compile(r'PublicPrefix::(\w+) => "([a-z0-9-]+)",')
+# The one path a read path's `@public` matcher passes: single objects under the prefixes.
+PUBLIC_PATH = re.compile(r"\^(?P<under>(?:/[^/()|]+)*)/\((?P<prefixes>[a-z0-9|-]+)\)/\[\^/\]\+\$")
+
+
+def server_prefixes() -> dict[str, str]:
+    """Each prefix the server stores public objects under, and the variant that names it."""
+    listed = PREFIX_LIST.search(read(MEDIA_STORE))
+    if listed is None:
+        raise Unreadable(f"{named(MEDIA_STORE)} has no `PublicPrefix::as_str` written as a match of names")
+    arms = [arm.strip() for arm in listed.group(1).strip().splitlines()]
+    found = {}
+    for arm in arms:
+        shape = PREFIX_ARM.fullmatch(arm)
+        if shape is None:
+            raise Unreadable(f"{named(MEDIA_STORE)}'s `PublicPrefix::as_str` has the arm `{arm}`, which is not "
+                             "a variant and a plain name")
+        found[shape[2]] = f"{named(MEDIA_STORE)} (PublicPrefix::{shape[1]})"
+    if len(found) != len(arms) or not found:
+        raise Unreadable(f"{named(MEDIA_STORE)}'s `PublicPrefix::as_str` names {len(found)} prefixes in {len(arms)} arms")
+    return found
+
+
+def caddy_prefixes(path: Path, under: str) -> set[str]:
+    """The prefixes the `@public` matcher of a Caddy configuration passes, which it must pass
+    under the path `under` and nowhere else."""
+    matcher = re.search(r"^\t@public \{\n(.*?)^\t\}", read(path), re.M | re.S)
+    if matcher is None:
+        raise Unreadable(f"{named(path)} has no `@public` matcher")
+    paths = re.findall(r"^\s*path_regexp (\S+)$", matcher.group(1), re.M)
+    if len(paths) != 1:
+        raise Unreadable(f"{named(path)}'s `@public` matcher has {len(paths)} `path_regexp` lines, not one")
+    shape = PUBLIC_PATH.fullmatch(paths[0])
+    if shape is None:
+        raise Unreadable(f"{named(path)}'s `@public` matcher passes {paths[0]}, which is not `/(<prefixes>)/<one name>`")
+    if shape["under"] != under:
+        raise Unreadable(f"{named(path)}'s `@public` matcher passes paths under `{shape['under']}/`, not `{under}/`")
+    return set(shape["prefixes"].split("|"))
+
+
+def development_bucket() -> str:
+    buckets = re.findall(r"^\s*- S3_BUCKET=(\S+)$", read(COMPOSE), re.M)
+    if len(buckets) != 1:
+        raise Unreadable(f"{named(COMPOSE)} sets `S3_BUCKET` {len(buckets)} times, not once")
+    return buckets[0]
+
+
+def tofu_prefixes(path: Path) -> set[str]:
+    listed = re.findall(r"^\s*public_prefixes\s*=\s*\[([^\]]*)\]$", read(path), re.M)
+    if len(listed) != 1:
+        raise Unreadable(f"{named(path)} sets `public_prefixes` {len(listed)} times, not once")
+    items = [item.strip() for item in listed[0].split(",")]
+    if not all(re.fullmatch(r'"[a-z0-9-]+"', item) for item in items):
+        raise Unreadable(f"{named(path)}'s `public_prefixes` is not a list of plain names: [{listed[0]}]")
+    return {item.strip('"') for item in items}
+
+
+def media_prefixes() -> None:
+    """Clients read objects under a few prefixes of the bucket without credentials
+    (docs/operators/installing/storage-read-path.md). The server lists them once, as `PublicPrefix`,
+    under which it builds every public object's key, and each read path repeats them: the bucket
+    policy on AWS and the development Caddy, which also names the bucket in the path SeaweedFS's
+    filer serves it at, `docker-compose.yaml`'s. Ultra Lite serves its files itself, by the
+    server's own list. A prefix the server writes and a read path lacks is a kind of file nobody can
+    download there, and one a read path has beyond the server's is served without the server
+    meaning it."""
+    server = server_prefixes()
+    copies = {
+        named(DEV_CADDY): caddy_prefixes(DEV_CADDY, f"/buckets/{development_bucket()}"),
+        named(MEDIA_TOFU): tofu_prefixes(MEDIA_TOFU),
+    }
+    findings = []
+    for where, prefixes in copies.items():
+        findings += [f"{where} lacks `{prefix}`, which {server[prefix]} stores under: add it"
+                     for prefix in sorted(set(server) - prefixes)]
+        findings += [f"{where} passes `{prefix}`, which the server stores nothing public under: take it out"
+                     for prefix in sorted(prefixes - set(server))]
+    finish(findings)
+
+
 RULES: dict[str, Callable[[], None]] = {
     "postgres-minimum": postgres_minimum,
     "postgres-extensions": postgres_extensions_rule,
@@ -668,6 +777,7 @@ RULES: dict[str, Callable[[], None]] = {
     "translations": translations,
     "pinned-actions": pinned_actions,
     "rust-toolchain": rust_toolchain,
+    "media-prefixes": media_prefixes,
 }
 
 

@@ -2010,7 +2010,7 @@ mod tests {
                 .join("../../deploy/templates/aspen.toml.tftpl"),
         )
         .unwrap();
-        let text = filled(
+        let text = aspen_config_values::test_support::filled(
             &template,
             &[
                 ("public_url", r#""https://chat.example.org""#),
@@ -2039,22 +2039,5 @@ mod tests {
                 "deploy/templates/aspen.toml.tftpl, filled, does not start a server: {e}. Add the setting there and to deploy/aws"
             );
         }
-    }
-
-    /// `template` with each `${name}` placeholder replaced by `values`' value for it, as
-    /// `deploy/aws` fills it (`templatefile`); a placeholder `values` lacks fails the test.
-    fn filled(template: &str, values: &[(&str, &str)]) -> String {
-        let (mut text, mut rest) = (String::new(), template);
-        while let Some(start) = rest.find("${") {
-            let end = start + rest[start..].find('}').expect("a placeholder is closed");
-            let name = &rest[start + 2..end];
-            let value = values.iter().find(|(n, _)| *n == name).unwrap_or_else(|| {
-                panic!("the template's `${{{name}}}` has no value in this test: give it one as deploy/aws does")
-            });
-            text.push_str(&rest[..start]);
-            text.push_str(value.1);
-            rest = &rest[end + 1..];
-        }
-        text + rest
     }
 }

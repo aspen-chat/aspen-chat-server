@@ -29,6 +29,27 @@ keeping its files in its data directory, and needing no service. A check of what
 deployment has says so and checks nothing there (the permissions check's Valkey losing presence
 keys, the smoke check's `estimate-capacity`).
 
+### Before any check
+
+- Build every binary the stack runs, as CI's `servers` job does; a bare `cargo build` builds only
+  `default-members`, the API server:
+
+  ```
+  cargo build -p aspen-chat-server -p voice_server -p aspen-migrate -p aspen-ul -p aspen-svg-render
+  ```
+
+  `--bin target/debug` then names them. A full stack runs `aspen-chat-server`, `voice_server`, and
+  `aspen-migrate`, and draws SVGs with `aspen-svg-render` and the fonts in `target/svg-fonts/`
+  (`scripts/svg_fonts.py`), making no SVG previews without them; `--ul` runs `aspen-ul`.
+
+- The full stack needs `docker-compose.yaml`'s `database`, `valkey`, and `seaweedfs` services up;
+  `--start-services` starts them (every check on `scripts/stack.py` takes it; `check_ul_export.py`
+  runs services of its own). Each check runs a NATS of its own from the image the stack names.
+- `openssl` on the path: the development authority issues certificates with it (`dev_ca.py`), and
+  the permissions check's stand-in identity provider signs with it.
+- The permissions check's plugin scenarios build the example plugins for `wasm32-wasip2`, the target
+  `rust-toolchain.toml` lists, which `rustup toolchain install` adds.
+
 ## Smoke test
 
 Check built servers against the services in `docker-compose.yaml`:
@@ -56,7 +77,7 @@ It tries each change to who may see or do what (an override, a role given, taken
 move, a category deleted, a removal, a ban, a sign-out, a password change, an operator command) and
 watches every place someone on either side could notice: REST reads, an open event stream, a call on
 the voice server, attachments. Each feature that grants or shows something adds its scenario here
-(see the revocation checklist under Standards and Expectations in `AGENTS.md`). `--only` runs the
+(see the revocation checklist under Standards and expectations in `AGENTS.md`). `--only` runs the
 scenarios it names, and `--shard K/N` every N-th from the K-th, each on a deployment of its own, so
 N machines run the whole at once, as CI does.
 

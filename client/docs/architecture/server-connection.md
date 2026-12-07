@@ -139,7 +139,13 @@ update payload.
 
 Ids are ordered with `compareIds` and instants with `compareInstants`
 (`packages/protocol/src/order.ts`), never `localeCompare`, whose order depends on the reader's
-language. Names are compared the way the server compares them, with `toLowerCase`, not a collator.
+language. Names are compared the way the server compares the same names, never by a collator. A bot
+command's name is the same as another when their `toLowerCase` forms are (`sameName`), as the
+server's Rust `to_lowercase` folds them (`app::bot_command`); both apply Unicode's default case
+mapping, whatever the reader's language. Names the database keeps unique by PostgreSQL's `lower`
+(custom emoji in a community, usernames) are the database's to fold, and its folding may keep apart
+two that `toLowerCase` folds together, so the client folds one only to look it up, and only where
+exactly one candidate fits once the name as written has found none (`encodeCustomEmoji`).
 
 A time the server stamped (an expiry, a ring's `until`, a poll's close) is judged on that
 deployment's clock: `AspenClient.clock` (`ServerClock`, `packages/protocol/src/serverClock.ts`),

@@ -124,17 +124,18 @@ signed in uses (starting a `request`, scanning an `offer` or typing its code at
 password reset under `/auth/password-resets` (see [Email](email/index.md)), earning a device
 credential (`POST /auth/device-challenges` and `/auth/device-credentials`; see
 [Sign-in and security](sign-in-and-security/index.md)), starting, claiming, and making the account
-of a `signIn` flow through an identity provider (`/auth/identity-provider-flows`; see Identity
-providers), and the event stream. A request to any of these without a session presents a device
-credential as `Aspen-Device` unless `[rate_limits] device_exempt` lists the endpoint, and is
-otherwise refused with `401` `deviceCredentialRequired`; `api::rate_limit::document_rate_limits`
-declares the header and that answer on each, so handlers do not. Mark authenticated handlers with
-`security(("bearerAuth" = []))` so generated clients know to send the header, and optionally
-authenticated ones with `security((), ("bearerAuth" = []))`. A session whose account still owes the
-server a second factor (see [Sign-in and security](sign-in-and-security/index.md)) is refused by
-`SessionUser` with `twoFactorEnrollmentRequired`, and one whose email address the deployment
-requires verified with `emailVerificationRequired` (see [Email](email/index.md)); the few handlers
-such a session may reach take `EnrollingSessionUser` instead.
+of a `signIn` flow through an identity provider (`/auth/identity-provider-flows`; see
+[Identity providers](sign-in-and-security/identity-providers.md)), and the event stream. A request
+to any of these without a session presents a device credential as `Aspen-Device` unless
+`[rate_limits] device_exempt` lists the endpoint, and is otherwise refused with `401`
+`deviceCredentialRequired`; `api::rate_limit::document_rate_limits` declares the header and that
+answer on each, so handlers do not. Mark authenticated handlers with `security(("bearerAuth" = []))`
+so generated clients know to send the header, and optionally authenticated ones with
+`security((), ("bearerAuth" = []))`. A session whose account still owes the server a second factor
+(see [Sign-in and security](sign-in-and-security/index.md)) is refused by `SessionUser` with
+`twoFactorEnrollmentRequired`, and one whose email address the deployment requires verified with
+`emailVerificationRequired` (see [Email](email/index.md)); the few handlers such a session may reach
+take `EnrollingSessionUser` instead.
 
 ## Documentation
 

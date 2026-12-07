@@ -43,8 +43,7 @@ release (`release`).
 - Both images built, each server started in its own.
 - `scripts/check_lockstep.py` (`lockstep`): every place that must say what another does, the rules
   its docstring lists.
-- The AWS configuration's `tofu test` and `scripts/check_media_prefixes.py` (every list of the
-  public media prefixes against the server's, `media_store::PublicPrefix`).
+- The AWS configuration's `tofu test`.
 
 ### Plugins
 
