@@ -610,7 +610,9 @@ commit, or an annotated tag to follow to it with `git/tags/<sha>`.
 `.github/workflows/images.yml` publishes both images to the GitHub Container Registry
 (`ghcr.io/aspen-chat/aspen-api` and `aspen-voice`) for x86-64 and 64-bit ARM, each built on a runner
 of its architecture: every push to `main` as `main` and its commit's first twelve characters, and
-every tag `v*` as itself. The AWS configuration runs them by tag.
+every tag `v*` as itself. The AWS configuration runs them by tag. Their layers are kept between runs
+in the same registry (`aspen-image-cache`, a tag per architecture), which CI's `images` job reads,
+never in the Actions cache.
 
 `.github/workflows/emoji-font.yml` runs every week: when `googlefonts/noto-emoji` has changed its
 fonts, it rebuilds the client's bundled emoji fonts with `client/scripts/noto_emoji.py update` and

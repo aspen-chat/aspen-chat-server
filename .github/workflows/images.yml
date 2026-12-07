@@ -56,7 +56,9 @@ jobs:
           echo "registry=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
           echo "commit=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
       # Both targets share the build stage, which the second finds in the builder's cache when
-      # it is given the same build arguments.
+      # it is given the same build arguments. The layers are kept between runs in the registry,
+      # beside the images (`aspen-image-cache`, a tag per architecture), rather than in the
+      # Actions cache, whose 10 GB the Rust caches and the mobile jobs share.
       - name: api
         id: api
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -68,8 +70,8 @@ jobs:
           build-args: ASPEN_COMMIT=${{ steps.names.outputs.commit }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           outputs: type=image,name=${{ steps.names.outputs.registry }}/aspen-api,push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=image-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=image-${{ matrix.arch }}
+          cache-from: type=registry,ref=${{ steps.names.outputs.registry }}/aspen-image-cache:${{ matrix.arch }}
+          cache-to: type=registry,ref=${{ steps.names.outputs.registry }}/aspen-image-cache:${{ matrix.arch }},mode=max,image-manifest=true,oci-mediatypes=true
       - name: voice
         id: voice
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -81,7 +83,7 @@ jobs:
           build-args: ASPEN_COMMIT=${{ steps.names.outputs.commit }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           outputs: type=image,name=${{ steps.names.outputs.registry }}/aspen-voice,push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=image-${{ matrix.arch }}
+          cache-from: type=registry,ref=${{ steps.names.outputs.registry }}/aspen-image-cache:${{ matrix.arch }}
       - name: Digests
         run: |
           mkdir digests
