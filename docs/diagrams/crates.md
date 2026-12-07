@@ -100,7 +100,8 @@ flowchart TB
     config_values["aspen_config_values<br/>lists and tables in settings"]
     bench_protocol["aspen_bench_protocol<br/>seeding and suspension messages"]
 
-    chat --> app & voice_protocol & voice_client & limits & bus & metrics & sockets & bench_protocol
+    chat --> app & voice_protocol & limits & bus & metrics & sockets & bench_protocol
+    chat -- "through aspen_api,<br/>for its schema" --> voice_client
     ul --> chat & voice_server & migrate & app & bus & sockets
     app --> database & voice_protocol & tls & bus & config_values & bench_protocol
     voice_server --> voice_protocol & voice_media & limits & bus & metrics & sockets & tls & config_values

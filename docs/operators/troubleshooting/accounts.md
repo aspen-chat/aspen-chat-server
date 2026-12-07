@@ -134,3 +134,9 @@ refused with `rateLimited` until they refill, while scanning still works.
 | `adminRequired`    | The dashboard is only for holders of a deployment role.                                                                         | Grant one with `aspen-chat-server admin grant`, or a role in the dashboard.       |
 | `deploymentBanned` | A moderator banned the account from this deployment. The detail carries the reason they gave and when the ban ends, if it does. | Holders of Ban users lift it from the dashboard's user directory (Banned filter). |
 | `alreadyReported`  | The person already reported this message or profile, and the report awaits review.                                              | Review it under Reports in the dashboard.                                         |
+
+## A community has no owner
+
+`aspen-chat-server communities unowned` lists the communities left without an owner, with how many
+members each has. `communities set-owner <community id> <username>` makes one of its members the
+owner, announced to its members as a handover is.

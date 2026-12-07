@@ -1,0 +1,696 @@
+#!/usr/bin/env python3
+"""Checks that the places which must say the same thing do.
+
+    scripts/check_lockstep.py [RULE ...]
+
+Each rule below reads the real sources on both sides and fails, naming both places and what to
+change, when they disagree. With no arguments every rule runs; naming rules runs those alone, and a
+name it does not know is refused.
+
+- `postgres-minimum`: the oldest PostgreSQL Aspen supports, which `docker-compose.yaml` runs,
+  against every other place it is written or run.
+- `postgres-extensions`: the extensions the migrations create, against the operator guide's
+  PostgreSQL row, and how the migrations create them.
+- `service-images`: the services the checks run (`IMAGES` in `scripts/stack.py`), against the
+  ones `docker-compose.yaml` and CI's service containers run.
+- `crate-diagram`: the workspace's crates and their dependencies, against `docs/diagrams/crates.md`.
+- `client-diagram`: the client's packages and their workspace dependencies, against
+  `docs/diagrams/client.md`.
+- `nats-diagram`: the NATS subjects, streams, buckets, and durable consumers the servers name,
+  against `docs/diagrams/deployment.md`.
+- `translations`: the languages the server and the web client are translated into, against each
+  other and against the strings the iOS and Android shells translate themselves.
+- `pinned-actions`: every action a workflow uses from anyone but GitHub is pinned by a commit,
+  with its tag beside it, and one tag names one commit everywhere.
+- `rust-toolchain`: nothing that builds Rust names a toolchain of its own instead of the one
+  `rust-toolchain.toml` pins.
+
+It reads files alone and needs PyYAML (`python3-yaml`) for the YAML it reads. Formats with no
+parser in Python (Mermaid, HCL, Rust, Xcode's project file, `.strings`) are read by patterns
+anchored to the whole line or block, which refuse what they cannot read rather than skip it.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import sys
+import tomllib
+import xml.etree.ElementTree as ElementTree
+from pathlib import Path
+from typing import Callable
+
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import postgres_extensions as extensions  # noqa: E402
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+class Disagreement(Exception):
+    """What one rule found, each line a place that disagrees and what to change."""
+
+    def __init__(self, findings: list[str]):
+        super().__init__("\n".join(findings))
+        self.findings = findings
+
+
+class Unreadable(Exception):
+    pass
+
+
+def named(path: Path) -> str:
+    return str(path.relative_to(REPO))
+
+
+def read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise Unreadable(f"{named(path)} is missing") from None
+
+
+def load_yaml(path: Path):
+    return yaml.safe_load(read(path))
+
+
+def python_constant(path: Path, name: str):
+    """The literal value a Python file assigns to the module-level `name`."""
+    for node in ast.parse(read(path)).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            try:
+                return ast.literal_eval(node.value)
+            except ValueError:
+                raise Unreadable(f"{named(path)} assigns `{name}` something other than a literal") from None
+    raise Unreadable(f"{named(path)} assigns no `{name}` at its top level")
+
+
+def markdown_table_row(path: Path, first_cell: str) -> list[str]:
+    """The cells of the one row of a Markdown table in `path` whose first cell is `first_cell`."""
+    rows = []
+    for line in read(path).splitlines():
+        if line.startswith("|") and line.rstrip().endswith("|"):
+            cells = [cell.strip() for cell in line.strip()[1:-1].split("|")]
+            if cells[0] == first_cell:
+                rows.append(cells)
+    if len(rows) != 1:
+        raise Unreadable(f"{named(path)} has {len(rows)} table rows headed `{first_cell}`, not one")
+    return rows[0]
+
+
+def finish(findings: list[str]) -> None:
+    if findings:
+        raise Disagreement(findings)
+
+
+# --- postgres-minimum -------------------------------------------------------------------------
+
+COMPOSE = REPO / "docker-compose.yaml"
+CI = REPO / ".github" / "workflows" / "ci.yml"
+STACK = REPO / "scripts" / "stack.py"
+PACKAGE_UL = REPO / "scripts" / "package_ul.py"
+AWS_VARIABLES = REPO / "deploy" / "aws" / "variables.tf"
+SERVICES_GUIDE = REPO / "docs" / "operators" / "installing" / "1-services.md"
+LEAVING_UL = REPO / "docs" / "operators" / "ultra-lite" / "leaving.md"
+
+# The official image's tags: a major alone, or with its minor, and a variant (`18-alpine`).
+POSTGRES_IMAGE = re.compile(r"(?:public\.ecr\.aws/docker/library/)?postgres:(\d+)(?:\.\d+)?(?:-[a-z0-9]+)?")
+ARM_TEST_JOB = "arm64-native-test"
+
+
+def image_major(image: object, where: str) -> int:
+    shape = POSTGRES_IMAGE.fullmatch(str(image))
+    if shape is None:
+        raise Unreadable(f"{where} runs `{image}`, which is not a `postgres:<major>…` image")
+    return int(shape[1])
+
+
+def postgres_minimum() -> None:
+    """Development runs the oldest PostgreSQL Aspen supports, so every other place that says or
+    runs the minimum says what `docker-compose.yaml` runs."""
+    compose = load_yaml(COMPOSE)
+    minimum = image_major(compose["services"]["database"]["image"], f"{named(COMPOSE)}'s `database` service")
+    found: dict[str, int] = {}
+
+    job = load_yaml(CI)["jobs"].get(ARM_TEST_JOB)
+    if job is None:
+        raise Unreadable(f"{named(CI)} has no job `{ARM_TEST_JOB}`")
+    where = f"{named(CI)} ({ARM_TEST_JOB}'s `database` service)"
+    found[where] = image_major(job["services"]["database"]["image"], where)
+
+    where = f"{named(STACK)} (IMAGES['postgres'], which the checks run)"
+    found[where] = image_major(python_constant(STACK, "IMAGES")["postgres"], where)
+
+    variables = read(AWS_VARIABLES)
+    block = re.search(r'^variable "database" \{\n(.*?)^\}', variables, re.M | re.S)
+    if block is None:
+        raise Unreadable(f"{named(AWS_VARIABLES)} has no `variable \"database\"` block")
+    engines = re.findall(r'^\s*engine_version\s*=\s*optional\(string, "(\d+)"\)$', block[1], re.M)
+    descriptions = re.findall(r'^\s*description\s*=\s*".*\bPostgreSQL (\d+) or later\b.*"$', block[1], re.M)
+    if len(engines) != 1 or len(descriptions) != 1:
+        raise Unreadable(f"{named(AWS_VARIABLES)}'s `database` variable does not have one `engine_version` default "
+                         'of a major alone and one description saying "PostgreSQL <major> or later"')
+    found[f"{named(AWS_VARIABLES)} (database.engine_version's default)"] = int(engines[0])
+    found[f"{named(AWS_VARIABLES)} (database's description)"] = int(descriptions[0])
+
+    row = markdown_table_row(SERVICES_GUIDE, "PostgreSQL")
+    said = re.match(r"(\d+) or later\b", row[1])
+    if said is None:
+        raise Unreadable(f"{named(SERVICES_GUIDE)}'s PostgreSQL row does not start with `<major> or later`")
+    found[f"{named(SERVICES_GUIDE)} (the PostgreSQL row)"] = int(said[1])
+
+    row = markdown_table_row(LEAVING_UL, "The database")
+    said = re.search(r"\bPostgreSQL \((\d+) or later\)", row[1])
+    if said is None:
+        raise Unreadable(f"{named(LEAVING_UL)}'s `The database` row does not say `PostgreSQL (<major> or later)`")
+    found[f"{named(LEAVING_UL)} (the database row)"] = int(said[1])
+
+    findings = [
+        f"{where} says PostgreSQL {major}, but the minimum {named(COMPOSE)} runs is {minimum}: "
+        "change every place the minimum is written together"
+        for where, major in found.items() if major != minimum
+    ]
+    bundled = str(python_constant(PACKAGE_UL, "POSTGRES_VERSION"))
+    if not re.fullmatch(r"\d+\.\d+", bundled):
+        raise Unreadable(f"{named(PACKAGE_UL)}'s POSTGRES_VERSION `{bundled}` is not `<major>.<minor>`")
+    if int(bundled.split(".")[0]) < minimum:
+        findings.append(f"{named(PACKAGE_UL)} bundles PostgreSQL {bundled}, older than the minimum {minimum} "
+                        f"{named(COMPOSE)} runs: bundle {minimum} or later")
+    finish(findings)
+
+
+# --- postgres-extensions ----------------------------------------------------------------------
+
+DROP_EXTENSION = re.compile(r"\bDROP\s+EXTENSION\b", re.I)
+# What pg_trgm alone provides, which a migration using it must create pg_trgm for first.
+TRIGRAM_USE = re.compile(r"\b(gin_trgm_ops|gist_trgm_ops|word_similarity|strict_word_similarity|similarity)\b", re.I)
+
+
+def postgres_extensions_rule() -> None:
+    """Every extension a migration creates is created `IF NOT EXISTS` before its first use in that
+    migration, is never dropped, and is named in the operator guide's PostgreSQL row. Ultra Lite's
+    build reads the same list (`scripts/postgres_extensions.py`), so it needs no check."""
+    findings = []
+    for source in extensions.sources():
+        text = extensions.text_of(source)
+        if source.name == "down.sql":
+            if DROP_EXTENSION.search(text):
+                findings.append(f"{named(source)} drops an extension, which another migration or the operator "
+                                "may rely on: leave it")
+            continue
+        made_at: dict[str, int] = {}
+        for made in extensions.CREATE_EXTENSION.finditer(text):
+            made_at.setdefault(made[2].lower(), made.start())
+            if not made[1]:
+                findings.append(f"{named(source)} creates `{made[2]}` without `IF NOT EXISTS`, which fails where "
+                                "another migration or the operator made it: add `IF NOT EXISTS`")
+        used = TRIGRAM_USE.search(text)
+        if used and made_at.get("pg_trgm", len(text)) > used.start():
+            findings.append(f"{named(source)} uses pg_trgm's `{used[1]}` without first running "
+                            "`CREATE EXTENSION IF NOT EXISTS pg_trgm;` itself: add it before the first use")
+
+    created = extensions.created()
+    row = markdown_table_row(SERVICES_GUIDE, "PostgreSQL")[1]
+    guide = {name for name in re.findall(r"`([^`]+)`", row) if re.fullmatch(r"\w+", name)}
+    findings += [
+        f"{named(where)} creates `{name}`, which {named(SERVICES_GUIDE)}'s PostgreSQL row does not name: "
+        "name it there, since the database's owner must allow it"
+        for name, where in sorted(created.items()) if name not in guide
+    ]
+    findings += [
+        f"{named(SERVICES_GUIDE)}'s PostgreSQL row names `{name}`, which no migration creates: take it out, or "
+        "write it without backticks if it is not an extension"
+        for name in sorted(guide - set(created))
+    ]
+    finish(findings)
+
+
+# --- service-images ---------------------------------------------------------------------------
+
+# Which of docker-compose.yaml's services each of the checks' images is.
+COMPOSE_SERVICES = {"postgres": "database", "nats": "nats", "valkey": "valkey", "seaweedfs": "seaweedfs"}
+
+
+def service_images() -> None:
+    """The checks' services (`IMAGES` in `scripts/stack.py`, which every script that starts its own
+    reads) are the ones development runs, and so are CI's service containers. CI's PostgreSQL is
+    held to the minimum by `postgres-minimum`."""
+    images = python_constant(STACK, "IMAGES")
+    if set(images) != set(COMPOSE_SERVICES):
+        raise Unreadable(f"{named(STACK)}'s IMAGES names {sorted(images)}, not {sorted(COMPOSE_SERVICES)}")
+    services = load_yaml(COMPOSE)["services"]
+    findings = [
+        f"{named(COMPOSE)} runs `{services[service]['image']}` as `{service}`, but {named(STACK)}'s IMAGES['{name}'] "
+        f"is `{images[name]}`: change both together"
+        for name, service in COMPOSE_SERVICES.items() if services[service]["image"] != images[name]
+    ]
+    repositories = {image.split(":")[0]: (name, image) for name, image in images.items()}
+    for path in sorted(p for pattern in WORKFLOW_FILES for p in (REPO / ".github").glob(pattern)):
+        for job_name, job in (load_yaml(path).get("jobs") or {}).items():
+            for service_name, service in (job.get("services") or {}).items():
+                image = service.get("image", "") if isinstance(service, dict) else str(service)
+                known = repositories.get(image.split(":")[0])
+                if known is not None and known[0] != "postgres" and image != known[1]:
+                    findings.append(f"{named(path)}'s job `{job_name}` runs `{image}` as `{service_name}`, but "
+                                    f"development runs `{known[1]}` ({named(STACK)}'s IMAGES): run the same")
+    finish(findings)
+
+
+# --- Mermaid ----------------------------------------------------------------------------------
+
+# A node's first definition: its id, the shape's opening, and its label.
+NODE = re.compile(r'(\w+)\s*(?:\[\[|\[\(|\(\[|\[/|\[\\|\(\(|\[|\(|\{\{|\{|>)"([^"]*)"')
+# An arrow, labelled (`-- "text" -->`) or not, either way or both.
+ARROW = re.compile(r'\s*(<?--\s+"[^"]*"\s+-->|<?-->|<?--\s+"[^"]*"\s+---|<?---)\s*')
+ARROW_LABEL = re.compile(r'"([^"]*)"')
+STRUCTURE = re.compile(r"(flowchart|graph)\s+\w+|subgraph\b.*|end|direction\s+\w+|%%.*|(classDef|class|style|linkStyle)\b.*")
+
+
+class Diagram:
+    """The nodes and edges of the Mermaid flowcharts in one Markdown file."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.labels: dict[str, str] = {}
+        self.edges: list[tuple[str, str, str | None]] = []
+        blocks = re.findall(r"^```mermaid\n(.*?)^```$", read(path), re.M | re.S)
+        if not blocks:
+            raise Unreadable(f"{named(path)} has no Mermaid block")
+        for block in blocks:
+            for line in block.splitlines():
+                self._statement(line.strip())
+
+    def _statement(self, line: str) -> None:
+        if not line or STRUCTURE.fullmatch(line):
+            return
+        parts = ARROW.split(line)
+        operands, arrows = parts[0::2], parts[1::2]
+        groups = []
+        for operand in operands:
+            ids = []
+            for item in operand.split(" & "):
+                item = item.strip()
+                node = NODE.match(item)
+                if node is not None:
+                    self.labels.setdefault(node[1], node[2])
+                    if node.end() != len(item) and not re.fullmatch(r"[\]\)\}/\\>]+", item[node.end():]):
+                        raise Unreadable(f"{named(self.path)}: cannot read the node `{item}`")
+                    ids.append(node[1])
+                elif re.fullmatch(r"\w+", item):
+                    ids.append(item)
+                else:
+                    raise Unreadable(f"{named(self.path)}: cannot read `{item}` in `{line}`")
+            groups.append(ids)
+        for (sources, arrow, targets) in zip(groups, arrows, groups[1:]):
+            label = ARROW_LABEL.search(arrow)
+            for source in sources:
+                for target in targets:
+                    self.edges.append((source, target, label[1] if label else None))
+
+    def name(self, node: str) -> str:
+        """The first word of a node's label, which names the crate or package it stands for."""
+        label = self.labels.get(node, node)
+        return label.split("<br/>")[0].split(" ")[0]
+
+
+def normalized(crate: str) -> str:
+    return crate.replace("-", "_")
+
+
+# --- crate-diagram ----------------------------------------------------------------------------
+
+CRATES_DIAGRAM = REPO / "docs" / "diagrams" / "crates.md"
+DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
+
+
+def manifest_dependencies(manifest: dict) -> set[str]:
+    tables = [manifest.get(table, {}) for table in DEPENDENCY_TABLES]
+    for target in manifest.get("target", {}).values():
+        tables += [target.get(table, {}) for table in DEPENDENCY_TABLES]
+    found = set()
+    for table in tables:
+        for key, spec in table.items():
+            found.add(normalized(spec.get("package", key) if isinstance(spec, dict) else key))
+    return found
+
+
+def crate_diagram() -> None:
+    """Every crate of the workspace, and every crate it excludes, is drawn, and every arrow drawn
+    between two of the workspace's crates is a dependency its `Cargo.toml` declares."""
+    workspace = tomllib.loads(read(REPO / "Cargo.toml"))["workspace"]
+    crates: dict[str, set[str]] = {}
+    for member in workspace["members"]:
+        manifest = tomllib.loads(read(REPO / member / "Cargo.toml"))
+        crates[normalized(manifest["package"]["name"])] = manifest_dependencies(manifest)
+    excluded = {}
+    for path in workspace.get("exclude", []):
+        manifest = tomllib.loads(read(REPO / path / "Cargo.toml"))
+        excluded[path] = normalized(manifest["package"]["name"])
+
+    diagram = Diagram(CRATES_DIAGRAM)
+    drawn = {normalized(diagram.name(node)) for node in diagram.labels}
+    every_label = " ".join(diagram.labels.values())
+    findings = [
+        f"{named(CRATES_DIAGRAM)} draws no node for the workspace crate `{crate}`: draw it with its dependencies"
+        for crate in sorted(set(crates) - drawn)
+    ]
+    findings += [
+        f"{named(CRATES_DIAGRAM)} draws no node for `{path}` (`{crate}`), which the workspace excludes: "
+        "draw it in Outside the workspace"
+        for path, crate in sorted(excluded.items()) if crate not in drawn and path not in every_label
+    ]
+    for source, target, label in diagram.edges:
+        if label is not None:
+            continue
+        depender, dependee = normalized(diagram.name(source)), normalized(diagram.name(target))
+        if depender in crates and dependee in crates and dependee not in crates[depender]:
+            findings.append(f"{named(CRATES_DIAGRAM)} draws `{depender}` depending on `{dependee}`, which its "
+                            "Cargo.toml does not: take the arrow out, or label it with what it is instead")
+    finish(findings)
+
+
+# --- client-diagram ---------------------------------------------------------------------------
+
+CLIENT = REPO / "client"
+CLIENT_DIAGRAM = REPO / "docs" / "diagrams" / "client.md"
+WORKSPACE_EDGE = "workspace dependency"
+
+
+def client_diagram() -> None:
+    """Every package of the client's workspace is drawn, and the arrows labelled as workspace
+    dependencies are exactly the `workspace:` dependencies between them."""
+    globs = load_yaml(CLIENT / "pnpm-workspace.yaml")["packages"]
+    packages: dict[str, set[str]] = {}
+    for pattern in globs:
+        for manifest in sorted(CLIENT.glob(f"{pattern}/package.json")):
+            package = json.loads(read(manifest))
+            packages[package["name"]] = {
+                name for table in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")
+                for name, version in package.get(table, {}).items() if str(version).startswith("workspace:")
+            }
+    if not packages:
+        raise Unreadable(f"{named(CLIENT / 'pnpm-workspace.yaml')} names no packages with a package.json")
+    diagram = Diagram(CLIENT_DIAGRAM)
+    drawn = {diagram.name(node) for node in diagram.labels}
+    findings = [
+        f"{named(CLIENT_DIAGRAM)} draws no node for the client package `{name}`: draw it"
+        for name in sorted(set(packages) - drawn)
+    ]
+    declared = {(name, dependency) for name, dependencies in packages.items() for dependency in dependencies}
+    arrows = {(diagram.name(s), diagram.name(t)) for s, t, label in diagram.edges if label == WORKSPACE_EDGE}
+    findings += [
+        f"`{a}`'s package.json depends on `{b}` through the workspace, which {named(CLIENT_DIAGRAM)} does not draw: "
+        f'draw `{a}` -- "{WORKSPACE_EDGE}" --> `{b}`'
+        for a, b in sorted(declared - arrows)
+    ]
+    findings += [
+        f"{named(CLIENT_DIAGRAM)} draws `{a}` with a workspace dependency on `{b}`, which its package.json does not "
+        "declare: take the arrow out"
+        for a, b in sorted(arrows - declared)
+    ]
+    finish(findings)
+
+
+# --- nats-diagram -----------------------------------------------------------------------------
+
+DEPLOYMENT_DIAGRAM = REPO / "docs" / "diagrams" / "deployment.md"
+NATS_SECTION = "## What NATS carries"
+# A subject or subject root, as the servers write it in a string: `aspen.` and dotted lowercase
+# tokens, a token possibly a `{placeholder}` that `format!` fills.
+SUBJECT = re.compile(r'"(aspen\.[a-z0-9_-]+(?:\.(?:[a-z0-9_-]+|\{[a-z_]*\}))*)"')
+NOT_SUBJECTS = {"aspen.toml"}
+# A constant naming a stream, a key-value bucket, or a durable consumer.
+NAMED_THING = re.compile(r'^\s*(?:pub(?:\([a-z]+\))?\s+)?const\s+(\w*(?:STREAM|STREAM_NAME|BUCKET|CONSUMER))\s*:\s*&str\s*=\s*"(aspen_\w+)";')
+
+
+def rust_sources() -> list[Path]:
+    workspace = tomllib.loads(read(REPO / "Cargo.toml"))["workspace"]
+    sources = []
+    for member in workspace["members"]:
+        sources += [p for p in (REPO / member / "src").rglob("*.rs")
+                    if p.name != "tests.rs" and "tests" not in p.relative_to(REPO / member).parts]
+    return sorted(sources)
+
+
+def outside_tests(text: str) -> list[str]:
+    """The lines of a Rust file outside its `#[cfg(test)] mod … { … }` blocks written at the top
+    level, and outside comments."""
+    lines, kept, skipping = text.splitlines(), [], False
+    for index, line in enumerate(lines):
+        if skipping:
+            skipping = line != "}"
+            continue
+        if line == "#[cfg(test)]" and index + 1 < len(lines) and re.fullmatch(r"mod \w+ \{", lines[index + 1]):
+            skipping = True
+            continue
+        if not line.lstrip().startswith("//"):
+            kept.append(line)
+    return kept
+
+
+def nats_diagram() -> None:
+    """Every NATS subject, stream, bucket, and durable consumer the servers name appears in
+    `docs/diagrams/deployment.md`'s section on what NATS carries."""
+    text = read(DEPLOYMENT_DIAGRAM)
+    start = text.find(NATS_SECTION)
+    if start < 0:
+        raise Unreadable(f"{named(DEPLOYMENT_DIAGRAM)} has no section `{NATS_SECTION}`")
+    end = text.find("\n## ", start + len(NATS_SECTION))
+    section = text[start:end if end >= 0 else len(text)]
+
+    named_in: dict[str, str] = {}
+    for source in rust_sources():
+        for line in outside_tests(read(source)):
+            for subject in SUBJECT.findall(line):
+                root = subject.split(".{")[0]
+                if root not in NOT_SUBJECTS:
+                    named_in.setdefault(root, named(source))
+            thing = NAMED_THING.match(line)
+            if thing is not None:
+                named_in.setdefault(thing[2], f"{named(source)} ({thing[1]})")
+    if not named_in:
+        raise Unreadable("no Rust source names a NATS subject")
+    findings = [
+        f"{where} names the NATS subject, stream, bucket, or consumer `{name}`, which {named(DEPLOYMENT_DIAGRAM)}'s "
+        f"`{NATS_SECTION[3:]}` never mentions: draw who publishes and who reads it"
+        for name, where in sorted(named_in.items()) if not re.search(rf"(?<![\w.]){re.escape(name)}(?![\w])", section)
+    ]
+    finish(findings)
+
+
+# --- translations -----------------------------------------------------------------------------
+
+SERVER_LOCALES = REPO / "server" / "locales"
+CLIENT_LOCALES = REPO / "client" / "packages" / "app" / "src" / "i18n" / "locales"
+ANDROID_RES = REPO / "client" / "packages" / "mobile" / "android" / "app" / "src" / "main" / "res"
+IOS = REPO / "client" / "packages" / "mobile" / "ios" / "App"
+IOS_TARGETS = ("App", "AspenNotificationService", "AspenBroadcast")
+XCODE_PROJECT = IOS / "App.xcodeproj" / "project.pbxproj"
+SOURCE_LANGUAGE = "en"
+STRINGS_ENTRY = re.compile(r'"((?:[^"\\]|\\.)*)"\s*=\s*"(?:[^"\\]|\\.)*";')
+
+
+def android_keys(path: Path, translatable: bool = True) -> set[str]:
+    """The names of a `strings.xml`'s strings, those marked `translatable="false"` alone when
+    `translatable` is false and the rest otherwise."""
+    root = ElementTree.fromstring(read(path))
+    return {element.get("name") for element in root
+            if element.get("name") is not None and (element.get("translatable") != "false") == translatable}
+
+
+def strings_keys(path: Path) -> set[str]:
+    """The keys of an Apple `.strings` file of `"key" = "value";` lines and comments."""
+    text = re.sub(r"/\*.*?\*/", "", read(path), flags=re.S)
+    keys = set()
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("//"):
+            continue
+        entry = STRINGS_ENTRY.fullmatch(line)
+        if entry is None:
+            raise Unreadable(f"{named(path)}: cannot read the line `{line}`")
+        keys.add(entry[1])
+    return keys
+
+
+def translations() -> None:
+    """The server, the web client, and the phones' shells are translated into the same languages,
+    and each shell's translation has the source language's keys."""
+    languages = {p.stem for p in SERVER_LOCALES.glob("*.yml")}
+    if SOURCE_LANGUAGE not in languages:
+        raise Unreadable(f"{named(SERVER_LOCALES)} has no {SOURCE_LANGUAGE}.yml")
+    places: dict[str, set[str]] = {
+        f"{named(CLIENT_LOCALES)}/<language>.json": {p.stem for p in CLIENT_LOCALES.glob("*.json")},
+        f"{named(ANDROID_RES)}/values-<language>/strings.xml":
+            {SOURCE_LANGUAGE} | {p.parent.name.removeprefix("values-") for p in ANDROID_RES.glob("values-*/strings.xml")},
+    }
+    for target in IOS_TARGETS:
+        places[f"{named(IOS / target)}/<language>.lproj"] = {p.stem for p in (IOS / target).glob("*.lproj")} - {"Base"}
+    regions = re.findall(r"^\t+knownRegions = \(\n(.*?)\n\t+\);$", read(XCODE_PROJECT), re.M | re.S)
+    if len(regions) != 1:
+        raise Unreadable(f"{named(XCODE_PROJECT)} has {len(regions)} `knownRegions` lists, not one")
+    places[f"{named(XCODE_PROJECT)} (knownRegions)"] = {
+        region.strip().rstrip(",").strip('"') for region in regions[0].splitlines()} - {"Base"}
+
+    findings = []
+    for where, found in places.items():
+        for language in sorted(languages - found):
+            findings.append(f"{named(SERVER_LOCALES)}/{language}.yml translates the server, but {where} has no "
+                            f"`{language}`: translate it there too, or take the server's out")
+        for language in sorted(found - languages):
+            findings.append(f"{where} has `{language}`, which the server ({named(SERVER_LOCALES)}) is not translated "
+                            "into: add the server's, or take it out")
+
+    english = android_keys(ANDROID_RES / "values" / "strings.xml")
+    fixed = android_keys(ANDROID_RES / "values" / "strings.xml", translatable=False)
+    for path in sorted(ANDROID_RES.glob("values-*/strings.xml")):
+        for key in sorted(android_keys(path) & fixed):
+            findings.append(f"{named(path)} translates `{key}`, which values/strings.xml marks "
+                            '`translatable="false"`: take it out')
+        for key in sorted(android_keys(path) - english - fixed):
+            findings.append(f"{named(path)} translates `{key}`, which values/strings.xml lacks: take it out")
+        for key in sorted(english - android_keys(path)):
+            findings.append(f"{named(path)} lacks `{key}`, which values/strings.xml has: translate it, or mark it "
+                            '`translatable="false"` there if no language changes it')
+    for target in IOS_TARGETS:
+        source = IOS / target / f"{SOURCE_LANGUAGE}.lproj"
+        files = {p.name for p in source.glob("*.strings")}
+        for lproj in sorted((IOS / target).glob("*.lproj")):
+            if lproj.stem in ("Base", SOURCE_LANGUAGE):
+                continue
+            for file in sorted(files - {p.name for p in lproj.glob("*.strings")}):
+                findings.append(f"{named(lproj)} lacks {file}, which {named(source)} has: translate it")
+            for file in sorted(files):
+                if (lproj / file).exists():
+                    theirs, ours = strings_keys(lproj / file), strings_keys(source / file)
+                    findings += [f"{named(lproj / file)} lacks `{key}`: translate it" for key in sorted(ours - theirs)]
+                    findings += [f"{named(lproj / file)} has `{key}`, which {named(source / file)} lacks: take it out"
+                                 for key in sorted(theirs - ours)]
+    finish(findings)
+
+
+# --- pinned-actions ---------------------------------------------------------------------------
+
+WORKFLOW_FILES = ("workflows/*.yml", "workflows/*.yaml", "actions/*/action.yml", "actions/*/action.yaml")
+# A step's `uses:` line, with the comment YAML parsers drop, which is where the tag is written.
+USES = re.compile(r"^\s*(?:-\s+)?uses:\s*(?P<ref>[^\s#]+)\s*(?:#\s*(?P<comment>.*?))?\s*$")
+PINNED = re.compile(r"(?P<action>[\w.-]+/[\w.-]+(?:/[\w./-]+)?)@(?P<commit>[0-9a-f]{40})")
+TAG = re.compile(r"v\d+(?:\.\d+){0,2}")
+
+
+def uses_of(document) -> list[str]:
+    """Every `uses:` value in a parsed workflow or action, which the line reading must account for."""
+    if isinstance(document, dict):
+        found = [value for key, value in document.items() if key == "uses" and isinstance(value, str)]
+        return found + [u for value in document.values() for u in uses_of(value)]
+    if isinstance(document, list):
+        return [u for value in document for u in uses_of(value)]
+    return []
+
+
+def pinned_actions() -> None:
+    """An action from anyone but GitHub (`actions/`) runs with the job's secrets, and its owner
+    can move a tag, so it is pinned by the commit the tag names, with the tag beside it."""
+    files = sorted(p for pattern in WORKFLOW_FILES for p in (REPO / ".github").glob(pattern))
+    findings = []
+    commits: dict[tuple[str, str], dict[str, str]] = {}
+    for path in files:
+        lines = [(number, USES.match(line)) for number, line in enumerate(read(path).splitlines(), 1)]
+        read_lines = [(number, shape) for number, shape in lines if shape is not None]
+        parsed = uses_of(load_yaml(path))
+        if sorted(shape["ref"] for _, shape in read_lines) != sorted(parsed):
+            raise Unreadable(f"{named(path)} has `uses:` written in a way this check cannot read line by line")
+        for number, shape in read_lines:
+            ref, where = shape["ref"], f"{named(path)}:{number}"
+            if ref.startswith("./") or ref.startswith("actions/"):
+                continue
+            pinned = PINNED.fullmatch(ref)
+            if pinned is None:
+                findings.append(f"{where} uses `{ref}`, which is not pinned by a commit: pin it by the commit its "
+                                "release tag names (`gh api repos/<owner>/<action>/git/ref/tags/<tag>`), "
+                                "with the tag as a comment")
+                continue
+            tag = shape["comment"]
+            if tag is None or not TAG.fullmatch(tag):
+                findings.append(f"{where} pins `{pinned['action']}` without its tag beside it: add `# <tag>`")
+                continue
+            commits.setdefault((pinned["action"], tag), {}).setdefault(pinned["commit"], where)
+    for (action, tag), seen in sorted(commits.items()):
+        if len(seen) > 1:
+            findings.append(f"`{action}` {tag} is pinned to different commits: "
+                            + ", ".join(f"{commit} at {where}" for commit, where in sorted(seen.items()))
+                            + "; a tag names one commit, so pin each to the one it names")
+    finish(findings)
+
+
+# --- rust-toolchain ---------------------------------------------------------------------------
+
+TOOLCHAIN_FILE = REPO / "rust-toolchain.toml"
+DOCKERFILE = REPO / "deploy" / "docker" / "Dockerfile"
+# What would choose a toolchain other than the one `rust-toolchain.toml` pins.
+OWN_TOOLCHAIN = re.compile(
+    r"rustup\s+(?:toolchain\s+install|install|default|override\s+set)\s+(?!\\|$)[^\s|&;]+"
+    r"|\bcargo\s+\+\S+|RUSTUP_TOOLCHAIN|--default-toolchain\s+(?!none\b)\S+"
+    r"|uses:\s*(?:dtolnay/rust-toolchain|actions-rs/toolchain|actions-rust-lang/setup-rust-toolchain)\b"
+)
+
+
+def rust_toolchain() -> None:
+    """Every build of the Rust code runs the toolchain `rust-toolchain.toml` pins: `rustup
+    toolchain install` with no argument reads it, and nothing names another."""
+    channel = tomllib.loads(read(TOOLCHAIN_FILE))["toolchain"].get("channel")
+    if channel is None:
+        raise Unreadable(f"{named(TOOLCHAIN_FILE)} pins no channel")
+    files = sorted(p for pattern in WORKFLOW_FILES for p in (REPO / ".github").glob(pattern)) + [DOCKERFILE]
+    findings = []
+    for path in files:
+        for number, line in enumerate(read(path).splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            chosen = OWN_TOOLCHAIN.search(line)
+            if chosen is not None:
+                findings.append(f"{named(path)}:{number} chooses a toolchain (`{chosen[0]}`) instead of the one "
+                                f"{named(TOOLCHAIN_FILE)} pins ({channel}): run `rustup toolchain install` alone")
+    if "COPY rust-toolchain.toml" not in read(DOCKERFILE):
+        findings.append(f"{named(DOCKERFILE)} does not copy rust-toolchain.toml before installing Rust: copy it")
+    finish(findings)
+
+
+RULES: dict[str, Callable[[], None]] = {
+    "postgres-minimum": postgres_minimum,
+    "postgres-extensions": postgres_extensions_rule,
+    "service-images": service_images,
+    "crate-diagram": crate_diagram,
+    "client-diagram": client_diagram,
+    "nats-diagram": nats_diagram,
+    "translations": translations,
+    "pinned-actions": pinned_actions,
+    "rust-toolchain": rust_toolchain,
+}
+
+
+def main(arguments: list[str]) -> int:
+    unknown = [name for name in arguments if name not in RULES]
+    if unknown:
+        print(f"lockstep: no rule named {', '.join(unknown)}; the rules are {', '.join(RULES)}", file=sys.stderr)
+        return 2
+    failed = False
+    for name in arguments or list(RULES):
+        try:
+            RULES[name]()
+        except Disagreement as disagreement:
+            failed = True
+            for finding in disagreement.findings:
+                print(f"lockstep {name}: {finding}", file=sys.stderr)
+        except Unreadable as error:
+            failed = True
+            print(f"lockstep {name}: {error}", file=sys.stderr)
+        else:
+            print(f"lockstep {name}: agrees")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
