@@ -1026,6 +1026,11 @@
   "continue": "Continue",
   "invalidServerUrl": "Enter a deployment URL such as chat.example.org.",
   "insecureServerUrl": "Aspen connects to a deployment over HTTPS only. Enter its https:// address, or ask its administrators to serve it over HTTPS.",
+  "insecurePage": {
+    "heading": "This page was opened over plain HTTP.",
+    "body": "Aspen reaches {host} over HTTPS only, since a password and messages sent over plain HTTP cross the network unencrypted. Open its https:// address instead. If it has none, its administrators need to serve it over HTTPS.",
+    "developmentBuild": "This is a production build of the web client, which reaches this machine over HTTPS as well. To reach a deployment here over plain HTTP, build it with VITE_ALLOW_LOOPBACK_HTTP=1, or serve the deployment over HTTPS."
+  },
   "loading": "Loading…",
   "retry": "Retry",
   "notFoundHeading": "There is nothing here.",

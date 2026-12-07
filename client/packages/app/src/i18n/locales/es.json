@@ -1026,6 +1026,11 @@
   "continue": "Continuar",
   "invalidServerUrl": "Escribe la URL de un servidor, como chat.example.org.",
   "insecureServerUrl": "Aspen se conecta a un servidor solo por HTTPS. Escribe su dirección https:// o pide a sus administradores que lo sirvan por HTTPS.",
+  "insecurePage": {
+    "heading": "Esta página se abrió por HTTP sin cifrar.",
+    "body": "Aspen se conecta a {host} solo por HTTPS, porque una contraseña y los mensajes enviados por HTTP sin cifrar cruzan la red sin protección. Abre su dirección https://. Si no tiene una, sus administradores deben servirlo por HTTPS.",
+    "developmentBuild": "Esta es una compilación de producción del cliente web, que también se conecta a esta computadora solo por HTTPS. Para conectarte por HTTP a un servidor aquí, compílalo con VITE_ALLOW_LOOPBACK_HTTP=1 o sirve el servidor por HTTPS."
+  },
   "loading": "Cargando…",
   "retry": "Reintentar",
   "notFoundHeading": "Aquí no hay nada.",
