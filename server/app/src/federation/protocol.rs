@@ -92,7 +92,7 @@ impl Software {
     pub fn ours() -> Self {
         Software {
             name: "aspen".into(),
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: crate::VERSION.into(),
         }
     }
 }

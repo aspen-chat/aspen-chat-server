@@ -7,6 +7,9 @@ It makes a database and a NATS of its own, runs the migrations, starts the chat 
 voice server on ports of their own (so a development stack can keep running beside it), and then:
 
 - asks the chat server whether it is up and ready (`GET /health`, `GET /health/ready`);
+- reads what it says of itself under `/api/v1/meta` without a session or a device credential:
+  each document `file_index.json` lists, by its media type, SHA-256, and `ETag`, and each again
+  as a copy already held, which is answered `304`;
 - registers a user, signs in, and reads the user back;
 - uploads an SVG and waits for its preview, which the SVG renderer (`aspen-svg-render` from
   `--bin`, with the fonts `scripts/svg_fonts.py` builds, or those `ASPEN_SVG_FONTS` names) draws
@@ -35,12 +38,16 @@ stack runs its own of.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
 import urllib.request
+from email.message import Message
 from pathlib import Path
 
 import stack as deployments
@@ -93,12 +100,58 @@ def svg_preview(stack: Deployment, token: str) -> None:
         raise Failed(f"an SVG's preview is not WebP: {webp[:16]!r}")
 
 
+def fetched(url: str, held: str | None = None) -> tuple[int, Message, bytes]:
+    """`url` read with no session and no device credential, as a tool that is not an Aspen client
+    reads it; `held` is the `ETag` of a copy already held."""
+    request = urllib.request.Request(url, headers={"if-none-match": held} if held else {})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return response.status, response.headers, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers, error.read()
+
+
+def meta(stack: Deployment) -> None:
+    index_url = f"{stack.base}/api/v1/meta/file_index.json"
+    status, _, body = fetched(index_url)
+    if status != 200:
+        raise Failed(f"GET /meta/file_index.json answered {status} {body[:300]!r}")
+    entries = json.loads(body)["entries"]
+    wanted = {"openapi.yaml", "event_schema.json", "federation_schema.json", "voice_signal_schema.json",
+              "call_bridge_schema.json", "version"}
+    if (paths := {entry["path"] for entry in entries}) != wanted:
+        raise Failed(f"file_index.json lists {sorted(paths)}, not {sorted(wanted)}")
+    for entry in entries:
+        url = urllib.parse.urljoin(index_url, entry["path"])
+        status, headers, body = fetched(url)
+        sha256 = hashlib.sha256(body).hexdigest()
+        if (status, headers.get("Content-Type"), sha256, headers.get("ETag")) != (
+                200, entry["mediaType"], entry["sha256"], f'"{entry["sha256"]}"'):
+            raise Failed(f"{url} answered {status}, {headers.get('Content-Type')}, SHA-256 {sha256}, "
+                         f"ETag {headers.get('ETag')}, where the index lists {entry}")
+        if entry["mediaType"] != "application/yaml":
+            json.loads(body)
+        if (status := fetched(url, held=headers["ETag"])[0]) != 304:
+            raise Failed(f"{url} with its own ETag held answered {status}, not 304")
+    status, _, body = fetched(urllib.parse.urljoin(index_url, "openapi.yaml"))
+    if b"/api/v1/meta/file_index.json" not in body:
+        raise Failed("the served openapi.yaml does not describe /meta/file_index.json")
+    version = json.loads(fetched(urllib.parse.urljoin(index_url, "version"))[2])
+    if not (isinstance(version["version"], str) and version["version"]
+            and isinstance(version["commit"], (str, type(None))) and isinstance(version["modified"], bool)):
+        raise Failed(f"/meta/version answered {version}")
+    say(f"meta: version {version['version']}, commit {version['commit']}, modified {version['modified']}")
+
+
 def smoke(stack: Deployment) -> None:
     api = stack.api
     say("asking whether the chat server is up and ready")
     for path in ("/health", "/health/ready"):
         if (status := stack.status("GET", path)) != 204:
             raise Failed(f"GET {path} answered {status}, not 204")
+
+    say("reading what the chat server says of itself")
+    meta(stack)
 
     say("registering, signing in, and reading the user back")
     name = f"smoke{os.getpid()}"

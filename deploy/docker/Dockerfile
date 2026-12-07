@@ -4,10 +4,12 @@
 #
 #   docker build -f deploy/docker/Dockerfile --target api   -t aspen-api . \
 #     --build-arg ASPEN_COMMIT=$(git rev-parse --short=12 HEAD)
-#   docker build -f deploy/docker/Dockerfile --target voice -t aspen-voice .
+#   docker build -f deploy/docker/Dockerfile --target voice -t aspen-voice . \
+#     --build-arg ASPEN_COMMIT=$(git rev-parse --short=12 HEAD)
 #
 # `api` holds aspen-chat-server, aspen-migrate, the web client, and aspen-svg-render with the fonts
-# it draws SVG previews' text in; `voice` holds voice_server.
+# it draws SVG previews' text in; `voice` holds voice_server. Both are made from one build stage,
+# which the second finds already built only when given the same `ASPEN_COMMIT`.
 # Both hold curl, for asking a server's health from inside its container. Neither holds
 # configuration: each reads `aspen.toml` or `voice_server.toml` from its working directory,
 # /etc/aspen, and `ASPEN_` variables from its environment.
@@ -46,11 +48,16 @@ COPY . .
 # from them.
 # jemalloc fixes its page size when compiled. A Raspberry Pi 5's kernel has 16 KiB pages, where
 # a jemalloc built for 4 KiB aborts at startup, and 64 KiB pages serve every smaller size.
+# The build has no `.git`, so the commit the API server's `/meta/version` and About Aspen name is
+# handed in: the one built, and whether the checkout had changes of its own (`true`).
 ARG TARGETARCH
+ARG ASPEN_COMMIT=
+ARG ASPEN_MODIFIED=false
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
     if [ "$TARGETARCH" = arm64 ]; then export JEMALLOC_SYS_WITH_LG_PAGE=16; fi \
-    && cargo build --locked --release -p aspen-chat-server -p aspen-migrate -p voice_server \
+    && ASPEN_BUILD_COMMIT="$ASPEN_COMMIT" ASPEN_BUILD_MODIFIED="$ASPEN_MODIFIED" \
+        cargo build --locked --release -p aspen-chat-server -p aspen-migrate -p voice_server \
         -p aspen-svg-render \
     && mkdir -p /out/bin \
     && cp target/release/aspen-chat-server target/release/aspen-migrate target/release/voice_server \
@@ -58,10 +65,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     && /out/bin/aspen-chat-server --gen-openapi-schema \
     && /out/bin/voice_server --gen-signal-schema
 # The crates' sources, which the attributions page reads their licences from, are in cargo's
-# caches. The build has no `.git`, so the commit About Aspen names is handed in: the one built,
-# and whether the checkout had changes of its own (`true`).
-ARG ASPEN_COMMIT=
-ARG ASPEN_MODIFIED=false
+# caches.
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
     --mount=type=cache,target=/root/.local/share/pnpm/store \

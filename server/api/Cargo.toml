@@ -35,6 +35,11 @@ aspen_wire = { version = "0.1.0", path = "../wire" }
 askama = "0.16.1"
 aspen_app = { version = "0.1.0", path = "../app" }
 aspen_locale = { version = "0.1.0", path = "../locale" }
+sha2 = "0.10"
+strum = { version = "0.28.0", features = ["derive"] }
+# For the schemas of their protocols, which `api::meta` serves.
+voice_protocol = { version = "0.1.0", path = "../../voice_protocol" }
+voice_client = { version = "0.1.0", path = "../../voice_client" }
 
 [dev-dependencies]
 serde_urlencoded = "0.7.1"

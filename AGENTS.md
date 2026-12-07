@@ -296,7 +296,10 @@ or what an operator must open, route, or back up updates it in the same commit.
    gitignored; the client's code generator (`pnpm codegen` in `client/`) reads them from the
    repository root and can get them itself: from CI's `schemas` artifact, through a signed-in GitHub
    CLI, when the Rust code is as it was at a commit CI built, and otherwise by running the
-   generators. Regenerate them whenever API types change.
+   generators. Regenerate them whenever API types change. Every API server also serves each of them,
+   made by the same functions from its own build, under `/api/v1/meta`, beside `version` (the commit
+   it was built from, which `ASPEN_BUILD_COMMIT` and `ASPEN_BUILD_MODIFIED` name as it is compiled)
+   and `file_index.json` (see What a deployment says of itself).
 
 5. Build servers that run elsewhere, on x86-64 or 64-bit ARM (a Raspberry Pi 5, say), on an x86-64
    Linux machine:
@@ -315,13 +318,15 @@ or what an operator must open, route, or back up updates it in the same commit.
    directory there of its own, and checks the result: the architecture, no glibc symbol newer than
    the sysroot's, no shared library but the C runtime, `libssl3`, and `libpq5`, and each binary
    starting against the sysroot's own libraries, through its loader on x86-64 and under Debian's
-   user-mode emulator, which it also unpacks there, on ARM. It needs no root.
-   `scripts/baseline_build.py --arch ARCH out` names the directory the binaries land in; where they
-   run they need only `libssl3` and `libpq5`, and the voice server neither.
-   `eval "$(scripts/baseline_build.py --arch ARCH env)"` sets up a shell to run cargo for the target
-   by hand. Every ARM build sets `JEMALLOC_SYS_WITH_LG_PAGE=16`: jemalloc fixes its page size when
-   compiled, a Raspberry Pi 5 boots a 16 KiB-page kernel by default, and a jemalloc built for 4 KiB
-   pages aborts at startup there, while 64 KiB pages serve every smaller kernel page size.
+   user-mode emulator, which it also unpacks there, on ARM. It needs no root. It tells the API
+   server the commit it builds (`ASPEN_BUILD_COMMIT` and `ASPEN_BUILD_MODIFIED`, from git unless
+   already set), which `/api/v1/meta/version` names. `scripts/baseline_build.py --arch ARCH out`
+   names the directory the binaries land in; where they run they need only `libssl3` and `libpq5`,
+   and the voice server neither. `eval "$(scripts/baseline_build.py --arch ARCH env)"` sets up a
+   shell to run cargo for the target by hand. Every ARM build sets `JEMALLOC_SYS_WITH_LG_PAGE=16`:
+   jemalloc fixes its page size when compiled, a Raspberry Pi 5 boots a 16 KiB-page kernel by
+   default, and a jemalloc built for 4 KiB pages aborts at startup there, while 64 KiB pages serve
+   every smaller kernel page size.
 
    `scripts/package_ul.py --arch ARCH` makes Ultra Lite as it is released, one file in
    `target/ul/<arch>/aspen-ul`: the baseline build of `aspen-ul` with its runtime appended, the
@@ -753,25 +758,25 @@ HTTP caches, proxies, OpenAPI tooling, and (eventually) federation all see the s
   `/auth/login/second-factor`, `POST /auth/token-refresh`, `GET /auth/methods`, `GET /deployment`
   (the deployment's display name and icon, which the sign-in screen shows; see Administration) and
   `GET /deployment/documents/{document}` (its Privacy Policy and Terms of Use, which it links to),
-  the passkey ceremony endpoints (starting a `signIn` ceremony, reading, completing, and claiming
-  one), the device link endpoints a device that is not signed in uses (starting a `request`,
-  scanning an `offer` or typing its code at `POST /auth/device-link-entries`, claiming, and
-  cancelling; see Sign-in and security), `GET /registration-invites/{code}` (see Administration),
-  `POST /auth/federated-sign-in` and `GET /federation/icons/{icon}` (see Federation), the three
-  steps of a password reset under `/auth/password-resets` (see Email), earning a device credential
-  (`POST /auth/device-challenges` and `/auth/device-credentials`; see Sign-in and security),
-  starting, claiming, and making the account of a `signIn` flow through an identity provider
-  (`/auth/identity-provider-flows`; see Identity providers), and the event stream. A request to any
-  of these without a session presents a device credential as `Aspen-Device` unless
-  `[rate_limits] device_exempt` lists the endpoint, and is otherwise refused with `401`
-  `deviceCredentialRequired`; `api::rate_limit::document_rate_limits` declares the header and that
-  answer on each, so handlers do not. Mark authenticated handlers with
-  `security(("bearerAuth" = []))` so generated clients know to send the header, and optionally
-  authenticated ones with `security((), ("bearerAuth" = []))`. A session whose account still owes
-  the server a second factor (see Sign-in and security) is refused by `SessionUser` with
-  `twoFactorEnrollmentRequired`, and one whose email address the deployment requires verified with
-  `emailVerificationRequired` (see Email); the few handlers such a session may reach take
-  `EnrollingSessionUser` instead.
+  the documents under `/meta` (see What a deployment says of itself), the passkey ceremony endpoints
+  (starting a `signIn` ceremony, reading, completing, and claiming one), the device link endpoints a
+  device that is not signed in uses (starting a `request`, scanning an `offer` or typing its code at
+  `POST /auth/device-link-entries`, claiming, and cancelling; see Sign-in and security),
+  `GET /registration-invites/{code}` (see Administration), `POST /auth/federated-sign-in` and
+  `GET /federation/icons/{icon}` (see Federation), the three steps of a password reset under
+  `/auth/password-resets` (see Email), earning a device credential (`POST /auth/device-challenges`
+  and `/auth/device-credentials`; see Sign-in and security), starting, claiming, and making the
+  account of a `signIn` flow through an identity provider (`/auth/identity-provider-flows`; see
+  Identity providers), and the event stream. A request to any of these without a session presents a
+  device credential as `Aspen-Device` unless `[rate_limits] device_exempt` lists the endpoint, and
+  is otherwise refused with `401` `deviceCredentialRequired`;
+  `api::rate_limit::document_rate_limits` declares the header and that answer on each, so handlers
+  do not. Mark authenticated handlers with `security(("bearerAuth" = []))` so generated clients know
+  to send the header, and optionally authenticated ones with `security((), ("bearerAuth" = []))`. A
+  session whose account still owes the server a second factor (see Sign-in and security) is refused
+  by `SessionUser` with `twoFactorEnrollmentRequired`, and one whose email address the deployment
+  requires verified with `emailVerificationRequired` (see Email); the few handlers such a session
+  may reach take `EnrollingSessionUser` instead.
 - **Documentation:** every handler carries a `#[utoipa::path]` with a `tag` (the `api::TAG_*`
   constants), explicit `params` for path and query inputs, and one `responses` entry per status code
   it can return, each error status with `body = Problem`. The generated client's typed error
@@ -1024,6 +1029,8 @@ a NATS stream or subject, or a client package updates them in the same commit.
   preview
 - `docs/architecture/health.md` — the two health endpoints, what each is for, and why neither is
   rate limited
+- `docs/architecture/meta.md` — what a deployment says of itself under `/api/v1/meta`: its schemas,
+  version, and commit, made at startup from its own build, and how they are cached and limited
 - `docs/architecture/benchmarking.md` — `aspen-bench`, seeding and purging runs, suspending rate
   limits, and the metrics both servers export
 - `docs/architecture/reports/index.md` — reports of messages, profiles, and nicknames, their

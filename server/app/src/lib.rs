@@ -238,6 +238,11 @@ where
 
 pub const ASPEN_NATS_STREAM_NAME: &str = "aspen_omni_stream";
 
+/// Aspen's version, which the federation document, the fleet's heartbeats, and
+/// `GET /meta/version` give. The `User-Agent`s of requests to other hosts are built from the same
+/// `CARGO_PKG_VERSION` with `concat!`, which takes only literals.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// The most records one page of a moderator's or an owner's list holds (bans, server mutes,
 /// invites, held messages), and how many it holds when the read does not say.
 pub const LIST_PAGE: i64 = 100;

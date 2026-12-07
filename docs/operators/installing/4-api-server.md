@@ -97,6 +97,35 @@ A [private worker](#private-workers) answers both at the same paths on a listene
 database outage would take every server out of the load balancer at once, and people would see its
 error page instead of the server's own message.
 
+## What the server says of itself
+
+Every API server answers these to anyone, without a session or a device credential. Each is made
+from the server's own build as it starts, so it describes the server that answers.
+
+| Ask                                         | Answers                                                                                                                                                                                                                                                                      |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/meta/version`                  | `{"version": "0.1.0", "commit": "6ad1c9af0123", "modified": false}`: Aspen's version, the commit the server was built from (`null` when its build was not told; see [Naming the commit](2-building.md#naming-the-commit)), and whether that checkout had changes of its own. |
+| `GET /api/v1/meta/file_index.json`          | `{"entries": [{"path", "mediaType", "sha256"}, …]}`: every other document below, its path relative to the index, the type it is served as, and its SHA-256.                                                                                                                  |
+| `GET /api/v1/meta/openapi.yaml`             | The REST API's OpenAPI document.                                                                                                                                                                                                                                             |
+| `GET /api/v1/meta/event_schema.json`        | The event stream's frames, as JSON Schema.                                                                                                                                                                                                                                   |
+| `GET /api/v1/meta/federation_schema.json`   | What deployments send one another, as JSON Schema.                                                                                                                                                                                                                           |
+| `GET /api/v1/meta/voice_signal_schema.json` | The signalling of the voice server built from the same source, as JSON Schema.                                                                                                                                                                                               |
+| `GET /api/v1/meta/call_bridge_schema.json`  | What the mobile apps built from the same source read of their call engine, as JSON Schema.                                                                                                                                                                                   |
+
+- **To see which build a server runs**, during an upgrade for instance, ask it for `version` at its
+  own address rather than through the load balancer, which answers from whichever server it picks.
+- **Caching:** each answer carries its SHA-256 as its `ETag`, with `Cache-Control: no-cache`, so a
+  cache in front of the servers asks again each time and is answered `304` without a body while what
+  it holds is current. Servers of two versions answer side by side during an upgrade, and each
+  answers its own.
+- **Rate limits:** together, 120 a minute from one address, in bursts of up to 60 (the built-in
+  `meta` group). Change them per endpoint as
+  [Limits for one endpoint](../configuration/rate-limits.md#limits-for-one-endpoint) says.
+- **Nothing in them is secret:** they are what Aspen's source says, with the commit it was built
+  from. To keep them to yourself anyway, refuse `/api/v1/meta/` at the reverse proxy: Aspen's own
+  apps never ask for them.
+- A [private worker](#private-workers) answers none of them.
+
 ## Outbound requests
 
 The server fetches some things from addresses others choose: link previews, plugins' calls, other

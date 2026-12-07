@@ -9,11 +9,13 @@ scripts/smoke_servers.py --bin target/release
 It needs the services from `docker-compose.yaml`. It:
 
 1. starts a throwaway database and both servers,
-2. registers a user,
-3. searches,
-4. joins a call through the voice server,
-5. reads both metrics endpoints,
-6. cleans up.
+2. reads what the API server says of itself
+   ([`/api/v1/meta`](4-api-server.md#what-the-server-says-of-itself)),
+3. registers a user,
+4. searches,
+5. joins a call through the voice server,
+6. reads both metrics endpoints,
+7. cleans up.
 
 ## Metrics
 

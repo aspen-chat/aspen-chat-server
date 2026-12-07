@@ -115,7 +115,7 @@ pub fn spawn_heartbeat(state: GlobalServerContext) {
             let heartbeat = ApiServerHeartbeat {
                 instance: instance.clone(),
                 host: host.clone(),
-                version: env!("CARGO_PKG_VERSION").to_string(),
+                version: crate::VERSION.to_string(),
                 started_at,
                 reported_at: Utc::now(),
                 event_streams: AtomicI64::load(&EVENT_STREAMS, Ordering::Relaxed).max(0),

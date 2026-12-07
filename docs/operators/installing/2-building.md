@@ -40,6 +40,27 @@ the API server needs `libssl3` and `libpq5` there, and the voice server and the 
 beyond the C library. `scripts/baseline_build.py --arch x86_64 out` names the directory they land
 in.
 
+### Naming the commit
+
+The API server names the commit it was built from at
+[`GET /api/v1/meta/version`](4-api-server.md#what-the-server-says-of-itself), and the web client
+names its own in About Aspen. Both are told when they are built, by two variables:
+
+| Variable               | Holds                                                                                  |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `ASPEN_BUILD_COMMIT`   | The commit, as `git rev-parse --short=12 HEAD` gives it.                               |
+| `ASPEN_BUILD_MODIFIED` | `true` when the checkout had changes of its own (`git status --porcelain` lists some). |
+
+```
+ASPEN_BUILD_COMMIT=$(git rev-parse --short=12 HEAD) \
+  cargo build --release -p aspen-chat-server -p aspen-migrate -p voice_server -p aspen-svg-render
+```
+
+Without them the server names no commit (`"commit": null`). The web client's build reads git itself
+when it runs in a checkout. `scripts/baseline_build.py` sets both from git unless they are set
+already, and the container images take the commit as the build argument `ASPEN_COMMIT`
+(`deploy/docker/Dockerfile`). A build for another commit recompiles only the server's last crate.
+
 ## The web client
 
 Every API server serves the web client, and will not start without it. Build it:

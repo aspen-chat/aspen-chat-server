@@ -93,9 +93,9 @@ engine built for this machine, since the generator reads the interface from the 
 scripts/voice_client_bindings.py
 ```
 
-That builds the crate (`cargo build -p voice_client`) and writes `VoiceClient.swift`,
-`VoiceClientFFI.h`, and `VoiceClientFFI.modulemap` to `client/packages/mobile/ios/VoiceClient/` and
-`voice_client.kt` to
+That builds the crate's shared library (`cargo rustc -p voice_client --lib --crate-type cdylib`) and
+writes `VoiceClient.swift`, `VoiceClientFFI.h`, and `VoiceClientFFI.modulemap` to
+`client/packages/mobile/ios/VoiceClient/` and `voice_client.kt` to
 `client/packages/mobile/android/app/src/main/java/com/aspen_chat/client/voice/`. Both places are
 gitignored, like the client's other generated code; write them again whenever the exported interface
 changes. `--language swift|kotlin` writes one, `--swift-dir` and `--kotlin-dir` write elsewhere, and
@@ -103,11 +103,14 @@ changes. `--language swift|kotlin` writes one, `--swift-dir` and `--kotlin-dir` 
 (`src/bin/uniffi-bindgen.rs`), behind the `bindgen` feature so the apps' builds never compile it;
 `uniffi.toml` names the module and the package.
 
-The apps link the crate built for their targets, which `rust-toolchain.toml` lists: the iOS app and
-its simulator the `staticlib` (`aarch64-apple-ios`, `aarch64-apple-ios-sim`, each built against its
-SDK by `client/packages/mobile/ios/scripts/call_engine.py`), the Android app and its emulator the
-`cdylib` (`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`, each built
-with the NDK's clang as `CARGO_TARGET_<TARGET>_LINKER` and `CC_<target>` by
+The apps link the crate built for their targets, which `rust-toolchain.toml` lists. The crate
+declares only the `lib` crate type, since Cargo builds every type a library declares for each crate
+that depends on it and the API server depends on it (for `call_bridge_schema.json`), so each build
+that needs another asks for it with `cargo rustc --lib --crate-type`: the iOS app and its simulator
+the `staticlib` (`aarch64-apple-ios`, `aarch64-apple-ios-sim`, each built against its SDK by
+`client/packages/mobile/ios/scripts/call_engine.py`), the Android app and its emulator the `cdylib`
+(`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`, each built with the
+NDK's clang as `CARGO_TARGET_<TARGET>_LINKER` and `CC_<target>` by
 `client/packages/mobile/android/scripts/call_engine.py`, which writes the Kotlin package too). The
 Kotlin package needs JNA and kotlinx-coroutines on the app's classpath; the Swift module needs only
 Foundation. Each app's platform layer and how it is checked against a real deployment are

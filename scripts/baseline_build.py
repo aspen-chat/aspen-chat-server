@@ -450,6 +450,25 @@ def ensure_setup(paths: Paths) -> None:
 # --- Building and checking ------------------------------------------------------------------
 
 
+def source_commit() -> dict[str, str]:
+    """The commit built from, and whether the checkout had changes of its own, as the API server's
+    `/meta/version` names them (`api::build!`), read as the web client's build reads them
+    (`client/packages/app/attributions/plugin.ts`). What the caller set already stands, and
+    outside a git checkout nothing is set."""
+    if "ASPEN_BUILD_COMMIT" in os.environ:
+        return {}
+    try:
+        def git(*args: str) -> str:
+            return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        return {
+            "ASPEN_BUILD_COMMIT": git("rev-parse", "--short=12", "HEAD"),
+            "ASPEN_BUILD_MODIFIED": "true" if git("status", "--porcelain", "--untracked-files=no") else "false",
+        }
+    except (OSError, subprocess.CalledProcessError):
+        return {}
+
+
 def build(paths: Paths, profile: str, jobs: int | None) -> None:
     ensure_setup(paths)
     command = ["cargo", "build", "--locked", "--target", paths.arch.rust_target]
@@ -459,7 +478,7 @@ def build(paths: Paths, profile: str, jobs: int | None) -> None:
         command += ["-p", package]
     if jobs:
         command += ["-j", str(jobs)]
-    env = {**os.environ, **build_env(paths)}
+    env = {**os.environ, **build_env(paths), **source_commit()}
     say("building: " + " ".join(command))
     subprocess.run(command, cwd=REPO, env=env, check=True)
 
