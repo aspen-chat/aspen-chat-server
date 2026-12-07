@@ -322,6 +322,13 @@ pub struct CallState {
     pub files: FilesState,
 }
 
+impl CallState {
+    /// `call_bridge_schema.json` as `call-bridge-schema` writes it and the API server serves it.
+    pub fn schema_document() -> serde_json::Result<String> {
+        serde_json::to_string_pretty(&schemars::schema_for!(CallState))
+    }
+}
+
 impl Default for CallState {
     fn default() -> Self {
         Self {

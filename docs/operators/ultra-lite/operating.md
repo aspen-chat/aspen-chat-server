@@ -62,10 +62,13 @@ Install the new `aspen-ul` the way it was first installed:
 sudo ./aspen-ul install
 ```
 
-It replaces the program and restarts the deployment, which is down for a few seconds. A start that
-changes the database's tables first saves a copy of it in `/var/lib/aspen-ul/backups/` (the newest
-three are kept), so an upgrade that goes wrong can be undone: install the previous `aspen-ul` and
-restore that copy with its PostgreSQL's `pg_restore`.
+It replaces the program and restarts the deployment, which is down for a few seconds.
+`GET /api/v1/meta/version` then names the version and commit it runs, as it does for every API
+server
+([What the server says of itself](../installing/4-api-server.md#what-the-server-says-of-itself)). A
+start that changes the database's tables first saves a copy of it in `/var/lib/aspen-ul/backups/`
+(the newest three are kept), so an upgrade that goes wrong can be undone: install the previous
+`aspen-ul` and restore that copy with its PostgreSQL's `pg_restore`.
 
 An `aspen-ul` that carries a newer PostgreSQL upgrades the database to it on its first start,
 keeping the old one until the new one has started. That needs disk for a second copy of the

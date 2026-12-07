@@ -30,7 +30,6 @@ libc = "0.2"
 local-ip-address = "0.6"
 metrics = "0.24"
 num_cpus = "1.17.0"
-schemars = { version = "1.2.1", features = ["uuid1"] }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.140"
 thiserror = "2.0.18"

@@ -49,6 +49,7 @@ pub mod invite;
 pub mod jobs;
 pub mod link_preview;
 pub mod message;
+pub mod meta;
 pub use aspen_wire::message_enum;
 pub mod identity_provider;
 pub mod media;
@@ -101,6 +102,7 @@ pub const TAG_CUSTOM_EMOJI: &str = "custom emoji";
 pub const TAG_BANS: &str = "bans";
 pub const TAG_REPORTS: &str = "reports";
 pub const TAG_PLUGINS: &str = "plugins";
+pub const TAG_META: &str = "meta";
 
 #[derive(OpenApi)]
 #[openapi(
@@ -113,7 +115,8 @@ pub const TAG_PLUGINS: &str = "plugins";
             Reads that accept `include` return `{data, included}`, with the requested related \
             records under `included` keyed by record type. \
             Real-time changes are delivered over the WebSocket at `/api/v1/events`; the event \
-            payloads are described by the companion `event_schema.json`."
+            payloads are described by the companion `event_schema.json`, which the server \
+            serves at `/api/v1/meta/event_schema.json` beside this document."
     ),
     modifiers(&SecurityAddon),
     // Enums that appear only inside query parameters are not collected from handlers the way
@@ -153,6 +156,7 @@ pub const TAG_PLUGINS: &str = "plugins";
         (name = TAG_ATTACHMENTS, description = "Files attached to messages (two-phase direct-to-storage upload)"),
         (name = TAG_ICONS, description = "User and community icons (two-phase direct-to-storage upload)"),
         (name = TAG_DEPLOYMENT, description = "How the deployment presents itself: its display name and icon. And whether the server answering is up, and reaches what it needs"),
+        (name = TAG_META, description = "What the deployment's server says of itself: the version and commit it was built from, and the documents describing its API, event stream, federation, voice signalling, and the mobile apps' call bridge, listed by `file_index.json`"),
         (name = TAG_PLUGINS, description = "The deployment's plugins: their catalogue, communities turning them on and configuring them, what they say about people, and the dashboard's view of them. Each plugin's own routes, `/plugins/{plugin}/routes/{*path}`, are the plugin's and not described here."),
     )
 )]
@@ -206,6 +210,13 @@ fn api_routes() -> OpenApiRouter<GlobalServerContext> {
         .routes(routes!(auth::auth_methods))
         .routes(routes!(health::health))
         .routes(routes!(health::ready))
+        .routes(routes!(meta::openapi_yaml))
+        .routes(routes!(meta::event_schema))
+        .routes(routes!(meta::federation_schema))
+        .routes(routes!(meta::voice_signal_schema))
+        .routes(routes!(meta::call_bridge_schema))
+        .routes(routes!(meta::version))
+        .routes(routes!(meta::file_index))
         .routes(routes!(
             deployment_settings::get_deployment_profile,
             deployment_settings::update_deployment_profile
@@ -689,14 +700,20 @@ pub struct Serving {
 
 /// Starts the server's work: connects to the services, starts the metrics listener and the
 /// background tasks, and, for a [`Role::Public`] server, which refuses to start without the web
-/// client, returns what its listener needs to serve the deployment.
-pub async fn start(write_schema: bool, role: Role) -> Result<Option<Serving>, app::Error> {
+/// client, returns what its listener needs to serve the deployment. `build` is what `/meta/version`
+/// names, from [`build!`] in the binary's own crate.
+pub async fn start(
+    write_schema: bool,
+    role: Role,
+    build: meta::Build,
+) -> Result<Option<Serving>, app::Error> {
     if write_schema {
         schema::write_schemas_and_exit()?;
     }
     serve_context(
         GlobalServerContext::new(&rate_limit::routes(), role).await?,
         role,
+        build,
     )
     .await
 }
@@ -708,15 +725,17 @@ pub async fn start_with(
     role: Role,
     config: app::aspen_config::AspenConfig,
     backends: app::context::Backends,
+    build: meta::Build,
 ) -> Result<(GlobalServerContext, Option<Serving>), app::Error> {
     let context = GlobalServerContext::with(&rate_limit::routes(), role, config, backends).await?;
-    let serving = serve_context(context.clone(), role).await?;
+    let serving = serve_context(context.clone(), role, build).await?;
     Ok((context, serving))
 }
 
 async fn serve_context(
     context: GlobalServerContext,
     role: Role,
+    build: meta::Build,
 ) -> Result<Option<Serving>, app::Error> {
     if role == Role::Public {
         web_client::check(&context.config)?;
@@ -744,6 +763,7 @@ async fn serve_context(
             rate_limit::limit_requests,
         ))
         .route_layer(axum::middleware::from_fn(metrics::observe))
+        .layer(axum::Extension(Arc::new(meta::Meta::new(build)?)))
         .layer(axum::middleware::map_response(api_response_headers));
     // A page, not an API: the desktop and mobile apps open it in the system browser to run a
     // passkey ceremony (`api::passkey_page`). It is limited like the API.

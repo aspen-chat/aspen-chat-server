@@ -4,7 +4,6 @@
 use anyhow::Context;
 use axum::Router;
 use clap::Parser;
-use schemars::schema_for;
 use std::sync::Arc;
 use tracing::info;
 use voice_protocol::signal::VoiceSignalProtocol;
@@ -64,10 +63,9 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
     if opt.gen_signal_schema {
-        let schema = schema_for!(VoiceSignalProtocol);
         std::fs::write(
             "voice_signal_schema.json",
-            serde_json::to_string_pretty(&schema)?,
+            VoiceSignalProtocol::schema_document()?,
         )?;
         return Ok(());
     }

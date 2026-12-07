@@ -5,10 +5,11 @@ edition = "2024"
 license = "MPL-2.0"
 description = "A client's side of a call without a browser: the mobile apps' call engine, which drives the platform's WebRTC through an interface each platform implements."
 
-[lib]
-# `cdylib` is what the Android app loads, `staticlib` what the iOS app links, and `lib` what the
-# workspace's tests and the bindings generator read.
-crate-type = ["lib", "cdylib", "staticlib"]
+# Only `lib`, since Cargo builds every crate type a library declares for each crate that depends
+# on it, and the API server depends on this one for `call_bridge_schema.json`. What needs another
+# asks for it: `cargo rustc -p voice_client --lib --crate-type cdylib` makes the shared library
+# the Android app loads and the bindings generator reads, and `--crate-type staticlib` the static
+# library the iOS app links (each app's `call_engine.py`, `scripts/voice_client_bindings.py`).
 
 [[bin]]
 name = "uniffi-bindgen"

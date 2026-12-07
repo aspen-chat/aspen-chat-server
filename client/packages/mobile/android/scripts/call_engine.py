@@ -84,7 +84,7 @@ def main() -> None:
             f"CC_{underscored}": str(clang),
             f"AR_{underscored}": str(tools / "llvm-ar"),
         }
-        # Only the shared library is built: the crate's `staticlib` is iOS's.
+        # The crate declares only `lib`, so the shared library the app loads is asked for by name.
         subprocess.run(
             ["cargo", "rustc", "--release", "-p", "voice_client", "--lib", "--target", target,
              "--crate-type", "cdylib"],

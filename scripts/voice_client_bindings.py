@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Writes the call engine's Swift module and Kotlin package from the engine built for this machine.
 
-UniFFI reads the engine's interface from the metadata the built library carries, so the library is
-built first (`cargo build -p voice_client`, for the host) and the generator is run on it. The Swift
+UniFFI reads the engine's interface from the metadata the built library carries, so the shared
+library is built first (`cargo rustc -p voice_client --lib --crate-type cdylib`, for the host) and
+the generator is run on it. The Swift
 module (`VoiceClient.swift`, `VoiceClientFFI.h`, `VoiceClientFFI.modulemap`) goes to the iOS app's
 `VoiceClient/` directory and the Kotlin package (`voice_client.kt`) under the Android app's
 `java/com/aspen_chat/client/voice/`; both are gitignored. `voice_client/README.md` says more.
@@ -22,7 +23,8 @@ KOTLIN_DIR = ROOT / "client/packages/mobile/android/app/src/main/java"
 
 def built_library(release: bool) -> Path:
     """Builds the engine for this machine and returns its shared library."""
-    command = ["cargo", "build", "-p", "voice_client", "--message-format=json-render-diagnostics"]
+    command = ["cargo", "rustc", "-p", "voice_client", "--lib", "--crate-type", "cdylib",
+               "--message-format=json-render-diagnostics"]
     if release:
         command.append("--release")
     result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
@@ -30,9 +32,7 @@ def built_library(release: bool) -> Path:
         message = json.loads(line)
         if message.get("reason") != "compiler-artifact":
             continue
-        if not message["package_id"].split("#")[0].endswith("voice_client") and "voice_client" not in message["target"]["name"]:
-            continue
-        if "cdylib" not in message["target"]["crate_types"]:
+        if message["target"]["name"] != "voice_client" or "cdylib" not in message["target"]["crate_types"]:
             continue
         for filename in message["filenames"]:
             if filename.endswith((".so", ".dylib", ".dll")):

@@ -40,8 +40,8 @@ def main() -> None:
         print(f"call_engine.py: building voice_client for {target}", flush=True)
         # The C the crates compile (aws-lc among them) and the objects are built against the
         # target's SDK rather than the Mac's own, and marked for the app's deployment target,
-        # so the app's link has nothing to warn about. Only the static library is built: the
-        # crate's `cdylib` is Android's, and a dynamic library cannot be linked for iOS here.
+        # so the app's link has nothing to warn about. The crate declares only `lib`, so the
+        # static library the app links is asked for by name.
         sdk = "iphonesimulator" if target.endswith("-sim") else "iphoneos"
         sdk_path = subprocess.run(["xcrun", "--sdk", sdk, "--show-sdk-path"], capture_output=True, text=True,
                                   check=True).stdout.strip()

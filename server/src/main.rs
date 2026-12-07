@@ -172,7 +172,7 @@ async fn run(options: Opt) -> Result<()> {
             options.keylog,
         )?)
     };
-    let app = api::start(options.gen_openapi_schema, role).await?;
+    let app = api::start(options.gen_openapi_schema, role, api::build!()).await?;
     let (exit_tx, exit_rx) = oneshot::channel();
     let mut exit_tx = Some(exit_tx);
     ctrlc::set_handler(move || {

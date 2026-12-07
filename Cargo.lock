@@ -466,6 +466,8 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_urlencoded",
+ "sha2 0.10.9",
+ "strum",
  "tokio",
  "tower",
  "tower-http",
@@ -475,6 +477,8 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
+ "voice_client",
+ "voice_protocol",
 ]
 
 [[package]]
@@ -8428,7 +8432,6 @@ dependencies = [
  "metrics",
  "num_cpus",
  "rand 0.10.3",
- "schemars 1.2.1",
  "serde",
  "serde_json",
  "sha2 0.10.9",

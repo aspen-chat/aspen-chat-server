@@ -53,8 +53,9 @@ flowchart LR
 - The binary also names `aspen_schema` and `aspen_wire` itself, for its operator commands; those
   edges are left out to keep the layers readable.
 - Which shared crate each of these uses is drawn in [Every binary](#every-binary). Besides the
-  binary and `app`, `api` uses `aspen_limits` and `aspen_metrics`, and `aspen_database` uses
-  `aspen_metrics`.
+  binary and `app`, `api` uses `aspen_limits` and `aspen_metrics`, and `voice_protocol` and
+  `voice_client` for the schemas of their protocols that it serves under `/meta`, and
+  `aspen_database` uses `aspen_metrics`.
 - `message_gen` turns the one enum in `server/wire/src/message_enum.rs` into each entity's record,
   request bodies, and server events, so `aspen_wire` is where the server and its clients agree.
 - `aspen_wire` names `aspen_schema` for the SQL traits of the types it stores (`wire_name_traits!`
@@ -99,7 +100,7 @@ flowchart TB
     config_values["aspen_config_values<br/>lists and tables in settings"]
     bench_protocol["aspen_bench_protocol<br/>seeding and suspension messages"]
 
-    chat --> app & voice_protocol & limits & bus & metrics & sockets & bench_protocol
+    chat --> app & voice_protocol & voice_client & limits & bus & metrics & sockets & bench_protocol
     ul --> chat & voice_server & migrate & app & bus & sockets
     app --> database & voice_protocol & tls & bus & config_values & bench_protocol
     voice_server --> voice_protocol & voice_media & limits & bus & metrics & sockets & tls & config_values
@@ -128,8 +129,11 @@ flowchart TB
 - `voice_client` is the call engine the mobile apps run natively, shared by both: it drives each
   platform's WebRTC, HTTP, and WebSockets through interfaces the iOS and Android layers implement,
   and speaks `voice_protocol`'s signalling frames to the voice server, which is why it depends on
-  that crate alone. No crate depends on it yet; it is a library the apps link through its Swift and
-  Kotlin bindings (its one binary, behind the `bindgen` feature, generates those).
+  that crate alone. The apps link it through its Swift and Kotlin bindings (its `uniffi-bindgen`
+  binary, behind the `bindgen` feature, generates those). The API server depends on it only for the
+  JSON Schema of the snapshot the apps' web views read of it (`call_bridge_schema.json`), which it
+  serves under `/meta`; so that this builds no FFI library into the server, the crate declares only
+  the `lib` crate type, and the apps' builds ask for `staticlib` or `cdylib` by name.
 - `aspen-migrate` needs the database connection, and `aspen_search_text` for the migration that
   found the words of every message written before `search_text` existed, at the version the server
   finds them with; its migrations are its own (`migrate/src/migrations/`), and `aspen_schema` is

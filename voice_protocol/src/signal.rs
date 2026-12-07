@@ -575,6 +575,13 @@ pub struct VoiceSignalProtocol {
     pub server_message: ServerMessage,
 }
 
+impl VoiceSignalProtocol {
+    /// `voice_signal_schema.json` as the voice server writes it and the API server serves it.
+    pub fn schema_document() -> serde_json::Result<String> {
+        serde_json::to_string_pretty(&schemars::schema_for!(VoiceSignalProtocol))
+    }
+}
+
 #[cfg(test)]
 mod client_message_kinds {
     use super::ClientMessage;

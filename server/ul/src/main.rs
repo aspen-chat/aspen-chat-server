@@ -502,8 +502,13 @@ async fn serve(
         ephemeral: aspen_ephemeral::Ephemeral::Memory(aspen_ephemeral::Memory::new(share as usize)),
     };
     aspen_app::aspen_config::use_process_bus(aspen_bus::Bus::Memory(bus.clone()));
-    let (context, serving) =
-        aspen_api::start_with(aspen_app::context::Role::Public, server_config, backends).await?;
+    let (context, serving) = aspen_api::start_with(
+        aspen_app::context::Role::Public,
+        server_config,
+        backends,
+        aspen_api::build!(),
+    )
+    .await?;
     let socket = control_socket(data);
     // A socket left by a deployment that stopped without removing it; one answering is a
     // deployment running now, which this must not serve beside.
