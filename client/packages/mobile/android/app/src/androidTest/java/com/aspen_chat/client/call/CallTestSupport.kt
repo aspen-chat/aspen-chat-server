@@ -125,8 +125,17 @@ object CallTestSupport {
     fun callNotification(context: Context): StatusBarNotification? =
         context.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == CallService.NOTIFICATION_ID }
 
-    /** The lines of `dumpsys telecom` that name the call `id`, Telecom's own word on it. */
-    fun telecomLines(id: ParcelUuid): List<String> = shell("dumpsys telecom").lines().filter { it.contains(id.toString()) }
+    /**
+     * The lines of `dumpsys telecom` that name the call `id`, Telecom's own word on it as it
+     * stands. Its logs' entries, each led by the time it was written, are left out: they quote
+     * the states a call had then (the anomaly watchdog's `STATE_TIMEOUT ... state=ACTIVE`), long
+     * after it has left them.
+     */
+    fun telecomLines(id: ParcelUuid): List<String> =
+        shell("dumpsys telecom").lines().filter { it.contains(id.toString()) && !TELECOM_LOG_ENTRY.containsMatchIn(it) }
+
+    /** A log entry of `dumpsys telecom`: `2026-12-07T05:17:05.748623 - ...` or `23:19:36.768 - ...`. */
+    private val TELECOM_LOG_ENTRY = Regex("""^\s*[0-9][0-9:.T-]* - """)
 
     /** Whether the activity the system holds resumed is the incoming call screen, as `dumpsys activity` says. */
     fun incomingCallScreenShown(): Boolean =
