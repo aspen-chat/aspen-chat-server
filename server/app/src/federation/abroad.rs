@@ -788,18 +788,13 @@ async fn fetch_avatar(
         .send()
         .await
         .map_err(|error| super::fetch::failure(home, &error))?;
-    let mime_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let mime_type = mime_type
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    let mime_type = crate::attachment::essence(
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default(),
+    );
     if !response.status().is_success() || !crate::icon::IMAGE_TYPES.contains(&mime_type.as_str()) {
         return Err(unreachable());
     }

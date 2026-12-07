@@ -10,6 +10,7 @@
 use super::PluginPermission;
 use super::host::{self, Instance, Phase, wit};
 use crate::UserId;
+use crate::attachment;
 use crate::context::GlobalServerContext;
 use crate::outbound::PublicResolver;
 use crate::t;
@@ -59,21 +60,20 @@ pub struct Answer {
     pub body: Vec<u8>,
 }
 
-/// Whether a browser would render `content_type` as a document or run it as script.
+/// Whether a browser would render `content_type` as a document or run it as script, judged on
+/// its essence ([`attachment::essence`]). It errs towards yes: a type that is not a type and a
+/// subtype, and one naming HTML, XML, CSS, or a script language anywhere in its essence, is
+/// taken to, since a list of whole types would let through every rendering type it missed.
 fn renders(content_type: &str) -> bool {
-    let essence = content_type
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    essence.contains("html")
-        || essence.contains("xml")
-        || essence.contains("javascript")
-        || essence.contains("ecmascript")
-        || essence == "image/svg+xml"
-        || essence == "text/css"
-        || essence.is_empty()
+    let essence = attachment::essence(content_type);
+    let Some((kind, subtype)) = essence.split_once('/') else {
+        return true;
+    };
+    kind.is_empty()
+        || subtype.is_empty()
+        || ["html", "xml", "css", "javascript", "ecmascript"]
+            .iter()
+            .any(|named| essence.contains(named))
 }
 
 /// The prefix of the routes only the host calls: a card's button pressed, a capability URL
@@ -269,11 +269,24 @@ mod tests {
             "application/xhtml+xml",
             "image/svg+xml",
             "text/javascript",
+            "TEXT/HTML",
+            " text/css ; charset=utf-8",
+            "application/atom+xml",
+            "text",
+            "text/",
+            "/html",
             "",
         ] {
             assert!(renders(kind), "{kind}");
         }
-        for kind in ["application/json", "text/plain", "image/png", "text/csv"] {
+        for kind in [
+            "application/json",
+            "text/plain",
+            "image/png",
+            "text/csv",
+            "text/calendar; charset=utf-8",
+            "application/json; note=html",
+        ] {
             assert!(!renders(kind), "{kind}");
         }
     }

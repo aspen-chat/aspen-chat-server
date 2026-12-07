@@ -12,9 +12,14 @@
 - A person's annotations are shown only in the communities of theirs where the plugin runs
   (`annotation::shown_in`: installed, and on everywhere or turned on there). They reach the person
   and whoever shares one of those communities with them, and no one else.
+- `annotate-message` answers `notFound` when the plugin does not run in the message's channel, and
+  in a route when the caller may not view that channel (`host::Call::notes_message`).
+  `clear-message-annotation` checks the same, but also takes a note off a message deleted since it
+  was set: no read shows it there, and its plugin may still keep its own notes straight.
 - `annotate-user` answers `notFound` when the plugin runs in none of the person's communities, or
   when it does not reach them (`host::Call::reaches`). In a route the caller must share one of those
-  communities with the person, unless they are the person.
+  communities with the person, unless they are the person. `clear-user-annotation` checks the same
+  (`host::Call::notes_user`).
 
 ## `pluginEvent`
 
