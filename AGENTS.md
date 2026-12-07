@@ -1154,6 +1154,9 @@ entity and its fields. From this single definition, the macro generates:
   the schemas), and is then its type's default (`Role.hoist`). A non-nullable field added to an
   entity that already exists needs it, since the API changes only by addition: clients that predate
   it create without it, and newer clients read records from deployments that predate it.
+- `#[message_gen(default = "create")]` — On a client-settable or permanent field, the field may be
+  absent from a create request alone, and is then its type's default; records always carry it, so
+  their schemas still require it (`Message.attachments`: a message posted without it has none).
 - `#[message_gen(secret)]` — Accepted on create but excluded from records and events. Used for
   genuinely secret inputs (passwords, invite codes) and for inputs the server transforms rather than
   stores (`Poll.duration_seconds`, which becomes `closes_at`).

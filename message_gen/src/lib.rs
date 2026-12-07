@@ -96,8 +96,12 @@ pub fn message_enum_source(
         // Accepted on create but kept out of records and events: secrets, and inputs the server
         // transforms rather than stores.
         let mut secret_fields = Vec::new();
-        // Fields a create request may leave out, taking their type's default.
+        // Fields a create request, and a record from a deployment that predates them, may leave
+        // out, taking their type's default.
         let mut create_defaults = Vec::new();
+        // Fields a create request alone may leave out, taking their type's default; every
+        // record carries them.
+        let mut create_only_defaults = Vec::new();
         populate_field_types(
             fields,
             &mut id_fields,
@@ -108,6 +112,7 @@ pub fn message_enum_source(
             &mut server_mutable_fields,
             &mut secret_fields,
             &mut create_defaults,
+            &mut create_only_defaults,
         );
         if id_fields.is_empty() && commands && !custom_event {
             abort!(
@@ -124,38 +129,42 @@ pub fn message_enum_source(
             .map(|id_field| id_field.field.clone())
             .collect::<Vec<_>>();
         let variant_ident = &variant.ident.clone();
-        // Client-settable fields as the record and the create request declare them: a field marked
-        // `default` may be absent, in a request from a client that predates it and in a record
-        // from a deployment that does, and is then its type's default.
-        let defaulted_other_fields = other_fields
+        // A client-settable field as the record (`in_record`) or the create request declares it:
+        // one marked `default` may be absent from both, in a request from a client that predates
+        // it and in a record from a deployment that does, and one marked `default = "create"`
+        // from the create request alone; either is then its type's default.
+        let declare = |f: &Field, in_record: bool| {
+            let defaulted = f.ident.as_ref().is_some_and(|ident| {
+                create_defaults.contains(ident)
+                    || (!in_record && create_only_defaults.contains(ident))
+            });
+            if defaulted {
+                quote!(#[serde(default)] pub #f)
+            } else {
+                quote!(pub #f)
+            }
+        };
+        let request_other_fields = other_fields
             .iter()
-            .map(|f| {
-                let defaulted = f
-                    .ident
-                    .as_ref()
-                    .is_some_and(|ident| create_defaults.contains(ident));
-                if defaulted {
-                    quote!(#[serde(default)] pub #f)
-                } else {
-                    quote!(pub #f)
-                }
-            })
+            .map(|f| declare(f, false))
+            .collect::<Vec<_>>();
+        let request_permanent_fields = other_permanent_fields
+            .iter()
+            .map(|f| declare(f, false))
+            .collect::<Vec<_>>();
+        let record_other_fields = other_fields
+            .iter()
+            .map(|f| declare(f, true))
+            .collect::<Vec<_>>();
+        let record_permanent_fields = other_permanent_fields
+            .iter()
+            .map(|f| declare(f, true))
             .collect::<Vec<_>>();
         // Server-set fields as the record declares them: one marked `default` may be absent from
         // a record from a deployment that predates it, so the schemas say it may be.
         let defaulted_server_fields = server_authoritative_fields
             .iter()
-            .map(|f| {
-                let defaulted = f
-                    .ident
-                    .as_ref()
-                    .is_some_and(|ident| create_defaults.contains(ident));
-                if defaulted {
-                    quote!(#[serde(default)] pub #f)
-                } else {
-                    quote!(pub #f)
-                }
-            })
+            .map(|f| declare(f, true))
             .collect::<Vec<_>>();
         // Create request: everything the client may set at creation time. Identifiers and parent
         // references arrive via the URL path, server authoritative fields are never accepted.
@@ -171,8 +180,8 @@ pub fn message_enum_source(
                 #[derive(::serde::Deserialize, ::serde::Serialize, ::utoipa::ToSchema, Clone)]
                 #[serde(rename_all = "camelCase")]
                 pub struct #create_request_ident {
-                    #(#defaulted_other_fields,)*
-                    #(pub #other_permanent_fields,)*
+                    #(#request_other_fields,)*
+                    #(#request_permanent_fields,)*
                     #(pub #secret_fields,)*
                 }
             });
@@ -292,8 +301,8 @@ pub fn message_enum_source(
                 #(pub #id_fields_all,)*
                 #(pub #parent_fields,)*
                 #(#defaulted_server_fields,)*
-                #(#defaulted_other_fields,)*
-                #(pub #other_permanent_fields,)*
+                #(#record_other_fields,)*
+                #(#record_permanent_fields,)*
             }
         });
     }
@@ -370,6 +379,7 @@ fn populate_field_types(
     server_mutable_fields: &mut Vec<Field>,
     secret_fields: &mut Vec<Field>,
     create_defaults: &mut Vec<syn::Ident>,
+    create_only_defaults: &mut Vec<syn::Ident>,
 ) {
     for field in fields.named {
         let mut is_id = false;
@@ -378,6 +388,7 @@ fn populate_field_types(
         let mut is_server_authoritative = false;
         let mut is_secret = false;
         let mut is_other = true;
+        let mut is_create_only_default = false;
         for attr in our_attrs(field.attrs.iter()) {
             let r = attr.parse_nested_meta(|meta| {
                     let ident = meta.path.get_ident().expect("unrecognized value");
@@ -454,9 +465,27 @@ fn populate_field_types(
                         // default, so a field added later refuses no request and breaks no
                         // reader of an older deployment's records. On a server-set field it
                         // concerns records alone.
+                        // `default = "create"`: a create request alone may leave it out, for a
+                        // field every deployment's records have always carried.
                         "default" => {
+                            let create_only = if let Ok(v) = meta.value() {
+                                let Ok(s) = v.parse::<LitStr>() else {
+                                    abort!(v.span(), "default value must be unspecified, or \"create\"");
+                                };
+                                if s.value() != "create" {
+                                    abort!(v.span(), "must be \"create\" for a field only a create request may leave out, or unspecified")
+                                }
+                                true
+                            } else {
+                                false
+                            };
                             if let Some(ident) = &field.ident {
-                                create_defaults.push(ident.clone());
+                                if create_only {
+                                    create_only_defaults.push(ident.clone());
+                                    is_create_only_default = true;
+                                } else {
+                                    create_defaults.push(ident.clone());
+                                }
                             }
                         }
                         "secret" => {
@@ -524,6 +553,13 @@ fn populate_field_types(
             abort!(
                 field.span(),
                 "the combination of secret and permanent is not implemented"
+            )
+        }
+        if is_create_only_default && !(is_other || is_permanent) {
+            abort!(
+                field.span(),
+                "default = \"create\" concerns create requests, which carry only client-settable \
+                and permanent fields"
             )
         }
         if is_other {

@@ -174,7 +174,10 @@ def smoke(stack: Deployment) -> None:
     say("finding a message by its words")
     general = next(c for c in api("GET", f"/communities/{community_id}/channels", token=token)["data"] if c["ty"] == "text")
     posted = api("POST", f"/channels/{general['id']}/messages", {"content": "Smoke signals from the Tuesday picnic", "attachments": []}, token)
-    api("POST", f"/channels/{general['id']}/messages", {"content": "Nothing about lunch here", "attachments": []}, token)
+    # Without `attachments`, which a message posted without it is taken to have none of.
+    lunch = api("POST", f"/channels/{general['id']}/messages", {"content": "Nothing about lunch here"}, token)
+    if lunch.get("attachments") != []:
+        raise Failed(f"a message posted without attachments answered {lunch}")
     found = api("GET", "/messages?filter[text]=PICNIC%20tuesday&include=channels", token=token)
     if [m["id"] for m in found["data"]] != [posted["id"]] or found["included"]["channels"][0]["id"] != general["id"]:
         raise Failed(f"searching for the picnic found {found}")
