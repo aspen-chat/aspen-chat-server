@@ -269,6 +269,16 @@ pub struct AdminUserBan {
     pub until: Option<DateTime<Utc>>,
 }
 
+impl From<app::user_ban::UserBan> for AdminUserBan {
+    fn from(ban: app::user_ban::UserBan) -> Self {
+        Self {
+            banned_at: ban.banned_at,
+            reason: ban.reason,
+            until: ban.until,
+        }
+    }
+}
+
 /// A page of the deployment's users, searched by name and sorted.
 #[utoipa::path(
     get,
@@ -1154,6 +1164,32 @@ pub async fn ban_user(
         axum::http::StatusCode::CREATED
     };
     Ok((status, Json(outcome.into())))
+}
+
+/// The ban from the deployment standing for someone; not found when none does. Takes Ban users.
+#[utoipa::path(
+    get,
+    path = "/admin/users/{user}/ban",
+    tag = TAG_ADMIN,
+    params(("user" = UserId, Path)),
+    security(("bearerAuth" = [])),
+    responses(
+        (status = OK, body = AdminUserBan),
+        (status = UNAUTHORIZED, body = Problem),
+        (status = FORBIDDEN, description = "`adminRequired`, or `forbidden` without Ban users", body = Problem),
+        (status = NOT_FOUND, description = "No ban of them stands", body = Problem),
+        (status = INTERNAL_SERVER_ERROR, body = Problem),
+    )
+)]
+pub async fn read_user_ban(
+    State(state): State<GlobalServerContext>,
+    AdminUser(_session, access): AdminUser,
+    Path(user): Path<UserId>,
+) -> ApiResult<Json<AdminUserBan>> {
+    app::user_ban::read_ban(&state, &access, user)
+        .await?
+        .map(|ban| Json(ban.into()))
+        .ok_or_else(|| app::Error::Diesel(diesel::result::Error::NotFound).into())
 }
 
 /// Whom taking a community down would reach, counted as it stands.

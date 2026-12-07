@@ -110,6 +110,18 @@ pub async fn standing(
     }))
 }
 
+/// The ban of `target` standing now, if one does, for a holder of Ban users: what a ban dialog
+/// shows before it replaces it.
+pub async fn read_ban(
+    state: &GlobalServerContext,
+    access: &DeploymentAccess,
+    target: UserId,
+) -> crate::Result<Option<UserBan>> {
+    access.require(DeploymentPermission::BanUsers)?;
+    let mut conn = state.connection_pool.get().await?;
+    standing(conn.as_mut(), target).await
+}
+
 /// Refuses `user` with `DeploymentBanned` while a ban of them stands. Every sign-in passes
 /// through this (`app::login::issue_session`).
 pub async fn check_not_banned(conn: &mut AsyncPgConnection, user: UserId) -> crate::Result<()> {

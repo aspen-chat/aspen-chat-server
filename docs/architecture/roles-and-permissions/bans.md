@@ -14,6 +14,7 @@ All take Ban members.
 | --------------------------------------------- | --------------------------------------------------------------- |
 | `PUT /communities/{community}/bans/{user}`    | Bans. `201`, or `200` replacing a ban that stood.               |
 | `DELETE /communities/{community}/bans/{user}` | Lifts.                                                          |
+| `GET /communities/{community}/bans/{user}`    | Reads one person's standing ban, or `404` when none stands.     |
 | `GET /communities/{community}/bans`           | Lists the standing bans, newest first. See [Listing](#listing). |
 
 ### Ban request fields
@@ -48,6 +49,17 @@ With `deleteMessagesSeconds`, the person's messages from the last hour or day go
 - This takes Manage messages besides Ban members.
 
 Many members can be banned at once, picked by when they joined: see [Bulk bans](bulk-bans.md).
+
+## Replacing a ban
+
+Banning someone already banned replaces their ban, whoever set it: a banned person is no member, so
+has no rank to protect it. The client's ban dialog shows the ban standing (who set it, when, its
+end, and its reason) above its fields and offers to replace it, so it is never overwritten unawares.
+It reads that from the community's ban list when held, else from the one person's read, kept by
+`communityBan` events and forgotten with the list when the reader loses Ban members.
+
+A [bulk ban](bulk-bans.md) instead passes over anyone already banned, so a raid's answer never
+shortens or rewords a ban that stands.
 
 ## Expiry
 

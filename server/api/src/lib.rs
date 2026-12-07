@@ -298,7 +298,11 @@ fn api_routes() -> OpenApiRouter<GlobalServerContext> {
         .routes(routes!(community::list_community_channels))
         .routes(routes!(role::list_roles, role::create_role))
         .routes(routes!(ban::read_community_bans))
-        .routes(routes!(ban::ban_community_member, ban::lift_community_ban))
+        .routes(routes!(
+            ban::read_community_ban,
+            ban::ban_community_member,
+            ban::lift_community_ban
+        ))
         .routes(routes!(bulk_ban::read_community_bulk_ban_candidates))
         .routes(routes!(bulk_ban::bulk_ban_community_members))
         .routes(routes!(bulk_ban::read_bulk_ban))
@@ -431,7 +435,11 @@ fn api_routes() -> OpenApiRouter<GlobalServerContext> {
         .routes(routes!(admin::get_fleet))
         .routes(routes!(admin::get_database_latency))
         .routes(routes!(admin::get_growth))
-        .routes(routes!(admin::ban_user, admin::lift_ban))
+        .routes(routes!(
+            admin::read_user_ban,
+            admin::ban_user,
+            admin::lift_ban
+        ))
         .routes(routes!(report::list_report_categories))
         .routes(routes!(report::report_message))
         .routes(routes!(report::report_profile))

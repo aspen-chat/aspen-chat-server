@@ -1,10 +1,11 @@
-import { ApiProblemError } from "@aspen/protocol";
-import { useState } from "react";
+import { ApiProblemError, type AdminUserBan } from "@aspen/protocol";
+import { useEffect, useMemo, useState } from "react";
 import { Button, Dialog, Modal, ModalOverlay } from "react-aria-components";
 import { useDeploymentCan, useSync } from "@/api/hooks";
 import { alertClass } from "@/features/auth/styles";
 import { BanFields } from "@/features/community-settings/BanFields";
 import { NEW_BAN, banRequest, type BanChoice } from "@/features/community-settings/banChoice";
+import { StandingBan } from "@/features/community-settings/StandingBan";
 import {
   dangerButtonClass,
   dialogClass,
@@ -20,8 +21,9 @@ import { format } from "@/i18n/messages";
 /**
  * Bans someone from the whole server: a reason they are told when they try to sign in, how
  * long for, for a holder of Moderate any community whether their messages everywhere from the
- * last hour or day go with them, and for a bot whether its owner is banned too. Done, it says
- * so in a toast and closes.
+ * last hour or day go with them, and for a bot whether its owner is banned too. A ban already
+ * standing on them, read as it opens, is shown, and banning again replaces it. Done, it says so
+ * in a toast and closes.
  */
 export function UserBanDialog({
   userId,
@@ -45,6 +47,23 @@ export function UserBanDialog({
   const [withOwner, setWithOwner] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Each opening reads afresh; what an earlier one read is never shown.
+  const opening = useMemo(() => (isOpen ? { userId } : null), [isOpen, userId]);
+  const [read, setRead] = useState<{ opening: object; ban: AdminUserBan | null } | null>(null);
+  const standing = read !== null && read.opening === opening ? read.ban : null;
+
+  useEffect(() => {
+    if (opening === null) {
+      return;
+    }
+    // Unread, the dialog bans as it would anyway; the read only shows what that replaces.
+    sync.admin.userBan(opening.userId).then(
+      (ban) => {
+        setRead({ opening, ban });
+      },
+      () => undefined,
+    );
+  }, [sync, opening]);
 
   async function ban() {
     if (busy) {
@@ -85,6 +104,7 @@ export function UserBanDialog({
         <Dialog role="alertdialog" className={dialogClass}>
           <DialogHeading>{format(m.deployments.banHeading, { name })}</DialogHeading>
           <p className="text-sm text-ink-muted">{m.deployments.banHint}</p>
+          {standing !== null && <StandingBan ban={standing} />}
           <BanFields
             value={choice}
             onChange={setChoice}
@@ -113,7 +133,13 @@ export function UserBanDialog({
               }}
               className={dangerButtonClass}
             >
-              {busy ? m.members.banning : m.members.banNow}
+              {standing !== null
+                ? busy
+                  ? m.members.replacingBan
+                  : m.members.replaceBan
+                : busy
+                  ? m.members.banning
+                  : m.members.banNow}
             </Button>
           </div>
         </Dialog>

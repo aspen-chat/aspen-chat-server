@@ -203,6 +203,7 @@ export {
   type AdminCommunityEntry,
   type AdminListQuery,
   type AdminOverview,
+  type AdminUserBan,
   type AdminUserEntry,
   type ApiServerHealth,
   type CommunitySort,

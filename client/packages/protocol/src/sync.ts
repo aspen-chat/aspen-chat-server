@@ -3557,6 +3557,20 @@ export class AspenSync {
     return result.data;
   }
 
+  /** Reads the ban of one person standing in a community, for a holder of Ban members. */
+  async loadBan(communityId: string, userId: string): Promise<void> {
+    const result = await this.#client.api.GET("/api/v1/communities/{community}/bans/{user}", {
+      params: { path: { community: communityId, user: userId } },
+    });
+    if (result.data !== undefined) {
+      this.store.setStandingBan(communityId, userId, result.data);
+    } else if (refusedWith(result.error, "notFound")) {
+      this.store.setStandingBan(communityId, userId, null);
+    } else {
+      throw new ApiProblemError(problemOf(result.error, result.response));
+    }
+  }
+
   /** Lifts a ban; its deletion event changes the cache. */
   async liftBan(communityId: string, userId: string): Promise<void> {
     const result = await this.#client.api.DELETE("/api/v1/communities/{community}/bans/{user}", {

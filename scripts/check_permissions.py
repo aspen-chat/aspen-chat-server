@@ -2587,6 +2587,46 @@ def ban_deletions(world: World, check: Checks) -> None:
           stack.status("GET", f"/messages/{in_hidden}", token=world.owner["token"]) == 200)
 
 
+def standing_bans(world: World, check: Checks) -> None:
+    say("a ban dialog reads the ban standing on one person only while its reader may ban")
+    stack, member = world.stack, world.member
+    target = world.account("standing")
+    one = f"/communities/{world.community}/bans/{target['id']}"
+    check("without Ban members no one's ban is read", stack.status("GET", one, token=member["token"]) == 403)
+    banners = world.role("StandingBanners", ["banMembers"])
+    world.give(banners)
+    check("with it, none standing reads as not found", stack.status("GET", one, token=member["token"]) == 404)
+    world.as_owner("PUT", one, {"reason": "first"})
+    check("a standing ban reads with its reason and banner",
+          (lambda b: b.get("reason") == "first" and b.get("bannedBy") == world.owner["id"])(
+              stack.api("GET", one, token=member["token"])))
+    replaced = stack.request("PUT", one, {"reason": "second"}, member["token"])
+    check("banning again replaces it", replaced[0] == 200, replaced)
+    check("and the read shows the new one", stack.api("GET", one, token=member["token"]).get("reason") == "second")
+    world.as_owner("DELETE", f"/communities/{world.community}/members/{member['id']}/roles/{banners}")
+    check("losing Ban members ends the reading", stack.status("GET", one, token=member["token"]) == 403)
+    world.as_owner("DELETE", one)
+
+    stack.command("admin", "grant", world.owner["name"])
+    stack.command("admin", "allow", "banUsers")
+    whole = f"/admin/users/{target['id']}/ban"
+    check("without Ban users no one's deployment ban is read",
+          stack.status("GET", whole, token=member["token"]) == 403)
+    deployment_banners = world.as_owner("POST", "/admin/roles",
+                                        {"name": f"StandingBanners{world.run}", "permissions": ["banUsers"]})["id"]
+    world.as_owner("PUT", f"/admin/users/{member['id']}/roles/{deployment_banners}")
+    check("with it, none standing reads as not found", stack.status("GET", whole, token=member["token"]) == 404)
+    world.as_owner("PUT", whole, {"reason": "everywhere"})
+    check("a standing deployment ban reads with its reason",
+          stack.api("GET", whole, token=member["token"]).get("reason") == "everywhere")
+    world.as_owner("DELETE", f"/admin/users/{member['id']}/roles/{deployment_banners}")
+    check("losing Ban users ends the reading", stack.status("GET", whole, token=member["token"]) == 403)
+    world.as_owner("DELETE", whole)
+    world.as_owner("DELETE", f"/admin/roles/{deployment_banners}")
+    stack.command("admin", "deny", "banUsers")
+    stack.command("admin", "revoke", world.owner["name"])
+
+
 def system_account_bans(world: World, check: Checks) -> None:
     say("the deployment's system account is banned neither from a community nor from the deployment")
     stack, member = world.stack, world.member
@@ -4509,7 +4549,7 @@ SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_an
              poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, attachments,
              operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, channel_online, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
              passkeys,
-             nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, bot_transfers, moderator_ranks, ban_deletions, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
+             nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, bot_transfers, moderator_ranks, ban_deletions, standing_bans, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
              group_dm_moderators, plugins, profile_annotations, calendar_channels, blackjack_tables, plugin_removal, email, invite_previews,
              deleted_communities, previews, icons, uploads, saved_messages, thread_follows, activity_feed, activity_views,
              marking_unread, join_messages, identity_providers, sent_files, invite_codes, usernames, large_communities,

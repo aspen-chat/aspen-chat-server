@@ -1851,6 +1851,56 @@ describe("RecordStore roles and access", () => {
     expect(store.bans(aspen.id)).toBeUndefined();
   });
 
+  it("keeps one person's standing ban by events, from the list when it holds them", () => {
+    const store = withRoles();
+    store.applyEvent({
+      serverEvent: "userCommunity",
+      type: "update",
+      community: aspen.id,
+      user: me.id,
+      roles: [moderator.id],
+    });
+    store.applyEvent({
+      serverEvent: "role",
+      type: "update",
+      id: moderator.id,
+      permissions: ["banMembers"],
+    });
+    const target = "0190a000-0000-7000-8000-00000000b001";
+    expect(store.standingBan(aspen.id, target)).toBeUndefined();
+    store.setStandingBan(aspen.id, target, null);
+    expect(store.standingBan(aspen.id, target)).toBeNull();
+    const ban = {
+      community: aspen.id,
+      user: target,
+      bannedBy: me.id,
+      reason: "spam",
+      bannedAt: "2026-12-06T10:00:00Z",
+      until: null,
+    };
+    store.applyEvent({ serverEvent: "communityBan", type: "create", ...ban });
+    expect(store.standingBan(aspen.id, target)).toEqual(ban);
+    store.applyEvent({
+      serverEvent: "communityBan",
+      type: "delete",
+      community: aspen.id,
+      user: target,
+    });
+    expect(store.standingBan(aspen.id, target)).toBeNull();
+    // A whole list read answers for anyone it lacks.
+    const other = "0190a000-0000-7000-8000-00000000b002";
+    store.replaceBans(aspen.id, [], null);
+    expect(store.standingBan(aspen.id, other)).toBeNull();
+    store.setStandingBan(aspen.id, target, { ...ban, reason: "again" });
+    store.applyEvent({
+      serverEvent: "role",
+      type: "update",
+      id: moderator.id,
+      permissions: [],
+    });
+    expect(store.standingBan(aspen.id, target)).toBeUndefined();
+  });
+
   it("gives the owner everything and forgets a deleted role's overrides", () => {
     const store = withRoles();
     store.applyEvent({

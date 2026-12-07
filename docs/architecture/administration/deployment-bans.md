@@ -16,7 +16,9 @@ alike.
 ## Endpoints
 
 `PUT /admin/users/{user}/ban` bans. It answers `201`, or `200` when it replaces a ban that stood.
-`DELETE` on the same path lifts.
+`DELETE` on the same path lifts, and `GET` reads the ban standing, or answers `404` when none does;
+it takes Ban users. The ban dialog reads it as it opens and, when a ban stands, shows its reason and
+end above its fields and offers to replace it, so a moderator never overwrites one unawares.
 
 | Field                   | Meaning                                                                                                                                         |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |

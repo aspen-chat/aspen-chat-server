@@ -1,10 +1,11 @@
 import { ApiProblemError } from "@aspen/protocol";
 import { useState } from "react";
 import { Button, Dialog, Modal, ModalOverlay } from "react-aria-components";
-import { useAccess, useCommunity, useSync } from "@/api/hooks";
+import { useAccess, useCommunity, useStandingBan, useSync } from "@/api/hooks";
 import { alertClass } from "@/features/auth/styles";
 import { BanFields } from "@/features/community-settings/BanFields";
 import { NEW_BAN, banRequest, type BanChoice } from "@/features/community-settings/banChoice";
+import { StandingBan } from "@/features/community-settings/StandingBan";
 import {
   dangerButtonClass,
   dialogClass,
@@ -19,7 +20,8 @@ import { format } from "@/i18n/messages";
 /**
  * Bans a member: a reason they are shown when they try to come back, how long for, and, for a
  * banner who also holds Manage messages, whether their messages from the last hour or day go
- * with them, which `initial` may choose ahead. Done, it says so in a toast and closes.
+ * with them, which `initial` may choose ahead. A ban already standing on them is shown, and
+ * banning again replaces it. Done, it says so in a toast and closes.
  */
 export function BanDialog({
   communityId,
@@ -41,6 +43,7 @@ export function BanDialog({
   const community = useCommunity(communityId);
   const access = useAccess(communityId);
   const mayDelete = access?.has("manageMessages") ?? false;
+  const standing = useStandingBan(communityId, userId, isOpen);
   const [choice, setChoice] = useState<BanChoice>(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,6 +82,7 @@ export function BanDialog({
           <p className="text-sm text-ink-muted">
             {format(m.members.banHint, { community: community?.name ?? "" })}
           </p>
+          {standing != null && <StandingBan ban={standing} />}
           <BanFields
             value={choice}
             onChange={setChoice}
@@ -99,7 +103,13 @@ export function BanDialog({
               }}
               className={dangerButtonClass}
             >
-              {busy ? m.members.banning : m.members.banNow}
+              {standing != null
+                ? busy
+                  ? m.members.replacingBan
+                  : m.members.replaceBan
+                : busy
+                  ? m.members.banning
+                  : m.members.banNow}
             </Button>
           </div>
         </Dialog>

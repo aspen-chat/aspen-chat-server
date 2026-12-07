@@ -6,10 +6,11 @@
 
 import type { components, paths } from "./generated/openapi";
 import { type AspenClient, problemOf } from "./http";
-import { ApiProblemError } from "./problem";
+import { ApiProblemError, refusedWith } from "./problem";
 
 export type AdminOverview = components["schemas"]["AdminOverview"];
 export type AdminUserEntry = components["schemas"]["AdminUserEntry"];
+export type AdminUserBan = components["schemas"]["AdminUserBan"];
 export type AdminCommunityEntry = components["schemas"]["AdminCommunityEntry"];
 export type RegistrationInvite = components["schemas"]["RegistrationInvite"];
 export type RegistrationInviteRequest = components["schemas"]["RegistrationInviteRequest"];
@@ -180,6 +181,20 @@ export class AdminApi {
         body: request,
       }),
     );
+  }
+
+  /** The ban from the deployment standing for someone, or `null` for none. Takes Ban users. */
+  async userBan(userId: string): Promise<AdminUserBan | null> {
+    const result = await this.#client.api.GET("/api/v1/admin/users/{user}/ban", {
+      params: { path: { user: userId } },
+    });
+    if (result.data !== undefined) {
+      return result.data;
+    }
+    if (refusedWith(result.error, "notFound")) {
+      return null;
+    }
+    throw new ApiProblemError(problemOf(result.error, result.response));
   }
 
   /** Lifts a ban from the deployment. Takes Ban users. */

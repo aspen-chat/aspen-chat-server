@@ -877,6 +877,25 @@ export function useVoiceMutes(communityId: string): readonly VoiceMute[] | undef
 }
 
 /**
+ * The ban of `userId` standing in `communityId`, read for that one person when `load` (the caller
+ * holds Ban members) and kept by events; `null` when none stands, `undefined` while unknown.
+ */
+export function useStandingBan(
+  communityId: string,
+  userId: string,
+  load: boolean,
+): CommunityBan | null | undefined {
+  const sync = useSync();
+  const ban = useTopic(`ban:${communityId}:${userId}`, (s) => s.standingBan(communityId, userId));
+  useEffect(() => {
+    if (load && ban === undefined) {
+      void sync.loadBan(communityId, userId).catch(() => undefined);
+    }
+  }, [sync, communityId, userId, ban, load]);
+  return ban;
+}
+
+/**
  * Whether a moderator's mute of `userId` stands in `communityId`'s calls, read for that one
  * person when `load` (the caller holds Manage calls) and kept by events; `undefined` while
  * unknown.

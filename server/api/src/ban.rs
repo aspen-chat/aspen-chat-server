@@ -100,6 +100,32 @@ pub async fn read_community_bans(
     ))
 }
 
+/// The ban of someone standing in the community; not found when none does. Takes Ban members.
+#[utoipa::path(
+    get,
+    path = "/communities/{community}/bans/{user}",
+    tag = TAG_BANS,
+    params(("community" = CommunityId, Path), ("user" = UserId, Path)),
+    security(("bearerAuth" = [])),
+    responses(
+        (status = OK, body = CommunityBan),
+        (status = UNAUTHORIZED, body = Problem),
+        (status = FORBIDDEN, description = "`forbidden`: lacks Ban members", body = Problem),
+        (status = NOT_FOUND, description = "No such community, or no ban of them stands", body = Problem),
+        (status = INTERNAL_SERVER_ERROR, body = Problem),
+    )
+)]
+pub async fn read_community_ban(
+    State(state): State<GlobalServerContext>,
+    SessionUser { user: caller, .. }: SessionUser,
+    Path((community, user)): Path<(CommunityId, UserId)>,
+) -> ApiResult<Json<CommunityBan>> {
+    app::ban::read_ban(&state, caller.id, community, user)
+        .await?
+        .map(Json)
+        .ok_or_else(|| app::Error::Diesel(diesel::result::Error::NotFound).into())
+}
+
 /// Bans a person from the community: their membership ends, every way back in refuses them
 /// with `banned` and the reason until the ban ends or is lifted, and, asked to, their messages
 /// in the community from the last hour or day are deleted. Takes Ban members, over someone

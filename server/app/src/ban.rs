@@ -110,6 +110,32 @@ fn ban_position(cursor: &str) -> crate::Result<(DateTime<Utc>, UserId)> {
     Ok((crate::cursor::instant(micros)?, user))
 }
 
+/// The ban of `user` standing in the community, if one does, for a holder of Ban members: what
+/// a ban dialog shows before it replaces it.
+pub async fn read_ban(
+    state: &GlobalServerContext,
+    caller: UserId,
+    community: CommunityId,
+    user: UserId,
+) -> crate::Result<Option<message_enum::CommunityBan>> {
+    let mut conn = state.connection_pool.get().await?;
+    let access = require_member(conn.as_mut(), caller, community).await?;
+    access.require(Permissions::BAN_MEMBERS)?;
+    let row: Option<CommunityBanRow> = community_ban::table
+        .select(CommunityBanRow::as_select())
+        .filter(community_ban::community.eq(community))
+        .filter(community_ban::user.eq(user))
+        .filter(
+            community_ban::until
+                .is_null()
+                .or(community_ban::until.gt(Utc::now())),
+        )
+        .first(conn.as_mut())
+        .await
+        .optional()?;
+    Ok(row.as_ref().map(message_enum::CommunityBan::from))
+}
+
 /// A page of the community's standing bans, newest first, for a holder of Ban members: at most
 /// `limit` of them (up to [`crate::LIST_PAGE`]), after the place `cursor` holds when given,
 /// which is the `next_cursor` of the page before.

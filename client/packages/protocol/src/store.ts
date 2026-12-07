@@ -313,6 +313,11 @@ export class RecordStore {
    */
   readonly #voiceMuteOf = new Map<string, boolean>();
   /**
+   * The ban of someone standing in a community, `null` for none, by `<communityId>:<userId>`, as
+   * read for that one person (`AspenSync.loadBan`) and kept by events.
+   */
+  readonly #banOf = new Map<string, CommunityBan | null>();
+  /**
    * The standing server mutes of the communities whose mutes a read has brought, by community
    * then user.
    */
@@ -869,6 +874,33 @@ export class RecordStore {
       return known;
     }
     return held !== undefined && this.listComplete(`voiceMutes:${communityId}`) ? false : undefined;
+  }
+
+  /**
+   * Topic `ban:<communityId>:<userId>`: the ban of `userId` standing in `communityId`, from the
+   * community's ban list when it holds it, else as read for that one person; `null` when none
+   * stands, `undefined` while unknown.
+   */
+  standingBan(communityId: string, userId: string): CommunityBan | null | undefined {
+    const listed = this.#bans.get(communityId)?.get(userId);
+    if (listed !== undefined) {
+      return listed;
+    }
+    const known = this.#banOf.get(`${communityId}:${userId}`);
+    if (known !== undefined) {
+      return known;
+    }
+    return this.#bans.has(communityId) && this.listComplete(`bans:${communityId}`)
+      ? null
+      : undefined;
+  }
+
+  /** Keeps the ban of `userId` standing in `communityId`, or `null` for none, as read. */
+  setStandingBan(communityId: string, userId: string, ban: CommunityBan | null): void {
+    this.#batch(() => {
+      this.#banOf.set(`${communityId}:${userId}`, ban);
+      this.#touch(`ban:${communityId}:${userId}`);
+    });
   }
 
   /** Keeps whether a moderator's mute of `userId` stands in `communityId`, as read. */
@@ -2164,6 +2196,10 @@ export class RecordStore {
         this.#touch(`voiceMute:${one}`);
       }
       this.#voiceMuteOf.clear();
+      for (const one of this.#banOf.keys()) {
+        this.#touch(`ban:${one}`);
+      }
+      this.#banOf.clear();
       for (const topic of Array.from(this.#listCursor.keys())) {
         if (!topic.startsWith("invites:")) {
           this.#listCursor.delete(topic);
@@ -2951,6 +2987,7 @@ export class RecordStore {
       this.#bans.clear();
       this.#voiceMutes.clear();
       this.#voiceMuteOf.clear();
+      this.#banOf.clear();
       this.#listCursor.clear();
       this.#pins.clear();
       this.#saved.clear();
@@ -3019,6 +3056,11 @@ export class RecordStore {
           }
           break;
         case "communityBan": {
+          const one = `${event.community}:${event.user}`;
+          if (this.#banOf.has(one)) {
+            this.#banOf.set(one, event.type === "create" ? created(event) : null);
+          }
+          this.#touch(`ban:${one}`);
           // Only a community whose bans were read is followed; the rest are read when shown.
           const held = this.#bans.get(event.community);
           if (held !== undefined) {
@@ -4179,17 +4221,33 @@ export class RecordStore {
           }
         }
       }
-      // Without Ban members no ban events arrive, so a list held now would go stale; it is read
-      // afresh if the permission comes back.
-      if (this.access(communityId)?.has("banMembers") !== true && this.#bans.delete(communityId)) {
-        this.#touch(`bans:${communityId}`);
+      // Without Ban members no ban events arrive, so a list or a person's ban held now would go
+      // stale; they are read afresh if the permission comes back.
+      if (this.access(communityId)?.has("banMembers") !== true) {
+        if (this.#bans.delete(communityId)) {
+          this.#touch(`bans:${communityId}`);
+        }
+        this.#forgetPerPerson(this.#banOf, communityId, "ban");
       }
       // Likewise server mutes without Manage calls.
-      if (
-        this.access(communityId)?.has("manageCalls") !== true &&
-        this.#voiceMutes.delete(communityId)
-      ) {
-        this.#touch(`voiceMutes:${communityId}`);
+      if (this.access(communityId)?.has("manageCalls") !== true) {
+        if (this.#voiceMutes.delete(communityId)) {
+          this.#touch(`voiceMutes:${communityId}`);
+        }
+        this.#forgetPerPerson(this.#voiceMuteOf, communityId, "voiceMute");
+      }
+    }
+  }
+
+  /**
+   * Forgets what `held` keeps of one community's people, keyed `<communityId>:<userId>`, touching
+   * each `<topic>:<key>`.
+   */
+  #forgetPerPerson(held: Map<string, unknown>, communityId: string, topic: string): void {
+    for (const key of Array.from(held.keys())) {
+      if (key.startsWith(`${communityId}:`)) {
+        held.delete(key);
+        this.#touch(`${topic}:${key}`);
       }
     }
   }
