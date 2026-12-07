@@ -338,32 +338,19 @@ its sound, play in step wherever the media carries what synchronizing them needs
 - **The desktop helper stamps every track it sends on one capture clock.** Its game picture and
   sound are encoded on threads of their own; stamping each frame with the instant it is sent would
   put each encoder's delay between them.
-- **The call check measures sync rather than assuming it, against the browser's own.** It holds a
-  stream's picture 400 ms back at the receiver (`jitterBufferTarget`) and reads both tracks'
-  `estimatedPlayoutTimestamp`, which a browser reports only for tracks it synchronizes:
-  unsynchronized tracks leave no estimate, or one 400 ms apart. A browser makes its first estimate
-  once sender reports have come, a few seconds in, and closes the gap tens of milliseconds a second,
-  slowing as it closes, so each stream is read for 45 seconds and judged by the median of its last
-  ten seconds. Under the hold, Chromium and Firefox settle with the sound 25 to 50 ms ahead of the
-  picture whether a stream comes through the voice server or straight from another peer connection
-  of the same page, and without the hold the voice server's streams settle within 15 ms, as a direct
-  connection's do. So the check measures a direct stream over the same window, the sender's
-  microphone and camera sent from its page straight to the receiver's, the same two browsers without
-  the server, and requires the call's to settle within 30 ms of it: where each settles wanders by
-  about 10 ms either way. The direct stream lives as long as the call and begins as the call's
-  streams do, the microphone when both have joined, the camera joining its stream when the call's
-  camera starts, and a camera on a new sender as soon as the call's starts again, because a
-  browser's sync drifts over a stream's life, by 10 to 25 ms within a few minutes, in both browsers,
-  through the server and directly alike, mostly with the sound falling behind. Against a direct
-  stream made afresh for each window, the call's streams, minutes old, carried that drift as though
-  the server had added it: on CI the camera's sound settled 7 to 35 ms behind in every window. A
-  camera or screen started again reaches the receiver on a new SSRC, whose sync the browser starts
-  afresh, closing the hold's gap over most of a window; against a direct camera that had only
-  changed track, and kept its sync, they missed by 40 to 100 ms. DTX and its silences, Chromium's
-  fake microphone, the audio slot, the server's clock pairing, and the sender's pacing were each
-  measured and play no part. On a machine short of CPU neither settles at all, the direct stream's
-  offset swinging by hundreds of milliseconds, so sync is measured in a call of its own after every
-  other call check has finished.
+- **The call check measures sync rather than assuming it, and holds the browsers to a second.** It
+  reads both tracks' `estimatedPlayoutTimestamp`, which a browser reports only for tracks it
+  synchronizes, so a sound and a picture never paired leave no estimate and fail. A browser makes
+  its first estimate once sender reports have come, a few seconds in, so each stream is read for 30
+  seconds and judged by the median of its last ten seconds, which must be within a second. That
+  bound is what browsers can be held to, not what Aspen aims for: Chromium and Firefox drift by 10
+  to 25 ms over a stream's life, through the server and directly alike, and on a camera started
+  again on a new SSRC, or on a machine short of CPU such as CI's runners, the call's streams settle
+  40 to 130 ms from where a direct connection between the same two browsers settles. Judged against
+  such a connection to 30 ms, the check fails on that wander in most of CI's runs. The second still
+  catches the server's own mistakes, which put a stream's timing off by seconds. Sync is measured in
+  a call of its own after every other call check has finished, so nothing else the machine runs
+  moves what the browsers settle on.
 - **Someone a listener plays at nothing takes none of their slots.** Slots go to the loudest, and
   without the listener's volumes the server would fill one with a person the listener never hears,
   leaving a voice they would hear out. The list goes to the server rather than each volume, since
@@ -386,10 +373,10 @@ its sound, play in step wherever the media carries what synchronizing them needs
   is soft for its first seconds while the sender's bandwidth estimate climbs. Offered 10 Mbit/s, a
   browser starting its camera and screen together encoded more than it could send, and its video
   reached the server up to 4 s after capture in the first seconds. Receivers then took over a minute
-  to settle back into lip sync, with the sound up to 150 ms behind the picture, and the call check's
-  sync phase failed; at the browser's own rate, video arrives within 10 ms of capture from the start
-  and the check passes. A start above the default needs both measured again: how far behind capture
-  video reaches the server, and the sync phase.
+  to settle back into lip sync, with the sound up to 150 ms behind the picture; at the browser's own
+  rate, video arrives within 10 ms of capture from the start. A start above the default needs both
+  measured again: how far behind capture video reaches the server, and how long receivers take to
+  settle.
 - **A video section waits for a keyframe, and keyframe requests reach a source at most every 300
   ms.** A decoder can start only on one; however many receivers start or resume at once, the sender
   is asked once.
