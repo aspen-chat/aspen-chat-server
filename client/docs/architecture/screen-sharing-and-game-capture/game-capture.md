@@ -9,7 +9,8 @@ is the browser's own screen share, and the helper captures only the sound (see
 
 ## Windows: the game hook
 
-`game_capture` hooks Direct3D and OpenGL, which reaches games that display capture cannot.
+`game_capture` hooks Direct3D and OpenGL by injecting OBS's hook into the game, and Vulkan through
+the implicit layer OBS registers (below), which reaches games that display capture cannot.
 
 - A game capture is made with the fastest hook rate. A hook that ran but captured nothing is tried
   again every 0.4 s.
@@ -25,6 +26,37 @@ is the browser's own screen share, and the helper captures only the sound (see
   capture has a size (its hook is delivering frames) the window capture is hidden, and whenever it
   has none the window capture is shown. Each change is logged on stderr, and the five-second report
   says which is shown. The sound is unchanged.
+
+## Windows: what the hook shares with OBS Studio
+
+The hook is OBS's own, signed by the OBS Project, and OBS's `win-capture` module, which the helper
+loads unmodified, sets it up as it does inside OBS Studio. So whatever the helper does with it, it
+does on a machine every other user of OBS's hook shares, OBS Studio among them:
+
+- **One copy of the hook for the machine.** As it loads, the module copies `graphics-hook64.dll`,
+  `graphics-hook32.dll`, and `obs-vulkan64.json`/`obs-vulkan32.json` into
+  `%ProgramData%\obs-studio-hook\`, replacing a copy there of a lower version; a copy of a higher
+  major version is left alone, and the module injects its own copy instead. It finds its own copy at
+  `..\..\data\obs-plugins\win-capture\` from the working directory, which the helper sets to
+  libobs's (`run_from_libobs_directory`).
+- **One Vulkan layer.** It registers that shared `obs-vulkan64.json` as a Vulkan implicit layer
+  (`VK_LAYER_OBS_HOOK`), under `HKLM\SOFTWARE\Khronos\Vulkan\ImplicitLayers` from an elevated
+  process and under `HKCU` otherwise. The Vulkan loader then loads the hook into every Vulkan
+  program as it starts; it captures nothing until a capturer signals it, and
+  `DISABLE_VULKAN_OBS_CAPTURE=1` keeps it out. A Vulkan game already running when the layer is first
+  registered has no hook until it starts again, and its share shows the window capture beneath.
+- **One hook in each game.** A capturer speaks to the hook through events, mutexes, shared memory,
+  and a pipe named by the game's process id alone (OBS's `graphics-hook-info.h`), so two programs
+  capturing one game meet in the same hook. The two sides check only the hook's major version, which
+  has been 1 since 2020, and the shared memory's layout is fixed by an assertion.
+- **What stays behind.** The shared folder and the registry value outlive Aspen's uninstaller, which
+  does not touch them.
+
+So the log can tell what a game capture met, it says as it starts (`obs/shared_hook.rs`): the shared
+copy's version and the helper's own, where the layer is registered and whether it is turned on,
+whether OBS Studio (`obs64.exe`) is running, and whether the game has a copy of the hook loaded
+already, and from where (the shared folder when the layer, or a capturer using the shared copy,
+loaded it). A protected game's modules often cannot be listed, and the line says so.
 
 ## Windows: the display's brightness and HDR
 

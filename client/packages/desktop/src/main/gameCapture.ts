@@ -11,7 +11,7 @@ import {
   type Offered,
 } from "./captureKinds";
 import { parseReply, type Answer, type Reply } from "./captureReplies";
-import { logTime } from "./logTime";
+import { logCaptureLine } from "./fileLog";
 
 /**
  * Game capture through libobs, for the renderer. The helper `aspen-capture` (the Rust
@@ -213,11 +213,8 @@ class CaptureHost {
       env,
       windowsHide: true,
     });
-    // The helper's own lines and libobs's, each with the time it was written, so a log taken
-    // while a capture misbehaves lines up with what the reader did.
-    createInterface({ input: child.stderr }).on("line", (line) => {
-      process.stderr.write(`${logTime(new Date())} ${line}\n`);
-    });
+    // The helper's own lines and libobs's, on stderr and in the log file.
+    createInterface({ input: child.stderr }).on("line", logCaptureLine);
     // stdout is a pipe, so it is present; readline turns it into whole lines.
     createInterface({ input: child.stdout }).on("line", (line) => {
       const reply = parseReply(line);

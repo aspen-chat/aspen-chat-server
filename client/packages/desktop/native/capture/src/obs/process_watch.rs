@@ -150,6 +150,13 @@ pub(super) fn window_named(settings: &str) -> Result<*mut c_void, String> {
         .ok_or_else(|| format!("no window of {} is open", target.executable))
 }
 
+/// The one process whose window the capture `settings` (a source's settings as JSON) name, with
+/// its executable's file name.
+pub(super) fn process_named(settings: &str) -> Result<(u32, String), String> {
+    let target = target_in(settings).ok_or("the capture names no window")?;
+    Ok((process_of(&target)?, target.executable))
+}
+
 /// The window a source's settings (as JSON) name in their `window`.
 fn target_in(settings: &str) -> Option<Target> {
     let settings: serde_json::Value = serde_json::from_str(settings).ok()?;

@@ -54,7 +54,8 @@ closes the connection it answered.
   (`captureReplies.ts`) rather than failing on it. One line answers no request: `ended`, which the
   helper writes when the running capture ends on its own (below);
 - passes on the helper's stderr, its own lines and libobs's, a line at a time, each with the time of
-  day it was written to the millisecond (`logTime.ts`), so a log lines up with what was done;
+  day it was written to the millisecond (`logTime.ts`), so a log lines up with what was done, and
+  writes each to the app's log file too (`logCaptureLine`; see [the log file](../desktop-log.md));
 - on Windows, starts the helper with the bundled libobs's libraries on the `PATH` and names its
   modules and data in every request (`bundledWindowsLibobs`; see
   [building](building-the-helper.md#windows)). The `PATH` finds `obs.dll` alone: libobs loads its
@@ -146,6 +147,13 @@ server's offers like any WebRTC client, in str0m's frame mode.
   answers each change with a keyframe.
 - **Keyframe requests are counted**, and logged when the capture stops. libobs cannot be asked for a
   keyframe, so the one-second keyframe interval stands in for answering them.
+- **Each capture says how it is made as it starts**: what it shows (the window or application its
+  settings name), by which method (a game capture through OBS's hook over a window capture through
+  Windows.Graphics.Capture, a window capture, or a ScreenCaptureKit capture), its size, frame rate,
+  and bitrate, and where its sound comes from (`start_line` in `obs/capture.rs`), then the encoder
+  that started. A game capture on Windows says too what it meets of OBS's shared hook
+  ([game capture](game-capture.md#windows-what-the-hook-shares-with-obs-studio)). On Linux the
+  sound-only capture says which application's sound it takes from PipeWire.
 - **Every five seconds a running capture reports each stage** on stderr (`obs/report.rs`): libobs's
   frame rate and its frames drawn and lagged, the encoder's frames and drops, the frames str0m took
   (and their bitrate), refused, or had no section for, the bandwidth estimate, and the keyframes

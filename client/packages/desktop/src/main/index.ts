@@ -12,6 +12,7 @@ import { pathToFileURL } from "node:url";
 import { claimAppLinks, serveAppLinks } from "./appLinks";
 import { keepInBackground, reveal, serveBackground, takeStartHidden } from "./background";
 import { serveChromiumNotices } from "./chromiumNotices";
+import { logToFile, startFileLog } from "./fileLog";
 import { serveGameCapture } from "./gameCapture";
 import { externalUrl, isAppPage, permitted } from "./navigation";
 import { servePasskeyHandoff } from "./passkeyHandoff";
@@ -20,6 +21,7 @@ import { serveTitleBar, titleBarOptions } from "./titleBar";
 import { serveUpdates } from "./updates";
 import { serveZoom, storedZoom, zoomWindow } from "./zoom";
 import { guardSending } from "./sendingGuard";
+import type { Level } from "./rollingLog";
 
 /** Where `pnpm dev` serves the app; override with `ASPEN_DEV_SERVER_URL`. */
 const devServerUrl = process.env.ASPEN_DEV_SERVER_URL ?? "http://localhost:5173";
@@ -31,8 +33,10 @@ const devServerUrl = process.env.ASPEN_DEV_SERVER_URL ?? "http://localhost:5173"
  */
 const hidden = process.env.ASPEN_DESKTOP_HIDDEN === "1";
 if (process.env.ASPEN_DESKTOP_USER_DATA !== undefined) {
-  // A drive starts from a clean profile: no remembered server, session, or permissions.
+  // A drive starts from a clean profile: no remembered server, session, or permissions. Its log
+  // goes there too, where on macOS it would otherwise join the installed app's.
   app.setPath("userData", process.env.ASPEN_DESKTOP_USER_DATA);
+  app.setAppLogsPath(join(process.env.ASPEN_DESKTOP_USER_DATA, "logs"));
 }
 if (process.env.ASPEN_DESKTOP_FAKE_MEDIA === "1") {
   app.commandLine.appendSwitch("use-fake-device-for-media-stream");
@@ -48,7 +52,9 @@ if (process.env.FLATPAK_ID !== undefined) {
 
 // A second launch that only carried a link has handed it to the running app.
 const firstInstance = claimAppLinks();
-if (!firstInstance) {
+if (firstInstance) {
+  startFileLog();
+} else {
   app.quit();
 }
 
@@ -102,6 +108,31 @@ function servePermissions(): void {
   });
 }
 
+/**
+ * Which of the page's console messages the log file keeps: its warnings and errors, enough to
+ * read a problem back without the page's ordinary chatter.
+ */
+const PAGE_LEVELS: Record<Electron.WebContentsConsoleMessageEventParams["level"], Level | null> = {
+  debug: null,
+  info: null,
+  warning: "warn",
+  error: "error",
+};
+
+/** The page's warnings and errors, and the end of its process, in the log file. */
+function logPage(contents: Electron.WebContents): void {
+  contents.on("console-message", ({ level, message, sourceId, lineNumber }) => {
+    // A level a later Electron adds is kept rather than lost.
+    const kept = level in PAGE_LEVELS ? PAGE_LEVELS[level] : "warn";
+    if (kept !== null) {
+      logToFile("page", kept, `${message} (${sourceId}:${String(lineNumber)})`);
+    }
+  });
+  contents.on("render-process-gone", (_event, { reason, exitCode }) => {
+    console.error(`the page's process is gone: ${reason} (${String(exitCode)})`);
+  });
+}
+
 function createWindow(): void {
   const icon = windowIcon();
   const window = new BrowserWindow({
@@ -127,6 +158,7 @@ function createWindow(): void {
   });
   zoomWindow(window);
   keepInBackground(window, guardSending(window));
+  logPage(window.webContents);
 
   const startHidden = hidden || takeStartHidden();
   window.once("ready-to-show", () => {
@@ -303,6 +335,11 @@ app
     if (!firstInstance) {
       return;
     }
+    app.on("child-process-gone", (_event, { type, reason, exitCode, name }) => {
+      console.error(
+        `a ${type} process${name === undefined ? "" : ` (${name})`} is gone: ${reason} (${String(exitCode)})`,
+      );
+    });
     serveAppLinks();
     serveBackground();
     serveChromiumNotices();

@@ -35,6 +35,8 @@ mod mac_test;
 #[cfg(target_os = "windows")]
 mod process_watch;
 mod report;
+#[cfg(target_os = "windows")]
+mod shared_hook;
 mod startup;
 
 #[cfg(not(target_os = "linux"))]

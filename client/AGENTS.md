@@ -95,6 +95,8 @@ same commit, as with comments.
 - [`deployments.md`](docs/architecture/deployments.md): the home and other deployments,
   `Deployments`, scopes, invites across deployments, protocol versions, blocks across deployments,
   and file transfers in calls.
+- [`desktop-log.md`](docs/architecture/desktop-log.md): the desktop app's log file: where each
+  platform keeps it, what it holds, and how it rolls at 512 KiB.
 - [`desktop-updates.md`](docs/architecture/desktop-updates.md): releasing the client by a `client-v`
   tag, versions and tracks, the downloads site and what publishing refuses, the source archives
   offered beside the installer, the Windows app's updater, and turning it off.

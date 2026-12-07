@@ -14,6 +14,7 @@ use super::{
 use crate::AudioStart;
 use crate::rtp::{RtpSender, StreamKind};
 use crate::{AudioOptions, CaptureKind, CaptureTarget, Result, StartOptions};
+use std::borrow::Cow;
 use std::ffi::{CStr, c_char};
 use std::ptr;
 use std::sync::Arc;
@@ -456,6 +457,37 @@ pub(super) unsafe fn start_output(
     ))
 }
 
+/// The log's account of a capture as it starts: what it shows, by which method, at what size,
+/// and where its sound comes from. The encoder is told once it has started.
+fn start_line(options: &StartOptions, width: u32, height: u32, fps: u32, kbps: u32) -> String {
+    let method: Cow<str> = match options.kind.as_str() {
+        "game_capture" => "a game capture through OBS's hook, over a window capture through \
+                           Windows.Graphics.Capture that shows until the hook delivers frames"
+            .into(),
+        "window_capture" => "a window capture through Windows.Graphics.Capture".into(),
+        "screen_capture" => "a ScreenCaptureKit capture".into(),
+        other => format!("a {other} source").into(),
+    };
+    let shown = KINDS
+        .iter()
+        .find(|entry| entry.kind == options.kind)
+        .and_then(|entry| {
+            let settings = options.settings.as_deref()?;
+            let settings: serde_json::Value = serde_json::from_str(settings).ok()?;
+            settings.get(entry.property).map(ToString::to_string)
+        })
+        .unwrap_or_else(|| "what its settings name".into());
+    let sound = match &options.audio {
+        None => "no sound".to_string(),
+        Some(audio) if audio.kind.is_empty() => "the sound its own source captures".to_string(),
+        Some(audio) => format!("sound from {}", audio.kind),
+    };
+    format!(
+        "capturing {shown} by {method}, {width}x{height} at {fps} fps, at most {kbps} kb/s, \
+         with {sound}"
+    )
+}
+
 /// Starts capturing: the source, sized into the output, encoded, and sent on the capture
 /// connection (`rtp`). Answers with the id of the encoder the picture goes through. One capture at a time;
 /// a second call while one runs is an error.
@@ -518,6 +550,14 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
             && !ffi::obs_data_has_user_value(settings, c"hook_rate".as_ptr())
         {
             ffi::obs_data_set_int(settings, c"hook_rate".as_ptr(), HOOK_RATE_FASTEST);
+        }
+        eprintln!(
+            "aspen-capture: {}",
+            start_line(&options, width, height, fps, bitrate_kbps)
+        );
+        #[cfg(target_os = "windows")]
+        if options.kind == "game_capture" {
+            super::shared_hook::log_shared_hook(options.settings.as_deref());
         }
         #[cfg(target_os = "windows")]
         let hdr = follow_display(&options.kind, options.settings.as_deref(), settings);

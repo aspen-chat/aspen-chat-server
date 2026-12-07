@@ -221,6 +221,11 @@ fn start_audio_capture(options: AudioStart) -> Result<()> {
                 options.audio.kind
             ));
         }
+        eprintln!(
+            "aspen-capture: capturing one application's sound from PipeWire ({}); the picture is \
+             the browser's own screen share",
+            options.audio.settings.as_deref().unwrap_or("no settings")
+        );
         app_audio::start(&options.audio)
     }
     #[cfg(not(target_os = "linux"))]
