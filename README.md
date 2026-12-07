@@ -23,6 +23,8 @@ browser, on Windows, macOS, and Linux, and on Android and iOS. Aspen is licensed
 
 ### Working on Aspen
 
+- [Building and running](docs/development/building-and-running.md), and the other
+  [development guides](docs/development/): checks, CI, builds, configuration, the command line.
 - [Server architecture](docs/architecture/): one page or folder per feature.
 - [Client README](client/README.md): building and running the client apps.
 - [Client architecture](client/docs/architecture/): one page or folder per client feature.

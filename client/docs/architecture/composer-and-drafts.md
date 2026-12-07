@@ -93,6 +93,12 @@ box sits on the screen's foot, or the keyboard's top, as a phone's own messaging
 
 ### Jump to latest
 
+The Jump to latest pill is offered while the window lacks the newest messages, and while the view is
+at least a screen above the newest it holds (`farBack`), so a reader a few screens up in a channel
+followed live has it too; within a screen of the bottom it goes. A window that is not at the latest,
+whether loaded around a link or trimmed at its newer end, shows the jump control, which reloads the
+newest page.
+
 "Jump to latest" answers at once:
 
 1. The pill keeps its own state, so a press repaints the pill alone, saying the newest are on their

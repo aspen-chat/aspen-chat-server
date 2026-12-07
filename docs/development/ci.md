@@ -1,0 +1,119 @@
+# Continuous integration
+
+What each workflow in `.github/workflows/` runs, and how a workflow pins what it uses. How each build
+reaches people is in [Distribution](distribution.md).
+
+## `ci.yml`
+
+`.github/workflows/ci.yml` runs on every push to `main`, every pull request, and every `client-v*`
+tag, from which it also publishes the signed Windows installer and its update feed
+(`publish-windows`) and the Flatpak to Aspen's Flatpak repository (`publish-flatpak`;
+[Desktop updates](../../client/docs/architecture/desktop-updates.md)). A tag `v*` runs the whole
+workflow and then publishes the two Ultra Lite packages and their `SHA256SUMS` as the tag's GitHub
+release (`release`).
+
+### The server
+
+- `cargo fmt --check`, `cargo clippy -- -D warnings` (clippy warnings fail the build), and the
+  workspace tests on x86-64, against a migrated PostgreSQL, with the fonts SVG previews' text is
+  drawn in built once from the client's packages (`svg-fonts`) for them, the smoke checks, and Ultra
+  Lite's packages.
+- The debug servers, built once in a job of their own (`servers`), which writes the API, event, and
+  signalling schemas the client, Android, Windows, macOS, iOS, and Flatpak jobs wait for, and which
+  every job that runs those servers unpacks (`.github/actions/debug-servers`) rather than building
+  them again.
+- The workspace's tests, in the dev profile, in a `debian:bookworm` container on GitHub's arm64
+  runner, against a migrated PostgreSQL too.
+- The baseline build script on x86-64 for both architectures, and `scripts/smoke_servers.py` against
+  both builds, the ARM one on an arm64 runner, each kept as an artifact
+  ([Builds for other machines](builds-for-other-machines.md)).
+- `scripts/check_permissions.py`, `scripts/check_nats_memory.py`, `scripts/check_mana.py`, and
+  `scripts/check_calls.py` run against the debug servers, each on a runner of its own, the first
+  split across three (`--shard`) and building and installing the example plugins, the last calling
+  between Chromium and Firefox through Playwright ([Checks](checks.md)).
+- `scripts/dev_federation.py up --start-services`, `check`, and `scripts/dev_push.py` against the
+  debug servers.
+- Ultra Lite's debug build run through the permissions and calls checks too (`--ul`), and through
+  `scripts/smoke_servers.py`, `scripts/check_mana.py`, and `scripts/check_ul_export.py` in a job of
+  their own, with the bundled PostgreSQL built once (`ul-postgres`) and unpacked where
+  `package_ul.py` builds it (`.github/actions/ul-postgres`).
+- Ultra Lite packaged for both architectures from the baseline builds and the built web client
+  (`web-client`), each package run through `scripts/check_ul.py` on a runner of its architecture and
+  kept as an artifact.
+- Both images built, each server started in its own.
+- The AWS configuration's `tofu test` and `scripts/check_media_prefixes.py` (every list of the public
+  media prefixes against the server's, `media_store::PublicPrefix`).
+
+### Plugins
+
+- The example plugins' format, lints, tests, and builds for `wasm32-wasip2` (`plugins/word_filter`,
+  `plugins/forum`, `plugins/calendar`, and `plugins/blackjack`, each a workspace of its own), whose
+  copies of `views/bridge.js` must be the same.
+
+### The client and the apps
+
+- The client's format (`pnpm format:check`), typecheck, lint, and tests, with its browser tests on
+  Chromium (a desktop and a phone) split across six runners.
+- Google's WebRTC built from source for Android on `ubuntu-24.04` and for iOS on `macos-26` by
+  `scripts/webrtc_build.py` at the milestone it pins, in a job per platform (`webrtc-android`,
+  `webrtc-ios`) that the Android and iOS jobs wait for, the archive and the framework fetched from
+  Aspen's store of them in R2 (`aspen-webrtc`), keyed by that milestone and the script's text, built
+  only when the store lacks them, stored by `webrtc-publish` from `main` alone, and kept as artifacts
+  ([WebRTC builds](webrtc-build.md)).
+- The call engine (`voice_client/`) built on them for every target the apps ship by the two
+  `call_engine.py` scripts, its Kotlin bindings checked on the JVM
+  (`voice_client/bindings-check/kotlin.sh`) and its Swift bindings on the Mac (`swift.sh`).
+- The Android app's build with the engine in, its unit tests, the APK checked to carry the engine
+  and WebRTC for each ABI and kept as an artifact, and its device tests on an emulator
+  ([Android builds](../../client/docs/architecture/android-builds.md)).
+- The engine proved in a call on an emulator against a deployment of its own, run on the debug
+  servers (`scripts/check_mobile_call.py --platform android`, in `android-call`), while the iOS half
+  of that check needs Docker beside the simulator and is run from a development machine.
+- The desktop app's Flatpak, built with `package:flatpak`, installed, and its capture helper asked
+  what it can capture inside the sandbox.
+- On macOS, the capture helper's lints and tests, the iOS app built for the simulator with the
+  engine in and the extension's Web Push check, and on a pull request an unsigned dmg, while `main`
+  builds signed dmgs, sent to Apple's notary service without waiting, and an App Store build for
+  TestFlight from the `apple-signing` environment
+  ([Apple builds](../../client/docs/architecture/apple-builds.md)).
+
+### Runners and caches
+
+Lints, tests, and checks run on runners of their own, so a run takes about as long as its longest
+job, and Rust caches, and the bundled PostgreSQL's build, are saved from `main` alone: the
+repository's caches share 10 GB, and every pull request reads `main`'s. Every job runs the toolchain
+`rust-toolchain.toml` pins, which lists the `wasm32-wasip2` target the example plugins need, so
+rustup installs both wherever the repository is built.
+
+## Other workflows
+
+- `.github/workflows/images.yml` publishes both images to the GitHub Container Registry
+  (`ghcr.io/aspen-chat/aspen-api` and `aspen-voice`) for x86-64 and 64-bit ARM, each built on a
+  runner of its architecture: every push to `main` as `main` and its commit's first twelve
+  characters, and every tag `v*` as itself. The AWS configuration runs them by tag. Their layers are
+  kept between runs in the same registry (`aspen-image-cache`, a tag per architecture), which CI's
+  `images` job reads, never in the Actions cache.
+- `.github/workflows/emoji-font.yml` runs every week: when `googlefonts/noto-emoji` has changed its
+  fonts, it rebuilds the client's bundled emoji fonts with `client/scripts/noto_emoji.py update` and
+  opens a pull request (see [Fonts](../../client/docs/architecture/fonts.md)). Its pull requests
+  start CI only when the repository has an `EMOJI_FONT_TOKEN` secret; the workflow file says why.
+- `.github/workflows/notarized-dmg.yml` runs every half hour: once Apple's notary service has
+  accepted the newest dmgs `main` built, it staples their tickets and keeps them as an artifact
+  ([Apple builds](../../client/docs/architecture/apple-builds.md)).
+
+## Pinning actions and versions
+
+The version of every action a workflow uses (`uses: actions/checkout@v7`), and of anything else a
+workflow pins (a runner image, a Node.js or Java release), is looked up when it is written or
+changed, never recalled: `gh api repos/<owner>/<action>/releases/latest --jq .tag_name` names the
+newest release, and `runs.using` in that tag's `action.yml` the Node.js it runs on. Actions release
+majors several times a year and GitHub retires the Node.js runtimes under the old ones, so a version
+written from memory is usually behind and soon warns on every run. Read the release notes of each
+major version a bump crosses for what it breaks, and prefer a step the repository's own scripts can
+do to an action that has stopped being released.
+
+An action from anyone but GitHub (not under `actions/`) is pinned by the commit its release tag
+names, with the tag beside it as a comment (`uses: pnpm/action-setup@<commit> # v6.1.0`), since its
+owner can move a tag to other code that then runs with the job's secrets:
+`gh api repos/<owner>/<action>/git/ref/tags/<tag>` names the commit, or an annotated tag to follow to
+it with `git/tags/<sha>`.

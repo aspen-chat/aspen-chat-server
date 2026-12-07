@@ -1,0 +1,62 @@
+# `message_gen`
+
+`message_gen` is a procedural macro system which generates, for each record type Aspen handles, the
+wire record, the REST request bodies, and the server events, all from one definition so they cannot
+drift apart. Request bodies are used with the REST API, while server events are used with the
+WebSocket event API.
+
+`message_gen` is invoked inside of `server/wire/src/message_enum.rs`, in the `aspen_wire` crate,
+which holds what the server and its clients exchange: the generated types, the IDs, and the types
+the records hold (`Permission`, `ChannelType`, `Card`, and the rest), each re-exported from the
+`app` or `api` module that uses it. The macro is applied to an enum where each variant defines an
+entity and its fields. From this single definition, the macro generates:
+
+- **Record structs** — plain data structs (with Serialize, ToSchema, JsonSchema) in
+  `aspen_wire::message_enum` (`api::message_enum`), returned by REST reads and carried by `Create`
+  events
+- **Request structs** in `aspen_wire::message_enum::request` — `{Entity}CreateRequest` (every
+  client-settable field) and `{Entity}UpdateRequest` (updatable fields as `Option<T>`, merge-patch
+  semantics). Identifiers and parent references are never in a body; they come from the URL path or
+  the session. Neither struct is generated when it would be empty (a `React` is created by `PUT` on
+  a URL that already names everything).
+- **ServerEvent enum** in `aspen_wire::message_enum::server_event` — with `Create`, `Update`,
+  `Delete` variants per entity, used in the WebSocket event stream
+
+## Field Annotations
+
+- `#[message_gen(id)]` — Marks the primary identifier field. Required for each entity.
+  Server-authoritative by default (server generates the ID).
+- `#[message_gen(id = "client_authoritative")]` — The client provides the ID value (through the URL
+  path, for example an emoji or an invite code).
+- `#[message_gen(parent)]` — The owning record, supplied through the URL path on create
+  (`POST /channels/{channel}/messages` sets `Message.channel_id`). Implicitly permanent; excluded
+  from both request bodies.
+- `#[message_gen(permanent)]` — Field is set at creation and cannot be updated. Included in
+  `CreateRequest` but not `UpdateRequest`.
+- `#[message_gen(permanent = "server_mutable")]` — As above, but the server may still change the
+  field (`User.name`, which a moderator's reset renames; `Message.attachments`, which taking a file
+  off changes), so the `Update` server event carries it. A request that still gives such a field is
+  refused rather than ignored, with `api::extract::refusing`.
+- `#[message_gen(server_authoritative)]` — Server controls this field entirely. Clients cannot set
+  or modify it (e.g., timestamps, author IDs).
+- `#[message_gen(server_authoritative = "mutable")]` — As above, but the server may change the field
+  after creation (e.g., `Message.edited_at`), so the `Update` server event carries it as an
+  `Option<T>` alongside the client-updatable fields. Set it in the event only when it changed.
+- `#[message_gen(default)]` — The field may be absent from a create request and from the record (in
+  the schemas), and is then its type's default (`Role.hoist`). A non-nullable field added to an
+  entity that already exists needs it, since the API changes only by addition: clients that predate
+  it create without it, and newer clients read records from deployments that predate it.
+- `#[message_gen(default = "create")]` — On a client-settable or permanent field, the field may be
+  absent from a create request alone, and is then its type's default; records always carry it, so
+  their schemas still require it (`Message.attachments`: a message posted without it has none).
+- `#[message_gen(secret)]` — Accepted on create but excluded from records and events. Used for
+  genuinely secret inputs (passwords, invite codes) and for inputs the server transforms rather than
+  stores (`Poll.duration_seconds`, which becomes `closes_at`).
+
+## Entity-Level Annotations
+
+- `#[message_gen(no_commands)]` — Skip generating REST CRUD commands for this entity (e.g.,
+  `UserStatus` which is managed internally).
+- `#[message_gen(no_events)]` — Skip generating WebSocket server events for this entity (e.g.,
+  `Attachment`, `Icon`).
+

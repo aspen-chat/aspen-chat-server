@@ -6,9 +6,10 @@ The reasons behind the settings described in
 
 ## File and database
 
-- **What a server needs to start is in `aspen.toml`; what administrators decide is in the
-  database.** Every server then follows one answer, and a change takes effect at once without a
-  restart. ([Deployment settings](../../operators/configuration/deployment-settings.md))
+- **What a server needs to start, or what is bound to the deployment's machines and domain, is in
+  `aspen.toml`; a policy administrators choose is in the database.** Every server then follows one
+  answer, and a change takes effect at once without a restart.
+  ([Deployment settings](../../operators/configuration/deployment-settings.md))
 
 ## Services
 
