@@ -7,8 +7,8 @@ Rationale behind the [screen sharing and game capture](index.md) pages.
 See [the capture helper](helper.md).
 
 - **Game capture goes through libobs.** Its `game_capture` hooks Direct3D and OpenGL on Windows,
-  which reaches games that display capture cannot. On macOS its application capture streams games
-  that a browser's share of the system picker's choice could not.
+  which reaches games that display capture cannot. On macOS its window capture streams games that a
+  browser's share of the system picker's choice could not.
 - **The helper is a separate executable, not a Node addon.** x264's aligned allocations trip
   Chromium's allocator in every Electron process, and native capture code must not be able to take
   the app down.
@@ -85,11 +85,14 @@ See [game capture](game-capture.md).
 
 ## macOS capture
 
-See [game capture](game-capture.md#macos-an-applications-picture-and-sound).
+See [game capture](game-capture.md#macos-a-windows-picture-and-sound).
 
-- **A game is captured as an application, not a window.** A game replaces its window as it goes in
-  and out of full screen, and its launcher and the game may be one application; the application's
-  capture survives both, as a window's would not.
+- **A game is captured as a window, not an application.** `screen_capture`'s application mode shows
+  the whole display with only the application's windows drawn on it, a frame the size of the monitor
+  around the game, and draws nothing of League of Legends, whose window it leaves black in OBS
+  Studio as well. Window mode shows the window alone, wherever it is, and lists the game's window
+  apart from its launcher's and client's, which call themselves by the same name. Its cost is that a
+  window the game recreates, going in or out of full screen, is not followed.
 - **One pick gives the picture and its sound.** ScreenCaptureKit carries an application's sound in
   the same stream as its picture, so there is nothing to choose separately, and no list of every
   application playing sound for the sharer to scroll through.

@@ -56,21 +56,27 @@ with the tone mapping and without, and judges the picture libobs makes for the e
 brightness. It is ignored by default: run it with `cargo test -- --ignored`, with
 `ASPEN_TEST_LIBOBS` naming the bundled libobs and its `bin/64bit` on the `PATH`.
 
-## macOS: an application's picture and sound
+## macOS: a window's picture and sound
 
-A game is captured as an application: OBS's `screen_capture` source in its application mode (`type`
-2), named by bundle id, which shows every window the application has on one display, with its menu
-bar, through ScreenCaptureKit (`obs/mac.rs`).
+A game is captured as a window: OBS's `screen_capture` source in its window mode (`type` 1), named
+by its `CGWindowID`, which shows that window alone, through ScreenCaptureKit (`obs/mac.rs`). It
+follows the window wherever it is, on another display, behind other windows, or fullscreen in a
+Space of its own, and at its own size as it resizes, fitted inside the output.
 
-- **The applications offered** are those ScreenCaptureKit lists with an ordinary window (window
-  layer 0) at least 64 points on each side, one entry each by bundle id, named by the application
-  and ordered by that name lowercased, by code point. A window off screen counts: a game in full
-  screen has a Space of its own, which is off screen while the sharer looks at Aspen to choose it,
-  and so is a minimised window. Aspen and its helper are left out.
-- **The display** is the one showing the most of the application's largest window, read as the
-  capture starts and set as the source's `display`; an application without a window, or whose window
-  is on no display, is refused with a reason saying so. A window moved to another display afterwards
-  is not followed.
+- **The windows offered** are those ScreenCaptureKit lists as an application's own (window layer 0),
+  at least 64 points on each side, named by their application and title ("Safari — Start Page"), so
+  that the windows of several processes calling themselves the same (a game's launcher, client, and
+  game) are told apart. They are ordered by application name, then title, each lowercased, by code
+  point, then by id. A window off screen counts when it has a title: a game in full screen has a
+  Space of its own, which is off screen while the sharer looks at Aspen to choose it, and so is a
+  minimised window; untitled windows off screen are applications' hidden helpers. Aspen and its
+  helper are left out.
+- **The window is checked as the capture starts**: one no longer listed is refused with a reason
+  saying so. The source is set to look among hidden windows too (`show_hidden_windows`), since it
+  otherwise finds its window only among those on screen.
+- **A window closed and opened again is a new window**, with a new id, so a game that recreates its
+  window (switching between full screen and a window) leaves the capture showing nothing until it is
+  shared again.
 - **Its sound comes from the same source**, the same ScreenCaptureKit stream as the picture, so one
   pick gives both and there is no audio source of its own: the listing names its audio kind empty,
   and the output's audio encoder takes the libobs mix the source plays into. With the dialog's sound
@@ -93,10 +99,9 @@ On Windows (`obs/process_watch.rs`):
 - Its process is held open and waited on, not its window, which a game may close and open again
   (switching to fullscreen) without quitting.
 
-On macOS (`end_with_process` in `obs/mac.rs`), the application's process is watched through a
+On macOS (`end_with_process` in `obs/mac.rs`), the process owning the window is watched through a
 kqueue, which reports the exit of the process it was registered for and never of a later one given
-the same id. Only an application with one process under its bundle id is watched; otherwise the
-helper logs that the capture will not end on its own.
+the same id.
 
 Either way, the capture it ends is the one it was started for: under one lock with the requests the
 helper handles (`end_on_its_own` in `main.rs`), a capture started since is left running.

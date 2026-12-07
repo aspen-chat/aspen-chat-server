@@ -54,9 +54,8 @@ interface Option {
 
 /**
  * What the desktop shell can share as a game. Where libobs captures games (Windows and macOS)
- * the dialog lists what its capture sources can be pointed at, windows on Windows and
- * applications on macOS, with a checkbox, on by default, to take their own sound too; choosing
- * one starts the capture. On Linux the picture comes from
+ * the dialog lists the windows its capture sources can be pointed at, with a checkbox, on by
+ * default, to take their application's sound too; choosing one starts the capture. On Linux the picture comes from
  * the browser's screen share, whose picker is the system's, and the helper captures one
  * application's sound: the dialog lists the applications playing sound, and its button opens
  * the system picker for the picture. Choosing sound and picture separately is a limitation of

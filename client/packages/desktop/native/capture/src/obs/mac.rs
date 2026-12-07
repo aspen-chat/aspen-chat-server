@@ -1,21 +1,22 @@
-//! What macOS's application capture needs beside libobs: the applications it can be pointed at,
-//! the display one of them is on, and its process's exit.
+//! What macOS's window capture needs beside libobs: the windows it can be pointed at, whose
+//! each one is, and its process's exit.
 //!
-//! OBS's `screen_capture` source captures an application (its `type` 2) through
-//! ScreenCaptureKit, picture and sound from one stream, within one display, which its settings
-//! must name (`display`, a `CGDirectDisplayID`, which the source keeps as the display's UUID);
-//! without one it captures nothing. So the helper names the display that holds the
-//! application's largest window as the capture starts. ScreenCaptureKit lists what can be
-//! captured only for an app granted the Screen & System Audio Recording permission (System
-//! Settings, Privacy & Security), which macOS asks of Aspen, the helper's responsible process.
+//! OBS's `screen_capture` source captures one window (its `type` 1) through ScreenCaptureKit,
+//! picture and sound from one stream: the window alone, wherever it is (another display, a
+//! fullscreen Space of its own, behind other windows), at its own size as it resizes, with the
+//! sound of the application owning it. Its application mode (`type` 2) is not used: it shows
+//! the whole display with only the application's windows drawn on it, and draws none of a game
+//! shown fullscreen in a Space of its own. ScreenCaptureKit lists what can be captured only for
+//! an app granted the Screen & System Audio Recording permission (System Settings, Privacy &
+//! Security), which macOS asks of the helper's responsible process: Aspen when it is opened
+//! from Finder, the Dock, or `open`, but the terminal when Aspen is run from one directly.
 
 use crate::{CaptureTarget, Result};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2_core_foundation::CGRect;
 use objc2_foundation::NSError;
-use objc2_screen_capture_kit::{SCDisplay, SCRunningApplication, SCShareableContent, SCWindow};
-use std::collections::BTreeMap;
+use objc2_screen_capture_kit::{SCShareableContent, SCWindow};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -24,8 +25,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// `kCGNormalWindowLevel`: an application's own windows, as opposed to the menu bar, the Dock,
 /// overlays, and the desktop.
 const NORMAL_WINDOW_LAYER: isize = 0;
-/// The smallest window, in points each way, that makes an application worth offering: smaller
-/// ones are status items and helpers' placeholders, never something to share.
+/// The smallest window, in points each way, worth offering: smaller ones are status items and
+/// helpers' placeholders, never something to share.
 const MIN_WINDOW_POINTS: f64 = 64.0;
 
 /// What ScreenCaptureKit says can be captured right now, or why it will not say.
@@ -56,33 +57,31 @@ fn describe(error: *mut NSError) -> String {
     )
 }
 
-/// An application window as this module reads it.
+/// A window as this module reads it.
 #[derive(Clone, Debug, PartialEq)]
 struct Window {
-    bundle: String,
-    name: String,
+    id: u32,
+    application: String,
+    title: String,
     pid: i32,
     frame: CGRect,
+    on_screen: bool,
 }
 
-/// A window worth sharing: an application's own (on its normal layer), of a size someone could
-/// mean. Windows off screen count: a game shown fullscreen in a Space of its own is off screen
-/// while the sharer looks at Aspen to choose it, and so is a minimised window.
+/// A window of an application's own (on its normal layer), of a size someone could mean.
 fn read_window(window: &SCWindow) -> Option<Window> {
     unsafe {
         if window.windowLayer() != NORMAL_WINDOW_LAYER {
             return None;
         }
-        let frame = window.frame();
-        if frame.size.width < MIN_WINDOW_POINTS || frame.size.height < MIN_WINDOW_POINTS {
-            return None;
-        }
         let application = window.owningApplication()?;
         Some(Window {
-            bundle: application.bundleIdentifier().to_string(),
-            name: application.applicationName().to_string(),
+            id: window.windowID(),
+            application: application.applicationName().to_string(),
+            title: window.title().map(|t| t.to_string()).unwrap_or_default(),
             pid: application.processID(),
-            frame,
+            frame: window.frame(),
+            on_screen: window.isOnScreen(),
         })
     }
 }
@@ -94,31 +93,50 @@ fn windows_of(content: &SCShareableContent) -> Vec<Window> {
         .collect()
 }
 
-/// The applications to offer, one per bundle id (the value `screen_capture`'s `application`
-/// setting takes), leaving out the processes `own_pids` names. Ordered by name as Unicode
-/// lowercases it, then by bundle id, so the order is the same on every listing.
-fn applications_of(windows: &[Window], own_pids: &[i32]) -> Vec<CaptureTarget> {
-    let mut by_bundle: BTreeMap<&str, &str> = BTreeMap::new();
-    for window in windows {
-        if window.bundle.is_empty() || own_pids.contains(&window.pid) {
-            continue;
-        }
-        by_bundle.entry(&window.bundle).or_insert(&window.name);
+/// Whether a window is worth offering. One off screen counts when it has a title: a game shown
+/// fullscreen in a Space of its own is off screen while the sharer looks at Aspen to choose it,
+/// and so is a minimised window; untitled windows off screen are applications' hidden helpers.
+fn offered(window: &Window, own_pids: &[i32]) -> bool {
+    window.frame.size.width >= MIN_WINDOW_POINTS
+        && window.frame.size.height >= MIN_WINDOW_POINTS
+        && !own_pids.contains(&window.pid)
+        && (window.on_screen || !window.title.is_empty())
+}
+
+/// How a window is named in the list: its application's name and its title, so that the
+/// windows of several processes calling themselves the same (a game's launcher, client, and
+/// game) are told apart.
+fn label(window: &Window) -> String {
+    match (window.application.is_empty(), window.title.is_empty()) {
+        (false, false) => format!("{} — {}", window.application, window.title),
+        (false, true) => window.application.clone(),
+        (true, false) => window.title.clone(),
+        (true, true) => format!("#{}", window.id),
     }
-    let mut targets: Vec<CaptureTarget> = by_bundle
-        .into_iter()
-        .map(|(bundle, name)| CaptureTarget {
-            name: if name.is_empty() { bundle } else { name }.to_string(),
-            value: bundle.to_string(),
-        })
+}
+
+/// The windows to offer, each named by its `CGWindowID` (the value `screen_capture`'s `window`
+/// setting takes), leaving out the processes `own_pids` names. Ordered by application name, then
+/// title, as Unicode lowercases them, then by id, so the order is the same on every listing.
+fn targets_of(windows: &[Window], own_pids: &[i32]) -> Vec<CaptureTarget> {
+    let mut offered: Vec<&Window> = windows
+        .iter()
+        .filter(|window| offered(window, own_pids))
         .collect();
-    targets.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-            .then_with(|| a.value.cmp(&b.value))
+    offered.sort_by(|a, b| {
+        (a.application.to_lowercase(), a.title.to_lowercase(), a.id).cmp(&(
+            b.application.to_lowercase(),
+            b.title.to_lowercase(),
+            b.id,
+        ))
     });
-    targets
+    offered
+        .into_iter()
+        .map(|window| CaptureTarget {
+            name: label(window),
+            value: window.id.to_string(),
+        })
+        .collect()
 }
 
 /// The process ids that are Aspen's own: the helper's and the shell's that started it, whose
@@ -130,97 +148,35 @@ fn own_pids() -> Vec<i32> {
         .collect()
 }
 
-/// The applications with a window that can be shared, as `screen_capture` names them.
-pub(super) fn applications() -> Result<Vec<CaptureTarget>> {
+/// The windows that can be shared, as `screen_capture` names them.
+pub(super) fn windows() -> Result<Vec<CaptureTarget>> {
     let content = shareable_content()?;
-    Ok(applications_of(&windows_of(&content), &own_pids()))
+    Ok(targets_of(&windows_of(&content), &own_pids()))
 }
 
-/// Where an application is as its capture starts: the display its largest window is on, and its
-/// process when exactly one runs under its bundle id; with its name, for what the helper logs.
+/// Whose a window is as its capture starts: the process owning it, and how it is named, for
+/// what the helper logs.
 #[derive(Debug, PartialEq)]
-pub(super) struct Placement {
-    pub display: u32,
-    pub pid: Option<i32>,
+pub(super) struct Owner {
+    pub pid: i32,
     pub name: String,
 }
 
-/// A display as this module reads it.
-#[derive(Clone, Debug, PartialEq)]
-struct Display {
-    id: u32,
-    frame: CGRect,
-}
-
-fn read_display(display: &SCDisplay) -> Display {
-    unsafe {
-        Display {
-            id: display.displayID(),
-            frame: display.frame(),
-        }
-    }
-}
-
-fn area(rect: &CGRect) -> f64 {
-    rect.size.width.max(0.0) * rect.size.height.max(0.0)
-}
-
-fn overlap(a: &CGRect, b: &CGRect) -> f64 {
-    let width =
-        (a.origin.x + a.size.width).min(b.origin.x + b.size.width) - a.origin.x.max(b.origin.x);
-    let height =
-        (a.origin.y + a.size.height).min(b.origin.y + b.size.height) - a.origin.y.max(b.origin.y);
-    width.max(0.0) * height.max(0.0)
-}
-
-/// The display that shows most of `bundle`'s largest window, and the one process running under
-/// that bundle id, if only one does.
-fn placement_of(
-    windows: &[Window],
-    displays: &[Display],
-    pids: &[i32],
-    bundle: &str,
-) -> Result<Placement> {
-    let largest = windows
+fn owner_in(windows: &[Window], id: u32) -> Result<Owner> {
+    windows
         .iter()
-        .filter(|window| window.bundle == bundle)
-        .max_by(|a, b| area(&a.frame).total_cmp(&area(&b.frame)))
-        .ok_or_else(|| format!("{bundle} has no window to share; open it, then share it again"))?;
-    let display = displays
-        .iter()
-        .map(|display| (display, overlap(&display.frame, &largest.frame)))
-        .filter(|(_, shown)| *shown > 0.0)
-        .max_by(|(_, a), (_, b)| a.total_cmp(b))
-        .map(|(display, _)| display.id)
-        .ok_or_else(|| format!("{}'s window is on no display", largest.name))?;
-    let pid = match pids {
-        [only] => Some(*only),
-        _ => None,
-    };
-    Ok(Placement {
-        display,
-        pid,
-        name: largest.name.clone(),
-    })
-}
-
-/// Where the application `bundle` is right now.
-pub(super) fn place(bundle: &str) -> Result<Placement> {
-    let content = shareable_content()?;
-    let displays: Vec<Display> = unsafe { content.displays() }
-        .iter()
-        .map(|display| read_display(&display))
-        .collect();
-    let mut pids: Vec<i32> = unsafe { content.applications() }
-        .iter()
-        .filter(|application: &Retained<SCRunningApplication>| unsafe {
-            application.bundleIdentifier().to_string() == bundle
+        .find(|window| window.id == id)
+        .map(|window| Owner {
+            pid: window.pid,
+            name: label(window),
         })
-        .map(|application| unsafe { application.processID() })
-        .collect();
-    pids.sort_unstable();
-    pids.dedup();
-    placement_of(&windows_of(&content), &displays, &pids, bundle)
+        .ok_or_else(|| "the window chosen has closed; choose it again".to_string())
+}
+
+/// Whose window `id` is right now.
+pub(super) fn owner_of(id: u32) -> Result<Owner> {
+    let content = shareable_content()?;
+    owner_in(&windows_of(&content), id)
 }
 
 /// How long the exit watcher waits before looking up to see whether its capture still runs.
@@ -330,12 +286,14 @@ mod tests {
         }
     }
 
-    fn window(bundle: &str, name: &str, pid: i32, frame: CGRect) -> Window {
+    fn window(id: u32, application: &str, title: &str, pid: i32, on_screen: bool) -> Window {
         Window {
-            bundle: bundle.into(),
-            name: name.into(),
+            id,
+            application: application.into(),
+            title: title.into(),
             pid,
-            frame,
+            frame: rect(0.0, 0.0, 800.0, 600.0),
+            on_screen,
         }
     }
 
@@ -361,131 +319,72 @@ mod tests {
     }
 
     #[test]
-    fn applications_are_listed_once_each_by_name_leaving_out_aspen() {
+    fn windows_are_listed_by_application_and_title_leaving_out_aspen_and_hidden_helpers() {
+        let small = Window {
+            frame: rect(0.0, 0.0, 63.0, 600.0),
+            ..window(9, "Tiny", "Status", 90, true)
+        };
         let windows = [
             window(
-                "com.riotgames.league",
+                5,
                 "League of Legends",
-                40,
-                rect(0.0, 0.0, 1920.0, 1080.0),
+                "League of Legends (TM) Client",
+                41,
+                false,
             ),
-            window(
-                "com.apple.Safari",
-                "Safari",
-                30,
-                rect(0.0, 0.0, 800.0, 600.0),
-            ),
-            window(
-                "com.apple.Safari",
-                "Safari",
-                30,
-                rect(10.0, 10.0, 800.0, 600.0),
-            ),
-            window(
-                "com.aspen-chat.client",
-                "Aspen",
-                7,
-                rect(0.0, 0.0, 800.0, 600.0),
-            ),
-            window("", "Nameless bundle", 50, rect(0.0, 0.0, 800.0, 600.0)),
-            window("org.example.untitled", "", 60, rect(0.0, 0.0, 800.0, 600.0)),
-            window("org.example.ätna", "ätna", 61, rect(0.0, 0.0, 800.0, 600.0)),
+            window(4, "League of Legends", "League of Legends", 40, true),
+            window(3, "League of Legends", "", 42, false),
+            window(8, "safari", "Inbox", 30, true),
+            window(7, "Safari", "Apple", 30, true),
+            window(6, "Aspen", "Aspen", 7, true),
+            window(10, "", "Nameless", 50, true),
+            window(11, "Untitled", "", 60, true),
+            window(12, "", "", 61, true),
+            window(13, "ätna", "Main", 62, true),
+            small,
         ];
-        let listed = applications_of(&windows, &[7, 8]);
+        let listed = targets_of(&windows, &[7, 8]);
         let names: Vec<_> = listed
             .iter()
             .map(|t| (t.name.as_str(), t.value.as_str()))
             .collect();
         // By code point once lowercased, the same in every language, so "ätna" follows the
-        // names written in ASCII.
+        // names written in ASCII. An untitled window off screen is left out; one on screen, or
+        // a titled one off screen (a game fullscreen in a Space of its own), is offered.
         assert_eq!(
             names,
             [
-                ("League of Legends", "com.riotgames.league"),
-                ("org.example.untitled", "org.example.untitled"),
-                ("Safari", "com.apple.Safari"),
-                ("ätna", "org.example.ätna"),
+                ("#12", "12"),
+                ("Nameless", "10"),
+                ("League of Legends — League of Legends", "4"),
+                ("League of Legends — League of Legends (TM) Client", "5"),
+                ("Safari — Apple", "7"),
+                ("safari — Inbox", "8"),
+                ("Untitled", "11"),
+                ("ätna — Main", "13"),
             ]
         );
     }
 
     #[test]
-    fn the_display_is_the_one_showing_most_of_the_largest_window() {
-        let displays = [
-            Display {
-                id: 1,
-                frame: rect(0.0, 0.0, 1920.0, 1080.0),
-            },
-            Display {
-                id: 2,
-                frame: rect(1920.0, 0.0, 2560.0, 1440.0),
-            },
-        ];
+    fn a_window_is_found_by_its_id_alone() {
         let windows = [
+            window(4, "League of Legends", "League of Legends", 40, true),
             window(
-                "com.riotgames.league",
-                "League",
-                40,
-                rect(100.0, 100.0, 400.0, 300.0),
-            ),
-            window(
-                "com.riotgames.league",
-                "League",
-                40,
-                rect(1800.0, 0.0, 2000.0, 1200.0),
-            ),
-            window(
-                "com.apple.Safari",
-                "Safari",
-                30,
-                rect(0.0, 0.0, 3000.0, 1000.0),
+                5,
+                "League of Legends",
+                "League of Legends (TM) Client",
+                41,
+                false,
             ),
         ];
         assert_eq!(
-            placement_of(&windows, &displays, &[40], "com.riotgames.league"),
-            Ok(Placement {
-                display: 2,
-                pid: Some(40),
-                name: "League".into(),
+            owner_in(&windows, 5),
+            Ok(Owner {
+                pid: 41,
+                name: "League of Legends — League of Legends (TM) Client".into(),
             })
         );
-    }
-
-    #[test]
-    fn several_processes_under_one_bundle_id_are_not_watched() {
-        let displays = [Display {
-            id: 1,
-            frame: rect(0.0, 0.0, 1920.0, 1080.0),
-        }];
-        let windows = [window(
-            "org.example.app",
-            "App",
-            40,
-            rect(0.0, 0.0, 800.0, 600.0),
-        )];
-        assert_eq!(
-            placement_of(&windows, &displays, &[40, 41], "org.example.app").map(|p| p.pid),
-            Ok(None)
-        );
-        assert_eq!(
-            placement_of(&windows, &displays, &[], "org.example.app").map(|p| p.pid),
-            Ok(None)
-        );
-    }
-
-    #[test]
-    fn an_application_without_a_window_or_off_every_display_is_refused() {
-        let displays = [Display {
-            id: 1,
-            frame: rect(0.0, 0.0, 1920.0, 1080.0),
-        }];
-        let windows = [window(
-            "org.example.app",
-            "App",
-            40,
-            rect(-5000.0, 0.0, 800.0, 600.0),
-        )];
-        assert!(placement_of(&windows, &displays, &[40], "org.example.other").is_err());
-        assert!(placement_of(&windows, &displays, &[40], "org.example.app").is_err());
+        assert!(owner_in(&windows, 6).is_err());
     }
 }

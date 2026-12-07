@@ -29,7 +29,7 @@ export interface AudioTarget {
  * An audio source: pointed at a captured window's application through `property`, which takes
  * the window's value, when `targets` is null; otherwise at one of `targets`, chosen on its own.
  * An empty `kind` (and `property`) is the sound the picture's own source makes, as macOS's
- * application capture takes it from the same stream as the picture.
+ * window capture takes it from the same stream as the picture.
  */
 export interface AudioKind {
   readonly kind: string;
@@ -113,15 +113,16 @@ export interface CaptureChoice {
 /**
  * The settings that make a capture kind capture one window, in each source's own vocabulary:
  * `game_capture` wants a capture mode along with the window, and macOS's `screen_capture`
- * captures an application (type 2), every window it has. The audio source, where the platform
- * has one of its own, is pointed at the same window.
+ * captures one window (type 1), which it names by its `CGWindowID` as a number. The audio
+ * source, where the platform has one of its own, is pointed at the same window.
  */
 export function captureChoice(kind: CaptureKind, target: CaptureTarget): CaptureChoice {
   const settings: Record<string, unknown> = { [kind.property]: target.value };
   if (kind.kind === "game_capture") {
     settings.capture_mode = "window";
   } else if (kind.kind === "screen_capture") {
-    settings.type = 2;
+    settings.type = 1;
+    settings[kind.property] = Number(target.value);
   }
   const audio =
     kind.audio === null

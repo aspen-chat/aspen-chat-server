@@ -3,7 +3,7 @@
 //!
 //! libobs is used for one thing: its capture sources, which reach games that ordinary display
 //! capture cannot (`game_capture` hooks Direct3D and OpenGL on Windows; `screen_capture` follows
-//! every window of an application on macOS, `mac`). The picture goes through a scene sized to
+//! one window wherever it is on macOS, `mac`). The picture goes through a scene sized to
 //! the requested output, an H.264 encoder (the GPU's where OBS has a module for it, NVIDIA's
 //! NVENC, Intel's Quick Sync, AMD's AMF, or VideoToolbox, and `obs_x264` otherwise; constrained
 //! baseline either way, so every browser can decode it), and an output registered in `startup`

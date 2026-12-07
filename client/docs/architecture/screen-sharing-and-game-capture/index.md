@@ -11,7 +11,7 @@ share goes through a picker.
 - [Building the helper](building-the-helper.md): build requirements per platform, the bundled libobs
   on Windows and macOS, and the `libobs` feature on Linux.
 - [Game capture on Windows and macOS](game-capture.md): Windows's game hook and its fallback to
-  window capture, macOS's application capture, the sound, the encoders, and following the server's
+  window capture, macOS's window capture, the sound, the encoders, and following the server's
   feedback.
 - [Application audio on Linux](application-audio.md): the browser's picture with the helper's sound,
   through PipeWire.

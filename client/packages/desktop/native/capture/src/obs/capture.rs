@@ -56,11 +56,11 @@ enum KindAudio {
 
 /// The kinds, best first. Windows captures a process's audio by the same window string
 /// (`wasapi_process_output_capture`, OBS's "Application Audio Capture", a beta feature). macOS
-/// captures an application (`screen_capture` type 2, by bundle id), every window it has on one
-/// display, with its sound. Linux has none: its window and screen capture goes through the
-/// desktop portal, which only the process owning the requesting window can raise, so the shell
-/// shares the picture through the browser's own screen share and this helper supplies only the
-/// sound, through its own PipeWire capture.
+/// captures one window (`screen_capture` type 1, by `CGWindowID`) with its application's sound.
+/// Linux has none: its window and screen capture goes through the desktop portal, which only
+/// the process owning the requesting window can raise, so the shell shares the picture through
+/// the browser's own screen share and this helper supplies only the sound, through its own
+/// PipeWire capture.
 #[cfg(target_os = "windows")]
 const KINDS: &[KindEntry] = &[
     KindEntry {
@@ -83,7 +83,7 @@ const KINDS: &[KindEntry] = &[
 #[cfg(target_os = "macos")]
 const KINDS: &[KindEntry] = &[KindEntry {
     kind: "screen_capture",
-    property: "application",
+    property: "window",
     audio: KindAudio::Own,
 }];
 #[cfg(target_os = "linux")]
@@ -150,12 +150,12 @@ pub fn capture_kinds(
     Ok(kinds)
 }
 
-/// What a kind can be pointed at. On macOS, the applications ScreenCaptureKit lists with a
-/// window (`super::mac`), which are what `screen_capture`'s own application list holds, less
-/// those with nothing to share.
+/// What a kind can be pointed at. On macOS, the windows ScreenCaptureKit lists (`super::mac`),
+/// named by application and title, which `screen_capture`'s own window list names by title
+/// alone.
 #[cfg(target_os = "macos")]
 unsafe fn targets_of(_: &CStr, _: &str) -> Result<Vec<CaptureTarget>> {
-    super::mac::applications()
+    super::mac::windows()
 }
 
 /// What a kind can be pointed at: the items of its window list.
@@ -522,8 +522,8 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
         #[cfg(target_os = "windows")]
         let hdr = follow_display(&options.kind, options.settings.as_deref(), settings);
         #[cfg(target_os = "macos")]
-        let placement = match place_application(&options.kind, settings) {
-            Ok(placement) => placement,
+        let owner = match place_window(&options.kind, settings) {
+            Ok(owner) => owner,
             Err(reason) => {
                 ffi::obs_data_release(settings);
                 sender.stop();
@@ -670,57 +670,40 @@ pub fn start_capture(options: StartOptions) -> Result<&'static str> {
             super::process_watch::watch_process(serial, options.settings.clone());
         }
         #[cfg(target_os = "macos")]
-        match placement {
-            Some(super::mac::Placement {
-                pid: Some(pid),
-                name,
-                ..
-            }) => super::mac::end_with_process(serial, pid, name),
-            Some(super::mac::Placement {
-                pid: None, name, ..
-            }) => eprintln!(
-                "aspen-capture: {name} does not run as one process, so its capture will not end on its own"
-            ),
-            None => {}
+        if let Some(super::mac::Owner { pid, name }) = owner {
+            super::mac::end_with_process(serial, pid, name);
         }
         report_rates(serial);
         Ok(encoder_id)
     }
 }
 
-/// Points a capture of an application (`screen_capture` type 2) at the display holding its
-/// largest window, unless its settings already name one, and answers where the application is;
-/// `None` for every other capture.
+/// Checks that a capture of a window (`screen_capture` type 1) names one that is open, has the
+/// source look for it among hidden windows too, and answers whose it is; `None` for every other
+/// capture.
 #[cfg(target_os = "macos")]
-unsafe fn place_application(
+unsafe fn place_window(
     kind: &str,
     settings: *mut ffi::obs_data,
-) -> Result<Option<super::mac::Placement>> {
-    /// `ScreenCaptureApplicationStream` in mac-capture's `mac-sck-common.h`.
-    const APPLICATION_STREAM: i64 = 2;
+) -> Result<Option<super::mac::Owner>> {
+    /// `ScreenCaptureWindowStream` in mac-capture's `mac-sck-common.h`.
+    const WINDOW_STREAM: i64 = 1;
     unsafe {
         if kind != "screen_capture"
-            || ffi::obs_data_get_int(settings, c"type".as_ptr()) != APPLICATION_STREAM
+            || ffi::obs_data_get_int(settings, c"type".as_ptr()) != WINDOW_STREAM
         {
             return Ok(None);
         }
-        let bundle = ffi::obs_data_get_string(settings, c"application".as_ptr());
-        let bundle = if bundle.is_null() {
-            String::new()
-        } else {
-            CStr::from_ptr(bundle).to_string_lossy().into_owned()
-        };
-        if bundle.is_empty() {
-            return Err("the capture names no application".into());
-        }
-        let placement = super::mac::place(&bundle)?;
-        if !ffi::obs_data_has_user_value(settings, c"display".as_ptr())
-            && !ffi::obs_data_has_user_value(settings, c"display_uuid".as_ptr())
-        {
-            // The legacy display id, which the source turns into the display's UUID itself.
-            ffi::obs_data_set_int(settings, c"display".as_ptr(), i64::from(placement.display));
-        }
-        Ok(Some(placement))
+        let id = u32::try_from(ffi::obs_data_get_int(settings, c"window".as_ptr()))
+            .ok()
+            .filter(|id| *id != 0)
+            .ok_or("the capture names no window")?;
+        let owner = super::mac::owner_of(id)?;
+        // The source finds its window among those ScreenCaptureKit lists on screen unless this
+        // is set, and a game fullscreen in a Space of its own is off screen while it is chosen
+        // from Aspen.
+        ffi::obs_data_set_bool(settings, c"show_hidden_windows".as_ptr(), true);
+        Ok(Some(owner))
     }
 }
 

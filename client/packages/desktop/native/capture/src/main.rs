@@ -1,8 +1,8 @@
 //! Game and window capture for the Aspen desktop shell.
 //!
 //! On Windows and macOS the capture is libobs's (`obs`): on Windows its game hook reaches games
-//! that ordinary display capture cannot, and on macOS its application capture follows every
-//! window of the game, picture and sound together. Both are encoded and sent straight to the
+//! that ordinary display capture cannot, and on macOS its window capture follows the game's
+//! window wherever it is, picture and sound together. Both are encoded and sent straight to the
 //! voice server over a WebRTC connection of the helper's own (`rtp`), whose offers the shell's
 //! main process passes in and whose answers it passes back; the media never passes through the
 //! shell or the browser.

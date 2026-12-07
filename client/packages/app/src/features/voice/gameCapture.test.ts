@@ -68,14 +68,14 @@ describe("captureChoice", () => {
     });
     const mac = {
       kind: "screen_capture",
-      property: "application",
+      property: "window",
       targets: [],
       audio: { kind: "", property: "", targets: null },
     };
-    // The application capture's own sound: no source of its own, so nothing to point at.
-    expect(captureChoice(mac, { name: "Doom", value: "com.id.doom" })).toEqual({
+    // The window capture's own sound: no source of its own, so nothing to point at.
+    expect(captureChoice(mac, { name: "Doom — Doom", value: "4182" })).toEqual({
       kind: "screen_capture",
-      settings: { type: 2, application: "com.id.doom" },
+      settings: { type: 1, window: 4182 },
       audio: { kind: "", settings: {} },
     });
     const silent = { kind: "window_capture", property: "window", targets: [], audio: null };

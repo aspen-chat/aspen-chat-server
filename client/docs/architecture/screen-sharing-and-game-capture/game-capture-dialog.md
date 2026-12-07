@@ -14,8 +14,8 @@ sound, on by default. A window two kinds can capture is offered by the first the
 best: on Windows a game is offered by game capture, whose hook falls back on a window capture of it
 ([game capture](game-capture.md#windows-the-game-hook)), and only the windows game capture does not
 list come from window capture. Windows are matched by their target's value, which both kinds share.
-On macOS the list is of applications, and the checkbox takes the sound from the picture's own source
-([game capture](game-capture.md#macos-an-applications-picture-and-sound)).
+On macOS the checkbox takes the sound of the window's application from the picture's own source
+([game capture](game-capture.md#macos-a-windows-picture-and-sound)).
 
 ## Linux
 

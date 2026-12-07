@@ -6,11 +6,11 @@ protocol is documented at the top of its `main.rs`.
 
 ## What it does on each platform
 
-| Platform                | Picture                                                                                                                                             | Sound                                                                         |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Windows                 | The helper, through libobs: a game hook, or a window capture (see [game capture](game-capture.md)).                                                 | The captured window's own sound, through libobs.                              |
-| macOS                   | The helper, through libobs: an application, through ScreenCaptureKit (see [game capture](game-capture.md#macos-an-applications-picture-and-sound)). | The same source's sound.                                                      |
-| Linux (X11 and Wayland) | The browser's own screen share, picked in the system's picker.                                                                                      | The helper, through PipeWire (see [application audio](application-audio.md)). |
+| Platform                | Picture                                                                                                                                 | Sound                                                                         |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Windows                 | The helper, through libobs: a game hook, or a window capture (see [game capture](game-capture.md)).                                     | The captured window's own sound, through libobs.                              |
+| macOS                   | The helper, through libobs: a window, through ScreenCaptureKit (see [game capture](game-capture.md#macos-a-windows-picture-and-sound)). | The same source's sound.                                                      |
+| Linux (X11 and Wayland) | The browser's own screen share, picked in the system's picker.                                                                          | The helper, through PipeWire (see [application audio](application-audio.md)). |
 
 On Windows and macOS the helper encodes the picture as H.264 constrained baseline, with the GPU's
 encoder where OBS has a module for it and x264 otherwise (see
