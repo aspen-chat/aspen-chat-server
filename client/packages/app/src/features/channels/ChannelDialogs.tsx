@@ -12,7 +12,7 @@ import {
   NumberField,
   TextField,
 } from "react-aria-components";
-import { useSync } from "@/api/hooks";
+import { usePluginKind, useSync } from "@/api/hooks";
 import {
   alertClass,
   fieldClass,
@@ -128,6 +128,35 @@ export function RenameChannelDialog({
 }
 
 /**
+ * What deleting a channel of type `ty` takes with it. `plugin` names the plugin a plugin channel's
+ * kind is declared by, when the deployment runs one that declares it. Every type the generated
+ * `ChannelType` has is named, so a type it gains does not compile until its warning is chosen;
+ * one a newer deployment sends that this build's types lack is warned of as holding messages.
+ */
+function deleteHint(
+  messages: ReturnType<typeof useMessages>["channelActions"],
+  ty: Channel["ty"],
+  plugin: string | undefined,
+): string {
+  switch (ty) {
+    case "voice":
+      return messages.deleteVoiceHint;
+    case "plugin":
+      return plugin === undefined
+        ? messages.deleteUnknownPluginHint
+        : format(messages.deletePluginHint, { plugin });
+    case "text":
+    case "thread":
+    case "dm":
+    case "groupDm":
+      return messages.deleteHint;
+    default:
+      ty satisfies never;
+      return messages.deleteHint;
+  }
+}
+
+/**
  * Deletes a channel after saying what goes with it. Someone viewing the channel is taken to
  * its community.
  */
@@ -147,6 +176,7 @@ export function DeleteChannelDialog({
   const { channelId: current } = useParams({ strict: false });
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pluginKind = usePluginKind(channel);
   return (
     <ModalOverlay
       isOpen={isOpen}
@@ -159,7 +189,9 @@ export function DeleteChannelDialog({
           <DialogHeading>
             {format(m.channelActions.deleteHeading, { channel: channel.name })}
           </DialogHeading>
-          <p className={hintClass}>{m.channelActions.deleteHint}</p>
+          <p className={hintClass}>
+            {deleteHint(m.channelActions, channel.ty, pluginKind?.plugin.name)}
+          </p>
           {error !== null && (
             <p role="alert" className={alertClass}>
               {error}
