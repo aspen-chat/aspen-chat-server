@@ -143,6 +143,13 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      # The cache is restored before anything is put in target/: restoring a partial match deletes
+      # every file there outside Cargo's own build directories.
+      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Where the SVG renderer's tests look for them.
       - uses: actions/download-artifact@v8
         with:
@@ -153,11 +160,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libpq-dev \
             libpipewire-0.3-dev libopus-dev libclang-dev
-      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The short-lived store's tests run against a real Valkey, and the bus's against a real
       # NATS as well as the one in memory, the ones docker-compose.yaml runs.
       - name: Valkey and NATS for the tests
@@ -893,6 +895,16 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
+      # The Open Source Attributions list is made from `cargo metadata` when the app is built
+      # (`client/packages/app/attributions/plugin.ts`), and the engine is built for its targets.
+      # The cache is restored before anything is put in target/: restoring a partial match deletes
+      # every file there outside Cargo's own build directories.
+      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ios-engine
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/download-artifact@v8
         with:
           name: schemas
@@ -912,14 +924,6 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: client/pnpm-lock.yaml
-      # The Open Source Attributions list is made from `cargo metadata` when the app is built
-      # (`client/packages/app/attributions/plugin.ts`), and the engine is built for its targets.
-      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: ios-engine
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: The call engine for the simulator and for devices, and its Swift bindings
         run: python3 packages/mobile/ios/scripts/call_engine.py
       - name: The Swift bindings talk to the engine
@@ -958,6 +962,14 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
+      # The cache is restored before anything is put in target/: restoring a partial match deletes
+      # every file there outside Cargo's own build directories.
+      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ios-engine
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/download-artifact@v8
         with:
           name: schemas
@@ -977,12 +989,6 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: client/pnpm-lock.yaml
-      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: ios-engine
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The archive links the device slice; the script builds the simulator's beside it.
       - name: The call engine and its Swift bindings
         run: python3 packages/mobile/ios/scripts/call_engine.py
@@ -1181,6 +1187,16 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
+      # The Open Source Attributions list is made from `cargo metadata` when the app is built
+      # or served (`client/packages/app/attributions/plugin.ts`), and the engine is built for its targets.
+      # The cache is restored before anything is put in target/: restoring a partial match deletes
+      # every file there outside Cargo's own build directories.
+      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: android-engine
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/download-artifact@v8
         with:
           name: schemas
@@ -1203,14 +1219,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      # The Open Source Attributions list is made from `cargo metadata` when the app is built
-      # or served (`client/packages/app/attributions/plugin.ts`), and the engine is built for its targets.
-      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: android-engine
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: The call engine for every ABI, and its Kotlin bindings
         run: python3 packages/mobile/android/scripts/call_engine.py
       - name: The Kotlin bindings talk to the engine
@@ -1276,6 +1284,14 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
+      # The cache is restored before anything is put in target/: restoring a partial match deletes
+      # every file there outside Cargo's own build directories.
+      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: android-call
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/debug-servers
       - uses: actions/download-artifact@v8
         with:
@@ -1297,12 +1313,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Rust (the toolchain rust-toolchain.toml pins, with its targets)
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: android-call
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: The call engine for the emulator, and its Kotlin bindings
         run: python3 client/packages/mobile/android/scripts/call_engine.py --emulator-only
       # The Gradle build that runs the test needs the web shell in the project, and the check
