@@ -281,17 +281,10 @@ runs on every new deployment, so the minimum can never fall below it. Developmen
 minimum itself (`postgres:18-alpine` in `docker-compose.yaml`), so a migration or query needing a
 newer version fails there rather than on an operator's database.
 
-The minimum is written wherever an operator is told it or a database is checked against it, and
-every one changes with it:
-
-- the PostgreSQL row of `docs/operators/installing/1-services.md`
-- the image of `docker-compose.yaml`, of the `database` service of CI's ARM test job
-  (`arm64-native-test` in `.github/workflows/ci.yml`), and the `postgres` image
-  `scripts/check_ul_export.py` runs the full deployment an Ultra Lite one moves into on
-- `POSTGRES_VERSION` in `scripts/package_ul.py`, the PostgreSQL Ultra Lite bundles, which is never
-  older than the minimum
-- `deploy/aws/variables.tf`'s `database` description and `engine_version` default, which RDS runs
-  and the restore task's `postgres` image follows
+The image of `docker-compose.yaml`'s `database` service is the minimum. Every other place it is
+written or run (the operator guide, CI, the checks, Ultra Lite's bundled PostgreSQL, which is never
+older, and `deploy/aws`) is held to it by `scripts/check_lockstep.py postgres-minimum`, which names
+each one that disagrees.
 
 Raise it when code needs something a later version added: a function, a piece of syntax, an option
 of a statement, or planner behaviour a query relies on to stay bounded. PostgreSQL's documentation
@@ -300,18 +293,20 @@ queries do not already use, rather than trusting that the development database h
 raising it, too, once the minimum's support ends (PostgreSQL supports each major version for five
 years; 18's ends in November 2030). A higher minimum makes every operator upgrade their database
 before they can upgrade Aspen, so put it to the user with the feature and what would work on the
-current minimum instead, and raise it only on their decision. Then change every place above in the
-same commit, with the reason here and in the operator guide's row naming the feature that needs it.
+current minimum instead, and raise it only on their decision. Then raise the compose image, change
+what the check names in the same commit, and give the reason here and in the operator guide's row,
+naming the feature that needs it.
 
 ### Migrations
 
 `cargo run -p aspen-migrate -- new <slug>` scaffolds a migration in `migrate/src/migrations/` and
 registers it; [Adding an entity](docs/development/adding-an-entity.md) walks through the rest.
 
-- A migration that relies on a PostgreSQL extension (`pg_trgm` for `gin_trgm_ops`, `btree_gin` for a
-  scalar column in a GIN index) runs `CREATE EXTENSION IF NOT EXISTS` for it before its first use,
-  whether or not another migration creates it too. No `down.sql` drops an extension. A new extension
-  is named in the PostgreSQL row of `docs/operators/installing/1-services.md`.
+- A migration that relies on a PostgreSQL extension creates it before its first use, whether or not
+  another migration creates it too; `scripts/check_lockstep.py postgres-extensions` holds how (with
+  `IF NOT EXISTS`, never dropped by a `down.sql`, named in the operator guide's PostgreSQL row) and
+  catches `pg_trgm`. It cannot see that a scalar column in a GIN index needs `btree_gin`: a
+  migration that indexes one so creates `btree_gin` itself.
 - A migration or query that needs something a PostgreSQL newer than the minimum added raises the
   minimum, as PostgreSQL version says.
 - After a schema-changing migration, regenerate `server/schema/src/schema.rs`
@@ -352,16 +347,18 @@ changes what it describes.
 - `docs/operators/` is the guide for people who run a deployment: installing, every setting,
   federation, backups, and troubleshooting by problem code. It says how, not why: the reasons go in
   `docs/architecture/operations/`. A change to a setting (`aspen_config.rs`,
-  `voice_server/src/config.rs`), an operator command, a `ProblemCode`, or what an operator must
-  open, route, or back up updates it in the same commit.
+  `voice_server/src/config.rs`) or to what an operator must open, route, or back up updates it in
+  the same commit. Tests fail on an operator command or a `ProblemCode` the guide lacks
+  (`every_operator_command_is_in_the_operator_guide`, `every_code_is_in_the_operator_guide`).
 - `docs/architecture/` and `docs/diagrams/`: see Architecture reference.
 - `docs/development/`: a change to a workflow updates [CI](docs/development/ci.md), to a flag or an
   operator subcommand [Command line](docs/development/cli.md), to an end-to-end check
   [Checks](docs/development/checks.md), and to how a build is packaged, signed, or published
   [Distribution](docs/development/distribution.md).
 - `deploy/aws/` writes `aspen.toml`, `voice_server.toml`, and NATS's configuration from
-  `deploy/templates/`, which hold only `${name}` placeholders: a setting a deployment cannot start
-  without is added there and to `deploy/aws`.
+  `deploy/templates/`, which hold only `${name}` placeholders. Each server's tests load its template
+  filled as `deploy/aws` fills it, and `tofu test` refuses a placeholder `deploy/aws` does not fill,
+  so a setting a deployment cannot start without fails until both have it.
 - `deploy/aws/migrate.py` moves an Ultra Lite deployment to AWS, its database restored from its
   export's dump and its files uploaded by `storage import`, so whatever a deployment keeps outside
   PostgreSQL and its files must be added to `aspen-ul export` and that move.
@@ -379,8 +376,9 @@ file or one of those says "see Bots" or "described under Voice", it means the fi
 `docs/diagrams/` draws the whole in Mermaid: the deployment's processes and services and what NATS
 carries between them, the Rust crates and their dependencies, the client packages and the schemas
 generated between server and client, and the flows of posting a message, joining a call, and signing
-in abroad. A change that adds or removes a crate, a dependency between workspace crates, a service,
-a NATS stream or subject, or a client package updates them in the same commit.
+in abroad. `scripts/check_lockstep.py` fails on a crate, a client package, or a NATS subject,
+stream, bucket, or consumer they do not draw, and on an arrow between crates that is no dependency;
+a service added or removed is redrawn by hand in the same commit.
 
 - [`activity-feed.md`](docs/architecture/activity-feed.md): the activity feed: every message that
   tells its reader, and its filters
@@ -907,10 +905,10 @@ run time (`aspen_locale::PseudoLocales`, laid over the catalogue as a rust-i18n 
 accents every letter, doubles every vowel, and brackets the whole, which shows untranslated text and
 whether a layout takes longer strings, and `ar-XB` sets each word right to left, which exercises
 right-to-left layout. The client has the same two (`client/packages/app/src/i18n/pseudo.ts`), and
-both pass `spec/pseudo_locale_vectors.json`; change the three together. What a notification or an
-email digest hides as a spoiler is likewise what the client renders as one: both are written out by
-`app::message::notification::written_out`, and `notification::spoilers`, the client's
-`remarkSpoilers.ts`, and `spec/spoiler_vectors.json` change together.
+both pass `spec/pseudo_locale_vectors.json`. What a notification or an email digest hides as a
+spoiler is likewise what the client renders as one: both are written out by
+`app::message::notification::written_out`, and `notification::spoilers` and the client's
+`remarkSpoilers.ts` both pass `spec/spoiler_vectors.json`.
 
 ### Rules
 
@@ -948,13 +946,15 @@ email digest hides as a spoiler is likewise what the client renders as one: both
   banear). Additional locale files (`fr.yml`, `de.yml`) go alongside them and are negotiated once
   `aspen_locale::DIRECTIONS` names the language's direction (a test fails until it does); the client
   needs a catalogue of its own for each (`client/packages/app/src/i18n/locales/<language>.json`,
-  beside its `en.json`, named in `LANGUAGES` and `TRANSLATIONS` in
+  beside its `en.json`, which `TRANSLATIONS` finds by itself, named in `LANGUAGES` in
   `client/packages/app/src/i18n/locales.ts`, in `BETA` while it is one, and in `NATIVE_NAMES` when
-  its name is not what `Intl.DisplayNames` gives its tag). The client's strings are ICU
-  MessageFormat, with plurals; see `client/AGENTS.md`. A string added to either English catalogue is
-  added to each translation too, or left out of it: a translation's tests (`aspen_locale`'s and
-  `locales.test.ts`) refuse a key English lacks or placeholders that differ from English's, and a
-  key a translation lacks reads in English.
+  its name is not what `Intl.DisplayNames` gives its tag), and so do the native shells
+  (`client/docs/architecture/localization.md`); `locales.test.ts` and
+  `scripts/check_lockstep.py translations` fail until every side has the language. The client's
+  strings are ICU MessageFormat, with plurals; see `client/AGENTS.md`. A string added to either
+  English catalogue is added to each translation too, or left out of it: a translation's tests
+  (`aspen_locale`'s and `locales.test.ts`) refuse a key English lacks or placeholders that differ
+  from English's, and a key a translation lacks reads in English.
 
 ## Git Policy
 

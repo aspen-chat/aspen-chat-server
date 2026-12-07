@@ -9,20 +9,20 @@ connection is [Event routing](event-routing/index.md).
 
 Browsers cannot set headers on a WebSocket upgrade, so authentication is in-band: the client's first
 frame must be `{"type":"identify","sessionToken":"…","resumeAfter":<sequence>?}` within ten seconds,
-or the server closes with code 4408 (4400 for a malformed frame, 4401 for a bad token), after sending
-an `error` frame with a localized `detail`. The upgrade URL takes `?locale=` for the language of
-those details (see Localization in `AGENTS.md`).
+or the server closes with code 4408 (4400 for a malformed frame, 4401 for a bad token), after
+sending an `error` frame with a localized `detail`. The upgrade URL takes `?locale=` for the
+language of those details (see Localization in `AGENTS.md`).
 
 ## Closing
 
-| Code | When                                                                                                                                                                     |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 4401 | Its sign-in ends (after the `signInsEnded` event) or expires                                                                                                             |
-| 4410 | Its account is banned (after `accountBanned`)                                                                                                                            |
-| 4403 | The deployment starts requiring a second factor it lacks                                                                                                                 |
-| 4428 | The deployment requires a verified email address its account does not have                                                                                              |
-| 4429 | One more stream than `[limits] max_event_streams_per_user` or `max_event_streams_per_address` allow on that server, or one past its account's rate limits              |
-| 1013 | The server is too busy to take it on (`serverBusy`)                                                                                                                      |
+| Code | When                                                                                                                                                      |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 4401 | Its sign-in ends (after the `signInsEnded` event) or expires                                                                                              |
+| 4410 | Its account is banned (after `accountBanned`)                                                                                                             |
+| 4403 | The deployment starts requiring a second factor it lacks                                                                                                  |
+| 4428 | The deployment requires a verified email address its account does not have                                                                                |
+| 4429 | One more stream than `[limits] max_event_streams_per_user` or `max_event_streams_per_address` allow on that server, or one past its account's rate limits |
+| 1013 | The server is too busy to take it on (`serverBusy`)                                                                                                       |
 
 The `error` frames before 4429 and 1013 carry `retryAfterSeconds`, which the client waits at least,
 spreading every retry over a growing window (see
@@ -41,8 +41,8 @@ After `identify` the client sends only:
 ## What the server sends
 
 The server replies `{"type":"ready","userId":…,"resumed":bool,"serverTime":…}` (`serverTime` is the
-API server's clock as the frame is written, by which the client judges the times the server
-stamped) and then `{"type":"event","sequence":N,"event":{…}}` frames.
+API server's clock as the frame is written, by which the client judges the times the server stamped)
+and then `{"type":"event","sequence":N,"event":{…}}` frames.
 
 - `sequence` is the JetStream stream sequence. A client that reconnects with `resumeAfter` set to
   the last sequence it processed gets exactly the events it missed and `resumed: true` when that

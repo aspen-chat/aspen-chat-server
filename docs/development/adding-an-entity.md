@@ -12,17 +12,18 @@ annotations of step 2.
    - Edit `up.sql` and `down.sql`. For migrations that need real Rust work (data backfills, calls
      into `MediaStore`, etc.), replace `mod.rs` with a hand-written `impl Migration` instead of
      `SqlMigration`.
-   - Follow the migration rules in `AGENTS.md` (Migrations, under Architecture): extensions, and
-     the PostgreSQL minimum.
+   - Follow the migration rules in `AGENTS.md` (Migrations, under Architecture): extensions, and the
+     PostgreSQL minimum.
    - Apply it: `cargo run -p aspen-migrate -- up`.
    - Regenerate `server/schema/src/schema.rs`:
      `cd server/schema && diesel print-schema > src/schema.rs`.
 2. **Add the entity to `message_enum.rs`** — add a new variant to the `MessageEnumSource` enum with
    appropriate field annotations.
 3. **Create `server/api/src/<entity>.rs`** — implement the HTTP handler functions following the REST
-   API rules ([The REST API](../architecture/rest-api.md)): `POST /<entities>` or `POST /<parents>/{parent}/<entities>`,
-   `GET`/`PATCH`/`DELETE /<entities>/{entity}`, plus any list endpoints, each with a complete
-   `#[utoipa::path]`. Register the module in `server/api/src/lib.rs` and add a `TAG_*` constant.
+   API rules ([The REST API](../architecture/rest-api.md)): `POST /<entities>` or
+   `POST /<parents>/{parent}/<entities>`, `GET`/`PATCH`/`DELETE /<entities>/{entity}`, plus any list
+   endpoints, each with a complete `#[utoipa::path]`. Register the module in `server/api/src/lib.rs`
+   and add a `TAG_*` constant.
 4. **Create `server/app/src/<entity>.rs`** — implement the business logic functions. Register the
    module in `server/app/src/lib.rs`.
 5. **Wire routes in `server/api/src/lib.rs`** — add `.routes(routes!(...))` calls in the `start`
@@ -31,12 +32,11 @@ annotations of step 2.
    re-export it from `server/app/src/lib.rs`.
 7. **Decide who may use it** — check permissions in the app function
    (`app::permissions::require_member` or `channel_access`, then `require`), and document `403` on
-   the handler when a permission can refuse. Answer the revocation checklist and the stays-in-step checklist (under
-   Standards and Expectations in `AGENTS.md`) for it, in its architecture file, and add its scenario to
-   `scripts/check_permissions.py` ([Checks](checks.md#access-and-held-state)).
+   the handler when a permission can refuse. Answer the revocation checklist and the stays-in-step
+   checklist (under Standards and Expectations in `AGENTS.md`) for it, in its architecture file, and
+   add its scenario to `scripts/check_permissions.py` ([Checks](checks.md#access-and-held-state)).
 8. **Consider its rate limits** — the defaults cover every endpoint, but one that writes or is
    expensive usually wants its own entry in `server/app/src/rate_limits.toml`.
 9. **Regenerate schemas** — run `cargo run -- --gen-openapi-schema`, then `pnpm codegen` in
    `client/`, and fix whatever stops compiling there; the schema files are gitignored
    ([Building and running](building-and-running.md#4-the-schemas)).
-

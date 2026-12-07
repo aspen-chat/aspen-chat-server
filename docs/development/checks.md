@@ -3,17 +3,17 @@
 The scripts that check built servers end to end, against deployments they start themselves.
 [CI](ci.md) says which of them it runs; the workspace's own tests are under Testing in `AGENTS.md`.
 
-| Check                                                   | What it proves                                                       |
-| ------------------------------------------------------- | -------------------------------------------------------------------- |
-| [`smoke_servers.py`](#smoke-test)                       | Both servers start, sign someone in, draw a preview, and hold a call |
-| [`check_permissions.py`](#access-and-held-state)        | Changes to access reach everything already open                      |
-| [`check_nats_memory.py`](#nats-memory)                  | The NATS streams are sized to their settings and NATS's memory       |
-| [`check_mana.py`](#channel-mana)                        | Channel mana, end to end                                             |
-| [`check_calls.py`](#calls-in-browsers)                  | Calls between real browsers                                          |
-| [`check_mobile_call.py`](#the-mobile-call-engine)       | The mobile call engine on a simulator, an emulator, or a phone      |
-| [`dev_push.py`, `bench_push.py`](#push)                 | Pushes as `spec/push.md` says, and their fan-out                     |
-| [`check_ul.py`, `check_ul_export.py`](#ultra-lite)      | An Ultra Lite package as an operator runs it, and leaving it         |
-| `dev_federation.py check`                               | Federation between two deployments ([Building and running](building-and-running.md#two-deployments-that-federate)) |
+| Check                                              | What it proves                                                                                                     |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| [`smoke_servers.py`](#smoke-test)                  | Both servers start, sign someone in, draw a preview, and hold a call                                               |
+| [`check_permissions.py`](#access-and-held-state)   | Changes to access reach everything already open                                                                    |
+| [`check_nats_memory.py`](#nats-memory)             | The NATS streams are sized to their settings and NATS's memory                                                     |
+| [`check_mana.py`](#channel-mana)                   | Channel mana, end to end                                                                                           |
+| [`check_calls.py`](#calls-in-browsers)             | Calls between real browsers                                                                                        |
+| [`check_mobile_call.py`](#the-mobile-call-engine)  | The mobile call engine on a simulator, an emulator, or a phone                                                     |
+| [`dev_push.py`, `bench_push.py`](#push)            | Pushes as `spec/push.md` says, and their fan-out                                                                   |
+| [`check_ul.py`, `check_ul_export.py`](#ultra-lite) | An Ultra Lite package as an operator runs it, and leaving it                                                       |
+| `dev_federation.py check`                          | Federation between two deployments ([Building and running](building-and-running.md#two-deployments-that-federate)) |
 
 ## The stack the checks run
 
@@ -26,8 +26,8 @@ With `--ul`, the smoke check, `check_permissions.py`, `check_mana.py`, and `chec
 against Ultra Lite instead (`stack.UlStack`): `aspen-ul` from `--bin`, run with the PostgreSQL
 `scripts/package_ul.py --postgres-only` built for this machine (`--ul-postgres` names another),
 keeping its files in its data directory, and needing no service. A check of what only one kind of
-deployment has says so and checks nothing there (the permissions check's Valkey losing presence keys,
-the smoke check's `estimate-capacity`).
+deployment has says so and checks nothing there (the permissions check's Valkey losing presence
+keys, the smoke check's `estimate-capacity`).
 
 ## Smoke test
 
@@ -54,11 +54,11 @@ scripts/check_permissions.py --bin target/debug
 
 It tries each change to who may see or do what (an override, a role given, taken, or deleted, a
 move, a category deleted, a removal, a ban, a sign-out, a password change, an operator command) and
-watches every place someone on either side could notice: REST reads, an open event stream, a call
-on the voice server, attachments. Each feature that grants or shows something adds its scenario here
+watches every place someone on either side could notice: REST reads, an open event stream, a call on
+the voice server, attachments. Each feature that grants or shows something adds its scenario here
 (see the revocation checklist under Standards and Expectations in `AGENTS.md`). `--only` runs the
-scenarios it names, and `--shard K/N` every N-th from the K-th, each on a deployment of its own, so N
-machines run the whole at once, as CI does.
+scenarios it names, and `--shard K/N` every N-th from the K-th, each on a deployment of its own, so
+N machines run the whole at once, as CI does.
 
 ## NATS memory
 
@@ -111,15 +111,15 @@ scripts/check_mobile_call.py --platform android --bin target/debug --build --avd
 scripts/check_mobile_call.py --platform android --bin target/debug --build --device <serial>
 ```
 
-It runs a deployment here, reaches it from the simulator's or emulator's loopback (SSH tunnels to the
-Mac, `adb reverse` to the emulator or the Android phone), and runs the app's tests of the engine
+It runs a deployment here, reaches it from the simulator's or emulator's loopback (SSH tunnels to
+the Mac, `adb reverse` to the emulator or the Android phone), and runs the app's tests of the engine
 (`CallEngineTests` on iOS, `CallEngineTest` on Android) and of the web view's bridge to it
 (`AspenCallPluginTests`, `AspenCallPluginTest`, driving the `AspenCall` plugin from the app's own
 page) against it, with a browser here as the second participant.
 
 - With `--avd` it starts the emulator headless.
-- On Android, `--device` (a phone's serial from `adb devices`, never an emulator's) builds the engine
-  for the phone's ABI, expects the browser to hear the phone's live microphone rather than an
+- On Android, `--device` (a phone's serial from `adb devices`, never an emulator's) builds the
+  engine for the phone's ABI, expects the browser to hear the phone's live microphone rather than an
   emulator's silence, and runs `CallDeviceTest` too, what only a phone can show: the earpiece and
   loudspeaker routes with the proximity wake lock, the call through the screen off and Doze, and a
   ring on the locked screen answered and declined. Whichever it drives, every `adb` and Gradle

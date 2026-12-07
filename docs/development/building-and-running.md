@@ -28,20 +28,20 @@ refuses its storage key pair.
 cargo run -p aspen-migrate -- up
 ```
 
-The connection string is resolved from `--database-url`, then `DATABASE_URL`, then `database_url`
-in `aspen.toml` (the same file the server reads). After any schema-changing migration, regenerate
+The connection string is resolved from `--database-url`, then `DATABASE_URL`, then `database_url` in
+`aspen.toml` (the same file the server reads). After any schema-changing migration, regenerate
 `server/schema/src/schema.rs`:
 
 ```
 cd server/schema && diesel print-schema > src/schema.rs
 ```
 
-`cargo run -p aspen-migrate -- new <slug>` scaffolds a migration; [Adding an entity](adding-an-entity.md)
-walks through it.
+`cargo run -p aspen-migrate -- new <slug>` scaffolds a migration;
+[Adding an entity](adding-an-entity.md) walks through it.
 
 A database previously managed by Diesel's migration runner is upgraded once with
-`cargo run -p aspen-migrate -- import-diesel`, which copies `__diesel_schema_migrations` history into
-`__aspen_migrations` (mapping each Diesel `version` to the registry ID with the matching
+`cargo run -p aspen-migrate -- import-diesel`, which copies `__diesel_schema_migrations` history
+into `__aspen_migrations` (mapping each Diesel `version` to the registry ID with the matching
 `YYYYMMDDHHMMSS` prefix, preserving `run_on`) and drops the Diesel bookkeeping table. It refuses to
 run if `__aspen_migrations` is already populated or if any Diesel row can't be mapped to a registry
 entry.
@@ -53,11 +53,11 @@ entry.
 cargo run -- --no-https --port 8000
 ```
 
-That serves plain HTTP for the Vite dev server to proxy to (`public_url` is
-`http://localhost:5173`, which proxies the server's own paths to it). A server refuses to start
-without either `--no-https` or a certificate (`--cert` and `--key`), and refuses an `http`
-`public_url` anywhere but this machine. To reach a development deployment from another device, or to
-work on anything TLS changes, serve it over HTTPS with a certificate from the development authority:
+That serves plain HTTP for the Vite dev server to proxy to (`public_url` is `http://localhost:5173`,
+which proxies the server's own paths to it). A server refuses to start without either `--no-https`
+or a certificate (`--cert` and `--key`), and refuses an `http` `public_url` anywhere but this
+machine. To reach a development deployment from another device, or to work on anything TLS changes,
+serve it over HTTPS with a certificate from the development authority:
 [HTTPS in development](local-https.md) says how, and how to trust that authority on each platform.
 
 A deployment is one origin: each API server serves the web client too (`api::web_client`; see
@@ -77,10 +77,10 @@ the mobile call engine's `cargo run -p voice_client --bin call-bridge-schema` wr
 `call_bridge_schema.json` (the snapshot the apps' web views read of it,
 `voice_client::state::CallState`).
 
-All of them are gitignored. The client's code generator (`pnpm codegen` in `client/`) reads them from
-the repository root and can get them itself: from CI's `schemas` artifact, through a signed-in GitHub
-CLI, when the Rust code is as it was at a commit CI built, and otherwise by running the generators.
-Regenerate them whenever API types change.
+All of them are gitignored. The client's code generator (`pnpm codegen` in `client/`) reads them
+from the repository root and can get them itself: from CI's `schemas` artifact, through a signed-in
+GitHub CLI, when the Rust code is as it was at a commit CI built, and otherwise by running the
+generators. Regenerate them whenever API types change.
 
 Every API server also serves each of them, made by the same functions from its own build, under
 `/api/v1/meta`, beside `version` (the commit it was built from, which `ASPEN_BUILD_COMMIT` and
@@ -116,8 +116,8 @@ cargo install --locked tokio-console && tokio-console
 The `console` feature serves the instrumentation on `127.0.0.1:6669` (`TOKIO_CONSOLE_BIND` moves it;
 keep it on loopback, like the metrics). Tokio compiles that instrumentation only under
 `--cfg tokio_unstable`, which the feature refuses to build without and which no other build sets; a
-target directory of its own keeps the flag from rebuilding the usual one. `ASPEN_LOG` filters the log
-output alone, not what the console reads.
+target directory of its own keeps the flag from rebuilding the usual one. `ASPEN_LOG` filters the
+log output alone, not what the console reads.
 
 ## Sharing compiles between worktrees with sccache
 
@@ -139,12 +139,13 @@ differ by platform, so a wrapper named there would have to be installed, and run
 machine that builds it, Windows among them.
 
 Each worktree keeps a target directory of its own, and a compile the cache holds is fetched rather
-than run again. Most of a cold build's work is C (aws-lc, ring, jemalloc, and libwebp, which the `cc`
-crate sends through a rustc wrapper named `sccache` as well), and those hit in any worktree. A Rust
-dependency hits in another worktree only when sccache's server was started with `SCCACHE_BASEDIRS`
-naming both worktrees' roots (separated by `:`; `sccache --stop-server` makes the next build start
-it afresh) and both builds give `CARGO_TARGET_DIR` the same value or none, since its value is part
-of the cache key. The workspace's own crates (Cargo compiles them incrementally), proc-macro crates,
-and linking are never cached, so sccache shortens a worktree's first build, not rebuilds after an
-edit. The cache is `~/.cache/sccache`, 10 GiB unless `SCCACHE_CACHE_SIZE` says otherwise, of which a
-debug build of the servers takes about 2 GiB; `sccache --show-stats` counts its hits.
+than run again. Most of a cold build's work is C (aws-lc, ring, jemalloc, and libwebp, which the
+`cc` crate sends through a rustc wrapper named `sccache` as well), and those hit in any worktree. A
+Rust dependency hits in another worktree only when sccache's server was started with
+`SCCACHE_BASEDIRS` naming both worktrees' roots (separated by `:`; `sccache --stop-server` makes the
+next build start it afresh) and both builds give `CARGO_TARGET_DIR` the same value or none, since
+its value is part of the cache key. The workspace's own crates (Cargo compiles them incrementally),
+proc-macro crates, and linking are never cached, so sccache shortens a worktree's first build, not
+rebuilds after an edit. The cache is `~/.cache/sccache`, 10 GiB unless `SCCACHE_CACHE_SIZE` says
+otherwise, of which a debug build of the servers takes about 2 GiB; `sccache --show-stats` counts
+its hits.

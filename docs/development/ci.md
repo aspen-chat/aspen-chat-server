@@ -1,7 +1,7 @@
 # Continuous integration
 
-What each workflow in `.github/workflows/` runs, and how a workflow pins what it uses. How each build
-reaches people is in [Distribution](distribution.md).
+What each workflow in `.github/workflows/` runs, and how a workflow pins what it uses. How each
+build reaches people is in [Distribution](distribution.md).
 
 ## `ci.yml`
 
@@ -41,8 +41,10 @@ release (`release`).
   (`web-client`), each package run through `scripts/check_ul.py` on a runner of its architecture and
   kept as an artifact.
 - Both images built, each server started in its own.
-- The AWS configuration's `tofu test` and `scripts/check_media_prefixes.py` (every list of the public
-  media prefixes against the server's, `media_store::PublicPrefix`).
+- `scripts/check_lockstep.py` (`lockstep`): every place that must say what another does, the rules
+  its docstring lists.
+- The AWS configuration's `tofu test` and `scripts/check_media_prefixes.py` (every list of the
+  public media prefixes against the server's, `media_store::PublicPrefix`).
 
 ### Plugins
 
@@ -58,8 +60,8 @@ release (`release`).
   `scripts/webrtc_build.py` at the milestone it pins, in a job per platform (`webrtc-android`,
   `webrtc-ios`) that the Android and iOS jobs wait for, the archive and the framework fetched from
   Aspen's store of them in R2 (`aspen-webrtc`), keyed by that milestone and the script's text, built
-  only when the store lacks them, stored by `webrtc-publish` from `main` alone, and kept as artifacts
-  ([WebRTC builds](webrtc-build.md)).
+  only when the store lacks them, stored by `webrtc-publish` from `main` alone, and kept as
+  artifacts ([WebRTC builds](webrtc-build.md)).
 - The call engine (`voice_client/`) built on them for every target the apps ship by the two
   `call_engine.py` scripts, its Kotlin bindings checked on the JVM
   (`voice_client/bindings-check/kotlin.sh`) and its Swift bindings on the Mac (`swift.sh`).
@@ -82,8 +84,9 @@ release (`release`).
 Lints, tests, and checks run on runners of their own, so a run takes about as long as its longest
 job, and Rust caches, and the bundled PostgreSQL's build, are saved from `main` alone: the
 repository's caches share 10 GB, and every pull request reads `main`'s. Every job runs the toolchain
-`rust-toolchain.toml` pins, which lists the `wasm32-wasip2` target the example plugins need, so
-rustup installs both wherever the repository is built.
+`rust-toolchain.toml` pins (`scripts/check_lockstep.py rust-toolchain` refuses a build that names
+another), which lists the `wasm32-wasip2` target the example plugins need, so rustup installs both
+wherever the repository is built.
 
 ## Other workflows
 
@@ -113,7 +116,7 @@ major version a bump crosses for what it breaks, and prefer a step the repositor
 do to an action that has stopped being released.
 
 An action from anyone but GitHub (not under `actions/`) is pinned by the commit its release tag
-names, with the tag beside it as a comment (`uses: pnpm/action-setup@<commit> # v6.1.0`), since its
-owner can move a tag to other code that then runs with the job's secrets:
-`gh api repos/<owner>/<action>/git/ref/tags/<tag>` names the commit, or an annotated tag to follow to
-it with `git/tags/<sha>`.
+names (`scripts/check_lockstep.py pinned-actions` refuses one that is not), with the tag beside it
+as a comment (`uses: pnpm/action-setup@<commit> # v6.1.0`), since its owner can move a tag to other
+code that then runs with the job's secrets: `gh api repos/<owner>/<action>/git/ref/tags/<tag>` names
+the commit, or an annotated tag to follow to it with `git/tags/<sha>`.

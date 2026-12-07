@@ -59,4 +59,3 @@ entity and its fields. From this single definition, the macro generates:
   `UserStatus` which is managed internally).
 - `#[message_gen(no_events)]` — Skip generating WebSocket server events for this entity (e.g.,
   `Attachment`, `Icon`).
-

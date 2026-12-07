@@ -28,23 +28,27 @@ What the servers are built with, and where each piece is used. The client's stac
   finding the words of text written without spaces between them, Chinese, Japanese, and Thai among
   them, as a message is written (`server/search_text/`); see [Search](../architecture/search.md)
 - **Bot command patterns:** `regex`, with `regex-syntax` parsing each pattern so that only the
-  subset JavaScript reads alike is accepted (`app::bot_command::pattern`); see [Bots](../architecture/bots/index.md)
+  subset JavaScript reads alike is accepted (`app::bot_command::pattern`); see
+  [Bots](../architecture/bots/index.md)
 - **Attachment previews:** `image` (decoders written in Rust), `fast_image_resize`, `moxcms` (colour
   profiles), and `webp` (libwebp, built from source) for pictures, `resvg` for SVGs, drawn by
   `aspen-svg-render` (`server/svg_render/`), a program the API server runs for each one under
   resource limits, behind a seccomp filter it installs on itself (`seccompiler`), with the web
   client's own fonts (`scripts/svg_fonts.py`), and the operator's `ffmpeg` and `ffprobe`, run as
-  processes of their own, for videos' posters; see [Attachment previews](../architecture/attachment-previews/index.md)
+  processes of their own, for videos' posters; see
+  [Attachment previews](../architecture/attachment-previews/index.md)
 - **Voice media:** `str0m` in the voice server's `voice_media` crate (`voice_media/`), in its RTP
   mode and as an ICE-lite peer, with DTLS and SRTP through `aws-lc-rs`, so the voice server links no
   OpenSSL: media threads, each holding the WebRTC connections of the calls given to it on one UDP
-  and one TCP port, that forward each participant's packets to the others as they are; see [Voice](../architecture/voice/index.md). It
-  is the fork `[patch.crates-io]` names, whose `SdpApi::set_stream_id` moves a section into another
-  stream, until str0m releases it. Its signalling WebSocket is `yawc`, for permessage-deflate
+  and one TCP port, that forward each participant's packets to the others as they are; see
+  [Voice](../architecture/voice/index.md). It is the fork `[patch.crates-io]` names, whose
+  `SdpApi::set_stream_id` moves a section into another stream, until str0m releases it. Its
+  signalling WebSocket is `yawc`, for permessage-deflate
 - **File transfers:** WebRTC data channels between clients, with STUN and a TURN relay in the voice
   server (`turn`, from webrtc-rs)
 - **Plugins:** `wasmtime` running WebAssembly components (`spec/plugin.wit`), with `wasmtime-wasi`
-  giving a component's standard library empty system interfaces; see [Plugins](../architecture/plugins/index.md)
+  giving a component's standard library empty system interfaces; see
+  [Plugins](../architecture/plugins/index.md)
 - **Metrics:** `metrics` with the Prometheus exporter (`aspen_metrics`)
 - **Allocator:** jemalloc (`tikv-jemallocator`) in both servers, replacing `malloc` for the whole
   process so C libraries use it too, with its background thread on (`malloc_conf` in each `main.rs`)

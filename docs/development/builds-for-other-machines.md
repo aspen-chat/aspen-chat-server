@@ -21,10 +21,10 @@ The script fetches a Debian 12 sysroot for the architecture (glibc 2.36 and Open
 binaries run on Debian 12, Ubuntu 24.04, Raspberry Pi OS Bookworm, and newer) into
 `target/cross/<arch>-bookworm/`, compiles everything with the clang and lld already installed (the
 Rust code and the crates' C: ring, aws-lc, jemalloc, and libwebp) into a target directory there of
-its own, and checks the result: the architecture, no glibc symbol newer than the sysroot's, no shared
-library but the C runtime, `libssl3`, and `libpq5`, and each binary starting against the sysroot's
-own libraries, through its loader on x86-64 and under Debian's user-mode emulator, which it also
-unpacks there, on ARM. It needs no root. It tells the API server the commit it builds
+its own, and checks the result: the architecture, no glibc symbol newer than the sysroot's, no
+shared library but the C runtime, `libssl3`, and `libpq5`, and each binary starting against the
+sysroot's own libraries, through its loader on x86-64 and under Debian's user-mode emulator, which
+it also unpacks there, on ARM. It needs no root. It tells the API server the commit it builds
 (`ASPEN_BUILD_COMMIT` and `ASPEN_BUILD_MODIFIED`, from git unless already set), which
 `/api/v1/meta/version` names.
 
@@ -45,7 +45,8 @@ PostgreSQL (built from source against the same sysroot once per version, into `t
 `scripts/svg_fonts.py` builds into `target/svg-fonts/`.
 
 - `--binary` packs a binary already built, a debug one for development, with the `aspen-svg-render`
-  beside it; it also needs `make`, `patchelf`, and `zstd` (see [Ultra Lite](../architecture/ul/index.md)).
+  beside it; it also needs `make`, `patchelf`, and `zstd` (see
+  [Ultra Lite](../architecture/ul/index.md)).
 - `--postgres-only` builds the PostgreSQL alone and prints where it is, which a build of `aspen-ul`
   runs with `--runtime` (a directory holding it as `pgsql/`, a web client as `web-client/`, and the
   renderer and its fonts as `svg-render/`).

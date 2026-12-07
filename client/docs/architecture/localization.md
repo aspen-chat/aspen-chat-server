@@ -42,7 +42,8 @@ The few strings the native shells show on their own (a push's placeholder text, 
 prompts) are translated beside the catalogue: Android's `values-<language>/strings.xml`, and iOS's
 `<language>.lproj/Localizable.strings` in the app and the notification extension and
 `InfoPlist.strings` in the app, each a variant group in the Xcode project with the language in
-`knownRegions`.
+`knownRegions`. `scripts/check_lockstep.py translations` fails when a language or a key is missing
+on any side.
 
 ## Both directions
 
