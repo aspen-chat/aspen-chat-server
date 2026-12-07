@@ -124,14 +124,44 @@ async function download(url, name, sha256) {
   const path = join(cache, name);
   if (!existsSync(path)) {
     console.log(`downloading ${url}`);
-    const response = await fetch(url, { redirect: "follow" });
-    if (!response.ok) {
-      throw new Error(`${url}: ${response.status} ${response.statusText}`);
-    }
-    writeFileSync(path, Buffer.from(await response.arrayBuffer()));
+    writeFileSync(path, await fetchBytes(url));
   }
   checkDigest(path, name, sha256);
   return readFileSync(path);
+}
+
+/** How many times a download is tried before its failure is reported. */
+const DOWNLOAD_ATTEMPTS = 4;
+
+/**
+ * The body at `url`, tried again after a dropped connection or a server's error, which GitHub's
+ * release downloads give now and then; any other answer is reported at once.
+ */
+async function fetchBytes(url) {
+  for (let attempt = 1; ; attempt++) {
+    let response;
+    let failure;
+    try {
+      response = await fetch(url, { redirect: "follow" });
+      if (response.ok) {
+        return Buffer.from(await response.arrayBuffer());
+      }
+    } catch (error) {
+      failure = new Error(`${url}: ${error.message}`, { cause: error });
+    }
+    if (failure === undefined) {
+      failure = new Error(`${url}: ${response.status} ${response.statusText}`);
+      if (response.status < 500) {
+        throw failure;
+      }
+    }
+    if (attempt === DOWNLOAD_ATTEMPTS) {
+      throw failure;
+    }
+    const seconds = 5 * 2 ** (attempt - 1);
+    console.log(`${failure.message}; trying again in ${seconds} s`);
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+  }
 }
 
 /** Removes and refuses a downloaded file that is not the one pinned; `null` pins nothing. */
