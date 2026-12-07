@@ -114,6 +114,29 @@ the wrench). A search above the tabs finds its settings and opens the tab each i
 Someone banned who tries an invite is answered `banned` with the reason, which the invite screen
 shows.
 
+### Bulk bans
+
+Above `BannedList`, holders of Ban members open `BulkBanDialog` (Ban by join time), which the
+dashboard's users directory shares for Ban users (see [administration.md](administration.md)). Its
+steps:
+
+1. **The window:** the last 15 minutes, hour, 6 hours, day, or 7 days, each ending at the server's
+   now (`AspenSync.clock`), or two times typed on the reader's own clock, the end optional.
+2. **The preview:** `AspenSync.loadBulkBanCandidates` reads pages, storing the sideloaded accounts,
+   until the last or until it holds `maxAccounts` rows, passed-over rows included, and then says to
+   narrow the window. Each row has a tickbox, ticked for everyone a ban reaches; a passed-over row's
+   is disabled and says why (`skip`). `BanFields` take the reason, length, and, where the banner may
+   delete messages (Manage messages, or Remove content on the dashboard), the deletion window.
+3. **The progress:** `AspenSync.bulkBan` stores the bulk ban the `202` answers, and `useBulkBan`
+   follows it by topic `bulkBan:<id>` as `bulkBanChanged` events move it on (no polling): how many
+   of the total are banned and passed over, the messages deleted, and how it ended. Closing leaves
+   the job running.
+
+`RecordStore.putBulkBan` keeps whichever record is further along (`furtherAlong`), so a stale `202`
+or a replayed event never moves one back, and holds the latest 20 by id. `AspenSync.loadBulkBan`
+reads one by id. See the server's
+[bulk bans](../../../docs/architecture/roles-and-permissions/bulk-bans.md).
+
 ### `AccessDialog`
 
 Opened from a channel's menu or a category's lock.

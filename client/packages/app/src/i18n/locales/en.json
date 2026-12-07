@@ -2561,6 +2561,55 @@
     "liftBan": "Lift ban",
     "lifting": "Lifting…"
   },
+  "bulkBan": {
+    "open": "Ban by join time",
+    "openHint": "Ban many at once, such as a raid, picked by when they joined.",
+    "heading": "Ban by join time",
+    "communityHint": "Bans members of {community} who joined in a window. You see who it picks, and can leave anyone out, before anyone is banned.",
+    "deploymentHint": "Bans people whose accounts were made on this server, or who first arrived from another server, in a window. You see who it picks, and can leave anyone out, before anyone is banned.",
+    "windowLabel": "Joined",
+    "windows": {
+      "minutes15": "In the last 15 minutes",
+      "hour": "In the last hour",
+      "hours6": "In the last 6 hours",
+      "day": "In the last day",
+      "week": "In the last 7 days",
+      "custom": "Between two times"
+    },
+    "fromLabel": "From",
+    "untilLabel": "Until",
+    "untilHint": "Leave it empty for until now.",
+    "windowBackwards": "The window has to end after it starts. Choose a later end.",
+    "preview": "See who it picks",
+    "reading": "Reading who joined…",
+    "none": "No one joined in this window. Choose a wider one.",
+    "listLabel": "Who joined in the window",
+    "picked": "{count, plural, one {# picked} other {# picked}} of {total}",
+    "truncated": "More than {max} joined in this window, and one ban takes at most {max}. The earliest {max} are shown; narrow the window to reach the rest.",
+    "joined": "Joined {when}",
+    "skipped": "Not banned: {reason}",
+    "skips": {
+      "caller": "this is you",
+      "owner": "they own the community",
+      "systemAccount": "the system account",
+      "alreadyBanned": "already banned",
+      "outranks": "ranked at or above you"
+    },
+    "pickAll": "Pick all",
+    "pickNone": "Pick none",
+    "confirm": "Ban {count, plural, one {# account} other {# accounts}}",
+    "starting": "Starting…",
+    "progressLabel": "How far the ban has come",
+    "progress": "{done} of {total}: {banned} banned, {skipped} passed over",
+    "deleted": "{count, plural, one {# message deleted} other {# messages deleted}}",
+    "status": {
+      "running": "Banning…",
+      "done": "Done.",
+      "stopped": "Stopped: you can no longer ban as you asked, so the rest were not banned. Someone who can ban them can start another.",
+      "failed": "Something went wrong on the server, and the rest were not banned. Start another for those left."
+    },
+    "closeHint": "Closing this leaves the ban running."
+  },
   "access": {
     "open": "Who can use this",
     "channelHeading": "Who can use #{channel}",

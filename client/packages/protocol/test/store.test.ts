@@ -2724,6 +2724,39 @@ describe("RecordStore previews and held messages", () => {
     expect(store.scheduledMessages(general.id)).toEqual([]);
   });
 
+  it("keeps a bulk ban further along whichever arrives last, and only the latest few", () => {
+    const store = new RecordStore();
+    const begun = {
+      id: id(6400),
+      community: general.id,
+      total: 120,
+      banned: 0,
+      skipped: 0,
+      deletedMessages: 0,
+      status: "running" as const,
+    };
+    const halfway = { ...begun, banned: 48, skipped: 2 };
+    const ended = { ...begun, banned: 50, skipped: 70, status: "stopped" as const };
+    const told = vi.fn();
+    store.subscribe(`bulkBan:${begun.id}`, told);
+    store.applyEvent({ serverEvent: "bulkBanChanged", bulkBan: halfway });
+    // The request's answer, read before the first batch, does not undo the batch.
+    store.putBulkBan(begun);
+    expect(store.bulkBan(begun.id)).toEqual(halfway);
+    // A replayed event from before the end does not reopen it.
+    store.applyEvent({ serverEvent: "bulkBanChanged", bulkBan: ended });
+    store.applyEvent({ serverEvent: "bulkBanChanged", bulkBan: halfway });
+    expect(store.bulkBan(begun.id)).toEqual(ended);
+    expect(told).toHaveBeenCalledTimes(2);
+    for (let n = 1; n <= 20; n++) {
+      store.putBulkBan({ ...begun, id: id(6400 + n) });
+    }
+    expect(store.bulkBan(begun.id)).toBeUndefined();
+    expect(store.bulkBan(id(6401))).toBeDefined();
+    store.clear();
+    expect(store.bulkBan(id(6420))).toBeUndefined();
+  });
+
   it("does not bring back a held message whose posting was heard of before its 202", () => {
     const store = new RecordStore();
     store.applyEvent({

@@ -59,6 +59,8 @@ import { REACTION_SUMMARY_USERS, type ReadOptions, RecordStore } from "./store";
 import type {
   HeldMessage,
   ScheduledMessage,
+  BulkBan,
+  BulkBanCandidatePage,
   Included,
   Invocation,
   ManaSender,
@@ -3475,6 +3477,84 @@ export class AspenSync {
     }
     this.store.applyEvent({ serverEvent: "communityBan", type: "create", ...result.data.ban });
     return result.data.deletedMessages;
+  }
+
+  /**
+   * A page of whom a bulk ban's window picks, from a community when `communityId` is given
+   * (Ban members) or from the deployment (Ban users), earliest first: the page `cursor` asks
+   * for (the `nextCursor` of the page before, read with the same window), or the first. Each
+   * row says why a ban by the caller would pass over the account, if it would; the accounts are
+   * stored as they come.
+   */
+  async loadBulkBanCandidates(
+    communityId: string | null,
+    window: { from: string; until?: string },
+    cursor?: string,
+  ): Promise<BulkBanCandidatePage> {
+    const since = this.#now();
+    const query = {
+      from: window.from,
+      ...(window.until === undefined ? {} : { until: window.until }),
+      ...(cursor === undefined ? {} : { cursor }),
+      include: ["users" as const],
+    };
+    const result =
+      communityId === null
+        ? await this.#client.api.GET("/api/v1/admin/bulk-ban-candidates", {
+            params: { query },
+          })
+        : await this.#client.api.GET("/api/v1/communities/{community}/bulk-ban-candidates", {
+            params: { path: { community: communityId }, query },
+          });
+    if (result.data === undefined) {
+      throw new ApiProblemError(problemOf(result.error, result.response));
+    }
+    this.store.ingest(result.data.included, { since });
+    return result.data;
+  }
+
+  /**
+   * Bans the accounts `request` names, from a community when `communityId` is given or from the
+   * deployment, each as a ban of that one person would, by a job on the server. The bulk ban
+   * as it begins is stored, and `bulkBanChanged` events carry it on from there
+   * (`store.bulkBan`).
+   */
+  async bulkBan(
+    communityId: string | null,
+    request: {
+      users: string[];
+      reason?: string;
+      durationSeconds?: number;
+      deleteMessagesSeconds?: number;
+    },
+  ): Promise<BulkBan> {
+    const result =
+      communityId === null
+        ? await this.#client.api.POST("/api/v1/admin/bulk-bans", { body: request })
+        : await this.#client.api.POST("/api/v1/communities/{community}/bulk-bans", {
+            params: { path: { community: communityId } },
+            body: request,
+          });
+    if (result.data === undefined) {
+      throw new ApiProblemError(problemOf(result.error, result.response));
+    }
+    this.store.putBulkBan(result.data);
+    return result.data;
+  }
+
+  /**
+   * Reads a bulk ban the caller asked for, for a device that has not followed it since it
+   * began; stored as `bulkBanChanged` would store it.
+   */
+  async loadBulkBan(id: string): Promise<BulkBan> {
+    const result = await this.#client.api.GET("/api/v1/bulk-bans/{ban}", {
+      params: { path: { ban: id } },
+    });
+    if (result.data === undefined) {
+      throw new ApiProblemError(problemOf(result.error, result.response));
+    }
+    this.store.putBulkBan(result.data);
+    return result.data;
   }
 
   /** Lifts a ban; its deletion event changes the cache. */

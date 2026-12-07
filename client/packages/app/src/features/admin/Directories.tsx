@@ -31,6 +31,7 @@ import {
 } from "@/features/invites/dialog";
 import { CommunityBanDialog } from "@/features/admin/CommunityBanDialog";
 import { UserBanDialog } from "@/features/admin/UserBanDialog";
+import { BulkBanDialog } from "@/features/community-settings/BulkBanDialog";
 import { BotBadge } from "@/features/users/BotBadge";
 import { ProfilePopover } from "@/features/users/ProfileCard";
 import { useMessages } from "@/i18n/context";
@@ -70,13 +71,16 @@ export function UserDirectory({ roles }: { roles: DeploymentRoles | undefined })
       load={load}
       version={version}
       controls={
-        <ToggleButton
-          isSelected={bannedOnly}
-          onChange={setBannedOnly}
-          className={toggleChipClass + " mb-0.5"}
-        >
-          {m.deployments.bannedOnly}
-        </ToggleButton>
+        <>
+          <ToggleButton
+            isSelected={bannedOnly}
+            onChange={setBannedOnly}
+            className={toggleChipClass + " mb-0.5"}
+          >
+            {m.deployments.bannedOnly}
+          </ToggleButton>
+          {banUsers && <BulkBanEntry onEnded={reload} />}
+        </>
       }
       defaultSort="-createdAt"
       columns={[
@@ -123,6 +127,35 @@ export function UserDirectory({ roles }: { roles: DeploymentRoles | undefined })
           : []),
       ]}
     />
+  );
+}
+
+/**
+ * Opens a bulk ban from the server of accounts picked by when they were made, for holders of
+ * Ban users; the directory is read again once it ends.
+ */
+function BulkBanEntry({ onEnded }: { onEnded: () => void }) {
+  const m = useMessages();
+  const mayDelete = useDeploymentCan("removeContent");
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        className={secondaryButtonClass + " mb-0.5"}
+        onPress={() => {
+          setOpen(true);
+        }}
+      >
+        {m.bulkBan.open}
+      </Button>
+      <BulkBanDialog
+        communityId={null}
+        mayDelete={mayDelete}
+        isOpen={open}
+        onOpenChange={setOpen}
+        onEnded={onEnded}
+      />
+    </>
   );
 }
 

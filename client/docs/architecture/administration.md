@@ -132,7 +132,9 @@ The user and community lists:
   `AspenSync.userDms`), and is offered while the last page read gave one.
 - Holders of Ban users ban anyone but the system account and themselves from the deployment, and
   lift bans (`UserBanControl`, `UserBanDialog`; see [Reports](reports.md)). It filters to those
-  banned.
+  banned. Ban by join time, beside the filter, opens `BulkBanDialog` for accounts made in a window
+  (see [Bulk bans](roles-and-permissions.md#bulk-bans)), and reads the directory again once the bulk
+  ban ends.
 - With `manageDeploymentSettings`, deletes ownerless bots (see [Bots](bots.md)).
 
 ### Communities directory

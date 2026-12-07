@@ -69,7 +69,7 @@ export function Directory<T extends { id: string }, S extends string>({
   id: string;
   title: string;
   searchLabel: string;
-  /** More ways to narrow the list, shown beside the search; a change to them comes as a new `load`. */
+  /** Shown beside the search: more ways to narrow the list, whose change comes as a new `load`, and actions on it. */
   controls?: ReactNode;
   load: (query: AdminListQuery<S>) => Promise<T[]>;
   /** The order when no heading is chosen; the server's own when absent. */

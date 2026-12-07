@@ -2561,6 +2561,55 @@
     "liftBan": "Levantar baneo",
     "lifting": "Levantando…"
   },
+  "bulkBan": {
+    "open": "Banear por fecha de ingreso",
+    "openHint": "Banea a muchos a la vez, como en un raid, según cuándo ingresaron.",
+    "heading": "Banear por fecha de ingreso",
+    "communityHint": "Banea a los miembros de {community} que ingresaron en un intervalo. Ves a quiénes elige, y puedes dejar fuera a cualquiera, antes de banear a nadie.",
+    "deploymentHint": "Banea a quienes crearon su cuenta en este servidor, o llegaron por primera vez desde otro servidor, en un intervalo. Ves a quiénes elige, y puedes dejar fuera a cualquiera, antes de banear a nadie.",
+    "windowLabel": "Ingresaron",
+    "windows": {
+      "minutes15": "En los últimos 15 minutos",
+      "hour": "En la última hora",
+      "hours6": "En las últimas 6 horas",
+      "day": "En el último día",
+      "week": "En los últimos 7 días",
+      "custom": "Entre dos momentos"
+    },
+    "fromLabel": "Desde",
+    "untilLabel": "Hasta",
+    "untilHint": "Déjalo vacío para hasta ahora.",
+    "windowBackwards": "El intervalo tiene que terminar después de empezar. Elige un final posterior.",
+    "preview": "Ver a quiénes elige",
+    "reading": "Leyendo quiénes ingresaron…",
+    "none": "Nadie ingresó en este intervalo. Elige uno más amplio.",
+    "listLabel": "Quiénes ingresaron en el intervalo",
+    "picked": "{count, plural, one {# elegido} other {# elegidos}} de {total}",
+    "truncated": "Más de {max} ingresaron en este intervalo, y un baneo abarca como máximo {max}. Se muestran los {max} primeros; acorta el intervalo para llegar al resto.",
+    "joined": "Ingresó {when}",
+    "skipped": "No se banea: {reason}",
+    "skips": {
+      "caller": "eres tú",
+      "owner": "es dueño de la comunidad",
+      "systemAccount": "la cuenta del sistema",
+      "alreadyBanned": "ya está baneado",
+      "outranks": "tiene tu rango o uno mayor"
+    },
+    "pickAll": "Elegir todos",
+    "pickNone": "No elegir ninguno",
+    "confirm": "Banear {count, plural, one {# cuenta} other {# cuentas}}",
+    "starting": "Empezando…",
+    "progressLabel": "Cuánto avanzó el baneo",
+    "progress": "{done} de {total}: {banned} baneados, {skipped} omitidos",
+    "deleted": "{count, plural, one {# mensaje eliminado} other {# mensajes eliminados}}",
+    "status": {
+      "running": "Baneando…",
+      "done": "Listo.",
+      "stopped": "Detenido: ya no puedes banear como pediste, así que el resto no fue baneado. Alguien que pueda banearlos puede empezar otro.",
+      "failed": "Algo salió mal en el servidor, y el resto no fue baneado. Empieza otro para los que quedan."
+    },
+    "closeHint": "Cerrar esto deja el baneo en curso."
+  },
   "access": {
     "open": "Quién puede usar esto",
     "channelHeading": "Quién puede usar #{channel}",

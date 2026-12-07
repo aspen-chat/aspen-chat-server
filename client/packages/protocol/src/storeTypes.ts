@@ -31,6 +31,22 @@ export interface HeldEntry {
  */
 export type ScheduledMessage = components["schemas"]["ScheduledMessage"];
 
+/**
+ * A bulk ban the caller asked for: of `total` accounts, how many its job has `banned` and
+ * passed over (`skipped`), and its `status`, `running` until it is `done`, `stopped` (the
+ * caller lost the authority to ban as they asked), or `failed`.
+ */
+export type BulkBan = components["schemas"]["BulkBan"];
+/** One account a bulk ban's window picks, and why a ban by the caller would pass over it. */
+export type BulkBanCandidate = components["schemas"]["BulkBanCandidate"];
+/** Why a bulk ban passes over an account. */
+export type BulkBanSkip = components["schemas"]["BulkBanSkip"];
+/**
+ * A page of a bulk ban's preview, with `maxAccounts`, the most one bulk ban may name;
+ * `nextCursor` asks for the page after it, `null` on the last.
+ */
+export type BulkBanCandidatePage = components["schemas"]["BulkBanCandidatePage"];
+
 export type Included = components["schemas"]["Included"];
 /**
  * What the caller finds at a message another links to: `available` (its record is held as any
@@ -133,6 +149,7 @@ export type Listener = () => void;
  * - `pins:<channelId>`: a channel's pinned messages, once loaded
  * - `held:<channelId>`: the caller's messages there held for their attachments' previews
  * - `scheduled:<channelId>`: the messages the caller scheduled for later there
+ * - `bulkBan:<id>`: one bulk ban the caller asked for, as far as its job has come
  * - `commands:<channelId>`: the commands of the bots that can see a channel, once loaded
  * - `annotations:<messageId>`: what plugins say about a message
  * - `userAnnotations:<userId>`: what plugins say about a person, once loaded

@@ -24,6 +24,7 @@ import {
 import { alertClass, fieldClass, hintClass, inputClass, labelClass } from "@/features/auth/styles";
 import { BanDialog } from "@/features/community-settings/BanDialog";
 import { BannedList } from "@/features/community-settings/BannedList";
+import { BulkBanDialog } from "@/features/community-settings/BulkBanDialog";
 import { VoiceMutedList } from "@/features/community-settings/VoiceMutedList";
 import { useMemberSearch } from "@/features/community-settings/memberSearch";
 import {
@@ -81,8 +82,37 @@ export function MembersPanel({ communityId }: { communityId: string }) {
           <MemberRow key={member.id} communityId={communityId} member={member} />
         ))}
       </ul>
+      {mayBan && <BulkBanEntry communityId={communityId} />}
       {mayBan && <BannedList communityId={communityId} />}
       {mayMute && <VoiceMutedList communityId={communityId} />}
+    </div>
+  );
+}
+
+/** Opens a bulk ban of members picked by when they joined, for holders of Ban members. */
+function BulkBanEntry({ communityId }: { communityId: string }) {
+  const m = useMessages();
+  const community = useCommunity(communityId);
+  const access = useAccess(communityId);
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <Button
+        className={secondaryButtonClass}
+        onPress={() => {
+          setOpen(true);
+        }}
+      >
+        {m.bulkBan.open}
+      </Button>
+      <span className={hintClass}>{m.bulkBan.openHint}</span>
+      <BulkBanDialog
+        communityId={communityId}
+        communityName={community?.name ?? ""}
+        mayDelete={access?.has("manageMessages") ?? false}
+        isOpen={open}
+        onOpenChange={setOpen}
+      />
     </div>
   );
 }

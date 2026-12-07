@@ -6,6 +6,7 @@
 import type {
   HeldEntry,
   ScheduledMessage,
+  BulkBan,
   AspenSync,
   Attachment,
   BotCommands,
@@ -304,6 +305,11 @@ export function useHeldMessages(place: string): readonly HeldEntry[] {
 /** The messages the caller scheduled for later in a channel, the soonest due first. */
 export function useScheduledMessages(channelId: string): readonly ScheduledMessage[] {
   return useTopic(`scheduled:${channelId}`, (s) => s.scheduledMessages(channelId));
+}
+
+/** A bulk ban the caller asked for, as far as its job has come, once this device has heard of it. */
+export function useBulkBan(id: string | null): BulkBan | undefined {
+  return useTopic(`bulkBan:${id ?? ""}`, (s) => (id === null ? undefined : s.bulkBan(id)));
 }
 
 /**

@@ -34,6 +34,7 @@ import {
 } from "./permissions";
 import type {
   Attachment,
+  BulkBan,
   HeldEntry,
   HeldMessage,
   ScheduledMessage,
@@ -186,6 +187,21 @@ const NO_PLUGINS: readonly PluginInfo[] = [];
 const NO_TYPERS: readonly string[] = [];
 /** The most channels whose mana the store keeps: those viewed lately while busy. */
 const MANA_KEPT = 32;
+
+/** How many bulk bans a store keeps, the latest by id. */
+const BULK_BANS_HELD = 20;
+
+/**
+ * Whether `a` is a later state of its bulk ban than `b`: one that has ended is later than one
+ * running, and of two running, the one that has come to more of its accounts.
+ */
+export function furtherAlong(a: BulkBan, b: BulkBan): boolean {
+  const ended = (ban: BulkBan) => ban.status !== "running";
+  if (ended(a) !== ended(b)) {
+    return ended(a);
+  }
+  return a.banned + a.skipped > b.banned + b.skipped;
+}
 const EMPTY_REACTIONS: Reactions = new Map();
 const EMPTY_VOTES: ReadonlySet<number> = new Set();
 
@@ -265,6 +281,11 @@ export class RecordStore {
    * that end a held message, or when a bootstrap no longer reads it.
    */
   readonly #scheduledMessages = new Map<string, ScheduledMessage>();
+  /**
+   * The bulk bans the caller asked for that this device has heard of, by id, the latest
+   * [`BULK_BANS_HELD`] of them: a dialog follows one as its job goes.
+   */
+  readonly #bulkBans = new Map<string, BulkBan>();
   readonly #icons = new Map<string, Icon>();
   readonly #voiceSessions = new Map<string, VoiceSession>();
   /** `session -> user -> participant`. */
@@ -681,6 +702,34 @@ export class RecordStore {
         this.#touch(`scheduled:${scheduled.channelId}`);
       });
     }
+  }
+
+  /** Topic `bulkBan:<id>`: a bulk ban the caller asked for, as far as its job has come. */
+  bulkBan(id: string): BulkBan | undefined {
+    return this.#bulkBans.get(id);
+  }
+
+  /**
+   * Keeps a bulk ban as an event or a read told it, unless what is held is further along: its
+   * counts only grow and it ends once, so the record further along is the newer, whichever
+   * arrived last.
+   */
+  putBulkBan(bulkBan: BulkBan): void {
+    const held = this.#bulkBans.get(bulkBan.id);
+    if (held !== undefined && !furtherAlong(bulkBan, held)) {
+      return;
+    }
+    this.#batch(() => {
+      this.#bulkBans.set(bulkBan.id, bulkBan);
+      this.#touch(`bulkBan:${bulkBan.id}`);
+      if (this.#bulkBans.size > BULK_BANS_HELD) {
+        const oldest = Array.from(this.#bulkBans.keys()).sort(compareIds)[0];
+        if (oldest !== undefined) {
+          this.#bulkBans.delete(oldest);
+          this.#touch(`bulkBan:${oldest}`);
+        }
+      }
+    });
   }
 
   /** Topic `voice:<channelId>`: the call on the channel and who is in it. */
@@ -2873,6 +2922,7 @@ export class RecordStore {
       this.#heldMessages.clear();
       this.#settledHeld.clear();
       this.#scheduledMessages.clear();
+      this.#bulkBans.clear();
       this.#icons.clear();
       this.#voiceSessions.clear();
       this.#voiceParticipants.clear();
@@ -3481,6 +3531,9 @@ export class RecordStore {
         case "scheduledMessageChanged":
           this.#putScheduledMessage(event.scheduled);
           break;
+        case "bulkBanChanged":
+          this.putBulkBan(event.bulkBan);
+          break;
         case "heldMessageFailed": {
           this.#settledHeld.add(event.held);
           // A scheduled message dropped rather than kept failed: its author can no longer see
@@ -3532,6 +3585,7 @@ export class RecordStore {
       case "attachmentChanged":
       case "attachmentPreviewed":
       case "botCommandInvoked":
+      case "bulkBanChanged":
       case "categoryCollapseChanged":
       case "categoryMuteChanged":
       case "channelMarkedUnread":
