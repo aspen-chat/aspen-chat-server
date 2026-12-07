@@ -349,10 +349,11 @@ enum MessageEnumSource {
         // Set whenever the content changes; `None` until the first edit.
         #[message_gen(server_authoritative = "mutable")]
         edited_at: Option<chrono::DateTime<Utc>>,
-        // Given when it is posted; an edit changes no file, though its author or a holder of
-        // Manage messages may take one off (`DELETE /messages/{message}/attachments/{attachment}`),
-        // announced by the message's `update`.
-        #[message_gen(permanent = "server_mutable")]
+        // Given when it is posted, and none when a create request leaves it out; an edit changes
+        // no file, though its author or a holder of Manage messages may take one off
+        // (`DELETE /messages/{message}/attachments/{attachment}`), announced by the message's
+        // `update`.
+        #[message_gen(permanent = "server_mutable", default = "create")]
         attachments: Vec<AttachmentId>,
         // Empty at creation; a background fetch fills it in afterwards and a content edit
         // clears it, each announced by an `Update` event carrying the new set.
@@ -880,10 +881,10 @@ enum MessageEnumSource {
 
 #[cfg(test)]
 mod tests {
-    use crate::{IconId, MessageId, UserId};
+    use crate::{AttachmentId, IconId, MessageId, UserId};
     use serde_json::json;
 
-    use super::request::CommunityUpdateRequest;
+    use super::request::{CommunityUpdateRequest, MessageCreateRequest};
     use super::server_event::{CommunityEvent, MessageEvent, ReactEvent, ServerEvent};
 
     /// Events are internally tagged twice: `serverEvent` names the entity, `type` names the
@@ -1002,5 +1003,36 @@ mod tests {
             serde_json::from_value(json!({ "name": "x", "icon": icon.0 })).unwrap();
         assert_eq!(set.name.as_deref(), Some("x"));
         assert_eq!(set.icon, Some(Some(icon)));
+    }
+
+    /// The `required` list of a type's OpenAPI schema.
+    fn required_of<T: utoipa::PartialSchema>() -> Vec<String> {
+        let schema = serde_json::to_value(T::schema()).unwrap();
+        serde_json::from_value(schema["required"].clone()).unwrap()
+    }
+
+    /// `attachments` is `default = "create"`: a message posted without it has none, one posted
+    /// with it keeps them, and every message record still carries it.
+    #[test]
+    fn message_create_request_defaults_attachments_alone() {
+        let bare: MessageCreateRequest =
+            serde_json::from_value(json!({ "content": "hi" })).unwrap();
+        assert!(bare.attachments.is_empty());
+
+        let attachment = AttachmentId::new();
+        let given: MessageCreateRequest =
+            serde_json::from_value(json!({ "content": "", "attachments": [attachment.0] }))
+                .unwrap();
+        assert_eq!(given.attachments, vec![attachment]);
+
+        let missing_content: Result<MessageCreateRequest, _> =
+            serde_json::from_value(json!({ "attachments": [] }));
+        assert!(missing_content.is_err());
+
+        let request = required_of::<MessageCreateRequest>();
+        assert!(request.contains(&"content".to_string()));
+        assert!(!request.contains(&"attachments".to_string()));
+        let record = required_of::<super::Message>();
+        assert!(record.contains(&"attachments".to_string()));
     }
 }
