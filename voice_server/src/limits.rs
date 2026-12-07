@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn the_built_in_limits_compile() {
         let limits = Limits::new(&LimitSettings::built_in().unwrap()).unwrap();
-        assert!(limits.frames.contains_key("answer"));
+        assert!(limits.frames.contains_key("identify"));
         assert!(limits.http.contains_key(HEALTH));
     }
 

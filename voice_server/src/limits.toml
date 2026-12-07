@@ -9,7 +9,7 @@
 #
 # `http` limits its two routes, `health` (the latency probe) and `signalling` (opening the
 # socket), along `ip` and `global`. `frames` limits signalling frames by type (their `type` on
-# the wire, `answer` for instance, or `any` for every frame) along `user` (one caller,
+# the wire, `send` for instance, or `any` for every frame) along `user` (one caller,
 # on this server), `ip`, `channel` (one call, whoever sends), and `global`.
 
 [rate_limits]
@@ -57,10 +57,9 @@ user = { requests = 30, per_seconds = 60, burst = 12 }
 [rate_limits.frames.resume]
 ip = { requests = 30, per_seconds = 60, burst = 10 }
 
-# Each answers an offer the server made: on joining, and as what the client sends or watches
-# changes.
-[rate_limits.frames.answer]
-user = { requests = 120, per_seconds = 60, burst = 40 }
+# `answer` has no limit of its own beyond `any`: the server keeps one offer outstanding per
+# connection and lets an answer to any other revision be without reading its SDP, so extra answers
+# cost nothing, while a refused one would leave its offer to time out and drop the caller.
 
 [rate_limits.frames.send]
 user = { requests = 40, per_seconds = 60, burst = 20 }
