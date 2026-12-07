@@ -13,8 +13,10 @@ Why the operator's installation guide
 ## Building
 
 - **The API server links the system's OpenSSL 3 rather than a copy built in.** Its security updates
-  then reach it with the system's. It needs OpenSSL for passkeys (`webauthn-rs`) and PostgreSQL's
-  TLS. See [Step 2](../../operators/installing/2-building.md).
+  then reach it with the system's, and so do the key exchanges it offers PostgreSQL, which OpenSSL
+  chooses when it runs: with OpenSSL 3.5 or later, the hybrid post-quantum X25519MLKEM768 first. It
+  needs OpenSSL for passkeys (`webauthn-rs`) and PostgreSQL's TLS. See
+  [Step 2](../../operators/installing/2-building.md).
 - **The voice server needs no OpenSSL.** Its calls' DTLS and SRTP go through AWS-LC (`aws-lc-rs`),
   the crypto rustls uses in both servers, so the voice server has one crypto library compiled in and
   nothing of the system's to match, and its build needs only a C compiler and `make`.

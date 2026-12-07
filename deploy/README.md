@@ -53,6 +53,10 @@ posters, build an image on it that installs `ffmpeg`, and set `[media.previews] 
 - The operator commands run in the `api` image:
   `docker run … aspen-api aspen-chat-server admin grant <username>`, with the same configuration.
 - An image is built for the architecture of the machine that builds it.
+- Both are Debian 13 (`debian:trixie-slim`), whose OpenSSL 3.5 offers the hybrid post-quantum key
+  exchange X25519MLKEM768, so the API server's connections to PostgreSQL use it once PostgreSQL
+  accepts it too ([PostgreSQL](../docs/operators/installing/network-exposure.md#postgresql)). An
+  image built on one of them installs from Debian 13's packages.
 
 A new `api` image holds only its own web client's files. People with the web client open during a
 release fetch some parts later, from the release they started with
