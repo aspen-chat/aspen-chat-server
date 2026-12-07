@@ -1432,48 +1432,9 @@ jobs:
       - run: docker run --rm aspen-api:check aspen-chat-server --gen-openapi-schema
       - run: docker run --rm aspen-voice:check voice_server --gen-signal-schema
 
-  # The release build and the workspace's tests in release, each on a runner of its own; the
-  # tests' build, which holds every dependency the servers' build does and more, keeps the cache
-  # both read.
-  arm64-native:
-    name: ARM64 (Debian 12) — build natively
-    runs-on: ubuntu-24.04-arm
-    container: debian:bookworm
-    timeout-minutes: 60
-    env:
-      JEMALLOC_SYS_WITH_LG_PAGE: "16"
-    steps:
-      - name: System packages
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git build-essential \
-            pkg-config libssl-dev libpq-dev python3 binutils
-      - uses: actions/checkout@v7
-      - name: Rust
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          "$HOME/.cargo/bin/rustup" toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: arm64-bookworm
-          save-if: false
-      - run: >-
-          cargo build --locked --release -p aspen-chat-server -p voice_server -p aspen-migrate
-          -p aspen-ul -p aspen-svg-render
-      - name: Check the binaries (architecture, glibc, start-up, jemalloc's page size)
-        run: python3 scripts/baseline_build.py --arch aarch64 check --dir target/release
-      - name: Package
-        run: |
-          mkdir dist
-          cp target/release/aspen-chat-server target/release/voice_server target/release/aspen-migrate \
-            target/release/aspen-svg-render dist/
-          tar -C dist -czf aspen-aarch64-bookworm.tar.gz .
-      - uses: actions/upload-artifact@v7
-        with:
-          name: aspen-aarch64-bookworm
-          path: aspen-aarch64-bookworm.tar.gz
-
+  # The workspace's tests on 64-bit ARM, in a Debian 12 container: in the dev profile, which
+  # compiles in a fraction of the release profile's time. The release servers for ARM are
+  # `arm64-cross`'s, which `arm64-smoke` starts on an ARM runner.
   arm64-native-test:
     name: ARM64 (Debian 12) — test natively
     needs: svg-fonts
@@ -1510,7 +1471,7 @@ jobs:
         with:
           name: svg-fonts
           path: target/svg-fonts
-      - run: cargo test --locked --release --workspace
+      - run: cargo test --locked --workspace
 
   arm64-cross:
     name: ARM64 (Debian 12) — cross-compile on x86-64
@@ -1600,21 +1561,17 @@ jobs:
           retention-days: 1
 
   arm64-smoke:
-    name: ARM64 — servers start and serve (${{ matrix.build }})
-    needs: [arm64-native, arm64-cross, svg-fonts]
+    name: ARM64 — servers start and serve
+    needs: [arm64-cross, svg-fonts]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        build: [aspen-aarch64-bookworm, aspen-aarch64-bookworm-cross]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: ${{ matrix.build }}
+          name: aspen-aarch64-bookworm-cross
       - name: Unpack
-        run: mkdir dist && tar -C dist -xzf "${{ matrix.build }}.tar.gz"
+        run: mkdir dist && tar -C dist -xzf aspen-aarch64-bookworm-cross.tar.gz
       - uses: actions/download-artifact@v8
         with:
           name: svg-fonts

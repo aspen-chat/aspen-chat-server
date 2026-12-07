@@ -574,14 +574,14 @@ environment (`client/docs/architecture/apple-builds.md`);
 `scripts/dev_federation.py up --start-services`, `check`, and `scripts/dev_push.py` against the
 debug servers; the AWS configuration's `tofu test` and `scripts/check_media_prefixes.py` (every list
 of the public media prefixes against the server's, `media_store::PublicPrefix`); both images built,
-each server started in its own; an ARM build in a `debian:bookworm` container on GitHub's arm64
-runner, and the workspace's tests in another; the baseline build script on x86-64 for both
-architectures; and `scripts/smoke_servers.py` against all three builds, the ARM ones on an arm64
-runner, each kept as an artifact; `scripts/check_permissions.py`, `scripts/check_nats_memory.py`,
-`scripts/check_mana.py`, and `scripts/check_calls.py` run against the debug servers, each on a
-runner of its own, the first split across three (`--shard`) and building and installing the example
-plugins, the last calling between Chromium and Firefox through Playwright; Ultra Lite's debug build
-run through the permissions and calls checks too (`--ul`), and through `scripts/smoke_servers.py`,
+each server started in its own; the workspace's tests, in the dev profile, in a `debian:bookworm`
+container on GitHub's arm64 runner; the baseline build script on x86-64 for both architectures; and
+`scripts/smoke_servers.py` against both builds, the ARM one on an arm64 runner, each kept as an
+artifact; `scripts/check_permissions.py`, `scripts/check_nats_memory.py`, `scripts/check_mana.py`,
+and `scripts/check_calls.py` run against the debug servers, each on a runner of its own, the first
+split across three (`--shard`) and building and installing the example plugins, the last calling
+between Chromium and Firefox through Playwright; Ultra Lite's debug build run through the
+permissions and calls checks too (`--ul`), and through `scripts/smoke_servers.py`,
 `scripts/check_mana.py`, and `scripts/check_ul_export.py` in a job of their own, with the bundled
 PostgreSQL built once (`ul-postgres`) and unpacked where `package_ul.py` builds it
 (`.github/actions/ul-postgres`); and Ultra Lite packaged for both architectures from the baseline
