@@ -37,12 +37,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import baseline_build as baseline  # noqa: E402
+import postgres_extensions  # noqa: E402
 
 # The PostgreSQL a release bundles. A runtime of a newer major upgrades the cluster an older one
 # made (server/ul/src/postgres.rs).
 POSTGRES_VERSION = "18.7"
-# The extensions the migrations create.
-EXTENSIONS = ["pg_trgm", "btree_gin"]
+# The extensions the migrations create, each built from PostgreSQL's `contrib/`.
+EXTENSIONS = sorted(postgres_extensions.created())
 # What running, dumping, restoring, and pg_upgrade need (pg_upgrade checks for each of these).
 KEEP_BIN = {
     "postgres", "initdb", "pg_ctl", "pg_dump", "pg_dumpall", "pg_restore", "pg_upgrade",
@@ -132,8 +133,9 @@ def build_postgres(arch: str, version: str, jobs: int) -> Path:
     paths = baseline.Paths(arch, "bookworm")
     prefix = postgres_prefix(arch, version)
     root = prefix.parent
+    # Names the extensions it was built with, so a migration creating another rebuilds it.
     done = root / ".built"
-    if done.exists():
+    if done.exists() and done.read_text().split() == EXTENSIONS:
         return prefix
     require("make", "patchelf")
     baseline.ensure_setup(paths)
@@ -183,7 +185,7 @@ def build_postgres(arch: str, version: str, jobs: int) -> Path:
         except subprocess.CalledProcessError:
             baseline.fail(f"building PostgreSQL failed; {log_path} says why")
     check_postgres(prefix, paths)
-    done.touch()
+    done.write_text("\n".join(EXTENSIONS) + "\n")
     return prefix
 
 

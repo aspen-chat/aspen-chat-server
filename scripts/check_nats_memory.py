@@ -29,7 +29,7 @@ import sys
 import time
 from pathlib import Path
 
-from stack import NATS_IMAGE, Failed, Ports, Stack, start_services, wait_for, wait_for_services
+from stack import IMAGES, Failed, Ports, Stack, start_services, wait_for, wait_for_services
 
 PORTS = Ports(nats=14422, api=18300, voice=19301, api_metrics=19764, voice_metrics=19765, rtc_min=45400,
               rtc_max=45599, transfer=13678, relay_min=46200, relay_max=46299)
@@ -56,7 +56,7 @@ class LimitedStack(Stack):
             f"jetstream {{ max_memory_store: {self.limit_mib}MB }}\n"
         )
         return ["-p", f"127.0.0.1:{MONITOR_PORT}:8222", "-v", f"{config}:/etc/aspen-nats:ro",
-                NATS_IMAGE, "-c", "/etc/aspen-nats/nats.conf"]
+                IMAGES["nats"], "-c", "/etc/aspen-nats/nats.conf"]
 
     def restart_nats(self, limit_mib: int) -> None:
         """Starts NATS afresh, with no streams, able to keep `limit_mib` of them."""

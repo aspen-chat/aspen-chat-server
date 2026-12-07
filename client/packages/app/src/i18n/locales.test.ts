@@ -1,8 +1,23 @@
 import { describe, expect, it } from "vitest";
 import en from "./locales/en.json";
-import es from "./locales/es.json";
 import { type StringTree } from "./messages";
-import { BETA, LANGUAGES, NATIVE_NAMES, resolveLocale, translated } from "./locales";
+import {
+  BETA,
+  LANGUAGES,
+  NATIVE_NAMES,
+  PSEUDO,
+  catalogueTag,
+  resolveLocale,
+  translated,
+} from "./locales";
+
+/** Every translation's catalogue, by its tag, as `TRANSLATIONS` reads them. */
+const catalogues: [string, StringTree][] = Object.entries(
+  import.meta.glob<StringTree>(["./locales/*.json", "!./locales/en.json"], {
+    eager: true,
+    import: "default",
+  }),
+).map(([path, tree]) => [catalogueTag(path), tree]);
 
 describe("resolveLocale", () => {
   it("follows the platform's languages when automatic", () => {
@@ -23,6 +38,16 @@ describe("resolveLocale", () => {
       ["es-MX", "es"],
     ]);
     expect(resolveLocale("automatic", ["es-MX"]).messages.settings.language).toBe("Idioma");
+  });
+
+  it("names every catalogue among the languages, and has one for every language", () => {
+    const tags = catalogues.map(([tag]) => tag);
+    for (const tag of tags) {
+      expect(LANGUAGES, `locales/${tag}.json`).toContain(tag);
+    }
+    for (const language of LANGUAGES.filter((l) => l !== "en" && !PSEUDO.includes(l))) {
+      expect(tags, language).toContain(language);
+    }
   });
 
   it("names every beta translation and every native name among the languages", () => {
@@ -58,7 +83,7 @@ const placeholders = (template: string) =>
 
 describe("the translations", () => {
   const english = new Map(strings(en));
-  it.each([["es", es]])("%s has only English's keys, with English's placeholders", (_, tree) => {
+  it.each(catalogues)("%s has only English's keys, with English's placeholders", (_, tree) => {
     for (const [path, text] of strings(tree)) {
       const source = english.get(path);
       expect(source, path).toBeDefined();

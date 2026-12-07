@@ -50,6 +50,8 @@ what was given up, with its error.
   [`[jobs]`](../configuration/jobs.md#jobs)) or every place is taken.
 - A job given up after its attempts is kept. `jobs retry <id>` runs it again once its cause is
   fixed.
+- `jobs cancel <id>` deletes a job that waits or was given up, so it never runs. One running now
+  finishes its step first.
 - The log has a line for each failed attempt, naming the job and its kind.
 
 ## A setting changed but a server did not follow

@@ -413,4 +413,42 @@ mod tests {
         let pem = "-----BEGIN CERTIFICATE-----\nMAMCAQA=\n-----END CERTIFICATE-----\n".repeat(2);
         assert_eq!(certificate_chain(pem.into_bytes()).unwrap().len(), 2);
     }
+
+    /// Every operator command is in the operator guide (`docs/operators/`), written as its group
+    /// and its action (`voice-servers add`), which is how an operator searches for it.
+    #[test]
+    fn every_operator_command_is_in_the_operator_guide() {
+        fn read_all(dir: &std::path::Path, into: &mut String) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    read_all(&path, into);
+                } else if path.extension().is_some_and(|e| e == "md") {
+                    into.push_str(&std::fs::read_to_string(&path).unwrap());
+                }
+            }
+        }
+        let mut guide = String::new();
+        read_all(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/operators"),
+            &mut guide,
+        );
+        let commands = <Command as clap::Subcommand>::augment_subcommands(clap::Command::new(
+            "aspen-chat-server",
+        ));
+        let mut missing = Vec::new();
+        for group in commands.get_subcommands() {
+            for action in group.get_subcommands() {
+                let written = format!("{} {}", group.get_name(), action.get_name());
+                if !guide.contains(&written) {
+                    missing.push(written);
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "docs/operators/ never names these operator commands: {missing:?}. Say what each does on \
+             the page for its feature"
+        );
+    }
 }

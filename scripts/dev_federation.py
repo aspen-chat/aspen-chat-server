@@ -43,6 +43,7 @@ from pathlib import Path
 
 import device_credential
 from dev_ca import CA, issue
+from stack import IMAGES
 from web_client import built_or_stand_in
 
 REPO = Path(__file__).resolve().parent.parent
@@ -128,8 +129,8 @@ def make_certificates() -> None:
 def start_services(deployment: Deployment) -> None:
     nats, valkey = deployment.containers
     for name, image, ports, command in [
-        (nats, "nats:2.11-alpine", f"127.0.0.1:{deployment.nats_port}:4222", ["--jetstream", "--auth", "aspen_test"]),
-        (valkey, "valkey/valkey:alpine", f"127.0.0.1:{deployment.valkey_port}:6379", []),
+        (nats, IMAGES["nats"], f"127.0.0.1:{deployment.nats_port}:4222", ["--jetstream", "--auth", "aspen_test"]),
+        (valkey, IMAGES["valkey"], f"127.0.0.1:{deployment.valkey_port}:6379", []),
     ]:
         state = run("docker", "inspect", "-f", "{{.State.Running}}", name)
         if state.returncode == 0 and state.stdout.strip() == "true":

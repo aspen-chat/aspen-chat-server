@@ -47,8 +47,15 @@ import device_credential
 from web_client import stand_in
 
 REPO = Path(__file__).resolve().parent.parent
-# The NATS docker-compose.yaml runs, which a stack runs one of its own of.
-NATS_IMAGE = "nats:2.11-alpine"
+# The images of the services docker-compose.yaml runs, which the checks run services of their own
+# from: a stack its NATS, and the export check a whole deployment's. `scripts/check_lockstep.py`
+# holds docker-compose.yaml and CI's service containers to these.
+IMAGES = {
+    "postgres": "postgres:18-alpine",
+    "nats": "nats:2.11-alpine",
+    "valkey": "valkey/valkey:alpine",
+    "seaweedfs": "chrislusf/seaweedfs:4.22",
+}
 # The Valkey docker-compose.yaml runs, unless `VALKEY_URL` names another, as the Rust tests read it.
 VALKEY_URL = os.environ.get("VALKEY_URL", "redis://127.0.0.1:6379")
 # The fonts SVG previews' text is drawn in (`scripts/svg_fonts.py`), unless `ASPEN_SVG_FONTS` names
@@ -522,7 +529,7 @@ class Stack(Deployment):
     def nats_arguments(self) -> list[str]:
         """What `docker run` takes after the container's name and its client port: the image and
         how NATS is started, after any options of the container's own."""
-        return [NATS_IMAGE, "--jetstream", "--auth", "aspen_test"]
+        return [IMAGES["nats"], "--jetstream", "--auth", "aspen_test"]
 
     def start_nats(self) -> None:
         subprocess.run(

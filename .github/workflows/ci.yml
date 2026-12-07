@@ -237,11 +237,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      # The extensions the migrations create, which the build includes (scripts/postgres_extensions.py).
+      - name: Extensions
+        id: extensions
+        run: echo "hash=$(python3 scripts/postgres_extensions.py | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
         id: cache
         with:
           path: target/ul/x86_64
-          key: ul-postgres-x86_64-${{ hashFiles('scripts/package_ul.py', 'scripts/baseline_build.py') }}
+          key: ul-postgres-x86_64-${{ hashFiles('scripts/package_ul.py', 'scripts/baseline_build.py', 'scripts/postgres_extensions.py') }}-${{ steps.extensions.outputs.hash }}
       - name: System packages
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -1440,6 +1444,20 @@ jobs:
       # objects under, read from the files.
       - run: python3 scripts/check_media_prefixes.py
 
+  # The places that must say the same thing do: the PostgreSQL minimum, the migrations'
+  # extensions, the checks' service images, the diagrams against the crates, packages, and NATS
+  # names, the translations' languages, pinned actions, and the Rust toolchain
+  # (`scripts/check_lockstep.py`, which names each rule).
+  lockstep:
+    name: Places that must agree
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: PyYAML
+        run: python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update && sudo apt-get install -y python3-yaml; }
+      - run: python3 scripts/check_lockstep.py
+
   # Both images built as `images.yml` publishes them, and each server started in its own.
   images:
     name: Images — built, and each server started
@@ -1692,11 +1710,15 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      # The extensions the migrations create, which the build includes (scripts/postgres_extensions.py).
+      - name: Extensions
+        id: extensions
+        run: echo "hash=$(python3 scripts/postgres_extensions.py | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
         id: cache
         with:
           path: target/ul
-          key: ul-postgres-aarch64-${{ hashFiles('scripts/package_ul.py', 'scripts/baseline_build.py') }}
+          key: ul-postgres-aarch64-${{ hashFiles('scripts/package_ul.py', 'scripts/baseline_build.py', 'scripts/postgres_extensions.py') }}-${{ steps.extensions.outputs.hash }}
       - name: System packages
         run: |
           sudo apt-get update
