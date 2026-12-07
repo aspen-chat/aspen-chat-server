@@ -544,27 +544,27 @@ deployment on one machine is Ultra Lite (above, and see Ultra Lite). See `deploy
 tag, from which it also publishes the signed Windows installer and its update feed
 (`publish-windows`) and the Flatpak to Aspen's Flatpak repository (`publish-flatpak`;
 `client/docs/architecture/desktop-updates.md`): `cargo fmt --check`, `cargo clippy -- -D warnings`,
-and the workspace tests on x86-64, with the fonts SVG previews' text is drawn in built once from the
-client's packages (`svg-fonts`) for them, the smoke checks, and Ultra Lite's packages; the example
-plugins' format, lints, tests, and builds for `wasm32-wasip2` (`plugins/word_filter`,
-`plugins/forum`, `plugins/calendar`, and `plugins/blackjack`, each a workspace of its own), whose
-copies of `views/bridge.js` must be the same; the debug servers, built once in a job of their own
-(`servers`), which writes the API, event, and signalling schemas the client, Android, Windows,
-macOS, iOS, and Flatpak jobs wait for, and which every job that runs those servers unpacks
-(`.github/actions/debug-servers`) rather than building them again; the client's format
-(`pnpm format:check`), typecheck, lint, and tests, with its browser tests on Chromium (a desktop and
-a phone) split across six runners; Google's WebRTC built from source for Android on `ubuntu-24.04`
-and for iOS on `macos-26` by `scripts/webrtc_build.py` at the milestone it pins, in a job per
-platform (`webrtc-android`, `webrtc-ios`) that the Android and iOS jobs wait for, the archive and
-the framework fetched from Aspen's store of them in R2 (`aspen-webrtc`), keyed by that milestone and
-the script's text, built only when the store lacks them, stored by `webrtc-publish` from `main`
-alone, and kept as artifacts (`docs/development/webrtc-build.md`); the call engine (`voice_client/`)
-built on them for every target the apps ship by the two `call_engine.py` scripts, its Kotlin
-bindings checked on the JVM (`voice_client/bindings-check/kotlin.sh`) and its Swift bindings on the
-Mac (`swift.sh`); the Android app's build with the engine in, its unit tests, the APK checked to
-carry the engine and WebRTC for each ABI and kept as an artifact, and its device tests on an
-emulator (`client/docs/architecture/android-builds.md`); the engine proved in a call on an emulator
-against a deployment of its own, run on the debug servers
+and the workspace tests on x86-64, against a migrated PostgreSQL, with the fonts SVG previews' text
+is drawn in built once from the client's packages (`svg-fonts`) for them, the smoke checks, and
+Ultra Lite's packages; the example plugins' format, lints, tests, and builds for `wasm32-wasip2`
+(`plugins/word_filter`, `plugins/forum`, `plugins/calendar`, and `plugins/blackjack`, each a
+workspace of its own), whose copies of `views/bridge.js` must be the same; the debug servers, built
+once in a job of their own (`servers`), which writes the API, event, and signalling schemas the
+client, Android, Windows, macOS, iOS, and Flatpak jobs wait for, and which every job that runs those
+servers unpacks (`.github/actions/debug-servers`) rather than building them again; the client's
+format (`pnpm format:check`), typecheck, lint, and tests, with its browser tests on Chromium (a
+desktop and a phone) split across six runners; Google's WebRTC built from source for Android on
+`ubuntu-24.04` and for iOS on `macos-26` by `scripts/webrtc_build.py` at the milestone it pins, in a
+job per platform (`webrtc-android`, `webrtc-ios`) that the Android and iOS jobs wait for, the
+archive and the framework fetched from Aspen's store of them in R2 (`aspen-webrtc`), keyed by that
+milestone and the script's text, built only when the store lacks them, stored by `webrtc-publish`
+from `main` alone, and kept as artifacts (`docs/development/webrtc-build.md`); the call engine
+(`voice_client/`) built on them for every target the apps ship by the two `call_engine.py` scripts,
+its Kotlin bindings checked on the JVM (`voice_client/bindings-check/kotlin.sh`) and its Swift
+bindings on the Mac (`swift.sh`); the Android app's build with the engine in, its unit tests, the
+APK checked to carry the engine and WebRTC for each ABI and kept as an artifact, and its device
+tests on an emulator (`client/docs/architecture/android-builds.md`); the engine proved in a call on
+an emulator against a deployment of its own, run on the debug servers
 (`scripts/check_mobile_call.py --platform android`, in `android-call`), while the iOS half of that
 check needs Docker beside the simulator and is run from a development machine; the desktop app's
 Flatpak, built with `package:flatpak`, installed, and its capture helper asked what it can capture
@@ -576,25 +576,25 @@ Store build for TestFlight from the `apple-signing` environment
 `check`, and `scripts/dev_push.py` against the debug servers; the AWS configuration's `tofu test`
 and `scripts/check_media_prefixes.py` (every list of the public media prefixes against the server's,
 `media_store::PublicPrefix`); both images built, each server started in its own; the workspace's
-tests, in the dev profile, in a `debian:bookworm` container on GitHub's arm64 runner; the baseline
-build script on x86-64 for both architectures; and `scripts/smoke_servers.py` against both builds,
-the ARM one on an arm64 runner, each kept as an artifact; `scripts/check_permissions.py`,
-`scripts/check_nats_memory.py`, `scripts/check_mana.py`, and `scripts/check_calls.py` run against
-the debug servers, each on a runner of its own, the first split across three (`--shard`) and
-building and installing the example plugins, the last calling between Chromium and Firefox through
-Playwright; Ultra Lite's debug build run through the permissions and calls checks too (`--ul`), and
-through `scripts/smoke_servers.py`, `scripts/check_mana.py`, and `scripts/check_ul_export.py` in a
-job of their own, with the bundled PostgreSQL built once (`ul-postgres`) and unpacked where
-`package_ul.py` builds it (`.github/actions/ul-postgres`); and Ultra Lite packaged for both
-architectures from the baseline builds and the built web client (`web-client`), each package run
-through `scripts/check_ul.py` on a runner of its architecture and kept as an artifact. A tag `v*`
-runs the whole workflow and then publishes the two packages and their `SHA256SUMS` as the tag's
-GitHub release (`release`). Lints, tests, and checks run on runners of their own, so a run takes
-about as long as its longest job, and Rust caches, and the bundled PostgreSQL's build, are saved
-from `main` alone: the repository's caches share 10 GB, and every pull request reads `main`'s. Every
-job runs the toolchain `rust-toolchain.toml` pins, which lists the `wasm32-wasip2` target the
-example plugins need, so rustup installs both wherever the repository is built. Clippy warnings fail
-the build.
+tests, in the dev profile, in a `debian:bookworm` container on GitHub's arm64 runner, against a
+migrated PostgreSQL too; the baseline build script on x86-64 for both architectures; and
+`scripts/smoke_servers.py` against both builds, the ARM one on an arm64 runner, each kept as an
+artifact; `scripts/check_permissions.py`, `scripts/check_nats_memory.py`, `scripts/check_mana.py`,
+and `scripts/check_calls.py` run against the debug servers, each on a runner of its own, the first
+split across three (`--shard`) and building and installing the example plugins, the last calling
+between Chromium and Firefox through Playwright; Ultra Lite's debug build run through the
+permissions and calls checks too (`--ul`), and through `scripts/smoke_servers.py`,
+`scripts/check_mana.py`, and `scripts/check_ul_export.py` in a job of their own, with the bundled
+PostgreSQL built once (`ul-postgres`) and unpacked where `package_ul.py` builds it
+(`.github/actions/ul-postgres`); and Ultra Lite packaged for both architectures from the baseline
+builds and the built web client (`web-client`), each package run through `scripts/check_ul.py` on a
+runner of its architecture and kept as an artifact. A tag `v*` runs the whole workflow and then
+publishes the two packages and their `SHA256SUMS` as the tag's GitHub release (`release`). Lints,
+tests, and checks run on runners of their own, so a run takes about as long as its longest job, and
+Rust caches, and the bundled PostgreSQL's build, are saved from `main` alone: the repository's
+caches share 10 GB, and every pull request reads `main`'s. Every job runs the toolchain
+`rust-toolchain.toml` pins, which lists the `wasm32-wasip2` target the example plugins need, so
+rustup installs both wherever the repository is built. Clippy warnings fail the build.
 
 The version of every action a workflow uses (`uses: actions/checkout@v7`), and of anything else a
 workflow pins (a runner image, a Node.js or Java release), is looked up when it is written or
@@ -1091,12 +1091,12 @@ newer version fails there rather than on an operator's database.
 The minimum is written wherever an operator is told it or a database is checked against it, and
 every one changes with it:
 
-- `MINIMUM_POSTGRES` in `deploy/box/aspen_box/database.py`, which `aspen-box up` and `doctor` check
-  a database kept elsewhere against, and the comment beside it saying why
-- the PostgreSQL row of `docs/operators/installing/1-services.md`, and `deploy/box/README.md`
-- the image of `docker-compose.yaml` and of `deploy/box/compose.yaml`, and `scripts/check_box.py`'s
-  `extpg` (the minimum) and `oldpg` (the version before it, which the check expects refused, by
-  name)
+- the PostgreSQL row of `docs/operators/installing/1-services.md`
+- the image of `docker-compose.yaml`, of the `database` service of CI's ARM test job
+  (`arm64-native-test` in `.github/workflows/ci.yml`), and the `postgres` image
+  `scripts/check_ul_export.py` runs the full deployment an Ultra Lite one moves into on
+- `POSTGRES_VERSION` in `scripts/package_ul.py`, the PostgreSQL Ultra Lite bundles, which is never
+  older than the minimum
 - `deploy/aws/variables.tf`'s `database` description and `engine_version` default, which RDS runs
   and the restore task's `postgres` image follows
 
@@ -1234,7 +1234,10 @@ Current guidance:
 - Unit tests go inline as `#[cfg(test)] mod tests` within the module they test.
 - Integration tests will go in a top-level `tests/` directory once the test infrastructure matures.
 - Tests should hit a real PostgreSQL database via `docker-compose`, not mocks, to ensure database
-  behavior matches production.
+  behavior matches production. A test that needs one takes the address of a migrated database from
+  `aspen_database::test_database_url` (`DATABASE_URL`), which skips it without one, but panics where
+  `CI` is set, so CI runs every one. The tests share one database, so each writes only inside a
+  transaction it never commits (`begin_test_transaction`), or to rows of ids of its own.
 
 ## Standards and Expectations
 

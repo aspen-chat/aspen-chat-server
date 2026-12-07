@@ -86,14 +86,15 @@ jobs:
           cargo fmt --manifest-path client/packages/desktop/native/capture/Cargo.toml --check
           cargo clippy --locked --manifest-path client/packages/desktop/native/capture/Cargo.toml --all-targets -- -D warnings
           cargo test --locked --manifest-path client/packages/desktop/native/capture/Cargo.toml
-      # The example plugins are workspaces of their own, built for WebAssembly components.
+      # The example plugins are workspaces of their own, built for WebAssembly components: every
+      # directory under plugins/ with a manifest.
       - name: Example plugins
         run: |
-          for plugin in word_filter forum calendar blackjack; do
-            cargo fmt --manifest-path plugins/$plugin/Cargo.toml --check
-            cargo clippy --locked --manifest-path plugins/$plugin/Cargo.toml --target wasm32-wasip2 --all-targets -- -D warnings
-            cargo test --locked --manifest-path plugins/$plugin/Cargo.toml
-            cargo build --locked --release --manifest-path plugins/$plugin/Cargo.toml --target wasm32-wasip2
+          for manifest in plugins/*/Cargo.toml; do
+            cargo fmt --manifest-path "$manifest" --check
+            cargo clippy --locked --manifest-path "$manifest" --target wasm32-wasip2 --all-targets -- -D warnings
+            cargo test --locked --manifest-path "$manifest"
+            cargo build --locked --release --manifest-path "$manifest" --target wasm32-wasip2
           done
       # Each example with views ships a copy of `bridge.js`, the views' side of the app's port
       # protocol, so that each stands alone; the copies are one text.
@@ -160,17 +161,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libpq-dev \
             libpipewire-0.3-dev libopus-dev libclang-dev
-      # The short-lived store's tests run against a real Valkey, and the bus's against a real
-      # NATS as well as the one in memory, the ones docker-compose.yaml runs.
-      - name: Valkey and NATS for the tests
+      # The short-lived store's tests run against a real Valkey, the bus's against a real NATS as
+      # well as the one in memory, and the database tests against a migrated PostgreSQL, the ones
+      # docker-compose.yaml runs. A database test panics without `DATABASE_URL` where `CI` is set.
+      - name: PostgreSQL, Valkey, and NATS for the tests
         run: |
-          docker compose up -d valkey nats
+          docker compose up -d database valkey nats
+          timeout 90 sh -c 'until docker compose exec -T database pg_isready -U postgres; do sleep 1; done'
           timeout 30 sh -c 'until docker compose exec -T valkey valkey-cli ping | grep -q PONG; do sleep 1; done'
           timeout 30 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/4222) 2>/dev/null; do sleep 1; done'
+      - run: cargo run --locked -p aspen-migrate -- up
+        env:
+          DATABASE_URL: postgres://postgres:aspen_test@127.0.0.1:5432/postgres
       - run: cargo test --locked --workspace
         env:
           ASPEN_BUS_TEST_NATS: nats://127.0.0.1:4222
           ASPEN_BUS_TEST_NATS_TOKEN: aspen_test
+          DATABASE_URL: postgres://postgres:aspen_test@127.0.0.1:5432/postgres
 
   # The debug servers, built once for every job that runs them (`.github/actions/debug-servers`),
   # and the API, event, signalling, and call bridge schemas they and the call engine write, which
@@ -1486,16 +1493,25 @@ jobs:
     runs-on: ubuntu-24.04-arm
     container: debian:bookworm
     timeout-minutes: 60
-    # The second-factor failure limit's tests count attempts in a real Valkey, which a job in a
-    # container reaches by its service's name.
+    # The second-factor failure limit's tests count attempts in a real Valkey, and the database
+    # tests run against a migrated PostgreSQL, the oldest Aspen supports as in docker-compose.yaml,
+    # each of which a job in a container reaches by its service's name. A database test panics
+    # without `DATABASE_URL` where `CI` is set.
     services:
       valkey:
         image: valkey/valkey:alpine
         options: >-
           --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      database:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: aspen_test
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s --health-retries 45
     env:
       JEMALLOC_SYS_WITH_LG_PAGE: "16"
       VALKEY_URL: redis://valkey:6379
+      DATABASE_URL: postgres://postgres:aspen_test@database:5432/postgres
     steps:
       - name: System packages
         run: |
@@ -1516,6 +1532,7 @@ jobs:
         with:
           name: svg-fonts
           path: target/svg-fonts
+      - run: cargo run --locked -p aspen-migrate -- up
       - run: cargo test --locked --workspace
 
   arm64-cross:

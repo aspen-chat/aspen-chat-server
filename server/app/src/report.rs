@@ -2184,10 +2184,7 @@ mod database_tests {
     /// fourth, at the same instant; the even ones are resolved and the rest open. `None`
     /// without a database, when the test checks nothing.
     async fn cases(cases: u8) -> Option<AsyncPgConnection> {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
-            return None;
-        };
+        let url = crate::database::test_database_url()?;
         let mut conn = crate::database::connect(&url).await.unwrap();
         conn.begin_test_transaction().await.unwrap();
         // The cases are the deployment's, so the test's are the only ones only once the rest

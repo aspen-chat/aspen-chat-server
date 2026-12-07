@@ -970,10 +970,7 @@ mod database_tests {
     }
 
     async fn connect() -> Option<AsyncPgConnection> {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
-            return None;
-        };
+        let url = crate::database::test_database_url()?;
         let mut conn = crate::database::connect(&url).await.unwrap();
         conn.begin_test_transaction().await.unwrap();
         Some(conn)

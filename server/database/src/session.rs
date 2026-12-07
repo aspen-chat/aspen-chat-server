@@ -191,8 +191,7 @@ mod tests {
     /// one it checks nothing.
     #[tokio::test]
     async fn a_direct_connection_is_its_own_session() {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::test_database_url() else {
             return;
         };
         let mut conn = crate::connect(&url).await.unwrap();

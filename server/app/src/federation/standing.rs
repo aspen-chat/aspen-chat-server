@@ -1067,8 +1067,7 @@ mod tests {
     #[tokio::test]
     async fn a_home_whose_users_stay_due_leaves_room_for_others() {
         use diesel_async::SimpleAsyncConnection;
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let mut conn = crate::database::connect(&url).await.unwrap();

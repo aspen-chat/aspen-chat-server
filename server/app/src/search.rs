@@ -968,8 +968,7 @@ mod tests {
     /// committed; without one it checks nothing.
     #[tokio::test]
     async fn each_way_of_reading_finds_what_passes_and_nothing_else() {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let mut conn = crate::database::connect(&url).await.unwrap();

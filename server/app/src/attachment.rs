@@ -992,8 +992,7 @@ mod essence_tests {
     /// nothing. The database reads each declared type as `essence` does.
     #[tokio::test]
     async fn the_database_reads_an_essence_as_the_server_does() {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let mut conn = crate::database::connect(&url).await.unwrap();

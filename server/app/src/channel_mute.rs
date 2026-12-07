@@ -283,8 +283,7 @@ mod tests {
     /// committed; without one it checks nothing.
     #[tokio::test]
     async fn a_channel_is_muted_by_its_own_setting_else_by_its_category() {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         const USER: &str = "01900000-0000-7000-8000-000000000001";

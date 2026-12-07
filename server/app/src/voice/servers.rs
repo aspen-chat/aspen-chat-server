@@ -922,8 +922,7 @@ mod tests {
     #[tokio::test]
     async fn a_change_of_nothing_answers_the_server_as_it_stands() {
         use diesel_async::SimpleAsyncConnection;
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let config: crate::aspen_config::AspenConfig = config::Config::builder()

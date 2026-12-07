@@ -476,8 +476,7 @@ mod tests {
     async fn growth_steps_begin_at_utc_midnights_whatever_the_connections_time_zone() {
         use chrono::{Duration, NaiveTime, Utc};
         use diesel_async::{AsyncConnection, SimpleAsyncConnection};
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let mut conn = crate::database::connect(&url).await.unwrap();

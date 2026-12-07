@@ -939,8 +939,7 @@ mod tests {
     #[tokio::test]
     async fn a_drainer_given_up_runs_again_and_a_job_gone_is_told_from_one_waiting() {
         use diesel_async::SimpleAsyncConnection;
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let mut conn = crate::database::connect(&url).await.unwrap();

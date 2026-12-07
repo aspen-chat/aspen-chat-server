@@ -1791,10 +1791,7 @@ mod database_tests {
     /// committed, with an author and a channel; `None` without one, when the test checks
     /// nothing.
     async fn connection() -> Option<AsyncPgConnection> {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
-            return None;
-        };
+        let url = crate::database::test_database_url()?;
         let mut conn = crate::database::connect(&url).await.unwrap();
         conn.begin_test_transaction().await.unwrap();
         conn.batch_execute(&format!(

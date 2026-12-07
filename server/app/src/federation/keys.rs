@@ -449,8 +449,7 @@ mod tests {
     #[tokio::test]
     async fn a_key_long_in_use_stays_in_the_document_for_the_window_after_it_is_replaced() {
         use diesel_async::SimpleAsyncConnection;
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let mut conn = crate::database::connect(&url).await.unwrap();

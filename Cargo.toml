@@ -9,6 +9,7 @@ exclude = [
   "plugins/word_filter",
   "plugins/forum",
   "plugins/calendar",
+  "plugins/blackjack",
 ]
 default-members = ["server"]
 
