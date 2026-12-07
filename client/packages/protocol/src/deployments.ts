@@ -28,6 +28,11 @@ export interface DeploymentsOptions {
   client: (domain: string) => AspenClient;
   /** Makes the sync for another deployment's client. */
   sync: (client: AspenClient) => AspenSync;
+  /**
+   * Told of each sync `sync` made once it is stopped for good: its deployment was left, its
+   * session there ended, or every deployment was let go of. A sync is never started again.
+   */
+  syncStopped?: (sync: AspenSync) => void;
   now?: () => number;
 }
 
@@ -266,8 +271,7 @@ export class Deployments {
     if (entry.leaving || this.#entries.get(entry.domain) !== entry) {
       return;
     }
-    entry.sync?.stop();
-    entry.sync = null;
+    this.#stopSync(entry);
     if (this.#now() - entry.lastAcquiredAt < REACQUIRE_INTERVAL_MS) {
       entry.status = "failed";
       entry.problem ??= "signed out";
@@ -279,9 +283,19 @@ export class Deployments {
 
   #close(entry: Entry): void {
     entry.unsubscribe();
-    entry.sync?.stop();
+    this.#stopSync(entry);
     this.#entries.delete(entry.domain);
     this.#publish();
+  }
+
+  #stopSync(entry: Entry): void {
+    const sync = entry.sync;
+    if (sync === null) {
+      return;
+    }
+    entry.sync = null;
+    sync.stop();
+    this.#options.syncStopped?.(sync);
   }
 
   #view(entry: Entry): ForeignDeployment {

@@ -56,7 +56,10 @@ Each deployment has:
 - its own `AspenSync`, which shares the home's `PreferenceStore`, since preferences are the user's
   and kept at home
 
-`DeploymentsProvider` owns them, under the home's `SyncProvider`.
+`DeploymentsProvider` owns them, under the home's `SyncProvider`. A sync is stopped for good when
+its deployment is left, its session there ends (a new session gets a new sync), or the provider
+unmounts; `Deployments` then says so (`syncStopped`), and the provider stops watching that sync's
+uploads (`guardSending`, `tellUploadFailures`), so nothing keeps a stopped sync.
 
 ### Each deployment's clock
 

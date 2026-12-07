@@ -54,9 +54,9 @@ export function DeploymentsProvider({
 }) {
   const home = useHomeClient();
   const account = useAccount();
-  // Each deployment's uploads are watched while it is signed in to (`guardSending`,
-  // `tellUploadFailures`).
-  const [guards] = useState<(() => void)[]>(() => []);
+  // Each deployment's uploads are watched while its sync runs (`guardSending`,
+  // `tellUploadFailures`), by the sync.
+  const [guards] = useState(() => new Map<AspenSync, () => void>());
   const hub = useMemo(
     () =>
       new Deployments({
@@ -85,8 +85,17 @@ export function DeploymentsProvider({
             },
           });
           made.sync = sync;
-          guards.push(guardSending(sync), tellUploadFailures(sync));
+          const stopGuard = guardSending(sync);
+          const stopTelling = tellUploadFailures(sync);
+          guards.set(sync, () => {
+            stopGuard();
+            stopTelling();
+          });
           return sync;
+        },
+        syncStopped: (sync) => {
+          guards.get(sync)?.();
+          guards.delete(sync);
         },
       }),
     [home, homeSync, guards, account],
@@ -95,9 +104,6 @@ export function DeploymentsProvider({
     void hub.start();
     return () => {
       hub.stop();
-      for (const stop of guards.splice(0)) {
-        stop();
-      }
     };
   }, [hub, guards]);
   // The home says the user is in a DM on another deployment: sign in there if this device is
