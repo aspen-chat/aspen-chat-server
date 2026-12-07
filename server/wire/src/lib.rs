@@ -22,6 +22,7 @@ pub const API_PREFIX: &str = "/api/v1";
 
 pub mod attachment;
 pub mod bot_command;
+pub mod bulk_ban;
 pub mod channel;
 pub mod deployment;
 pub mod ephemeral;
@@ -249,6 +250,8 @@ id_type!(NewsletterPostId);
 id_type!(SavedMessageId);
 id_type!(IdentityProviderId);
 id_type!(UserIdentityId);
+// A bulk ban (`app::bulk_ban`), the id of the job that carries it out.
+id_type!(BulkBanId);
 
 /// Deserializes `Option<Option<T>>` for JSON Merge Patch fields. Plain serde folds a JSON `null`
 /// into the outer `None`, which would make "clear this field" indistinguishable from "leave it

@@ -22,6 +22,7 @@ pub mod ban;
 pub mod block;
 pub mod bot;
 pub mod bot_command;
+pub mod bulk_ban;
 pub mod category;
 pub mod category_collapse;
 pub mod category_mute;
@@ -128,6 +129,7 @@ pub const TAG_META: &str = "meta";
         message::MessageHolding,
         dm::DmInclude,
         block::BlockInclude,
+        bulk_ban::BulkBanInclude,
         channel::ManaSenderInclude,
         poll::PollInclude,
         poll::PollOption,
@@ -143,7 +145,7 @@ pub const TAG_META: &str = "meta";
         (name = TAG_COMMUNITIES, description = "Communities and their membership"),
         (name = TAG_ROLES, description = "Roles and permissions in a community: roles, who holds them, channel and category overrides, removing members, and ownership"),
         (name = TAG_CUSTOM_EMOJI, description = "A community's own emoji: listing, adding, renaming, and removing them"),
-        (name = TAG_BANS, description = "Bans from a community: listing, banning, and lifting"),
+        (name = TAG_BANS, description = "Bans from a community: listing, banning, lifting, and banning many at once"),
         (name = TAG_REPORTS, description = "Reports of messages and profiles to the deployment's moderators, their review, and the categories they are made in"),
         (name = TAG_CATEGORIES, description = "Groupings of channels inside a community"),
         (name = TAG_CHANNELS, description = "Text and voice channels, threads, and DMs"),
@@ -297,6 +299,9 @@ fn api_routes() -> OpenApiRouter<GlobalServerContext> {
         .routes(routes!(role::list_roles, role::create_role))
         .routes(routes!(ban::read_community_bans))
         .routes(routes!(ban::ban_community_member, ban::lift_community_ban))
+        .routes(routes!(bulk_ban::read_community_bulk_ban_candidates))
+        .routes(routes!(bulk_ban::bulk_ban_community_members))
+        .routes(routes!(bulk_ban::read_bulk_ban))
         .routes(routes!(
             custom_emoji::read_emoji,
             custom_emoji::create_emoji
@@ -416,6 +421,8 @@ fn api_routes() -> OpenApiRouter<GlobalServerContext> {
         .routes(routes!(admin::list_communities))
         .routes(routes!(admin::get_community_reach))
         .routes(routes!(admin::take_down_community))
+        .routes(routes!(bulk_ban::read_deployment_bulk_ban_candidates))
+        .routes(routes!(bulk_ban::bulk_ban_from_deployment))
         .routes(routes!(
             admin::list_registration_invites,
             admin::create_registration_invite

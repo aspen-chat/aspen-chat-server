@@ -28,6 +28,7 @@ pub mod benchmark;
 pub mod block;
 pub mod bot;
 pub mod bot_command;
+pub mod bulk_ban;
 pub mod category;
 pub mod category_collapse;
 pub mod category_mute;
@@ -123,7 +124,7 @@ pub use error::Result;
 
 // The helper macros and IDs are `aspen_wire`'s, named here as they always are.
 pub use aspen_wire::{
-    AnnotationId, AttachmentId, CategoryId, ChannelId, CommunityId, CustomEmojiId,
+    AnnotationId, AttachmentId, BulkBanId, CategoryId, ChannelId, CommunityId, CustomEmojiId,
     DeploymentRoleId, FederationKeyId, HeldMessageId, IconId, IdentityProviderId,
     LinkPreviewImageId, MessageId, NewsletterPostId, PasskeyId, PluginNoticeId, PollId, PushKeyId,
     PushSubscriptionId, ReportCaseId, ReportCategoryId, ReportId, RoleId, SavedMessageId, UserId,

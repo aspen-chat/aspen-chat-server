@@ -18,6 +18,8 @@ and the deployment settings hold what its administrators decide.
 - [The Privacy Policy and Terms of Use](deployment-documents.md): what the deployment publishes for
   anyone to read, and who may change it.
 - [Bans from the deployment](deployment-bans.md): banning anyone from the whole deployment.
+- [Bulk bans](../roles-and-permissions/bulk-bans.md): banning many accounts at once by when they
+  were made, from the dashboard's Users.
 - [Community takedowns](community-takedowns.md): deleting a community from the dashboard, hiding or
   erasing what it held, and banning its members.
 - [Design notes](design-notes.md): why it works this way.

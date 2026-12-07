@@ -145,4 +145,5 @@ pub static MIGRATIONS: &[&dyn Migration] = &[
     &migrations::m20261119_173448_attempt_count::M,
     &migrations::m20261124_055144_svg_previews::M,
     &migrations::m20261204_003407_join_token_key_ml_dsa::M,
+    &migrations::m20261207_033233_bulk_bans::M,
 ];

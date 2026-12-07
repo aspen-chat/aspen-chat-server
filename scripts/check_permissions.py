@@ -2587,6 +2587,131 @@ def ban_deletions(world: World, check: Checks) -> None:
           stack.status("GET", f"/messages/{in_hidden}", token=world.owner["token"]) == 200)
 
 
+def server_now(stack: Deployment) -> str:
+    """The database's clock, which stamps join times, as an RFC 3339 instant."""
+    return stack.sql("SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')").strip()
+
+
+def bulk_ban_settled(stack: Deployment, ban: str, token: str) -> dict:
+    """The bulk ban `ban` once its job has ended, or as it stands when it never does."""
+    read: dict = {}
+
+    def ended() -> bool:
+        nonlocal read
+        read = stack.api("GET", f"/bulk-bans/{ban}", token=token)
+        return read.get("status") != "running"
+
+    eventually(ended)
+    return read
+
+
+def community_bulk_bans(world: World, check: Checks) -> None:
+    say("a bulk ban picks members by when they joined, bans as single bans would, and keeps both devices told")
+    stack, member = world.stack, world.member
+    start = server_now(stack)
+    raiders = [world.recruit(f"raider{n}") for n in range(3)]
+    window = f"/communities/{world.community}/bulk-ban-candidates?from={start}&include=users"
+    check("a member without Ban members reads no preview",
+          stack.status("GET", window, token=member["token"]) == 403)
+    check("and bans no one", stack.status("POST", f"/communities/{world.community}/bulk-bans",
+                                          {"users": [raiders[0]["id"]]}, member["token"]) == 403)
+    banners = world.role("BulkBanners", ["banMembers"])
+    world.give(banners)
+    picked = stack.api("GET", window, token=member["token"])
+    check("the preview names those who joined in the window, none passed over",
+          sorted(c["user"] for c in picked["data"]) == sorted(r["id"] for r in raiders)
+          and all(c.get("skip") is None for c in picked["data"]) and picked["nextCursor"] is None, picked)
+    check("with their accounts sideloaded and the cap named",
+          {u["id"] for u in picked["included"].get("users", [])} >= {r["id"] for r in raiders}
+          and picked["maxAccounts"] == 1000, picked)
+    everyone = stack.api("GET", f"/communities/{world.community}/bulk-ban-candidates?from=2000-01-01T00:00:00Z",
+                         token=member["token"])["data"]
+    skips = {c["user"]: c.get("skip") for c in everyone}
+    check("a window from before the community says why the owner and the caller are passed over",
+          skips.get(world.owner["id"]) == "owner" and skips.get(member["id"]) == "caller", skips)
+    check("a deletion window takes Manage messages besides",
+          stack.status("POST", f"/communities/{world.community}/bulk-bans",
+                       {"users": [raiders[0]["id"]], "deleteMessagesSeconds": 3600}, member["token"]) == 403)
+    check("and more than a thousand accounts are refused",
+          stack.status("POST", f"/communities/{world.community}/bulk-bans",
+                       {"users": [str(uuid.uuid4()) for _ in range(1001)]}, member["token"]) == 400)
+    other_device = stack.events(member["token"])
+    other_device.gather(0.5)
+    raider_stream = stack.events(raiders[0]["token"])
+    raider_stream.gather(0.5)
+    world.stream.gather(0.2)
+    status, text = stack.request("POST", f"/communities/{world.community}/bulk-bans",
+                                 {"users": [r["id"] for r in raiders] + [world.owner["id"]],
+                                  "reason": "raid"}, member["token"])
+    begun = json.loads(text) if text else {}
+    check("asking for it answers 202 with the bulk ban as it begins",
+          status == 202 and begun.get("status") == "running" and begun.get("total") == 4, (status, text[:300]))
+    ended = bulk_ban_settled(stack, begun["id"], member["token"])
+    check("its job bans the raiders and passes over the owner",
+          (ended["status"], ended["banned"], ended["skipped"]) == ("done", 3, 1), ended)
+    check("only the one who asked can read it",
+          stack.status("GET", f"/bulk-bans/{begun['id']}", token=world.owner["token"]) == 404)
+    for name, stream in (("the device that asked", world.stream), ("another device open throughout", other_device)):
+        stream.gather(1.0)
+        heard = stream.events
+        told = of(heard, "bulkBanChanged")
+        check(f"{name} hears how it went, ending where a fresh read does",
+              bool(told) and told[-1]["bulkBan"] == ended, told[-2:])
+        banned_heard = {e["user"] for e in of(heard, "communityBan", type="create")}
+        check(f"{name} hears each ban", banned_heard >= {r["id"] for r in raiders}, banned_heard)
+    raider_stream.gather(1.0)
+    check("a banned raider hears they left", bool(of(raider_stream.events, "userCommunity", type="delete",
+                                                     community=world.community))
+          or bool(of(raider_stream.events, "community", type="delete", id=world.community)),
+          [e.get("serverEvent") for e in raider_stream.events][-5:])
+    check("and can no longer read the community",
+          stack.status("GET", f"/communities/{world.community}", token=raiders[0]["token"]) in (403, 404))
+    bans = stack.api("GET", f"/communities/{world.community}/bans", token=member["token"])["data"]
+    check("a fresh read of the bans names them, with the reason",
+          {b["user"] for b in bans if b.get("reason") == "raid"} == {r["id"] for r in raiders}, bans)
+    world.as_owner("DELETE", f"/communities/{world.community}/members/{member['id']}/roles/{banners}")
+    check("losing Ban members takes the preview away",
+          stack.status("GET", window, token=member["token"]) == 403)
+    check("and the bulk ban", stack.status("POST", f"/communities/{world.community}/bulk-bans",
+                                           {"users": [world.owner["id"]]}, member["token"]) == 403)
+
+
+def deployment_bulk_bans(world: World, check: Checks) -> None:
+    say("a bulk ban from the dashboard picks accounts by when they were made and bans them from the deployment")
+    stack, member = world.stack, world.member
+    start = server_now(stack)
+    raiders = [world.account(f"made{n}") for n in range(2)]
+    window = f"/admin/bulk-ban-candidates?from={start}&include=users"
+    check("someone with no deployment permission reads no preview",
+          stack.status("GET", window, token=member["token"]) == 403)
+    stack.command("admin", "grant", world.owner["name"])
+    stack.command("admin", "allow", "banUsers")
+    picked = {c["user"]: c.get("skip") for c in world.as_owner("GET", window)["data"]}
+    check("the preview names the accounts made in the window",
+          all(picked.get(r["id"], "absent") is None for r in raiders), picked)
+    owner_stream = stack.events(world.owner["token"])
+    owner_stream.gather(0.5)
+    status, text = stack.request("POST", "/admin/bulk-bans",
+                                 {"users": [r["id"] for r in raiders] + [world.owner["id"]]},
+                                 world.owner["token"])
+    begun = json.loads(text) if text else {}
+    check("asking for it answers 202", status == 202 and begun.get("community") is None, (status, text[:300]))
+    ended = bulk_ban_settled(stack, begun["id"], world.owner["token"])
+    check("its job bans them and passes over the caller",
+          (ended["status"], ended["banned"], ended["skipped"]) == ("done", 2, 1), ended)
+    told = of(owner_stream.gather(1.0), "bulkBanChanged")
+    check("the caller's open device hears it end as a fresh read has it",
+          bool(told) and told[-1]["bulkBan"] == ended, told[-2:])
+    check("a banned account cannot sign in", all(
+        stack.status("POST", "/auth/login", {"username": r["name"], "password": PASSWORD}) == 403 for r in raiders))
+    for raider in raiders:
+        world.as_owner("DELETE", f"/admin/users/{raider['id']}/ban")
+    stack.command("admin", "deny", "banUsers")
+    check("without Ban users the dashboard bans no one in bulk",
+          stack.status("POST", "/admin/bulk-bans", {"users": [member["id"]]}, world.owner["token"]) == 403)
+    stack.command("admin", "revoke", world.owner["name"])
+
+
 def community_takedowns(world: World, check: Checks) -> None:
     say("taking a community down from the dashboard: deleted at once, its members banned, its contents erased")
     stack, member = world.stack, world.member
@@ -4357,7 +4482,7 @@ SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_an
              poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, attachments,
              operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, channel_online, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
              passkeys,
-             nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, bot_transfers, moderator_ranks, ban_deletions, community_takedowns, job_preview, dm_reads, frequent_emoji, emoji_deletions,
+             nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, bot_transfers, moderator_ranks, ban_deletions, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
              group_dm_moderators, plugins, profile_annotations, calendar_channels, blackjack_tables, plugin_removal, email, invite_previews,
              deleted_communities, previews, icons, uploads, saved_messages, thread_follows, activity_feed, activity_views,
              marking_unread, join_messages, identity_providers, sent_files, invite_codes, usernames, large_communities,

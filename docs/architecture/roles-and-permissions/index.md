@@ -11,6 +11,7 @@ and channel and category overrides adjust channel permissions where they apply.
 | Managing roles        | `app::role`                                                            |
 | HTTP                  | `api::role`, `api::ban`                                                |
 | Bans                  | `app::ban`, table `community_ban`                                      |
+| Bulk bans             | `app::bulk_ban`, table `bulk_ban`                                      |
 | Visibility of lists   | `app::visibility::Visibility`                                          |
 | Client resolver       | `client/packages/protocol/src/permissions.ts`                          |
 | Shared test cases     | `spec/permission_vectors.json`                                         |
@@ -29,6 +30,8 @@ Both resolvers run the cases in `spec/permission_vectors.json`. Change the three
   channels, and invites.
 - [Role colours](role-colours.md): a role's hue and showing it apart.
 - [Bans](bans.md): banning, lifting, and deleting recent messages.
+- [Bulk bans](bulk-bans.md): banning many at once by when they joined, from a community or the
+  deployment, a preview first and a job after.
 - [Large communities](large-communities.md): what changes when a community grows past the
   deployment's threshold: Mention everyone, its channels' default notifications, and the message
   announcing both.

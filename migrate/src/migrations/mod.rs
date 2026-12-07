@@ -145,3 +145,4 @@ pub mod m20261119_172748_used_once;
 pub mod m20261119_173448_attempt_count;
 pub mod m20261124_055144_svg_previews;
 pub mod m20261204_003407_join_token_key_ml_dsa;
+pub mod m20261207_033233_bulk_bans;

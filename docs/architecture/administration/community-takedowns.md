@@ -52,8 +52,12 @@ Every member whose account stands, except:
 - the moderator;
 - the system account;
 - anyone banned already, whose ban stands as it was;
-- anyone of the deployment's own people (not a bot, not from elsewhere) holding a deployment role at
-  or above the moderator's highest, as a ban of one person ranks.
+- anyone ranked at or above the moderator, as a ban of one person ranks (`require_above`): a
+  person's rank is their highest deployment role's position, 0 for someone who holds none, and
+  always 0 for a bot or someone from elsewhere (`deployment::RANK_SQL`).
+
+`user_ban::skip_sql` decides it, the statement a [bulk ban](../roles-and-permissions/bulk-bans.md)
+from the dashboard says why it passes someone over by.
 
 `GET .../reach` counts the members (`members`) and those (`bannable`) in one statement over the
 community's memberships.

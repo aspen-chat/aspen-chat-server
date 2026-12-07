@@ -25,6 +25,9 @@ alike.
 | `deleteMessagesSeconds` | 3600 or 86400. Their messages anywhere on the deployment, DMs included, from the last hour or day go with the ban. Takes Remove content besides |
 | `withOwner`             | For a bot: ban its owner too                                                                                                                    |
 
+Many accounts can be banned at once, picked by when they were made: see
+[Bulk bans](../roles-and-permissions/bulk-bans.md).
+
 ## Who may ban
 
 - Both banning and lifting take Ban users.

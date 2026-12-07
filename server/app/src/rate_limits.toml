@@ -396,6 +396,23 @@ endpoints = [
 ]
 limits = { ip = { requests = 120, per_seconds = 60, burst = 60, bucket = "meta" } }
 
+# A bulk ban's preview reads a window a page at a time, up to a thousand accounts in about ten
+# pages, and a moderator narrowing the window reads it again: counted apart from the groups'
+# buckets, so reading never spends what banning and shaping need.
+[rate_limits.endpoints."GET /communities/{community}/bulk-ban-candidates"]
+user = { requests = 120, per_seconds = 60, burst = 40 }
+
+[rate_limits.endpoints."GET /admin/bulk-ban-candidates"]
+user = { requests = 120, per_seconds = 60, burst = 40 }
+
+# Each bulk ban bans up to a thousand accounts, a job's worth of work: a raid takes one, or a
+# few as its stragglers arrive.
+[rate_limits.endpoints."POST /communities/{community}/bulk-bans"]
+user = { requests = 10, per_seconds = 600, burst = 5 }
+
+[rate_limits.endpoints."POST /admin/bulk-bans"]
+user = { requests = 10, per_seconds = 600, burst = 5 }
+
 # A card's button calls its plugin as the person who pressed it.
 [rate_limits.endpoints."POST /messages/{message}/card/buttons/{button}"]
 user = { requests = 60, per_seconds = 60, burst = 20, bucket = "plugin_routes" }

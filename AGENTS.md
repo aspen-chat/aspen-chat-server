@@ -1044,7 +1044,7 @@ a NATS stream or subject, or a client package updates them in the same commit.
   the job that posts each at its time, giving one another time, waiting in a busy channel's mana
   queue without expiring, and failed ones kept for their author
 - `docs/architecture/roles-and-permissions/index.md` — community permissions, roles, overrides,
-  ranking, bans, large communities, and member search
+  ranking, bans and bulk bans, large communities, and member search
 - `docs/architecture/ul/index.md` — Ultra Lite (`aspen-ul`): a whole deployment in one program, its
   bundled PostgreSQL, the in-process bus, store, and voice server, and its data directory
 - `docs/architecture/web-client/index.md` — the web client every API server serves at `public_url`,

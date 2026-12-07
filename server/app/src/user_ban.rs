@@ -51,6 +51,23 @@ pub fn shut_out() -> diesel::expression::SqlLiteral<Bool> {
     diesel::dsl::sql::<Bool>(SHUT_OUT_SQL)
 }
 
+/// Why a ban from the deployment by the account `banner` (an SQL expression, such as a bound
+/// parameter), whose highest deployment role is at `rank`, passes over the `"user"` row in a
+/// query, as `wire::bulk_ban::BulkBanSkip`'s name, or `NULL` when it reaches them: the system
+/// account, the banner, anyone banned already, and anyone ranked at or above the banner
+/// (`deployment::RANK_SQL`), as [`ban_one`] ranks them. A community takedown and a bulk
+/// ban from the dashboard choose whom to ban by it.
+pub fn skip_sql(banner: &str, rank: &str) -> String {
+    format!(
+        r#"(CASE WHEN "user".system THEN 'systemAccount'
+            WHEN "user".id = {banner} THEN 'caller'
+            WHEN {BANNED_SQL} THEN 'alreadyBanned'
+            WHEN {rank_of_user} >= {rank} THEN 'outranks'
+            END)"#,
+        rank_of_user = crate::deployment::RANK_SQL
+    )
+}
+
 /// A ban as it stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserBan {
@@ -184,7 +201,7 @@ pub async fn ban_user(
 /// Bans one person inside the caller's transaction, adding to `outcome`. Returns a bot's owner.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn ban_one(
-    state: &GlobalServerContext,
+    state: &impl crate::events::Publishing,
     conn: &mut AsyncPgConnection,
     access: &DeploymentAccess,
     target: UserId,

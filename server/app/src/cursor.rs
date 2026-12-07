@@ -30,6 +30,12 @@ pub enum List {
     Activity,
     /// A community's bans (`ban::read_bans`).
     Bans,
+    /// The members of a community who joined in a window, for a bulk ban
+    /// (`bulk_ban::community_candidates`).
+    CommunityBulkBanCandidates,
+    /// The accounts made on the deployment in a window, for a bulk ban
+    /// (`bulk_ban::deployment_candidates`).
+    DeploymentBulkBanCandidates,
     /// Someone's DMs, as they or the dashboard read them (`dm::list_dms`).
     Dms,
     /// The record of file offers, everyone's or one person's (`file_transfer::read_log`).

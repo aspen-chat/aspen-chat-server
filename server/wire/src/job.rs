@@ -156,6 +156,9 @@ pub enum JobKind {
     TakeDownCommunity,
     /// Delivering one notice to another deployment (`app::federation::notices`).
     DeliverNotice,
+    /// Banning the accounts a bulk ban names, from a community or the deployment, as a ban of
+    /// each one person would (`app::bulk_ban`).
+    BulkBan,
 }
 
 crate::wire_name_traits!(JobKind);

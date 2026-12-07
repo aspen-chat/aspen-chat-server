@@ -210,6 +210,7 @@ pub fn expected_kind(event: &ServerEvent) -> ScopeKind {
         | ServerEvent::HeldMessageCancelled { .. }
         | ServerEvent::HeldMessageChanged { .. }
         | ServerEvent::ScheduledMessageChanged { .. }
+        | ServerEvent::BulkBanChanged { .. }
         | ServerEvent::PollVotesChanged { .. }
         | ServerEvent::ForeignDeploymentsChanged { .. } => ScopeKind::User,
         ServerEvent::User(_)
@@ -774,6 +775,9 @@ pub fn rechecks_of(event: &ServerEvent, scope: &EventScope) -> Vec<Recheck> {
         | ServerEvent::HeldMessageCancelled { .. }
         | ServerEvent::HeldMessageChanged { .. }
         | ServerEvent::ScheduledMessageChanged { .. }
+        // A bulk ban's progress changes nothing; each ban it makes is announced, and rechecked,
+        // as a ban of one person is.
+        | ServerEvent::BulkBanChanged { .. }
         // Which answers are a voter's, and which deployments a user signs in to, change what
         // nobody may do here.
         | ServerEvent::PollVotesChanged { .. }

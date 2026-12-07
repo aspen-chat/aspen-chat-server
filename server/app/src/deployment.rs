@@ -102,6 +102,13 @@ pub async fn require_outranks(
     deployment_access(conn, actor).await?.require_above(theirs)
 }
 
+/// The rank (`DeploymentAccess::rank`) of the `"user"` row in a query, as [`deployment_access`]
+/// reckons it: their highest deployment role's position, or 0 for someone who holds none, and
+/// always 0 for a bot or a user of another deployment.
+pub const RANK_SQL: &str = r#"(CASE WHEN "user".bot OR "user".home_domain IS NOT NULL THEN 0
+    ELSE COALESCE((SELECT max(dr.position) FROM user_deployment_role udr
+        JOIN deployment_role dr ON dr.id = udr.role WHERE udr."user" = "user".id), 0) END)"#;
+
 /// What `user` may do across the deployment. Only this deployment's own people hold deployment
 /// roles (`deployment_role::ensure_may_hold`); a bot or a user of another deployment holds none,
 /// whatever rows say.

@@ -8,7 +8,7 @@ use crate::context::GlobalServerContext;
 use crate::cursor::{List, Paged};
 use crate::events::{EventScope, publish_event};
 use crate::moderation_log::{ModerationAction, log_moderation};
-use crate::permissions::{Permissions, community_access, require_member};
+use crate::permissions::{CommunityAccess, Permissions, community_access, require_member};
 use crate::t;
 use crate::visibility::Visibility;
 use crate::{CommunityId, UserId};
@@ -208,6 +208,53 @@ pub fn validate(request: &BanRequest) -> crate::Result<(Option<String>, Option<D
     Ok((reason, until))
 }
 
+/// How a ban by `access` ranks against the person it would ban: whether it is refused, and
+/// otherwise which of its parts are moderation, which must also outrank them on the deployment
+/// (`deployment::require_outranks`) and is logged. Both a ban of one person and a bulk ban's
+/// preview decide by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ranking {
+    /// The owner, whom no ban reaches.
+    Owner,
+    /// A member whose highest role is at or above the banner's rank.
+    Outranked,
+    Allowed {
+        /// Banning them is moderation: the banner's roles do not allow Ban members over them.
+        ban_moderated: bool,
+        /// Deleting their messages is moderation: the banner's roles do not allow Manage
+        /// messages.
+        delete_moderated: bool,
+    },
+}
+
+/// The person a ban would reach, as the community knows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BanTarget {
+    pub owner: bool,
+    /// Their highest role's position (`CommunityAccess::role_rank`) while they are a member;
+    /// `None` for someone who is not.
+    pub role_rank: Option<i32>,
+}
+
+/// How a ban by `access` of `target` ranks, deleting their recent messages when `deleting`.
+pub(crate) fn ranking(access: &CommunityAccess, target: BanTarget, deleting: bool) -> Ranking {
+    if target.owner {
+        return Ranking::Owner;
+    }
+    // Someone still a member must rank below the banner; someone who has left may be banned by
+    // their id whatever they held.
+    let by_rank = match target.role_rank {
+        Some(rank) if rank >= access.rank() => return Ranking::Outranked,
+        Some(rank) => rank < access.role_rank(),
+        None => true,
+    };
+    Ranking::Allowed {
+        ban_moderated: access.moderator
+            && !(access.member_permissions.contains(Permissions::BAN_MEMBERS) && by_rank),
+        delete_moderated: deleting && access.moderating(Permissions::MANAGE_MESSAGES),
+    }
+}
+
 /// Bans `member` from the community: their membership ends as removal ends it, a ban that
 /// stood is replaced, and, asked to, their messages in the community from the last hour or day
 /// are deleted. Someone who has already left may be banned too, by their id.
@@ -221,125 +268,150 @@ pub async fn ban_member(
     let (reason, until) = validate(request)?;
     let mut conn = state.connection_pool.get().await?;
     conn.transaction(|conn| {
+        let reason = reason.clone();
         async move {
             let access = require_member(conn.as_mut(), caller, community).await?;
             access.require(Permissions::BAN_MEMBERS)?;
-            if member == caller {
-                return Err(crate::Error::Validation(t!("banSelf")));
-            }
-            // Someone still a member must rank below the banner; the owner never may be
-            // banned, member or not.
-            let theirs = community_access(conn.as_mut(), member, community).await?;
-            let by_rank = match &theirs {
-                Some(theirs) if theirs.owner => {
-                    return Err(crate::Error::Forbidden(t!("banOwner")));
-                }
-                Some(theirs) if theirs.member => {
-                    access.require_above(theirs.role_rank())?;
-                    theirs.role_rank() < access.role_rank()
-                }
-                _ => true,
-            };
-            if access.moderator
-                && !(access.member_permissions.contains(Permissions::BAN_MEMBERS) && by_rank)
-            {
-                crate::deployment::require_outranks(conn.as_mut(), caller, member).await?;
+            ban_with(
+                state,
+                conn.as_mut(),
+                &access,
+                member,
+                reason,
+                until,
+                request.delete_messages_seconds,
+            )
+            .await
+        }
+        .scope_boxed()
+    })
+    .await
+}
+
+/// Bans `member` from `access`'s community inside the caller's transaction, for a banner whose
+/// Ban members the caller has checked: the rest of what [`ban_member`] does, which a bulk ban
+/// does for each person it names (`app::bulk_ban`). `until` is when the ban ends, already
+/// worked out from its duration.
+pub(crate) async fn ban_with(
+    state: &impl crate::events::Publishing,
+    conn: &mut AsyncPgConnection,
+    access: &CommunityAccess,
+    member: UserId,
+    reason: Option<String>,
+    until: Option<DateTime<Utc>>,
+    delete_messages_seconds: Option<u32>,
+) -> crate::Result<Banned> {
+    let caller = access.user;
+    let community = access.community;
+    if member == caller {
+        return Err(crate::Error::Validation(t!("banSelf")));
+    }
+    if delete_messages_seconds.is_some() && !access.has(Permissions::MANAGE_MESSAGES) {
+        return Err(crate::permissions::missing(Permissions::MANAGE_MESSAGES));
+    }
+    let theirs = community_access(conn, member, community).await?;
+    let target = BanTarget {
+        owner: theirs.as_ref().is_some_and(|theirs| theirs.owner),
+        role_rank: theirs
+            .as_ref()
+            .filter(|theirs| theirs.member)
+            .map(CommunityAccess::role_rank),
+    };
+    let (ban_moderated, delete_moderated) =
+        match ranking(access, target, delete_messages_seconds.is_some()) {
+            Ranking::Owner => return Err(crate::Error::Forbidden(t!("banOwner"))),
+            Ranking::Outranked => return Err(crate::Error::Forbidden(t!("permissionRank"))),
+            Ranking::Allowed {
+                ban_moderated,
+                delete_moderated,
+            } => (ban_moderated, delete_moderated),
+        };
+    if ban_moderated || delete_moderated {
+        crate::deployment::require_outranks(conn, caller, member).await?;
+    }
+    if ban_moderated {
+        log_moderation(
+            conn,
+            caller,
+            ModerationAction::BanMember,
+            Some(community),
+            None,
+            Some(member.0.to_string()),
+        )
+        .await?;
+    }
+    let deleted = match delete_messages_seconds {
+        None => 0,
+        Some(window) => {
+            if delete_moderated {
                 log_moderation(
-                    conn.as_mut(),
+                    conn,
                     caller,
-                    ModerationAction::BanMember,
+                    ModerationAction::DeleteRecentMessages,
                     Some(community),
                     None,
                     Some(member.0.to_string()),
                 )
                 .await?;
             }
-            let deleted = match request.delete_messages_seconds {
-                None => 0,
-                Some(window) => {
-                    if !access.has(Permissions::MANAGE_MESSAGES) {
-                        return Err(crate::permissions::missing(Permissions::MANAGE_MESSAGES));
-                    }
-                    if access.moderating(Permissions::MANAGE_MESSAGES) {
-                        crate::deployment::require_outranks(conn.as_mut(), caller, member).await?;
-                        log_moderation(
-                            conn.as_mut(),
-                            caller,
-                            ModerationAction::DeleteRecentMessages,
-                            Some(community),
-                            None,
-                            Some(member.0.to_string()),
-                        )
-                        .await?;
-                    }
-                    let since = Utc::now() - Duration::seconds(i64::from(window));
-                    // Only where the banner may view, as deleting one by one would allow.
-                    let visible = Visibility::load_on(conn.as_mut(), caller, &[community]).await?;
-                    crate::message::queue_deletion_of_recent(
-                        conn.as_mut(),
-                        Some(&visible),
-                        member,
-                        since,
-                    )
-                    .await?
-                }
-            };
-            let row = CommunityBanRow {
+            let since = Utc::now() - Duration::seconds(i64::from(window));
+            // Only where the banner may view, as deleting one by one would allow.
+            let visible = Visibility::load_on(conn, caller, &[community]).await?;
+            crate::message::queue_deletion_of_recent(conn, Some(&visible), member, since).await?
+        }
+    };
+    let row = CommunityBanRow {
+        community,
+        user: member,
+        banned_by: Some(caller),
+        reason,
+        banned_at: Utc::now(),
+        until,
+    };
+    // One statement makes the ban or replaces the one standing, and says which, so two bans of
+    // one member at once both succeed, the later one standing.
+    let made: bool = diesel::insert_into(community_ban::table)
+        .values(&row)
+        .on_conflict((community_ban::community, community_ban::user))
+        .do_update()
+        .set((
+            community_ban::banned_by.eq(row.banned_by),
+            community_ban::reason.eq(&row.reason),
+            community_ban::banned_at.eq(row.banned_at),
+            community_ban::until.eq(row.until),
+        ))
+        .returning(diesel::dsl::sql::<diesel::sql_types::Bool>("xmax = 0"))
+        .get_result(conn)
+        .await?;
+    let replaced = !made;
+    if replaced {
+        // A ban's record does not change in place: the one that stood goes, and the new one is
+        // announced whole.
+        publish_event(
+            state,
+            conn,
+            EventScope::Community(community),
+            &ServerEvent::CommunityBan(CommunityBanEvent::Delete {
                 community,
                 user: member,
-                banned_by: Some(caller),
-                reason,
-                banned_at: Utc::now(),
-                until,
-            };
-            // One statement makes the ban or replaces the one standing, and says which, so
-            // two bans of one member at once both succeed, the later one standing.
-            let made: bool = diesel::insert_into(community_ban::table)
-                .values(&row)
-                .on_conflict((community_ban::community, community_ban::user))
-                .do_update()
-                .set((
-                    community_ban::banned_by.eq(row.banned_by),
-                    community_ban::reason.eq(&row.reason),
-                    community_ban::banned_at.eq(row.banned_at),
-                    community_ban::until.eq(row.until),
-                ))
-                .returning(diesel::dsl::sql::<diesel::sql_types::Bool>("xmax = 0"))
-                .get_result(conn.as_mut())
-                .await?;
-            let replaced = !made;
-            if replaced {
-                // A ban's record does not change in place: the one that stood goes, and
-                // the new one is announced whole.
-                publish_event(
-                    state,
-                    conn.as_mut(),
-                    EventScope::Community(community),
-                    &ServerEvent::CommunityBan(CommunityBanEvent::Delete {
-                        community,
-                        user: member,
-                    }),
-                )
-                .await?;
-            }
-            let record = message_enum::CommunityBan::from(&row);
-            publish_event(
-                state,
-                conn.as_mut(),
-                EventScope::Community(community),
-                &ServerEvent::CommunityBan(CommunityBanEvent::Create(record.clone())),
-            )
-            .await?;
-            crate::community::end_membership(state, conn.as_mut(), member, community).await?;
-            Ok::<_, crate::Error>(Banned {
-                ban: record,
-                replaced,
-                deleted_messages: deleted,
-            })
-        }
-        .scope_boxed()
+            }),
+        )
+        .await?;
+    }
+    let record = message_enum::CommunityBan::from(&row);
+    publish_event(
+        state,
+        conn,
+        EventScope::Community(community),
+        &ServerEvent::CommunityBan(CommunityBanEvent::Create(record.clone())),
+    )
+    .await?;
+    crate::community::end_membership(state, conn, member, community).await?;
+    Ok(Banned {
+        ban: record,
+        replaced,
+        deleted_messages: deleted,
     })
-    .await
 }
 
 /// Lifts a ban. Nothing standing is not an error. Takes Ban members.

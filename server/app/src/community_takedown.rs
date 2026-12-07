@@ -22,7 +22,7 @@ use crate::deployment::{DeploymentAccess, DeploymentPermission, deployment_acces
 use crate::jobs::{Claimed, JobClass, JobKind, NewJob, Outcome, checkpoint};
 use crate::media_store::evidence_key;
 use crate::moderation_log::{ModerationAction, log_moderation};
-use crate::user_ban::{BANNED_SQL, UserBanned};
+use crate::user_ban::UserBanned;
 use crate::{ChannelId, CommunityId, MessageId, UserId};
 use aspen_schema::community;
 use chrono::{DateTime, Utc};
@@ -125,17 +125,12 @@ impl Stage {
 }
 
 /// Whether the `"user"` row in a query is someone a ban by `$2`, whose highest deployment role
-/// is at `$3`, reaches: an account that stands, not the system account, not the banner, not
-/// banned already, and not holding a deployment role at or above the banner's. Deployment roles
-/// count only for the deployment's own people, as `deployment::deployment_access` counts them.
+/// is at `$3`, reaches: an account that stands, and none a ban passes over
+/// (`user_ban::skip_sql`).
 fn bannable_sql() -> String {
     format!(
-        r#"("user".deleted_at IS NULL AND NOT "user".system AND "user".id <> $2
-            AND NOT {BANNED_SQL}
-            AND NOT ("user".bot = false AND "user".home_domain IS NULL AND EXISTS (
-                SELECT 1 FROM user_deployment_role udr
-                JOIN deployment_role dr ON dr.id = udr.role
-                WHERE udr."user" = "user".id AND dr.position >= $3)))"#
+        r#"("user".deleted_at IS NULL AND {skip} IS NULL)"#,
+        skip = crate::user_ban::skip_sql("$2", "$3")
     )
 }
 

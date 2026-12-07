@@ -47,6 +47,8 @@ With `deleteMessagesSeconds`, the person's messages from the last hour or day go
   one would allow.
 - This takes Manage messages besides Ban members.
 
+Many members can be banned at once, picked by when they joined: see [Bulk bans](bulk-bans.md).
+
 ## Expiry
 
 Every read of bans leaves out those past their `until`. The recurring job `sweepExpired` deletes

@@ -517,6 +517,7 @@ async fn step(state: &GlobalServerContext, job: &Claimed) -> crate::Result<Outco
         JobKind::ForgetIdentityProvider => crate::identity_provider::forget_step(state, job).await,
         JobKind::TakeDownCommunity => crate::community_takedown::step(state, job).await,
         JobKind::DeliverNotice => crate::federation::notices::deliver_step(state, job).await,
+        JobKind::BulkBan => crate::bulk_ban::step(state, job).await,
     }
 }
 

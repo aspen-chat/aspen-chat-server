@@ -181,6 +181,11 @@ enum MessageEnumSource {
     ScheduledMessageChanged {
         scheduled: crate::held::ScheduledMessage,
     },
+    // A bulk ban the user asked for began, came through another batch, or ended
+    // (`app::bulk_ban`): their apps keep `bulkBan` in place of what they held of it. Each ban it
+    // makes is announced as a ban of one person is.
+    #[message_gen(custom_event)]
+    BulkBanChanged { bulk_ban: crate::bulk_ban::BulkBan },
     // Something announced about the community may not have happened: a request published
     // events about it inside a transaction that was then rolled back. Whoever holds the
     // community's state reads it again. See `app::events::settle`.

@@ -88,12 +88,15 @@ pub async fn sweep_sign_ins(state: &GlobalServerContext, _job: &Claimed) -> crat
 /// `community_ban_until` (every read of bans already leaves them out); plugins' notices past
 /// `plugin::notice::KEPT`, through `plugin_notice_by_created`; voice failure reports older
 /// than `[voice] failure_window_seconds`, which count for nothing, through
-/// `voice_server_failure_reported`; and steps of the database's latency older than their range
-/// reaches (`database_latency::Range::kept_seconds`), through the table's key.
+/// `voice_server_failure_reported`; bulk bans asked for more than `bulk_ban::KEPT_DAYS` ago
+/// whose jobs are gone, through the table's key and the job's `(kind, key)`; and steps of the
+/// database's latency older than their range reaches (`database_latency::Range::kept_seconds`),
+/// through the table's key.
 pub async fn sweep_expired(state: &GlobalServerContext, _job: &Claimed) -> crate::Result<Outcome> {
     use strum::VariantArray;
     let window = state.config.voice.failure_window_seconds;
     let notices = crate::plugin::notice::KEPT.num_seconds();
+    let bulk_bans = crate::bulk_ban::KEPT_DAYS;
     let latency = crate::database_latency::Range::VARIANTS
         .iter()
         .map(|range| {
@@ -124,6 +127,12 @@ pub async fn sweep_expired(state: &GlobalServerContext, _job: &Claimed) -> crate
         "DELETE FROM attempt_count WHERE (\"user\", kind) IN (SELECT \"user\", kind \
          FROM attempt_count WHERE until < now() LIMIT $1)"
             .to_owned(),
+        format!(
+            "DELETE FROM bulk_ban WHERE id IN (SELECT b.id FROM bulk_ban b \
+             WHERE b.id < aspen_uuid_floor(now() - make_interval(days => {bulk_bans})) \
+             AND NOT EXISTS (SELECT 1 FROM job j WHERE j.kind = 'bulkBan' AND j.key = b.id::text) \
+             LIMIT $1)"
+        ),
     ]
     .into_iter()
     .chain(latency)

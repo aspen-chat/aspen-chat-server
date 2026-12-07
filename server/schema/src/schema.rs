@@ -91,6 +91,19 @@ diesel::table! {
 }
 
 diesel::table! {
+    bulk_ban (id) {
+        id -> Uuid,
+        banned_by -> Uuid,
+        community -> Nullable<Uuid>,
+        total -> Int4,
+        banned -> Int4,
+        skipped -> Int4,
+        deleted_messages -> Int4,
+        status -> Text,
+    }
+}
+
+diesel::table! {
     category (id) {
         id -> Uuid,
         community -> Uuid,
@@ -1092,6 +1105,8 @@ diesel::joinable!(benchmark_user -> benchmark_run (run));
 diesel::joinable!(benchmark_user -> user (user));
 diesel::joinable!(bot_command_list -> user (bot));
 diesel::joinable!(bot_token -> user (bot));
+diesel::joinable!(bulk_ban -> community (community));
+diesel::joinable!(bulk_ban -> user (banned_by));
 diesel::joinable!(category -> community (community));
 diesel::joinable!(category_collapse -> category (category));
 diesel::joinable!(category_collapse -> user (user));
@@ -1219,6 +1234,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     bot_command_list,
     bot_token,
     bot_transfer,
+    bulk_ban,
     category,
     category_collapse,
     category_mute,
