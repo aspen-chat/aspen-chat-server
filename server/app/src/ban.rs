@@ -332,6 +332,11 @@ pub(crate) async fn ban_with(
     if member == caller {
         return Err(crate::Error::Validation(t!("banSelf")));
     }
+    // Every way in holds the community's row for share while it checks for a ban and adds the
+    // membership (`community::add_member`), so a join under way finishes before the ban is made
+    // and its membership is ended below, and one after it finds the ban. Held first, before
+    // anything else here locks a row.
+    crate::community::hold_for_count(conn, community).await?;
     // It is no member and speaks only in its own DMs, so a ban would shut out nothing, and a
     // ban of it would read in the ban list as one of a person.
     if crate::system_account::is(conn, member).await? {
@@ -371,26 +376,6 @@ pub(crate) async fn ban_with(
         )
         .await?;
     }
-    let deleted = match delete_messages_seconds {
-        None => 0,
-        Some(window) => {
-            if delete_moderated {
-                log_moderation(
-                    conn,
-                    caller,
-                    ModerationAction::DeleteRecentMessages,
-                    Some(community),
-                    None,
-                    Some(member.0.to_string()),
-                )
-                .await?;
-            }
-            let since = Utc::now() - Duration::seconds(i64::from(window));
-            // Only where the banner may view, as deleting one by one would allow.
-            let visible = Visibility::load_on(conn, caller, &[community]).await?;
-            crate::message::queue_deletion_of_recent(conn, Some(&visible), member, since).await?
-        }
-    };
     let row = CommunityBanRow {
         community,
         user: member,
@@ -438,6 +423,29 @@ pub(crate) async fn ban_with(
     )
     .await?;
     crate::community::end_membership(state, conn, member, community).await?;
+    // After the membership ends: a message being posted holds the membership's row
+    // (`message::may_post`), so ending it waits for that message to commit, and the deletion's
+    // end, fixed now, comes after it.
+    let deleted = match delete_messages_seconds {
+        None => 0,
+        Some(window) => {
+            if delete_moderated {
+                log_moderation(
+                    conn,
+                    caller,
+                    ModerationAction::DeleteRecentMessages,
+                    Some(community),
+                    None,
+                    Some(member.0.to_string()),
+                )
+                .await?;
+            }
+            let since = Utc::now() - Duration::seconds(i64::from(window));
+            // Only where the banner may view, as deleting one by one would allow.
+            let visible = Visibility::load_on(conn, caller, &[community]).await?;
+            crate::message::queue_deletion_of_recent(conn, Some(&visible), member, since).await?
+        }
+    };
     Ok(Banned {
         ban: record,
         replaced,

@@ -178,6 +178,7 @@ pub async fn create_community(
     let state = &state;
     conn.transaction(|conn| {
         async move {
+            ensure_room_for_another(state, conn.as_mut(), user).await?;
             if let Some(icon) = command.icon {
                 crate::icon::require_own(conn.as_mut(), user, icon, t!("iconMissing")).await?;
             }
@@ -462,19 +463,36 @@ pub async fn join_community(
 }
 
 /// Refuses `user` another community once they belong to as many as a user may. A deleted
-/// community counts for nothing.
+/// community counts for nothing. The user's row is held until the caller's transaction ends, so
+/// two of their joins at once take turns rather than both passing the count: call it before
+/// anything that holds a community's row (`add_member`, `hold_for_count`), the order every way
+/// in takes the two.
 pub async fn ensure_room_for_another(
     state: &GlobalServerContext,
     conn: &mut AsyncPgConnection,
     user: UserId,
 ) -> crate::Result<()> {
+    ensure_room_within(conn, user, state.config.limits.max_communities_per_user).await
+}
+
+/// [`ensure_room_for_another`], with `cap` the most communities a user may belong to.
+async fn ensure_room_within(
+    conn: &mut AsyncPgConnection,
+    user: UserId,
+    cap: u32,
+) -> crate::Result<()> {
+    aspen_schema::user::table
+        .select(aspen_schema::user::id)
+        .filter(aspen_schema::user::id.eq(user))
+        .for_no_key_update()
+        .first::<UserId>(conn)
+        .await?;
     let held: i64 = community_user::table
         .filter(community_user::user.eq(user))
         .filter(community_user::community.eq_any(live()))
         .count()
         .get_result(conn)
         .await?;
-    let cap = state.config.limits.max_communities_per_user;
     if held >= i64::from(cap) {
         return Err(crate::Error::Validation(t!("communityLimit", max = cap)));
     }
@@ -1371,6 +1389,96 @@ mod database_tests {
             }
         }
         assert_eq!(seen, ["Sam", "sam", "SAM", "Samir"]);
+    }
+
+    /// A user who belongs to `cap` live communities, and to one deleted, which counts for
+    /// nothing, on `conn`.
+    async fn member_of_many(conn: &mut AsyncPgConnection, cap: u32) -> UserId {
+        let user = UserId::new();
+        conn.batch_execute(&format!(
+            r#"INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at)
+                 VALUES ('{user}', 'joiner{user}', '', now(), now())"#,
+            user = user.0,
+        ))
+        .await
+        .unwrap();
+        for n in 0..=cap {
+            let community = CommunityId::new();
+            let deleted = if n == cap { "now()" } else { "NULL" };
+            conn.batch_execute(&format!(
+                r#"INSERT INTO community (id, name, deleted_at) VALUES ('{c}', 'c', {deleted});
+                 INSERT INTO community_user ("user", community, sort_index)
+                     VALUES ('{user}', '{c}', {n});"#,
+                c = community.0,
+                user = user.0,
+            ))
+            .await
+            .unwrap();
+        }
+        user
+    }
+
+    /// A user at the cap is refused another community, and one under it is not; a deleted
+    /// community they still belong to leaves room.
+    #[tokio::test]
+    async fn a_user_at_the_cap_is_refused_another_community() {
+        let Some(mut conn) = community_of(&[]).await else {
+            return;
+        };
+        let user = member_of_many(&mut conn, 3).await;
+        assert!(matches!(
+            ensure_room_within(&mut conn, user, 3).await,
+            Err(crate::Error::Validation(_))
+        ));
+        assert!(matches!(
+            ensure_room_within(&mut conn, user, 2).await,
+            Err(crate::Error::Validation(_))
+        ));
+        ensure_room_within(&mut conn, user, 4).await.unwrap();
+    }
+
+    /// `user`'s row, when no other transaction holds it.
+    async fn unheld(conn: &mut AsyncPgConnection, user: UserId) -> Vec<UserId> {
+        aspen_schema::user::table
+            .select(aspen_schema::user::id)
+            .filter(aspen_schema::user::id.eq(user))
+            .for_no_key_update()
+            .skip_locked()
+            .load(conn)
+            .await
+            .unwrap()
+    }
+
+    /// Looking for room holds the user's row until the transaction ends, so a second join of
+    /// theirs waits for the first to commit before it counts.
+    #[tokio::test]
+    async fn looking_for_room_holds_the_user() {
+        let Ok(url) = std::env::var("DATABASE_URL") else {
+            eprintln!("DATABASE_URL is not set; skipped");
+            return;
+        };
+        // Committed, so the other connection sees the row; removed at the end.
+        let mut other = crate::database::connect(&url).await.unwrap();
+        let user = member_of_many(&mut other, 1).await;
+        let mut joining = crate::database::connect(&url).await.unwrap();
+        joining.batch_execute("BEGIN").await.unwrap();
+        ensure_room_within(&mut joining, user, 5).await.unwrap();
+        let while_joining = unheld(&mut other, user).await;
+        joining.batch_execute("ROLLBACK").await.unwrap();
+        let after = unheld(&mut other, user).await;
+        other
+            .batch_execute(&format!(
+                r#"CREATE TEMP TABLE joined AS
+                     SELECT community FROM community_user WHERE "user" = '{user}';
+                 DELETE FROM community_user WHERE "user" = '{user}';
+                 DELETE FROM community WHERE id IN (SELECT community FROM joined);
+                 DELETE FROM "user" WHERE id = '{user}';"#,
+                user = user.0
+            ))
+            .await
+            .unwrap();
+        assert!(while_joining.is_empty(), "the user's row was not held");
+        assert_eq!(after, [user]);
     }
 
     #[test]

@@ -51,5 +51,11 @@ Each addition counts inside its transaction with the community's row held
 (`app::community::hold_for_count`). Additions at once take turns. One past the cap is refused with a
 `validation` detail naming it.
 
+A user belongs to at most `[limits] max_communities_per_user` communities (500 by default), deleted
+ones aside, checked by `app::community::ensure_room_for_another` on every join by invite, bot
+addition, and community made, with the user's row held, so two of one person's joins at once take
+turns too. It holds the user's row before anything holds a community's, the order every way in takes
+the two.
+
 A channel keeps at most 250 pinned messages (`app::message::MAX_PINS`), counted with the channel's
 row held.

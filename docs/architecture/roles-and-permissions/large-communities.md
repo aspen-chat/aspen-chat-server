@@ -39,7 +39,7 @@ communities it seeds with at least the threshold.
 After a join commits, the server that made the join:
 
 1. locks the community's row;
-2. counts its members;
+2. counts its members, no further than the threshold;
 3. acts only if no one has already.
 
 So concurrent joins that cross the threshold act once. A join that finds the threshold crossed acts

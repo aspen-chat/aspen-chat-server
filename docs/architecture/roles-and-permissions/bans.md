@@ -6,6 +6,11 @@ A ban removes a member as removal does and refuses them every way back in, until
 or it is lifted. Every join, invite, and bot addition passes through `app::community::add_member`,
 which refuses a banned user with `banned`. Its detail carries the reason they were given.
 
+`add_member` holds the community's row for share while it checks for a ban and adds the membership,
+and a ban holds it `FOR NO KEY UPDATE` (`hold_for_count`) before anything else. So a join under way
+when a ban is made finishes first and its membership is ended with the ban, and a join after it
+finds the ban.
+
 ## Endpoints
 
 All take Ban members.
@@ -47,6 +52,10 @@ With `deleteMessagesSeconds`, the person's messages from the last hour or day go
 - Only in the community's channels the banner may view, and their threads, as deleting them one by
   one would allow.
 - This takes Manage messages besides Ban members.
+- The window ends when the membership has ended, not when the ban began. Posting holds the author's
+  membership row (`FOR KEY SHARE`, in `message::may_post`) before reading their access, so ending
+  the membership waits for a message being posted, which the window then takes in, and a message
+  posted after it is refused.
 
 Many members can be banned at once, picked by when they joined: see [Bulk bans](bulk-bans.md).
 

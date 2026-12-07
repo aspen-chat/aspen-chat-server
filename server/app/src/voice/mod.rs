@@ -312,11 +312,15 @@ async fn records_of_sessions(
         .order(voice_participant::joined_at)
         .load(conn)
         .await?;
-    let channel_of =
-        |session: VoiceSessionId| sessions.iter().find(|s| s.id == session).map(|s| s.channel);
+    let channel_of: std::collections::HashMap<VoiceSessionId, ChannelId> =
+        sessions.iter().map(|s| (s.id, s.channel)).collect();
     let participants = participants
         .iter()
-        .filter_map(|row| channel_of(row.session).map(|channel| participant_record(row, channel)))
+        .filter_map(|row| {
+            channel_of
+                .get(&row.session)
+                .map(|channel| participant_record(row, *channel))
+        })
         .collect();
     Ok((
         sessions
