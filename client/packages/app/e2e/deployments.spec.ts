@@ -112,6 +112,12 @@ test("a moderator bans a user of another server, and lifts the ban", async ({ pa
     );
     await p.route(/\/api\/v1\/admin\/users\/[^/]+\/ban$/, (route) => {
       const method = route.request().method();
+      if (method === "GET") {
+        // The ban dialog reads the ban it would replace.
+        return banned === null
+          ? route.fulfill(json({ code: "notFound", title: "Not found", status: 404 }, 404))
+          : route.fulfill(json(banned));
+      }
       bans.push({ method, body: method === "PUT" ? route.request().postDataJSON() : null });
       if (method === "PUT") {
         banned = { bannedAt: new Date().toISOString(), reason: "Spam", until: null };
