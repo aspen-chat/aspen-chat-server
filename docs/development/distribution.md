@@ -137,7 +137,7 @@ Console account, which its signing keys come with.
   age range (Declared Age Range on iOS, Play Age Signals on Android); a range starting below 18
   closes the app, and its age is never stored. Where the device gives none, and in the web client
   and desktop app, the person is asked "Are you 18 or older?": a "No" closes the app for three days.
-  The sign-in and create-account screens say that Aspen has no child protection features and that
+  The sign-in and create-account screens say that Aspen has no child safety features and that
   children and minors should not use it.
 - **The app's privacy policy** is Bitcrafters', published on its domain and linked from the store
   listings. It makes the promise Mastodon's iOS app policy makes, in words of its own: the app

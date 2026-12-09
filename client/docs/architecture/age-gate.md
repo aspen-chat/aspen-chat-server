@@ -1,8 +1,8 @@
 # The age gate
 
-Aspen is for adults, and has no child protection features. Before anything else of the app shows,
-every client (the web client, the desktop app, and the iOS and Android apps) decides whether its
-person is 18 or older, and if not, shows only:
+Aspen is for adults, and has no child safety features. Before anything else of the app shows, every
+client (the web client, the desktop app, and the iOS and Android apps) decides whether its person is
+18 or older, and if not, shows only:
 
 > You must be 18 or older to use Aspen.
 
@@ -13,8 +13,8 @@ The sign-in, create-account, and identity-provider screens, among them the scree
 opens on signed out (sign-in, or create account for a registration invite), say at their foot, above
 the deployment's Privacy Policy and Terms of Use where they are linked:
 
-> Aspen does not have any child protection features. Children and minors should not be allowed to
-> use Aspen under any circumstance.
+> Aspen does not have any child safety features. Children and minors should not be allowed to use
+> Aspen under any circumstance.
 
 ## Where it lives
 

@@ -10,7 +10,7 @@ import { stubAuthMethods } from "./stubs";
 const QUESTION = "Are you 18 or older?";
 const BLOCKED = "You must be 18 or older to use Aspen.";
 const NOTICE =
-  "Aspen does not have any child protection features. Children and minors should not be allowed to use Aspen under any circumstance.";
+  "Aspen does not have any child safety features. Children and minors should not be allowed to use Aspen under any circumstance.";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The age question or its refusal, open over a page that shows nothing else. */
