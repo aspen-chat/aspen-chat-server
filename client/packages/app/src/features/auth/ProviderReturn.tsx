@@ -14,6 +14,7 @@ import { useAspenClient, useSession } from "@/api/context";
 import { LoadingLabel, Skeleton } from "@/features/layout/Skeleton";
 import { toast } from "@/features/layout/toast";
 import { useMessages } from "@/i18n/context";
+import { ChildSafetyNotice } from "./ChildSafetyNotice";
 import { failureText } from "./failureText";
 import { format } from "@/i18n/messages";
 import { takeFlow, type StartedFlow } from "./identityProviders";
@@ -223,11 +224,22 @@ export function ProviderReturn() {
   }
 }
 
-/** The page around each phase: the whole screen, signed out, or beside the rail, signed in. */
+/**
+ * The page around each phase: the whole screen, signed out, with the notice that Aspen is not for
+ * minors at its foot, or beside the rail, signed in.
+ */
 function Frame({ children }: { children: React.ReactNode }) {
+  const signedIn = useSession() !== null;
   return (
-    <main className="flex min-h-full flex-1 flex-col items-center justify-center gap-4 p-6">
-      {children}
+    <main className="flex min-h-full flex-1 flex-col items-center gap-4 p-6">
+      <div className="flex w-full flex-1 flex-col items-center justify-center gap-4">
+        {children}
+      </div>
+      {!signedIn && (
+        <footer>
+          <ChildSafetyNotice />
+        </footer>
+      )}
     </main>
   );
 }

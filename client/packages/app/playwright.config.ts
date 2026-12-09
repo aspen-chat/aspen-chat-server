@@ -24,6 +24,18 @@ export default defineConfig({
   reporter: process.env["CI"] !== undefined ? "github" : "list",
   use: {
     baseURL: `http://localhost:${port}`,
+    // Every browser starts as an install whose person said they are 18 or older, so specs open
+    // on the app rather than on the age question (`AgeGate`), which `ageGate.spec.ts` tests from
+    // an install that has not answered.
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: `http://localhost:${port}`,
+          localStorage: [{ name: "aspen.over18", value: "yes" }],
+        },
+      ],
+    },
     trace: "on-first-retry",
   },
   webServer: {

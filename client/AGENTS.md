@@ -65,8 +65,9 @@ same commit, as with comments.
 - [`about.md`](docs/architecture/about.md): About Aspen, opened from Settings (the deployment, every
   version, and the license), and the Open Source Attributions page and the build-time list of every
   package each part ships.
-- [`age-gate.md`](docs/architecture/age-gate.md): asking the phone whether its user is under 18, and
-  the message that is all the app shows when it is.
+- [`age-gate.md`](docs/architecture/age-gate.md): closing the app to anyone under 18, by the
+  device's age signal or by asking "Are you 18 or older?", what each answer keeps, and the notice on
+  the sign-in screens.
 - [`android-builds.md`](docs/architecture/android-builds.md): the Android app's build in CI, the APK
   it keeps, installing it, and its version.
 - [`apple-builds.md`](docs/architecture/apple-builds.md): the iOS and macOS builds in CI, signing

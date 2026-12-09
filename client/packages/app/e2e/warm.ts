@@ -10,10 +10,14 @@ import { signInToWorld } from "./world";
  * once here, in one browser, and waited for.
  */
 export default async function warm(config: FullConfig): Promise<void> {
-  const baseURL = config.projects[0]?.use.baseURL;
+  const { baseURL, storageState } = config.projects[0]?.use ?? {};
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage(baseURL === undefined ? {} : { baseURL });
+    // The projects' storage too, which answers the age question (`playwright.config.ts`).
+    const page = await browser.newPage({
+      ...(baseURL === undefined ? {} : { baseURL }),
+      ...(storageState === undefined ? {} : { storageState }),
+    });
     await signInToWorld(page);
     await page.getByText("general", { exact: true }).first().click();
     await expect(page.getByRole("heading", { name: "general", exact: true })).toBeVisible({

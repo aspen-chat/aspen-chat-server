@@ -1,41 +1,62 @@
 # The age gate
 
-Aspen is for adults. Before anything else of the app shows, the iOS and Android apps ask the device
-whether its user is under 18. Where it says so, all the app shows is:
+Aspen is for adults, and has no child protection features. Before anything else of the app shows,
+every client (the web client, the desktop app, and the iOS and Android apps) decides whether its
+person is 18 or older, and if not, shows only:
 
-> Your device has indicated you are not old enough to use this app. We do not store your age in any
-> location. This determination is made by your operating system and legal jurisdiction.
+> You must be 18 or older to use Aspen.
+
+That refusal is a modal with no buttons, which neither Escape nor a press outside closes, over a
+page with nothing behind it.
+
+The sign-in, create-account, and identity-provider screens, among them the screen an invite link
+opens on signed out (sign-in, or create account for a registration invite), say at their foot, above
+the deployment's Privacy Policy and Terms of Use where they are linked:
+
+> Aspen does not have any child protection features. Children and minors should not be allowed to
+> use Aspen under any circumstance.
 
 ## Where it lives
 
-| Part     | Where                                                                              |
-| -------- | ---------------------------------------------------------------------------------- |
-| The gate | `AgeGate` (`src/features/layout/AgeGate.tsx`), around `App` in `main.tsx`          |
-| Asking   | `canAskAge`, `deviceReportsUnderage` (`src/api/ageGate.ts`)                        |
-| iOS      | `AspenAgePlugin.swift` (`packages/mobile/ios/App/App`), Declared Age Range         |
-| Android  | `AspenAgePlugin.java` (`packages/mobile/android`, package `age`), Play Age Signals |
+| Part                | Where                                                                                                |
+| ------------------- | ---------------------------------------------------------------------------------------------------- |
+| The gate            | `AgeGate` (`src/features/layout/AgeGate.tsx`), around `App` in `main.tsx`                            |
+| The device's signal | `canAskAge`, `deviceAgeSignal` (`src/api/ageGate.ts`)                                                |
+| The person's answer | `storedAgeAnswer`, `storeAgeAnswer` (`src/api/ageGate.ts`)                                           |
+| The notice          | `ChildSafetyNotice` (`src/features/auth/`), in `RootLayout`'s signed-out screen and `ProviderReturn` |
+| iOS                 | `AspenAgePlugin.swift` (`packages/mobile/ios/App/App`), Declared Age Range                           |
+| Android             | `AspenAgePlugin.java` (`packages/mobile/android`, package `age`), Play Age Signals                   |
 
 ## What decides it
 
-- **iOS** asks only where the user's region requires age assurance (`isEligibleForAgeFeatures`, iOS
-  26.2 and later), so nobody elsewhere sees the system's sheet. It then asks for an age range with
-  one gate, 18 (`requestAgeRange`). A range whose upper bound is below 18 is underage. The first
-  question has five seconds to be answered (`eligibilityWaitNanoseconds`), after which the app goes
-  on as where no assurance is required. **Why:** it has been seen never to be answered, and the app
-  shows nothing until it is. The sheet a person answers is never timed.
-- **Android** asks Play Age Signals (`com.google.android.play:age-signals`). Play answers with an
-  age band only where the law has it, and only for a user who shares one. A band whose upper bound
-  is below 18 (with Play's default bands, 12, 15, or 17) is underage. The highest band has no upper
-  bound.
-- **Anything else lets the user in:** a device that reports no age, a user who declines to share, an
-  iOS too old to ask, an iOS that does not say in time whether to ask, an app not installed from
-  Play, and any failure. The web client and the desktop app cannot ask, and show the app at once.
+The device is asked first, each time the app starts, and its answer outweighs whatever the person
+answered before:
 
-## What is kept
-
-Nothing. The answer is held in memory for the launch (`deviceReportsUnderage` asks once however
-often it is wanted) and asked again the next time the app starts. It is never written to storage and
-never sent to a deployment.
+1. **The device's age signal** (`deviceAgeSignal`), on the mobile apps alone, is `minor` when the
+   age range it gives has a lower bound below 18 or none, `adult` when its lower bound is 18 or
+   above, and `none` when it gives no range. `minor` closes the app for this launch, `adult` opens
+   it, and `none` leaves it to the person's answer.
+   - **iOS** asks Declared Age Range (`requestAgeRange`, iOS 26 and later) for a range with one
+     gate, 18, wherever the person is, so everyone is shown the system's sheet asking them to share
+     it. The range below the gate has no lower bound. Declining to share, an iOS older than 26, and
+     any failure are `none`. The sheet is not timed: it waits for the person.
+   - **Android** asks Play Age Signals (`com.google.android.play:age-signals`), judging the band by
+     `ageLower`. Play answers with a band only where the law has it, and only for a user who shares
+     one; everywhere else, an app not installed from Play, and any failure, are `none`.
+   - The web client and the desktop app cannot ask, and are always `none`.
+2. **The person's answer** (`storedAgeAnswer`), kept in the install's `localStorage`, which belongs
+   to the install and not to an account, so every account on it shares one answer. Nothing of it is
+   sent to a deployment.
+   - `aspen.over18` is `yes` once they answered "Yes"; they are not asked again.
+   - `aspen.notOver18` is the instant (ISO 8601) they answered "No". Within three days of it
+     (`NOT_OVER_18_MS`) the app shows only the refusal, without asking, and it outweighs a `yes`
+     kept beside it. Once three days have passed they are asked again. An instant after now (the
+     clock set back) is within the window; one that cannot be read is replaced by now, so it holds
+     for three days rather than lifting at once or holding for ever.
+   - With neither, the app asks "Are you 18 or older?" in a modal with "Yes" and "No", which neither
+     Escape nor a press outside closes. "Yes" keeps `yes`, drops any `notOver18`, and opens the app;
+     "No" keeps the instant, drops any `yes`, and turns the modal into the refusal.
+   - Where storage refuses to keep anything, the question is asked at every launch.
 
 ## What a build needs
 
@@ -45,11 +66,19 @@ never sent to a deployment.
 
 ## Testing it
 
-Apple supports Declared Age Range only on devices; on a simulator it leaves the app waiting. A
-simulator build never calls it, and answers from the launch argument `-AspenAgeCheck`: `underage`
-shows the notice, and anything else, or none, lets the user in. Devices never read it. The UI test
-`testShowsOnlyTheNoticeToAnUnderageUser` launches with `underage` (`ios-app.md`).
+`e2e/ageGate.spec.ts` drives the question, both answers, the three days, and the notice on each
+screen in the web client. Every other spec starts as an install that answered "Yes" (`storageState`
+in `playwright.config.ts`, which `e2e/warm.ts` uses too).
 
-The real check is tried on a device running iOS 26.2 or later, signed in to a Sandbox Apple Account
-in Settings → Developer → Sandbox Testing alone, whose Age Assurance page sets the region and the
-age range the system answers with.
+Apple supports Declared Age Range only on devices; on a simulator it leaves the app waiting. A
+simulator build never calls it, and answers from the launch argument `-AspenAgeCheck`: `minor`,
+`adult`, or `none`; without it, `adult`, so the other UI tests start at the app. Devices never read
+it. The UI test `testShowsOnlyTheRefusalToAMinor` launches with `minor`.
+
+The real check is tried on a device running iOS 26 or later, signed in to a Sandbox Apple Account in
+Settings → Developer → Sandbox Testing alone, whose Age Assurance page sets the region and the age
+range the system answers with.
+
+On Android, an emulator's app is not installed from Play, so its signal is `none` and the question
+is asked. The device tests (`AspenCallPluginTest`) drive the call plugin by script run in the page,
+which the question does not stop.

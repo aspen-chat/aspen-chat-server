@@ -2930,6 +2930,10 @@
     "headingNamed": "{name}'s policies"
   },
   "ageGate": {
-    "underage": "Your device has indicated you are not old enough to use this app. We do not store your age in any location. This determination is made by your operating system and legal jurisdiction."
+    "question": "Are you 18 or older?",
+    "yes": "Yes",
+    "no": "No",
+    "blocked": "You must be 18 or older to use Aspen.",
+    "childSafety": "Aspen does not have any child protection features. Children and minors should not be allowed to use Aspen under any circumstance."
   }
 }

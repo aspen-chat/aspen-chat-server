@@ -24,6 +24,7 @@ import { PlaySounds } from "@/features/notifications/PlaySounds";
 import { SyncProvider } from "@/api/sync";
 import { CommunityRail } from "@/features/communities/CommunityRail";
 import { AttributionsScreen } from "@/features/about/AttributionsScreen";
+import { ChildSafetyNotice } from "@/features/auth/ChildSafetyNotice";
 import { DocumentLinks } from "@/features/documents/DocumentLinks";
 import { DocumentScreen } from "@/features/documents/DocumentScreen";
 import { DeploymentWelcome } from "@/features/auth/DeploymentWelcome";
@@ -156,7 +157,8 @@ function AccountView({ front, several }: { front: boolean; several: boolean }) {
  * (`/device-link`) opens its own screen instead, as does the return from an identity provider
  * (`/sign-in/provider`) and Open Source Attributions (`/attributions`), which anyone may read, as
  * do the deployment's Privacy Policy (`/privacy`) and Terms of Use (`/terms`), which the sign-in
- * and create-account screens link to at their foot.
+ * and create-account screens link to at their foot, beneath the notice that Aspen is not for
+ * minors.
  */
 function SignedOut() {
   const { serverUrl, changeServer } = useServerChoice();
@@ -228,7 +230,8 @@ function SignedOut() {
           />
         )}
       </div>
-      <footer>
+      <footer className="flex flex-col items-center gap-3">
+        <ChildSafetyNotice />
         <DocumentLinks />
       </footer>
     </main>

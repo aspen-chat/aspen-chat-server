@@ -136,17 +136,18 @@ final class AppUITests: XCTestCase {
         return try XCTUnwrap(body["text"] as? String, "the helper could not \(action): \(body["error"] ?? body)")
     }
 
-    /// Where the device says its user is under 18, the app shows only why it cannot be used.
-    /// The simulator answers from `-AspenAgeCheck` (`AspenAgePlugin`), as Declared Age Range
-    /// runs only on devices; this needs no deployment.
-    func testShowsOnlyTheNoticeToAnUnderageUser() throws {
+    /// Where the device says its user is a minor, the app shows only that it cannot be used,
+    /// with no way past it. The simulator answers from `-AspenAgeCheck` (`AspenAgePlugin`), as
+    /// Declared Age Range runs only on devices; this needs no deployment.
+    func testShowsOnlyTheRefusalToAMinor() throws {
         app.terminate()
-        app.launchArguments = ["-AspenAgeCheck", "underage"]
+        app.launchArguments = ["-AspenAgeCheck", "minor"]
         app.launch()
-        XCTAssertTrue(shown("not old enough to use this app").waitForExistence(timeout: 20),
-                      "no notice: \(app.debugDescription)")
-        XCTAssertFalse(web.textFields["Deployment URL"].exists, "the app shows past the notice")
-        XCTAssertFalse(web.textFields["Username"].exists, "the app shows past the notice")
+        XCTAssertTrue(shown("You must be 18 or older to use Aspen.").waitForExistence(timeout: 20),
+                      "no refusal: \(app.debugDescription)")
+        XCTAssertFalse(web.textFields["Deployment URL"].exists, "the app shows past the refusal")
+        XCTAssertFalse(web.textFields["Username"].exists, "the app shows past the refusal")
+        XCTAssertFalse(web.buttons["Yes"].exists, "the refusal offers an answer")
     }
 
     func testSignsIn() throws {

@@ -123,7 +123,7 @@ dependencies {
     // provides it before Android 14, which has it built in.
     implementation "androidx.credentials:credentials:$androidxCredentialsVersion"
     implementation "androidx.credentials:credentials-play-services-auth:$androidxCredentialsVersion"
-    // Whether the user is old enough, where the law has Play say (`AspenAgePlugin`).
+    // The user's age band, where Play has one to give (`AspenAgePlugin`).
     implementation "com.google.android.play:age-signals:$playAgeSignalsVersion"
     // The call layer (`call/`), over the engine's generated bindings and WebRTC, with its calls
     // held in Telecom (`CallTelecom.kt`); a build without the layer has no use for Telecom.

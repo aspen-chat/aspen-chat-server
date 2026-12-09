@@ -132,12 +132,13 @@ never re-signed (`scripts/check-libobs.mjs`); on macOS the helper takes them und
 What publishing in the App Store and Google Play rests on. Google Play also waits on Aspen's Play
 Console account, which its signing keys come with.
 
-- **18+ only.** The mobile apps ask the operating system for the person's age range (Declared Age
-  Range on iOS, Play Age Signals on Android). Where the device reports someone under 18 in a
-  jurisdiction that requires the check, the app shows only this, and nothing else of Aspen: "Your
-  device has indicated you are not old enough to use this app. We do not store your age in any
-  location. This determination is made by your operating system and legal jurisdiction." The age is
-  never stored, in the app or anywhere else. A device that reports no age range lets the person in.
+- **18+ only.** Every client asks for its person's age before anything else of Aspen shows
+  (`client/docs/architecture/age-gate.md`). The mobile apps first ask the operating system for an
+  age range (Declared Age Range on iOS, Play Age Signals on Android); a range starting below 18
+  closes the app, and its age is never stored. Where the device gives none, and in the web client
+  and desktop app, the person is asked "Are you 18 or older?": a "No" closes the app for three days.
+  The sign-in and create-account screens say that Aspen has no child protection features and that
+  children and minors should not use it.
 - **The app's privacy policy** is Bitcrafters', published on its domain and linked from the store
   listings. It makes the promise Mastodon's iOS app policy makes, in words of its own: the app
   collects nothing, and the deployments it connects to are covered by their own policies:

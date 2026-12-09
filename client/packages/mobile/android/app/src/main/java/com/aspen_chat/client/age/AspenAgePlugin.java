@@ -9,9 +9,9 @@ import com.google.android.play.agesignals.AgeSignalsManagerFactory;
 import com.google.android.play.agesignals.AgeSignalsRequest;
 
 /**
- * Whether the device says its user is under 18 where the law has Google Play say so (`AspenAge`
- * in the app's `src/api/ageGate.ts`, which iOS's plugin of the same name answers too), through
- * Play Age Signals. Nothing is kept: the app asks each time it starts.
+ * What the device says of its user's age (`AspenAge` in the app's `src/api/ageGate.ts`, which
+ * iOS's plugin of the same name answers too), through Play Age Signals. Nothing is kept: the app
+ * asks each time it starts.
  */
 @CapacitorPlugin(name = "AspenAge")
 public class AspenAgePlugin extends Plugin {
@@ -20,34 +20,36 @@ public class AspenAgePlugin extends Plugin {
     static final int ADULT = 18;
 
     /**
-     * Whether a result's age band says its user is under {@link #ADULT}: Play gives no upper
-     * bound for the highest band (18 and over) or where it has no age to share, whether no law
-     * asks for one there or the user has not shared it. Aspen keeps Play's default bands, whose
-     * upper bounds below 18 are 12, 15, and 17.
+     * The signal a result's age band gives, judged by its lower bound alone: `minor` when it is
+     * below {@link #ADULT}, `adult` when it is not, and `none` when Play gives none, whether no
+     * law asks for one where the user is or they have not shared it.
      */
-    static boolean underage(Integer ageUpper) {
-        return ageUpper != null && ageUpper < ADULT;
+    static String signal(Integer ageLower) {
+        if (ageLower == null) {
+            return "none";
+        }
+        return ageLower < ADULT ? "minor" : "adult";
     }
 
     /**
-     * Answers `{ underage }`. A device without Play, an app not installed from it, or any other
-     * failure answers `false`, as a device that reports no age does.
+     * Answers `{ signal }`. A device without Play, an app not installed from it, or any other
+     * failure answers `none`, as a device that reports no age does.
      */
     @PluginMethod
     public void check(PluginCall call) {
         try {
             AgeSignalsManagerFactory.create(getContext())
                 .checkAgeSignals(AgeSignalsRequest.builder().build())
-                .addOnSuccessListener(result -> answer(call, underage(result.ageUpper())))
-                .addOnFailureListener(error -> answer(call, false));
+                .addOnSuccessListener(result -> answer(call, signal(result.ageLower())))
+                .addOnFailureListener(error -> answer(call, "none"));
         } catch (RuntimeException error) {
-            answer(call, false);
+            answer(call, "none");
         }
     }
 
-    private static void answer(PluginCall call, boolean underage) {
+    private static void answer(PluginCall call, String signal) {
         JSObject answer = new JSObject();
-        answer.put("underage", underage);
+        answer.put("signal", signal);
         call.resolve(answer);
     }
 }
