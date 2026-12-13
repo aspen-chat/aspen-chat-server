@@ -904,6 +904,59 @@ enum MessageEnumSource {
         #[message_gen(updatable)]
         hidden: bool,
     },
+    /// Wire-level representation of an attachment. Clients fetch the bytes themselves from the
+    /// anonymous-read endpoint behind `downloadUrl`.
+    // Made by an upload (`POST /attachments`, whose body is
+    // `api::attachment::AttachmentUploadInitRequest`), and changed by its uploader with this
+    // update request until it is sent (`PATCH /attachments/{attachment}`), and after, as an edit
+    // of its message (`PATCH /messages/{message}/attachments/{attachment}`), which its readers
+    // hear of as `attachmentChanged`. Its record is built where the media store is at hand
+    // (`api::attachment::attachment_to_api`).
+    #[message_gen(no_events, no_create)]
+    Attachment {
+        #[message_gen(id)]
+        id: AttachmentId,
+        #[message_gen(server_authoritative)]
+        file_name: String,
+        #[message_gen(server_authoritative)]
+        mime_type: String,
+        #[message_gen(server_authoritative)]
+        download_url: String,
+        /// A picture's size in pixels as its uploader measured it, both or neither, so a reader
+        /// can make room for it before it loads.
+        #[message_gen(server_authoritative)]
+        width: Option<u32>,
+        #[message_gen(server_authoritative)]
+        height: Option<u32>,
+        /// What a picture or video shows, in its uploader's words, for readers who cannot see
+        /// it, at most `app::attachment::DESCRIPTION_MAX_CHARS` characters; absent from a record
+        /// when it has none, and `null` or blank in a change clears it. Apps give it as the
+        /// attachment's text alternative.
+        #[message_gen(record(serde(default, skip_serializing_if = "Option::is_none")))]
+        description: Option<String>,
+        /// A smaller copy of a picture, SVG, or video, made by the server for showing it inline,
+        /// where one was made and is worth having (`app::attachment::preview`); absent otherwise,
+        /// and until it is made, which `attachmentPreviewed` announces. The original, at
+        /// `downloadUrl`, is what is saved, and what is shown at full size when it is `inline`;
+        /// an SVG's preview is drawn at the SVG's own size, fitted within the preview box, and is
+        /// what is shown of it at full size too.
+        #[message_gen(server_authoritative)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview: Option<AttachmentPreview>,
+        /// Whether `downloadUrl` serves the file for showing in place, as its own type: true for
+        /// the kinds browsers show without running anything (`app::attachment::INLINE_TYPES`),
+        /// false for the rest, an SVG among them, which it serves to be saved. Apps show a file
+        /// that is not inline in place only through its `preview`, and offer it to save until it
+        /// has one. Absent from a deployment that predates it, and true.
+        #[message_gen(server_authoritative)]
+        #[serde(default = "crate::attachment::shown_inline_by_default")]
+        #[schema(required = false)]
+        inline: bool,
+        /// Whether apps hide it, pictures and text alike, until each reader reveals it, as its
+        /// uploader chose. Absent from a deployment that predates it, and false.
+        #[message_gen(default)]
+        spoiler: bool,
+    },
     /// A deployment role.
     // Kept in the dashboard by holders of Manage deployment roles (`app::deployment_role`); its
     // holders hear `deploymentAccessChanged`, and a `user` update for `nameHue`, when it

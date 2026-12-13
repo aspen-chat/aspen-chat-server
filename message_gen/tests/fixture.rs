@@ -38,6 +38,7 @@ enum MessageEnumSource {
         id: u32,
         #[message_gen(parent)]
         owner: u32,
+        #[message_gen(record(serde(skip_serializing_if = "Option::is_none")))]
         until: Option<u32>,
     },
     #[message_gen(no_events, own_clients)]
@@ -225,4 +226,19 @@ fn no_events_makes_no_event() {
     let text = schema.to_string();
     assert!(text.contains("\"thing\""));
     assert!(!text.contains("\"setting\""));
+}
+
+#[test]
+fn record_attributes_reach_the_record_alone() {
+    let lent = Lent {
+        id: 1,
+        owner: 2,
+        until: None,
+    };
+    assert!(serde_json::to_value(lent).unwrap().get("until").is_none());
+    let event = ServerEvent::Lent(server_event::LentEvent::Update {
+        id: 1,
+        until: Some(None),
+    });
+    assert_eq!(serde_json::to_value(event).unwrap()["until"], json!(null));
 }

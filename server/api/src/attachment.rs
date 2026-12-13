@@ -19,62 +19,17 @@
 
 use crate::auth::SessionUser;
 use crate::error::{ApiError, ApiResult, Problem, ProblemCode};
-use crate::extract::{Created, Json, NoContent, Path, double_option};
+use crate::extract::{Created, Json, NoContent, Path};
+pub use crate::message_enum::Attachment;
+use crate::message_enum::request::AttachmentUpdateRequest;
 use crate::{API_PREFIX, TAG_ATTACHMENTS};
 use aspen_app::context::GlobalServerContext;
 use aspen_app::{self as app, AttachmentId};
 pub use aspen_wire::attachment::AttachmentPreview;
 use axum::extract::State;
 use chrono::{DateTime, Utc};
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-
-/// Wire-level representation of an attachment. Clients fetch the bytes themselves from the
-/// anonymous-read endpoint behind `downloadUrl`.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct Attachment {
-    pub id: AttachmentId,
-    pub file_name: String,
-    pub mime_type: String,
-    pub download_url: String,
-    /// A picture's size in pixels as its uploader measured it, both or neither, so a reader
-    /// can make room for it before it loads.
-    pub width: Option<u32>,
-    pub height: Option<u32>,
-    /// What a picture or video shows, in its uploader's words, for readers who cannot see it;
-    /// absent when it has none. Apps give it as the attachment's text alternative.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    /// A smaller copy of a picture, SVG, or video, made by the server for showing it inline,
-    /// where one was made and is worth having (`app::attachment::preview`); absent otherwise,
-    /// and until it is made, which `attachmentPreviewed` announces. The original, at
-    /// `downloadUrl`, is what is saved, and what is shown at full size when it is `inline`; an
-    /// SVG's preview is drawn at the SVG's own size, fitted within the preview box, and is what
-    /// is shown of it at full size too.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preview: Option<AttachmentPreview>,
-    /// Whether `downloadUrl` serves the file for showing in place, as its own type: true for
-    /// the kinds browsers show without running anything (`app::attachment::INLINE_TYPES`), false
-    /// for the rest, an SVG among them, which it serves to be saved. Apps show a file that is
-    /// not inline in place only through its `preview`, and offer it to save until it has one.
-    /// Absent from a deployment that predates it, and true.
-    #[serde(default = "shown_inline_by_default")]
-    #[schema(required = false)]
-    pub inline: bool,
-    /// Whether apps hide it, pictures and text alike, until each reader reveals it, as its
-    /// uploader chose before sending it. Absent from a deployment that predates it, and false.
-    #[serde(default)]
-    #[schema(required = false)]
-    pub spoiler: bool,
-}
-
-/// What `Attachment::inline` is when a deployment that predates it leaves it out: those served
-/// every picture's original for showing in place.
-fn shown_inline_by_default() -> bool {
-    true
-}
 
 pub fn attachment_to_api(
     state: &GlobalServerContext,
@@ -146,20 +101,6 @@ pub struct AttachmentUploadInitRequest {
     /// Whether readers' apps hide it until revealed; false when absent.
     #[serde(default)]
     pub spoiler: bool,
-}
-
-/// A change to an attachment not yet sent, as a merge patch.
-#[derive(Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct AttachmentUpdateRequest {
-    /// What the picture or video shows, at most `app::attachment::DESCRIPTION_MAX_CHARS`
-    /// characters; `null` or blank clears it.
-    #[serde(default, deserialize_with = "double_option")]
-    #[schema(nullable)]
-    pub description: Option<Option<String>>,
-    /// Whether readers' apps hide it until revealed.
-    #[serde(default)]
-    pub spoiler: Option<bool>,
 }
 
 /// A reserved attachment slot. `PUT` the file bytes to `uploadUrl` before `expiresAt`, with

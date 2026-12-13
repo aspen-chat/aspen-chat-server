@@ -1,4 +1,4 @@
-//! An attachment's preview.
+//! An attachment's preview, and what its record assumes of a deployment that predates a field.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -15,4 +15,10 @@ pub struct AttachmentPreview {
     /// Its size in pixels, as it is shown upright.
     pub width: u32,
     pub height: u32,
+}
+
+/// What `Attachment::inline` is when a deployment that predates it leaves it out: those served
+/// every picture's original for showing in place.
+pub fn shown_inline_by_default() -> bool {
+    true
 }

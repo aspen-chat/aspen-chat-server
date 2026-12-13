@@ -1,8 +1,8 @@
 use proc_macro_error::{abort, proc_macro_error};
 use quote::{ToTokens, format_ident, quote};
 use syn::{
-    Attribute, Field, Fields, FieldsNamed, Ident, ItemEnum, LitStr, MetaList, Type,
-    meta::ParseNestedMeta, parse_macro_input, spanned::Spanned,
+    Attribute, Field, Fields, FieldsNamed, Ident, ItemEnum, LitStr, Meta, MetaList, Token, Type,
+    meta::ParseNestedMeta, parse::Parse, parse_macro_input, parse_quote, spanned::Spanned,
 };
 
 extern crate proc_macro;
@@ -375,6 +375,8 @@ struct FieldSpec {
     field: Field,
     kind: Kind,
     defaulted: Defaulted,
+    /// Attributes for the record alone (`record(...)`), beside those every surface takes.
+    record_attrs: Vec<Attribute>,
 }
 
 impl FieldSpec {
@@ -396,8 +398,13 @@ impl FieldSpec {
             Defaulted::Create => surface == Surface::CreateRequest,
         };
         let default = defaulted.then(|| quote!(#[serde(default)]));
+        let record_attrs = match surface {
+            Surface::Record => self.record_attrs.as_slice(),
+            Surface::CreateRequest => &[],
+        };
         quote! {
             #(#attrs)*
+            #(#record_attrs)*
             #default
             pub #ident: #ty
         }
@@ -496,6 +503,7 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
     let mut is_secret = false;
     let mut is_updatable = false;
     let mut defaulted = Defaulted::No;
+    let mut record_attrs = Vec::new();
     for attr in our_attrs(field.attrs.iter()) {
         parse_parameters(attr, |meta, ident| match ident.to_string().as_str() {
             "id" => {
@@ -560,6 +568,7 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
             }
             "secret" => is_secret = true,
             "updatable" => is_updatable = true,
+            "record" => record_attrs.extend(record_attributes(meta)),
             _ => abort!(
                 ident.span(),
                 "unrecognized message_gen parameter `{}`",
@@ -669,6 +678,12 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
             "with no_create there is no create request for default = \"create\" to concern"
         );
     }
+    if is_secret && !record_attrs.is_empty() {
+        abort!(
+            field.span(),
+            "a secret field is never in the record, so record(...) has nothing to go on"
+        );
+    }
     FieldSpec {
         field: Field {
             attrs: not_our_attrs(field.attrs.iter()).cloned().collect(),
@@ -676,5 +691,27 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
         },
         kind,
         defaulted,
+        record_attrs,
+    }
+}
+
+/// The attributes inside `record(...)`, each made `#[…]` for the record's field.
+fn record_attributes(meta: &ParseNestedMeta) -> Vec<Attribute> {
+    let parsed = (|| -> syn::Result<Vec<Meta>> {
+        let content;
+        syn::parenthesized!(content in meta.input);
+        Ok(content
+            .parse_terminated(Meta::parse, Token![,])?
+            .into_iter()
+            .collect())
+    })();
+    match parsed {
+        Ok(metas) => metas.iter().map(|meta| parse_quote!(#[#meta])).collect(),
+        Err(e) => abort!(
+            e.span(),
+            "record(...) holds attributes for the record's field alone, as \
+            `record(serde(skip_serializing_if = \"Option::is_none\"))`: {}",
+            e
+        ),
     }
 }

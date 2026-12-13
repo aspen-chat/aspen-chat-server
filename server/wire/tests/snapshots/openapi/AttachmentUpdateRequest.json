@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "What a picture or video shows, in its uploader's words, for readers who cannot see\nit, at most `app::attachment::DESCRIPTION_MAX_CHARS` characters; absent from a record\nwhen it has none, and `null` or blank in a change clears it. Apps give it as the\nattachment's text alternative."
+    },
+    "spoiler": {
+      "type": "boolean",
+      "description": "Whether apps hide it, pictures and text alike, until each reader reveals it, as its\nuploader chose. Absent from a deployment that predates it, and false."
+    }
+  }
+}

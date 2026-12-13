@@ -60,6 +60,11 @@ are for its readers alone.
 - `#[message_gen(updatable)]` — Clients change the field after creation but do not set it at
   creation: it is in the record, the update request, and the `Update` event, not the create request
   (`ReportCategory.hidden`). It takes no other kind's annotation, nor `default = "create"`.
+- `#[message_gen(record(...))]` — The attributes inside go on the record's field alone, not on the
+  requests or events (`Attachment.description`'s `serde(skip_serializing_if = …)`, which would
+  change what a request means). A field the record alone holds (`server_authoritative` without
+  `"mutable"`) may carry such attributes directly; `record(...)` is for a field that is also in a
+  request or an event. A `secret` field refuses it.
 
 ## Entity-level annotations
 
@@ -68,7 +73,8 @@ are for its readers alone.
   `VoiceParticipant`, `CommunityBan`). Its record and its `Create`, `Update`, and `Delete` events
   are generated as for any entity.
 - `#[message_gen(no_create)]` — The update request is generated and the create request is not: the
-  record is made by a request of another shape (`Invite`, whose create may name its own code). It
+  record is made by a request of another shape (`Invite`, whose create may name its own code;
+  `Attachment`, made by an upload). It
   refuses `no_commands`, and the fields only a create request carries (`secret`, `permanent`,
   `default = "create"`); a field set where the record is made is `parent` when the path names it
   and `server_authoritative` otherwise.
