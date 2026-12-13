@@ -86,17 +86,21 @@ treats the stream as live from `ready`.
 A connection is registered inside the dispatcher's loop:
 
 1. Registering notes the last stream sequence the dispatcher has taken in (`EventFeed::seen`), then
-   reads the user's communities, roles, models, and the people of their most recent DMs
-   (`recent_dms`), and gives its database connection back before it waits for the dispatcher.
-   Connections waiting their turn hold none of the pool.
+   reads the user's communities, roles, the models of those communities the dispatcher lacks, and
+   the people of their most recent DMs (`recent_dms`), and gives its database connection back before
+   it waits for the dispatcher. Connections waiting their turn hold none of the pool. Which models
+   the dispatcher holds it reads from a view the dispatcher keeps of them (`Held`), so a reconnect
+   storm loads each community's model once, not once a connection.
 2. If the stream retains a resync of the user, or of a community whose model the registration brings
    for the dispatcher to adopt, later than the sequence noted, the registration is answered
    `Outcome::Reread`: it reads everything again, now after the resync, and registers again.
 3. The dispatcher decides, from the user's own events alone, whether the sign-in ended and what the
-   connection reads once caught up. If that includes a community whose model it lacks (one joined
-   since the reading), it lets go of the models it was handed that no other connection reads and
-   answers `Outcome::Load`; the registration loads the models of every community it reads and
-   registers again. A registration is tried three times (`REGISTER_ATTEMPTS`).
+   connection reads once caught up. If that or what it read includes a community whose model it
+   lacks (one joined since the reading, or one whose model it let go of since the registration
+   looked), it lets go of the models it was handed that no other connection reads and answers
+   `Outcome::Load`; the registration loads the models of every community it reads that the
+   dispatcher then lacks and registers again. A registration is tried three times
+   (`REGISTER_ATTEMPTS`).
 4. It takes the retained events the catch-up may pass through (`Snapshot`): the user's own, each
    community's, and each followed profile's.
 5. It sends them with the connection down its shard's ordered channel, ahead of the next event.

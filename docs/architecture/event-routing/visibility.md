@@ -25,11 +25,13 @@ The dispatcher holds an `app::visibility::CommunityModel` of each community a lo
 reads.
 
 - It holds the owner, role permissions, each channel's category, and the overrides.
-- It is loaded with the first connection that needs it.
+- It is loaded with the first connection that needs it; a connection registering while it is held
+  loads none.
 - The dispatcher applies the events that change it, in stream order.
 - It attaches the model as it then stands to each of the community's events.
 - A shard decides each reader's view from that model and the roles the reader holds. It follows
-  those roles from the reader's own `userCommunity` events.
+  those roles from the reader's own `userCommunity` events, and keeps each reader's sorted
+  (`HeldRoles`), so readers holding the same roles share one decision for each event.
 
 ## Events that change who may view a channel
 

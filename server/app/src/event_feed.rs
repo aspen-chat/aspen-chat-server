@@ -79,7 +79,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -133,7 +133,7 @@ pub struct FeedEvent {
     /// and whether it was joined.
     membership: Option<(CommunityId, bool)>,
     /// On a user's own subject, the roles they now hold in a community besides everyone's.
-    roles: Option<(CommunityId, Vec<RoleId>)>,
+    roles: Option<(CommunityId, HeldRoles)>,
     /// On a user's own subject, whether they now moderate the deployment, and so view every
     /// channel of the communities they read.
     moderator: Option<bool>,
@@ -396,6 +396,9 @@ pub struct EventFeed {
     /// registration reads from the database after looking here, it reads after everything up
     /// to this was published (`Register::read_after`).
     seen: Arc<AtomicU64>,
+    /// The communities the dispatcher holds models of, whose models a registration need not
+    /// load.
+    held: Held,
     queue_size: usize,
     /// How many streams each user and each client address hold open here, against the caps.
     pub caps: StreamCaps,
@@ -491,7 +494,7 @@ struct Register {
     user: UserId,
     sign_in: SignIn,
     communities: Vec<CommunityId>,
-    roles: HashMap<CommunityId, Vec<RoleId>>,
+    roles: HashMap<CommunityId, HeldRoles>,
     moderator: bool,
     /// The DM partners whose profiles the connection follows, as the database had them.
     following: Following,
@@ -557,6 +560,7 @@ impl EventFeed {
             unregister,
             next_id: Arc::new(AtomicU64::new(0)),
             seen: Arc::new(AtomicU64::new(0)),
+            held: Held::default(),
             queue_size: 1,
             caps: StreamCaps::new(&Default::default()),
         }
@@ -583,6 +587,7 @@ impl EventFeed {
             .collect();
         let held: Arc<[mpsc::Sender<ShardCommand>]> = shards.clone().into();
         let seen = Arc::new(AtomicU64::new(0));
+        let models_held = Held::default();
         tokio::spawn(dispatch(
             bus,
             shards,
@@ -590,6 +595,7 @@ impl EventFeed {
             registrations_rx,
             unregister_rx,
             seen.clone(),
+            models_held.clone(),
         ));
         Self {
             registrations,
@@ -597,6 +603,7 @@ impl EventFeed {
             unregister,
             next_id: Arc::new(AtomicU64::new(0)),
             seen,
+            held: models_held,
             // A catch-up and the `CaughtUp` after it are queued together before the connection
             // reads anything.
             queue_size: queue_size.max(2),
@@ -627,7 +634,7 @@ impl EventFeed {
 /// they follow.
 struct Read {
     communities: Vec<CommunityId>,
-    roles: HashMap<CommunityId, Vec<RoleId>>,
+    roles: HashMap<CommunityId, HeldRoles>,
     models: HashMap<CommunityId, CommunityModel>,
     moderator: bool,
     following: Following,
@@ -635,12 +642,20 @@ struct Read {
 
 impl Read {
     /// Reads it on a connection that goes back to the pool before the dispatcher is waited
-    /// on, so a crowd of reconnections waiting their turn holds none.
+    /// on, so a crowd of reconnections waiting their turn holds none. Only the models the
+    /// dispatcher lacks are read: a model it lets go of before the registration reaches it is
+    /// asked for again (`Outcome::Load`).
     async fn of(state: &GlobalServerContext, user: UserId) -> crate::Result<Read> {
         let mut conn = state.connection_pool.get().await?;
         let communities = memberships(conn.as_mut(), user).await?;
-        let roles = member_roles(conn.as_mut(), user, &communities).await?;
-        let models = CommunityModel::load(conn.as_mut(), &communities).await?;
+        let roles = member_roles(conn.as_mut(), user, &communities)
+            .await?
+            .into_iter()
+            .map(|(community, roles)| (community, roles.into()))
+            .collect();
+        let models =
+            CommunityModel::load(conn.as_mut(), &state.event_feed.held.lacking(&communities))
+                .await?;
         let moderator = crate::deployment::is_moderator(conn.as_mut(), user).await?;
         let cap = state.config.limits.max_followed_dm_partners;
         let mut following = Following::new(cap);
@@ -720,14 +735,14 @@ pub async fn subscribe(
             }
             Outcome::Load(missing) => {
                 // The dispatcher let go of the models it was handed that no other connection
-                // reads, so the next attempt brings every one it may lack, not the missing
-                // alone.
+                // reads, so the next attempt brings every one it lacks, not the missing alone.
                 let mut wanted = read.communities.clone();
                 wanted.extend(
                     missing
                         .into_iter()
                         .filter(|c| !read.communities.contains(c)),
                 );
+                let wanted = feed.held.lacking(&wanted);
                 let mut conn = state
                     .connection_pool
                     .get()
@@ -937,7 +952,7 @@ fn own_membership(
     user: UserId,
 ) -> (
     Option<(CommunityId, bool)>,
-    Option<(CommunityId, Vec<RoleId>)>,
+    Option<(CommunityId, HeldRoles)>,
 ) {
     if !payload.contains("\"userCommunity\"") {
         return (None, None);
@@ -966,7 +981,10 @@ fn own_membership(
         Some("delete") => Some((community, false)),
         _ => None,
     };
-    (membership, glance.roles.map(|roles| (community, roles)))
+    (
+        membership,
+        glance.roles.map(|roles| (community, roles.into())),
+    )
 }
 
 /// Whether an event on a user's own subject says they now moderate the deployment, or no
@@ -998,7 +1016,7 @@ fn may_read(
     event: &FeedEvent,
     model: Option<&CommunityModel>,
     user: UserId,
-    roles: Option<&Vec<RoleId>>,
+    roles: Option<&HeldRoles>,
     moderator: bool,
 ) -> bool {
     if moderator {
@@ -1010,8 +1028,7 @@ fn may_read(
     if event.requires.is_none() && event.channel.is_none() && event.category.is_none() {
         return true;
     }
-    let none = Vec::new();
-    let roles = roles.unwrap_or(&none);
+    let roles = roles.map_or(&[][..], |roles| &roles.0);
     let Some(model) = model else {
         return false;
     };
@@ -1461,12 +1478,26 @@ fn catch_up(
     Ok((events, caught_up, complete))
 }
 
+/// The roles a member holds in a community besides everyone's, sorted and without repeats, so
+/// that readers holding the same roles in any order share one decision in `Routes::route`,
+/// which borrows them as its key.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct HeldRoles(Vec<RoleId>);
+
+impl From<Vec<RoleId>> for HeldRoles {
+    fn from(mut roles: Vec<RoleId>) -> Self {
+        roles.sort_unstable();
+        roles.dedup();
+        HeldRoles(roles)
+    }
+}
+
 /// What a connection reads: its user's communities, the roles they hold in each besides
 /// everyone's, whether they moderate the deployment, and whose profiles it follows.
 #[derive(Clone)]
 struct Reading {
     communities: HashSet<CommunityId>,
-    roles: HashMap<CommunityId, Vec<RoleId>>,
+    roles: HashMap<CommunityId, HeldRoles>,
     moderator: bool,
     following: Following,
 }
@@ -1474,7 +1505,7 @@ struct Reading {
 /// Applies what an event on the user's own subject changes about their memberships and roles.
 fn apply_membership(
     reading: &mut HashSet<CommunityId>,
-    roles: &mut HashMap<CommunityId, Vec<RoleId>>,
+    roles: &mut HashMap<CommunityId, HeldRoles>,
     event: &FeedEvent,
 ) {
     match event.membership {
@@ -1497,7 +1528,7 @@ struct Connection {
     sign_in: SignIn,
     communities: HashSet<CommunityId>,
     /// The roles the user holds in each community besides everyone's.
-    roles: HashMap<CommunityId, Vec<RoleId>>,
+    roles: HashMap<CommunityId, HeldRoles>,
     /// Whether the user moderates the deployment.
     moderator: bool,
     /// The DM partners whose profile events it receives.
@@ -1597,7 +1628,7 @@ impl Routes {
         let readers = readers.clone();
         // Readers holding the same roles see the same; each set is decided once, apart from the
         // one who made what the event is about.
-        let mut decided: HashMap<(bool, bool, Vec<RoleId>), bool> = HashMap::new();
+        let mut decided: HashMap<(bool, bool, &[RoleId]), bool> = HashMap::new();
         let mut slow = Vec::new();
         for id in &readers {
             let Some(connection) = self.connections.get(id) else {
@@ -1625,13 +1656,10 @@ impl Routes {
             {
                 let model = event.access.get().map(Arc::as_ref);
                 let roles = connection.roles.get(&community);
-                // Sorted, so the same roles held in another order share a decision.
-                let mut held = roles.cloned().unwrap_or_default();
-                held.sort_unstable();
                 let key = (
                     connection.moderator || model.is_some_and(|m| m.is_owner(connection.user)),
                     event.creator == Some(connection.user),
-                    held,
+                    roles.map_or(&[][..], |roles| &roles.0),
                 );
                 let visible = *decided.entry(key).or_insert_with(|| {
                     may_read(event, model, connection.user, roles, connection.moderator)
@@ -1912,7 +1940,7 @@ fn server_event_of(payload: &str) -> Option<String> {
 /// the [`FeedEvent`] field of its name.
 struct Glanced {
     membership: Option<(CommunityId, bool)>,
-    roles: Option<(CommunityId, Vec<RoleId>)>,
+    roles: Option<(CommunityId, HeldRoles)>,
     moderator: Option<bool>,
     dm: Option<DmChange>,
     change: Option<ModelChange>,
@@ -2120,11 +2148,85 @@ fn read(message: &aspen_bus::StreamMessage) -> Result<(FeedEvent, u64), Skipped>
     ))
 }
 
+/// Which communities the dispatcher holds a model of, as registrations read it before reading
+/// the database, so that a reconnect storm loads each model once rather than once a
+/// connection. Written by the dispatcher alone, through [`HeldModels`].
+#[derive(Clone, Default)]
+struct Held(Arc<RwLock<HashSet<CommunityId>>>);
+
+impl Held {
+    /// Those of `communities` whose models the dispatcher lacks.
+    fn lacking(&self, communities: &[CommunityId]) -> Vec<CommunityId> {
+        let held = self.0.read().unwrap_or_else(|e| e.into_inner());
+        communities
+            .iter()
+            .filter(|c| !held.contains(c))
+            .copied()
+            .collect()
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, HashSet<CommunityId>> {
+        self.0.write().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// The dispatcher's models, by community. Every model taken in or let go of is shown in its
+/// [`Held`] in the same call, so the two never differ.
+#[derive(Default)]
+struct HeldModels {
+    by_community: HashMap<CommunityId, Arc<CommunityModel>>,
+    shown: Held,
+}
+
+impl HeldModels {
+    /// No models, shown through `shown`, which is emptied.
+    fn showing(shown: Held) -> Self {
+        shown.write().clear();
+        HeldModels {
+            by_community: HashMap::new(),
+            shown,
+        }
+    }
+
+    fn get(&self, community: CommunityId) -> Option<&Arc<CommunityModel>> {
+        self.by_community.get(&community)
+    }
+
+    fn get_mut(&mut self, community: CommunityId) -> Option<&mut Arc<CommunityModel>> {
+        self.by_community.get_mut(&community)
+    }
+
+    fn contains(&self, community: CommunityId) -> bool {
+        self.by_community.contains_key(&community)
+    }
+
+    fn insert(&mut self, community: CommunityId, model: Arc<CommunityModel>) {
+        self.shown.write().insert(community);
+        self.by_community.insert(community, model);
+    }
+
+    fn remove(&mut self, community: CommunityId) {
+        self.shown.write().remove(&community);
+        self.by_community.remove(&community);
+    }
+
+    fn retain(&mut self, mut keep: impl FnMut(&CommunityId) -> bool) {
+        let mut shown = self.shown.write();
+        self.by_community.retain(|community, _| {
+            let kept = keep(community);
+            if !kept {
+                shown.remove(community);
+            }
+            kept
+        });
+    }
+}
+
 /// The dispatcher's account of which communities its connections read, so that it holds a
 /// model for each and only those.
 #[derive(Default)]
 struct Models {
-    models: HashMap<CommunityId, Arc<CommunityModel>>,
+    models: HeldModels,
     /// For a community whose model was adopted after a retained change to who views a channel
     /// or category there, the newest such event's sequence: the snapshot already reflected it,
     /// so the events before it carry a model newer than their moment, and a catch-up through
@@ -2139,6 +2241,14 @@ struct Models {
 }
 
 impl Models {
+    /// No models, shown to registrations through `held`.
+    fn showing(held: Held) -> Self {
+        Models {
+            models: HeldModels::showing(held),
+            ..Self::default()
+        }
+    }
+
     /// Takes `snapshot` as `community`'s model unless one is held already, bringing it up to
     /// date with every retained event of the community and attaching to each one routed
     /// without a model the model as it stood there, so a catch-up judges it by the permissions
@@ -2151,7 +2261,7 @@ impl Models {
     /// happened and is not applied: the snapshot, read after the resync, is attached to its
     /// event as it is, and noted in `adopted_over` as one the snapshot already reflects.
     fn adopt(&mut self, retained: &Retained, community: CommunityId, snapshot: CommunityModel) {
-        if self.models.contains_key(&community) {
+        if self.models.contains(community) {
             return;
         }
         let mut model = Arc::new(snapshot);
@@ -2188,7 +2298,7 @@ impl Models {
     }
 
     fn forget(&mut self, community: CommunityId) {
-        self.models.remove(&community);
+        self.models.remove(community);
         self.adopted_over.remove(&community);
     }
 
@@ -2196,10 +2306,10 @@ impl Models {
     fn release_unread(&mut self) {
         let readers = &self.readers;
         self.models
-            .retain(|community, _| readers.get(community).is_some_and(|n| *n > 0));
+            .retain(|community| readers.get(community).is_some_and(|n| *n > 0));
         let models = &self.models;
         self.adopted_over
-            .retain(|community, _| models.contains_key(community));
+            .retain(|community, _| models.contains(*community));
     }
 
     fn read(&mut self, community: CommunityId) {
@@ -2255,7 +2365,7 @@ impl Models {
                 resync
             }
             SubjectOwner::Community(community) => {
-                if let Some(model) = self.models.get_mut(&community) {
+                if let Some(model) = self.models.get_mut(community) {
                     apply_and_attach(model, event);
                 }
                 Vec::new()
@@ -2283,7 +2393,7 @@ impl Models {
                         if communities.remove(&community) {
                             self.unread(community);
                         }
-                    } else if self.models.contains_key(&community) {
+                    } else if self.models.contains(community) {
                         if communities.insert(community) {
                             self.read(community);
                         }
@@ -2356,7 +2466,7 @@ fn relayed_events(payload: &[u8], models: &Models) -> Vec<FeedEvent> {
             community,
             governing,
         } => {
-            let Some(model) = models.models.get(&community) else {
+            let Some(model) = models.models.get(community) else {
                 return Vec::new();
             };
             let event = FeedEvent::ephemeral(
@@ -2429,12 +2539,13 @@ async fn dispatch(
     mut registrations: mpsc::Receiver<Register>,
     mut unregister: mpsc::UnboundedReceiver<u64>,
     seen: Arc<AtomicU64>,
+    held: Held,
 ) {
     let window_start = || Start::ByTime(time::OffsetDateTime::now_utc() - MAX_EVENT_AGE);
     let started = Instant::now();
     let (mut messages, pending) = reopen(&bus, window_start()).await;
     let mut retained = Retained::with_cap(retained_bytes);
-    let mut models = Models::default();
+    let mut models = Models::showing(held.clone());
     let shard = |id: u64| &shards[(id % shards.len() as u64) as usize];
     // Connections wait until the retained window is loaded, or the deadline passes.
     let mut loaded = pending == 0;
@@ -2499,7 +2610,7 @@ async fn dispatch(
                     }
                     retained.clear();
                     // The models missed the changes too; every connection registers afresh.
-                    models = Models::default();
+                    models = Models::showing(held.clone());
                 }
                 match event {
                     Some(mut event) => {
@@ -2532,7 +2643,7 @@ async fn dispatch(
                 let adopting = registration
                     .models
                     .keys()
-                    .filter(|community| !models.models.contains_key(community))
+                    .filter(|community| !models.models.contains(**community))
                     .copied();
                 // A position ahead of the stream is from before the stream was made again,
                 // and says nothing of this one.
@@ -2574,10 +2685,13 @@ async fn dispatch(
                     continue;
                 }
                 let reads = reading_after(&initial, &own, user);
+                // The registration brought only the models it saw were lacking, so one let go of
+                // since, of a community it reads now or read as its catch-up begins, is asked
+                // for again.
                 let missing: Vec<CommunityId> = reads
                     .communities
-                    .iter()
-                    .filter(|c| !models.models.contains_key(c))
+                    .union(&initial.communities)
+                    .filter(|c| !models.models.contains(**c))
                     .copied()
                     .collect();
                 if !missing.is_empty() {
@@ -2624,7 +2738,7 @@ async fn dispatch(
                 };
                 let held = passed
                     .iter()
-                    .filter_map(|c| models.models.get(c).map(|m| (*c, m.clone())))
+                    .filter_map(|c| models.models.get(*c).map(|m| (*c, m.clone())))
                     .collect();
                 let models_complete = models.vouch_for(&passed, after);
                 models.register(registration.id, user, reads.communities.clone());
@@ -2756,7 +2870,7 @@ mod tests {
         ));
         let read = glanced(own, &join);
         assert_eq!(read.membership, Some((community, true)));
-        assert_eq!(read.roles, Some((community, Vec::new())));
+        assert_eq!(read.roles, Some((community, Vec::new().into())));
         let leave = ServerEvent::UserCommunity(UserCommunityEvent::Delete { community, user });
         let read = glanced(own, &leave);
         assert_eq!(read.membership, Some((community, false)));
@@ -2774,7 +2888,7 @@ mod tests {
         });
         let read = glanced(own, &promoted);
         assert_eq!(read.membership, None);
-        assert_eq!(read.roles, Some((community, vec![role])));
+        assert_eq!(read.roles, Some((community, vec![role].into())));
         let read = glanced(own, &ServerEvent::UserResync { user });
         assert_eq!((read.membership, read.roles), (None, None));
     }
@@ -2949,7 +3063,7 @@ mod tests {
         let model = Arc::new(two_channels(community, open, hidden, moderator));
         let own = SubjectOwner::User(user);
         let mut granted = plain(3, own, None);
-        granted.roles = Some((community, vec![moderator]));
+        granted.roles = Some((community, vec![moderator].into()));
         let mut retained = Retained::default();
         for e in [
             in_channel(1, community, open, &model),
@@ -2963,7 +3077,7 @@ mod tests {
         // The database, read at connect, already showed the role given.
         let reading = || Reading {
             communities: HashSet::from([community]),
-            roles: HashMap::from([(community, vec![moderator])]),
+            roles: HashMap::from([(community, vec![moderator].into())]),
             moderator: false,
             following: Following::default(),
         };
@@ -3420,9 +3534,9 @@ mod tests {
         let mut resync = plain(1, SubjectOwner::Community(community), None);
         resync.resync = true;
         assert_eq!(models.follow(&mut resync), vec![1]);
-        assert!(!models.models.contains_key(&community));
+        assert!(!models.models.contains(community));
         // The other community is still read, by the connection that stays.
-        assert!(models.models.contains_key(&other));
+        assert!(models.models.contains(other));
         assert_eq!(models.readers.get(&other), Some(&1));
     }
 
@@ -3443,7 +3557,7 @@ mod tests {
         dropped.sort();
         assert_eq!(dropped, vec![1, 2]);
         // The community is still read, by the other user's connection.
-        assert!(models.models.contains_key(&community));
+        assert!(models.models.contains(community));
         assert_eq!(models.readers.get(&community), Some(&1));
     }
 
@@ -3461,7 +3575,7 @@ mod tests {
         let role = RoleId::new();
         let own = SubjectOwner::User(user);
         let mut granted = plain(3, own, None);
-        granted.roles = Some((kept, vec![role]));
+        granted.roles = Some((kept, vec![role].into()));
         let mut promoted = plain(4, own, None);
         promoted.moderator = Some(true);
         let mut retained = Retained::default();
@@ -3574,7 +3688,7 @@ mod tests {
         let mut models = Models::default();
         let snapshot = two_channels_with(community, open, hidden, moderator, everyone);
         models.adopt(&retained, community, snapshot);
-        let model = &models.models[&community];
+        let model = models.models.get(community).unwrap();
         assert!(model.can_view(member, &[], open));
         // What follows the resync is applied as ever.
         assert!(!model.can_view(member, &[], other));
@@ -3837,7 +3951,7 @@ mod tests {
                 user: moderator_user,
                 sign_in: SignIn::default(),
                 communities: HashSet::from([community]),
-                roles: HashMap::from([(community, vec![moderator])]),
+                roles: HashMap::from([(community, vec![moderator].into())]),
                 moderator: false,
                 following: Following::default(),
                 deliveries: moderator_tx,
@@ -3857,7 +3971,7 @@ mod tests {
         assert_eq!(received(&mut moderator_rx), vec![1, 2]);
         // Losing the role, by their own event, ends what it showed them.
         let mut demoted = plain(3, SubjectOwner::User(moderator_user), None);
-        demoted.roles = Some((community, Vec::new()));
+        demoted.roles = Some((community, Vec::new().into()));
         routes.route(&Arc::new(demoted));
         routes.route(&in_channel(4, community, hidden, &model));
         assert_eq!(received(&mut moderator_rx), vec![3]);
@@ -3892,7 +4006,7 @@ mod tests {
             (
                 4,
                 moderator_user,
-                HashMap::from([(community, vec![moderator])]),
+                HashMap::from([(community, vec![moderator].into())]),
                 1,
                 both.clone(),
             ),
@@ -3993,7 +4107,7 @@ mod tests {
         let mut join = plain(2, SubjectOwner::User(user), Some((unmodelled, true)));
         assert_eq!(models.follow(&mut join), vec![7]);
         // The resynced connection no longer counts as a reader, so its model goes.
-        assert!(models.models.is_empty());
+        assert!(models.models.by_community.is_empty());
     }
 
     #[test]
@@ -4105,7 +4219,7 @@ mod tests {
                     user,
                     sign_in: SignIn::default(),
                     communities: HashSet::from([community]),
-                    roles: HashMap::from([(community, roles)]),
+                    roles: HashMap::from([(community, roles.into())]),
                     moderator: false,
                     following: Following::default(),
                     deliveries: tx,
@@ -4552,5 +4666,74 @@ mod tests {
         let payload = serde_json::to_string(&event).unwrap();
         assert!(payload.contains(r#""serverEvent":"communityResync""#));
         assert_eq!(server_event_of(&payload).as_deref(), Some("pluginEvent"));
+    }
+
+    /// Registers a connection of `user`'s reading `communities` with the dispatcher, bringing
+    /// `models`, as `subscribe` does after reading the database.
+    async fn register(
+        feed: &EventFeed,
+        id: u64,
+        user: UserId,
+        communities: Vec<CommunityId>,
+        models: HashMap<CommunityId, CommunityModel>,
+    ) -> (Outcome, mpsc::Receiver<Delivery>) {
+        let (deliveries, received) = mpsc::channel(8);
+        let (outcome, answer) = oneshot::channel();
+        feed.registrations
+            .send(Register {
+                id,
+                user,
+                sign_in: SignIn::default(),
+                communities,
+                roles: HashMap::new(),
+                moderator: false,
+                following: Following::default(),
+                models,
+                read_after: AtomicU64::load(&feed.seen, Ordering::Acquire),
+                resume_after: None,
+                deliveries,
+                outcome,
+            })
+            .await
+            .unwrap();
+        (answer.await.unwrap(), received)
+    }
+
+    #[tokio::test]
+    async fn a_second_registration_reading_the_same_community_loads_no_model() {
+        let bus = Bus::Memory(aspen_bus::Memory::new(None));
+        bus.create_or_update_stream(stream_config(1 << 20))
+            .await
+            .unwrap();
+        let feed = EventFeed::start(bus, 8, 2, 0, StreamCaps::new(&Default::default()));
+        let community = CommunityId::new();
+        assert_eq!(feed.held.lacking(&[community]), vec![community]);
+        let (first, _first_rx) = register(
+            &feed,
+            1,
+            UserId::new(),
+            vec![community],
+            HashMap::from([(community, CommunityModel::new(community))]),
+        )
+        .await;
+        assert!(matches!(first, Outcome::Registered { .. }));
+        // What `Read::of` loads for the next connection reading it: nothing.
+        assert!(feed.held.lacking(&[community]).is_empty());
+        let (second, _second_rx) =
+            register(&feed, 2, UserId::new(), vec![community], HashMap::new()).await;
+        assert!(matches!(second, Outcome::Registered { .. }));
+        // Once nobody reads it the model goes, and a registration bringing none is asked for it.
+        feed.unregister.send(1).unwrap();
+        feed.unregister.send(2).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while feed.held.lacking(&[community]).is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the model let go of within five seconds");
+        let (third, _third_rx) =
+            register(&feed, 3, UserId::new(), vec![community], HashMap::new()).await;
+        assert!(matches!(third, Outcome::Load(missing) if missing == vec![community]));
     }
 }
