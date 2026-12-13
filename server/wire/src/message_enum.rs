@@ -657,19 +657,19 @@ enum MessageEnumSource {
         user: UserId,
         #[message_gen(secret)]
         invite_code: String,
-        // Where the community sits in this member's own list. Set by `PATCH
-        // /communities/{community}/members/@me`; a new membership goes at the end. It is the
-        // member's alone: `null` in every record and event anyone else receives.
-        #[message_gen(server_authoritative = "mutable")]
+        /// Where the community sits in the member's own list, lower first; a new membership goes
+        /// at the end. It is the member's alone: `null` in every record and event anyone else
+        /// receives. It is never cleared: a request that sends `null` is refused.
+        #[message_gen(updatable)]
         sort_index: Option<i32>,
         // The roles the member holds besides everyone's.
         #[message_gen(server_authoritative = "mutable")]
         roles: Vec<RoleId>,
-        // The member's name in this community, shown there in place of their display name. Set
-        // by `PATCH /communities/{community}/members/@me`, which takes Change nickname, and
-        // cleared by `DELETE /communities/{community}/members/{user}/nickname`, which takes
-        // Manage nicknames for anyone else's.
-        #[message_gen(server_authoritative = "mutable")]
+        /// The member's name in this community, shown there in place of their display name;
+        /// `null` for none. Setting their own takes Change nickname and clearing it takes
+        /// nothing; clearing anyone else's
+        /// (`DELETE /communities/{community}/members/{user}/nickname`) takes Manage nicknames.
+        #[message_gen(updatable)]
         nickname: Option<String>,
     },
     // A channel's call while anyone is in it. Created and ended by the voice server's reports,

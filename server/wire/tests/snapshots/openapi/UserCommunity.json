@@ -13,7 +13,8 @@
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "The member's name in this community, shown there in place of their display name;\n`null` for none. Setting their own takes Change nickname and clearing it takes\nnothing; clearing anyone else's\n(`DELETE /communities/{community}/members/{user}/nickname`) takes Manage nicknames."
     },
     "roles": {
       "type": "array",
@@ -26,7 +27,8 @@
         "integer",
         "null"
       ],
-      "format": "int32"
+      "format": "int32",
+      "description": "Where the community sits in the member's own list, lower first; a new membership goes\nat the end. It is the member's alone: `null` in every record and event anyone else\nreceives. It is never cleared: a request that sends `null` is refused."
     },
     "user": {
       "$ref": "#/components/schemas/UserId"

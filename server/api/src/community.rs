@@ -1,6 +1,6 @@
 use crate::auth::SessionUser;
 use crate::error::{ApiResult, Problem, unique, violates};
-use crate::extract::{Created, Json, NoContent, Path, Query, double_option};
+use crate::extract::{Created, Json, NoContent, Path, Query};
 use crate::include::{IncludeSet, Included, Listed, Sideloaded, SideloadedList, SideloadedPage};
 use crate::message_enum::request::{
     CommunityCreateRequest, CommunityUpdateRequest, UserCommunityCreateRequest,
@@ -564,20 +564,6 @@ pub async fn join_community(
     }
 }
 
-/// Changes the calling user's own membership. Absent fields are unchanged.
-#[derive(Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MembershipUpdateRequest {
-    /// The community's new position in the caller's list; lower comes first. Other members'
-    /// lists are unaffected.
-    #[serde(default)]
-    pub sort_index: Option<i32>,
-    /// The caller's name in this community, shown there in place of their display name; `null`
-    /// clears it. Setting one takes Change nickname; clearing it takes nothing.
-    #[serde(default, deserialize_with = "double_option")]
-    pub nickname: Option<Option<String>>,
-}
-
 #[utoipa::path(
     patch,
     path = "/communities/{community}/members/@me",
@@ -586,7 +572,7 @@ pub struct MembershipUpdateRequest {
     security(("bearerAuth" = [])),
     responses(
         (status = OK, body = UserCommunity),
-        (status = BAD_REQUEST, description = "`validation` (a nickname blank or too long)", body = Problem),
+        (status = BAD_REQUEST, description = "`validation` (a nickname blank or too long, or a `null` sortIndex)", body = Problem),
         (status = UNAUTHORIZED, body = Problem),
         (status = FORBIDDEN, description = "`forbidden`: setting a nickname takes Change nickname", body = Problem),
         (status = NOT_FOUND, description = "Not a member", body = Problem),
@@ -597,7 +583,7 @@ pub async fn update_membership(
     State(state): State<GlobalServerContext>,
     SessionUser { user, .. }: SessionUser,
     Path(community): Path<CommunityId>,
-    Json(request): Json<MembershipUpdateRequest>,
+    Json(request): Json<message_enum::request::UserCommunityUpdateRequest>,
 ) -> ApiResult<Json<UserCommunity>> {
     let membership = app::community::update_membership(
         &state,
