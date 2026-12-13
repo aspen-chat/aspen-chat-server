@@ -308,8 +308,8 @@ pub async fn auth_methods(
                 application_server_key,
             }
         }),
-        protocol: app::federation::protocol::Protocol::with_plugins(&state.plugins),
-        software: app::federation::protocol::Software::ours(),
+        protocol: app::federation::protocol::with_plugins(&state.plugins),
+        software: app::federation::protocol::our_software(),
         identity_providers: identity_providers.into_iter().map(Into::into).collect(),
     }))
 }

@@ -7,7 +7,7 @@ This page summarises it and says where the code keeps it.
 
 | Part                        | Code                                                                                                             |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| What a deployment speaks    | `app::federation::protocol` (`Protocol`, `Software`, `Protocol::with_plugins`)                                   |
+| What a deployment speaks    | `app::federation::protocol` (`Protocol`, `Software`, `protocol::with_plugins`)                                   |
 | Each peer's, recorded       | `federated_deployment.protocol_version`, `protocol_minimum`, `capabilities`, `software_name`, `software_version` |
 | Fixtures                    | `spec/fixtures/federation/`                                                                                      |
 | Running two builds together | `scripts/dev_federation.py up --alpha-bin … --beta-bin …`                                                        |
@@ -39,7 +39,7 @@ A feature added after a version is released is a capability.
 - Every feature is the baseline of version 1, and Aspen's own capability list is empty. Aspen is not
   yet used outside its developers' machines.
 - Each plugin a deployment runs is named among its capabilities by the plugin's id
-  (`Protocol::with_plugins`; see [Plugins](../plugins/index.md)).
+  (`protocol::with_plugins`; see [Plugins](../plugins/index.md)).
 
 ## Testing
 

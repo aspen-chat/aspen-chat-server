@@ -120,7 +120,7 @@ pub async fn document(
     domain: &Domain,
 ) -> crate::Result<DeploymentDocument> {
     let response = client
-        .get(domain.document_url())
+        .get(super::domain::document_url(domain))
         .header(reqwest::header::ACCEPT, "application/json")
         .send()
         .await

@@ -30,6 +30,7 @@ pub mod bulk_ban;
 pub mod channel;
 pub mod deployment;
 pub mod ephemeral;
+pub mod federation;
 pub mod held;
 pub mod identity_provider;
 pub mod job;

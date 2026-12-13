@@ -126,10 +126,10 @@ async fn overview(state: &GlobalServerContext) -> ApiResult<FederationOverview> 
         bots_shared_list: policy.bots.shared_list,
         users_immigration_invite_required: policy.users.immigration_invite_required,
         bots_immigration_invite_required: policy.bots.immigration_invite_required,
-        lists_in_force: FederationList::all_in_force(&policy),
+        lists_in_force: federation::policy::lists_in_force(&policy),
         document: federation::document(state).await?,
-        protocol: Protocol::with_plugins(&state.plugins),
-        software: Software::ours(),
+        protocol: app::federation::protocol::with_plugins(&state.plugins),
+        software: app::federation::protocol::our_software(),
     })
 }
 

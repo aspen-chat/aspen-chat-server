@@ -17,4 +17,4 @@ Clients draw annotations, `alteredBy`, and settings forms from it.
 ## Federation
 
 The deployment's document and `GET /auth/methods` name each plugin that is on as a capability
-(`Protocol::with_plugins`).
+(`app::federation::protocol::with_plugins`).

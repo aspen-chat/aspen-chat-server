@@ -10,11 +10,8 @@ use crate::t;
 use aspen_schema::{federated_deployment, federation_list_entry};
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
-use diesel::{AsExpression, FromSqlRow};
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use utoipa::ToSchema;
 
 /// Whether the `federated_deployment` row in a query is in use: added by an administrator,
 /// noted, on a list, the home of a user here, or used by one of this deployment's own users.
@@ -62,23 +59,7 @@ pub async fn prune_unused(conn: &mut AsyncPgConnection) -> crate::Result<usize> 
     Ok(pruned)
 }
 
-/// How a deployment came to be known.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, FromSqlRow, AsExpression,
-)]
-#[serde(rename_all = "camelCase")]
-#[diesel(sql_type = diesel::sql_types::Text)]
-pub enum Origin {
-    /// Added from the Administration Dashboard.
-    Administrator,
-    /// Added from the terminal.
-    Terminal,
-    /// Recorded when it was first contacted.
-    FirstContact,
-}
-
-crate::wire_name_traits!(Origin);
-crate::text_sql_traits!(Origin);
+pub use aspen_wire::federation::Origin;
 
 /// Another deployment this one knows.
 #[derive(Debug, Clone, Queryable, Selectable)]
