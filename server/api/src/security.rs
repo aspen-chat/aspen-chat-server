@@ -209,7 +209,7 @@ pub struct PasskeyUpdateRequest {
     pub name: Option<String>,
 }
 
-/// Renames a passkey, and tells the caller's other devices (`passkeysChanged`).
+/// Renames a passkey, and tells the caller's devices (`securityChanged`).
 #[utoipa::path(
     patch,
     path = "/users/{user}/passkeys/{passkey}",

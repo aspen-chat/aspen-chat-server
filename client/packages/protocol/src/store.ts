@@ -412,7 +412,7 @@ export class RecordStore {
   #openReports: number | undefined = undefined;
   #reportsChanges = 0;
   #emailChanges = 0;
-  #passkeyChanges = 0;
+  #securityChanges = 0;
   /** Each channel's window, the one shown longest ago first (`#trimWindows`). */
   readonly #windows = new Map<string, MessageWindow>();
   /**
@@ -1863,11 +1863,11 @@ export class RecordStore {
   }
 
   /**
-   * Topic `passkeys`: counts every change to the caller's passkeys on another device
-   * (`passkeysChanged`), for the security settings showing them to read them again.
+   * Topic `security`: counts every change to what the caller's security settings show
+   * (`securityChanged`), for the screen showing them to read them again.
    */
-  get passkeyChanges(): number {
-    return this.#passkeyChanges;
+  get securityChanges(): number {
+    return this.#securityChanges;
   }
 
   /** Records how many report cases are open, from a read or a `reportsChanged` event. */
@@ -3355,10 +3355,10 @@ export class RecordStore {
           this.#emailChanges += 1;
           this.#touch("email");
           break;
-        case "passkeysChanged":
-          // The passkeys stay out of the stream; whoever shows them reads them again.
-          this.#passkeyChanges += 1;
-          this.#touch("passkeys");
+        case "securityChanged":
+          // What changed stays out of the stream; whoever shows the settings reads them again.
+          this.#securityChanges += 1;
+          this.#touch("security");
           break;
         case "accountBanned":
           // The stream closes after this, and the sign-in with it; nothing here to keep.
@@ -3663,7 +3663,6 @@ export class RecordStore {
       case "message":
       case "messageAnnotation":
       case "notificationSettingChanged":
-      case "passkeysChanged":
       case "pin":
       case "pluginEvent":
       case "pluginNotice":
@@ -3674,6 +3673,7 @@ export class RecordStore {
       case "reportsChanged":
       case "savedMessageChanged":
       case "scheduledMessageChanged":
+      case "securityChanged":
       case "signInsEnded":
       case "threadFollowChanged":
       case "user":

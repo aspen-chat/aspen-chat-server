@@ -96,22 +96,24 @@ The hand-off page learns neither the account's list nor its names, so it sends o
 
 1. **Who observes it.** The account's own sessions, through `GET /users/{user}/security` (the user
    themself only, `403` for anyone else) and the `Passkey` records its ceremonies and renames
-   return. No event carries them: `passkeysChanged`, on the user's own subject, says only that they
-   changed. Nothing is pushed, and no sideload includes them. The user handle is the account's id,
-   which is no secret.
+   return. No event carries them: `securityChanged`, on the user's own subject, says only that the
+   account's security settings changed (see
+   [Keeping open settings current](reverification.md#keeping-open-settings-current)). Nothing is
+   pushed, and no sideload includes them. The user handle is the account's id, which is no secret.
 2. **What decides it.** The session alone (`EnrollingSessionUser`), checked in `api::security`.
 3. **When it is lost.** A session that ends (signing out, a password change, signing out everywhere
    else, a ban, deletion) reads nothing more: `401`. The page signals only what it last read, and
    the server keeps nothing on the client's behalf.
 4. **When it is gained.** A new passkey is in the next read, which the panel makes after every
-   change of its own and on every `passkeysChanged` (`RecordStore.passkeyChanges`, topic
-   `passkeys`).
+   change of its own and on every `securityChanged` (`RecordStore.securityChanges`, topic
+   `security`).
 5. **Every path that changes it.** Adding, renaming, and removing a passkey are the account's own
-   requests, after which the panel reads again; each publishes `passkeysChanged` to
-   `EventScope::User`, so the account's other open panels read again too. An account deleted holds
-   no passkeys (`passkey::credentials` skips it), and a sign-in with one is `passkeyUnknown`.
-6. **Inside the transaction.** `passkeysChanged` is published inside the transaction that adds,
-   renames, or removes the passkey, so a rollback is answered by `userResync`.
+   requests, after which the panel reads again; each publishes `securityChanged` to
+   `EventScope::User`, so the account's other open panels read again too, as does a sign-in or a
+   verification with a passkey, which stamps when it was last used. An account deleted holds no
+   passkeys (`passkey::credentials` skips it), and a sign-in with one is `passkeyUnknown`.
+6. **Inside the transaction.** `securityChanged` is published inside the transaction that adds,
+   renames, removes, or uses the passkey, so a rollback is answered by `userResync`.
 
 Renaming is a merge patch (`PATCH /users/{user}/passkeys/{passkey}`): an absent `name` leaves it,
 and `null` or a blank one gives it the generic name a passkey added without one has.

@@ -63,7 +63,7 @@
       "properties": {
         "serverEvent": {
           "type": "string",
-          "const": "passkeysChanged"
+          "const": "securityChanged"
         },
         "user": {
           "type": "string",

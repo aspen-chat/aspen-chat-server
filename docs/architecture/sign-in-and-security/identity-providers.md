@@ -276,14 +276,18 @@ Starting a flow, claiming it, and making its account are in `fail_closed`.
 4. **When it is gained:** the claim's answer tells the client. A provider added or enabled appears
    on sign-in screens when they next read `GET /auth/methods`.
 5. **Does every path announce it?** Ending sign-ins publishes `signInsEnded` inside the transaction,
-   from the dashboard, the terminal, back-channel logout, and the removal job alike. Links and
-   providers have no events; the security settings and the dashboard read them when they open.
-6. **Is it published inside the transaction?** Yes, `signInsEnded` is published inside the
-   transaction that ends the sign-ins.
+   from the dashboard, the terminal, back-channel logout, and the removal job alike. Linking,
+   unlinking, and signing in with an identity publish `securityChanged` to the account, and its open
+   security settings read again (see
+   [Keeping open settings current](reverification.md#keeping-open-settings-current)). Providers have
+   no events, and neither does the removal job's deletion of their links; the dashboard and the
+   security settings read them when they open.
+6. **Is it published inside the transaction?** Yes, `signInsEnded` inside the transaction that ends
+   the sign-ins, and `securityChanged` inside the one that links, unlinks, or stamps an identity.
 
 `scripts/check_permissions.py` (`identity_providers`) checks these against a stand-in provider
 (`scripts/oidc_provider_stand_in.py`): signing in and making an account, back-channel logout by
 `sid` and by `sub` and what it leaves, logout tokens used again, from an unknown issuer, carrying a
 nonce, or changed after signing, unlinking the last way in, verifying again (and not as someone
-else), unlinking, a link whose starting sign-in ended, a disabled provider, and a removed one's
-links going.
+else), unlinking and its announcement, a link whose starting sign-in ended, a link and its
+announcement, a disabled provider, and a removed one's links going.

@@ -53,7 +53,7 @@ const DATE: Intl.DateTimeFormatOptions = { dateStyle: "medium" };
 /**
  * The password, authenticator app, passkeys, identity providers, recovery codes, signing in
  * other devices by a QR code, and signing out everywhere else. Changes that need a fresh
- * verification ask for one first. `changes` counts `passkeysChanged` events, on each of which the
+ * verification ask for one first. `changes` counts `securityChanged` events, on each of which the
  * settings are read again; the enrollment screen, which has no event stream, leaves it at 0.
  */
 export function SecurityPanel({

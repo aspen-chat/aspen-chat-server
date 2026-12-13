@@ -1,6 +1,6 @@
 import { ShieldCheckIcon } from "@phosphor-icons/react";
 import { Button, Dialog, DialogTrigger, Modal, ModalOverlay } from "react-aria-components";
-import { usePasskeyChanges } from "@/api/hooks";
+import { useSecurityChanges } from "@/api/hooks";
 import { usePasskeyTransport } from "@/features/auth/passkeyTransport";
 import {
   dialogClass,
@@ -20,7 +20,7 @@ import { OpensForSetting } from "@/features/settings-search/settingDialogs";
 export function SecurityDialog() {
   const m = useMessages();
   const transport = usePasskeyTransport();
-  const changes = usePasskeyChanges();
+  const changes = useSecurityChanges();
   return (
     <UnsavedChangesGuard>
       {(guard) => (

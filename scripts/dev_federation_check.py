@@ -6,11 +6,8 @@ from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
-import hmac
 import json
 import re
-import struct
 import sys
 import time
 import urllib.parse
@@ -20,6 +17,7 @@ from dev_federation import (
     ALPHA, BETA, DEPLOYMENTS, PASSWORD, Deployment, Failed, api, bin_of, clean_env, expect, request, restart, run,
     running_pid, say, sign_in, terminal,
 )
+from software_authenticator import totp
 
 
 def check(_args: argparse.Namespace) -> None:
@@ -255,16 +253,6 @@ def check_gates_live(traveller: str) -> None:
         token=beta_admin)
     status, _ = sign_in_abroad(assertion_for(traveller))
     expect(status == 200, "once the gate opens again they sign in at beta")
-
-
-def totp(secret: str, step_offset: int = 0) -> str:
-    """The RFC 6238 code for `secret` (base32) at the current step plus `step_offset`."""
-    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
-    counter = int(time.time()) // 30 + step_offset
-    digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
-    offset = digest[-1] & 0x0F
-    value = struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF
-    return f"{value % 1_000_000:06d}"
 
 
 def assertion_for(token: str, audience: Deployment = BETA, home: Deployment = ALPHA) -> str:

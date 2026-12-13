@@ -463,9 +463,12 @@ export function useEmailChanges(): number {
   return useTopic("email", (s) => s.emailChanges);
 }
 
-/** Counts every change to the caller's passkeys, for the screen showing them to read them again. */
-export function usePasskeyChanges(): number {
-  return useTopic("passkeys", (s) => s.passkeyChanges);
+/**
+ * Counts every change to what the caller's security settings show, for the screen showing them to
+ * read them again.
+ */
+export function useSecurityChanges(): number {
+  return useTopic("security", (s) => s.securityChanges);
 }
 
 /** Whether the caller holds any deployment permission, and so has the dashboard to open. */

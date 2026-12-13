@@ -39,6 +39,7 @@ import uuid
 import zlib
 from pathlib import Path
 
+from software_authenticator import totp
 from software_passkey import SoftwarePasskey, b64url
 import dev_ca
 import oidc_provider_stand_in
@@ -1918,17 +1919,17 @@ def passkeys(world: World, check: Checks) -> None:
     check("a rename answers the name", renamed.get("name") == "Laptop", renamed)
     got = second_stream.gather(1.0)
     check("and the account's other devices hear of it",
-          len(of(got, "passkeysChanged", user=member["id"])) == 1, got)
+          len(of(got, "securityChanged", user=member["id"])) == 1, got)
     check("and read it as a fresh read does", names(second["token"]) == ["Laptop"])
     kept = stack.api("PATCH", named, {}, member["token"])
     check("a patch without a name leaves it", kept.get("name") == "Laptop", kept)
-    check("and announces nothing", not of(second_stream.gather(0.5), "passkeysChanged"))
+    check("and announces nothing", not of(second_stream.gather(0.5), "securityChanged"))
     reset = stack.api("PATCH", named, {"name": None}, member["token"])
     check("a null name gives it the generic one", reset.get("name") == "Passkey", reset)
     check("as does a blank one", stack.api("PATCH", named, {"name": " "}, member["token"]).get("name") == "Passkey")
     second_stream.gather(1.0)
     stack.api("DELETE", named, token=member["token"])
-    check("its removal is heard too", bool(of(second_stream.gather(1.0), "passkeysChanged", user=member["id"])))
+    check("its removal is heard too", bool(of(second_stream.gather(1.0), "securityChanged", user=member["id"])))
     settings = stack.api("GET", "/users/@me/security", token=second["token"])
     check("after removal the accepted list, read from any sign-in, is empty", settings["passkeys"] == [], settings)
     status, body = sign_in()
@@ -1937,6 +1938,54 @@ def passkeys(world: World, check: Checks) -> None:
     stack.api("POST", "/auth/logout", {"refreshToken": second["refresh"]}, second["token"])
     check("a sign-in that ended reads no list",
           stack.status("GET", "/users/@me/security", token=second["token"]) == 401)
+
+
+def security_changes(world: World, check: Checks) -> None:
+    say("security settings: every change to them reaches the account's open devices")
+    stack = world.stack
+    holder = world.account("guarded")
+    own = stack.events(holder["token"])
+    own.gather(0.5)
+
+    def heard(stream: EventStream, what: str) -> None:
+        check(f"{what} reaches the account's open devices",
+              bool(of(stream.gather(1.0), "securityChanged", user=holder["id"])))
+
+    def security(token: str) -> dict:
+        return stack.api("GET", "/users/@me/security", token=token)
+
+    stack.api("POST", "/auth/reauthenticate", {"method": "password", "secret": PASSWORD}, holder["token"])
+    secret = stack.api("POST", "/users/@me/totp", {}, holder["token"])["secret"]
+    check("an authenticator app not yet confirmed announces nothing", not of(own.gather(0.5), "securityChanged"))
+    stack.api("POST", "/users/@me/totp/confirmation", {"code": totp(secret)}, holder["token"])
+    # Turning two-factor sign-in on ends every other sign-in, so the first is heard by the one
+    # that made it, as another tab of that device would hear it.
+    heard(own, "confirming an authenticator app")
+    challenge = stack.api("POST", "/auth/login", {"username": holder["name"], "password": PASSWORD})
+    signed = stack.api("POST", "/auth/login/second-factor",
+                       {"ticket": challenge["ticket"], "method": "totp", "code": totp(secret, 1)})
+    other = stack.events(signed["sessionToken"])
+    other.gather(0.5)
+    check("the other sign-in reads the app", security(signed["sessionToken"]).get("totp") is True)
+
+    codes = stack.api("POST", "/users/@me/recovery-codes", {}, holder["token"])["codes"]
+    heard(other, "new recovery codes")
+    challenge = stack.api("POST", "/auth/login", {"username": holder["name"], "password": PASSWORD})
+    stack.api("POST", "/auth/login/second-factor",
+              {"ticket": challenge["ticket"], "method": "recoveryCode", "code": codes[0]})
+    heard(other, "a recovery code spent signing in")
+    remaining = security(signed["sessionToken"]).get("recoveryCodesRemaining")
+    check("which a fresh read counts", remaining == len(codes) - 1, (remaining, len(codes)))
+
+    stack.api("DELETE", "/users/@me/totp", token=holder["token"])
+    heard(other, "removing the authenticator app")
+    check("which a fresh read shows", security(signed["sessionToken"]).get("totp") is False)
+
+    own.gather(0.3)
+    stack.api("PUT", "/users/@me/password", {"oldPassword": PASSWORD, "newPassword": PASSWORD + "!"},
+              holder["token"])
+    # A password change ends every other sign-in, as `sign_ins` checks.
+    heard(own, "a password change")
 
 
 class NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -2079,8 +2128,11 @@ def identity_providers(world: World, check: Checks) -> None:
         idp.sign_in_next(sub="someone-else", amr=["pwd"])
         status, claimed, _, _ = provider_flow(stack, provider, "reauthenticate", stale["token"])
         check("but not as someone else there", status == 401, (status, claimed))
+        password_stream.gather(0.3)
         check("after which it unlinks",
               stack.status("DELETE", f"/users/@me/identities/{identity}", token=stale["token"]) == 204)
+        check("and the account's other devices hear of it",
+              bool(of(password_stream.gather(1.0), "securityChanged", user=account)))
         idp.sign_in_next(sub=sub, amr=["pwd"])
         status, claimed, _, _ = provider_flow(stack, provider, "signIn")
         check("and the identity signs that account in no more", claimed.get("outcome") == "accountRequired", claimed)
@@ -2097,8 +2149,11 @@ def identity_providers(world: World, check: Checks) -> None:
         status, _ = stack.request("POST", f"/auth/identity-provider-flows/{returned['flow']}/claim",
                                   {"codeVerifier": verifier, "code": returned["code"]}, world.member["token"])
         check("a link whose starting sign-in ended links nothing", status == 403, status)
+        world.stream.gather(0.3)
         status, claimed, _, _ = provider_flow(stack, provider, "link", world.member["token"])
         check("one from a standing sign-in links", claimed.get("outcome") == "linked", claimed)
+        check("and the member's devices hear of it",
+              bool(of(world.stream.gather(1.0), "securityChanged", user=world.member["id"])))
         status, claimed, _, _ = provider_flow(stack, provider, "signIn")
         check("and that identity then signs the member in",
               claimed.get("userId") == world.member["id"], claimed)
@@ -4569,7 +4624,7 @@ SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_an
              role_grants,
              poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, attachments,
              operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, channel_online, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
-             passkeys,
+             passkeys, security_changes,
              nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, bot_transfers, moderator_ranks, ban_deletions, standing_bans, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
              group_dm_moderators, plugins, profile_annotations, calendar_channels, blackjack_tables, plugin_removal, email, invite_previews,
              deleted_communities, previews, icons, uploads, saved_messages, thread_follows, activity_feed, activity_views,

@@ -378,9 +378,10 @@ A server that predates providers leaves out `hasPassword` and `identities`, read
 none (`hasPassword`, `linkedIdentities` in `src/features/security/api.ts`).
 
 The panel reads `GET /users/@me/security` on opening, after each change it makes, and, in the
-settings dialog, again on each `passkeysChanged` event (`RecordStore.passkeyChanges`, topic
-`passkeys`), so a passkey added, renamed, or removed on another device shows here. The enrollment
-screen has no event stream and reads only on opening and after its own changes.
+settings dialog, again on each `securityChanged` event (`RecordStore.securityChanges`, topic
+`security`), so whatever another device changes (an authenticator app, a passkey, recovery codes, a
+linked identity, the password) or uses (a passkey, a recovery code, an identity) shows here. The
+enrollment screen has no event stream and reads only on opening and after its own changes.
 
 ### Deleting the account
 

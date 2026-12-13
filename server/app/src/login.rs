@@ -759,6 +759,7 @@ pub async fn try_change_password(
             .await?;
             revoke_other_sessions(state, conn, user_id, &current_session, &sign_in).await?;
             crate::plugin::capability::revoke_all(conn, user_id).await?;
+            two_factor::announce(state, conn, user_id).await?;
             crate::email::outbox::notify(
                 state,
                 conn,

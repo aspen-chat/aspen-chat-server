@@ -29,9 +29,8 @@ use crate::ephemeral_token;
 use crate::login::{self, Session};
 use crate::t;
 use crate::two_factor::{self, Caller, PasskeySummary};
-use crate::{EventScope, PasskeyId, UserId, publish_event};
+use crate::{PasskeyId, UserId};
 use aspen_schema::{passkey, user};
-use aspen_wire::message_enum::server_event::ServerEvent;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
@@ -622,7 +621,7 @@ pub async fn complete(
             let result = webauthn
                 .finish_discoverable_authentication(&credential, auth_state, &keys)
                 .map_err(rejected)?;
-            record_use(&mut conn, stored, &result).await?;
+            record_use(state, &mut conn, user_id, stored, &result).await?;
             Verified::SignedIn {
                 user: user_id,
                 ticket,
@@ -657,7 +656,7 @@ pub async fn complete(
                 .finish_passkey_authentication(&credential, &auth_state)
                 .map_err(rejected)?;
             let stored = credentials(&mut conn, user).await?;
-            record_use(&mut conn, stored, &result).await?;
+            record_use(state, &mut conn, user, stored, &result).await?;
             Verified::Reauthenticated { user, starter }
         }
     };
@@ -799,7 +798,6 @@ async fn take_effect(
                         let codes =
                             two_factor::factor_added(state, conn, user_id, &starter, first, factor)
                                 .await?;
-                        announce(state, conn, user_id).await?;
                         crate::Result::Ok((summary, codes))
                     }
                     .scope_boxed()
@@ -839,10 +837,26 @@ async fn credentials(
         .collect()
 }
 
-/// Records that the credential `result` names was used, keeping its signature counter current
-/// so a cloned authenticator can be told apart from the original.
+/// Records that the credential `result` names, one of `user`'s `stored`, was used, keeping its
+/// signature counter current so a cloned authenticator can be told apart from the original, and
+/// announces when it was last used (`two_factor::announce`).
 async fn record_use(
+    state: &GlobalServerContext,
     conn: &mut AsyncPgConnection,
+    user: UserId,
+    stored: Vec<(PasskeyId, Passkey)>,
+    result: &AuthenticationResult,
+) -> crate::Result<()> {
+    conn.transaction(|conn| {
+        async move { record_use_in(state, conn, user, stored, result).await }.scope_boxed()
+    })
+    .await
+}
+
+async fn record_use_in(
+    state: &GlobalServerContext,
+    conn: &mut AsyncPgConnection,
+    user: UserId,
     stored: Vec<(PasskeyId, Passkey)>,
     result: &AuthenticationResult,
 ) -> crate::Result<()> {
@@ -866,7 +880,7 @@ async fn record_use(
                 .await?;
         }
     }
-    Ok(())
+    two_factor::announce(state, conn, user).await
 }
 
 /// The columns a `PasskeySummary` is read from.
@@ -943,29 +957,13 @@ pub async fn rename(
                     .returning(columns)
                     .get_result::<SummaryRow>(conn)
                     .await?;
-                announce(state, conn, user_id).await?;
+                two_factor::announce(state, conn, user_id).await?;
                 crate::Result::Ok(row)
             }
             .scope_boxed()
         })
         .await?;
     Ok(summary(row))
-}
-
-/// Tells the user's other devices that their passkeys changed, for whichever shows them to
-/// read them again. Published inside the transaction that changes them.
-async fn announce(
-    state: &GlobalServerContext,
-    conn: &mut AsyncPgConnection,
-    user: UserId,
-) -> crate::Result<()> {
-    publish_event(
-        state,
-        conn,
-        EventScope::User(user),
-        &ServerEvent::PasskeysChanged { user },
-    )
-    .await
 }
 
 /// Removes one of the caller's passkeys.
@@ -990,8 +988,7 @@ pub async fn remove(
             if !crate::identity_provider::has_way_in(conn, user_id).await? {
                 return Err(crate::Error::LastSignInMethod);
             }
-            two_factor::factor_removed(state, conn, user_id, Factor::Passkey { name }).await?;
-            announce(state, conn, user_id).await
+            two_factor::factor_removed(state, conn, user_id, Factor::Passkey { name }).await
         }
         .scope_boxed()
     })

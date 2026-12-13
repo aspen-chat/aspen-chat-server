@@ -187,7 +187,7 @@ pub fn expected_kind(event: &ServerEvent) -> ScopeKind {
         ServerEvent::UserCommunity(_) => ScopeKind::Membership,
         ServerEvent::UserPreferencesChanged { .. }
         | ServerEvent::EmailAccountChanged { .. }
-        | ServerEvent::PasskeysChanged { .. }
+        | ServerEvent::SecurityChanged { .. }
         | ServerEvent::ChannelRead { .. }
         | ServerEvent::ChannelMarkedUnread { .. }
         | ServerEvent::ChannelMuteChanged { .. }
@@ -748,7 +748,7 @@ pub fn rechecks_of(event: &ServerEvent, scope: &EventScope) -> Vec<Recheck> {
         | ServerEvent::UserResync { .. }
         | ServerEvent::UserPreferencesChanged { .. }
         | ServerEvent::EmailAccountChanged { .. }
-        | ServerEvent::PasskeysChanged { .. }
+        | ServerEvent::SecurityChanged { .. }
         | ServerEvent::ChannelRead { .. }
         | ServerEvent::ChannelMarkedUnread { .. }
         | ServerEvent::ChannelMuteChanged { .. }
