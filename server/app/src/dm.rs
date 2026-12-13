@@ -550,7 +550,6 @@ async fn publish_recipients(
         &ServerEvent::Channel(ChannelEvent::Update {
             id: dm,
             parent_category: None,
-            community: None,
             name: None,
             sort_index: None,
             reply_count: None,

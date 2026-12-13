@@ -1854,13 +1854,6 @@
         {
           "type": "object",
           "properties": {
-            "community": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "format": "uuid"
-            },
             "id": {
               "type": "string",
               "format": "uuid"
@@ -3496,6 +3489,7 @@
         "changeNickname",
         "manageNicknames",
         "managePlugins",
+        "viewAllChannels",
         "viewChannel",
         "sendMessages",
         "attachFiles",

@@ -4260,7 +4260,6 @@ mod tests {
             ServerEvent::Channel(ChannelEvent::Update {
                 id: dm,
                 parent_category: None,
-                community: None,
                 name,
                 sort_index: None,
                 reply_count: None,

@@ -293,7 +293,6 @@ overrideTarget: "Los hilos y los mensajes directos no llevan excepciones; config
 overrideCommunityPermission: "En un canal o una categoría solo se pueden permitir o denegar permisos de canal."
 overrideConflict: "Un permiso no puede estar permitido y denegado a la vez."
 overrideRoleRepeated: "Cada rol puede tener una sola excepción por canal; enuméralo una vez."
-channelCommunityFixed: "Un canal no se puede mover a otra comunidad."
 editOthersMessage: "Solo quien escribió un mensaje puede editarlo."
 deploymentViewDashboard: "Ver el panel de administración"
 deploymentManageRegistrationInvites: "Administrar invitaciones de registro"

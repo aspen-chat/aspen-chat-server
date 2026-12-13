@@ -293,7 +293,6 @@ overrideTarget: "Threads and DMs take no overrides; set them on the parent chann
 overrideCommunityPermission: "Only channel permissions can be allowed or denied in a channel or category."
 overrideConflict: "A permission can't be both allowed and denied."
 overrideRoleRepeated: "Each role can have only one override in a channel; list it once."
-channelCommunityFixed: "A channel can't be moved to another community."
 editOthersMessage: "Only a message's author can edit it."
 deploymentViewDashboard: "View the Administration Dashboard"
 deploymentManageRegistrationInvites: "Manage registration invites"
