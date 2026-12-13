@@ -539,6 +539,26 @@ export class RecordStore {
     return this.#missing.has(`${kind}:${id}`);
   }
 
+  /**
+   * Forgets every refusal held, each record marked missing and each link found unavailable, so
+   * whatever shows one asks the server again; for when the caller's access may have grown. A
+   * record installed forgets its own mark as it comes.
+   */
+  forgetRefusals(): void {
+    this.#batch(() => {
+      for (const key of this.#missing) {
+        this.#touch(key);
+      }
+      this.#missing.clear();
+      for (const [id, link] of Array.from(this.#links)) {
+        if (link.state === "unavailable") {
+          this.#links.delete(id);
+          this.#touch(`link:${id}`);
+        }
+      }
+    });
+  }
+
   /** Notes that the server knows no such record, which ends any wait for it. */
   markMissing(kind: MissingKind, id: string): void {
     const key = `${kind}:${id}` as const;
@@ -1295,6 +1315,7 @@ export class RecordStore {
   putIcon(icon: Icon): void {
     this.#batch(() => {
       this.#icons.set(icon.id, icon);
+      this.#missing.delete(`icon:${icon.id}`);
       this.#touch(`icon:${icon.id}`);
     });
   }
@@ -3737,6 +3758,7 @@ export class RecordStore {
   #putAttachment(attachment: Attachment): void {
     const preview = attachment.preview ?? this.#attachments.get(attachment.id)?.preview;
     this.#attachments.set(attachment.id, preview == null ? attachment : { ...attachment, preview });
+    this.#missing.delete(`attachment:${attachment.id}`);
     this.#touch(`attachment:${attachment.id}`);
   }
 
@@ -3949,6 +3971,7 @@ export class RecordStore {
   #putUser(user: User): void {
     const previous = this.#users.get(user.id);
     this.#users.set(user.id, user);
+    this.#missing.delete(`user:${user.id}`);
     this.#touch(`user:${user.id}`);
     // A record can say who someone is elsewhere, which may be someone blocked there.
     if (this.#blockedElsewhere(user.id)) {
@@ -4367,6 +4390,7 @@ export class RecordStore {
     const previous = this.#channels.get(channel.id);
     this.#channels.set(channel.id, channel);
     this.#removedChannels.delete(channel.id);
+    this.#missing.delete(`channel:${channel.id}`);
     this.#touch(`channel:${channel.id}`);
     this.#touch(`channelAccess:${channel.id}`);
     // A channel arriving in a category, or moved to another, takes that category's mute and
@@ -4831,7 +4855,13 @@ export class RecordStore {
 
   #putMessage(message: Message): void {
     this.#messages.set(message.id, message);
+    this.#missing.delete(`message:${message.id}`);
     this.#touch(`message:${message.id}`);
+    // A link that found it unavailable is read again, to say what the caller finds there now.
+    if (this.#links.get(message.id)?.state === "unavailable") {
+      this.#links.delete(message.id);
+      this.#touch(`link:${message.id}`);
+    }
   }
 
   /**
@@ -4997,6 +5027,7 @@ export class RecordStore {
 
   #putPoll(poll: Poll): void {
     this.#polls.set(poll.id, poll);
+    this.#missing.delete(`poll:${poll.id}`);
     this.#touch(`poll:${poll.id}`);
   }
 

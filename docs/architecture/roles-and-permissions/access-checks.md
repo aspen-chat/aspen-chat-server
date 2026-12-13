@@ -42,10 +42,9 @@ see [Voice](../voice/index.md)):
 
 The client follows the same changes (`AspenSync`).
 
-| It hears of                                  | It does                                             |
-| -------------------------------------------- | --------------------------------------------------- |
-| A channel it does not hold                   | Looks the channel up and reads its community again. |
-| Deletion of a role the caller holds          | Reads the community again.                          |
-| The caller coming to moderate the deployment | Reads the community again.                          |
-| `communityResync`                            | Reads the community again.                          |
-| Leaving, removal, or a ban                   | Takes the whole community out of the store.         |
+| It hears of                                                                                                                                   | It does                                                            |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| An event whose frame says it widens the caller's access (`widensAccess`, see [Event routing](../event-routing/visibility.md#widening-access)) | Asks again for what it was refused, and reads the community again. |
+| The caller coming to moderate the deployment                                                                                                  | The same, for every community.                                     |
+| `communityResync`                                                                                                                             | The same.                                                          |
+| Leaving, removal, or a ban                                                                                                                    | Takes the whole community out of the store.                        |

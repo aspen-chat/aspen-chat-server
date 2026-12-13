@@ -118,7 +118,10 @@ A record fetched on demand is waited on only until the server says it does not e
 (`RecordStore.missing`, `markMissing`, on the topic its record would come on; `useUserLoading`,
 `useIconLoading`, `usePollLoading`), so a skeleton never stands forever and "unknown" or
 "unavailable" never flashes before the record arrives; people are named through `PersonName` and
-`PersonAvatar` for that.
+`PersonAvatar` for that. The mark goes when the record is installed after all, and every mark, with
+every link found unavailable, goes when the server says the caller's access grew
+(`RecordStore.forgetRefusals`, see [Roles and permissions](roles-and-permissions.md)), so what shows
+one asks again.
 
 A picture keeps its room while it loads: an uploader measures it (`measurePicture`) and the
 attachment records its width and height, a link preview's picture carries the size the server read

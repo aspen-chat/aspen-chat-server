@@ -4729,8 +4729,82 @@ def view_all_channels(world: World, check: Checks) -> None:
     check("nor hear them", not world.hears_message(secret))
 
 
+def widened_access(world: World, check: Checks) -> None:
+    say("what widens a member's access says so on their open stream, and nothing else does")
+    stack, member = world.stack, world.member
+    # Open throughout, as a client is: a member who never gains anything here.
+    bystander = world.recruit("bystander")
+    watching = stack.events(bystander["token"])
+    watching.gather(0.5)
+    hide = {"allow": [], "deny": ["viewChannel"]}
+    staff = world.role("Staff")
+    secret = world.channel("widened", overrides=[{"role": world.everyone, **hide}])
+    said = world.post(secret, "for staff")
+    world.as_owner("PUT", f"/channels/{secret}/overrides/{staff}", {"allow": ["viewChannel"], "deny": []})
+    world.stream.gather(0.8)
+    check("the member is refused the channel and its message, as their client marks missing",
+          not world.member_sees(secret)
+          and stack.status("GET", f"/messages/{said}", token=member["token"]) in (403, 404))
+    world.give(staff)
+    got = world.stream.gather(1.0)
+    check("given the role, their own membership event says it widens their access there",
+          world.stream.widened(of(got, "userCommunity", user=member["id"])) == [world.community],
+          [e["serverEvent"] for e in got])
+    check("and asked again, the channel and the message are theirs, as a fresh read shows",
+          world.member_sees(secret) and world.listed(secret)
+          and stack.status("GET", f"/messages/{said}", token=member["token"]) == 200)
+    world.as_owner("PUT", f"/channels/{secret}/overrides/{staff}", hide)
+    got = world.stream.gather(1.0)
+    check("an override shutting them out reaches them, widening nothing",
+          len(of(got, "channelOverride", channel=secret)) == 1 and not world.stream.widened(got))
+    world.as_owner("PUT", f"/channels/{secret}/overrides/{staff}", {"allow": ["viewChannel"], "deny": []})
+    got = world.stream.gather(1.0)
+    check("letting the role back in says it widens their access",
+          world.stream.widened(of(got, "channelOverride", channel=secret)) == [world.community]
+          and world.member_sees(secret))
+    world.as_owner("PATCH", f"/roles/{staff}", {"permissions": ["manageInvites"]})
+    got = world.stream.gather(1.0)
+    check("a permission given to a role they hold says so too",
+          world.stream.widened(of(got, "role", id=staff)) == [world.community], got)
+    world.as_owner("PATCH", f"/roles/{staff}", {"permissions": []})
+    got = world.stream.gather(1.0)
+    check("and taking it away does not", bool(of(got, "role", id=staff)) and not world.stream.widened(got))
+    watching.gather(0.5)
+    # Its own join, replayed to the stream it opened just after, rightly widened its access.
+    since_joining = [e for e in watching.events
+                     if not (e["serverEvent"] == "userCommunity" and e.get("user") == bystander["id"])]
+    check("while the bystander, open throughout, was told of nothing widening",
+          not watching.widened(since_joining),
+          [(event["serverEvent"], event.get("id")) for event, _ in watching.widenings])
+    check("and reads the channel it did not gain as refused still", stack.status(
+        "GET", f"/channels/{secret}", token=bystander["token"]) == 404)
+    vault = world.as_owner("POST", f"/communities/{world.community}/categories", {"name": "Vault", "sortIndex": 9})["id"]
+    world.as_owner("PUT", f"/categories/{vault}/overrides/{world.everyone}", hide)
+    moved = world.channel("moved-out", category=vault)
+    world.stream.gather(0.8)
+    world.as_owner("PATCH", f"/channels/{moved}", {"parentCategory": None})
+    got = world.stream.gather(1.0)
+    check("a channel moved out of a category hidden from them says it widens their access",
+          world.stream.widened(of(got, "channel", id=moved)) == [world.community] and world.member_sees(moved))
+    got = watching.gather(0.5)
+    check("as it does to the bystander, whom it shows the channel too",
+          watching.widened(of(got, "channel", id=moved)) == [world.community])
+    newcomer = world.account("newcomer")
+    joining = stack.events(newcomer["token"])
+    joining.gather(0.3)
+    invite = world.as_owner("POST", f"/communities/{world.community}/invites", {})
+    stack.api("PUT", f"/communities/{world.community}/members/@me",
+              {"inviteCode": invite.get("code") or invite.get("id")}, newcomer["token"])
+    got = joining.gather(1.0)
+    check("joining says it widens the joiner's access, on their open stream",
+          joining.widened(of(got, "userCommunity", user=newcomer["id"])) == [world.community],
+          [e["serverEvent"] for e in got])
+    watching.close()
+    joining.close()
+
+
 SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_and_categories, hidden_categories, hidden_managers,
-             role_grants, view_all_channels,
+             role_grants, view_all_channels, widened_access,
              poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, attachments,
              operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, channel_online, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
              passkeys, security_changes, patches_that_change_nothing,

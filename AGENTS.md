@@ -542,8 +542,9 @@ it, and `scripts/check_permissions.py` gains a scenario checking the answers:
    it), calls (`app::events::rechecks_of`), phones (`app::push`), server caches, and the client's
    cache (`RecordStore`'s pruning).
 4. **When it is gained, how does a client already open find out without a reload?** Events that
-   change who may view a channel reach both sides (`FeedEvent::before`); the client looks up what it
-   hears of and lacks (`AspenSync`).
+   change who may view a channel reach both sides (`FeedEvent::before`); the server marks each event
+   that widens a reader's access (`widensAccess`, `event_feed::Delivered::widens`), and on it the
+   client asks again for what it was refused (`AspenSync`).
 5. **Does every path that changes it announce it?** That includes operator commands
    (`app::events::Publisher`), background tasks (inside `app::events::noting`), and database
    cascades: either the cascade's effect is announced, or every reader (the event feed's model, the

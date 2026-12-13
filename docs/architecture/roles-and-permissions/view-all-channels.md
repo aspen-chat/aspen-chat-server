@@ -44,8 +44,8 @@ only viewing (see
    longer gives View channel. An override cannot take it away; it can only take away what else the
    holder may do there.
 4. **When it is gained**, the `role` or `userCommunity` event reaches the holder, and `AspenSync`
-   reads the community again on it (`#mayWidenAccess`), which brings the channels and categories it
-   lacked.
+   reads the community again on it (its frame's `widensAccess`), which brings the channels and
+   categories it lacked.
 5. **Does every path announce it?** Each change to a role's permissions or to who holds a role is
    already an event. The migration's backfill is announced by nothing, as every migration's change
    is: a client open across the upgrade learns of what it reveals at its next read of the community.

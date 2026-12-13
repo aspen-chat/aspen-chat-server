@@ -41,13 +41,15 @@ use crate::t;
 use aspen_app as app;
 use aspen_app::context::GlobalServerContext;
 use aspen_app::deployment_settings::{DeploymentSettings, WithIcon};
-use aspen_app::event_feed::{Delivery, FeedEvent, Refused, StreamEnd, StreamHold, Subscription};
+use aspen_app::event_feed::{
+    Delivered, Delivery, FeedEvent, Refused, StreamEnd, StreamHold, Subscription,
+};
 use aspen_app::rate_limit::Decision;
 use aspen_app::stream_admission::Identifying;
 use aspen_app::two_factor::Caller;
 use aspen_app::typing::{EphemeralEvent, Typist};
 use aspen_app::user::UserPg;
-use aspen_app::{ChannelId, UserId};
+use aspen_app::{ChannelId, CommunityId, UserId};
 use axum::Extension;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
@@ -286,6 +288,13 @@ pub enum ServerMessage<'a> {
         /// they share with the reader, and this is how the reader keeps one.
         #[serde(skip_serializing_if = "Option::is_none")]
         event_id: Option<&'a str>,
+        /// The community in which this event lets the reader view or do something they could
+        /// not before: they joined it, were given a role there, their permissions there grew,
+        /// or a channel or category of it was shown to them. Absent for any other event. The
+        /// client then asks again for whatever the deployment refused it, and reads the
+        /// community again.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        widens_access: Option<CommunityId>,
         #[schemars(with = "ServerEvent")]
         event: &'a RawValue,
     },
@@ -641,9 +650,10 @@ async fn identify(
 const FLUSH_EVERY: usize = 64;
 
 /// `event`'s frame, serialized by the first connection to write it and shared by the rest
-/// (`FeedEvent::frame`): an `event` frame, or an `ephemeral` one for what is never kept.
-fn event_frame(event: &FeedEvent) -> Result<Message, axum::Error> {
-    let bytes = event.frame(|event| {
+/// (`FeedEvent::frame`): an `event` frame, saying when it `widens` the reader's access, or an
+/// `ephemeral` one for what is never kept.
+fn event_frame(event: &FeedEvent, widens: bool) -> Result<Message, axum::Error> {
+    let bytes = event.frame(widens, |event, widens_access| {
         let frame = if event.is_ephemeral() {
             ServerMessage::Ephemeral {
                 event: &event.payload,
@@ -652,6 +662,7 @@ fn event_frame(event: &FeedEvent) -> Result<Message, axum::Error> {
             ServerMessage::Event {
                 sequence: event.sequence,
                 event_id: event.event_id.as_deref(),
+                widens_access,
                 event: &event.payload,
             }
         };
@@ -674,20 +685,22 @@ struct Fed {
 async fn feed_delivery(socket: &mut WebSocket, delivery: Delivery) -> Result<Fed, axum::Error> {
     match delivery {
         Delivery::CatchUp(events) => {
-            for event in &events {
-                socket.feed(event_frame(event)?).await?;
+            for delivered in &events {
+                socket
+                    .feed(event_frame(&delivered.event, delivered.widens)?)
+                    .await?;
             }
             Ok(Fed {
                 written: events.len(),
-                ends: events.iter().find_map(|event| event.ends()),
+                ends: events.iter().find_map(|delivered| delivered.event.ends()),
                 email_unverified: events
                     .iter()
                     .rev()
-                    .find_map(|event| event.email_unverified()),
+                    .find_map(|delivered| delivered.event.email_unverified()),
             })
         }
-        Delivery::Live(event) => {
-            socket.feed(event_frame(&event)?).await?;
+        Delivery::Live(Delivered { event, widens }) => {
+            socket.feed(event_frame(&event, widens)?).await?;
             Ok(Fed {
                 written: 1,
                 ends: event.ends(),
@@ -695,7 +708,7 @@ async fn feed_delivery(socket: &mut WebSocket, delivery: Delivery) -> Result<Fed
             })
         }
         Delivery::Ephemeral(event) => {
-            socket.feed(event_frame(&event)?).await?;
+            socket.feed(event_frame(&event, false)?).await?;
             Ok(Fed {
                 written: 1,
                 ends: None,
@@ -1059,6 +1072,7 @@ mod tests {
         let frame = ServerMessage::Event {
             sequence: 7,
             event_id: Some("e"),
+            widens_access: None,
             event: &event,
         };
         assert_eq!(
@@ -1068,6 +1082,7 @@ mod tests {
         let frame = ServerMessage::Event {
             sequence: 8,
             event_id: None,
+            widens_access: None,
             event: &event,
         };
         assert!(!serde_json::to_string(&frame).unwrap().contains("eventId"));

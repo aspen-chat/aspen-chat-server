@@ -37,8 +37,25 @@ An override set or cleared, a move, a creation, or a deletion also carries the m
 before (`FeedEvent::before`). It reaches whoever may view the channel by either model:
 
 - those losing view learn they have;
-- those gaining view learn they may look it up;
+- those gaining view learn they may look it up (see [Widening access](#widening-access));
 - nobody else learns the channel exists.
+
+## Widening access
+
+An `event` frame carries `widensAccess`, the community, when the event lets its reader view or do
+something there they could not before (`event_feed::Delivered::widens`), decided for each reader as
+the event is routed or caught up:
+
+- on the reader's own subject, joining the community, or a role given to them there;
+- on the community's, a change to its model that, judged on the model before it and after it
+  (`CommunityModel::widens`), gives them a community permission or shows them a channel or category
+  that stood before and was hidden from them. A creation widens nothing, since it brings what it
+  made; nor does a deletion, nor anything for a deployment moderator.
+
+A change to a role is judged only for those holding it (or everyone's), and each set of roles once,
+as visibility is. Its frame is serialized once for every reader it widens, as the plain frame is for
+the rest. The client, told so, asks again for whatever the deployment refused it and reads the
+community again; it guesses at none of this itself.
 
 ## Categories
 

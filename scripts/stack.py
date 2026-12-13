@@ -800,13 +800,16 @@ class EventStream:
             raise Failed(f"the event stream answered {ready}, closed {self.socket.closed}")
         self.events: list[dict] = []
         self.ephemeral: list[dict] = []
+        # Each event whose frame said it widens the reader's access, with the community it named.
+        self.widenings: list[tuple[dict, str]] = []
 
     def send(self, message: dict) -> None:
         self.socket.send(message)
 
     def gather(self, seconds: float = 1.0) -> list[dict]:
         """Every event that arrives within `seconds`, added to `events` and returned. What happens
-        and is never kept (`ephemeral` frames: who is typing) is added to `ephemeral`."""
+        and is never kept (`ephemeral` frames: who is typing) is added to `ephemeral`, and an
+        event whose frame says it widens the reader's access to `widenings` too."""
         got = []
         deadline = time.monotonic() + seconds
         while (left := deadline - time.monotonic()) > 0:
@@ -817,6 +820,8 @@ class EventStream:
                 continue
             if frame.get("type") == "event":
                 got.append(frame["event"])
+                if (community := frame.get("widensAccess")) is not None:
+                    self.widenings.append((frame["event"], community))
             elif frame.get("type") == "ephemeral":
                 self.ephemeral.append(frame["event"])
         self.events.extend(got)
@@ -825,6 +830,10 @@ class EventStream:
     @property
     def closed(self) -> int | None:
         return self.socket.closed
+
+    def widened(self, events: list[dict]) -> list[str]:
+        """The communities in which `events`, as gathered, said they widen the reader's access."""
+        return [community for event, community in self.widenings if any(event is e for e in events)]
 
     def close(self) -> None:
         self.socket.close()

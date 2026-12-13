@@ -77,7 +77,8 @@ They reach those it lets view it (see [Event routing](../event-routing/index.md)
 
 - Someone losing the category hears of the change and lets it go. The client's store drops it and
   its overrides once they no longer give View channel.
-- Someone gaining it hears of a category they do not have and reads the community again.
+- Someone gaining it hears of a category they do not have, told that it widens their access
+  (`widensAccess`), and reads the community again.
 
 ### What decides it
 

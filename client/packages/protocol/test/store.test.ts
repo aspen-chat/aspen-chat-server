@@ -165,6 +165,36 @@ describe("RecordStore telling its listeners", () => {
     store.setOpenReports(3);
     expect(reports).toHaveBeenCalledTimes(1);
   });
+
+  it("forgets refusals when told access grew, and a record installed forgets its own", () => {
+    const store = bootstrapped();
+    const refused = message(700, dev.id, bob.id);
+    const deleted = message(701, dev.id, bob.id);
+    store.markMissing("user", id(4242));
+    store.markMissing("message", refused.id);
+    store.markMissing("channel", id(26));
+    store.ingest({
+      linkedMessages: [
+        { id: refused.id, state: "unavailable", community: null },
+        { id: deleted.id, state: "deleted", community: null },
+      ],
+    });
+    const user = vi.fn();
+    const link = vi.fn();
+    store.subscribe(`user:${id(4242)}`, user);
+    store.subscribe(`link:${refused.id}`, link);
+    // The message read after all is no longer missing, nor its link unavailable.
+    store.ingest({ messages: [{ ...refused, card: null }] });
+    expect(store.missing("message", refused.id)).toBe(false);
+    expect(store.linkedMessage(refused.id)).toBeUndefined();
+    expect(link).toHaveBeenCalledTimes(1);
+    store.forgetRefusals();
+    expect(store.missing("user", id(4242))).toBe(false);
+    expect(store.missing("channel", id(26))).toBe(false);
+    expect(user).toHaveBeenCalledTimes(1);
+    // A deletion stays what it is.
+    expect(store.linkedMessage(deleted.id)?.state).toBe("deleted");
+  });
 });
 
 describe("RecordStore events", () => {

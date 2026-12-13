@@ -51,7 +51,10 @@ and then `{"type":"event","sequence":N,"event":{…}}` frames.
   `ready` too ([Catch-up](event-routing/catch-up.md)).
 - Each `event` payload is an object tagged with `serverEvent` (the entity) and `type` (`create`,
   `update`, `delete`) with the record's fields at the top level, plus a few custom events such as
-  `voiceSpeaking`. The frame carries `eventId` when the event may reach the client more than once.
+  `voiceSpeaking`. The frame carries `eventId` when the event may reach the client more than once,
+  and `widensAccess`, a community, when the event lets the reader view or do something there they
+  could not before ([Visibility](event-routing/visibility.md#widening-access)); the client then asks
+  again for what it was refused.
 - What happens and is never kept, who is typing and changes to the presence of those a connection
   watches, comes as `{"type":"ephemeral","event":{…}}` frames instead, with no sequence, never
   replayed on resuming.

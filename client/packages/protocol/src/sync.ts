@@ -581,11 +581,16 @@ export class AspenSync {
   #chosenPresenceTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #iconLoads = new Map<string, Promise<void>>();
   readonly #random: () => number;
-  /** Communities waiting to be read again because the caller's access in them may have grown. */
-  readonly #accessReloads = new Set<string>();
+  /**
+   * Communities waiting to be read again because the caller's access in them may have grown,
+   * each with `#communityReadsSent` as that was heard.
+   */
+  readonly #accessReloads = new Map<string, number>();
+  /** How many reads of a community `loadCommunity` has sent, counting the one under way. */
+  #communityReadsSent = 0;
+  /** Each community's latest read, by `#communityReadsSent` as it was sent. */
+  readonly #communityReads = new Map<string, number>();
   readonly #memberResamples = new Set<string>();
-  /** Channels heard of but not held, waiting to be looked up (`#scheduleDiscovery`). */
-  readonly #discoveries = new Set<string>();
   readonly #pinLoads = new Map<string, Promise<void>>();
   /** The channels whose online count is shown, with how many places show each. */
   readonly #presenceChannels = new Map<string, number>();
@@ -716,6 +721,9 @@ export class AspenSync {
       },
       onEvent: (event) => {
         this.#onEvent(event);
+      },
+      onAccessWidened: (community) => {
+        this.#scheduleAccessReload(community);
       },
       onEphemeral: (event) => {
         // A newer server may tell of what this client does not know, which changes nothing.
@@ -4300,6 +4308,8 @@ export class AspenSync {
   /** Reads one community with its channels, categories, and members into the store. */
   async loadCommunity(communityId: string): Promise<void> {
     const since = this.#now();
+    this.#communityReadsSent += 1;
+    this.#communityReads.set(communityId, this.#communityReadsSent);
     const result = await this.#client.api.GET("/api/v1/communities/{community}", {
       params: {
         path: { community: communityId },
@@ -5076,9 +5086,7 @@ export class AspenSync {
       event.serverEvent === "message" && event.type === "delete"
         ? this.store.channelsLastMessaged(event.id)
         : [];
-    const widens = this.#mayWidenAccess(event);
     const resamples = this.#mayResampleMembers(event);
-    const unheld = this.#unheldChannelIn(event);
     const moderates =
       event.serverEvent === "deploymentAccessChanged" &&
       !this.store.moderator &&
@@ -5086,23 +5094,12 @@ export class AspenSync {
     const retagged = this.#unreadTagsChangedBy(event);
     const blockChanged =
       event.serverEvent === "userBlockChanged" && this.store.blocked(event.user) !== event.blocked;
-    // Joining on another device brings the caller's membership and nothing of the community
-    // itself, which is read here; the joining device reads it in `joinCommunity`, and holds
-    // the membership already when its own copy of the event arrives.
-    const joined =
-      event.serverEvent === "userCommunity" &&
-      event.type === "create" &&
-      event.user === this.store.myUserId &&
-      !this.store.isMember(event.community);
     if (this.#namesUnknownPlugin(event)) {
       void this.loadPlugins().catch(() => undefined);
     }
     this.store.applyEvent(event);
     if (blockChanged) {
       this.#blockChanged();
-    }
-    if (joined) {
-      void this.loadCommunity(event.community).catch(() => undefined);
     }
     for (const channelId of orphaned) {
       void this.#reloadReadState(channelId);
@@ -5113,14 +5110,8 @@ export class AspenSync {
     if (event.serverEvent === "channelRead") {
       this.#recountTags(event.channel);
     }
-    if (widens !== null) {
-      this.#scheduleAccessReload(widens);
-    }
     if (resamples !== null) {
       this.#scheduleMemberResample(resamples);
-    }
-    if (unheld !== null) {
-      this.#scheduleDiscovery(unheld);
     }
     // Moderating the deployment shows every channel of every community, which the caller's
     // own reads left out.
@@ -5193,99 +5184,6 @@ export class AspenSync {
     return unread && changes ? message.channelId : null;
   }
 
-  /**
-   * The community in which `event` may let the caller view channels they could not, which the
-   * server then sends nothing about until they are read: a change to a role they hold (or
-   * everyone's), to an override for one, to the roles they hold, or to who owns it. `null` for
-   * anything else. Losing access needs no read; the store lets such channels go itself.
-   */
-  #mayWidenAccess(event: ServerEvent): string | null {
-    const me = this.store.myUserId;
-    const holds = (community: string, role: string): boolean =>
-      this.store.roles(community).some((r) => r.id === role && r.everyone) ||
-      (me !== null && (this.store.memberRoles(community, me) ?? []).includes(role));
-    switch (event.serverEvent) {
-      case "role": {
-        // Deleting a role the caller holds may lift a denial it carried in channels whose
-        // overrides the caller was never sent.
-        if (event.type !== "delete" && (event.type !== "update" || event.permissions == null)) {
-          return null;
-        }
-        const community = this.#communityOfRole(event.id);
-        return community !== undefined && holds(community, event.id) ? community : null;
-      }
-      case "channelOverride": {
-        const community = this.store.channel(event.channel)?.community;
-        return community != null && holds(community, event.role) ? community : null;
-      }
-      case "categoryOverride": {
-        // One about a category the caller does not hold reaches them because they may now
-        // learn of it (the server sends a category's events to those its own overrides let
-        // view it, before or after the change).
-        const category = this.store.category(event.category);
-        const community = category?.community ?? this.#communityOfRole(event.role);
-        return community !== undefined && (category === undefined || holds(community, event.role))
-          ? community
-          : null;
-      }
-      case "userCommunity":
-        return event.type === "update" && event.user === me && event.roles != null
-          ? event.community
-          : null;
-      case "community":
-        return event.type === "update" && event.owner !== undefined && event.owner === me
-          ? event.id
-          : null;
-      default:
-        return null;
-    }
-  }
-
-  /**
-   * A community channel `event` concerns that the store does not hold: an override set on it,
-   * or its move. The server sends these to whoever may view the channel before or after the
-   * change, so one about a channel the caller does not have is one they may view now.
-   */
-  #unheldChannelIn(event: ServerEvent): string | null {
-    const channel =
-      event.serverEvent === "channelOverride"
-        ? event.channel
-        : event.serverEvent === "channel" &&
-            event.type === "update" &&
-            event.parentCategory !== undefined
-          ? event.id
-          : null;
-    return channel !== null && this.store.channel(channel) === undefined ? channel : null;
-  }
-
-  /**
-   * Looks up a channel the caller may now view, and then reads its community again, which
-   * brings the channel with everything about it. It waits a moment, spread like an access
-   * reload, since a new channel's overrides arrive just ahead of the channel itself.
-   */
-  #scheduleDiscovery(channelId: string): void {
-    if (this.#discoveries.has(channelId)) {
-      return;
-    }
-    this.#discoveries.add(channelId);
-    const generation = this.#generation;
-    this.#setTimeout(() => {
-      this.#discoveries.delete(channelId);
-      if (generation !== this.#generation || this.store.channel(channelId) !== undefined) {
-        return;
-      }
-      void this.#client.api
-        .GET("/api/v1/channels/{channel}", { params: { path: { channel: channelId } } })
-        .then((result) => {
-          const community = result.data?.community;
-          if (community != null && generation === this.#generation) {
-            this.#scheduleAccessReload(community);
-          }
-        })
-        .catch(() => undefined);
-    }, this.#random() * ACCESS_RELOAD_SPREAD_MS);
-  }
-
   #communityOfRole(roleId: string): string | undefined {
     for (const community of this.store.communities()) {
       if (this.store.roles(community.id).some((r) => r.id === roleId)) {
@@ -5353,18 +5251,26 @@ export class AspenSync {
   }
 
   /**
-   * Reads a community again soon, at a random moment within `ACCESS_RELOAD_SPREAD_MS` so that a
-   * change reaching every member does not bring every member's read at once.
+   * For when the caller's access in a community may have grown: soon, at a random moment within
+   * `ACCESS_RELOAD_SPREAD_MS` so that a change reaching every member does not bring every
+   * member's read at once, forgets what the deployment refused (`RecordStore.forgetRefusals`),
+   * so what is on screen asks again, and reads the community again unless a read of it was
+   * sent since. Waiting also lets the change commit, since it is announced before it is.
    */
   #scheduleAccessReload(communityId: string): void {
     if (this.#accessReloads.has(communityId)) {
       return;
     }
-    this.#accessReloads.add(communityId);
+    this.#accessReloads.set(communityId, this.#communityReadsSent);
     const generation = this.#generation;
     this.#setTimeout(() => {
+      const heard = this.#accessReloads.get(communityId) ?? 0;
       this.#accessReloads.delete(communityId);
-      if (generation === this.#generation) {
+      if (generation !== this.#generation) {
+        return;
+      }
+      this.store.forgetRefusals();
+      if ((this.#communityReads.get(communityId) ?? 0) <= heard) {
         void this.loadCommunity(communityId).catch(() => undefined);
       }
     }, this.#random() * ACCESS_RELOAD_SPREAD_MS);
