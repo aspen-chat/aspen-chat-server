@@ -1,4 +1,4 @@
-error: message_enum_source parameters must be a list, i.e. #[message_enum_source(id)]
+error: message_gen parameters must be a list, i.e. #[message_gen(id)]
  --> tests/refusals/parameters_not_a_list.rs:8:9
   |
 8 |         #[message_gen]

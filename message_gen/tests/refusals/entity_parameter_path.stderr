@@ -1,0 +1,5 @@
+error: message_gen parameters are single words
+ --> tests/refusals/entity_parameter_path.rs:5:19
+  |
+5 |     #[message_gen(no::events)]
+  |                   ^^

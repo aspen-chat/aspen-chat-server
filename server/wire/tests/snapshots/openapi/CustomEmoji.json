@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "A community's own emoji: a named picture used in its messages as `<:id>` and as a\nreaction. Changed only by holders of Manage custom emoji; a rename is announced as its\n`update`, and deleting it takes its reactions with it.",
   "required": [
     "id",
     "community",

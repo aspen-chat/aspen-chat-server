@@ -1,0 +1,5 @@
+error: message_gen parameters are single words
+ --> tests/refusals/field_parameter_path.rs:8:23
+  |
+8 |         #[message_gen(server::authoritative)]
+  |                       ^^^^^^

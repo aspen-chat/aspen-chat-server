@@ -2125,6 +2125,7 @@
       ]
     },
     "CommunityBan": {
+      "description": "A ban from a community (`app::ban`): the person is removed and refused every way back in\nuntil `until`, or until the ban is lifted. Made and lifted through `PUT` and `DELETE\n/communities/{community}/bans/{user}`; its events reach holders of Ban members.",
       "type": "object",
       "properties": {
         "bannedAt": {
@@ -2420,6 +2421,7 @@
       ]
     },
     "CustomEmoji": {
+      "description": "A community's own emoji: a named picture used in its messages as `<:id>` and as a\nreaction. Changed only by holders of Manage custom emoji; a rename is announced as its\n`update`, and deleting it takes its reactions with it.",
       "type": "object",
       "properties": {
         "community": {
@@ -4743,6 +4745,7 @@
       ]
     },
     "VoiceMute": {
+      "description": "A moderator's mute of someone in a community's calls (`app::voice::mutes`): while it\nstands their microphone is paused in every call of the community, joins and rejoins\nincluded, whatever they ask, until a moderator lifts it. Made and lifted through `PUT` and\n`DELETE /communities/{community}/voice-mutes/{user}` (or the participant's `muted`); its\nevents reach holders of Manage calls and the muted person.",
       "type": "object",
       "properties": {
         "community": {

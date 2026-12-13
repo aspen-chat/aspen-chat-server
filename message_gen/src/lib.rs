@@ -39,7 +39,7 @@ pub fn message_enum_source(
         for attr in our_attrs(variant.attrs.iter()) {
             let r = attr.parse_nested_meta(|meta| {
                 let Some(ident) = meta.path.get_ident() else {
-                    return Ok(());
+                    abort!(meta.path.span(), "message_gen parameters are single words");
                 };
                 match ident.to_string().as_str() {
                     "no_events" => {
@@ -66,7 +66,7 @@ pub fn message_enum_source(
             if let Err(e) = r {
                 abort!(
                     attr.span(),
-                    "message_enum_source attribute parse failed {}",
+                    "message_gen attribute parse failed: {}",
                     e
                 );
             }
@@ -119,7 +119,7 @@ pub fn message_enum_source(
         if id_fields.is_empty() && commands && !custom_event {
             abort!(
                 variant.ident.span(),
-                "no id field found, at least one field in each variant must be annotated with #[message_enum_source(id)]"
+                "no id field found, at least one field in each variant must be annotated with #[message_gen(id)]"
             )
         }
 
@@ -298,8 +298,11 @@ pub fn message_enum_source(
             });
         }
         generated.push(quote!(#variant_ident));
+        // The variant's own attributes, its `///` docs, describe the record.
+        let variant_docs = not_our_attrs(variant.attrs.iter());
         // Structure definition for use in associations (pub fields so app layer can construct these)
         record_types.push(quote! {
+            #(#variant_docs)*
             #[derive(Debug, Clone, ::serde::Serialize, ::utoipa::ToSchema, ::schemars::JsonSchema)]
             #[serde(rename_all = "camelCase")]
             pub struct #variant_ident {
@@ -353,7 +356,7 @@ fn our_attrs<'a>(attrs: impl Iterator<Item = &'a Attribute>) -> impl Iterator<It
         a.meta.require_list().unwrap_or_else(|_| {
             abort!(
                 a.span(),
-                "message_enum_source parameters must be a list, i.e. #[message_enum_source(id)]"
+                "message_gen parameters must be a list, i.e. #[message_gen(id)]"
             )
         })
     })
@@ -408,7 +411,9 @@ fn populate_field_types(
         let mut is_create_only_default = false;
         for attr in our_attrs(field.attrs.iter()) {
             let r = attr.parse_nested_meta(|meta| {
-                    let ident = meta.path.get_ident().expect("unrecognized value");
+                    let Some(ident) = meta.path.get_ident() else {
+                        abort!(meta.path.span(), "message_gen parameters are single words");
+                    };
                     match ident.to_string().as_str() {
                         "id" => {
                             id_fields.push(IdField {
@@ -522,7 +527,7 @@ fn populate_field_types(
             if let Err(e) = r {
                 abort!(
                     attr.span(),
-                    "message_enum_source attribute parse failed {}",
+                    "message_gen attribute parse failed: {}",
                     e
                 );
             }

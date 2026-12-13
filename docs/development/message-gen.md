@@ -22,6 +22,11 @@ entity and its fields. From this single definition, the macro generates:
 - **ServerEvent enum** in `aspen_wire::message_enum::server_event` — with `Create`, `Update`,
   `Delete` variants per entity, used in the WebSocket event stream
 
+A variant's `///` docs describe its record in the schemas. A field's `///` docs, and any other
+attribute on it that is not `message_gen`'s, go on the field wherever it appears (the record, both
+requests, and the `Update` event), so they must read right on each; the `//` comments in the enum
+are for its readers alone.
+
 ## Field annotations
 
 - `#[message_gen(id)]` — Marks the primary identifier field. Required for each entity.
