@@ -62,6 +62,11 @@ pub mod api {
     pub const EVENT_FEED_RETAINED: &str = "aspen_event_feed_retained";
     /// Bytes of event payload the server holds for catch-up.
     pub const EVENT_FEED_RETAINED_BYTES: &str = "aspen_event_feed_retained_bytes";
+    /// How far back, in seconds, the server holds every event for catch-up: the stream's whole
+    /// minute when nothing cut it, less after events were let go of early for
+    /// `event_retained_mib`, a restart, or a gap. A first connection's replay covers only this
+    /// much, and its client reads its state again when it began reading earlier.
+    pub const EVENT_FEED_RETAINED_SECONDS: &str = "aspen_event_feed_retained_seconds";
     /// Time for one routing shard to hand one event to each of its connections that reads it.
     pub const EVENT_ROUTE_DURATION: &str = "aspen_event_route_duration_seconds";
     /// Time for a routing shard to judge what one connection missed before it registered.

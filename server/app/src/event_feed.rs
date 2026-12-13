@@ -1100,6 +1100,12 @@ impl Retained {
         self.holds_since = self.holds_since.min(since);
     }
 
+    /// How far back from `now` every event published is held, at most `MAX_EVENT_AGE`.
+    fn coverage(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.holds_since)
+            .min(MAX_EVENT_AGE)
+    }
+
     /// When the retained window begins, if that is later than `MAX_EVENT_AGE` before `now`: a
     /// first connection's replay then covers less than a client assumes, and its `ready` frame
     /// says so (`replayedSince`). `None` when the whole window is held.
@@ -2778,6 +2784,8 @@ async fn dispatch(
                     .set(retained.order.len() as f64);
                 metrics::gauge!(aspen_metrics::api::EVENT_FEED_RETAINED_BYTES)
                     .set(retained.bytes as f64);
+                metrics::gauge!(aspen_metrics::api::EVENT_FEED_RETAINED_SECONDS)
+                    .set(retained.coverage(Instant::now()).as_secs_f64());
             }
         }
     }
@@ -4590,6 +4598,18 @@ mod tests {
         // The note goes with the model.
         models.unread(community);
         assert!(models.adopted_over.is_empty());
+    }
+
+    #[test]
+    fn the_window_covers_from_what_it_holds_since_up_to_the_streams_minute() {
+        let now = Instant::now();
+        let mut retained = Retained {
+            holds_since: now - Duration::from_secs(20),
+            ..Retained::default()
+        };
+        assert_eq!(retained.coverage(now), Duration::from_secs(20));
+        retained.vouch_since(now - MAX_EVENT_AGE * 2);
+        assert_eq!(retained.coverage(now), MAX_EVENT_AGE);
     }
 
     #[test]

@@ -11,7 +11,8 @@ from the stream at startup.
 - It knows from when it holds every event (`Retained::holds_since`): from the moment the server
   began reading the stream, moved back to the whole window once the stream is read to its end and
   found well under its own `max_bytes` (NATS lets its oldest events go past it whatever their age),
-  and moved forward by each event let go of early and by a gap.
+  and moved forward by each event let go of early and by a gap. How far back that reaches, at most
+  `MAX_EVENT_AGE`, is the gauge `aspen_event_feed_retained_seconds`.
 
 It serves every catch-up from it:
 
