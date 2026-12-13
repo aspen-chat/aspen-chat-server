@@ -47,15 +47,15 @@ The phone apps do the same with a Capacitor plugin that Capacitor asks about eac
 system to open may be `http:`, but what the app reaches itself is `https:` or `wss:` alone
 (`securelyReached`, in `@aspen/protocol`'s `urls.ts`):
 
-| What                                      | Where it is checked                                                                                                       |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| The deployment, entered or remembered     | `normalizeServerUrl` (`ServerForm` says why it refuses one); `defaultServerUrl` treats a remembered plain address as none |
-| Every request to it, and its event stream | `AspenClient`'s constructor; `eventStreamUrl`                                                                             |
-| A voice server                            | Its candidates over plain HTTP are left out of a join, untried and unblamed; with none left, the join fails               |
-| Uploads to storage                        | `uploadAttachment`, `uploadIcon`                                                                                          |
-| Pictures, videos, icons                   | `mediaUrl`                                                                                                                |
-| The push relay                            | `RelayClient`'s constructor                                                                                               |
-| The desktop app's passkey page            | `securePage` in `passkeyHandoff.ts`                                                                                       |
+| What                                      | Where it is checked                                                                                                                                                                                                                                                        |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The deployment, entered or remembered     | `normalizeServerUrl` (`ServerForm` says why it refuses one); `startingServer` treats a remembered plain address as none, and the web client opened over plain HTTP says so in place of the app (`InsecurePage`), since its page's origin is the only deployment it can use |
+| Every request to it, and its event stream | `AspenClient`'s constructor; `eventStreamUrl`                                                                                                                                                                                                                              |
+| A voice server                            | Its candidates over plain HTTP are left out of a join, untried and unblamed; with none left, the join fails                                                                                                                                                                |
+| Uploads to storage                        | `uploadAttachment`, `uploadIcon`                                                                                                                                                                                                                                           |
+| Pictures, videos, icons                   | `mediaUrl`                                                                                                                                                                                                                                                                 |
+| The push relay                            | `RelayClient`'s constructor                                                                                                                                                                                                                                                |
+| The desktop app's passkey page            | `securePage` in `passkeyHandoff.ts`                                                                                                                                                                                                                                        |
 
 The shells' Content Security Policy (`shellPolicy` in `vite.config.ts`) allows the same. iOS has no
 transport security exception, and Android's release build allows no cleartext.

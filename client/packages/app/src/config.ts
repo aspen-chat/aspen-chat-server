@@ -25,15 +25,34 @@ export function detectShell(): Shell {
 }
 
 /**
- * The server origin the app should use. The web client is served by the deployment it signs in
- * to, at the deployment's one origin, so it uses the page's own origin and never asks. Electron
- * and Capacitor have no server of their own and bake none in: they use the one the user entered,
- * and until there is one, `null`, which asks (`ServerForm`). An origin the app may not reach
- * (`securelyReached`), such as one remembered over plain HTTP, is none.
+ * The deployment the app starts with, before anyone chooses one:
+ *
+ * - `known`: the one to use.
+ * - `ask`: none yet, so the person is asked (`ServerForm`).
+ * - `insecurePage`: the web client's page was opened at an origin the app may not reach
+ *   (`securelyReached`), which it says rather than asking (`InsecurePage`).
  */
-export function defaultServerUrl(shell: Shell = detectShell()): string | null {
-  const origin = shell === "web" ? window.location.origin : rememberedServerUrl();
-  return origin !== null && securelyReached(origin) ? origin : null;
+export type StartingServer =
+  { kind: "known"; url: string } | { kind: "ask" } | { kind: "insecurePage"; origin: string };
+
+/**
+ * The web client is served by the deployment it signs in to, at the deployment's one origin, so
+ * it uses the page's own origin and never asks: no other deployment could be the answer. Electron
+ * and Capacitor have no server of their own and bake none in: they use the one the user entered,
+ * and ask until there is one. A remembered origin the app may not reach, such as one remembered
+ * over plain HTTP, is none.
+ */
+export function startingServer(shell: Shell = detectShell()): StartingServer {
+  if (shell === "web") {
+    const origin = window.location.origin;
+    return securelyReached(origin)
+      ? { kind: "known", url: origin }
+      : { kind: "insecurePage", origin };
+  }
+  const remembered = rememberedServerUrl();
+  return remembered !== null && securelyReached(remembered)
+    ? { kind: "known", url: remembered }
+    : { kind: "ask" };
 }
 
 function rememberedServerUrl(): string | null {

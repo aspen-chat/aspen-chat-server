@@ -2,7 +2,8 @@ import { RouterProvider } from "@tanstack/react-router";
 import { useState } from "react";
 import { AspenProvider } from "@/api/AspenProvider";
 import { useOpenAppLinks } from "@/api/appLinks";
-import { defaultServerUrl, detectShell, rememberServerUrl } from "@/config";
+import { detectShell, rememberServerUrl, startingServer } from "@/config";
+import { InsecurePage } from "@/features/auth/InsecurePage";
 import { SavedSignInsGate } from "@/features/auth/SavedSignInsGate";
 import { ServerForm } from "@/features/auth/ServerForm";
 import { ServerChoiceContext } from "@/features/auth/serverChoice";
@@ -19,13 +20,28 @@ export function App() {
   );
 }
 
-/**
- * Chooses the server (`defaultServerUrl`, or the user's answer to `ServerForm` in a shell with
- * none), then hands the page to the router. Everything the router renders lives
- * inside `<AspenProvider>`, so the client for the chosen server is available to every route.
- */
+/** The deployment the app starts with (`startingServer`), or why there can be none. */
 function ChosenServer() {
-  const [serverUrl, setServerUrl] = useState<string | null>(() => defaultServerUrl());
+  const [starting] = useState(() => startingServer());
+  switch (starting.kind) {
+    case "known":
+      return <ServerGate initial={starting.url} />;
+    case "ask":
+      return <ServerGate initial={null} />;
+    case "insecurePage":
+      return <InsecurePage origin={starting.origin} />;
+    default:
+      return starting satisfies never;
+  }
+}
+
+/**
+ * Chooses the server (`initial`, or the user's answer to `ServerForm` in a shell with none),
+ * then hands the page to the router. Everything the router renders lives inside
+ * `<AspenProvider>`, so the client for the chosen server is available to every route.
+ */
+function ServerGate({ initial }: { initial: string | null }) {
+  const [serverUrl, setServerUrl] = useState(initial);
   const [choosingServer, setChoosingServer] = useState(false);
   const [offeredServer, setOfferedServer] = useState<string | null>(null);
 

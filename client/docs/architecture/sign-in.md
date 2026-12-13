@@ -7,7 +7,7 @@
 | Signed-out screens             | `SignedOut` in `src/features/layout/RootLayout.tsx`                                                                                                                    |
 | Deleting the account           | `DeleteAccountSection` in `src/features/security/SecurityPanel.tsx`, `deleteAccount` (`src/features/security/api.ts`)                                                  |
 | The welcome                    | `DeploymentWelcome` (`src/features/auth/DeploymentWelcome.tsx`)                                                                                                        |
-| Which server                   | `defaultServerUrl` (`src/config.ts`), `ServerChoice`, `ServerForm`, `normalizeServerUrl`, `detectShell`                                                                |
+| Which server                   | `startingServer` (`src/config.ts`), `ServerChoice`, `ServerForm`, `InsecurePage`, `normalizeServerUrl`, `detectShell`                                                  |
 | Passkeys                       | `runPasskeyCeremony`, `PasskeyTransport` (`packages/protocol/src/passkeys.ts`), `src/features/auth/passkeyTransport.ts`, `packages/desktop/src/main/passkeyHandoff.ts` |
 | Passkey autofill and signals   | `useConditionalPasskey`, `passkeySignals.ts` (`src/features/auth`), `runConditionalPasskeySignIn`                                                                      |
 | Android's own passkeys         | `nativePasskeys.ts` (`src/features/auth`), `AspenPasskeysPlugin` (`packages/mobile/android`)                                                                           |
@@ -107,12 +107,12 @@ It shows:
 
 ### Which server
 
-`defaultServerUrl` (`src/config.ts`) decides which server the app signs in to.
+`startingServer` (`src/config.ts`) decides which server the app signs in to.
 
-| Shell              | Server                                                                                                                                                              | Changing it                                                                           |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Web client         | Always the origin serving the page, which is the deployment's (its API and web client share one origin). It never asks                                              | Not offered (`ServerChoice.changeServer` is `null`)                                   |
-| Desktop and mobile | None baked in. The server the user entered. Until there is one, `ServerForm` asks: "Welcome to Aspen Chat." under Aspen's icon, above an empty Deployment URL field | The welcome offers to change it, which asks again from an empty field with a way back |
+| Shell              | Server                                                                                                                                                                                                                                                                                                                           | Changing it                                                                           |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Web client         | Always the origin serving the page, which is the deployment's (its API and web client share one origin). It never asks. A page opened over plain HTTP, outside a development build at this machine, is one it may not reach: `InsecurePage` says so in place of the app, and at this machine how to make a build that reaches it | Not offered (`ServerChoice.changeServer` is `null`)                                   |
+| Desktop and mobile | None baked in. The server the user entered. Until there is one, `ServerForm` asks: "Welcome to Aspen Chat." under Aspen's icon, above an empty Deployment URL field                                                                                                                                                              | The welcome offers to change it, which asks again from an empty field with a way back |
 
 - `ServerForm` keeps only the address's origin (`normalizeServerUrl`).
 - `detectShell` tells the mobile shells apart by `Capacitor.isNativePlatform()`, since Android
