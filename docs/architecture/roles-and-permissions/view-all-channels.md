@@ -3,8 +3,8 @@
 `viewAllChannels` is a community permission (bit 17). A member whose roles give it views every
 channel and category of the community, whatever their overrides say: no override can deny it, since
 overrides cannot name community permissions. Every other channel permission is decided by the
-overrides as usual, so a holder posts, reacts, or joins a call in a channel only where the
-overrides leave them that permission.
+overrides as usual, so a holder posts, reacts, or joins a call in a channel only where the overrides
+leave them that permission.
 
 Code: `CommunityAccess::in_channel` (`app::permissions`) and its client twin
 `CommunityPermissions.inChannel` (`client/packages/protocol/src/permissions.ts`), which add View
@@ -15,7 +15,8 @@ A holder is a viewer like any other: the channels' messages, unreads, mentions, 
 feed, the email digest, and pushes for tags (`@everyone` and their roles among them) reach them, all
 through the same resolver (`CommunityModel`, `Visibility`, `visibility::viewers`). With Manage
 channels or Manage categories they manage hidden channels and categories too, since managing takes
-only viewing (see [Overrides and categories](overrides-and-categories.md#managing-channels-and-categories)).
+only viewing (see
+[Overrides and categories](overrides-and-categories.md#managing-channels-and-categories)).
 
 ## Who holds it
 
@@ -30,8 +31,8 @@ only viewing (see [Overrides and categories](overrides-and-categories.md#managin
 
 1. **Who can observe what it reveals, and by which routes?** Every route a viewer has: REST reads
    alone and sideloaded, the community's event subject (each channel's events routed by
-   `Aspen-Channel`, each category's by `Aspen-Category`), push, calls, search, message links, and the
-   client's cache.
+   `Aspen-Channel`, each category's by `Aspen-Category`), push, calls, search, message links, and
+   the client's cache.
 2. **What decides it, and where?** The roles a member holds and those roles' permissions, read by
    `in_channel` wherever a channel's visibility is decided: `channel_access`, `in_category`, the
    event feed's `CommunityModel`, and `Visibility`.
@@ -47,8 +48,7 @@ only viewing (see [Overrides and categories](overrides-and-categories.md#managin
    lacked.
 5. **Does every path announce it?** Each change to a role's permissions or to who holds a role is
    already an event. The migration's backfill is announced by nothing, as every migration's change
-   is: a client open across the upgrade learns of what it reveals at its next read of the
-   community.
+   is: a client open across the upgrade learns of what it reveals at its next read of the community.
 6. **Inside the transaction?** As for every role change; a rollback is answered by
    `communityResync`.
 
