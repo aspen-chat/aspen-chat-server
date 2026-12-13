@@ -268,6 +268,11 @@ export class RecordStore {
   /** The messages warnings are about, deleted or not, by id; read only with their warnings. */
   readonly #warned = new Map<string, KeptMessage>();
   readonly #attachments = new Map<string, Attachment>();
+  /**
+   * The attachments of messages forgotten or removed during the batch under way, which its end
+   * forgets too unless something still names or shows them (`#forgetUnnamedAttachments`).
+   */
+  readonly #letGo = new Set<string>();
   /** The caller's held messages, by id, in the order they were held. */
   readonly #heldMessages = new Map<string, HeldEntry>();
   /**
@@ -2148,8 +2153,9 @@ export class RecordStore {
    * with channels, categories, and members included) and reconciles the cache against it.
    * Communities, channels, categories, and member samples that the bootstrap did not mention
    * are dropped, because the bootstrap is complete for those types. Message windows are
-   * discarded, since a resync means history may have gaps; users and attachments are kept,
-   * since a stale one is harmless and will be patched by later reads and events.
+   * discarded, since a resync means history may have gaps, and with them their messages'
+   * attachments but those still named or shown (`#forgetUnnamedAttachments`); users and icons
+   * are kept, since a stale one is harmless and will be patched by later reads and events.
    *
    * `deployment` is what the caller may do across the deployment, as the same bootstrap read
    * it. It is installed with the rest, so that what they may no longer see is decided once, by
@@ -2245,8 +2251,9 @@ export class RecordStore {
         this.#touch(`messages:${channelId}`);
       }
       this.#windows.clear();
-      for (const messageId of this.#messages.keys()) {
+      for (const [messageId, message] of this.#messages) {
         this.#touch(`message:${messageId}`);
+        this.#letGoOfAttachments(message.attachments);
       }
       this.#messages.clear();
       this.#loose.clear();
@@ -2254,8 +2261,10 @@ export class RecordStore {
         this.#touch(`link:${id}`);
       }
       this.#links.clear();
-      for (const id of this.#warned.keys()) {
+      for (const [id, kept] of this.#warned) {
         this.#touch(`warned:${id}`);
+        this.#letGoOfAttachments(kept.message.attachments);
+        this.#letGoOfAttachments(kept.removedAttachments ?? []);
       }
       this.#warned.clear();
       for (const messageId of this.#reactions.keys()) {
@@ -2949,12 +2958,16 @@ export class RecordStore {
         this.#touch(topic);
       }
       this.#users.clear();
+      this.#missing.clear();
       this.#communities.clear();
       this.#channels.clear();
       this.#categories.clear();
       this.#messages.clear();
       this.#loose.clear();
+      this.#links.clear();
+      this.#warned.clear();
       this.#attachments.clear();
+      this.#letGo.clear();
       this.#heldMessages.clear();
       this.#settledHeld.clear();
       this.#scheduledMessages.clear();
@@ -2995,8 +3008,17 @@ export class RecordStore {
       this.#threadReads.clear();
       this.#channelOnline.clear();
       this.#channelOnlineToldAt.clear();
+      this.#typing.clear();
+      this.#mana.clear();
+      this.#arrivals.clear();
+      this.#departures.clear();
+      this.#channelLevels.clear();
+      this.#communityLevels.clear();
+      this.#categoryLevels.clear();
+      this.#openReports = undefined;
       this.#forgetCommands();
       this.#staleFrequentEmoji();
+      this.#frequentEmoji.clear();
       this.#channelOverrides.clear();
       this.#categoryOverrides.clear();
       this.#memberRoles.clear();
@@ -3588,6 +3610,21 @@ export class RecordStore {
           }
           break;
         }
+        case "communityResync":
+        case "userResync":
+        case "userPreferencesChanged":
+        case "foreignDeploymentsChanged":
+        case "foreignDmJoined":
+        case "pluginNotice":
+          // `AspenSync` acts on these itself: it reads again, or tells the app.
+          break;
+        case "signInsEnded":
+          // The stream closes after it (4401), and the session's end is told from there.
+          break;
+        default:
+          // An event a newer deployment sends that this build has no record for: nothing held
+          // here can be about it.
+          event satisfies never;
       }
       if (this.#commands.size > 0 && this.#changesCommands(event)) {
         this.#forgetCommands();
@@ -3688,6 +3725,53 @@ export class RecordStore {
     this.#touch(`attachment:${attachment.id}`);
   }
 
+  #letGoOfAttachments(ids: readonly string[]): void {
+    for (const id of ids) {
+      this.#letGo.add(id);
+    }
+  }
+
+  /**
+   * Forgets the attachments let go of during the batch ending (`#letGo`), but those a record
+   * still held names or something shows. One file may be named by several records: its uploader
+   * may post it again, and a held or scheduled message names its files until it is posted. One
+   * forgotten is read again on demand by whatever shows it next (`AspenSync.ensureAttachment`).
+   */
+  #forgetUnnamedAttachments(): void {
+    if (this.#letGo.size === 0) {
+      return;
+    }
+    const named = new Set<string>();
+    const name = (ids: readonly string[]) => {
+      for (const id of ids) {
+        named.add(id);
+      }
+    };
+    for (const message of this.#messages.values()) {
+      name(message.attachments);
+    }
+    for (const entry of this.#heldMessages.values()) {
+      name(entry.message.attachments);
+    }
+    for (const scheduled of this.#scheduledMessages.values()) {
+      name(scheduled.attachments);
+    }
+    for (const kept of this.#warned.values()) {
+      name(kept.message.attachments);
+      name(kept.removedAttachments ?? []);
+    }
+    for (const id of this.#letGo) {
+      if (
+        !named.has(id) &&
+        !this.#listeners.has(`attachment:${id}`) &&
+        this.#attachments.delete(id)
+      ) {
+        this.#touch(`attachment:${id}`);
+      }
+    }
+    this.#letGo.clear();
+  }
+
   #memoized<T>(topic: Topic, compute: () => T): T {
     if (this.#memo.has(topic)) {
       return this.#memo.get(topic) as T;
@@ -3720,6 +3804,7 @@ export class RecordStore {
     } finally {
       this.#batchDepth -= 1;
       if (this.#batchDepth === 0) {
+        this.#forgetUnnamedAttachments();
         this.#flush();
       }
     }
@@ -5145,6 +5230,7 @@ export class RecordStore {
     this.#messages.delete(id);
     this.#loose.delete(id);
     this.#touch(`message:${id}`);
+    this.#letGoOfAttachments(message.attachments);
     if (this.#reactions.delete(id)) {
       this.#touch(`reactions:${id}`);
     }
@@ -5197,7 +5283,8 @@ export class RecordStore {
   }
 
   /**
-   * Forgets a message that fell out of its window, or that no window held, with its reactions.
+   * Forgets a message that fell out of its window, or that no window held, with its reactions
+   * and attachments (`#forgetUnnamedAttachments`).
    * Unlike a delete this says nothing about the server; the message is read again when the
    * window returns to it, or by whoever shows it next. A link that found it readable is
    * forgotten with it, to be read again too, since without the message it would read as one
@@ -5205,8 +5292,11 @@ export class RecordStore {
    */
   #evictMessage(id: string): void {
     this.#loose.delete(id);
-    if (this.#messages.delete(id)) {
+    const message = this.#messages.get(id);
+    if (message !== undefined) {
+      this.#messages.delete(id);
       this.#touch(`message:${id}`);
+      this.#letGoOfAttachments(message.attachments);
     }
     if (this.#reactions.delete(id)) {
       this.#touch(`reactions:${id}`);

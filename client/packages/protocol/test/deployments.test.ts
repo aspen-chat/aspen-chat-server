@@ -76,6 +76,7 @@ function world(
   };
   const clients = new Map<string, ReturnType<typeof foreignClient>>();
   const syncs: ReturnType<typeof fakeSync>[] = [];
+  const stopped: unknown[] = [];
   let now = 0;
   const deployments = new Deployments({
     home: home as unknown as AspenClient,
@@ -92,12 +93,16 @@ function world(
       syncs.push(sync);
       return sync as unknown as AspenSync;
     },
+    syncStopped: (sync) => {
+      stopped.push(sync);
+    },
     now: () => now,
   });
   return {
     home,
     clients,
     syncs,
+    stopped,
     deployments,
     advance: (ms: number) => {
       now += ms;
@@ -140,7 +145,9 @@ describe("Deployments", () => {
   });
 
   it("replaces a lost session through the home, but not again at once", async () => {
-    const { deployments, clients, home, advance } = world({ listed: ["b.example"] });
+    const { deployments, clients, home, advance, syncs, stopped } = world({
+      listed: ["b.example"],
+    });
     await deployments.start();
     advance(REACQUIRE_INTERVAL_MS);
     clients.get("b.example")?.end();
@@ -148,18 +155,22 @@ describe("Deployments", () => {
       expect(deployments.get("b.example")?.status).toBe("ready");
     });
     expect(home.issueAssertion).toHaveBeenCalledTimes(2);
+    // The lost session's sync is let go of; the new session has a sync of its own.
+    expect(stopped).toEqual([syncs[0]]);
+    expect(syncs).toHaveLength(2);
     clients.get("b.example")?.end();
     expect(deployments.get("b.example")?.status).toBe("failed");
     expect(home.issueAssertion).toHaveBeenCalledTimes(2);
   });
 
   it("leaving signs out there and has the home forget it", async () => {
-    const { deployments, clients, home, syncs } = world({ listed: ["b.example"] });
+    const { deployments, clients, home, syncs, stopped } = world({ listed: ["b.example"] });
     await deployments.start();
     await deployments.leave("b.example");
     expect(clients.get("b.example")?.logout).toHaveBeenCalled();
     expect(home.forgetForeignDeployment).toHaveBeenCalledWith("b.example");
     expect(syncs[0]?.stop).toHaveBeenCalled();
+    expect(stopped).toEqual([syncs[0]]);
     expect(deployments.list).toEqual([]);
     expect(home.issueAssertion).toHaveBeenCalledTimes(1);
   });
@@ -189,9 +200,13 @@ describe("Deployments", () => {
   });
 
   it("signing out everywhere signs out of each and replaces none", async () => {
-    const { deployments, clients, home } = world({ listed: ["b.example", "c.example"] });
+    const { deployments, clients, home, syncs, stopped } = world({
+      listed: ["b.example", "c.example"],
+    });
     await deployments.start();
     await deployments.signOutAll();
+    expect(stopped).toHaveLength(2);
+    expect(new Set(stopped)).toEqual(new Set(syncs));
     expect([...clients.values()].every((c) => c.logout.mock.calls.length === 1)).toBe(true);
     expect(deployments.list).toEqual([]);
     expect(home.issueAssertion).toHaveBeenCalledTimes(2);

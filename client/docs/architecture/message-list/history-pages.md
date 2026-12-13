@@ -68,6 +68,11 @@ app runs.
 - **A link forgets a message that went.** The link's record said the message could be read; kept
   without the message it would read as a link to one deleted. Whoever shows the link reads it again
   (`loadLinks`).
+- **A message's attachments go with it**, whether it fell out of the store, was deleted, or was
+  dropped by a bootstrap, once the batch that let it go ends: all but those another held record
+  still names (another message, since an uploader may post one file again, a held or scheduled
+  message, a warning's) and those something shows (a subscriber to `attachment:<id>`). Whoever shows
+  one next reads it on demand (`useAttachments`, `ensureAttachment`).
 - **A removed channel takes its loose messages with it**, as it takes its window.
 
 So a message's record may be gone whenever nothing subscribes to it. What shows a message by id

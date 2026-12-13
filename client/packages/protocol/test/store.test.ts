@@ -780,6 +780,113 @@ describe("RecordStore bounds on what nothing shows", () => {
     expect(store.linkedMessage(linked.id)).toBeUndefined();
   });
 
+  describe("attachments", () => {
+    const file = (n: number) => ({
+      id: id(9000 + n),
+      fileName: `file${String(n)}.txt`,
+      mimeType: "text/plain",
+      downloadUrl: `https://media.example/attachments/${String(n)}`,
+    });
+    /** A message in a channel with no window naming `files`, with their records. */
+    const arriveWith = (store: RecordStore, n: number, files: readonly number[]) => {
+      store.ingest({ attachments: files.map(file) });
+      arrive(store, { ...message(n, dev.id, bob.id), attachments: files.map((f) => file(f).id) });
+    };
+    const kept = (store: RecordStore, n: number) => store.attachment(file(n).id) !== undefined;
+
+    it("forgets a message's attachments with it once it falls out of the store", () => {
+      const store = bootstrapped();
+      arriveWith(store, 0, [0, 1]);
+      arriveWith(store, 1, [2]);
+      let told = 0;
+      store.onChange((topics) => {
+        if (topics.includes(`attachment:${file(0).id}`)) {
+          told += 1;
+        }
+      });
+      arriveInDev(store, 2, LOOSE_MESSAGES_MAX + 1);
+      expect(held(store, 0)).toBe(false);
+      expect(held(store, 1)).toBe(true);
+      expect(kept(store, 0)).toBe(false);
+      expect(kept(store, 1)).toBe(false);
+      expect(kept(store, 2)).toBe(true);
+      expect(told).toBe(1);
+    });
+
+    it("keeps an attachment another held record names, or something shows", () => {
+      const store = bootstrapped();
+      // The uploader posted one file twice; the second message stays.
+      arriveWith(store, 0, [0, 1, 2]);
+      arriveInDev(store, 1, 10);
+      arriveWith(store, 10, [0]);
+      store.putHeldMessage({
+        id: id(9500),
+        channelId: dev.id,
+        content: "again",
+        attachments: [file(1).id],
+        echoToParent: false,
+        heldAt: "2026-10-05T12:00:00Z",
+        waiting: "preview",
+        kind: "message",
+      });
+      const unsubscribe = store.subscribe(`attachment:${file(2).id}`, () => undefined);
+      arriveInDev(store, 11, LOOSE_MESSAGES_MAX + 2);
+      expect(held(store, 0)).toBe(false);
+      expect(held(store, 10)).toBe(true);
+      expect(kept(store, 0)).toBe(true);
+      expect(kept(store, 1)).toBe(true);
+      expect(kept(store, 2)).toBe(true);
+      // Shown no longer: it goes with the next message let go of that names it.
+      unsubscribe();
+      store.applyEvent({ serverEvent: "message", type: "delete", id: message(10).id });
+      expect(kept(store, 0)).toBe(false);
+    });
+
+    it("forgets a deleted message's attachments, and a bootstrap's dropped messages'", () => {
+      const store = bootstrapped();
+      arriveWith(store, 0, [0]);
+      arriveWith(store, 1, [1]);
+      store.applyEvent({ serverEvent: "message", type: "delete", id: message(0).id });
+      expect(kept(store, 0)).toBe(false);
+      expect(kept(store, 1)).toBe(true);
+      store.setBootstrap(me, [aspen, birch], { channels: [general, dev], users: [me, bob] });
+      expect(held(store, 1)).toBe(false);
+      expect(kept(store, 1)).toBe(false);
+    });
+  });
+
+  it("forgets on sign-out what the account was told", () => {
+    const store = bootstrapped();
+    store.markMissing("user", id(4242));
+    store.ingest({
+      linkedMessages: [{ id: message(0).id, state: "deleted", community: null }],
+    });
+    store.noteMana(dev.id, {
+      level: 0,
+      max: 100,
+      recharge: 1,
+      at: Date.now(),
+      serverAt: 1,
+      queued: false,
+    });
+    store.setOpenReports(3);
+    arrive(store, message(0, dev.id, bob.id));
+    store.noteTyping(dev.id, bob.id, Date.now() + 60_000);
+    expect(store.missing("user", id(4242))).toBe(true);
+    expect(store.linkedMessage(message(0).id)).toBeDefined();
+    expect(store.typers(dev.id)).toEqual([bob.id]);
+    expect(store.mana(dev.id)).toBeDefined();
+    expect(store.openReports).toBe(3);
+    expect(store.arrivedAt(message(0).id)).toBeDefined();
+    store.clear();
+    expect(store.missing("user", id(4242))).toBe(false);
+    expect(store.linkedMessage(message(0).id)).toBeUndefined();
+    expect(store.typers(dev.id)).toEqual([]);
+    expect(store.mana(dev.id)).toBeUndefined();
+    expect(store.openReports).toBeUndefined();
+    expect(store.arrivedAt(message(0).id)).toBeUndefined();
+  });
+
   it("removes a removed channel's messages that no window holds", () => {
     const store = bootstrapped();
     arriveInDev(store, 0, 3);
