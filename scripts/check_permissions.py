@@ -4544,8 +4544,69 @@ def speculative_sends(world: World, check: Checks) -> None:
     bystander.close()
 
 
+def view_all_channels(world: World, check: Checks) -> None:
+    say("View all channels given by a role, then taken away by editing it and by taking it")
+    stack, member = world.stack, world.member
+    hide = {"allow": [], "deny": ["viewChannel"]}
+    vault = world.as_owner("POST", f"/communities/{world.community}/categories", {"name": "Vault", "sortIndex": 9})["id"]
+    world.as_owner("PUT", f"/categories/{vault}/overrides/{world.everyone}", hide)
+    secret = world.channel("secret", category=vault)
+    seers = world.role("Seers")
+    # Denied View channel and Send messages to the very role that gives View all channels.
+    sealed = world.channel("sealed", overrides=[{"role": world.everyone, **hide},
+                                                {"role": seers, "allow": [], "deny": ["viewChannel", "sendMessages"]}])
+    room = world.channel("hidden-call", ty="voice", overrides=[{"role": world.everyone, **hide}])
+    world.give(seers)
+    world.stream.gather(0.8)
+    check("before the role allows it, the member reads none of them",
+          not any(world.member_sees(c) for c in (secret, sealed, room)))
+
+    def categories() -> list[str]:
+        read = stack.api("GET", f"/communities/{world.community}?include=categories", token=member["token"])
+        return [c["id"] for c in read.get("included", {}).get("categories", [])]
+
+    world.as_owner("PATCH", f"/roles/{seers}", {"permissions": ["viewAllChannels"]})
+    got = world.stream.gather(1.0)
+    check("allowing it reaches the member's open stream, which reads the community again on it",
+          any("viewAllChannels" in e.get("permissions", []) for e in of(got, "role", id=seers)),
+          [e["serverEvent"] for e in got])
+    check("the member reads every channel hidden from them, and finds each in the community's read",
+          all(world.member_sees(c) and world.listed(c) for c in (secret, sealed, room)))
+    check("and the hidden category", vault in categories()
+          and stack.status("GET", f"/categories/{vault}", token=member["token"]) == 200)
+    check("and hears what is said in them", world.hears_message(secret) and world.hears_message(sealed))
+    posts = f"/channels/{{}}/messages"
+    check("the overrides still decide the rest: they post where everyone may",
+          stack.status("POST", posts.format(secret), {"content": "hello", "attachments": []}, member["token"]) == 201)
+    check("and not where their role is denied Send messages",
+          stack.status("POST", posts.format(sealed), {"content": "hello", "attachments": []}, member["token"]) == 403)
+    wait_for("a voice server offer",
+             lambda: stack.status("POST", f"/channels/{room}/voice/join", {}, member["token"]) == 200, 90)
+    call = join(stack, stack.api("POST", f"/channels/{room}/voice/join", {}, member["token"])["token"])
+    check("they join the hidden channel's call", frame_of(call, "ready") is not None)
+    world.as_owner("PATCH", f"/roles/{seers}", {"permissions": []})
+    got = world.stream.gather(1.0)
+    check("taking it from the role reaches the member", bool(of(got, "role", id=seers)))
+    kicked = frame_of(call, "kicked", 10)
+    check("and removes them from the call, saying why",
+          kicked is not None and kicked.get("reason") == "accessLost", kicked)
+    call.close()
+    check("they read none of the channels again, nor find them",
+          not any(world.member_sees(c) or world.listed(c) for c in (secret, sealed, room)))
+    check("nor the category", vault not in categories())
+    check("nor hear them", not world.hears_message(secret) and not world.hears_message(sealed))
+    world.as_owner("PATCH", f"/roles/{seers}", {"permissions": ["viewAllChannels"]})
+    world.stream.gather(0.8)
+    check("allowed again, they read them", world.member_sees(secret))
+    world.as_owner("DELETE", f"/communities/{world.community}/members/{member['id']}/roles/{seers}")
+    got = world.stream.gather(1.0)
+    check("taking the role from them reaches them", bool(of(got, "userCommunity")))
+    check("and with it they read none of them", not any(world.member_sees(c) for c in (secret, sealed, room)))
+    check("nor hear them", not world.hears_message(secret))
+
+
 SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_and_categories, hidden_categories, hidden_managers,
-             role_grants,
+             role_grants, view_all_channels,
              poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, attachments,
              operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, channel_online, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
              passkeys,

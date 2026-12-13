@@ -11,7 +11,8 @@ Tables: `community_member_role`, `channel_override`, `category_override`.
    overrides apply together, denials before allowances.
 
 So an allowance for any of their roles beats a denial for everyone. Overrides never touch community
-permissions and cannot name them.
+permissions and cannot name them. A member holding View all channels, and a deployment moderator,
+then holds View channel whatever the overrides said (see [View all channels](view-all-channels.md)).
 
 ## Managing channels and categories
 
@@ -48,8 +49,9 @@ their roles' together.
 | Lists            | `Visibility::can_view_category`                                       |
 | The event stream | `CommunityModel::can_view_category`                                   |
 
-- The owner and deployment moderators learn of every category.
-- A deployment moderator views every channel, so this takes none of their powers.
+- The owner, holders of View all channels, and deployment moderators learn of every category.
+- Holders of View all channels and deployment moderators view every channel, so this takes none of
+  their powers.
 - A category is made with no overrides, so it is shown to every member until its overrides are set.
 - What its channels' own overrides allow does not reveal it. A channel someone may view in a
   category they may not is listed with its `parentCategory`, a category they do not know. The client

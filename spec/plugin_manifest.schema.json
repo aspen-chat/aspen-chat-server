@@ -449,6 +449,7 @@
         "changeNickname",
         "manageNicknames",
         "managePlugins",
+        "viewAllChannels",
         "viewChannel",
         "sendMessages",
         "attachFiles",

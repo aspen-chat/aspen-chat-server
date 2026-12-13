@@ -277,6 +277,7 @@ manaMadeRoom: "Este canal estaba demasiado ocupado para mantener esto en espera:
 manaWaitedTooLong: "Este canal estaba demasiado ocupado para publicar esto en %{minutes} minutos, así que no se publicó. Envíalo de nuevo cuando el canal esté más tranquilo."
 manaSettingZero: "El maná de un canal debe recargarse y guardar al menos 1. Pon la recarga máxima y el maná máximo en 1 o más."
 permissionManagePlugins: "Administrar plugins"
+permissionViewAllChannels: "Ver todos los canales"
 ownerCannotLeave: "Pásale la comunidad a otra persona antes de salir de ella."
 roleNameLength: "El nombre de un rol debe tener entre 1 y %{max} caracteres."
 everyoneRoleFixed: "El rol everyone no se puede renombrar, eliminar ni mover."

@@ -7,7 +7,9 @@
 //! channel's category and then by the channel's own: at each step the everyone role's override
 //! applies first, and then those of the member's other roles together, denials before
 //! allowances, so an allowance for one of their roles wins over a denial for everyone. The
-//! owner holds every permission, and no override touches them.
+//! owner holds every permission, and no override touches them. A member holding View all
+//! channels views every channel and category whatever the overrides say; every other channel
+//! permission is still decided by them.
 //!
 //! Roles are ranked by `position`, everyone's at 0. A member may manage, assign, or remove only
 //! what ranks below their own highest role, and may give a role or override only permissions
@@ -199,8 +201,8 @@ impl CommunityAccess {
         for layer in [category, channel] {
             permissions = self.apply(permissions, layer);
         }
-        // No override hides a channel from a moderator.
-        if self.moderator {
+        // No override hides a channel from a moderator, or from a holder of View all channels.
+        if self.moderator || self.permissions.contains(Permissions::VIEW_ALL_CHANNELS) {
             permissions |= Permissions::VIEW_CHANNEL;
         }
         permissions
@@ -251,6 +253,7 @@ pub fn describe(permission: Permissions) -> std::borrow::Cow<'static, str> {
             Permission::ChangeNickname => "permissionChangeNickname",
             Permission::ManageNicknames => "permissionManageNicknames",
             Permission::ManagePlugins => "permissionManagePlugins",
+            Permission::ViewAllChannels => "permissionViewAllChannels",
             Permission::ViewChannel => "permissionViewChannel",
             Permission::SendMessages => "permissionSendMessages",
             Permission::AttachFiles => "permissionAttachFiles",
@@ -927,7 +930,7 @@ mod tests {
     fn the_templates_match_the_numbers_migrations_write() {
         assert_eq!(Permissions::MEMBER_TEMPLATE.bits(), 114_344_914_337_800);
         assert_eq!(Permissions::MODERATOR_TEMPLATE.bits(), 281_470_681_808_792);
-        assert_eq!(Permissions::ADMIN_TEMPLATE.bits(), 281_470_681_874_431);
+        assert_eq!(Permissions::ADMIN_TEMPLATE.bits(), 281_470_682_005_503);
     }
 
     /// The cases in `spec/permission_vectors.json`, which the client's resolver also runs.

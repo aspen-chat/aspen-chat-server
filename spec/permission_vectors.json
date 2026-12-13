@@ -354,6 +354,7 @@
                 "changeNickname",
                 "manageNicknames",
                 "managePlugins",
+                "viewAllChannels",
                 "viewChannel",
                 "sendMessages",
                 "attachFiles",
@@ -389,6 +390,7 @@
                 "changeNickname",
                 "manageNicknames",
                 "managePlugins",
+                "viewAllChannels",
                 "viewChannel",
                 "sendMessages",
                 "attachFiles",
@@ -1409,6 +1411,116 @@
                 "mentionRoles",
                 "mentionEveryone",
                 "transferFiles"
+            ],
+            "rank": 1,
+            "moderator": false
+        },
+        {
+            "name": "View all channels sees a channel hidden from everyone, in a hidden category, without lifting its other denials",
+            "roles": [
+                {
+                    "id": "00000000-0000-0000-0000-000000000001",
+                    "position": 0,
+                    "permissions": [
+                        "viewChannel",
+                        "sendMessages",
+                        "addReactions"
+                    ],
+                    "everyone": true
+                },
+                {
+                    "id": "00000000-0000-0000-0000-000000000002",
+                    "position": 1,
+                    "permissions": [
+                        "viewAllChannels"
+                    ],
+                    "everyone": false
+                }
+            ],
+            "owner": false,
+            "holds": [
+                "00000000-0000-0000-0000-000000000002"
+            ],
+            "categoryOverrides": [
+                {
+                    "role": "00000000-0000-0000-0000-000000000001",
+                    "allow": [],
+                    "deny": [
+                        "viewChannel"
+                    ]
+                }
+            ],
+            "channelOverrides": [
+                {
+                    "role": "00000000-0000-0000-0000-000000000001",
+                    "allow": [],
+                    "deny": [
+                        "viewChannel",
+                        "sendMessages"
+                    ]
+                }
+            ],
+            "community": [
+                "viewAllChannels",
+                "viewChannel",
+                "sendMessages",
+                "addReactions"
+            ],
+            "channel": [
+                "viewAllChannels",
+                "viewChannel",
+                "addReactions"
+            ],
+            "rank": 1,
+            "moderator": false
+        },
+        {
+            "name": "View all channels outlasts a denial of View channel to the role that gives it",
+            "roles": [
+                {
+                    "id": "00000000-0000-0000-0000-000000000001",
+                    "position": 0,
+                    "permissions": [
+                        "viewChannel",
+                        "sendMessages",
+                        "addReactions"
+                    ],
+                    "everyone": true
+                },
+                {
+                    "id": "00000000-0000-0000-0000-000000000002",
+                    "position": 1,
+                    "permissions": [
+                        "viewAllChannels"
+                    ],
+                    "everyone": false
+                }
+            ],
+            "owner": false,
+            "holds": [
+                "00000000-0000-0000-0000-000000000002"
+            ],
+            "categoryOverrides": [],
+            "channelOverrides": [
+                {
+                    "role": "00000000-0000-0000-0000-000000000002",
+                    "allow": [],
+                    "deny": [
+                        "viewChannel",
+                        "addReactions"
+                    ]
+                }
+            ],
+            "community": [
+                "viewAllChannels",
+                "viewChannel",
+                "sendMessages",
+                "addReactions"
+            ],
+            "channel": [
+                "viewAllChannels",
+                "viewChannel",
+                "sendMessages"
             ],
             "rank": 1,
             "moderator": false

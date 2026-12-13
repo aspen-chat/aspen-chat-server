@@ -51,3 +51,44 @@ describe("the shared permission vectors", () => {
     });
   }
 });
+
+describe("explain", () => {
+  const everyone: Role = {
+    id: "everyone",
+    community: "c",
+    name: "everyone",
+    position: 0,
+    permissions: ["viewChannel"],
+    everyone: true,
+  };
+  const staff: Role = {
+    id: "staff",
+    community: "c",
+    name: "staff",
+    position: 1,
+    permissions: ["viewAllChannels"],
+    everyone: false,
+  };
+  const hidden: OverrideGrant[] = [{ role: "everyone", allow: [], deny: ["viewChannel"] }];
+
+  it("names the roles giving View all channels where the overrides hide the channel", () => {
+    const access = resolveCommunity([everyone, staff], ["staff"], false);
+    expect(explain(access, "viewChannel", [], hidden)).toEqual({
+      allowed: true,
+      reason: { kind: "viewAllChannels", roles: ["staff"] },
+    });
+  });
+
+  it("names what decides it where nothing hides the channel", () => {
+    const access = resolveCommunity([everyone, staff], ["staff"], false);
+    expect(explain(access, "viewChannel", [], []).reason).toEqual({
+      kind: "roles",
+      roles: ["everyone"],
+    });
+  });
+
+  it("names the member's own roles before moderating the deployment", () => {
+    const access = resolveCommunity([everyone, staff], ["staff"], false, true);
+    expect(explain(access, "viewChannel", hidden, []).reason.kind).toBe("viewAllChannels");
+  });
+});

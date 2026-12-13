@@ -421,6 +421,10 @@ function CheckAccess({ target }: { target: AccessTarget }) {
         return m.access.reasons.moderator;
       case "roles":
         return format(m.access.reasons.roles, { roles: reason.roles.map(roleName).join(", ") });
+      case "viewAllChannels":
+        return format(m.access.reasons.viewAllChannels, {
+          roles: reason.roles.map(roleName).join(", "),
+        });
       case "none":
         return m.access.reasons.noRole;
       case "override":
