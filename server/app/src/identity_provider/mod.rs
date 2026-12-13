@@ -71,6 +71,23 @@ pub struct ProviderSettings {
     pub linked_accounts: i64,
 }
 
+impl From<ProviderSettings> for aspen_wire::message_enum::IdentityProvider {
+    fn from(settings: ProviderSettings) -> Self {
+        Self {
+            id: settings.id,
+            name: settings.name,
+            issuer: settings.issuer,
+            client_id: settings.client_id,
+            enabled: settings.enabled,
+            skip_invite: settings.skip_invite,
+            enforces_two_factor: settings.enforces_two_factor,
+            trust_email: settings.trust_email,
+            created_at: settings.created_at,
+            linked_accounts: settings.linked_accounts,
+        }
+    }
+}
+
 impl ProviderSettings {
     fn of(provider: Provider, linked_accounts: i64) -> Self {
         Self {

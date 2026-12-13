@@ -267,7 +267,7 @@ export {
   type AdminPlugin,
   type AdminPluginUpdateRequest,
   type IdentityProviderList,
-  type IdentityProviderSettings,
+  type IdentityProvider,
   type IdentityProviderCreateRequest,
   type IdentityProviderUpdateRequest,
 } from "./admin";

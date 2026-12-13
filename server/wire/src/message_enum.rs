@@ -12,8 +12,9 @@ use crate::user::{CustomStatus, PresenceOverride, UserOnlineStatus};
 use crate::voice::VoiceSessionEndReason;
 use crate::{
     AnnotationId, AttachmentId, CategoryId, ChannelId, CommunityId, CustomEmojiId,
-    DeploymentRoleId, HeldMessageId, IconId, MessageId, NewsletterPostId, PollId, ReportCaseId,
-    ReportCategoryId, RoleId, SavedMessageId, UserId, VoiceServerId, VoiceSessionId,
+    DeploymentRoleId, HeldMessageId, IconId, IdentityProviderId, MessageId, NewsletterPostId,
+    PollId, ReportCaseId, ReportCategoryId, RoleId, SavedMessageId, UserId, VoiceServerId,
+    VoiceSessionId,
 };
 use chrono::Utc;
 use message_gen::message_enum_source;
@@ -956,6 +957,48 @@ enum MessageEnumSource {
         /// uploader chose. Absent from a deployment that predates it, and false.
         #[message_gen(default)]
         spoiler: bool,
+    },
+    /// A provider as its administrators see it. The client secret is never shown.
+    // Added and changed by holders of Manage identity providers, from the dashboard or with
+    // `aspen-chat-server identity-providers` (`app::identity_provider`).
+    #[message_gen(no_events, own_clients)]
+    IdentityProvider {
+        #[message_gen(id)]
+        id: IdentityProviderId,
+        name: String,
+        /// The issuer URL; `{issuer}/.well-known/openid-configuration` must name it. Fixed once
+        /// the provider is added: changing it is adding another provider.
+        #[message_gen(permanent)]
+        issuer: String,
+        /// Fixed once the provider is added, as `issuer` is.
+        #[message_gen(permanent)]
+        client_id: String,
+        /// The secret the provider gave this deployment; a change gives a new one. It is never
+        /// shown.
+        #[message_gen(secret = "updatable")]
+        client_secret: String,
+        /// Whether it offers sign-in; on when a provider is added without saying.
+        #[message_gen(
+            default = "create",
+            with = "crate::identity_provider::enabled_by_default"
+        )]
+        enabled: bool,
+        /// A first sign-in makes an account without a registration invite where one is required.
+        #[message_gen(default = "create")]
+        skip_invite: bool,
+        /// Every sign-in there counts as two factors, whatever it reports.
+        #[message_gen(default = "create")]
+        enforces_two_factor: bool,
+        /// An address it reports as verified becomes a new account's verified address. Off unless
+        /// given: a provider that marks any address verified would have mail sent to addresses
+        /// its users merely typed.
+        #[message_gen(default = "create")]
+        trust_email: bool,
+        #[message_gen(server_authoritative)]
+        created_at: chrono::DateTime<Utc>,
+        /// Accounts linked to it, counted up to 1001; show more than 1000 as "1000+".
+        #[message_gen(server_authoritative)]
+        linked_accounts: i64,
     },
     /// A deployment role.
     // Kept in the dashboard by holders of Manage deployment roles (`app::deployment_role`); its

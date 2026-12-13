@@ -60,17 +60,19 @@ pub fn message_enum_source(
         let parent_fields = of(|kind| kind == Kind::Parent);
         let client_fields = of(|kind| kind == Kind::Client);
         let updatable_fields = of(|kind| kind == Kind::Updatable);
-        // Every field an update request carries.
+        // Every field an update request carries: those its event carries too, and the secrets it
+        // replaces, which no event carries.
         let patched_fields = client_fields
             .iter()
             .chain(&updatable_fields)
             .copied()
             .collect::<Vec<_>>();
+        let replaced_secrets = of(|kind| kind == Kind::Secret { updatable: true });
         let permanent_fields = of(|kind| matches!(kind, Kind::Permanent { .. }));
         let server_fields = of(|kind| matches!(kind, Kind::Server { .. }));
         // Accepted on create but kept out of records and events: secrets, and inputs the server
         // transforms rather than stores.
-        let secret_fields = of(|kind| kind == Kind::Secret);
+        let secret_fields = of(|kind| matches!(kind, Kind::Secret { .. }));
         // Fields the server may change after creation besides those clients change; carried by
         // update events so clients can follow them.
         let server_mutable_fields = of(|kind| {
@@ -137,12 +139,16 @@ pub fn message_enum_source(
         // Update request and update event. Both use JSON Merge Patch semantics: a field that is
         // absent is left unchanged, a field that is present (including an explicit `null` for
         // nullable fields) is written. Skip both when the variant has no updatable fields.
-        if !patched_fields.is_empty() || !server_mutable_fields.is_empty() {
-            if entity.commands && !patched_fields.is_empty() {
+        if !patched_fields.is_empty()
+            || !server_mutable_fields.is_empty()
+            || !replaced_secrets.is_empty()
+        {
+            if entity.commands && !(patched_fields.is_empty() && replaced_secrets.is_empty()) {
                 let update_request_ident = format_ident!("{}UpdateRequest", variant.ident);
                 generated.push(quote!(request::#update_request_ident));
                 let fields = patched_fields
                     .iter()
+                    .chain(&replaced_secrets)
                     .map(|spec| patch_field(&spec.field.attrs, spec.ident(), &spec.field.ty));
                 // Every field is optional, so the default is a patch that changes nothing.
                 request_structs.push(quote! {
@@ -153,7 +159,7 @@ pub fn message_enum_source(
                     }
                 });
             }
-            if entity.events {
+            if entity.events && !(patched_fields.is_empty() && server_mutable_fields.is_empty()) {
                 let changed = patched_fields
                     .iter()
                     .chain(&server_mutable_fields)
@@ -344,8 +350,11 @@ enum Kind {
     Server {
         mutable: bool,
     },
-    /// Accepted on create, and never in a record or event.
-    Secret,
+    /// Accepted on create, and never in a record or event; `updatable` when an update request
+    /// may replace it too (a client secret rotated).
+    Secret {
+        updatable: bool,
+    },
     /// Changed by update requests, and not set at creation.
     Updatable,
 }
@@ -375,6 +384,8 @@ struct FieldSpec {
     field: Field,
     kind: Kind,
     defaulted: Defaulted,
+    /// The function a defaulted field's default comes from (`with`), when not its type's.
+    with: Option<LitStr>,
     /// Attributes for the record alone (`record(...)`), beside those every surface takes.
     record_attrs: Vec<Attribute>,
 }
@@ -397,7 +408,10 @@ impl FieldSpec {
             Defaulted::Always => true,
             Defaulted::Create => surface == Surface::CreateRequest,
         };
-        let default = defaulted.then(|| quote!(#[serde(default)]));
+        let default = defaulted.then(|| match &self.with {
+            Some(path) => quote!(#[serde(default = #path)]),
+            None => quote!(#[serde(default)]),
+        });
         let record_attrs = match surface {
             Surface::Record => self.record_attrs.as_slice(),
             Surface::CreateRequest => &[],
@@ -501,7 +515,9 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
     let mut is_server_authoritative = false;
     let mut mutable = false;
     let mut is_secret = false;
+    let mut secret_updatable = false;
     let mut is_updatable = false;
+    let mut with = None;
     let mut defaulted = Defaulted::No;
     let mut record_attrs = Vec::new();
     for attr in our_attrs(field.attrs.iter()) {
@@ -566,7 +582,34 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
                     ),
                 };
             }
-            "secret" => is_secret = true,
+            "secret" => {
+                // `secret = "updatable"`: an update request may replace it too, as it may a
+                // client field, and still never reads it back.
+                if let Some(s) =
+                    value_of(meta, "secret value must be unspecified, or \"updatable\"")
+                {
+                    if s.value() != "updatable" {
+                        abort!(
+                            s.span(),
+                            "must be \"updatable\" for a secret an update may replace, or unspecified"
+                        )
+                    }
+                    secret_updatable = true;
+                }
+                is_secret = true;
+            }
+            // `with = "path"`: the default a `default` field takes is what the function at `path`
+            // returns, rather than its type's.
+            "with" => match value_of(
+                meta,
+                "with names the function a default comes from, as a path in text",
+            ) {
+                Some(path) => with = Some(path),
+                None => abort!(
+                    meta.path.span(),
+                    "with names the function a default comes from: with = \"path\""
+                ),
+            },
             "updatable" => is_updatable = true,
             "record" => record_attrs.extend(record_attributes(meta)),
             _ => abort!(
@@ -638,7 +681,9 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
     } else if is_server_authoritative {
         Kind::Server { mutable }
     } else if is_secret {
-        Kind::Secret
+        Kind::Secret {
+            updatable: secret_updatable,
+        }
     } else if is_updatable {
         Kind::Updatable
     } else {
@@ -651,7 +696,13 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
             and permanent fields"
         );
     }
-    if !entity.create && matches!(kind, Kind::Secret | Kind::Permanent { .. }) {
+    if with.is_some() && defaulted == Defaulted::No {
+        abort!(
+            field.span(),
+            "with says where a default comes from, for a field marked default or default = \"create\""
+        );
+    }
+    if !entity.create && matches!(kind, Kind::Secret { .. } | Kind::Permanent { .. }) {
         abort!(
             field.span(),
             "with no_create there is no create request to carry a secret or permanent field; \
@@ -691,6 +742,7 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
         },
         kind,
         defaulted,
+        with,
         record_attrs,
     }
 }

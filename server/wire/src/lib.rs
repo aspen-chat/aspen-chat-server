@@ -31,6 +31,7 @@ pub mod channel;
 pub mod deployment;
 pub mod ephemeral;
 pub mod held;
+pub mod identity_provider;
 pub mod job;
 pub mod link_preview;
 pub mod mention;

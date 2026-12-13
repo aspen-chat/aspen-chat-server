@@ -50,12 +50,20 @@ enum MessageEnumSource {
         enabled: bool,
         #[message_gen(server_authoritative)]
         changed_by: u32,
+        #[message_gen(secret = "updatable")]
+        token: String,
+        #[message_gen(default = "create", with = "on")]
+        shown: bool,
     },
     #[message_gen(custom_event)]
     Happened { what: String },
 }
 
 use request::{ThingCreateRequest, ThingUpdateRequest};
+
+fn on() -> bool {
+    true
+}
 use server_event::{ServerEvent, ThingEvent};
 
 fn schema_of<T: utoipa::PartialSchema>() -> serde_json::Value {
@@ -206,7 +214,7 @@ fn updatable_is_changed_and_never_set_at_creation() {
 
 #[test]
 fn own_clients_refuses_unknown_fields_and_says_so() {
-    let unknown = json!({ "name": "x", "colour": "red" });
+    let unknown = json!({ "name": "x", "token": "t", "colour": "red" });
     assert!(serde_json::from_value::<request::SettingCreateRequest>(unknown.clone()).is_err());
     assert!(serde_json::from_value::<request::SettingUpdateRequest>(unknown.clone()).is_err());
     assert!(
@@ -241,4 +249,29 @@ fn record_attributes_reach_the_record_alone() {
         until: Some(None),
     });
     assert_eq!(serde_json::to_value(event).unwrap()["until"], json!(null));
+}
+
+#[test]
+fn an_updatable_secret_is_replaced_and_never_read_back() {
+    let create: request::SettingCreateRequest =
+        serde_json::from_value(json!({ "name": "x", "token": "t" })).unwrap();
+    assert_eq!(create.token, "t");
+    let update: request::SettingUpdateRequest =
+        serde_json::from_value(json!({ "token": "u" })).unwrap();
+    assert_eq!(update.token.as_deref(), Some("u"));
+    let schema = schema_of::<request::SettingUpdateRequest>();
+    assert_eq!(schema["properties"]["token"]["type"], json!("string"));
+    assert!(schema_of::<Setting>()["properties"].get("token").is_none());
+}
+
+#[test]
+fn with_names_where_a_default_comes_from() {
+    let create: request::SettingCreateRequest =
+        serde_json::from_value(json!({ "name": "x", "token": "t" })).unwrap();
+    assert!(create.shown);
+    let off: request::SettingCreateRequest =
+        serde_json::from_value(json!({ "name": "x", "token": "t", "shown": false })).unwrap();
+    assert!(!off.shown);
+    assert!(!required_of::<request::SettingCreateRequest>().contains(&"shown".to_string()));
+    assert!(required_of::<Setting>().contains(&"shown".to_string()));
 }

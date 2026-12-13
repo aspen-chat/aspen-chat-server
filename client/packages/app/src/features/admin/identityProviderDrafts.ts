@@ -1,6 +1,6 @@
 import type {
   IdentityProviderCreateRequest,
-  IdentityProviderSettings,
+  IdentityProvider,
   IdentityProviderUpdateRequest,
 } from "@aspen/protocol";
 
@@ -29,7 +29,7 @@ export const NEW_PROVIDER: Draft = {
   trustEmail: false,
 };
 
-export function draftOf(provider: IdentityProviderSettings): Draft {
+export function draftOf(provider: IdentityProvider): Draft {
   return {
     name: provider.name,
     issuer: provider.issuer,
@@ -47,7 +47,7 @@ export function draftOf(provider: IdentityProviderSettings): Draft {
  * ID are fixed once a provider is added, so an edit never sends them.
  */
 export function providerPatch(
-  saved: IdentityProviderSettings,
+  saved: IdentityProvider,
   draft: Draft,
   replaceSecret: boolean,
 ): IdentityProviderUpdateRequest {

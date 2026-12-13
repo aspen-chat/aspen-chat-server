@@ -54,9 +54,15 @@ are for its readers alone.
 - `#[message_gen(default = "create")]` — On a client-settable or permanent field, the field may be
   absent from a create request alone, and is then its type's default; records always carry it, so
   their schemas still require it (`Message.attachments`: a message posted without it has none).
+- `#[message_gen(default, with = "path")]`, `#[message_gen(default = "create", with = "path")]` —
+  As above, but the default is what the function at `path` returns rather than the type's
+  (`IdentityProvider.enabled`, on unless a create says otherwise). The path is read where the enum
+  is, in `aspen_wire`.
 - `#[message_gen(secret)]` — Accepted on create but excluded from records and events. Used for
   genuinely secret inputs (passwords, invite codes) and for inputs the server transforms rather than
   stores (`Poll.duration_seconds`, which becomes `closes_at`).
+- `#[message_gen(secret = "updatable")]` — As `secret`, and the update request may replace it too,
+  as a field that cannot be cleared; it is still never read back (`IdentityProvider.client_secret`).
 - `#[message_gen(updatable)]` — Clients change the field after creation but do not set it at
   creation: it is in the record, the update request, and the `Update` event, not the create request
   (`ReportCategory.hidden`). It takes no other kind's annotation, nor `default = "create"`.
