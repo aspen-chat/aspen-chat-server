@@ -25,6 +25,7 @@ use crate::{
 use crate::{HeldMessageId, MaybeLoaded, MessageId};
 use aspen_schema::attachment;
 use aspen_schema::channel;
+use aspen_schema::community_user;
 use aspen_schema::message;
 use aspen_schema::message_attachment;
 use aspen_schema::pin;
@@ -278,7 +279,11 @@ pub(crate) async fn any_unconfirmed(
 
 /// Checks that `author` may post text in `channel_id`, answering the channel and the author's
 /// access to it: that it holds messages, and that they may send there. In a transaction it holds
-/// the channel ([`hold_channel`]).
+/// the channel ([`hold_channel`]) and, in a community, the author's membership there, if any
+/// (`FOR KEY SHARE`, which changes to the membership's other columns do not wait for), before
+/// their access is read: ending the membership (`community::end_membership`) then waits for the
+/// message, so a ban's deletion window, fixed after it (`ban::ban_with`), takes it in, and a
+/// membership ended first is found ended.
 pub(crate) async fn may_post(
     state: &GlobalServerContext,
     conn: &mut AsyncPgConnection,
@@ -286,6 +291,20 @@ pub(crate) async fn may_post(
     channel_id: ChannelId,
 ) -> Result<(Channel, ChannelAccess), crate::Error> {
     let target = hold_channel(conn, channel_id).await?;
+    if let Some(community) = target.community.as_ref().map(MaybeLoaded::id).copied() {
+        // A deployment moderator may post without a membership to hold.
+        community_user::table
+            .select(community_user::user)
+            .filter(
+                community_user::community
+                    .eq(community)
+                    .and(community_user::user.eq(author)),
+            )
+            .for_key_share()
+            .first::<UserId>(conn)
+            .await
+            .optional()?;
+    }
     let access = may_send_in(state, conn, author, &target).await?;
     Ok((target, access))
 }

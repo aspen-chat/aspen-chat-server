@@ -22,7 +22,7 @@ use crate::message::Message;
 use crate::permissions::Permissions;
 use crate::t;
 use crate::{CommunityId, EventScope, MaybeLoaded, MessageId, UserId, publish_event};
-use aspen_schema::{community, community_user, message};
+use aspen_schema::{community, message};
 pub use aspen_wire::message::CommunityGrowth;
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::server_event::{CommunityEvent, MessageEvent, ServerEvent};
@@ -66,6 +66,12 @@ pub async fn small_among(
         .await?
         .into_iter()
         .collect())
+}
+
+#[derive(QueryableByName)]
+struct Count {
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    count: i64,
 }
 
 /// Makes `community` large if it has reached the threshold, after a member joined. A failure
@@ -114,11 +120,16 @@ async fn apply(state: &GlobalServerContext, community_id: CommunityId) -> crate:
                 if large_at.is_some() {
                     return Ok(None);
                 }
-                let members: i64 = community_user::table
-                    .filter(community_user::community.eq(community_id))
-                    .count()
-                    .get_result(conn)
-                    .await?;
+                // Counted no further than the threshold, which is all the answer needs.
+                let members: i64 = diesel::sql_query(
+                    "SELECT count(*) AS count FROM (SELECT 1 FROM community_user \
+                     WHERE community = $1 LIMIT $2) members",
+                )
+                .bind::<diesel::sql_types::Uuid, _>(community_id)
+                .bind::<diesel::sql_types::BigInt, _>(i64::from(threshold))
+                .get_result::<Count>(conn)
+                .await?
+                .count;
                 if members < i64::from(threshold) {
                     return Ok(None);
                 }

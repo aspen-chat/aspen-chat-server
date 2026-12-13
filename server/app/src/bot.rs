@@ -764,6 +764,8 @@ pub async fn add_to_community(
                         false,
                     ));
                 }
+                // Before the bot's role, which holds the community's row (`hold_for_count`).
+                crate::community::ensure_room_for_another(state, conn.as_mut(), bot).await?;
                 let permissions = permissions.valid();
                 let mut roles = Vec::new();
                 if !permissions.is_empty() {
@@ -786,7 +788,6 @@ pub async fn add_to_community(
                     .await?;
                     roles.push(role.id);
                 }
-                crate::community::ensure_room_for_another(state, conn.as_mut(), bot).await?;
                 let mut membership =
                     crate::community::add_member(state, conn.as_mut(), bot, community, &roles)
                         .await?;
