@@ -463,6 +463,11 @@ export function useEmailChanges(): number {
   return useTopic("email", (s) => s.emailChanges);
 }
 
+/** Counts every change to the caller's passkeys, for the screen showing them to read them again. */
+export function usePasskeyChanges(): number {
+  return useTopic("passkeys", (s) => s.passkeyChanges);
+}
+
 /** Whether the caller holds any deployment permission, and so has the dashboard to open. */
 export function useIsAdmin(): boolean {
   return useDeploymentPermissions().size > 0;

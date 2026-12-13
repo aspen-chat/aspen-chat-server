@@ -17,6 +17,7 @@ use aspen_app::plugin::notice::NoticeRead;
 use aspen_app::plugin::settings::{self, SettingField};
 use aspen_app::plugin::{self, Mode, PluginPermission, install};
 use aspen_app::{self as app, CommunityId, MessageId, PluginNoticeId, UserId};
+use aspen_wire::merge_patch;
 use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
@@ -429,15 +430,15 @@ pub async fn list_admin_plugins(
 }
 
 /// A change to an installed plugin. An absent field is unchanged.
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[merge_patch(own_clients)]
+#[derive(Debug)]
 pub struct AdminPluginUpdateRequest {
     /// Whether it runs. Turning it on needs every required setting.
-    pub enabled: Option<bool>,
-    pub mode: Option<Mode>,
+    pub enabled: bool,
+    pub mode: Mode,
     /// Its settings, laid over them (`null` restores a setting's default).
-    #[schema(value_type = Option<HashMap<String, serde_json::Value>>)]
-    pub settings: Option<Map<String, Value>>,
+    #[schema(value_type = HashMap<String, serde_json::Value>)]
+    pub settings: Map<String, Value>,
 }
 
 /// Turns an installed plugin on or off, changes its mode, or configures it. Takes Manage

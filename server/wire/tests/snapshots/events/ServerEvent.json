@@ -61,6 +61,23 @@
     {
       "type": "object",
       "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "passkeysChanged"
+        },
+        "user": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "user"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "channel": {
           "type": "string",
           "format": "uuid"

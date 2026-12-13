@@ -1,0 +1,5 @@
+error: merge_patch does not take generic parameters
+ --> tests/refusals/merge_patch_generic.rs:2:17
+  |
+2 | pub struct Knobs<T> {
+  |                 ^

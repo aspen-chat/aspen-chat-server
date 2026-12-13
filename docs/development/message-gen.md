@@ -97,3 +97,26 @@ are for its readers alone.
   (`deny_unknown_fields`, `additionalProperties: false` in the schema): only this deployment's own
   clients send them, as for the dashboard's records. Every other request takes what it does not
   know, since other versions' and deployments' clients call the API (The REST API in `AGENTS.md`).
+
+## Patches of what is not an entity
+
+`#[merge_patch]` (`aspen_wire::merge_patch`) gives a hand-written struct the rules of an
+`{Entity}UpdateRequest`, for a patch of something that is not an entity: a slice of the deployment
+settings, the federation gates, an email account, a bot's settings, an installed plugin, a
+scheduled message, a passkey's name. Each field is written as the value it sets:
+
+```rust
+#[merge_patch(own_clients)]
+#[derive(Debug)]
+pub struct DeploymentProfileUpdateRequest {
+    pub display_name: Option<String>, // null clears it
+    pub icon: Option<IconId>,
+}
+```
+
+A field of type `T` becomes an `Option<T>`, absent or a value, whose schema takes no `null`; an
+`Option<T>` becomes an `Option<Option<T>>` read through `aspen_wire::double_option`, in which `null`
+is `Some(None)`. The struct reads camelCase and derives `Deserialize`, `ToSchema`, `Default` (a
+patch that changes nothing), and `Clone`; a field's other attributes stay on it. `own_clients`
+refuses unknown fields, as the entity-level annotation does. Both it and every generated update
+request implement `aspen_wire::MergePatch`.

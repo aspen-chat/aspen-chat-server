@@ -10,6 +10,7 @@ use crate::{API_PREFIX, TAG_USERS};
 use aspen_app::context::GlobalServerContext;
 use aspen_app::permissions::{Permission, from_names};
 use aspen_app::{self as app, CommunityId, UserId};
+use aspen_wire::merge_patch;
 use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
@@ -290,12 +291,12 @@ pub async fn delete_bot(
 }
 
 /// A bot's settings, as its owner changes them.
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[merge_patch(own_clients)]
+#[derive(Debug)]
 pub struct BotUpdateRequest {
     /// Whether anyone allowed to add bots to a community may add it through its link, rather
     /// than its owner alone.
-    pub public: Option<bool>,
+    pub public: bool,
 }
 
 /// Changes a bot the caller owns. Its profile is changed like anyone's, with

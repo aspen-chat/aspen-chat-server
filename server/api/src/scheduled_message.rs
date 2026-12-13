@@ -13,6 +13,7 @@ use aspen_app as app;
 use aspen_app::context::GlobalServerContext;
 pub use aspen_app::message::scheduled::{ScheduledMessage, ScheduledStatus};
 use aspen_app::{AttachmentId, ChannelId, HeldMessageId, MessageId};
+use aspen_wire::merge_patch;
 use axum::extract::State;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -44,12 +45,12 @@ pub struct ScheduledMessageCreateRequest {
 }
 
 /// A change to a scheduled message; a field that is absent is unchanged.
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[merge_patch]
+#[derive(Debug)]
 pub struct ScheduledMessageUpdateRequest {
     /// When to post it instead: from one minute to two years from now. A failed one is tried
     /// again then; one waiting for its channel's mana leaves the queue until then.
-    pub send_at: Option<DateTime<Utc>>,
+    pub send_at: DateTime<Utc>,
 }
 
 /// Relationships a scheduled message read can sideload.

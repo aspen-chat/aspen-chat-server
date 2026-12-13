@@ -29,8 +29,9 @@ use crate::ephemeral_token;
 use crate::login::{self, Session};
 use crate::t;
 use crate::two_factor::{self, Caller, PasskeySummary};
-use crate::{PasskeyId, UserId};
+use crate::{EventScope, PasskeyId, UserId, publish_event};
 use aspen_schema::{passkey, user};
+use aspen_wire::message_enum::server_event::ServerEvent;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
@@ -798,6 +799,7 @@ async fn take_effect(
                         let codes =
                             two_factor::factor_added(state, conn, user_id, &starter, first, factor)
                                 .await?;
+                        announce(state, conn, user_id).await?;
                         crate::Result::Ok((summary, codes))
                     }
                     .scope_boxed()
@@ -905,31 +907,65 @@ pub async fn list(
     Ok(rows.into_iter().map(summary).collect())
 }
 
-/// Renames one of the caller's passkeys.
+/// Renames one of the caller's passkeys, as a merge patch's `name` asks: absent leaves it,
+/// `null` or blank gives it the generic name a passkey added without one has.
 pub async fn rename(
     state: &GlobalServerContext,
     caller: &Caller,
     id: PasskeyId,
-    name: Option<String>,
+    name: Option<Option<String>>,
 ) -> crate::Result<PasskeySummary> {
-    let name = passkey_name(name)?;
-    let mut conn = state.connection_pool.get().await?;
-    let row = diesel::update(
-        passkey::table
-            .filter(passkey::id.eq(id))
-            .filter(passkey::user.eq(caller.user)),
-    )
-    .set(passkey::name.eq(name))
-    .returning((
+    let columns = (
         passkey::id,
         passkey::credential_id,
         passkey::name,
         passkey::created_at,
         passkey::last_used_at,
-    ))
-    .get_result::<SummaryRow>(&mut conn)
-    .await?;
+    );
+    let owned = passkey::table
+        .filter(passkey::id.eq(id))
+        .filter(passkey::user.eq(caller.user));
+    let mut conn = state.connection_pool.get().await?;
+    let Some(name) = name else {
+        let row = owned
+            .select(columns)
+            .get_result::<SummaryRow>(&mut conn)
+            .await?;
+        return Ok(summary(row));
+    };
+    let name = passkey_name(name)?;
+    let user_id = caller.user;
+    let row = conn
+        .transaction(|conn| {
+            async move {
+                let row = diesel::update(owned)
+                    .set(passkey::name.eq(name))
+                    .returning(columns)
+                    .get_result::<SummaryRow>(conn)
+                    .await?;
+                announce(state, conn, user_id).await?;
+                crate::Result::Ok(row)
+            }
+            .scope_boxed()
+        })
+        .await?;
     Ok(summary(row))
+}
+
+/// Tells the user's other devices that their passkeys changed, for whichever shows them to
+/// read them again. Published inside the transaction that changes them.
+async fn announce(
+    state: &GlobalServerContext,
+    conn: &mut AsyncPgConnection,
+    user: UserId,
+) -> crate::Result<()> {
+    publish_event(
+        state,
+        conn,
+        EventScope::User(user),
+        &ServerEvent::PasskeysChanged { user },
+    )
+    .await
 }
 
 /// Removes one of the caller's passkeys.
@@ -954,7 +990,8 @@ pub async fn remove(
             if !crate::identity_provider::has_way_in(conn, user_id).await? {
                 return Err(crate::Error::LastSignInMethod);
             }
-            two_factor::factor_removed(state, conn, user_id, Factor::Passkey { name }).await
+            two_factor::factor_removed(state, conn, user_id, Factor::Passkey { name }).await?;
+            announce(state, conn, user_id).await
         }
         .scope_boxed()
     })

@@ -11,6 +11,7 @@ use crate::{API_PREFIX, TAG_SECURITY};
 use aspen_app as app;
 use aspen_app::PasskeyId;
 use aspen_app::context::GlobalServerContext;
+use aspen_wire::merge_patch;
 use axum::extract::State;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -202,13 +203,13 @@ pub async fn remove_totp(
     Ok(NoContent)
 }
 
-#[derive(Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[merge_patch]
 pub struct PasskeyUpdateRequest {
+    /// Trimmed, at most 64 characters; `null` or blank gives it the generic name.
     pub name: Option<String>,
 }
 
-/// Renames a passkey. An empty name resets it to the generic one.
+/// Renames a passkey, and tells the caller's other devices (`passkeysChanged`).
 #[utoipa::path(
     patch,
     path = "/users/{user}/passkeys/{passkey}",

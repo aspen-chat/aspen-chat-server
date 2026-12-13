@@ -1,0 +1,5 @@
+error: merge_patch needs a struct with named fields
+ --> tests/refusals/merge_patch_tuple_struct.rs:2:12
+  |
+2 | pub struct Knobs(bool);
+  |            ^^^^^

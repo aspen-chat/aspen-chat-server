@@ -146,10 +146,14 @@ pub fn message_enum_source(
             if entity.commands && !(patched_fields.is_empty() && replaced_secrets.is_empty()) {
                 let update_request_ident = format_ident!("{}UpdateRequest", variant.ident);
                 generated.push(quote!(request::#update_request_ident));
-                let fields = patched_fields
-                    .iter()
-                    .chain(&replaced_secrets)
-                    .map(|spec| patch_field(&spec.field.attrs, spec.ident(), &spec.field.ty));
+                let fields = patched_fields.iter().chain(&replaced_secrets).map(|spec| {
+                    patch_field(
+                        &spec.field.attrs,
+                        &parse_quote!(pub),
+                        spec.ident(),
+                        &spec.field.ty,
+                    )
+                });
                 // Every field is optional, so the default is a patch that changes nothing.
                 request_structs.push(quote! {
                     #[derive(::serde::Deserialize, ::utoipa::ToSchema, Default, Clone)]
@@ -157,6 +161,8 @@ pub fn message_enum_source(
                     pub struct #update_request_ident {
                         #(#fields,)*
                     }
+
+                    impl ::aspen_wire::MergePatch for #update_request_ident {}
                 });
             }
             if entity.events && !(patched_fields.is_empty() && server_mutable_fields.is_empty()) {
@@ -427,12 +433,80 @@ impl FieldSpec {
 
 /// One field of an update request: `Option<ty>`, absent when unchanged.
 ///
+/// A JSON Merge Patch of something that is not an entity of `message_enum_source` (a settings
+/// row, a view), with the rules its update requests follow. Each field is written as the value it
+/// sets: `T` becomes an `Option<T>` that is absent or a value, never `null`, and `Option<T>` an
+/// `Option<Option<T>>` in which `null` clears it. The struct derives `Deserialize`, `ToSchema`,
+/// `Default` (a patch that changes nothing), and `Clone`, reads camelCase, and implements
+/// `aspen_wire::MergePatch`. `#[merge_patch(own_clients)]` refuses unknown fields, for a body only
+/// this deployment's own clients send. A field's other attributes stay on it.
+#[proc_macro_attribute]
+#[proc_macro_error]
+pub fn merge_patch(
+    attr: proc_macro::TokenStream,
+    input: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
+    let mut own_clients = false;
+    let parameters = syn::meta::parser(|meta| {
+        if meta.path.is_ident("own_clients") {
+            own_clients = true;
+            Ok(())
+        } else {
+            Err(meta.error("merge_patch takes only `own_clients`"))
+        }
+    });
+    parse_macro_input!(attr with parameters);
+    let item: syn::ItemStruct = parse_macro_input!(input);
+    let Fields::Named(fields) = &item.fields else {
+        abort!(
+            item.ident.span(),
+            "merge_patch needs a struct with named fields"
+        );
+    };
+    if !item.generics.params.is_empty() {
+        abort!(
+            item.generics.span(),
+            "merge_patch does not take generic parameters"
+        );
+    }
+    let syn::ItemStruct {
+        attrs, vis, ident, ..
+    } = &item;
+    let fields = fields.named.iter().map(|field| {
+        let Some(name) = &field.ident else {
+            unreachable!("named fields have names")
+        };
+        patch_field(&field.attrs, &field.vis, name, &field.ty)
+    });
+    let serde = if own_clients {
+        quote!(#[serde(rename_all = "camelCase", deny_unknown_fields)])
+    } else {
+        quote!(#[serde(rename_all = "camelCase")])
+    };
+    quote! {
+        #(#attrs)*
+        #[derive(::serde::Deserialize, ::utoipa::ToSchema, Default, Clone)]
+        #serde
+        #vis struct #ident {
+            #(#fields,)*
+        }
+
+        impl ::aspen_wire::MergePatch for #ident {}
+    }
+    .into()
+}
+
 /// Serde collapses a JSON `null` into the *outer* `None` of an `Option<Option<T>>`, which would
 /// make "clear this field" indistinguishable from "leave it alone". Nullable fields therefore
 /// route through `double_option`, which maps a present `null` to `Some(None)`. Non-nullable
 /// fields are wrapped in `Option` only to express "absent"; the schema must not advertise `null`
 /// as an acceptable value for them.
-fn patch_field(attrs: &[Attribute], ident: &Ident, ty: &Type) -> proc_macro2::TokenStream {
+fn patch_field(
+    attrs: &[Attribute],
+    vis: &syn::Visibility,
+    ident: &Ident,
+    ty: &Type,
+) -> proc_macro2::TokenStream {
     let serde = if is_option(ty) {
         quote!(#[serde(default, deserialize_with = "::aspen_wire::double_option")])
     } else {
@@ -441,7 +515,7 @@ fn patch_field(attrs: &[Attribute], ident: &Ident, ty: &Type) -> proc_macro2::To
     quote! {
         #(#attrs)*
         #serde
-        pub #ident: Option<#ty>
+        #vis #ident: Option<#ty>
     }
 }
 

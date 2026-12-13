@@ -83,10 +83,11 @@ already existed.
 
 A field that is absent is unchanged; a field that is present is written, and `null` clears a
 nullable field. `message_gen` generates `*UpdateRequest` types with `Option<T>` fields, routing
-nullable fields through `aspen_wire::double_option` (which `api::extract` re-exports for
-hand-written types) so a JSON `null` arrives as `Some(None)`. The matching `Update` server events
-skip fields that did not change (`skip_serializing_if`), so clients can apply them as merge patches
-too. Hand-written update types must follow the same pattern.
+nullable fields through `aspen_wire::double_option` so a JSON `null` arrives as `Some(None)`, and
+keeping `null` out of the schema of a field that cannot be cleared. A patch of something that is
+not a `message_gen` entity (a settings row, a view) takes `#[merge_patch]`, which applies the same
+rules to its fields. The matching `Update` server events skip fields that did not change
+(`skip_serializing_if`), so clients can apply them as merge patches too.
 
 ## Errors are RFC 9457 Problem Details
 

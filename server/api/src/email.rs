@@ -17,6 +17,7 @@ use aspen_app::context::GlobalServerContext;
 use aspen_app::email::newsletter::{self, NewsletterPostId};
 use aspen_app::email::outbox::List;
 use aspen_app::{UserId, email};
+use aspen_wire::merge_patch;
 use aspen_wire::message_enum::NewsletterPost;
 use aspen_wire::message_enum::request::{NewsletterPostCreateRequest, NewsletterPostUpdateRequest};
 use axum::Extension;
@@ -79,17 +80,17 @@ impl From<Option<email::EmailAccount>> for EmailAccount {
 }
 
 /// A change to what the account receives and shows. An absent field is unchanged.
-#[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[merge_patch]
+#[derive(Debug)]
 pub struct EmailAccountUpdateRequest {
-    pub shown: Option<bool>,
+    pub shown: bool,
     /// Subscribing needs the deployment to have a newsletter.
-    pub newsletter: Option<bool>,
-    pub digest: Option<bool>,
+    pub newsletter: bool,
+    pub digest: bool,
     /// An IANA time zone name, such as `Europe/Berlin`.
-    pub digest_time_zone: Option<String>,
+    pub digest_time_zone: String,
     /// 0 to 23.
-    pub digest_hour: Option<u8>,
+    pub digest_hour: u8,
 }
 
 impl From<EmailAccountUpdateRequest> for email::Preferences {

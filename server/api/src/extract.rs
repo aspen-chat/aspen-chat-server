@@ -7,7 +7,6 @@
 
 use crate::error::{ApiError, ProblemCode};
 use crate::t;
-pub use aspen_wire::double_option;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Request};

@@ -258,6 +258,13 @@ id_type!(UserIdentityId);
 // A bulk ban (`app::bulk_ban`), the id of the job that carries it out.
 id_type!(BulkBanId);
 
+pub use message_gen::merge_patch;
+
+/// A request body that is a JSON Merge Patch built by the rules `message_gen` holds: every
+/// `{Entity}UpdateRequest` it generates, and every struct `#[merge_patch]` makes. Implemented by
+/// those alone, so naming it as a bound (`api::hand_written`) proves a body follows the rules.
+pub trait MergePatch {}
+
 /// Deserializes `Option<Option<T>>` for JSON Merge Patch fields. Plain serde folds a JSON `null`
 /// into the outer `None`, which would make "clear this field" indistinguishable from "leave it
 /// alone". Routing the field through this function (together with `#[serde(default)]` for the

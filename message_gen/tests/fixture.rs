@@ -275,3 +275,58 @@ fn with_names_where_a_default_comes_from() {
     assert!(!required_of::<request::SettingCreateRequest>().contains(&"shown".to_string()));
     assert!(required_of::<Setting>().contains(&"shown".to_string()));
 }
+
+/// A patch of a settings row, which is no entity.
+#[message_gen::merge_patch]
+#[derive(Debug)]
+pub struct Knobs {
+    /// Whether it is on.
+    pub on: bool,
+    pub limit: Option<u32>,
+    #[schema(value_type = std::collections::HashMap<String, serde_json::Value>)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+#[message_gen::merge_patch(own_clients)]
+pub struct OwnKnobs {
+    pub on: bool,
+}
+
+fn is_merge_patch<T: aspen_wire::MergePatch>() {}
+
+#[test]
+fn merge_patch_follows_the_update_requests_rules() {
+    let untouched: Knobs = serde_json::from_value(json!({})).unwrap();
+    assert!(untouched.on.is_none() && untouched.limit.is_none() && untouched.extra.is_none());
+    let cleared: Knobs = serde_json::from_value(json!({ "limit": null, "on": true })).unwrap();
+    assert_eq!(cleared.limit, Some(None));
+    assert_eq!(cleared.on, Some(true));
+    // A field that cannot be cleared reads `null` as absent, and says it takes no `null`.
+    let unset: Knobs = serde_json::from_value(json!({ "on": null })).unwrap();
+    assert_eq!(unset.on, None);
+    let schema = schema_of::<Knobs>();
+    assert_eq!(schema["properties"]["on"]["type"], json!("boolean"));
+    assert_eq!(
+        schema["properties"]["on"]["description"],
+        json!("Whether it is on.")
+    );
+    assert_eq!(
+        schema["properties"]["limit"]["type"],
+        json!(["integer", "null"])
+    );
+    assert_eq!(schema["properties"]["extra"]["type"], json!("object"));
+    assert!(required_of::<Knobs>().is_empty());
+    assert!(schema.get("additionalProperties").is_none());
+    assert!(serde_json::from_value::<Knobs>(json!({ "unknown": 1 })).is_ok());
+
+    assert_eq!(
+        schema_of::<OwnKnobs>()["additionalProperties"],
+        json!(false)
+    );
+    assert!(serde_json::from_value::<OwnKnobs>(json!({ "unknown": 1 })).is_err());
+
+    is_merge_patch::<Knobs>();
+    is_merge_patch::<OwnKnobs>();
+    is_merge_patch::<ThingUpdateRequest>();
+    let _: Knobs = Knobs::default().clone();
+}

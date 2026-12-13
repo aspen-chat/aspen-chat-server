@@ -53,11 +53,18 @@ const DATE: Intl.DateTimeFormatOptions = { dateStyle: "medium" };
 /**
  * The password, authenticator app, passkeys, identity providers, recovery codes, signing in
  * other devices by a QR code, and signing out everywhere else. Changes that need a fresh
- * verification ask for one first.
+ * verification ask for one first. `changes` counts `passkeysChanged` events, on each of which the
+ * settings are read again; the enrollment screen, which has no event stream, leaves it at 0.
  */
-export function SecurityPanel({ transport }: { transport: PasskeyTransport | null }) {
+export function SecurityPanel({
+  transport,
+  changes = 0,
+}: {
+  transport: PasskeyTransport | null;
+  changes?: number;
+}) {
   const m = useMessages();
-  const { settings, failed, reload } = useSecuritySettings();
+  const { settings, failed, reload } = useSecuritySettings(changes);
   if (settings === null) {
     if (failed) {
       return <p className={hintClass}>{m.security.loadFailed}</p>;

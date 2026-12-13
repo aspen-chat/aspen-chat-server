@@ -7,7 +7,6 @@
 use crate::admin::AdminUser;
 use crate::auth::{LoginResponse, SessionUser};
 use crate::error::{ApiError, ApiResult, Problem, ProblemCode};
-use crate::extract::double_option;
 use crate::extract::{Created, Json, NoContent, Path, Query};
 use crate::include::Listed;
 use crate::{API_PREFIX, TAG_ADMIN, TAG_AUTH, TAG_ICONS, TAG_USERS};
@@ -20,6 +19,7 @@ use aspen_app::federation::{
     Origin, Subject,
 };
 use aspen_app::{self as app, IconId, UserId, deployment::DeploymentPermission};
+use aspen_wire::merge_patch;
 use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -134,18 +134,18 @@ async fn overview(state: &GlobalServerContext) -> ApiResult<FederationOverview> 
 }
 
 /// A change to the gates. An absent field is unchanged.
-#[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[merge_patch(own_clients)]
+#[derive(Debug)]
 pub struct FederationUpdateRequest {
-    pub users_emigration: Option<Gate>,
-    pub users_immigration: Option<Gate>,
+    pub users_emigration: Gate,
+    pub users_immigration: Gate,
     /// Both of users' gates must then read the same kind of list.
-    pub users_shared_list: Option<bool>,
-    pub users_immigration_invite_required: Option<bool>,
-    pub bots_emigration: Option<Gate>,
-    pub bots_immigration: Option<Gate>,
-    pub bots_shared_list: Option<bool>,
-    pub bots_immigration_invite_required: Option<bool>,
+    pub users_shared_list: bool,
+    pub users_immigration_invite_required: bool,
+    pub bots_emigration: Gate,
+    pub bots_immigration: Gate,
+    pub bots_shared_list: bool,
+    pub bots_immigration_invite_required: bool,
 }
 
 impl From<FederationUpdateRequest> for SettingsChange {
@@ -434,12 +434,11 @@ pub async fn get_deployment(
 }
 
 /// A change to a deployment's entry.
-#[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[merge_patch(own_clients)]
+#[derive(Debug)]
 pub struct FederatedDeploymentUpdateRequest {
     /// `null` clears it.
-    #[serde(default, deserialize_with = "double_option")]
-    pub note: Option<Option<String>>,
+    pub note: Option<String>,
 }
 
 #[utoipa::path(

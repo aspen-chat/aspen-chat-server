@@ -104,6 +104,10 @@ enum MessageEnumSource {
     // `app::email`.
     #[message_gen(custom_event)]
     EmailAccountChanged { user: UserId, unverified: bool },
+    // The user added, renamed, or removed a passkey, on one of their devices; the others read
+    // their security settings again (`GET /users/{user}/security`). See `app::passkey`.
+    #[message_gen(custom_event)]
+    PasskeysChanged { user: UserId },
     // How far the user has read a channel moved forward, on one of their devices or by their
     // posting there; the others follow. `last_read` is a position among the channel's message
     // ids (see `app::read_state`); only `ChannelMarkedUnread` ever moves it back.

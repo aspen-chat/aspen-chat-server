@@ -377,6 +377,11 @@ Sign-in and security (`SecurityPanel`) shows, for a person of this deployment:
 A server that predates providers leaves out `hasPassword` and `identities`, read as a password and
 none (`hasPassword`, `linkedIdentities` in `src/features/security/api.ts`).
 
+The panel reads `GET /users/@me/security` on opening, after each change it makes, and, in the
+settings dialog, again on each `passkeysChanged` event (`RecordStore.passkeyChanges`, topic
+`passkeys`), so a passkey added, renamed, or removed on another device shows here. The enrollment
+screen has no event stream and reads only on opening and after its own changes.
+
 ### Deleting the account
 
 Sign-in and security ends with Delete your account, for a person of this deployment (a user of

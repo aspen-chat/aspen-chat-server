@@ -1907,7 +1907,28 @@ def passkeys(world: World, check: Checks) -> None:
     status, body = sign_in()
     signed = json.loads(body) if status == 200 else {}
     second = {"token": signed.get("sessionToken"), "refresh": signed.get("refreshToken")}
-    stack.api("DELETE", f"/users/@me/passkeys/{passkey.get('id')}", token=member["token"])
+    second_stream = stack.events(second["token"])
+    second_stream.gather(0.5)
+    named = f"/users/@me/passkeys/{passkey.get('id')}"
+
+    def names(token: str) -> list[str]:
+        return [p["name"] for p in stack.api("GET", "/users/@me/security", token=token)["passkeys"]]
+
+    renamed = stack.api("PATCH", named, {"name": "Laptop"}, member["token"])
+    check("a rename answers the name", renamed.get("name") == "Laptop", renamed)
+    got = second_stream.gather(1.0)
+    check("and the account's other devices hear of it",
+          len(of(got, "passkeysChanged", user=member["id"])) == 1, got)
+    check("and read it as a fresh read does", names(second["token"]) == ["Laptop"])
+    kept = stack.api("PATCH", named, {}, member["token"])
+    check("a patch without a name leaves it", kept.get("name") == "Laptop", kept)
+    check("and announces nothing", not of(second_stream.gather(0.5), "passkeysChanged"))
+    reset = stack.api("PATCH", named, {"name": None}, member["token"])
+    check("a null name gives it the generic one", reset.get("name") == "Passkey", reset)
+    check("as does a blank one", stack.api("PATCH", named, {"name": " "}, member["token"]).get("name") == "Passkey")
+    second_stream.gather(1.0)
+    stack.api("DELETE", named, token=member["token"])
+    check("its removal is heard too", bool(of(second_stream.gather(1.0), "passkeysChanged", user=member["id"])))
     settings = stack.api("GET", "/users/@me/security", token=second["token"])
     check("after removal the accepted list, read from any sign-in, is empty", settings["passkeys"] == [], settings)
     status, body = sign_in()
