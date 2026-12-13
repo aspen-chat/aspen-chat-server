@@ -1989,7 +1989,7 @@ def security_changes(world: World, check: Checks) -> None:
 
 
 def patches_that_change_nothing(world: World, check: Checks) -> None:
-    say("patches that change nothing: an empty one, or one naming only fields the server does not know")
+    say("patches that change nothing: an empty one, or one naming only fields the server does not know or keeps")
     stack = world.stack
     owner = world.owner["token"]
     stack.command("admin", "grant", world.owner["name"])
@@ -2033,6 +2033,26 @@ def patches_that_change_nothing(world: World, check: Checks) -> None:
         for body in ({}, {"aFieldNoServerKnows": True}):
             status, text = stack.request("PATCH", path, body, owner)
             check(f"{what} patched with {json.dumps(body)} is answered", status == 200, (status, text[:300]))
+    # A permanent field is one the update request does not list, so it is ignored as an unknown
+    # one is: answered with the record as it stands, and unchanged when read afresh.
+    permanent = {
+        "a profile's name": (paths["a profile"], "name", f"renamed{world.run}"),
+        "a bot's name": (f"/users/{made['a bot']['id']}", "name", f"renamedbot{world.run}"),
+        "a channel's community": (paths["a channel"], "community", str(uuid.uuid4())),
+        "a channel's type": (paths["a channel"], "ty", "voice"),
+        "a message's files": (paths["a message"], "attachments", [str(uuid.uuid4())]),
+    }
+    for what, (path, field, value) in permanent.items():
+        before = world.as_owner("GET", path)
+        before = before.get("data", before)
+        check(f"{what} is held before it is patched", field in before and before[field] != value, before)
+        status, text = stack.request("PATCH", path, {field: value}, owner)
+        answered = json.loads(text) if status == 200 else {}
+        check(f"{what} patched is answered with the record as it stands",
+              status == 200 and answered.get(field) == before[field], (status, text[:300]))
+        after = world.as_owner("GET", path)
+        after = after.get("data", after)
+        check(f"{what} patched is unchanged", after.get(field) == before[field], (before[field], after.get(field)))
     stack.command("admin", "revoke", world.owner["name"])
 
 

@@ -77,10 +77,10 @@ Editing a message is its author's alone (`app::message::update_message`). Adding
 | Only taking away (clearing the text, clearing a description, covering a file, removing one) | Nothing.                                                                                                          |
 
 So someone who may no longer post can still withdraw what they said. An edit never adds or swaps a
-file: `PATCH /messages/{message}` refuses `attachments` with `validation` (`messageFilesFixed`), a
-file is taken off with `DELETE /messages/{message}/attachments/{attachment}` (its author, or a
-holder of Manage messages), and its description and spoiler mark are changed with `PATCH` there, by
-its author, as an edit (`app::message::Retouch`).
+file: `PATCH /messages/{message}` does not take `attachments`, and ignores it; a file is taken off
+with `DELETE /messages/{message}/attachments/{attachment}` (its author, or a holder of Manage
+messages), and its description and spoiler mark are changed with `PATCH` there, by its author, as an
+edit (`app::message::Retouch`).
 
 ## Threads and DMs
 

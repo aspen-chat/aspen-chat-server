@@ -8,8 +8,6 @@ tryAgainLater: "Algo salió mal en el servidor. Intenta de nuevo; si sigue pasan
 problemBadRequest: "No se pudo entender la solicitud."
 problemValidation: "La solicitud no es válida."
 textHasNul: "El texto no puede contener el carácter nulo (U+0000). Quítalo e intenta de nuevo."
-usernameFixed: "El nombre de usuario no se puede cambiar una vez creada la cuenta. Cambia tu nombre visible, que es lo que ve la mayoría de la gente."
-messageFilesFixed: "No se pueden agregar ni reemplazar archivos en un mensaje ya enviado. Quita un archivo, o envía el nuevo en un mensaje aparte."
 problemUnauthorized: "Debes iniciar sesión para hacer eso."
 problemForbidden: "No tienes permiso para hacer eso."
 plainHttpRefused: "Este servidor solo responde por HTTPS: usa %{url}. Todo lo que se envió con esta solicitud, incluido un token de sesión o de bot, viajó por la red sin cifrar, así que reemplázalo."
