@@ -1,0 +1,5 @@
+error: with no_events no update event carries what the server changes, so a field is server_authoritative or permanent without saying the server changes it
+ --> tests/refusals/no_events_permanent_server_mutable.rs:9:9
+  |
+9 |         #[message_gen(permanent = "server_mutable")]
+  |         ^

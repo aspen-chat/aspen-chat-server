@@ -1,5 +1,6 @@
 import { ShieldCheckIcon } from "@phosphor-icons/react";
 import { Button, Dialog, DialogTrigger, Modal, ModalOverlay } from "react-aria-components";
+import { useSecurityChanges } from "@/api/hooks";
 import { usePasskeyTransport } from "@/features/auth/passkeyTransport";
 import {
   dialogClass,
@@ -19,6 +20,7 @@ import { OpensForSetting } from "@/features/settings-search/settingDialogs";
 export function SecurityDialog() {
   const m = useMessages();
   const transport = usePasskeyTransport();
+  const changes = useSecurityChanges();
   return (
     <UnsavedChangesGuard>
       {(guard) => (
@@ -35,7 +37,7 @@ export function SecurityDialog() {
             <Modal className={planesModalClass + " " + touchFullScreenClass}>
               <Dialog className={dialogClass}>
                 <DialogHeading>{m.security.title}</DialogHeading>
-                <SecurityPanel transport={transport} />
+                <SecurityPanel transport={transport} changes={changes} />
               </Dialog>
             </Modal>
           </ModalOverlay>

@@ -1,0 +1,31 @@
+{
+  "type": "object",
+  "description": "A moderator's mute of someone in a community's calls (`app::voice::mutes`): while it\nstands their microphone is paused in every call of the community, joins and rejoins\nincluded, whatever they ask, until a moderator lifts it. Made and lifted through `PUT` and\n`DELETE /communities/{community}/voice-mutes/{user}` (or the participant's `muted`); its\nevents reach holders of Manage calls and the muted person.",
+  "required": [
+    "community",
+    "user",
+    "mutedAt"
+  ],
+  "properties": {
+    "community": {
+      "$ref": "#/components/schemas/CommunityId"
+    },
+    "mutedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "mutedBy": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/UserId"
+        }
+      ]
+    },
+    "user": {
+      "$ref": "#/components/schemas/UserId"
+    }
+  }
+}

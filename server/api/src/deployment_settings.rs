@@ -6,15 +6,16 @@
 
 use crate::admin::AdminUser;
 use crate::error::{ApiResult, Problem};
-use crate::extract::{Json, double_option};
+use crate::extract::Json;
 use crate::icon::{Icon, icon_to_api};
 use crate::{TAG_ADMIN, TAG_DEPLOYMENT};
 use aspen_app::IconId;
 use aspen_app::context::GlobalServerContext;
 use aspen_app::deployment::DeploymentPermission;
 use aspen_app::deployment_settings::{self, SettingsChange, WithIcon};
+use aspen_wire::merge_patch;
 use axum::extract::State;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use utoipa::ToSchema;
 
 /// How the deployment presents itself.
@@ -98,19 +99,15 @@ impl DeploymentProfile {
 
 /// A change to how the deployment presents itself. An absent field is unchanged; `null` clears
 /// it.
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[merge_patch]
+#[derive(Debug)]
 pub struct DeploymentProfileUpdateRequest {
     /// Trimmed, from 1 to 64 characters. It is also what the deployment's system account and
     /// the authenticator apps and passkey prompts of its users call it; without one, they say
     /// "Aspen".
-    #[serde(default, deserialize_with = "double_option")]
-    #[schema(nullable)]
-    pub display_name: Option<Option<String>>,
+    pub display_name: Option<String>,
     /// An icon whose upload is confirmed (`POST /icons`).
-    #[serde(default, deserialize_with = "double_option")]
-    #[schema(nullable)]
-    pub icon: Option<Option<IconId>>,
+    pub icon: Option<IconId>,
 }
 
 impl From<DeploymentProfileUpdateRequest> for SettingsChange {
@@ -249,37 +246,33 @@ impl DeploymentSettings {
 }
 
 /// A change to the deployment's policies. An absent field is unchanged.
-#[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[merge_patch]
+#[derive(Debug)]
 pub struct DeploymentSettingsUpdateRequest {
-    pub registration_invite_required: Option<bool>,
-    pub require_two_factor: Option<bool>,
-    pub bots_enabled: Option<bool>,
+    pub registration_invite_required: bool,
+    pub require_two_factor: bool,
+    pub bots_enabled: bool,
     /// At most 2147483647, as are the other counts.
-    pub bots_max_per_user: Option<u32>,
-    pub large_community_members: Option<u32>,
-    pub custom_emoji_limit: Option<u32>,
-    pub upload_quota_gib: Option<u32>,
+    pub bots_max_per_user: u32,
+    pub large_community_members: u32,
+    pub custom_emoji_limit: u32,
+    pub upload_quota_gib: u32,
     /// At least 1. Channels set above it recharge at it.
-    pub mana_max_recharge: Option<u32>,
+    pub mana_max_recharge: u32,
     /// At least 1. Channels set above it hold it.
-    pub mana_max: Option<u32>,
-    pub mana_attachment_cost: Option<u32>,
-    pub evidence_retention_days: Option<u32>,
-    pub file_transfers: Option<bool>,
-    pub email_required: Option<bool>,
-    pub email_verification_required: Option<bool>,
-    pub newsletter_enabled: Option<bool>,
+    pub mana_max: u32,
+    pub mana_attachment_cost: u32,
+    pub evidence_retention_days: u32,
+    pub file_transfers: bool,
+    pub email_required: bool,
+    pub email_verification_required: bool,
+    pub newsletter_enabled: bool,
     /// At least 16, and no more than NATS has memory for, or the change is refused with
     /// `validation`; `null` for automatic. The stream is that size before this answers, and
     /// one made smaller lets its oldest events go at once.
-    #[serde(default, deserialize_with = "double_option")]
-    #[schema(nullable)]
-    pub event_stream_mib: Option<Option<u32>>,
+    pub event_stream_mib: Option<u32>,
     /// As `eventStreamMib`.
-    #[serde(default, deserialize_with = "double_option")]
-    #[schema(nullable)]
-    pub voice_report_stream_mib: Option<Option<u32>>,
+    pub voice_report_stream_mib: Option<u32>,
 }
 
 impl From<DeploymentSettingsUpdateRequest> for SettingsChange {

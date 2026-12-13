@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "sortIndex": {
+      "type": "integer",
+      "format": "int32"
+    }
+  }
+}

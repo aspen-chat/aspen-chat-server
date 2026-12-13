@@ -1,0 +1,5 @@
+error: record(...) holds attributes for the record's field alone, as `record(serde(skip_serializing_if = "Option::is_none"))`: expected parentheses
+ --> tests/refusals/record_not_attributes.rs:8:30
+  |
+8 |         #[message_gen(record = "serde(default)")]
+  |                              ^

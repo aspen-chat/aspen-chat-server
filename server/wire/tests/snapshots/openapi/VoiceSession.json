@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "required": [
+    "id",
+    "channel",
+    "voiceServer",
+    "createdAt"
+  ],
+  "properties": {
+    "channel": {
+      "$ref": "#/components/schemas/ChannelId"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "id": {
+      "$ref": "#/components/schemas/VoiceSessionId"
+    },
+    "voiceServer": {
+      "$ref": "#/components/schemas/VoiceServerId"
+    }
+  }
+}

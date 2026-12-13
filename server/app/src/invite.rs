@@ -220,6 +220,10 @@ pub async fn update_invite(
         .await?;
 
     ensure_may_manage(conn.as_mut(), user, &inv).await?;
+    // A patch without `expiresAt` changes nothing, and Diesel cannot write an update that does.
+    if expires_at.is_none() {
+        return Ok(inv);
+    }
 
     conn.transaction(|conn| {
         async move {

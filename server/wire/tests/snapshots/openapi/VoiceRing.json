@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "required": [
+    "session",
+    "user",
+    "channel",
+    "caller",
+    "until"
+  ],
+  "properties": {
+    "caller": {
+      "$ref": "#/components/schemas/UserId"
+    },
+    "channel": {
+      "$ref": "#/components/schemas/ChannelId"
+    },
+    "session": {
+      "$ref": "#/components/schemas/VoiceSessionId"
+    },
+    "until": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "user": {
+      "$ref": "#/components/schemas/UserId"
+    }
+  }
+}

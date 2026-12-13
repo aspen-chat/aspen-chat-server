@@ -43,6 +43,7 @@ pub mod error;
 mod event_stream;
 pub mod extract;
 pub mod federation;
+pub mod hand_written;
 pub mod health;
 pub mod icon;
 pub mod include;

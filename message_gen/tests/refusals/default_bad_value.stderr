@@ -1,0 +1,5 @@
+error: must be "create" for a field only a create request may leave out, or unspecified
+ --> tests/refusals/default_bad_value.rs:8:33
+  |
+8 |         #[message_gen(default = "record")]
+  |                                 ^^^^^^^^

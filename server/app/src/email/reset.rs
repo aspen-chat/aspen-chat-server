@@ -307,6 +307,7 @@ pub async fn complete(
             crate::login::revoke_all_sessions(state, conn, user_id).await?;
             crate::plugin::capability::revoke_all(conn, user_id).await?;
             let removed = crate::two_factor::remove_recent(conn, user_id).await?;
+            crate::two_factor::announce(state, conn, user_id).await?;
             outbox::queue(
                 conn,
                 user_id,

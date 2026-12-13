@@ -83,10 +83,18 @@ already existed.
 
 A field that is absent is unchanged; a field that is present is written, and `null` clears a
 nullable field. `message_gen` generates `*UpdateRequest` types with `Option<T>` fields, routing
-nullable fields through `aspen_wire::double_option` (which `api::extract` re-exports for
-hand-written types) so a JSON `null` arrives as `Some(None)`. The matching `Update` server events
-skip fields that did not change (`skip_serializing_if`), so clients can apply them as merge patches
-too. Hand-written update types must follow the same pattern.
+nullable fields through `aspen_wire::double_option` so a JSON `null` arrives as `Some(None)`, and
+keeping `null` out of the schema of a field that cannot be cleared. A patch of something that is not
+a `message_gen` entity (a settings row, a view) takes `#[merge_patch]`, which applies the same rules
+to its fields; nothing else names `double_option` (`scripts/check_lockstep.py merge-patches`). The
+matching `Update` server events skip fields that did not change (`skip_serializing_if`), so clients
+can apply them as merge patches too.
+
+A patch that changes nothing, empty or naming only fields the server ignores (as a newer client's
+may), answers the record as it stands. Diesel cannot write an update that sets no column, so each
+update that builds its changeset from optional fields reads the record instead when the changeset is
+empty (the changesets' `is_empty`, which names every field). `scripts/check_permissions.py`'s
+`patches_that_change_nothing` sends both to each `PATCH` it can reach.
 
 ## Errors are RFC 9457 Problem Details
 
@@ -212,7 +220,11 @@ response, and record type).
 ## Other versions and forks call this API too
 
 Other versions and forks call this API too (clients of other deployments, since federation), so the
-API changes only by addition within `/api/v1`, and a request another deployment's client may send is
-never refused for a field this server does not know: `deny_unknown_fields` is only for requests that
-just this deployment's own clients send (the Administration Dashboard, bot management, security
-settings). `spec/federation.md` holds the rules.
+API changes only by addition within `/api/v1`, and a request ignores what it does not know: no
+request refuses a field, a query parameter, or a key (`deny_unknown_fields` is for configuration
+files alone, which `scripts/check_lockstep.py unknown-fields` holds, and a test over the OpenAPI
+document refuses `additionalProperties: false` on any request body). Every client may be newer than
+the deployment it calls, the Administration Dashboard among them, since the apps carry it whole: a
+client checks a capability the deployment publishes (`supports` in `client/packages/protocol`)
+before sending anything an older deployment may not know, rather than learning it from a refusal.
+`spec/federation.md` holds the rules.

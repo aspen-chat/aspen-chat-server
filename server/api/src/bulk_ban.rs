@@ -206,7 +206,7 @@ pub async fn bulk_ban_community_members(
 /// A bulk ban from the deployment: the accounts to ban, and the reason, end, and deletion
 /// window each ban takes, as `PUT /admin/users/{user}/ban` takes them.
 #[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct DeploymentBulkBanRequest {
     /// The accounts, at most `maxAccounts` of a preview (1000); one named twice is banned once.
     pub users: Vec<UserId>,

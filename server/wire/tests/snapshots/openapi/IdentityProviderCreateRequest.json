@@ -1,0 +1,42 @@
+{
+  "type": "object",
+  "required": [
+    "name",
+    "issuer",
+    "clientId",
+    "clientSecret"
+  ],
+  "properties": {
+    "clientId": {
+      "type": "string",
+      "description": "Fixed once the provider is added, as `issuer` is."
+    },
+    "clientSecret": {
+      "type": "string",
+      "description": "The secret the provider gave this deployment; a change gives a new one. It is never\nshown."
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "Whether it offers sign-in; on when a provider is added without saying."
+    },
+    "enforcesTwoFactor": {
+      "type": "boolean",
+      "description": "Every sign-in there counts as two factors, whatever it reports."
+    },
+    "issuer": {
+      "type": "string",
+      "description": "The issuer URL; `{issuer}/.well-known/openid-configuration` must name it. Fixed once\nthe provider is added: changing it is adding another provider."
+    },
+    "name": {
+      "type": "string"
+    },
+    "skipInvite": {
+      "type": "boolean",
+      "description": "A first sign-in makes an account without a registration invite where one is required."
+    },
+    "trustEmail": {
+      "type": "boolean",
+      "description": "An address it reports as verified becomes a new account's verified address. Off unless\ngiven: a provider that marks any address verified would have mail sent to addresses\nits users merely typed."
+    }
+  }
+}

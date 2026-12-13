@@ -1,0 +1,44 @@
+{
+  "type": "object",
+  "description": "A ban from a community (`app::ban`): the person is removed and refused every way back in\nuntil `until`, or until the ban is lifted. Made and lifted through `PUT` and `DELETE\n/communities/{community}/bans/{user}`; its events reach holders of Ban members.",
+  "required": [
+    "community",
+    "user",
+    "bannedAt"
+  ],
+  "properties": {
+    "bannedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "bannedBy": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/UserId"
+        }
+      ]
+    },
+    "community": {
+      "$ref": "#/components/schemas/CommunityId"
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "until": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "user": {
+      "$ref": "#/components/schemas/UserId"
+    }
+  }
+}

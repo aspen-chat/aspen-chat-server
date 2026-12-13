@@ -1,0 +1,57 @@
+{
+  "type": "object",
+  "description": "A provider as its administrators see it. The client secret is never shown.",
+  "required": [
+    "id",
+    "createdAt",
+    "linkedAccounts",
+    "name",
+    "enabled",
+    "skipInvite",
+    "enforcesTwoFactor",
+    "trustEmail",
+    "issuer",
+    "clientId"
+  ],
+  "properties": {
+    "clientId": {
+      "type": "string",
+      "description": "Fixed once the provider is added, as `issuer` is."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "Whether it offers sign-in; on when a provider is added without saying."
+    },
+    "enforcesTwoFactor": {
+      "type": "boolean",
+      "description": "Every sign-in there counts as two factors, whatever it reports."
+    },
+    "id": {
+      "$ref": "#/components/schemas/IdentityProviderId"
+    },
+    "issuer": {
+      "type": "string",
+      "description": "The issuer URL; `{issuer}/.well-known/openid-configuration` must name it. Fixed once\nthe provider is added: changing it is adding another provider."
+    },
+    "linkedAccounts": {
+      "type": "integer",
+      "format": "int64",
+      "description": "Accounts linked to it, counted up to 1001; show more than 1000 as \"1000+\"."
+    },
+    "name": {
+      "type": "string"
+    },
+    "skipInvite": {
+      "type": "boolean",
+      "description": "A first sign-in makes an account without a registration invite where one is required."
+    },
+    "trustEmail": {
+      "type": "boolean",
+      "description": "An address it reports as verified becomes a new account's verified address. Off unless\ngiven: a provider that marks any address verified would have mail sent to addresses\nits users merely typed."
+    }
+  }
+}

@@ -22,6 +22,11 @@ entity and its fields. From this single definition, the macro generates:
 - **ServerEvent enum** in `aspen_wire::message_enum::server_event` — with `Create`, `Update`,
   `Delete` variants per entity, used in the WebSocket event stream
 
+A variant's `///` docs describe its record in the schemas. A field's `///` docs, and any other
+attribute on it that is not `message_gen`'s, go on the field wherever it appears (the record, both
+requests, and the `Update` event), so they must read right on each; the `//` comments in the enum
+are for its readers alone.
+
 ## Field annotations
 
 - `#[message_gen(id)]` — Marks the primary identifier field. Required for each entity.
@@ -49,20 +54,81 @@ entity and its fields. From this single definition, the macro generates:
 - `#[message_gen(default = "create")]` — On a client-settable or permanent field, the field may be
   absent from a create request alone, and is then its type's default; records always carry it, so
   their schemas still require it (`Message.attachments`: a message posted without it has none).
+- `#[message_gen(default, with = "path")]`, `#[message_gen(default = "create", with = "path")]` — As
+  above, but the default is what the function at `path` returns rather than the type's
+  (`IdentityProvider.enabled`, on unless a create says otherwise). The path is read where the enum
+  is, in `aspen_wire`.
 - `#[message_gen(secret)]` — Accepted on create but excluded from records and events. Used for
   genuinely secret inputs (passwords, invite codes) and for inputs the server transforms rather than
   stores (`Poll.duration_seconds`, which becomes `closes_at`).
+- `#[message_gen(secret = "updatable")]` — As `secret`, and the update request may replace it too,
+  as a field that cannot be cleared; it is still never read back (`IdentityProvider.client_secret`).
+- `#[message_gen(updatable)]` — Clients change the field after creation but do not set it at
+  creation: it is in the record, the update request, and the `Update` event, not the create request
+  (`ReportCategory.hidden`). It takes no other kind's annotation, nor `default = "create"`.
+- `#[message_gen(record(...))]` — The attributes inside go on the record's field alone, not on the
+  requests or events (`Attachment.description`'s `serde(skip_serializing_if = …)`, which would
+  change what a request means). A field the record alone holds (`server_authoritative` without
+  `"mutable"`) may carry such attributes directly; `record(...)` is for a field that is also in a
+  request or an event. A `secret` field refuses it.
 
 ## Entity-level annotations
 
 - `#[message_gen(no_commands)]` — No request structs are generated for the entity, and it needs no
-  `id` field: the server writes it itself, or a request of another shape does (`VoiceSession`,
-  `VoiceParticipant`, `CommunityBan`, `Invite`). Its record and its `Create`, `Update`, and `Delete`
-  events are generated as for any entity.
+  `id` field: only the server writes it, or requests of another shape do (`VoiceSession`,
+  `VoiceParticipant`, `CommunityBan`). Its record and its `Create`, `Update`, and `Delete` events
+  are generated as for any entity.
+- `#[message_gen(no_create)]` — The update request is generated and the create request is not: the
+  record is made by a request of another shape (`Invite`, whose create may name its own code;
+  `Attachment`, made by an upload; `FederatedDeployment`, whose create names its domain). It refuses
+  `no_commands`, and the fields only a create request carries (`secret`, `permanent`,
+  `default = "create"`); a field set where the record is made is `parent` when the path names it and
+  `server_authoritative` otherwise.
 - `#[message_gen(custom_event)]` — The variant is no entity but one server event, copied into
   `ServerEvent` as written (its fields its own, its other attributes kept), with no record, request
   structs, or `Create`/`Update`/`Delete` wrapper: `UserPreferencesChanged`, `ChannelRead`, and the
-  others the enum marks so. Its `serverEvent` tag is its name in camelCase.
-- `#[message_gen(no_events)]` — The macro still accepts it, and then generates no `Create`,
-  `Update`, or `Delete` event for the entity, only its record and requests; no entity in the enum
-  uses it.
+  others the enum marks so. Its `serverEvent` tag is its name in camelCase. It takes no other
+  entity-level parameter.
+- `#[message_gen(no_events)]` — No `Create`, `Update`, or `Delete` event is generated, only the
+  record and requests: for a record no client holds through the stream (`ReportCategory`,
+  `NewsletterPost`, the dashboard's). It refuses `server_authoritative = "mutable"` and
+  `permanent = "server_mutable"`, which say an update event carries what the server changes.
+
+Every request takes fields it does not know, since clients newer than the deployment send them; a
+client checks a capability before sending what an older deployment may not know (The REST API in
+`AGENTS.md`).
+
+## Patches of what is not an entity
+
+`#[merge_patch]` (`aspen_wire::merge_patch`) gives a hand-written struct the rules of an
+`{Entity}UpdateRequest`, for a patch of something that is not an entity: a slice of the deployment
+settings, the federation gates, an email account, a bot's settings, an installed plugin, a scheduled
+message, a passkey's name. Each field is written as the value it sets:
+
+```rust
+#[merge_patch]
+#[derive(Debug)]
+pub struct DeploymentProfileUpdateRequest {
+    pub display_name: Option<String>, // null clears it
+    pub icon: Option<IconId>,
+}
+```
+
+A field of type `T` becomes an `Option<T>`, absent or a value, whose schema takes no `null`; an
+`Option<T>` becomes an `Option<Option<T>>` read through `aspen_wire::double_option`, in which `null`
+is `Some(None)`. The struct reads camelCase and derives `Deserialize`, `ToSchema`, `Default` (a
+patch that changes nothing), and `Clone`; a field's other attributes stay on it. Both it and every
+generated update request implement `aspen_wire::MergePatch`.
+
+## When a body is not generated
+
+A request body written by hand is listed in `api::hand_written` with one of its reasons (`Why`): the
+id is chosen by the client and sent in the body, it is another path to a record the macro owns, the
+record is a single row or a computed view, or it is not a merge patch at all. A merge patch among
+them takes `#[merge_patch]`, which the list's `patch::<T>` requires of it. A test over the OpenAPI
+document fails on a `POST`, `PUT`, or `PATCH` body that is neither generated nor listed, on an entry
+no operation takes, and on an entry the macro also generates. A record that differs from the macro's
+model only by an option it lacks gets the option; one that differs in what it means stays out, since
+tying it to the macro would make every change to the macro's rules a change to it.
+
+The same document holds that no body refuses fields it does not know.

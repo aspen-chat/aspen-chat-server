@@ -1,0 +1,5 @@
+error: a custom_event is one server event, with no record, requests, or events of its own, so it takes no other entity-level parameter
+ --> tests/refusals/custom_event_with_no_events.rs:5:19
+  |
+5 |     #[message_gen(custom_event, no_events)]
+  |                   ^^^^^^^^^^^^

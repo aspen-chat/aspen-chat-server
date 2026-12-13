@@ -230,6 +230,15 @@ pub struct CategoryChangeset {
     pub sort_index: Option<i32>,
 }
 
+impl CategoryChangeset {
+    /// Whether it changes nothing, which Diesel cannot write as an update: a patch that is empty,
+    /// or names only fields this server does not know, which it ignores.
+    pub fn is_empty(&self) -> bool {
+        let Self { name, sort_index } = self;
+        name.is_none() && sort_index.is_none()
+    }
+}
+
 /// Renames or moves a category, which takes Manage categories and viewing it
 /// (`managed_category`).
 pub async fn update_category(
@@ -243,12 +252,21 @@ pub async fn update_category(
     conn.transaction(|conn| {
         async move {
             managed_category(conn.as_mut(), caller, id).await?;
+            let changes = CategoryChangeset {
+                name: command.name.clone(),
+                sort_index: command.sort_index,
+            };
+            let live = category::id.eq(id).and(category::deleted_at.is_null());
+            if changes.is_empty() {
+                return Ok(category::table
+                    .select(Category::as_select())
+                    .filter(live)
+                    .first(conn.as_mut())
+                    .await?);
+            }
             let Some(category) = diesel::update(category::table)
-                .set(CategoryChangeset {
-                    name: command.name.clone(),
-                    sort_index: command.sort_index,
-                })
-                .filter(category::id.eq(id).and(category::deleted_at.is_null()))
+                .set(changes)
+                .filter(live)
                 .returning(Category::as_select())
                 .load(conn.as_mut())
                 .await?

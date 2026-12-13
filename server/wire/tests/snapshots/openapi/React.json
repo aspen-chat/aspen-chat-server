@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "required": [
+    "messageId",
+    "emoji",
+    "userId"
+  ],
+  "properties": {
+    "emoji": {
+      "type": "string"
+    },
+    "messageId": {
+      "$ref": "#/components/schemas/MessageId"
+    },
+    "userId": {
+      "$ref": "#/components/schemas/UserId"
+    }
+  }
+}

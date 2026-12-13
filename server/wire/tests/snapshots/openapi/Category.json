@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "required": [
+    "id",
+    "community",
+    "name",
+    "sortIndex"
+  ],
+  "properties": {
+    "community": {
+      "$ref": "#/components/schemas/CommunityId"
+    },
+    "id": {
+      "$ref": "#/components/schemas/CategoryId"
+    },
+    "name": {
+      "type": "string"
+    },
+    "sortIndex": {
+      "type": "integer",
+      "format": "int32"
+    }
+  }
+}

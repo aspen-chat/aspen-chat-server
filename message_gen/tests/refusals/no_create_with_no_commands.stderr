@@ -1,0 +1,5 @@
+error: no_commands already leaves out every request; no_create leaves out the create request alone and keeps the update request
+ --> tests/refusals/no_create_with_no_commands.rs:5:19
+  |
+5 |     #[message_gen(no_create, no_commands)]
+  |                   ^^^^^^^^^

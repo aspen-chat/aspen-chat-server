@@ -201,7 +201,7 @@ pub async fn federation(config: &AspenConfig, command: FederationCommand) -> Res
                     }
                 );
             }
-            let lists: Vec<String> = federation::FederationList::all_in_force(&policy)
+            let lists: Vec<String> = federation::policy::lists_in_force(&policy)
                 .iter()
                 .map(ToString::to_string)
                 .collect();

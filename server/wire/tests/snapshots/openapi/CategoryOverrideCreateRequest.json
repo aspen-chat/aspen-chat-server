@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "required": [
+    "allow",
+    "deny"
+  ],
+  "properties": {
+    "allow": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/Permission"
+      }
+    },
+    "deny": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/Permission"
+      }
+    }
+  }
+}

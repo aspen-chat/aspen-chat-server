@@ -71,6 +71,23 @@ pub struct ProviderSettings {
     pub linked_accounts: i64,
 }
 
+impl From<ProviderSettings> for aspen_wire::message_enum::IdentityProvider {
+    fn from(settings: ProviderSettings) -> Self {
+        Self {
+            id: settings.id,
+            name: settings.name,
+            issuer: settings.issuer,
+            client_id: settings.client_id,
+            enabled: settings.enabled,
+            skip_invite: settings.skip_invite,
+            enforces_two_factor: settings.enforces_two_factor,
+            trust_email: settings.trust_email,
+            created_at: settings.created_at,
+            linked_accounts: settings.linked_accounts,
+        }
+    }
+}
+
 impl ProviderSettings {
     fn of(provider: Provider, linked_accounts: i64) -> Self {
         Self {
@@ -338,20 +355,35 @@ pub async fn update_in(
     let target = identity_provider::table
         .filter(identity_provider::id.eq(id))
         .filter(identity_provider::removed_at.is_null());
+    let ProviderChanges {
+        name: _,
+        client_secret: _,
+        enabled,
+        skip_invite,
+        enforces_two_factor,
+        trust_email,
+    } = changes;
+    // Diesel cannot write an update that changes nothing: a patch that is empty, or names only
+    // fields this server does not know or lets no one change (the issuer, the client id).
+    if name.is_none()
+        && client_secret.is_none()
+        && enabled.is_none()
+        && skip_invite.is_none()
+        && enforces_two_factor.is_none()
+        && trust_email.is_none()
+    {
+        let provider: Provider = target.select(Provider::as_select()).first(conn).await?;
+        let linked = linked_accounts(conn, &provider).await?;
+        return Ok(ProviderSettings::of(provider, linked));
+    }
     let provider: Provider = diesel::update(target)
         .set((
             name.map(|v| identity_provider::name.eq(v)),
             client_secret.map(|v| identity_provider::client_secret.eq(v)),
-            changes.enabled.map(|v| identity_provider::enabled.eq(v)),
-            changes
-                .skip_invite
-                .map(|v| identity_provider::skip_invite.eq(v)),
-            changes
-                .enforces_two_factor
-                .map(|v| identity_provider::enforces_two_factor.eq(v)),
-            changes
-                .trust_email
-                .map(|v| identity_provider::trust_email.eq(v)),
+            enabled.map(|v| identity_provider::enabled.eq(v)),
+            skip_invite.map(|v| identity_provider::skip_invite.eq(v)),
+            enforces_two_factor.map(|v| identity_provider::enforces_two_factor.eq(v)),
+            trust_email.map(|v| identity_provider::trust_email.eq(v)),
         ))
         .returning(Provider::as_returning())
         .get_result(conn)

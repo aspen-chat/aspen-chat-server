@@ -14,9 +14,12 @@ use crate::user::{UserRef, not_your_account};
 use crate::{API_PREFIX, TAG_ADMIN, TAG_AUTH, TAG_USERS};
 use aspen_app as app;
 use aspen_app::context::GlobalServerContext;
-use aspen_app::email::newsletter::{self, NewsletterPost, NewsletterPostId};
+use aspen_app::email::newsletter::{self, NewsletterPostId};
 use aspen_app::email::outbox::List;
 use aspen_app::{UserId, email};
+use aspen_wire::merge_patch;
+use aspen_wire::message_enum::NewsletterPost;
+use aspen_wire::message_enum::request::{NewsletterPostCreateRequest, NewsletterPostUpdateRequest};
 use axum::Extension;
 use axum::extract::{Query as AxumQuery, State};
 use axum::http::header::{
@@ -27,7 +30,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-pub type NewsletterPostRecordList = Listed<NewsletterPostRecord>;
+pub type NewsletterPostList = Listed<NewsletterPost>;
 
 /// An account's email address and what it receives there.
 #[derive(Debug, Serialize, ToSchema)]
@@ -77,17 +80,17 @@ impl From<Option<email::EmailAccount>> for EmailAccount {
 }
 
 /// A change to what the account receives and shows. An absent field is unchanged.
-#[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[merge_patch]
+#[derive(Debug)]
 pub struct EmailAccountUpdateRequest {
-    pub shown: Option<bool>,
+    pub shown: bool,
     /// Subscribing needs the deployment to have a newsletter.
-    pub newsletter: Option<bool>,
-    pub digest: Option<bool>,
+    pub newsletter: bool,
+    pub digest: bool,
     /// An IANA time zone name, such as `Europe/Berlin`.
-    pub digest_time_zone: Option<String>,
+    pub digest_time_zone: String,
     /// 0 to 23.
-    pub digest_hour: Option<u8>,
+    pub digest_hour: u8,
 }
 
 impl From<EmailAccountUpdateRequest> for email::Preferences {
@@ -103,13 +106,13 @@ impl From<EmailAccountUpdateRequest> for email::Preferences {
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct EmailAddressRequest {
     pub address: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct EmailVerificationRequest {
     /// The six digits mailed to the address.
     pub code: String,
@@ -414,62 +417,6 @@ pub async fn complete_password_reset(
     Ok(NoContent)
 }
 
-/// A newsletter post, as the dashboard shows it.
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct NewsletterPostRecord {
-    pub id: NewsletterPostId,
-    pub subject: String,
-    /// Markdown.
-    pub body: String,
-    /// The body as the mail shows it.
-    pub html: String,
-    pub author: Option<UserId>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    /// When it was sent; `null` while it is a draft.
-    pub sent_at: Option<DateTime<Utc>>,
-    pub sent_by: Option<UserId>,
-    /// When every subscriber's mail had been queued; `null` until then.
-    pub queued_at: Option<DateTime<Utc>>,
-    /// How many subscribers its mail has been queued for.
-    pub recipients: i64,
-}
-
-impl From<NewsletterPost> for NewsletterPostRecord {
-    fn from(post: NewsletterPost) -> Self {
-        Self {
-            html: newsletter::html(&post.body),
-            id: post.id,
-            subject: post.subject,
-            body: post.body,
-            author: post.author,
-            created_at: post.created_at,
-            updated_at: post.updated_at,
-            sent_at: post.sent_at,
-            sent_by: post.sent_by,
-            queued_at: post.queued_at,
-            recipients: post.recipients,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NewsletterPostCreateRequest {
-    /// Up to 200 characters.
-    pub subject: String,
-    /// Markdown, up to 100000 characters.
-    pub body: String,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NewsletterPostUpdateRequest {
-    pub subject: Option<String>,
-    pub body: Option<String>,
-}
-
 /// Every newsletter post, the newest first. Takes Send newsletters.
 #[utoipa::path(
     get,
@@ -477,7 +424,7 @@ pub struct NewsletterPostUpdateRequest {
     tag = TAG_ADMIN,
     security(("bearerAuth" = [])),
     responses(
-        (status = OK, body = NewsletterPostRecordList),
+        (status = OK, body = NewsletterPostList),
         (status = UNAUTHORIZED, body = Problem),
         (status = FORBIDDEN, description = "`adminRequired`, or `forbidden` without Send newsletters", body = Problem),
         (status = INTERNAL_SERVER_ERROR, body = Problem),
@@ -486,7 +433,7 @@ pub struct NewsletterPostUpdateRequest {
 pub async fn list_newsletter_posts(
     State(state): State<GlobalServerContext>,
     AdminUser(_session, access): AdminUser,
-) -> ApiResult<Json<NewsletterPostRecordList>> {
+) -> ApiResult<Json<NewsletterPostList>> {
     let posts = newsletter::list_posts(&state, &access).await?;
     Ok(Json(posts.into_iter().map(Into::into).collect()))
 }
@@ -499,7 +446,7 @@ pub async fn list_newsletter_posts(
     request_body = NewsletterPostCreateRequest,
     security(("bearerAuth" = [])),
     responses(
-        (status = CREATED, body = NewsletterPostRecord, headers(("Location" = String, description = "URL of the post"))),
+        (status = CREATED, body = NewsletterPost, headers(("Location" = String, description = "URL of the post"))),
         (status = BAD_REQUEST, description = "`validation`: a subject or body empty or too long", body = Problem),
         (status = UNAUTHORIZED, body = Problem),
         (status = FORBIDDEN, description = "`adminRequired`, or `forbidden` without Send newsletters", body = Problem),
@@ -510,7 +457,7 @@ pub async fn create_newsletter_post(
     State(state): State<GlobalServerContext>,
     AdminUser(_session, access): AdminUser,
     Json(request): Json<NewsletterPostCreateRequest>,
-) -> ApiResult<Created<NewsletterPostRecord>> {
+) -> ApiResult<Created<NewsletterPost>> {
     let post = newsletter::create_post(&state, &access, &request.subject, &request.body).await?;
     Ok(Created::new(
         format!("{API_PREFIX}/admin/newsletter/posts/{}", post.id.0),
@@ -525,7 +472,7 @@ pub async fn create_newsletter_post(
     params(("post" = NewsletterPostId, Path)),
     security(("bearerAuth" = [])),
     responses(
-        (status = OK, body = NewsletterPostRecord),
+        (status = OK, body = NewsletterPost),
         (status = UNAUTHORIZED, body = Problem),
         (status = FORBIDDEN, description = "`adminRequired`, or `forbidden` without Send newsletters", body = Problem),
         (status = NOT_FOUND, body = Problem),
@@ -536,7 +483,7 @@ pub async fn get_newsletter_post(
     State(state): State<GlobalServerContext>,
     AdminUser(_session, access): AdminUser,
     Path(post): Path<NewsletterPostId>,
-) -> ApiResult<Json<NewsletterPostRecord>> {
+) -> ApiResult<Json<NewsletterPost>> {
     Ok(Json(
         newsletter::get_post(&state, &access, post).await?.into(),
     ))
@@ -551,7 +498,7 @@ pub async fn get_newsletter_post(
     request_body = NewsletterPostUpdateRequest,
     security(("bearerAuth" = [])),
     responses(
-        (status = OK, body = NewsletterPostRecord),
+        (status = OK, body = NewsletterPost),
         (status = BAD_REQUEST, description = "`validation`: a subject or body empty or too long", body = Problem),
         (status = UNAUTHORIZED, body = Problem),
         (status = FORBIDDEN, description = "`adminRequired`, or `forbidden` without Send newsletters", body = Problem),
@@ -565,7 +512,7 @@ pub async fn update_newsletter_post(
     AdminUser(_session, access): AdminUser,
     Path(post): Path<NewsletterPostId>,
     Json(request): Json<NewsletterPostUpdateRequest>,
-) -> ApiResult<Json<NewsletterPostRecord>> {
+) -> ApiResult<Json<NewsletterPost>> {
     let post = newsletter::update_post(
         &state,
         &access,
@@ -637,7 +584,7 @@ pub async fn test_newsletter_post(
     params(("post" = NewsletterPostId, Path)),
     security(("bearerAuth" = [])),
     responses(
-        (status = OK, body = NewsletterPostRecord),
+        (status = OK, body = NewsletterPost),
         (status = BAD_REQUEST, description = "`validation`: the deployment has no newsletter, or sends no mail", body = Problem),
         (status = UNAUTHORIZED, body = Problem),
         (status = FORBIDDEN, description = "`adminRequired`, or `forbidden` without Send newsletters", body = Problem),
@@ -650,7 +597,7 @@ pub async fn send_newsletter_post(
     State(state): State<GlobalServerContext>,
     AdminUser(_session, access): AdminUser,
     Path(post): Path<NewsletterPostId>,
-) -> ApiResult<Json<NewsletterPostRecord>> {
+) -> ApiResult<Json<NewsletterPost>> {
     Ok(Json(newsletter::send(&state, &access, post).await?.into()))
 }
 

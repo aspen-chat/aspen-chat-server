@@ -75,22 +75,34 @@ pub async fn of(
         .optional()?)
 }
 
-/// Records that `subject` at `provider` signed in.
+/// Records that `subject` at `provider` signed in, and announces when it was last used to its
+/// account's devices (`two_factor::announce`).
 pub async fn used(
+    state: &GlobalServerContext,
     conn: &mut AsyncPgConnection,
     provider: &Provider,
     subject: &str,
 ) -> crate::Result<()> {
-    diesel::update(
-        user_identity::table
-            .filter(user_identity::provider.eq(provider.id))
-            .filter(user_identity::issuer.eq(&provider.issuer))
-            .filter(user_identity::subject.eq(subject)),
-    )
-    .set(user_identity::last_used_at.eq(diesel::dsl::now))
-    .execute(conn)
-    .await?;
-    Ok(())
+    conn.transaction(|conn| {
+        async move {
+            let users: Vec<UserId> = diesel::update(
+                user_identity::table
+                    .filter(user_identity::provider.eq(provider.id))
+                    .filter(user_identity::issuer.eq(&provider.issuer))
+                    .filter(user_identity::subject.eq(subject)),
+            )
+            .set(user_identity::last_used_at.eq(diesel::dsl::now))
+            .returning(user_identity::user)
+            .get_results(conn)
+            .await?;
+            for user in users {
+                crate::two_factor::announce(state, conn, user).await?;
+            }
+            Ok(())
+        }
+        .scope_boxed()
+    })
+    .await
 }
 
 /// Links `subject` at `provider`'s issuer to `user_id`, refusing an identity another account
@@ -129,14 +141,25 @@ pub async fn insert(
         .ok_or(crate::Error::IdentityTaken)
 }
 
-/// Links `subject` at `provider` to `user_id`, as a claimed `link` flow does.
+/// Links `subject` at `provider` to `user_id`, as a claimed `link` flow does, and tells the
+/// account's devices (`two_factor::announce`).
 pub async fn link(
+    state: &GlobalServerContext,
     conn: &mut AsyncPgConnection,
     user_id: UserId,
     provider: &Provider,
     subject: &str,
 ) -> crate::Result<IdentitySummary> {
-    let id = insert(conn, user_id, provider, subject).await?;
+    let id = conn
+        .transaction(|conn| {
+            async move {
+                let id = insert(conn, user_id, provider, subject).await?;
+                crate::two_factor::announce(state, conn, user_id).await?;
+                crate::Result::Ok(id)
+            }
+            .scope_boxed()
+        })
+        .await?;
     Ok(IdentitySummary {
         id,
         provider: provider.id,
@@ -197,7 +220,7 @@ pub async fn unlink(
             if !super::has_way_in(conn, user_id).await? {
                 return Err(crate::Error::LastSignInMethod);
             }
-            Ok(())
+            crate::two_factor::announce(state, conn, user_id).await
         }
         .scope_boxed()
     })

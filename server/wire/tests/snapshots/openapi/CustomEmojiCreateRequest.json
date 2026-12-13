@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "required": [
+    "name",
+    "icon"
+  ],
+  "properties": {
+    "icon": {
+      "$ref": "#/components/schemas/IconId"
+    },
+    "name": {
+      "type": "string"
+    }
+  }
+}

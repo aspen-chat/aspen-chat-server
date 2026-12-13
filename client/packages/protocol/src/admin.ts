@@ -34,7 +34,7 @@ export type DeploymentSettings = components["schemas"]["DeploymentSettings"];
 export type DeploymentSettingsUpdateRequest =
   components["schemas"]["DeploymentSettingsUpdateRequest"];
 export type FederationUpdateRequest = components["schemas"]["FederationUpdateRequest"];
-export type NewsletterPost = components["schemas"]["NewsletterPostRecord"];
+export type NewsletterPost = components["schemas"]["NewsletterPost"];
 export type NewsletterPostCreateRequest = components["schemas"]["NewsletterPostCreateRequest"];
 export type NewsletterPostUpdateRequest = components["schemas"]["NewsletterPostUpdateRequest"];
 
@@ -84,7 +84,7 @@ export type Resolution = components["schemas"]["Resolution"];
 export type AdminPlugin = components["schemas"]["AdminPlugin"];
 export type AdminPluginUpdateRequest = components["schemas"]["AdminPluginUpdateRequest"];
 export type IdentityProviderList = components["schemas"]["IdentityProviderList"];
-export type IdentityProviderSettings = components["schemas"]["IdentityProviderSettings"];
+export type IdentityProvider = components["schemas"]["IdentityProvider"];
 export type IdentityProviderCreateRequest = components["schemas"]["IdentityProviderCreateRequest"];
 export type IdentityProviderUpdateRequest = components["schemas"]["IdentityProviderUpdateRequest"];
 
@@ -729,9 +729,7 @@ export class AdminApi {
    * Adds an identity provider once the server has read its discovery document, which may take
    * a few seconds; `identityProviderUnreachable`, whose detail says why, when it cannot.
    */
-  async addIdentityProvider(
-    request: IdentityProviderCreateRequest,
-  ): Promise<IdentityProviderSettings> {
+  async addIdentityProvider(request: IdentityProviderCreateRequest): Promise<IdentityProvider> {
     return adminRead(
       await this.#client.api.POST("/api/v1/admin/identity-providers", { body: request }),
     );
@@ -741,7 +739,7 @@ export class AdminApi {
   async updateIdentityProvider(
     providerId: string,
     patch: IdentityProviderUpdateRequest,
-  ): Promise<IdentityProviderSettings> {
+  ): Promise<IdentityProvider> {
     return adminRead(
       await this.#client.api.PATCH("/api/v1/admin/identity-providers/{provider}", {
         params: { path: { provider: providerId } },

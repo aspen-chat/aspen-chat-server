@@ -655,7 +655,9 @@ pub async fn regenerate_recovery_codes(
             if !methods(conn, user_id).await?.any_factor() {
                 return Err(crate::Error::Conflict(t!("twoFactorNotEnabled")));
             }
-            replace_recovery_codes(conn, user_id).await
+            let codes = replace_recovery_codes(conn, user_id).await?;
+            announce(state, conn, user_id).await?;
+            Ok(codes)
         }
         .scope_boxed()
     })
@@ -665,6 +667,24 @@ pub async fn regenerate_recovery_codes(
 // ---------------------------------------------------------------------------------------------
 // Adding and removing factors
 // ---------------------------------------------------------------------------------------------
+
+/// Tells the user's devices that something their security settings show changed
+/// (`SecurityChanged`), for whichever shows them to read them again. Called inside the
+/// transaction of every write to what [`overview`] reads, but for an account's deletion, which
+/// ends its streams.
+pub async fn announce(
+    state: &GlobalServerContext,
+    conn: &mut AsyncPgConnection,
+    user: UserId,
+) -> crate::Result<()> {
+    crate::publish_event(
+        state,
+        conn,
+        crate::EventScope::User(user),
+        &aspen_wire::message_enum::server_event::ServerEvent::SecurityChanged { user },
+    )
+    .await
+}
 
 /// Called in the transaction that added `factor`, by the sign-in named `sign_in`
 /// (`login::sign_in_id`). `first` says whether the account had none before it; if so,
@@ -679,6 +699,7 @@ pub async fn factor_added(
     factor: Factor,
 ) -> crate::Result<Option<Vec<String>>> {
     crate::email::outbox::notify(state, conn, user_id, &Mail::SecondFactorAdded { factor }).await?;
+    announce(state, conn, user_id).await?;
     if !first {
         return Ok(None);
     }
@@ -705,6 +726,7 @@ pub async fn factor_removed(
             .execute(conn)
             .await?;
     }
+    announce(state, conn, user_id).await?;
     crate::email::outbox::notify(state, conn, user_id, &Mail::SecondFactorRemoved { factor }).await
 }
 
@@ -804,7 +826,17 @@ pub async fn verify(
         }
         SecondFactor::RecoveryCode(code) => {
             let mut conn = state.connection_pool.get().await?;
-            use_recovery_code(&mut conn, user_id, code).await
+            conn.transaction(|conn| {
+                async move {
+                    let used = use_recovery_code(conn, user_id, code).await?;
+                    if used {
+                        announce(state, conn, user_id).await?;
+                    }
+                    Ok(used)
+                }
+                .scope_boxed()
+            })
+            .await
         }
     }
 }

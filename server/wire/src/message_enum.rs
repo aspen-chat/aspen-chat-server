@@ -7,11 +7,13 @@ use crate::permissions::Permission;
 use crate::plugin::PluginText;
 use crate::plugin::annotation::Severity;
 use crate::poll::{PollOption, PollOptionResult, PollWriteIn};
+use crate::report::BuiltinCategory;
 use crate::user::{CustomStatus, PresenceOverride, UserOnlineStatus};
 use crate::voice::VoiceSessionEndReason;
 use crate::{
-    AnnotationId, AttachmentId, CategoryId, ChannelId, CommunityId, CustomEmojiId, HeldMessageId,
-    IconId, MessageId, PollId, ReportCaseId, RoleId, SavedMessageId, UserId, VoiceServerId,
+    AnnotationId, AttachmentId, CategoryId, ChannelId, CommunityId, CustomEmojiId,
+    DeploymentRoleId, HeldMessageId, IconId, IdentityProviderId, MessageId, NewsletterPostId,
+    PollId, ReportCaseId, ReportCategoryId, RoleId, SavedMessageId, UserId, VoiceServerId,
     VoiceSessionId,
 };
 use chrono::Utc;
@@ -102,6 +104,12 @@ enum MessageEnumSource {
     // `app::email`.
     #[message_gen(custom_event)]
     EmailAccountChanged { user: UserId, unverified: bool },
+    // Something the user's security settings show changed (`GET /users/{user}/security`): their
+    // authenticator app, recovery codes, passkeys and when each was last used, linked identities
+    // and when each was last used, or password. Their devices showing those settings read them
+    // again; what changed stays out of the stream. See `app::two_factor::announce`.
+    #[message_gen(custom_event)]
+    SecurityChanged { user: UserId },
     // How far the user has read a channel moved forward, on one of their devices or by their
     // posting there; the others follow. `last_read` is a position among the channel's message
     // ids (see `app::read_state`); only `ChannelMarkedUnread` ever moves it back.
@@ -656,19 +664,19 @@ enum MessageEnumSource {
         user: UserId,
         #[message_gen(secret)]
         invite_code: String,
-        // Where the community sits in this member's own list. Set by `PATCH
-        // /communities/{community}/members/@me`; a new membership goes at the end. It is the
-        // member's alone: `null` in every record and event anyone else receives.
-        #[message_gen(server_authoritative = "mutable")]
+        /// Where the community sits in the member's own list, lower first; a new membership goes
+        /// at the end. It is the member's alone: `null` in every record and event anyone else
+        /// receives. It is never cleared: a request that sends `null` is refused.
+        #[message_gen(updatable)]
         sort_index: Option<i32>,
         // The roles the member holds besides everyone's.
         #[message_gen(server_authoritative = "mutable")]
         roles: Vec<RoleId>,
-        // The member's name in this community, shown there in place of their display name. Set
-        // by `PATCH /communities/{community}/members/@me`, which takes Change nickname, and
-        // cleared by `DELETE /communities/{community}/members/{user}/nickname`, which takes
-        // Manage nicknames for anyone else's.
-        #[message_gen(server_authoritative = "mutable")]
+        /// The member's name in this community, shown there in place of their display name;
+        /// `null` for none. Setting their own takes Change nickname and clearing it takes
+        /// nothing; clearing anyone else's
+        /// (`DELETE /communities/{community}/members/{user}/nickname`) takes Manage nicknames.
+        #[message_gen(updatable)]
         nickname: Option<String>,
     },
     // A channel's call while anyone is in it. Created and ended by the voice server's reports,
@@ -865,17 +873,275 @@ enum MessageEnumSource {
         community: Option<CommunityId>,
         payload: serde_json::Value,
     },
-    #[message_gen(no_commands)]
+    // An invite to a community. It is made by `POST /communities/{community}/invites`, whose
+    // body may choose its code and so is written by hand (`api::invite::InviteCreateRequest`).
+    #[message_gen(no_create)]
     Invite {
         #[message_gen(id = "client_authoritative")]
         code: String,
-        #[message_gen(permanent)]
+        #[message_gen(parent)]
         community: CommunityId,
         #[message_gen(server_authoritative)]
         created_by: UserId,
         #[message_gen(server_authoritative)]
         created_at: chrono::DateTime<Utc>,
+        /// When the invite stops working; `null` for one that never expires.
         expires_at: Option<chrono::DateTime<Utc>>,
+    },
+    /// A report category as offered: a built-in one by its name in the reader's language, or
+    /// the deployment's own by the name it was given.
+    // Kept by holders of Manage report categories in the dashboard (`app::report`), whose
+    // changes reach reviewers as `reportsChanged`.
+    #[message_gen(no_events)]
+    ReportCategory {
+        #[message_gen(id)]
+        id: ReportCategoryId,
+        /// Which built-in category this is; `null` for one the deployment added.
+        #[message_gen(server_authoritative)]
+        builtin: Option<BuiltinCategory>,
+        /// 1 to `app::report::CATEGORY_NAME_MAX_CHARS` characters, in any language. Only a
+        /// category of the deployment's own is renamed.
+        name: String,
+        /// What it covers, shown beneath its name; at most
+        /// `app::report::CATEGORY_DESCRIPTION_MAX_CHARS` characters, and `null` for none. Only a
+        /// category of the deployment's own is described.
+        description: Option<String>,
+        /// Whether it is no longer offered; reports made with it keep it. Other is always
+        /// offered.
+        #[message_gen(updatable)]
+        hidden: bool,
+    },
+    /// Wire-level representation of an attachment. Clients fetch the bytes themselves from the
+    /// anonymous-read endpoint behind `downloadUrl`.
+    // Made by an upload (`POST /attachments`, whose body is
+    // `api::attachment::AttachmentUploadInitRequest`), and changed by its uploader with this
+    // update request until it is sent (`PATCH /attachments/{attachment}`), and after, as an edit
+    // of its message (`PATCH /messages/{message}/attachments/{attachment}`), which its readers
+    // hear of as `attachmentChanged`. Its record is built where the media store is at hand
+    // (`api::attachment::attachment_to_api`).
+    #[message_gen(no_events, no_create)]
+    Attachment {
+        #[message_gen(id)]
+        id: AttachmentId,
+        #[message_gen(server_authoritative)]
+        file_name: String,
+        #[message_gen(server_authoritative)]
+        mime_type: String,
+        #[message_gen(server_authoritative)]
+        download_url: String,
+        /// A picture's size in pixels as its uploader measured it, both or neither, so a reader
+        /// can make room for it before it loads.
+        #[message_gen(server_authoritative)]
+        width: Option<u32>,
+        #[message_gen(server_authoritative)]
+        height: Option<u32>,
+        /// What a picture or video shows, in its uploader's words, for readers who cannot see
+        /// it, at most `app::attachment::DESCRIPTION_MAX_CHARS` characters; absent from a record
+        /// when it has none, and `null` or blank in a change clears it. Apps give it as the
+        /// attachment's text alternative.
+        #[message_gen(record(serde(default, skip_serializing_if = "Option::is_none")))]
+        description: Option<String>,
+        /// A smaller copy of a picture, SVG, or video, made by the server for showing it inline,
+        /// where one was made and is worth having (`app::attachment::preview`); absent otherwise,
+        /// and until it is made, which `attachmentPreviewed` announces. The original, at
+        /// `downloadUrl`, is what is saved, and what is shown at full size when it is `inline`;
+        /// an SVG's preview is drawn at the SVG's own size, fitted within the preview box, and is
+        /// what is shown of it at full size too.
+        #[message_gen(server_authoritative)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview: Option<AttachmentPreview>,
+        /// Whether `downloadUrl` serves the file for showing in place, as its own type: true for
+        /// the kinds browsers show without running anything (`app::attachment::INLINE_TYPES`),
+        /// false for the rest, an SVG among them, which it serves to be saved. Apps show a file
+        /// that is not inline in place only through its `preview`, and offer it to save until it
+        /// has one. Absent from a deployment that predates it, and true.
+        #[message_gen(server_authoritative)]
+        #[serde(default = "crate::attachment::shown_inline_by_default")]
+        #[schema(required = false)]
+        inline: bool,
+        /// Whether apps hide it, pictures and text alike, until each reader reveals it, as its
+        /// uploader chose. Absent from a deployment that predates it, and false.
+        #[message_gen(default)]
+        spoiler: bool,
+    },
+    /// A provider as its administrators see it. The client secret is never shown.
+    // Added and changed by holders of Manage identity providers, from the dashboard or with
+    // `aspen-chat-server identity-providers` (`app::identity_provider`).
+    #[message_gen(no_events)]
+    IdentityProvider {
+        #[message_gen(id)]
+        id: IdentityProviderId,
+        name: String,
+        /// The issuer URL; `{issuer}/.well-known/openid-configuration` must name it. Fixed once
+        /// the provider is added: changing it is adding another provider.
+        #[message_gen(permanent)]
+        issuer: String,
+        /// Fixed once the provider is added, as `issuer` is.
+        #[message_gen(permanent)]
+        client_id: String,
+        /// The secret the provider gave this deployment; a change gives a new one. It is never
+        /// shown.
+        #[message_gen(secret = "updatable")]
+        client_secret: String,
+        /// Whether it offers sign-in; on when a provider is added without saying.
+        #[message_gen(
+            default = "create",
+            with = "crate::identity_provider::enabled_by_default"
+        )]
+        enabled: bool,
+        /// A first sign-in makes an account without a registration invite where one is required.
+        #[message_gen(default = "create")]
+        skip_invite: bool,
+        /// Every sign-in there counts as two factors, whatever it reports.
+        #[message_gen(default = "create")]
+        enforces_two_factor: bool,
+        /// An address it reports as verified becomes a new account's verified address. Off unless
+        /// given: a provider that marks any address verified would have mail sent to addresses
+        /// its users merely typed.
+        #[message_gen(default = "create")]
+        trust_email: bool,
+        #[message_gen(server_authoritative)]
+        created_at: chrono::DateTime<Utc>,
+        /// Accounts linked to it, counted up to 1001; show more than 1000 as "1000+".
+        #[message_gen(server_authoritative)]
+        linked_accounts: i64,
+    },
+    /// A deployment role.
+    // Kept in the dashboard by holders of Manage deployment roles (`app::deployment_role`); its
+    // holders hear `deploymentAccessChanged`, and a `user` update for `nameHue`, when it
+    // changes. `position` changes through `PUT /admin/role-order`.
+    #[message_gen(no_events)]
+    DeploymentRole {
+        #[message_gen(id)]
+        id: DeploymentRoleId,
+        /// Its rank: higher outranks lower, from 1.
+        #[message_gen(server_authoritative)]
+        position: i32,
+        name: String,
+        permissions: Vec<DeploymentPermission>,
+        /// The hue, 0 to 359, that holders' names are drawn in everywhere, over any community
+        /// role's, when this is the highest role they hold that has one; `null` for none.
+        hue: Option<i16>,
+    },
+    /// A voice server as operators see it.
+    // Registered from the dashboard by holders of Manage voice servers, or with
+    // `aspen-chat-server voice-servers` (`app::voice`).
+    #[message_gen(no_events)]
+    VoiceServer {
+        #[message_gen(id)]
+        id: VoiceServerId,
+        name: String,
+        /// The base URL clients open for signalling and measure latency against.
+        url: String,
+        /// The most participants the server carries at once.
+        capacity: i32,
+        /// Whether an operator lets it take calls. Changing it lifts any suspension.
+        #[message_gen(updatable)]
+        enabled: bool,
+        /// Until when it takes no new calls because enough distinct people failed to reach it;
+        /// absent when it is not suspended. It takes calls again on its own after that.
+        #[message_gen(server_authoritative)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schema(nullable = false)]
+        suspended_until: Option<chrono::DateTime<Utc>>,
+        /// Participants the server carried at its last report.
+        #[message_gen(server_authoritative)]
+        participants: i32,
+        /// When the server last reported its load; absent until it has reported once.
+        #[message_gen(server_authoritative)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schema(nullable = false)]
+        last_report_at: Option<chrono::DateTime<Utc>>,
+        /// What the voice server needs to sign in to NATS as itself: its user's entry for NATS's
+        /// `authorization { users = [...] }`, with `PASSWORD` to replace by one its operator
+        /// chooses and gives it under `[nats_user]`. Its id goes in its `voice_server.toml` too.
+        #[message_gen(server_authoritative)]
+        nats_user: String,
+    },
+    /// Another deployment this one knows.
+    // Added from the dashboard or the terminal (`POST /admin/federation/deployments`, whose body
+    // names the domain), or recorded on first contact (`app::federation::directory`).
+    #[message_gen(no_events, no_create)]
+    FederatedDeployment {
+        #[message_gen(id)]
+        #[schema(value_type = String)]
+        domain: crate::federation::Domain,
+        #[message_gen(server_authoritative)]
+        origin: crate::federation::Origin,
+        /// The administrator who added it; `null` when it was added from the terminal, recorded on
+        /// first contact, or its adder's account is gone.
+        #[message_gen(server_authoritative)]
+        added_by: Option<UserId>,
+        #[message_gen(server_authoritative)]
+        created_at: chrono::DateTime<Utc>,
+        /// What an administrator noted of it; `null` when nothing is.
+        #[message_gen(updatable)]
+        note: Option<String>,
+        /// The key pinned when it was first contacted, in unpadded base64url; `null` until then.
+        #[message_gen(server_authoritative)]
+        public_key: Option<String>,
+        #[message_gen(server_authoritative)]
+        public_key_fingerprint: Option<String>,
+        #[message_gen(server_authoritative)]
+        first_contact_at: Option<chrono::DateTime<Utc>>,
+        #[message_gen(server_authoritative)]
+        last_contact_at: Option<chrono::DateTime<Utc>>,
+        /// A key it presented other than the pinned one, refused until an administrator accepts
+        /// it.
+        #[message_gen(server_authoritative)]
+        offered_key: Option<String>,
+        #[message_gen(server_authoritative)]
+        offered_key_fingerprint: Option<String>,
+        #[message_gen(server_authoritative)]
+        offered_key_at: Option<chrono::DateTime<Utc>>,
+        /// Every list it is on, those not in force included.
+        #[message_gen(server_authoritative)]
+        lists: Vec<crate::federation::FederationList>,
+        /// Whether the gates admit it, as its own lists decide and the block lists of every
+        /// deployment whose host is its host or a parent of it, on any port.
+        #[message_gen(server_authoritative)]
+        admission: crate::federation::Admission,
+        /// The protocol it said it speaks when last contacted; `null` before any contact.
+        #[message_gen(server_authoritative)]
+        protocol: Option<crate::federation::Protocol>,
+        /// The software it said it runs, for people to read.
+        #[message_gen(server_authoritative)]
+        software: Option<crate::federation::Software>,
+        /// Whether it and this deployment speak a protocol version in common. One contacted before
+        /// it said which it speaks speaks the first version.
+        #[message_gen(server_authoritative)]
+        compatible: bool,
+    },
+    /// A newsletter post, as the dashboard shows it.
+    // Written and sent by holders of Send newsletters (`app::email::newsletter`).
+    #[message_gen(no_events)]
+    NewsletterPost {
+        #[message_gen(id)]
+        id: NewsletterPostId,
+        /// Up to 200 characters.
+        subject: String,
+        /// Markdown, up to 100000 characters.
+        body: String,
+        /// The body as the mail shows it.
+        #[message_gen(server_authoritative)]
+        html: String,
+        #[message_gen(server_authoritative)]
+        author: Option<UserId>,
+        #[message_gen(server_authoritative)]
+        created_at: chrono::DateTime<Utc>,
+        #[message_gen(server_authoritative)]
+        updated_at: chrono::DateTime<Utc>,
+        /// When it was sent; `null` while it is a draft.
+        #[message_gen(server_authoritative)]
+        sent_at: Option<chrono::DateTime<Utc>>,
+        #[message_gen(server_authoritative)]
+        sent_by: Option<UserId>,
+        /// When every subscriber's mail had been queued; `null` until then.
+        #[message_gen(server_authoritative)]
+        queued_at: Option<chrono::DateTime<Utc>>,
+        /// How many subscribers its mail has been queued for.
+        #[message_gen(server_authoritative)]
+        recipients: i64,
     },
 }
 

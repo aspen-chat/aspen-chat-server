@@ -1,0 +1,51 @@
+{
+  "type": "object",
+  "required": [
+    "id",
+    "name"
+  ],
+  "properties": {
+    "defaultChannel": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/ChannelId"
+        }
+      ]
+    },
+    "icon": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/IconId"
+        }
+      ]
+    },
+    "id": {
+      "$ref": "#/components/schemas/CommunityId"
+    },
+    "name": {
+      "type": "string"
+    },
+    "owner": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/UserId"
+        }
+      ]
+    },
+    "small": {
+      "type": "boolean"
+    },
+    "suppressJoinMessages": {
+      "type": "boolean"
+    }
+  }
+}

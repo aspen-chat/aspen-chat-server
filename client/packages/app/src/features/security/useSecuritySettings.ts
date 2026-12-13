@@ -2,8 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { useAspenClient } from "@/api/context";
 import * as api from "./api";
 
-/** The caller's security settings, loaded on mount and again after every change. */
-export function useSecuritySettings() {
+/**
+ * The caller's security settings, loaded on mount, again after every change made here (`reload`),
+ * and again whenever `changes` does: a count of changes announced from elsewhere.
+ */
+export function useSecuritySettings(changes = 0) {
   const client = useAspenClient();
   const [settings, setSettings] = useState<api.SecuritySettings | null>(null);
   const [failed, setFailed] = useState(false);
@@ -32,6 +35,6 @@ export function useSecuritySettings() {
     return () => {
       live = false;
     };
-  }, [client]);
+  }, [client, changes]);
   return { settings, failed, reload };
 }

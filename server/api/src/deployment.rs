@@ -4,12 +4,13 @@
 
 use crate::admin::AdminUser;
 use crate::error::{ApiResult, Problem};
-use crate::extract::{Created, Json, NoContent, Path, Query, double_option};
+use crate::extract::{Created, Json, NoContent, Path, Query};
 use crate::include::{Listed, Page};
+use crate::message_enum::DeploymentRole;
+use crate::message_enum::request::{DeploymentRoleCreateRequest, DeploymentRoleUpdateRequest};
 use crate::{API_PREFIX, TAG_ADMIN};
 use aspen_app::context::GlobalServerContext;
-use aspen_app::deployment::{DeploymentPermission, from_names, to_names};
-use aspen_app::deployment_role::DeploymentRoleRow;
+use aspen_app::deployment::{DeploymentPermission, from_names};
 use aspen_app::file_transfer::{FileTransferMode, FileTransferOutcome};
 use aspen_app::{self as app, ChannelId, CommunityId, DeploymentRoleId, UserId};
 use axum::extract::State;
@@ -22,32 +23,6 @@ pub type DeploymentRoleList = Listed<DeploymentRole>;
 pub type ModerationEntryPage = Page<ModerationEntry>;
 pub type FileOfferEntryPage = Page<FileOfferEntry>;
 pub type ChannelPage = Page<crate::message_enum::Channel>;
-
-/// A deployment role.
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DeploymentRole {
-    pub id: DeploymentRoleId,
-    pub name: String,
-    /// Its rank: higher outranks lower, from 1.
-    pub position: i32,
-    pub permissions: Vec<DeploymentPermission>,
-    /// The hue, 0 to 359, that holders' names are drawn in everywhere, over any community
-    /// role's, when this is the highest role they hold that has one.
-    pub hue: Option<i16>,
-}
-
-impl From<DeploymentRoleRow> for DeploymentRole {
-    fn from(row: DeploymentRoleRow) -> Self {
-        DeploymentRole {
-            id: row.id,
-            name: row.name,
-            position: row.position,
-            permissions: to_names(row.permissions),
-            hue: row.hue,
-        }
-    }
-}
 
 /// The deployment's roles, lowest first. Anyone with a deployment permission may read them.
 #[utoipa::path(
@@ -73,16 +48,6 @@ pub async fn list_deployment_roles(
             .map(DeploymentRole::from)
             .collect(),
     ))
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DeploymentRoleCreateRequest {
-    pub name: String,
-    pub permissions: Vec<DeploymentPermission>,
-    /// 0 to 359; absent for none.
-    #[serde(default)]
-    pub hue: Option<i16>,
 }
 
 /// Makes a deployment role, placed lowest. Takes Manage deployment roles; only permissions the
@@ -118,17 +83,6 @@ pub async fn create_deployment_role(
         format!("{API_PREFIX}/admin/roles/{}", role.id.0),
         DeploymentRole::from(role),
     ))
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DeploymentRoleUpdateRequest {
-    pub name: Option<String>,
-    pub permissions: Option<Vec<DeploymentPermission>>,
-    /// 0 to 359, or `null` to take the hue away.
-    #[serde(default, deserialize_with = "double_option")]
-    #[schema(nullable)]
-    pub hue: Option<Option<i16>>,
 }
 
 /// Renames a deployment role below the caller's highest, or changes its permissions or hue;
@@ -328,7 +282,6 @@ impl From<app::moderation_log::ModerationEntry> for ModerationEntry {
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
-#[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct ModerationLogQuery {
     /// Continue after the page whose `nextCursor` this is.
@@ -410,7 +363,6 @@ pub struct FileTransferEntry {
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
-#[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct FileTransferLogQuery {
     /// Continue after the page whose `nextCursor` this is, read with the same `filter[user]`.

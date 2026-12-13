@@ -1,0 +1,5 @@
+error: server_authoritative implies permanent, you don't need both
+ --> tests/refusals/permanent_server_authoritative.rs:8:9
+  |
+8 |         #[message_gen(permanent, server_authoritative)]
+  |         ^

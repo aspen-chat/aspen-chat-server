@@ -1,0 +1,5 @@
+error: must be "client_authoritative" or unspecified for default server authority
+ --> tests/refusals/id_bad_value.rs:6:28
+  |
+6 |         #[message_gen(id = "server")]
+  |                            ^^^^^^^^

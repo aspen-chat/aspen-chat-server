@@ -1,0 +1,67 @@
+{
+  "type": "object",
+  "description": "Wire-level representation of an attachment. Clients fetch the bytes themselves from the\nanonymous-read endpoint behind `downloadUrl`.",
+  "required": [
+    "id",
+    "fileName",
+    "mimeType",
+    "downloadUrl"
+  ],
+  "properties": {
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "What a picture or video shows, in its uploader's words, for readers who cannot see\nit, at most `app::attachment::DESCRIPTION_MAX_CHARS` characters; absent from a record\nwhen it has none, and `null` or blank in a change clears it. Apps give it as the\nattachment's text alternative."
+    },
+    "downloadUrl": {
+      "type": "string"
+    },
+    "fileName": {
+      "type": "string"
+    },
+    "height": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32",
+      "minimum": 0
+    },
+    "id": {
+      "$ref": "#/components/schemas/AttachmentId"
+    },
+    "inline": {
+      "type": "boolean",
+      "description": "Whether `downloadUrl` serves the file for showing in place, as its own type: true for\nthe kinds browsers show without running anything (`app::attachment::INLINE_TYPES`),\nfalse for the rest, an SVG among them, which it serves to be saved. Apps show a file\nthat is not inline in place only through its `preview`, and offer it to save until it\nhas one. Absent from a deployment that predates it, and true."
+    },
+    "mimeType": {
+      "type": "string"
+    },
+    "preview": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/AttachmentPreview",
+          "description": "A smaller copy of a picture, SVG, or video, made by the server for showing it inline,\nwhere one was made and is worth having (`app::attachment::preview`); absent otherwise,\nand until it is made, which `attachmentPreviewed` announces. The original, at\n`downloadUrl`, is what is saved, and what is shown at full size when it is `inline`;\nan SVG's preview is drawn at the SVG's own size, fitted within the preview box, and is\nwhat is shown of it at full size too."
+        }
+      ]
+    },
+    "spoiler": {
+      "type": "boolean",
+      "description": "Whether apps hide it, pictures and text alike, until each reader reveals it, as its\nuploader chose. Absent from a deployment that predates it, and false."
+    },
+    "width": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32",
+      "description": "A picture's size in pixels as its uploader measured it, both or neither, so a reader\ncan make room for it before it loads.",
+      "minimum": 0
+    }
+  }
+}

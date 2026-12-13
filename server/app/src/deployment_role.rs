@@ -32,6 +32,18 @@ pub struct DeploymentRoleRow {
     pub hue: Option<i16>,
 }
 
+impl From<DeploymentRoleRow> for aspen_wire::message_enum::DeploymentRole {
+    fn from(row: DeploymentRoleRow) -> Self {
+        Self {
+            id: row.id,
+            name: row.name,
+            position: row.position,
+            permissions: crate::deployment::to_names(row.permissions),
+            hue: row.hue,
+        }
+    }
+}
+
 /// The longest a deployment role's name may be, in characters.
 pub const MAX_ROLE_NAME_CHARS: usize = 64;
 

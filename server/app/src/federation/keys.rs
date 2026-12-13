@@ -319,8 +319,8 @@ pub async fn document(state: &GlobalServerContext) -> crate::Result<Option<Deplo
         keys: keys.into_iter().map(DocumentKey::from).collect(),
         users: (&policy.users).into(),
         bots: (&policy.bots).into(),
-        protocol: Protocol::with_plugins(&state.plugins),
-        software: Some(Software::ours()),
+        protocol: super::protocol::with_plugins(&state.plugins),
+        software: Some(super::protocol::our_software()),
     }))
 }
 

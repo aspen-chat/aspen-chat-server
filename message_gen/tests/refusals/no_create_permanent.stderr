@@ -1,0 +1,5 @@
+error: with no_create there is no create request to carry a secret or permanent field; a field clients never set is server_authoritative
+ --> tests/refusals/no_create_permanent.rs:9:9
+  |
+9 |         #[message_gen(permanent)]
+  |         ^

@@ -1,0 +1,55 @@
+{
+  "type": "object",
+  "required": [
+    "id",
+    "community",
+    "position",
+    "everyone",
+    "name",
+    "permissions"
+  ],
+  "properties": {
+    "bot": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/UserId"
+        }
+      ]
+    },
+    "community": {
+      "$ref": "#/components/schemas/CommunityId"
+    },
+    "everyone": {
+      "type": "boolean"
+    },
+    "hoist": {
+      "type": "boolean"
+    },
+    "hue": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32"
+    },
+    "id": {
+      "$ref": "#/components/schemas/RoleId"
+    },
+    "name": {
+      "type": "string"
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/Permission"
+      }
+    },
+    "position": {
+      "type": "integer",
+      "format": "int32"
+    }
+  }
+}

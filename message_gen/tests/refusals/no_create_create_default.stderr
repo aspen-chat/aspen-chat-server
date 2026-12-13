@@ -1,0 +1,5 @@
+error: with no_create there is no create request for default = "create" to concern
+ --> tests/refusals/no_create_create_default.rs:9:9
+  |
+9 |         #[message_gen(default = "create")]
+  |         ^

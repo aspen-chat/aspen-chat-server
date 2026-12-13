@@ -1,0 +1,5 @@
+error: with names the function a default comes from, as a path in text
+ --> tests/refusals/with_not_text.rs:8:39
+  |
+8 |         #[message_gen(default, with = on)]
+  |                                       ^^

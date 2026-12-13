@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "required": [
+    "question",
+    "options",
+    "multipleChoice",
+    "allowWriteIns",
+    "anonymous",
+    "durationSeconds"
+  ],
+  "properties": {
+    "allowWriteIns": {
+      "type": "boolean"
+    },
+    "anonymous": {
+      "type": "boolean"
+    },
+    "durationSeconds": {
+      "type": "integer",
+      "format": "int32",
+      "minimum": 0
+    },
+    "multipleChoice": {
+      "type": "boolean"
+    },
+    "options": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/PollOption"
+      }
+    },
+    "question": {
+      "type": "string"
+    }
+  }
+}

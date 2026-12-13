@@ -1,0 +1,5 @@
+error: must be "mutable" or unspecified for a field that never changes after creation
+ --> tests/refusals/server_authoritative_bad_value.rs:8:46
+  |
+8 |         #[message_gen(server_authoritative = "server_mutable")]
+  |                                              ^^^^^^^^^^^^^^^^

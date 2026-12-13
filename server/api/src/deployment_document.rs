@@ -40,7 +40,7 @@ impl PublishedDocument {
 
 /// A document to publish in place of the one published before.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct PublishDocumentRequest {
     /// Markdown, not blank, and at most 65,536 characters.
     pub body: String,

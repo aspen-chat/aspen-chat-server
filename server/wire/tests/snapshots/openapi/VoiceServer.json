@@ -1,0 +1,53 @@
+{
+  "type": "object",
+  "description": "A voice server as operators see it.",
+  "required": [
+    "id",
+    "participants",
+    "natsUser",
+    "name",
+    "url",
+    "capacity",
+    "enabled"
+  ],
+  "properties": {
+    "capacity": {
+      "type": "integer",
+      "format": "int32",
+      "description": "The most participants the server carries at once."
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "Whether an operator lets it take calls. Changing it lifts any suspension."
+    },
+    "id": {
+      "$ref": "#/components/schemas/VoiceServerId"
+    },
+    "lastReportAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the server last reported its load; absent until it has reported once."
+    },
+    "name": {
+      "type": "string"
+    },
+    "natsUser": {
+      "type": "string",
+      "description": "What the voice server needs to sign in to NATS as itself: its user's entry for NATS's\n`authorization { users = [...] }`, with `PASSWORD` to replace by one its operator\nchooses and gives it under `[nats_user]`. Its id goes in its `voice_server.toml` too."
+    },
+    "participants": {
+      "type": "integer",
+      "format": "int32",
+      "description": "Participants the server carried at its last report."
+    },
+    "suspendedUntil": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Until when it takes no new calls because enough distinct people failed to reach it;\nabsent when it is not suspended. It takes calls again on its own after that."
+    },
+    "url": {
+      "type": "string",
+      "description": "The base URL clients open for signalling and measure latency against."
+    }
+  }
+}

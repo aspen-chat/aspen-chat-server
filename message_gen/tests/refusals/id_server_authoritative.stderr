@@ -1,0 +1,5 @@
+error: ids are implicitly server_authoritative, do not explicitly declare them server_authoritative. If you want a client_authoritative id then you can do so with `id = "client_authoritative"
+ --> tests/refusals/id_server_authoritative.rs:6:9
+  |
+6 |         #[message_gen(id, server_authoritative)]
+  |         ^

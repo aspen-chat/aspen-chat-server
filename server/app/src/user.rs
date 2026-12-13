@@ -81,6 +81,31 @@ pub struct UserChangeset {
     pub status_emoji: Option<Option<String>>,
 }
 
+impl UserChangeset {
+    /// Whether it changes nothing, which Diesel cannot write as an update: a patch that is empty,
+    /// or names only fields this server does not know, which it ignores.
+    pub fn is_empty(&self) -> bool {
+        let Self {
+            name,
+            icon,
+            password_hash,
+            display_name,
+            pronouns,
+            bio,
+            status_text,
+            status_emoji,
+        } = self;
+        name.is_none()
+            && icon.is_none()
+            && password_hash.is_none()
+            && display_name.is_none()
+            && pronouns.is_none()
+            && bio.is_none()
+            && status_text.is_none()
+            && status_emoji.is_none()
+    }
+}
+
 /// Loads the user with their presence answered as `offline`: who may learn it depends on who
 /// asks (`app::user_status::statuses_for`), which loading by id does not know. `read_user`
 /// gives it as the caller may see it.
@@ -591,18 +616,30 @@ pub async fn apply_profile_update(
                 Some(None) => (Some(None), Some(None)),
                 Some(Some(status)) => (Some(Some(status.text.clone())), Some(status.emoji.clone())),
             };
+            let changes = UserChangeset {
+                name: rename.clone(),
+                icon: command.icon,
+                password_hash: None,
+                display_name: command.display_name.clone(),
+                pronouns: command.pronouns.clone(),
+                bio: command.bio.clone(),
+                status_text,
+                status_emoji,
+            };
+            let live = user::id.eq(id).and(user::deleted_at.is_null());
+            if changes.is_empty() {
+                return Ok(User {
+                    user_pg: user::table
+                        .select(UserPg::as_select())
+                        .filter(live)
+                        .first(conn.as_mut())
+                        .await?,
+                    online_status: UserOnlineStatus::Offline,
+                });
+            }
             let Some(user_pg) = diesel::update(user::table)
-                .set(UserChangeset {
-                    name: rename.clone(),
-                    icon: command.icon,
-                    password_hash: None,
-                    display_name: command.display_name.clone(),
-                    pronouns: command.pronouns.clone(),
-                    bio: command.bio.clone(),
-                    status_text,
-                    status_emoji,
-                })
-                .filter(user::id.eq(id).and(user::deleted_at.is_null()))
+                .set(changes)
+                .filter(live)
                 .returning(UserPg::as_select())
                 .load(conn.as_mut())
                 .await?

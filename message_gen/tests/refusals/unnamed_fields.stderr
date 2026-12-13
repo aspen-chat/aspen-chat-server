@@ -1,0 +1,5 @@
+error: expected all enum variants to use named fields, Thing does not use named fields
+ --> tests/refusals/unnamed_fields.rs:5:5
+  |
+5 |     Thing(u32),
+  |     ^^^^^

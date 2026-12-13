@@ -1,0 +1,29 @@
+{
+  "type": "object",
+  "required": [
+    "channel",
+    "role",
+    "allow",
+    "deny"
+  ],
+  "properties": {
+    "allow": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/Permission"
+      }
+    },
+    "channel": {
+      "$ref": "#/components/schemas/ChannelId"
+    },
+    "deny": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/Permission"
+      }
+    },
+    "role": {
+      "$ref": "#/components/schemas/RoleId"
+    }
+  }
+}

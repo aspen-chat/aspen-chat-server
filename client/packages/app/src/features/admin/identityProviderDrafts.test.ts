@@ -1,8 +1,8 @@
-import type { IdentityProviderSettings } from "@aspen/protocol";
+import type { IdentityProvider } from "@aspen/protocol";
 import { describe, expect, it } from "vitest";
 import { createRequest, draftOf, NEW_PROVIDER, providerPatch } from "./identityProviderDrafts";
 
-const saved: IdentityProviderSettings = {
+const saved: IdentityProvider = {
   id: "0190f0a0-0000-7000-8000-0000000000aa",
   name: "Example Corp",
   issuer: "https://idp.example.org/realms/staff",

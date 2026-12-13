@@ -1,0 +1,31 @@
+{
+  "type": "object",
+  "properties": {
+    "defaultChannel": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/ChannelId"
+        }
+      ]
+    },
+    "icon": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/IconId"
+        }
+      ]
+    },
+    "name": {
+      "type": "string"
+    },
+    "suppressJoinMessages": {
+      "type": "boolean"
+    }
+  }
+}

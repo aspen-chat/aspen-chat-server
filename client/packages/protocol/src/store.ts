@@ -417,6 +417,7 @@ export class RecordStore {
   #openReports: number | undefined = undefined;
   #reportsChanges = 0;
   #emailChanges = 0;
+  #securityChanges = 0;
   /** Each channel's window, the one shown longest ago first (`#trimWindows`). */
   readonly #windows = new Map<string, MessageWindow>();
   /**
@@ -1864,6 +1865,14 @@ export class RecordStore {
    */
   get emailChanges(): number {
     return this.#emailChanges;
+  }
+
+  /**
+   * Topic `security`: counts every change to what the caller's security settings show
+   * (`securityChanged`), for the screen showing them to read them again.
+   */
+  get securityChanges(): number {
+    return this.#securityChanges;
   }
 
   /** Records how many report cases are open, from a read or a `reportsChanged` event. */
@@ -3368,6 +3377,11 @@ export class RecordStore {
           this.#emailChanges += 1;
           this.#touch("email");
           break;
+        case "securityChanged":
+          // What changed stays out of the stream; whoever shows the settings reads them again.
+          this.#securityChanges += 1;
+          this.#touch("security");
+          break;
         case "accountBanned":
           // The stream closes after this, and the sign-in with it; nothing here to keep.
           break;
@@ -3696,6 +3710,7 @@ export class RecordStore {
       case "reportsChanged":
       case "savedMessageChanged":
       case "scheduledMessageChanged":
+      case "securityChanged":
       case "signInsEnded":
       case "threadFollowChanged":
       case "user":

@@ -1042,20 +1042,6 @@ pub async fn unpin_message(
     Ok(NoContent)
 }
 
-/// A new description or spoiler mark for one of a message's files. Absent fields are left as
-/// they are; `null` clears the description.
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MessageAttachmentUpdateRequest {
-    /// What the file shows, for those who cannot see it; at most 1500 characters.
-    #[serde(default, deserialize_with = "crate::extract::double_option")]
-    pub description: Option<Option<String>>,
-    /// Whether apps cover the file until each reader reveals it.
-    #[serde(default)]
-    #[schema(nullable = false)]
-    pub spoiler: Option<bool>,
-}
-
 /// Changes the description or spoiler mark of one of the caller's own message's files, as an
 /// edit of the message: plugins decide it as they decide one, the message is marked edited,
 /// and its channel hears `attachmentChanged`. A new or different description, or a spoiler
@@ -1081,7 +1067,7 @@ pub async fn update_message_attachment(
     State(state): State<GlobalServerContext>,
     SessionUser { user, .. }: SessionUser,
     Path((message, attachment)): Path<(MessageId, AttachmentId)>,
-    Json(request): Json<MessageAttachmentUpdateRequest>,
+    Json(request): Json<crate::message_enum::request::AttachmentUpdateRequest>,
 ) -> ApiResult<Json<Message>> {
     let edit = app::message::Edit {
         content: None,

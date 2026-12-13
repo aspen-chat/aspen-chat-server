@@ -2,6 +2,10 @@
 //! `message_enum`: the records, the request bodies, and the server events, with the IDs and the
 //! types the records hold, and how each is stored in the database.
 
+// `message_gen` names what it needs from this crate as `::aspen_wire::…`, which then resolves
+// here as it does in every crate that uses its attributes.
+extern crate self as aspen_wire;
+
 // The catalogue `t!` reads, which `aspen_locale` holds.
 use aspen_locale::{_rust_i18n_try_translate, t};
 use diesel::deserialize::FromSql;
@@ -26,7 +30,9 @@ pub mod bulk_ban;
 pub mod channel;
 pub mod deployment;
 pub mod ephemeral;
+pub mod federation;
 pub mod held;
+pub mod identity_provider;
 pub mod job;
 pub mod link_preview;
 pub mod mention;
@@ -252,6 +258,13 @@ id_type!(IdentityProviderId);
 id_type!(UserIdentityId);
 // A bulk ban (`app::bulk_ban`), the id of the job that carries it out.
 id_type!(BulkBanId);
+
+pub use message_gen::merge_patch;
+
+/// A request body that is a JSON Merge Patch built by the rules `message_gen` holds: every
+/// `{Entity}UpdateRequest` it generates, and every struct `#[merge_patch]` makes. Implemented by
+/// those alone, so naming it as a bound (`api::hand_written`) proves a body follows the rules.
+pub trait MergePatch {}
 
 /// Deserializes `Option<Option<T>>` for JSON Merge Patch fields. Plain serde folds a JSON `null`
 /// into the outer `None`, which would make "clear this field" indistinguishable from "leave it

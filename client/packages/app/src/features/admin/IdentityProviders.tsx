@@ -1,4 +1,4 @@
-import type { IdentityProviderSettings } from "@aspen/protocol";
+import type { IdentityProvider } from "@aspen/protocol";
 import { CopyIcon } from "@phosphor-icons/react";
 import { useCallback, useRef, useState } from "react";
 import { Button, FieldError, Form, Input, Label, Text, TextField } from "react-aria-components";
@@ -133,7 +133,7 @@ function ProviderRow({
   provider,
   onChanged,
 }: {
-  provider: IdentityProviderSettings;
+  provider: IdentityProvider;
   onChanged: () => void;
 }) {
   const m = useMessages();

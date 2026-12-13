@@ -7,7 +7,6 @@
 use crate::admin::AdminUser;
 use crate::auth::{LoginResponse, SessionUser};
 use crate::error::{ApiError, ApiResult, Problem, ProblemCode};
-use crate::extract::double_option;
 use crate::extract::{Created, Json, NoContent, Path, Query};
 use crate::include::Listed;
 use crate::{API_PREFIX, TAG_ADMIN, TAG_AUTH, TAG_ICONS, TAG_USERS};
@@ -19,7 +18,11 @@ use aspen_app::federation::{
     self, ContactOutcome, DeploymentDocument, Direction, Domain, FederationList, Gate, Gates,
     Origin, Subject,
 };
-use aspen_app::{self as app, IconId, UserId, deployment::DeploymentPermission};
+use aspen_app::{self as app, IconId, deployment::DeploymentPermission};
+use aspen_wire::federation::Admission;
+use aspen_wire::merge_patch;
+use aspen_wire::message_enum::FederatedDeployment;
+use aspen_wire::message_enum::request::FederatedDeploymentUpdateRequest;
 use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -126,26 +129,26 @@ async fn overview(state: &GlobalServerContext) -> ApiResult<FederationOverview> 
         bots_shared_list: policy.bots.shared_list,
         users_immigration_invite_required: policy.users.immigration_invite_required,
         bots_immigration_invite_required: policy.bots.immigration_invite_required,
-        lists_in_force: FederationList::all_in_force(&policy),
+        lists_in_force: federation::policy::lists_in_force(&policy),
         document: federation::document(state).await?,
-        protocol: Protocol::with_plugins(&state.plugins),
-        software: Software::ours(),
+        protocol: app::federation::protocol::with_plugins(&state.plugins),
+        software: app::federation::protocol::our_software(),
     })
 }
 
 /// A change to the gates. An absent field is unchanged.
-#[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[merge_patch]
+#[derive(Debug)]
 pub struct FederationUpdateRequest {
-    pub users_emigration: Option<Gate>,
-    pub users_immigration: Option<Gate>,
+    pub users_emigration: Gate,
+    pub users_immigration: Gate,
     /// Both of users' gates must then read the same kind of list.
-    pub users_shared_list: Option<bool>,
-    pub users_immigration_invite_required: Option<bool>,
-    pub bots_emigration: Option<Gate>,
-    pub bots_immigration: Option<Gate>,
-    pub bots_shared_list: Option<bool>,
-    pub bots_immigration_invite_required: Option<bool>,
+    pub users_shared_list: bool,
+    pub users_immigration_invite_required: bool,
+    pub bots_emigration: Gate,
+    pub bots_immigration: Gate,
+    pub bots_shared_list: bool,
+    pub bots_immigration_invite_required: bool,
 }
 
 impl From<FederationUpdateRequest> for SettingsChange {
@@ -189,103 +192,53 @@ pub async fn update_federation(
     Ok(Json(overview(&state).await?))
 }
 
-/// Who may cross between this deployment and another, as the gates and its lists decide now.
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct Admission {
-    /// This deployment's users may use it.
-    pub users_emigration: bool,
-    /// Its users may use this deployment.
-    pub users_immigration: bool,
-    pub bots_emigration: bool,
-    pub bots_immigration: bool,
-}
-
-/// Another deployment this one knows.
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct FederatedDeployment {
-    #[schema(value_type = String)]
-    pub domain: Domain,
-    pub origin: Origin,
-    /// The administrator who added it; `null` when it was added from the terminal, recorded on
-    /// first contact, or its adder's account is gone.
-    pub added_by: Option<UserId>,
-    pub created_at: DateTime<Utc>,
-    pub note: Option<String>,
-    /// The key pinned when it was first contacted, in unpadded base64url; `null` until then.
-    pub public_key: Option<String>,
-    pub public_key_fingerprint: Option<String>,
-    pub first_contact_at: Option<DateTime<Utc>>,
-    pub last_contact_at: Option<DateTime<Utc>>,
-    /// A key it presented other than the pinned one, refused until an administrator accepts
-    /// it.
-    pub offered_key: Option<String>,
-    pub offered_key_fingerprint: Option<String>,
-    pub offered_key_at: Option<DateTime<Utc>>,
-    /// Every list it is on, those not in force included.
-    pub lists: Vec<FederationList>,
-    /// Whether the gates admit it, as its own lists decide and the block lists of every
-    /// deployment whose host is its host or a parent of it, on any port.
-    pub admission: Admission,
-    /// The protocol it said it speaks when last contacted; `null` before any contact.
-    pub protocol: Option<Protocol>,
-    /// The software it said it runs, for people to read.
-    pub software: Option<Software>,
-    /// Whether it and this deployment speak a protocol version in common. One contacted before
-    /// it said which it speaks speaks the first version.
-    pub compatible: bool,
-}
-
-impl FederatedDeployment {
-    fn new(state: &GlobalServerContext, listed: federation::Listed) -> Self {
-        let policy = state.settings().federation;
-        let admits =
-            |subject, direction| federation::admits(&policy, subject, direction, &listed.deciding);
-        let admission = Admission {
-            users_emigration: admits(Subject::Users, Direction::Emigration),
-            users_immigration: admits(Subject::Users, Direction::Immigration),
-            bots_emigration: admits(Subject::Bots, Direction::Emigration),
-            bots_immigration: admits(Subject::Bots, Direction::Immigration),
-        };
-        let d = listed.deployment;
-        let protocol = d.protocol();
-        let compatible = protocol
-            .clone()
-            .unwrap_or_default()
-            .common_version(&Protocol::ours())
-            .is_some();
-        let software = d.software_name.clone().map(|name| Software {
-            name,
-            version: d.software_version.clone().unwrap_or_default(),
-        });
-        let encode = |key: &Option<Vec<u8>>| key.as_ref().map(|k| URL_SAFE_NO_PAD.encode(k));
-        let print = |key: &Option<Vec<u8>>| key.as_deref().map(federation::fingerprint);
-        FederatedDeployment {
-            public_key: encode(&d.public_key),
-            public_key_fingerprint: print(&d.public_key),
-            offered_key: encode(&d.offered_key),
-            offered_key_fingerprint: print(&d.offered_key),
-            domain: d.domain,
-            origin: d.origin,
-            added_by: d.added_by,
-            created_at: d.created_at,
-            note: d.note,
-            first_contact_at: d.first_contact_at,
-            last_contact_at: d.last_contact_at,
-            offered_key_at: d.offered_key_at,
-            lists: listed.lists,
-            admission,
-            protocol,
-            software,
-            compatible,
-        }
+/// The record of a deployment in the directory, judged by the gates as they stand.
+fn record(state: &GlobalServerContext, listed: federation::Listed) -> FederatedDeployment {
+    let policy = state.settings().federation;
+    let admits =
+        |subject, direction| federation::admits(&policy, subject, direction, &listed.deciding);
+    let admission = Admission {
+        users_emigration: admits(Subject::Users, Direction::Emigration),
+        users_immigration: admits(Subject::Users, Direction::Immigration),
+        bots_emigration: admits(Subject::Bots, Direction::Emigration),
+        bots_immigration: admits(Subject::Bots, Direction::Immigration),
+    };
+    let d = listed.deployment;
+    let protocol = d.protocol();
+    let compatible = protocol
+        .clone()
+        .unwrap_or_default()
+        .common_version(&Protocol::ours())
+        .is_some();
+    let software = d.software_name.clone().map(|name| Software {
+        name,
+        version: d.software_version.clone().unwrap_or_default(),
+    });
+    let encode = |key: &Option<Vec<u8>>| key.as_ref().map(|k| URL_SAFE_NO_PAD.encode(k));
+    let print = |key: &Option<Vec<u8>>| key.as_deref().map(federation::fingerprint);
+    FederatedDeployment {
+        public_key: encode(&d.public_key),
+        public_key_fingerprint: print(&d.public_key),
+        offered_key: encode(&d.offered_key),
+        offered_key_fingerprint: print(&d.offered_key),
+        domain: d.domain,
+        origin: d.origin,
+        added_by: d.added_by,
+        created_at: d.created_at,
+        note: d.note,
+        first_contact_at: d.first_contact_at,
+        last_contact_at: d.last_contact_at,
+        offered_key_at: d.offered_key_at,
+        lists: listed.lists,
+        admission,
+        protocol,
+        software,
+        compatible,
     }
 }
 
 /// A page of the directory.
 #[derive(Debug, Default, Deserialize, IntoParams)]
-#[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct DeploymentListQuery {
     /// Only those whose domain contains this, ignoring case; at most
@@ -337,14 +290,14 @@ pub async fn list_deployments(
     .await?;
     Ok(Json(
         page.into_iter()
-            .map(|listed| FederatedDeployment::new(&state, listed))
+            .map(|listed| record(&state, listed))
             .collect(),
     ))
 }
 
 /// A deployment to add.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct FederatedDeploymentCreateRequest {
     /// Its domain, with `:port` when it is not served on 443.
     pub domain: String,
@@ -399,7 +352,7 @@ pub async fn add_deployment(
             "{API_PREFIX}/admin/federation/deployments/{}",
             url::form_urlencoded::byte_serialize(domain.as_str().as_bytes()).collect::<String>()
         ),
-        FederatedDeployment::new(&state, listed),
+        record(&state, listed),
     ))
 }
 
@@ -430,16 +383,7 @@ pub async fn get_deployment(
         .await
         .map_err(app::Error::from)?;
     let listed = federation::get(conn.as_mut(), &domain).await?;
-    Ok(Json(FederatedDeployment::new(&state, listed)))
-}
-
-/// A change to a deployment's entry.
-#[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FederatedDeploymentUpdateRequest {
-    /// `null` clears it.
-    #[serde(default, deserialize_with = "double_option")]
-    pub note: Option<Option<String>>,
+    Ok(Json(record(&state, listed)))
 }
 
 #[utoipa::path(
@@ -474,7 +418,7 @@ pub async fn update_deployment(
         Some(note) => federation::set_note(conn.as_mut(), &domain, note).await?,
         None => federation::get(conn.as_mut(), &domain).await?,
     };
-    Ok(Json(FederatedDeployment::new(&state, listed)))
+    Ok(Json(record(&state, listed)))
 }
 
 /// Forgets a deployment: its pinned key and the lists it is on. If it is contacted again, its
@@ -560,13 +504,13 @@ pub async fn contact_deployment(
     tracing::info!(%domain, ?outcome, admin = %session.user.id.0, "contacted a deployment");
     Ok(Json(ContactResult {
         outcome,
-        deployment: FederatedDeployment::new(&state, listed),
+        deployment: record(&state, listed),
     }))
 }
 
 /// The key being accepted.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct AcceptKeyRequest {
     /// The offered key the administrator was shown, in unpadded base64url; a different key
     /// offered since is not accepted.
@@ -610,7 +554,7 @@ pub async fn accept_key(
         .map_err(app::Error::from)?;
     let listed = federation::accept_key(conn.as_mut(), &domain, &key).await?;
     tracing::warn!(%domain, admin = %session.user.id.0, "accepted a deployment's new key");
-    Ok(Json(FederatedDeployment::new(&state, listed)))
+    Ok(Json(record(&state, listed)))
 }
 
 /// Puts a known deployment on a list. Any list may be edited; only those the gates put in force
@@ -654,7 +598,7 @@ pub async fn add_to_list(
     } else {
         StatusCode::OK
     };
-    Ok((status, Json(FederatedDeployment::new(&state, listed))))
+    Ok((status, Json(record(&state, listed))))
 }
 
 /// Takes a deployment off a list. Taking one off a list it is not on is not an error. Users
@@ -692,7 +636,7 @@ pub async fn remove_from_list(
 
 /// Where to sign in abroad.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct AssertionRequest {
     /// The deployment to sign in at: its domain, with `:port` when it is not served on 443.
     pub audience: String,

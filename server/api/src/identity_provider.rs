@@ -14,8 +14,12 @@ use aspen_app as app;
 use aspen_app::context::GlobalServerContext;
 use aspen_app::identity_provider::flow::{self, Claim, Purpose};
 use aspen_app::identity_provider::identity::IdentitySummary;
-use aspen_app::identity_provider::{self as providers, ProviderSettings};
+use aspen_app::identity_provider::{self as providers};
 use aspen_app::{IdentityProviderId, UserIdentityId};
+use aspen_wire::message_enum::IdentityProvider;
+use aspen_wire::message_enum::request::{
+    IdentityProviderCreateRequest, IdentityProviderUpdateRequest,
+};
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -369,47 +373,10 @@ pub async fn unlink_identity(
     Ok(NoContent)
 }
 
-/// A provider as its administrators see it. The client secret is never shown.
-#[derive(Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct IdentityProviderSettings {
-    pub id: IdentityProviderId,
-    pub name: String,
-    pub issuer: String,
-    pub client_id: String,
-    pub enabled: bool,
-    /// A first sign-in makes an account without a registration invite where one is required.
-    pub skip_invite: bool,
-    /// Every sign-in there counts as two factors, whatever it reports.
-    pub enforces_two_factor: bool,
-    /// An address it reports as verified becomes a new account's verified address.
-    pub trust_email: bool,
-    pub created_at: DateTime<Utc>,
-    /// Accounts linked to it, counted up to 1001; show more than 1000 as "1000+".
-    pub linked_accounts: i64,
-}
-
-impl From<ProviderSettings> for IdentityProviderSettings {
-    fn from(settings: ProviderSettings) -> Self {
-        Self {
-            id: settings.id,
-            name: settings.name,
-            issuer: settings.issuer,
-            client_id: settings.client_id,
-            enabled: settings.enabled,
-            skip_invite: settings.skip_invite,
-            enforces_two_factor: settings.enforces_two_factor,
-            trust_email: settings.trust_email,
-            created_at: settings.created_at,
-            linked_accounts: settings.linked_accounts,
-        }
-    }
-}
-
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentityProviderList {
-    pub providers: Vec<IdentityProviderSettings>,
+    pub providers: Vec<IdentityProvider>,
     /// The redirect URI to register at each provider.
     pub redirect_uri: String,
     /// The back-channel logout URI to register at each provider that offers it.
@@ -450,32 +417,6 @@ pub async fn list_providers(
     }))
 }
 
-/// Only this deployment's own dashboard and terminal send it.
-#[derive(Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct IdentityProviderCreateRequest {
-    pub name: String,
-    /// The issuer URL; `{issuer}/.well-known/openid-configuration` must name it.
-    pub issuer: String,
-    pub client_id: String,
-    pub client_secret: String,
-    #[serde(default = "enabled_by_default")]
-    pub enabled: bool,
-    #[serde(default)]
-    pub skip_invite: bool,
-    #[serde(default)]
-    pub enforces_two_factor: bool,
-    /// Whether an address it reports as verified becomes a new account's verified address. Off
-    /// unless given: a provider that marks any address verified would have mail sent to
-    /// addresses its users merely typed.
-    #[serde(default)]
-    pub trust_email: bool,
-}
-
-fn enabled_by_default() -> bool {
-    true
-}
-
 /// Adds a provider, once its discovery document names the issuer given. Needs Manage identity
 /// providers.
 #[utoipa::path(
@@ -484,7 +425,7 @@ fn enabled_by_default() -> bool {
     tag = TAG_ADMIN,
     security(("bearerAuth" = [])),
     responses(
-        (status = CREATED, body = IdentityProviderSettings, headers(("Location" = String, description = "URL of the provider"))),
+        (status = CREATED, body = IdentityProvider, headers(("Location" = String, description = "URL of the provider"))),
         (status = BAD_REQUEST, description = "`badRequest` or `validation`", body = Problem),
         (status = UNAUTHORIZED, body = Problem),
         (status = FORBIDDEN, description = "`adminRequired`, or `forbidden` without Manage identity providers", body = Problem),
@@ -497,7 +438,7 @@ pub async fn create_provider(
     State(state): State<GlobalServerContext>,
     AdminUser(_session, access): AdminUser,
     Json(request): Json<IdentityProviderCreateRequest>,
-) -> ApiResult<Created<IdentityProviderSettings>> {
+) -> ApiResult<Created<IdentityProvider>> {
     let added = providers::add(
         &state,
         &access,
@@ -519,19 +460,6 @@ pub async fn create_provider(
     ))
 }
 
-/// Only this deployment's own dashboard sends it. Absent fields are unchanged.
-#[derive(Deserialize, ToSchema, Default)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct IdentityProviderUpdateRequest {
-    pub name: Option<String>,
-    /// A new secret; the old is never shown.
-    pub client_secret: Option<String>,
-    pub enabled: Option<bool>,
-    pub skip_invite: Option<bool>,
-    pub enforces_two_factor: Option<bool>,
-    pub trust_email: Option<bool>,
-}
-
 /// Changes a provider's name, secret, or choices. Its issuer and client id are fixed once it is
 /// added; changing either is adding another provider. Needs Manage identity providers.
 #[utoipa::path(
@@ -541,7 +469,7 @@ pub struct IdentityProviderUpdateRequest {
     params(("provider" = IdentityProviderId, Path)),
     security(("bearerAuth" = [])),
     responses(
-        (status = OK, body = IdentityProviderSettings),
+        (status = OK, body = IdentityProvider),
         (status = BAD_REQUEST, description = "`badRequest` or `validation`", body = Problem),
         (status = UNAUTHORIZED, body = Problem),
         (status = FORBIDDEN, description = "`adminRequired`, or `forbidden` without Manage identity providers", body = Problem),
@@ -554,7 +482,7 @@ pub async fn update_provider(
     AdminUser(_session, access): AdminUser,
     Path(provider): Path<IdentityProviderId>,
     Json(request): Json<IdentityProviderUpdateRequest>,
-) -> ApiResult<Json<IdentityProviderSettings>> {
+) -> ApiResult<Json<IdentityProvider>> {
     let updated = providers::update(
         &state,
         &access,

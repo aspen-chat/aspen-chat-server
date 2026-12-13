@@ -1,0 +1,5 @@
+error: default = "create" concerns create requests, which carry only client-settable and permanent fields
+ --> tests/refusals/updatable_create_default.rs:8:9
+  |
+8 |         #[message_gen(updatable, default = "create")]
+  |         ^

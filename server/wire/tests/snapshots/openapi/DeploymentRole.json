@@ -1,0 +1,37 @@
+{
+  "type": "object",
+  "description": "A deployment role.",
+  "required": [
+    "id",
+    "position",
+    "name",
+    "permissions"
+  ],
+  "properties": {
+    "hue": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32",
+      "description": "The hue, 0 to 359, that holders' names are drawn in everywhere, over any community\nrole's, when this is the highest role they hold that has one; `null` for none."
+    },
+    "id": {
+      "$ref": "#/components/schemas/DeploymentRoleId"
+    },
+    "name": {
+      "type": "string"
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/DeploymentPermission"
+      }
+    },
+    "position": {
+      "type": "integer",
+      "format": "int32",
+      "description": "Its rank: higher outranks lower, from 1."
+    }
+  }
+}

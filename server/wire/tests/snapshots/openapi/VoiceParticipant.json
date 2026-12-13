@@ -1,0 +1,39 @@
+{
+  "type": "object",
+  "required": [
+    "session",
+    "user",
+    "channel",
+    "joinedAt",
+    "muted",
+    "deafened",
+    "sharingScreen"
+  ],
+  "properties": {
+    "channel": {
+      "$ref": "#/components/schemas/ChannelId"
+    },
+    "deafened": {
+      "type": "boolean"
+    },
+    "held": {
+      "type": "boolean"
+    },
+    "joinedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "muted": {
+      "type": "boolean"
+    },
+    "session": {
+      "$ref": "#/components/schemas/VoiceSessionId"
+    },
+    "sharingScreen": {
+      "type": "boolean"
+    },
+    "user": {
+      "$ref": "#/components/schemas/UserId"
+    }
+  }
+}

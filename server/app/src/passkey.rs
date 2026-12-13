@@ -621,7 +621,7 @@ pub async fn complete(
             let result = webauthn
                 .finish_discoverable_authentication(&credential, auth_state, &keys)
                 .map_err(rejected)?;
-            record_use(&mut conn, stored, &result).await?;
+            record_use(state, &mut conn, user_id, stored, &result).await?;
             Verified::SignedIn {
                 user: user_id,
                 ticket,
@@ -656,7 +656,7 @@ pub async fn complete(
                 .finish_passkey_authentication(&credential, &auth_state)
                 .map_err(rejected)?;
             let stored = credentials(&mut conn, user).await?;
-            record_use(&mut conn, stored, &result).await?;
+            record_use(state, &mut conn, user, stored, &result).await?;
             Verified::Reauthenticated { user, starter }
         }
     };
@@ -837,10 +837,26 @@ async fn credentials(
         .collect()
 }
 
-/// Records that the credential `result` names was used, keeping its signature counter current
-/// so a cloned authenticator can be told apart from the original.
+/// Records that the credential `result` names, one of `user`'s `stored`, was used, keeping its
+/// signature counter current so a cloned authenticator can be told apart from the original, and
+/// announces when it was last used (`two_factor::announce`).
 async fn record_use(
+    state: &GlobalServerContext,
     conn: &mut AsyncPgConnection,
+    user: UserId,
+    stored: Vec<(PasskeyId, Passkey)>,
+    result: &AuthenticationResult,
+) -> crate::Result<()> {
+    conn.transaction(|conn| {
+        async move { record_use_in(state, conn, user, stored, result).await }.scope_boxed()
+    })
+    .await
+}
+
+async fn record_use_in(
+    state: &GlobalServerContext,
+    conn: &mut AsyncPgConnection,
+    user: UserId,
     stored: Vec<(PasskeyId, Passkey)>,
     result: &AuthenticationResult,
 ) -> crate::Result<()> {
@@ -864,7 +880,7 @@ async fn record_use(
                 .await?;
         }
     }
-    Ok(())
+    two_factor::announce(state, conn, user).await
 }
 
 /// The columns a `PasskeySummary` is read from.
@@ -905,30 +921,48 @@ pub async fn list(
     Ok(rows.into_iter().map(summary).collect())
 }
 
-/// Renames one of the caller's passkeys.
+/// Renames one of the caller's passkeys, as a merge patch's `name` asks: absent leaves it,
+/// `null` or blank gives it the generic name a passkey added without one has.
 pub async fn rename(
     state: &GlobalServerContext,
     caller: &Caller,
     id: PasskeyId,
-    name: Option<String>,
+    name: Option<Option<String>>,
 ) -> crate::Result<PasskeySummary> {
-    let name = passkey_name(name)?;
-    let mut conn = state.connection_pool.get().await?;
-    let row = diesel::update(
-        passkey::table
-            .filter(passkey::id.eq(id))
-            .filter(passkey::user.eq(caller.user)),
-    )
-    .set(passkey::name.eq(name))
-    .returning((
+    let columns = (
         passkey::id,
         passkey::credential_id,
         passkey::name,
         passkey::created_at,
         passkey::last_used_at,
-    ))
-    .get_result::<SummaryRow>(&mut conn)
-    .await?;
+    );
+    let owned = passkey::table
+        .filter(passkey::id.eq(id))
+        .filter(passkey::user.eq(caller.user));
+    let mut conn = state.connection_pool.get().await?;
+    let Some(name) = name else {
+        let row = owned
+            .select(columns)
+            .get_result::<SummaryRow>(&mut conn)
+            .await?;
+        return Ok(summary(row));
+    };
+    let name = passkey_name(name)?;
+    let user_id = caller.user;
+    let row = conn
+        .transaction(|conn| {
+            async move {
+                let row = diesel::update(owned)
+                    .set(passkey::name.eq(name))
+                    .returning(columns)
+                    .get_result::<SummaryRow>(conn)
+                    .await?;
+                two_factor::announce(state, conn, user_id).await?;
+                crate::Result::Ok(row)
+            }
+            .scope_boxed()
+        })
+        .await?;
     Ok(summary(row))
 }
 

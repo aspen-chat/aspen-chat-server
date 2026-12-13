@@ -1,0 +1,51 @@
+{
+  "type": "object",
+  "required": [
+    "content"
+  ],
+  "properties": {
+    "attachments": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/AttachmentId"
+      }
+    },
+    "awaitUploads": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "content": {
+      "type": "string"
+    },
+    "echoToParent": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "mayHold": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "replyTo": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/MessageId"
+        }
+      ]
+    },
+    "tagReplied": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    }
+  }
+}

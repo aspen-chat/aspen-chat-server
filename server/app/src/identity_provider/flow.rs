@@ -639,7 +639,7 @@ pub async fn claim(
             match linked {
                 Some(user) => {
                     forget(state, id).await?;
-                    identity::used(&mut conn, &provider, &identified.subject).await?;
+                    identity::used(state, &mut conn, &provider, &identified.subject).await?;
                     let outcome = login::first_factor_proved(
                         state,
                         &mut conn,
@@ -676,7 +676,8 @@ pub async fn claim(
             let user = ensure_starter(state, flow.starter.as_ref(), caller).await?;
             forget(state, id).await?;
             let mut conn = state.connection_pool.get().await?;
-            let linked = identity::link(&mut conn, user, &provider, &identified.subject).await?;
+            let linked =
+                identity::link(state, &mut conn, user, &provider, &identified.subject).await?;
             Ok(Claim::Linked(linked))
         }
         Purpose::Reauthenticate => {

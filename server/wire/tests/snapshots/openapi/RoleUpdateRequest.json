@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "properties": {
+    "hoist": {
+      "type": "boolean"
+    },
+    "hue": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32"
+    },
+    "name": {
+      "type": "string"
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/Permission"
+      }
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "required": [
+    "code",
+    "community",
+    "createdBy",
+    "createdAt"
+  ],
+  "properties": {
+    "code": {
+      "type": "string"
+    },
+    "community": {
+      "$ref": "#/components/schemas/CommunityId"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "createdBy": {
+      "$ref": "#/components/schemas/UserId"
+    },
+    "expiresAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "description": "When the invite stops working; `null` for one that never expires."
+    }
+  }
+}
