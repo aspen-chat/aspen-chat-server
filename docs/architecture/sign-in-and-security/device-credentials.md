@@ -171,15 +171,15 @@ budget a request without a session spends.
 
 ## Rate limits
 
-| Endpoint                        | Limits                                                                                                                                    |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /auth/device-challenges`  | 2000 an hour per address, 1000 at once; 8000 an hour per network, 4000 at once                                                            |
-| `POST /auth/device-credentials` | 1000 an hour per address, all at once; 4000 an hour per network, 2000 at once; 120000 a minute from everyone, 60000 at once; fails closed |
+| Endpoint                        | Limits                                                                                      |
+| ------------------------------- | ------------------------------------------------------------------------------------------- |
+| `POST /auth/device-challenges`  | 2000 an hour per address, 1000 at once; 8000 an hour per network, 4000 at once              |
+| `POST /auth/device-credentials` | 1000 an hour per address, all at once; 4000 an hour per network, 2000 at once; fails closed |
 
 A network is an IPv4 /24 or an IPv6 /48 (`network`), so hopping between the addresses of one does
-not multiply the address's limit. Everyone's redemptions are limited only to bound what Valkey
-remembers of used challenges (some tens of MiB at the ceiling). Every new install must redeem a
-credential before it can sign in, so a low global limit would let anyone with many networks hold
-every new install out; spending this one takes solving two thousand puzzles a second.
+not multiply the address's limit. Everyone's redemptions together have no limit: every new install
+must redeem a credential before it can sign in, so a limit on everyone would let anyone with enough
+networks spend it and hold every new install out. A used challenge is a row of `used_once` in
+PostgreSQL until the challenge expires.
 
 Why it is built this way: [design notes](design-notes.md#device-credentials).
