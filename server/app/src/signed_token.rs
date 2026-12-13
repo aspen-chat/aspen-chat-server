@@ -46,7 +46,7 @@ pub(crate) fn seal(key: &HmacKey, context: &[u8], body: &[u8]) -> String {
 /// The body of `token` when it is `len` bytes long, begins with `VERSION`, and its tag is
 /// `key`'s for `context`. `token` is taken exactly as given, with no whitespace stripped, so the
 /// one string that opens is the one whose digest is looked up and remembered
-/// (`login::token_digest`, `RejectedTokens`): a token spelled with spaces around it is refused,
+/// (`login::token_digest`, `Rejected`): a token spelled with spaces around it is refused,
 /// not another key.
 pub(crate) fn open(key: &HmacKey, context: &[u8], token: &str, len: usize) -> Option<Vec<u8>> {
     let mut sealed = BASE64_URL_SAFE_NO_PAD.decode(token).ok()?;
@@ -98,30 +98,10 @@ pub fn bot_token(key: &HmacKey) -> String {
     seal(key, BOT_CONTEXT, &body)
 }
 
-/// What a bot token's part after its prefix says of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BotToken {
-    /// Made by this deployment: worth looking up.
-    Signed,
-    /// Made before bot tokens were signed: 32 random bytes, which only a lookup can tell from a
-    /// made-up one, so a lookup of one is limited per address first
-    /// (`rate_limit::Stage::RejectedTokens`).
-    Unsigned,
-    /// Neither: refused without a lookup.
-    Refused,
-}
-
-pub fn check_bot_token(key: &HmacKey, token: &str) -> BotToken {
-    if open(key, BOT_CONTEXT, token, BOT_BODY).is_some() {
-        BotToken::Signed
-    } else if BASE64_URL_SAFE_NO_PAD
-        .decode(token)
-        .is_ok_and(|bytes| bytes.len() == RANDOM_BYTES)
-    {
-        BotToken::Unsigned
-    } else {
-        BotToken::Refused
-    }
+/// Whether a bot token's part after its prefix is one this deployment made. Only such a token
+/// is worth looking up.
+pub fn bot_token_checks_out(key: &HmacKey, token: &str) -> bool {
+    open(key, BOT_CONTEXT, token, BOT_BODY).is_some()
 }
 
 /// How many signed tokens the database rejected each API server remembers.
@@ -201,29 +181,23 @@ mod tests {
         assert!(!session_token_checks_out(&key(), &older, now));
         // A bot token is not a session token, nor the other way round.
         assert!(!session_token_checks_out(&key(), &bot_token(&key()), now));
-        assert_eq!(
-            check_bot_token(&key(), &session_token(&key(), now + TimeDelta::hours(1))),
-            BotToken::Refused
-        );
+        assert!(!bot_token_checks_out(
+            &key(),
+            &session_token(&key(), now + TimeDelta::hours(1))
+        ));
     }
 
     #[test]
-    fn bot_tokens_are_signed_or_from_before_signing() {
-        assert_eq!(
-            check_bot_token(&key(), &bot_token(&key())),
-            BotToken::Signed
-        );
-        assert_eq!(
-            check_bot_token(&HmacKey::from_secret(b"other"), &bot_token(&key())),
-            BotToken::Refused
-        );
-        let older = BASE64_URL_SAFE_NO_PAD.encode([9u8; 32]);
-        assert_eq!(check_bot_token(&key(), &older), BotToken::Unsigned);
-        assert_eq!(check_bot_token(&key(), "made-up"), BotToken::Refused);
-        assert_eq!(
-            check_bot_token(&key(), &format!(" {older}")),
-            BotToken::Refused
-        );
+    fn only_this_deployments_bot_tokens_check_out() {
+        assert!(bot_token_checks_out(&key(), &bot_token(&key())));
+        assert!(!bot_token_checks_out(
+            &HmacKey::from_secret(b"other"),
+            &bot_token(&key())
+        ));
+        // 32 random bytes, as a token that was never signed would be.
+        let unsigned = BASE64_URL_SAFE_NO_PAD.encode([9u8; 32]);
+        assert!(!bot_token_checks_out(&key(), &unsigned));
+        assert!(!bot_token_checks_out(&key(), "made-up"));
     }
 
     #[test]
@@ -239,9 +213,6 @@ mod tests {
             assert!(!session_token_checks_out(&key(), &spelled, now));
         }
         let bot = bot_token(&key());
-        assert_eq!(
-            check_bot_token(&key(), &format!("{bot} ")),
-            BotToken::Refused
-        );
+        assert!(!bot_token_checks_out(&key(), &format!("{bot} ")));
     }
 }

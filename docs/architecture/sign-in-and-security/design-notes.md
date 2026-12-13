@@ -244,9 +244,7 @@ See [Device credentials](device-credentials.md).
   up a token takes the database, and signed-in requests are not counted by their address before
   their token is read. A limit on an address's rejected tokens, checked before each lookup, would
   hold back everyone signed in behind that address while one machine there sent made-up tokens. A
-  token's signature tells a made-up one apart with no lookup, so nothing needs that limit. Only bot
-  tokens from before signing keep it, since only a lookup tells them from made-up ones, and a bot
-  cannot refresh to a signed one as an app does.
+  token's signature tells a made-up one apart with no lookup, so nothing needs that limit.
 - **A signed token the database rejected is remembered.** Otherwise one machine could present its
   own ended session over and over, and each time cost a lookup.
 - **Failures are counted, not just attempts.** A crowd mostly knows its passwords and its invites,

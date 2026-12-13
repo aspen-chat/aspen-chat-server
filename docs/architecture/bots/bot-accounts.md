@@ -12,9 +12,6 @@ A bot is a user with `bot` set. It signs in only with its token:
 - A token whose signature fails is refused without a lookup. A token held by no bot is remembered
   once rejected, as session tokens are (see [Sessions](../sign-in-and-security/sessions.md#tokens));
   one refused because its bot is banned is not, since the bot keeps it for when the ban is lifted.
-- **Tokens made before bot tokens were signed** (`aspenbot_` and 256 random bits) still work. Only a
-  lookup tells one from a made-up one, so these are what an address's `ip_rejected_tokens` limit
-  counts, looked at before each lookup. Resetting a bot's token gives it a signed one.
 - It is sent as the bearer token of every request, and as the `sessionToken` of the event stream's
   `identify`.
 

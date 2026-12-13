@@ -37,15 +37,6 @@ pub fn is_bot_token(token: &str) -> bool {
     token.starts_with(TOKEN_PREFIX)
 }
 
-/// Whether `token` is a bot token made before bot tokens were signed, which only a lookup can
-/// tell from a made-up one (`signed_token::BotToken::Unsigned`).
-pub fn is_unsigned_bot_token(state: &GlobalServerContext, token: &str) -> bool {
-    token.strip_prefix(TOKEN_PREFIX).is_some_and(|rest| {
-        crate::signed_token::check_bot_token(&state.token_key, rest)
-            == crate::signed_token::BotToken::Unsigned
-    })
-}
-
 fn new_token(state: &GlobalServerContext) -> String {
     format!(
         "{TOKEN_PREFIX}{}",
@@ -60,17 +51,14 @@ fn digest(token: &str) -> Vec<u8> {
 /// The bot a token signs in, with a caller that has no session behind it: nothing to sign out
 /// of, and no verification to give. `None` for a token no live bot holds, and while the bot is
 /// banned from the deployment, which keeps its tokens for when the ban is lifted. One this
-/// deployment did not sign is refused without a lookup, unless it was made before bot tokens
-/// were signed; one no bot holds is remembered (`signed_token::Rejected`), but not one refused
+/// deployment did not sign is refused without a lookup; one no bot holds is remembered (`signed_token::Rejected`), but not one refused
 /// for its bot's ban, which a bot cannot refresh its way past.
 pub async fn user_for_token(
     state: &GlobalServerContext,
     token: &str,
 ) -> crate::Result<Option<(UserPg, crate::two_factor::Caller)>> {
     let rest = token.strip_prefix(TOKEN_PREFIX).unwrap_or(token);
-    if crate::signed_token::check_bot_token(&state.token_key, rest)
-        == crate::signed_token::BotToken::Refused
-    {
+    if !crate::signed_token::bot_token_checks_out(&state.token_key, rest) {
         return Ok(None);
     }
     let digest = digest(token);

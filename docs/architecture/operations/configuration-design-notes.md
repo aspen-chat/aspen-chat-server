@@ -133,6 +133,10 @@ The reasons behind the settings described in
   out from anywhere else.
 - **`username_failures` counts wrong passwords from every network together.** Guessing from many
   networks at once is held too.
+- **A dimension the server does not know is ignored with a warning, not refused.** Dimensions come
+  and go between versions, and an `aspen.toml` that names one this version lacks should not keep it
+  from starting after an upgrade or a rollback. An endpoint or path parameter that does not exist
+  still stops it: those are typos, not another version's settings.
 
 ## Federation
 

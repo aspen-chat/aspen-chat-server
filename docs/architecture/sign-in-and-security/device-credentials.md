@@ -85,11 +85,8 @@ be.
      its failures as its address's, whoever's token it carries. The session spares it only
      presenting a device credential, which a signed-in app reading `GET /auth/methods` does not
      hold.
-   - A made-up or expired session token, or bot token of the signed kind, is refused by its
-     signature with no lookup (see [Sessions](sessions.md#tokens)).
-   - Only a bot token from before tokens were signed can be told from a made-up one by a lookup
-     alone. For those, the address's `ip_rejected_tokens` is peeked at before the lookup and counted
-     when the token is rejected, so they cannot keep the database busy.
+   - A made-up or expired session token, or a made-up bot token, is refused by its signature with no
+     lookup (see [Sessions](sessions.md#tokens)).
 3. **A valid session counts toward its user's limits** (`user`, `user_per_<param>`) and none of its
    address's.
    - On a route a session is optional for (`Access::Optional`), every address or device limit set
@@ -111,8 +108,8 @@ The failures that count are:
 People at one address mostly get these right, so the address limits can be generous, while a machine
 guessing wrong is soon held.
 
-A suspension of the address limits (`limits suspend`) also skips `device`, `ip_failures` and
-`ip_rejected_tokens`, since they count by the client.
+A suspension of the address limits (`limits suspend`) also skips `device` and `ip_failures`, since
+they count by the client.
 
 ## The client
 
