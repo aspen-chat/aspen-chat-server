@@ -14,7 +14,7 @@
 use crate::connection::{Connection, Want};
 use crate::keyframe::is_keyframe;
 use crate::levels::{INTERVAL, Levels};
-use crate::net::{self, Listener, Stream};
+use crate::net::{self, Listener, Stream, StreamReadiness};
 use crate::sender_clock::SenderClock;
 use crate::{CallId, Command, Event, Events, Failure, MediaConfig, ParticipantId};
 use std::cmp::Reverse;
@@ -125,7 +125,13 @@ impl Handle {
         waker.set_nonblocking(true)?;
         woken.set_nonblocking(true)?;
         let (commands, received) = mpsc::channel();
-        let thread = Thread::new(config.clone(), listeners, woken, received);
+        let thread = Thread::new(
+            config.clone(),
+            listeners,
+            woken,
+            received,
+            StreamReadiness::new()?,
+        );
         std::thread::Builder::new()
             .name(format!("aspen-media-{index}"))
             .spawn(move || {
@@ -425,6 +431,21 @@ struct Thread {
     woken: UnixDatagram,
     commands: mpsc::Receiver<Command>,
     streams: Vec<Option<Stream>>,
+    /// Places in `streams` that hold no stream.
+    free_streams: Vec<usize>,
+    open_streams: usize,
+    next_serial: u64,
+    /// Unidentified streams in the order they were accepted, by place and serial: the next to
+    /// expire, and the one a full thread lets go for a new stream. An entry whose stream has
+    /// identified or gone since is passed over.
+    unidentified: VecDeque<(usize, u64)>,
+    unidentified_from: HashMap<net::Source, usize>,
+    /// What `wait` hands `ppoll`, kept from pass to pass.
+    pollfds: Vec<libc::pollfd>,
+    readiness: StreamReadiness,
+    /// The streams the last wait found ready, with what it found, so a pass reads and writes
+    /// only those: a thread holding thousands of idle streams spends nothing on them.
+    ready_streams: Vec<(usize, u64, libc::c_short)>,
     tcp_by_peer: HashMap<SocketAddr, usize>,
     conns: Vec<Option<Connection>>,
     /// The timeout each connection last put on the heap, so an unchanged one is not pushed again.
@@ -448,6 +469,7 @@ impl Thread {
         listeners: Vec<Listener>,
         woken: UnixDatagram,
         commands: mpsc::Receiver<Command>,
+        readiness: StreamReadiness,
     ) -> Self {
         Self {
             config,
@@ -455,6 +477,14 @@ impl Thread {
             woken,
             commands,
             streams: Vec::new(),
+            free_streams: Vec::new(),
+            open_streams: 0,
+            next_serial: 0,
+            unidentified: VecDeque::new(),
+            unidentified_from: HashMap::new(),
+            pollfds: Vec::new(),
+            readiness,
+            ready_streams: Vec::new(),
             tcp_by_peer: HashMap::new(),
             conns: Vec::new(),
             queued: Vec::new(),
@@ -1286,12 +1316,16 @@ impl Thread {
             }
         }
         let limit = Duration::from_secs(net::TCP_UNIDENTIFIED_SECONDS);
-        for index in 0..self.streams.len() {
-            if self.streams[index]
-                .as_ref()
-                .is_some_and(|s| !s.identified && now.duration_since(s.accepted_at) > limit)
-            {
-                self.drop_stream(index);
+        while let Some(&(index, serial)) = self.unidentified.front() {
+            match self.unidentified_stream(index, serial) {
+                Some(stream) if now.duration_since(stream.accepted_at) <= limit => break,
+                Some(_) => {
+                    self.unidentified.pop_front();
+                    self.drop_stream(index);
+                }
+                None => {
+                    self.unidentified.pop_front();
+                }
             }
         }
     }
@@ -1326,52 +1360,125 @@ impl Thread {
                         break;
                     }
                 };
-                if self.streams.iter().flatten().count() >= net::MAX_TCP_STREAMS {
+                // Dropping a stream refused closes it.
+                let source = net::Source::of(peer);
+                if self.unidentified_from.get(&source).copied().unwrap_or(0)
+                    >= net::MAX_UNIDENTIFIED_PER_SOURCE
+                {
                     continue;
                 }
-                let Ok(stream) = Stream::new(stream, peer, listener) else {
+                if self.open_streams >= net::MAX_TCP_STREAMS && !self.evict_unidentified() {
+                    continue;
+                }
+                let Ok(stream) = Stream::new(stream, peer, listener, self.next_serial) else {
                     continue;
                 };
-                let index = match self.streams.iter().position(Option::is_none) {
-                    Some(free) => free,
-                    None => {
-                        self.streams.push(None);
-                        self.streams.len() - 1
-                    }
-                };
+                self.next_serial += 1;
+                let serial = stream.serial;
+                let index = self.free_streams.pop().unwrap_or_else(|| {
+                    self.streams.push(None);
+                    self.streams.len() - 1
+                });
+                if let Err(e) = self.readiness.add(&stream, index) {
+                    tracing::warn!("media TCP stream not watched: {e}");
+                    self.free_streams.push(index);
+                    continue;
+                }
                 self.streams[index] = Some(stream);
+                self.open_streams += 1;
                 self.tcp_by_peer.insert(peer, index);
+                *self.unidentified_from.entry(source).or_default() += 1;
+                self.unidentified.push_back((index, serial));
+                // Entries of streams that identified or went wait their turn at the front;
+                // past this many they are swept out, so the queue stays within a bound.
+                if self.unidentified.len() > 2 * net::MAX_TCP_STREAMS {
+                    let streams = &self.streams;
+                    self.unidentified.retain(|&(index, serial)| {
+                        streams[index]
+                            .as_ref()
+                            .is_some_and(|s| s.serial == serial && !s.identified)
+                    });
+                }
             }
         }
     }
 
+    /// The stream at `index`, if it is still the unidentified one of `serial`.
+    fn unidentified_stream(&self, index: usize, serial: u64) -> Option<&Stream> {
+        self.streams
+            .get(index)?
+            .as_ref()
+            .filter(|s| s.serial == serial && !s.identified)
+    }
+
+    /// Lets the oldest unidentified stream go, for a full thread to take a new one; `false`
+    /// when every stream has identified.
+    fn evict_unidentified(&mut self) -> bool {
+        while let Some((index, serial)) = self.unidentified.pop_front() {
+            if self.unidentified_stream(index, serial).is_some() {
+                self.drop_stream(index);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Reads and writes the streams the last wait found ready, and only those.
     fn receive_tcp(&mut self) {
-        for index in 0..self.streams.len() {
-            let Some(stream) = self.streams[index].as_mut() else {
+        for (index, serial, revents) in std::mem::take(&mut self.ready_streams) {
+            let Some(stream) = self.streams[index].as_mut().filter(|s| s.serial == serial) else {
                 continue;
             };
+            if revents & libc::POLLOUT != 0 && stream.flush().is_err() {
+                self.drop_stream(index);
+                continue;
+            }
+            if revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) == 0 {
+                continue;
+            }
             let mut packets = Vec::new();
             let result = stream.receive(&mut |packet| packets.push(packet.to_vec()));
             let (peer, local) = (stream.peer, self.listeners[stream.listener].tcp_local);
             for packet in packets {
-                if self.dispatch(Protocol::Tcp, local, peer, &packet)
-                    && let Some(stream) = self.streams[index].as_mut()
-                {
-                    stream.identified = true;
+                if self.dispatch(Protocol::Tcp, local, peer, &packet) {
+                    self.identified(index, serial);
                 }
             }
             if result.is_err() {
                 self.drop_stream(index);
-            } else if let Some(stream) = self.streams[index].as_mut()
-                && stream.flush().is_err()
-            {
-                self.drop_stream(index);
+            }
+        }
+    }
+
+    /// A connection took one of the stream's packets: it no longer counts against its source.
+    fn identified(&mut self, index: usize, serial: u64) {
+        let Some(stream) = self.streams[index]
+            .as_mut()
+            .filter(|s| s.serial == serial && !s.identified)
+        else {
+            return;
+        };
+        stream.identified = true;
+        let source = net::Source::of(stream.peer);
+        self.forget_unidentified(source);
+    }
+
+    fn forget_unidentified(&mut self, source: net::Source) {
+        if let Some(count) = self.unidentified_from.get_mut(&source) {
+            *count -= 1;
+            if *count == 0 {
+                self.unidentified_from.remove(&source);
             }
         }
     }
 
     fn drop_stream(&mut self, index: usize) {
         if let Some(stream) = self.streams[index].take() {
+            self.open_streams -= 1;
+            self.free_streams.push(index);
+            if !stream.identified {
+                self.forget_unidentified(net::Source::of(stream.peer));
+            }
             self.tcp_by_peer.remove(&stream.peer);
             self.by_addr.remove(&(
                 Protocol::Tcp,
@@ -1480,11 +1587,13 @@ impl Thread {
             .unwrap_or(now + MAX_SLEEP)
             .min(self.next_tick)
             .min(now + MAX_SLEEP);
-        let mut fds = vec![libc::pollfd {
+        let fds = &mut self.pollfds;
+        fds.clear();
+        fds.push(libc::pollfd {
             fd: self.woken.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
-        }];
+        });
         for listener in &self.listeners {
             for fd in [listener.udp.as_raw_fd(), listener.tcp.as_raw_fd()] {
                 fds.push(libc::pollfd {
@@ -1494,18 +1603,11 @@ impl Thread {
                 });
             }
         }
-        for stream in self.streams.iter().flatten() {
-            let mut events = libc::POLLIN;
-            if stream.wants_write() {
-                events |= libc::POLLOUT;
-            }
-            fds.push(libc::pollfd {
-                fd: stream.stream.as_raw_fd(),
-                events,
-                revents: 0,
-            });
-        }
-        sleep_on(&mut fds, next.saturating_duration_since(now));
+        let first_stream = fds.len();
+        self.readiness.poll_fds(&self.streams, fds);
+        sleep_on(fds, next.saturating_duration_since(now));
+        self.readiness
+            .ready(&self.streams, &fds[first_stream..], &mut self.ready_streams);
     }
 
     // --- Connections ------------------------------------------------------------------------

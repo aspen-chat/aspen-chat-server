@@ -1007,3 +1007,139 @@ async fn one_silenced_reaches_no_slot_of_who_silenced_them() {
         "Bob hears Ann"
     );
 }
+
+/// The TCP port the media thread's offers to `peer` name.
+fn tcp_port(peer: &Peer) -> u16 {
+    peer.log
+        .iter()
+        .find_map(|e| match e {
+            Event::Offer { sdp, .. } => sdp
+                .lines()
+                .find(|l| l.starts_with("a=candidate:") && l.contains(" tcp "))
+                .and_then(|l| l.split(' ').nth(5))
+                .and_then(|port| port.parse().ok()),
+            _ => None,
+        })
+        .expect("an offer naming a TCP candidate")
+}
+
+/// Opens a TCP stream to the media thread from loopback address `source`.
+async fn stream_from(source: u8, port: u16) -> tokio::net::TcpStream {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket
+        .bind(std::net::SocketAddr::from(([127, 0, 0, source], 0)))
+        .unwrap();
+    socket
+        .connect(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+        .await
+        .unwrap()
+}
+
+/// Whether the media thread closed `stream` within a moment.
+async fn closed(stream: &mut tokio::net::TcpStream) -> bool {
+    use tokio::io::AsyncReadExt;
+    let mut byte = [0u8; 1];
+    matches!(
+        tokio::time::timeout(Duration::from_millis(500), stream.read(&mut byte)).await,
+        Ok(Ok(0) | Err(_))
+    )
+}
+
+/// How late Ann's voice reaches `listener` over two seconds, at the 95th percentile, in
+/// milliseconds: each packet against the time its RTP timestamp says it was sent, relative to the
+/// earliest, so what the thread adds to the sender's own pacing.
+async fn lateness(listener: &mut Peer) -> f64 {
+    listener.drain();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let heard: Vec<_> = listener
+        .drain()
+        .into_iter()
+        .filter(|p| p.audio_level == Some(-20))
+        .collect();
+    assert!(heard.len() > 80, "heard {} packets", heard.len());
+    let first = &heard[0];
+    let late: Vec<f64> = heard
+        .iter()
+        .map(|p| {
+            let sent = f64::from(p.timestamp.wrapping_sub(first.timestamp)) / 48_000.0;
+            p.at.duration_since(first.at).as_secs_f64() - sent
+        })
+        .collect();
+    let earliest = late.iter().copied().fold(f64::INFINITY, f64::min);
+    let mut late: Vec<f64> = late.iter().map(|l| (l - earliest) * 1000.0).collect();
+    late.sort_by(f64::total_cmp);
+    late[late.len() * 95 / 100]
+}
+
+/// A thread holding as many idle TCP streams as it takes, which never identify, forwards as
+/// promptly as it did without them; one source more than its share is refused; and a caller over
+/// TCP still gets in, in place of the oldest idle stream.
+#[tokio::test(flavor = "multi_thread")]
+async fn thousands_of_idle_streams_hold_up_no_one() {
+    let sources = voice_media::MAX_TCP_STREAMS / voice_media::MAX_UNIDENTIFIED_PER_SOURCE;
+    let media = media(16);
+    let call = call();
+    let mut ann = Peer::join(&media, call, 1);
+    let mut bob = Peer::join(&media, call, 2);
+    for peer in [&mut ann, &mut bob] {
+        peer.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+            .await
+            .unwrap();
+    }
+    // Her voice, and her screen, which Bob watches: every packet of it is a pass of the thread.
+    let ann_mid = open_microphone(&media, &mut ann).await;
+    send(
+        &media,
+        Command::Send {
+            participant: ann.id,
+            source: MediaSource::Screen,
+            external: false,
+        },
+    );
+    ann.settle(&media).await;
+    let screen = ann.mid_of(&sending(MediaSource::Screen)).unwrap();
+    ann.send_video(&screen);
+    ann.send_audio(&ann_mid, Some(-20));
+    send(
+        &media,
+        Command::Watch {
+            participant: bob.id,
+            video: vec![(ann.user, MediaSource::Screen)],
+        },
+    );
+    tokio::join!(ann.settle(&media), bob.settle(&media));
+    let unburdened = lateness(&mut bob).await;
+
+    let port = tcp_port(&ann);
+    let mut idle = Vec::new();
+    for source in 2..2 + sources as u8 {
+        for _ in 0..voice_media::MAX_UNIDENTIFIED_PER_SOURCE {
+            idle.push(stream_from(source, port).await);
+        }
+    }
+    let mut one_too_many = stream_from(2, port).await;
+    assert!(
+        closed(&mut one_too_many).await,
+        "a source past its share of unidentified streams is refused"
+    );
+    assert!(!closed(&mut idle[0]).await, "the streams held are open");
+    let burdened = lateness(&mut bob).await;
+    assert!(
+        burdened < unburdened + 2.0,
+        "95% of packets within {burdened:.1} ms holding idle streams, {unburdened:.1} ms without"
+    );
+
+    // A caller over TCP takes the oldest idle stream's place.
+    let mut cat = Peer::join_over_tcp(&media, call, 3);
+    cat.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+        .await
+        .expect("Cat connects over TCP to a full thread");
+    assert!(
+        closed(&mut idle[0]).await,
+        "the oldest idle stream gave up its place"
+    );
+    tokio::join!(ann.settle(&media), cat.settle(&media));
+    cat.drain();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(cat.drain().len() > 10, "Cat hears Ann over TCP");
+}

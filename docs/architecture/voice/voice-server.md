@@ -112,12 +112,21 @@ thread, so forwarding never crosses threads.
 - The server warns at startup when the kernel gives a UDP socket less buffer than it asked for
   (`net.core.rmem_max`): a burst of joins (many DTLS handshakes at once) would drop packets.
 - A thread waits in `poll` on its sockets, a waker the rooms write to with each command, and the
-  earliest timeout any connection wants, kept in a heap so that a pass wakes only those due.
+  earliest timeout any connection wants, kept in a heap so that a pass wakes only those due. A pass
+  reads and writes only the TCP streams the wait found ready, so idle streams cost it nothing; on
+  Linux the streams are in an epoll set whose one descriptor the wait polls (`StreamReadiness` in
+  `voice_media/src/net.rs`), so the wait costs nothing per stream either.
 - A datagram goes to the connection its source address was paired with, or, the first time, to the
   one whose ICE username fragment its STUN request names, found in a map rather than by a scan.
-- TCP streams are bounded: `MAX_TCP_STREAMS` (4,096) per thread, one whose client falls 1 MiB behind
-  is dropped, and one that no connection has taken a packet of within `TCP_UNIDENTIFIED_SECONDS`
-  (ten) is closed.
+- TCP streams are bounded:
+  - `MAX_TCP_STREAMS` (4,096) per thread. A full thread takes a new stream in place of its oldest
+    unidentified one (one no connection has taken a packet of), and refuses it only when every
+    stream has identified.
+  - `MAX_UNIDENTIFIED_PER_SOURCE` (256) unidentified streams per source, an IPv4 address or an IPv6
+    /64; one more is closed as it is accepted. The cap is generous so that callers behind a carrier
+    NAT are never turned away; see [design notes](design-notes.md#media-threads-and-str0m).
+  - One whose client falls 1 MiB behind is dropped, and one still unidentified after
+    `TCP_UNIDENTIFIED_SECONDS` (ten) is closed.
 - str0m runs in RTP mode with ICE lite, its DTLS and SRTP through AWS-LC. The voice server links no
   OpenSSL.
 - Every call into str0m for a connection is guarded (`catch_unwind`): a panic there drops that

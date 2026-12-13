@@ -222,6 +222,19 @@ Why the voice pieces are shaped as they are. The how is in the [voice pages](ind
 - **Each UDP socket asks for 4 MiB of buffer each way, and the server warns when it gets less.**
   Every connection on a thread shares the socket, and the evaluation dropped DTLS handshakes at
   about 1,200 connections on the kernel's default 208 KiB.
+- **A pass touches only the TCP streams its wait found ready, and on Linux waits on them through
+  epoll.** Reading and flushing every stream on every pass made a thread holding a few thousand idle
+  streams, which anyone can open, spend a millisecond or more on each packet it forwarded. Polling
+  4,096 idle streams directly still cost the kernel about half a millisecond a pass, and more to
+  sleep on them, which put 4 to 5 ms on a voice's 95th percentile; behind one epoll descriptor they
+  put nothing measurable. Elsewhere (a development Mac) each stream is polled.
+- **Unidentified TCP streams are capped per source generously, and a full thread lets its oldest go
+  rather than refuse.** A carrier NAT puts many callers behind one IPv4 address, so a tight cap
+  would turn real callers away; an attacker is let hold more instead, 256 a source, a sixteenth of a
+  thread. However many sources hold streams that never identify, a new one takes the oldest's place,
+  so a caller is never refused for them; it only has to identify, which takes a round trip, before a
+  few thousand newer streams push it out in turn. IPv6 counts by /64, which one subscriber holds
+  whole.
 - **A call lives on one media thread.** Forwarding never crosses threads, so a packet's path takes
   no lock.
 - **Resends may be half of what a stream sends.** Over a lossy, slow link a receiver asks again for
