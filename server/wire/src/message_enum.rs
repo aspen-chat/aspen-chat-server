@@ -1056,6 +1056,60 @@ enum MessageEnumSource {
         #[message_gen(server_authoritative)]
         nats_user: String,
     },
+    /// Another deployment this one knows.
+    // Added from the dashboard or the terminal (`POST /admin/federation/deployments`, whose body
+    // names the domain), or recorded on first contact (`app::federation::directory`).
+    #[message_gen(no_events, no_create)]
+    FederatedDeployment {
+        #[message_gen(id)]
+        #[schema(value_type = String)]
+        domain: crate::federation::Domain,
+        #[message_gen(server_authoritative)]
+        origin: crate::federation::Origin,
+        /// The administrator who added it; `null` when it was added from the terminal, recorded on
+        /// first contact, or its adder's account is gone.
+        #[message_gen(server_authoritative)]
+        added_by: Option<UserId>,
+        #[message_gen(server_authoritative)]
+        created_at: chrono::DateTime<Utc>,
+        /// What an administrator noted of it; `null` when nothing is.
+        #[message_gen(updatable)]
+        note: Option<String>,
+        /// The key pinned when it was first contacted, in unpadded base64url; `null` until then.
+        #[message_gen(server_authoritative)]
+        public_key: Option<String>,
+        #[message_gen(server_authoritative)]
+        public_key_fingerprint: Option<String>,
+        #[message_gen(server_authoritative)]
+        first_contact_at: Option<chrono::DateTime<Utc>>,
+        #[message_gen(server_authoritative)]
+        last_contact_at: Option<chrono::DateTime<Utc>>,
+        /// A key it presented other than the pinned one, refused until an administrator accepts
+        /// it.
+        #[message_gen(server_authoritative)]
+        offered_key: Option<String>,
+        #[message_gen(server_authoritative)]
+        offered_key_fingerprint: Option<String>,
+        #[message_gen(server_authoritative)]
+        offered_key_at: Option<chrono::DateTime<Utc>>,
+        /// Every list it is on, those not in force included.
+        #[message_gen(server_authoritative)]
+        lists: Vec<crate::federation::FederationList>,
+        /// Whether the gates admit it, as its own lists decide and the block lists of every
+        /// deployment whose host is its host or a parent of it, on any port.
+        #[message_gen(server_authoritative)]
+        admission: crate::federation::Admission,
+        /// The protocol it said it speaks when last contacted; `null` before any contact.
+        #[message_gen(server_authoritative)]
+        protocol: Option<crate::federation::Protocol>,
+        /// The software it said it runs, for people to read.
+        #[message_gen(server_authoritative)]
+        software: Option<crate::federation::Software>,
+        /// Whether it and this deployment speak a protocol version in common. One contacted before
+        /// it said which it speaks speaks the first version.
+        #[message_gen(server_authoritative)]
+        compatible: bool,
+    },
     /// A newsletter post, as the dashboard shows it.
     // Written and sent by holders of Send newsletters (`app::email::newsletter`).
     #[message_gen(no_events)]

@@ -80,9 +80,10 @@ are for its readers alone.
   are generated as for any entity.
 - `#[message_gen(no_create)]` — The update request is generated and the create request is not: the
   record is made by a request of another shape (`Invite`, whose create may name its own code;
-  `Attachment`, made by an upload). It refuses `no_commands`, and the fields only a create request
-  carries (`secret`, `permanent`, `default = "create"`); a field set where the record is made is
-  `parent` when the path names it and `server_authoritative` otherwise.
+  `Attachment`, made by an upload; `FederatedDeployment`, whose create names its domain). It refuses
+  `no_commands`, and the fields only a create request carries (`secret`, `permanent`,
+  `default = "create"`); a field set where the record is made is `parent` when the path names it and
+  `server_authoritative` otherwise.
 - `#[message_gen(custom_event)]` — The variant is no entity but one server event, copied into
   `ServerEvent` as written (its fields its own, its other attributes kept), with no record, request
   structs, or `Create`/`Update`/`Delete` wrapper: `UserPreferencesChanged`, `ChannelRead`, and the

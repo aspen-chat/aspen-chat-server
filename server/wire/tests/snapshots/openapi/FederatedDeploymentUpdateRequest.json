@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "What an administrator noted of it; `null` when nothing is."
+    }
+  }
+}

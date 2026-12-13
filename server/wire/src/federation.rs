@@ -166,7 +166,17 @@ impl JsonSchema for Domain {
 
 /// How a deployment came to be known.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, FromSqlRow, AsExpression,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ToSchema,
+    JsonSchema,
+    FromSqlRow,
+    AsExpression,
 )]
 #[serde(rename_all = "camelCase")]
 #[diesel(sql_type = diesel::sql_types::Text)]
@@ -344,7 +354,7 @@ impl FederationList {
 }
 
 /// Who may cross between this deployment and another, as the gates and its lists decide now.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Admission {
     /// This deployment's users may use it.

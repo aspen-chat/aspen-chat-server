@@ -30,9 +30,8 @@ use crate::email::{
     PasswordResetCodeRequest, PasswordResetCompletionRequest, PasswordResetRequest,
 };
 use crate::federation::{
-    AcceptKeyRequest, AssertionRequest, FederatedDeploymentCreateRequest,
-    FederatedDeploymentUpdateRequest, FederatedSignInRequest, FederationUpdateRequest,
-    NoticeRequest, StandingRequestBody,
+    AcceptKeyRequest, AssertionRequest, FederatedDeploymentCreateRequest, FederatedSignInRequest,
+    FederationUpdateRequest, NoticeRequest, StandingRequestBody,
 };
 use crate::icon::IconUploadInitRequest;
 use crate::identity_provider::{
@@ -127,9 +126,6 @@ pub fn exceptions() -> Vec<Exception> {
         patch::<DeploymentSettingsUpdateRequest>(View),
         patch::<DeploymentProfileUpdateRequest>(View),
         patch::<FederationUpdateRequest>(View),
-        // Its record's types live in `app` and `aspen_federation_core`, beneath which
-        // `aspen_wire` cannot name them, so it is no entity yet.
-        patch::<FederatedDeploymentUpdateRequest>(View),
         patch::<EmailAccountUpdateRequest>(View),
         patch::<AdminPluginUpdateRequest>(View),
         patch::<ScheduledMessageUpdateRequest>(View),

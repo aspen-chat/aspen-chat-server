@@ -1,0 +1,126 @@
+{
+  "type": "object",
+  "description": "Another deployment this one knows.",
+  "required": [
+    "domain",
+    "origin",
+    "createdAt",
+    "lists",
+    "admission",
+    "compatible"
+  ],
+  "properties": {
+    "addedBy": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/UserId",
+          "description": "The administrator who added it; `null` when it was added from the terminal, recorded on\nfirst contact, or its adder's account is gone."
+        }
+      ]
+    },
+    "admission": {
+      "$ref": "#/components/schemas/Admission",
+      "description": "Whether the gates admit it, as its own lists decide and the block lists of every\ndeployment whose host is its host or a parent of it, on any port."
+    },
+    "compatible": {
+      "type": "boolean",
+      "description": "Whether it and this deployment speak a protocol version in common. One contacted before\nit said which it speaks speaks the first version."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "domain": {
+      "type": "string"
+    },
+    "firstContactAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "lastContactAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "lists": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/FederationList"
+      },
+      "description": "Every list it is on, those not in force included."
+    },
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "What an administrator noted of it; `null` when nothing is."
+    },
+    "offeredKey": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "A key it presented other than the pinned one, refused until an administrator accepts\nit."
+    },
+    "offeredKeyAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "offeredKeyFingerprint": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "origin": {
+      "$ref": "#/components/schemas/Origin"
+    },
+    "protocol": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/Protocol",
+          "description": "The protocol it said it speaks when last contacted; `null` before any contact."
+        }
+      ]
+    },
+    "publicKey": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The key pinned when it was first contacted, in unpadded base64url; `null` until then."
+    },
+    "publicKeyFingerprint": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "software": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/Software",
+          "description": "The software it said it runs, for people to read."
+        }
+      ]
+    }
+  }
+}
