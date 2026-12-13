@@ -28,7 +28,9 @@
 //! in, once to themselves, and once to their profile subject. A reader in several of those
 //! communities receives it more than once; every copy carries the same `Aspen-Event-Id`
 //! header, which the client uses to drop repeats. The number of copies is bounded by the
-//! membership cap (`limits.max_communities_per_user`) plus two.
+//! membership cap (`limits.max_communities_per_user`) plus two. A bot is exempt from the cap,
+//! so an event about one reaches its own two subjects here and its communities through a job,
+//! a batch at a time (`app::profile_fanout`).
 //!
 //! `expected_kind` decides the kind of scope every event must be published with, in a match
 //! with no wildcard arm, so adding an entity without deciding its routing does not compile,
@@ -102,8 +104,8 @@ pub enum EventScope {
     /// About the user, for themself and for those who share one of `communities` with them,
     /// and not for their DM partners: a plugin's note on a person, shown only where the plugin
     /// runs, or with no communities at all, what one person alone is told of another (a bot's
-    /// making and deletion reach its owner this way). `communities` are the user's own, at most
-    /// `[limits] max_communities_per_user`.
+    /// making and deletion reach its owner this way). `communities` are the user's own: at most
+    /// `[limits] max_communities_per_user` for a person, however many it is in for a bot.
     UserIn {
         user: UserId,
         communities: Vec<CommunityId>,
@@ -1174,13 +1176,94 @@ async fn send_event(
         _ => None,
     };
     let rechecks = rechecks_of(event, &scope);
-    let subjects = subjects(state, conn, scope).await?;
+    // A bot belongs to as many communities as add it (`community::MembershipCap`), so what is
+    // about one reaches its own subjects now and its communities through a job, a batch at a
+    // time (`profile_fanout`).
+    let fanned_out = match &scope {
+        EventScope::UserEverywhere(user)
+            if crate::profile_fanout::fans_out(conn, *user).await? =>
+        {
+            Some(*user)
+        }
+        _ => None,
+    };
+    let subjects = match fanned_out {
+        Some(user) => vec![user_subject(user), profile_subject(user)],
+        None => subjects(state, conn, scope).await?,
+    };
+    note(conn, &subjects, &rechecks).await;
+    let payload: bytes::Bytes = serde_json::to_string(event)?.into_bytes().into();
+    let event_id = Uuid::now_v7().to_string();
+    let mut headers = aspen_bus::Headers::new();
+    headers.insert(EVENT_ID_HEADER, event_id.clone());
+    if let Some(channel) = governing {
+        headers.insert(CHANNEL_HEADER, channel.0.to_string());
+    }
+    if let Some(category) = governing_category(event) {
+        headers.insert(CATEGORY_HEADER, category.0.to_string());
+    }
+    if let Some((permission, creator)) = &audience {
+        headers.insert(REQUIRES_HEADER, permission.to_string());
+        if let Some(creator) = creator {
+            headers.insert(CREATOR_HEADER, creator.0.to_string());
+        }
+    }
+    if let Some(user) = fanned_out {
+        crate::profile_fanout::enqueue(conn, user, &event_id, &headers, &payload).await?;
+    }
+    let mut sent = Vec::with_capacity(subjects.len());
+    for subject in subjects {
+        let payload = match &community_copy {
+            // A membership event with nothing left for the community is not sent to it.
+            Some((community, copy)) if *community == subject => match copy {
+                Some(copy) => bytes::Bytes::from(copy.clone().into_bytes()),
+                None => continue,
+            },
+            _ => payload.clone(),
+        };
+        let started = std::time::Instant::now();
+        let ack = state
+            .bus()
+            .publish_to_stream(subject, headers.clone(), payload)
+            .await?;
+        sent.push((started, ack));
+    }
+    Ok(sent)
+}
+
+/// Publishes copies of one event already routed, with its `headers` (its `Aspen-Event-Id`
+/// among them, so readers drop repeats of copies published before) and `payload`, to
+/// `subjects`, noted for settling as `publish_event`'s are, and waits for the stream to hold
+/// them.
+pub(crate) async fn publish_copies(
+    state: &impl Publishing,
+    conn: &mut AsyncPgConnection,
+    subjects: Vec<String>,
+    headers: &aspen_bus::Headers,
+    payload: bytes::Bytes,
+) -> crate::Result<()> {
+    note(conn, &subjects, &[]).await;
+    let mut sent = Vec::with_capacity(subjects.len());
+    for subject in subjects {
+        let started = std::time::Instant::now();
+        let ack = state
+            .bus()
+            .publish_to_stream(subject, headers.clone(), payload.clone())
+            .await?;
+        sent.push((started, ack));
+    }
+    acknowledged(sent).await
+}
+
+/// Notes what is about to be published to `subjects`, and the rechecks it calls for, for the
+/// work under way to settle (`noting`). Noted before publishing, since a failure may come after
+/// some copies are out.
+async fn note(conn: &mut AsyncPgConnection, subjects: &[String], rechecks: &[Recheck]) {
     let transaction = if NOTED.try_with(|_| ()).is_ok() {
         transaction_of(conn).await
     } else {
         None
     };
-    // Noted before publishing, since a failure may come after some copies are out.
     let noted = NOTED.try_with(|noted| {
         let mut noted = noted
             .lock()
@@ -1189,7 +1272,7 @@ async fn send_event(
             Some(id) => noted.in_transactions.entry(id).or_default(),
             None => &mut noted.elsewhere,
         };
-        for subject in &subjects {
+        for subject in subjects {
             match subject_owner(subject) {
                 Some(SubjectOwner::Community(community)) => {
                     published.communities.insert(community);
@@ -1212,40 +1295,6 @@ async fn send_event(
              is rechecked for it"
         );
     }
-    let payload: bytes::Bytes = serde_json::to_string(event)?.into_bytes().into();
-    let event_id = Uuid::now_v7().to_string();
-    let mut headers = aspen_bus::Headers::new();
-    headers.insert(EVENT_ID_HEADER, event_id);
-    if let Some(channel) = governing {
-        headers.insert(CHANNEL_HEADER, channel.0.to_string());
-    }
-    if let Some(category) = governing_category(event) {
-        headers.insert(CATEGORY_HEADER, category.0.to_string());
-    }
-    if let Some((permission, creator)) = &audience {
-        headers.insert(REQUIRES_HEADER, permission.to_string());
-        if let Some(creator) = creator {
-            headers.insert(CREATOR_HEADER, creator.0.to_string());
-        }
-    }
-    let mut sent = Vec::with_capacity(subjects.len());
-    for subject in subjects {
-        let payload = match &community_copy {
-            // A membership event with nothing left for the community is not sent to it.
-            Some((community, copy)) if *community == subject => match copy {
-                Some(copy) => bytes::Bytes::from(copy.clone().into_bytes()),
-                None => continue,
-            },
-            _ => payload.clone(),
-        };
-        let started = std::time::Instant::now();
-        let ack = state
-            .bus()
-            .publish_to_stream(subject, headers.clone(), payload)
-            .await?;
-        sent.push((started, ack));
-    }
-    Ok(sent)
 }
 
 #[cfg(test)]

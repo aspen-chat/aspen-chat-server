@@ -86,6 +86,7 @@ pub mod preferences;
 pub mod presence_feed;
 pub mod presence_override;
 pub mod presence_upkeep;
+pub mod profile_fanout;
 pub mod push;
 pub mod rate_limit;
 pub mod react;

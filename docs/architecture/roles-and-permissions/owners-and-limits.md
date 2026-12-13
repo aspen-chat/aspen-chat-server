@@ -52,10 +52,15 @@ Each addition counts inside its transaction with the community's row held
 `validation` detail naming it.
 
 A user belongs to at most `[limits] max_communities_per_user` communities (500 by default), deleted
-ones aside, checked by `app::community::ensure_room_for_another` on every join by invite, bot
-addition, and community made, with the user's row held, so two of one person's joins at once take
-turns too. It holds the user's row before anything holds a community's, the order every way in takes
-the two.
+ones aside. Every caller of `app::community::add_member` says whether the addition counts
+(`MembershipCap`): joining by invite, joining through a registration invite, and making a community
+are counted, with the user's row held, so two of one person's joins at once take turns too. It holds
+the user's row before anything holds a community's, the order every way in takes the two.
+
+Bots and plugins' principals are exempt (`CapExemption`), since a bot serves many communities as no
+person does, and `add_member` refuses an exemption for anyone but a bot. What is about a bot reaches
+its communities through a job, a batch at a time, rather than in the request that changes it (see
+[Events about a user](../event-routing/publishing.md#events-about-a-user)).
 
 A channel keeps at most 250 pinned messages (`app::message::MAX_PINS`), counted with the channel's
 row held.

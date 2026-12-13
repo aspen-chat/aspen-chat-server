@@ -4305,6 +4305,32 @@ def bot_deletion_reaches_everyone(world: World, check: Checks) -> None:
     other.close()
 
 
+def bot_profiles_reach_communities(world: World, check: Checks) -> None:
+    say("a bot's profile change reaches every community it is in, in the order it was made, by a job")
+    stack, owner = world.stack, world.owner
+    bot = stack.api("POST", "/users/@me/bots", {"name": f"pbot{world.run}"}, owner["token"])["bot"]["id"]
+    world.as_owner("PUT", f"/communities/{world.community}/members/{bot}", {})
+    elsewhere = world.as_owner("POST", "/communities", {"name": f"Elsewhere {world.run}"})["id"]
+    world.as_owner("PUT", f"/communities/{elsewhere}/members/{bot}", {})
+    neighbour = world.account("neighbour")
+    invite = world.as_owner("POST", f"/communities/{elsewhere}/invites", {})
+    stack.api("PUT", f"/communities/{elsewhere}/members/@me",
+              {"inviteCode": invite.get("code") or invite.get("id")}, neighbour["token"])
+    neighbour_stream = stack.events(neighbour["token"])
+    neighbour_stream.gather(0.5)
+    world.stream.gather(0.5)
+    first, second = f"Bot the first {world.run}", f"Bot the second {world.run}"
+    world.as_owner("PATCH", f"/users/{bot}", {"displayName": first})
+    world.as_owner("PATCH", f"/users/{bot}", {"displayName": second})
+    for who, stream in (("a member", world.stream), ("and a member of its other community", neighbour_stream)):
+        heard = of(stream.gather(3.0), "user", type="update", id=bot)
+        check(f"{who} hears both changes, in the order they were made",
+              [e.get("displayName") for e in heard] == [first, second], heard)
+    check("as a fresh read says",
+          stack.api("GET", f"/users/{bot}", token=neighbour["token"])["displayName"] == second)
+    neighbour_stream.close()
+
+
 def profiles_reach_dm_partners(world: World, check: Checks) -> None:
     say("a profile change, told to DM partners who share no community with its user")
     stack = world.stack
@@ -4777,7 +4803,7 @@ SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_an
              deleted_communities, previews, icons, uploads, saved_messages, thread_follows, activity_feed, activity_views,
              marking_unread, join_messages, identity_providers, sent_files, invite_codes, usernames, large_communities,
              pins_of_deleted_messages, own_votes_elsewhere, new_channel_overrides, bot_deletion_reaches_everyone,
-             profiles_reach_dm_partners, scheduled_messages, speculative_sends]
+             profiles_reach_dm_partners, bot_profiles_reach_communities, scheduled_messages, speculative_sends]
 
 
 def shard(text: str) -> tuple[int, int]:

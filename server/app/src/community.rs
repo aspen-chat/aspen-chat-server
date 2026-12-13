@@ -178,7 +178,6 @@ pub async fn create_community(
     let state = &state;
     conn.transaction(|conn| {
         async move {
-            ensure_room_for_another(state, conn.as_mut(), user).await?;
             if let Some(icon) = command.icon {
                 crate::icon::require_own(conn.as_mut(), user, icon, t!("iconMissing")).await?;
             }
@@ -198,7 +197,15 @@ pub async fn create_community(
                 .await?;
             // Nobody else can see the community yet, so it needs no event of its own.
             let admin = crate::role::create_default_roles(conn.as_mut(), community.id).await?;
-            add_member(state, conn.as_mut(), user, community.id, &[admin]).await?;
+            add_member(
+                state,
+                conn.as_mut(),
+                user,
+                community.id,
+                &[admin],
+                MembershipCap::Enforced,
+            )
+            .await?;
             for (name, ty) in [
                 (t!("firstTextChannelName"), ChannelType::Text),
                 (t!("firstVoiceChannelName"), ChannelType::Voice),
@@ -474,8 +481,8 @@ pub async fn join_community(
                 if let Some(membership) = membership_of(conn, user, community).await? {
                     return Ok(Joining::AlreadyMember(membership));
                 }
-                ensure_room_for_another(state, conn, user).await?;
-                let membership = add_member(state, conn, user, community, &[]).await?;
+                let membership =
+                    add_member(state, conn, user, community, &[], MembershipCap::Enforced).await?;
                 crate::default_channel::announce_join(state, conn, user, community).await?;
                 Ok(Joining::Joined(membership))
             }
@@ -488,20 +495,35 @@ pub async fn join_community(
     Ok(joining)
 }
 
-/// Refuses `user` another community once they belong to as many as a user may. A deleted
-/// community counts for nothing. The user's row is held until the caller's transaction ends, so
-/// two of their joins at once take turns rather than both passing the count: call it before
-/// anything that holds a community's row (`add_member`, `hold_for_count`), the order every way
-/// in takes the two.
-pub async fn ensure_room_for_another(
-    state: &GlobalServerContext,
-    conn: &mut AsyncPgConnection,
-    user: UserId,
-) -> crate::Result<()> {
-    ensure_room_within(conn, user, state.config.limits.max_communities_per_user).await
+/// Whether an addition counts toward `[limits] max_communities_per_user`, the most communities
+/// a user may belong to. Every caller of [`add_member`] says which, so a new way in cannot
+/// leave it undecided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MembershipCap {
+    /// Refused once the user belongs to as many communities as a user may
+    /// ([`ensure_room_within`]).
+    Enforced,
+    /// Not counted, for the reason given.
+    Exempt(CapExemption),
 }
 
-/// [`ensure_room_for_another`], with `cap` the most communities a user may belong to.
+/// Why an addition is not counted toward the cap. Each is a bot, which serves many communities
+/// as no person does; what is about a bot reaches its communities through jobs, a batch at a
+/// time (`profile_fanout`), rather than inside the request that changes it. `add_member` refuses
+/// an exemption for anyone but a bot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapExemption {
+    /// A bot added by someone who may add bots (`bot::add_to_community`).
+    Bot,
+    /// A plugin's principal, joining a community that turns its plugin on
+    /// (`plugin::principal::join`).
+    PluginPrincipal,
+}
+
+/// Refuses `user` another community once they belong to `cap`. A deleted community counts for
+/// nothing. The user's row is held until the caller's transaction ends, so two of their joins
+/// at once take turns rather than both passing the count; `add_member` takes it before the
+/// community's row, the order every way in takes the two.
 async fn ensure_room_within(
     conn: &mut AsyncPgConnection,
     user: UserId,
@@ -525,15 +547,52 @@ async fn ensure_room_within(
     Ok(())
 }
 
+/// Refuses `user` another community as `cap` says, `most` being the most a user may belong to;
+/// an exemption only for a bot.
+async fn within_cap(
+    conn: &mut AsyncPgConnection,
+    user: UserId,
+    cap: MembershipCap,
+    most: u32,
+) -> crate::Result<()> {
+    match cap {
+        MembershipCap::Enforced => ensure_room_within(conn, user, most).await,
+        MembershipCap::Exempt(CapExemption::Bot | CapExemption::PluginPrincipal) => {
+            let bot: bool = aspen_schema::user::table
+                .select(aspen_schema::user::bot)
+                .filter(aspen_schema::user::id.eq(user))
+                .first(conn)
+                .await?;
+            if bot {
+                Ok(())
+            } else {
+                Err(crate::Error::Forbidden(std::borrow::Cow::Borrowed(
+                    "only a bot's membership is exempt from the cap on communities",
+                )))
+            }
+        }
+    }
+}
+
 /// Adds `user` to `community` holding `roles` besides everyone's, at the end of their own list,
-/// and announces the membership.
+/// and announces the membership. `cap` says whether it counts toward the most communities a user
+/// may belong to; when it does, call it before anything holds the community's row
+/// (`hold_for_count`), since it holds the user's first.
 pub async fn add_member(
     state: &GlobalServerContext,
     conn: &mut AsyncPgConnection,
     user: UserId,
     community: CommunityId,
     roles: &[RoleId],
+    cap: MembershipCap,
 ) -> crate::Result<message_enum::UserCommunity> {
+    within_cap(
+        conn,
+        user,
+        cap,
+        state.config.limits.max_communities_per_user,
+    )
+    .await?;
     // Every way in passes here, so a deleted community refuses them all. The row is held until
     // the membership commits, so a deletion running beside it waits and is announced after it.
     community::table
@@ -1485,6 +1544,48 @@ mod database_tests {
             Err(crate::Error::Validation(_))
         ));
         ensure_room_within(&mut conn, user, 4).await.unwrap();
+    }
+
+    /// A bot is admitted past the cap when exempt, and refused at it when not; a person is
+    /// never exempt.
+    #[tokio::test]
+    async fn only_a_bot_is_exempt_from_the_cap() {
+        let Some(mut conn) = community_of(&[]).await else {
+            return;
+        };
+        let person = member_of_many(&mut conn, 3).await;
+        let bot = member_of_many(&mut conn, 3).await;
+        conn.batch_execute(&format!(
+            r#"UPDATE "user" SET bot = true WHERE id = '{}'"#,
+            bot.0
+        ))
+        .await
+        .unwrap();
+        let exempt = MembershipCap::Exempt(CapExemption::Bot);
+        within_cap(&mut conn, bot, exempt, 3).await.unwrap();
+        within_cap(
+            &mut conn,
+            bot,
+            MembershipCap::Exempt(CapExemption::PluginPrincipal),
+            3,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            within_cap(&mut conn, bot, MembershipCap::Enforced, 3).await,
+            Err(crate::Error::Validation(_))
+        ));
+        assert!(matches!(
+            within_cap(&mut conn, person, exempt, 3).await,
+            Err(crate::Error::Forbidden(_))
+        ));
+        assert!(matches!(
+            within_cap(&mut conn, person, MembershipCap::Enforced, 3).await,
+            Err(crate::Error::Validation(_))
+        ));
+        within_cap(&mut conn, person, MembershipCap::Enforced, 4)
+            .await
+            .unwrap();
     }
 
     /// `user`'s row, when no other transaction holds it.

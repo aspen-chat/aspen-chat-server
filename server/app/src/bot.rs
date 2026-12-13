@@ -11,6 +11,7 @@
 //! which gives the bot a new token that only the recipient is shown. An owner who deletes their account leaves their bots working and ownerless,
 //! and a holder of Manage deployment settings may delete those.
 
+use crate::community::{CapExemption, MembershipCap};
 use crate::context::GlobalServerContext;
 use crate::deployment::DeploymentPermission;
 use crate::permissions::{Permissions, require_member};
@@ -764,8 +765,6 @@ pub async fn add_to_community(
                         false,
                     ));
                 }
-                // Before the bot's role, which holds the community's row (`hold_for_count`).
-                crate::community::ensure_room_for_another(state, conn.as_mut(), bot).await?;
                 let permissions = permissions.valid();
                 let mut roles = Vec::new();
                 if !permissions.is_empty() {
@@ -788,9 +787,15 @@ pub async fn add_to_community(
                     .await?;
                     roles.push(role.id);
                 }
-                let mut membership =
-                    crate::community::add_member(state, conn.as_mut(), bot, community, &roles)
-                        .await?;
+                let mut membership = crate::community::add_member(
+                    state,
+                    conn.as_mut(),
+                    bot,
+                    community,
+                    &roles,
+                    MembershipCap::Exempt(CapExemption::Bot),
+                )
+                .await?;
                 crate::default_channel::announce_join(state, conn.as_mut(), bot, community).await?;
                 // The list position is the bot's own business.
                 membership.sort_index = None;

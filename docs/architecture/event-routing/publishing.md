@@ -26,7 +26,20 @@ their DM partners follow (see
 - Every copy carries the same `Aspen-Event-Id` header, surfaced as `eventId` on the frame.
 - The client drops repeats.
 - The copies are bounded by `[limits] max_communities_per_user` (500 by default), enforced where
-  memberships are made, plus the two of the user's own.
+  memberships are made (`community::MembershipCap`), plus the two of the user's own.
+
+A bot belongs to as many communities as add it, since bots and plugins' principals are exempt from
+the cap. So an event about a bot is published to its own two subjects in the request, and to its
+communities by an `announceUser` job (`app::profile_fanout`) saved in the same transaction:
+
+- The job publishes the same payload with the same headers, `Aspen-Event-Id` included, to 200
+  communities a step, in order of id, each step committing on its own.
+- Each event is a job of its own, keyed by the bot and the event's id, and waits while an older one
+  about the same bot stands, so every community hears a bot's events in the order they were made.
+- A step's copies are noted as a request's are, so a step that rolls back after publishing is
+  answered with `communityResync`.
+- A community the bot joins after the walk passed it reads the bot as it stands when it learns of
+  the membership.
 - The profile copy is noted under the user as their own subject's copy is (`events::noting`), so a
   rollback after publishing is answered with `userResync` on their own subject.
 

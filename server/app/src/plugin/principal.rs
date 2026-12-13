@@ -187,7 +187,15 @@ pub async fn join(
         .await?;
         roles.push(role.id);
     }
-    crate::community::add_member(state, conn, principal, community, &roles).await?;
+    crate::community::add_member(
+        state,
+        conn,
+        principal,
+        community,
+        &roles,
+        crate::community::MembershipCap::Exempt(crate::community::CapExemption::PluginPrincipal),
+    )
+    .await?;
     Ok(())
 }
 

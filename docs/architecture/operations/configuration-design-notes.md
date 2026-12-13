@@ -39,7 +39,9 @@ The reasons behind the settings described in
 ## Accounts
 
 - **`max_communities_per_user` exists to bound work.** It bounds how much each connection reads and
-  how far one profile change spreads. ([Accounts](../../operators/configuration/accounts.md))
+  how far one profile change spreads within its request. Bots are exempt: a profile change of a bot
+  reaches its communities through a job in batches.
+  ([Accounts](../../operators/configuration/accounts.md))
 
 ## Media
 

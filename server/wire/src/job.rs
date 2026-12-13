@@ -159,6 +159,9 @@ pub enum JobKind {
     /// Banning the accounts a bulk ban names, from a community or the deployment, as a ban of
     /// each one person would (`app::bulk_ban`).
     BulkBan,
+    /// Publishing an event about a bot to its communities, a batch at a time
+    /// (`app::profile_fanout`).
+    AnnounceUser,
 }
 
 crate::wire_name_traits!(JobKind);
