@@ -12,6 +12,13 @@ community's permissions attached to the event.
 | `Aspen-Requires` | Events that need a community permission besides membership                                              | The permission.                                                                            |
 | `Aspen-Creator`  | With `Aspen-Requires`                                                                                   | One member who receives the event anyway.                                                  |
 | `Aspen-Event-Id` | Every copy of an event about a user                                                                     | See [Publishing](publishing.md#events-about-a-user).                                       |
+| `Aspen-Event`    | Every event                                                                                             | Nothing: it names the event's kind, its `serverEvent` tag (below).                         |
+
+`publish_event` sets `Aspen-Event` from the payload serde wrote, so it names the kind exactly as the
+payload's tag does. The feed parses an event further only when that kind is one it reads (a
+membership, a DM, a change to the model, an end of the stream), and an event without the header, as
+an older server publishes, by reading its tag from the payload whole (`events::kind_of`), never by
+searching its text, which may carry JSON of a plugin's making.
 
 A header that restricts who receives an event (`Aspen-Channel`, `Aspen-Category`, `Aspen-Requires`)
 and that this server cannot read, such as a permission a newer server on the same stream names, is

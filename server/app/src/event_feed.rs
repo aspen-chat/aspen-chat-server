@@ -63,8 +63,8 @@
 
 use crate::context::GlobalServerContext;
 use crate::events::{
-    CATEGORY_HEADER, CHANNEL_HEADER, CREATOR_HEADER, REQUIRES_HEADER, SubjectOwner, memberships,
-    subject_owner,
+    CATEGORY_HEADER, CHANNEL_HEADER, CREATOR_HEADER, EVENT_HEADER, REQUIRES_HEADER, SubjectOwner,
+    kind_of, memberships, subject_owner,
 };
 use crate::mana::live::MANA_SUBJECT;
 use crate::permissions::{Permission, Permissions};
@@ -911,10 +911,10 @@ async fn recent_dms(
     Ok(grouped)
 }
 
-/// What an event on a user's own subject says of a DM of theirs, read without parsing the rest
-/// of it: a DM or group DM made, or one whose people changed, with its people as it leaves them.
-fn own_dm_change(payload: &str) -> Option<DmChange> {
-    if !payload.contains("\"recipients\"") {
+/// What an event on a user's own subject says of a DM of theirs, parsed only for a `channel`
+/// event: a DM or group DM made, or one whose people changed, with its people as it leaves them.
+fn own_dm_change(kind: Option<&str>, payload: &str) -> Option<DmChange> {
+    if kind != Some("channel") {
         return None;
     }
     #[derive(Deserialize)]
@@ -943,18 +943,19 @@ fn own_dm_change(payload: &str) -> Option<DmChange> {
     }
 }
 
-/// What an event on `user`'s own subject changes about their memberships, read without parsing
-/// the rest of it: a membership made or ended (the community, and whether it was joined), and
-/// the roles they now hold in it besides everyone's.
+/// What an event on `user`'s own subject changes about their memberships, parsed only for a
+/// `userCommunity` event: a membership made or ended (the community, and whether it was joined),
+/// and the roles they now hold in it besides everyone's.
 #[allow(clippy::type_complexity)]
 fn own_membership(
+    kind: Option<&str>,
     payload: &str,
     user: UserId,
 ) -> (
     Option<(CommunityId, bool)>,
     Option<(CommunityId, HeldRoles)>,
 ) {
-    if !payload.contains("\"userCommunity\"") {
+    if kind != Some("userCommunity") {
         return (None, None);
     }
     #[derive(Deserialize)]
@@ -1928,20 +1929,6 @@ async fn reopen(bus: &Bus, start: Start) -> (Ordered, u64) {
     }
 }
 
-/// An event's kind: its payload's own `serverEvent`, at the top. Searching the text for the tag
-/// would not do, since an event may carry JSON of someone else's making (a plugin event's
-/// `payload`) with any tag inside it, and the kinds read here end streams.
-fn server_event_of(payload: &str) -> Option<String> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Tag {
-        server_event: String,
-    }
-    serde_json::from_str::<Tag>(payload)
-        .ok()
-        .map(|tag| tag.server_event)
-}
-
 /// What an event's payload tells the feed itself, by whose subject it is on: each field is
 /// the [`FeedEvent`] field of its name.
 struct Glanced {
@@ -1958,25 +1945,26 @@ struct Glanced {
 }
 
 impl Glanced {
-    /// Reads `payload`, a serialized `ServerEvent` published on `owner`'s subject. The tags
-    /// and fields it looks for are the wire's names, which the tests hold it to by reading
-    /// serialized events.
-    fn read(owner: SubjectOwner, payload: &str) -> Glanced {
-        let kind = server_event_of(payload);
-        let kind = kind.as_deref();
+    /// Reads `payload`, a serialized `ServerEvent` of the kind `kind` (its `EVENT_HEADER`, or
+    /// for an event without one its tag, `kind_of`) published on `owner`'s subject. Only the
+    /// kinds it reads are parsed further. The tags and fields it looks for are the wire's
+    /// names, which the tests hold it to by reading serialized events.
+    fn read(owner: SubjectOwner, kind: Option<&str>, payload: &str) -> Glanced {
         let (membership, roles, moderator, dm, change) = match owner {
             SubjectOwner::User(user) => {
-                let (membership, roles) = own_membership(payload, user);
+                let (membership, roles) = own_membership(kind, payload, user);
                 (
                     membership,
                     roles,
                     moderation_change(kind, payload),
-                    own_dm_change(payload),
+                    own_dm_change(kind, payload),
                     None,
                 )
             }
             SubjectOwner::Profile(_) => (None, None, None, None, None),
-            SubjectOwner::Community(_) => (None, None, None, None, ModelChange::read(payload)),
+            SubjectOwner::Community(_) => {
+                (None, None, None, None, ModelChange::read(kind, payload))
+            }
         };
         let own = matches!(owner, SubjectOwner::User(_));
         let sign_ins = (own && kind == Some("signInsEnded"))
@@ -2073,6 +2061,11 @@ fn read(message: &aspen_bus::StreamMessage) -> Result<(FeedEvent, u64), Skipped>
             return Err(skipped);
         }
     };
+    let headers = &message.headers;
+    let kind = match headers.get(EVENT_HEADER) {
+        Some(kind) => Some(kind.to_owned()),
+        None => kind_of(payload.get()),
+    };
     let Glanced {
         membership,
         roles,
@@ -2084,8 +2077,7 @@ fn read(message: &aspen_bus::StreamMessage) -> Result<(FeedEvent, u64), Skipped>
         ends_at,
         resync,
         email_unverified,
-    } = Glanced::read(owner, payload.get());
-    let headers = &message.headers;
+    } = Glanced::read(owner, kind.as_deref(), payload.get());
     let channel = restricting::<uuid::Uuid>(headers, CHANNEL_HEADER);
     let category = restricting::<uuid::Uuid>(headers, CATEGORY_HEADER);
     let requires = restricting::<Permission>(headers, REQUIRES_HEADER);
@@ -2857,9 +2849,11 @@ mod tests {
         events.iter().map(|e| e.sequence).collect()
     }
 
-    /// What the feed reads of `event` as it is published on `owner`'s subject.
+    /// What the feed reads of `event` as it is published on `owner`'s subject, with its kind
+    /// named in `EVENT_HEADER` as `publish_event` names it.
     fn glanced(owner: SubjectOwner, event: &ServerEvent) -> Glanced {
-        Glanced::read(owner, &serde_json::to_string(event).unwrap())
+        let payload = serde_json::to_string(event).unwrap();
+        Glanced::read(owner, kind_of(&payload).as_deref(), &payload)
     }
 
     #[test]
@@ -4685,7 +4679,7 @@ mod tests {
         };
         let payload = serde_json::to_string(&event).unwrap();
         assert!(payload.contains(r#""serverEvent":"communityResync""#));
-        assert_eq!(server_event_of(&payload).as_deref(), Some("pluginEvent"));
+        assert_eq!(kind_of(&payload).as_deref(), Some("pluginEvent"));
     }
 
     /// Registers a connection of `user`'s reading `communities` with the dispatcher, bringing
@@ -4755,5 +4749,57 @@ mod tests {
         let (third, _third_rx) =
             register(&feed, 3, UserId::new(), vec![community], HashMap::new()).await;
         assert!(matches!(third, Outcome::Load(missing) if missing == vec![community]));
+    }
+
+    /// A stream message of `event` on `subject`, with its kind in `EVENT_HEADER` as
+    /// `publish_event` names it when `kind` is given.
+    fn delivered(
+        subject: String,
+        event: &ServerEvent,
+        kind: Option<&str>,
+    ) -> aspen_bus::StreamMessage {
+        let mut headers = aspen_bus::Headers::new();
+        if let Some(kind) = kind {
+            headers.insert(EVENT_HEADER, kind);
+        }
+        aspen_bus::StreamMessage {
+            subject,
+            headers,
+            payload: serde_json::to_vec(event).unwrap().into(),
+            sequence: 1,
+            published: time::OffsetDateTime::now_utc(),
+            pending: 0,
+            delivered: 1,
+        }
+    }
+
+    #[test]
+    fn an_events_kind_is_read_from_its_header_or_without_one_from_its_payload() {
+        let user = UserId::new();
+        let community = CommunityId::new();
+        let leave = ServerEvent::UserCommunity(UserCommunityEvent::Delete { community, user });
+        let subject = crate::events::user_subject(user);
+        for kind in [Some("userCommunity"), None] {
+            let (event, _) = read(&delivered(subject.clone(), &leave, kind))
+                .ok()
+                .unwrap();
+            assert_eq!(event.membership, Some((community, false)));
+        }
+        // The header decides which kinds are parsed: one naming another kind is not read as a
+        // membership, whatever its payload holds.
+        let (event, _) = read(&delivered(subject.clone(), &leave, Some("message")))
+            .ok()
+            .unwrap();
+        assert_eq!(event.membership, None);
+        // Nor is a plugin's event carrying a membership's words in its payload.
+        let carried = ServerEvent::PluginEvent {
+            plugin: "example".into(),
+            kind: "anything".into(),
+            channel: None,
+            community: None,
+            payload: serde_json::to_value(&leave).unwrap(),
+        };
+        let (event, _) = read(&delivered(subject, &carried, None)).ok().unwrap();
+        assert_eq!(event.membership, None);
     }
 }

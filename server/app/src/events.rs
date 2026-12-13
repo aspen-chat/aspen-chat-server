@@ -53,6 +53,10 @@ use uuid::Uuid;
 pub const SUBJECT_ROOT: &str = "aspen.events";
 /// The header every copy of an event carries, the same for all its copies.
 pub const EVENT_ID_HEADER: &str = "Aspen-Event-Id";
+/// The header naming an event's kind, its payload's `serverEvent` tag (`channel`,
+/// `userCommunity`), so a reader parses only the kinds it reads. A reader takes an event
+/// without it, as an older server publishes, by parsing the payload whole (`kind_of`).
+pub const EVENT_HEADER: &str = "Aspen-Event";
 /// The header naming the community channel an event is about or happens in: the channel whose
 /// View channel permission decides who receives it, which for a thread is its parent's.
 pub const CHANNEL_HEADER: &str = "Aspen-Channel";
@@ -1065,6 +1069,20 @@ async fn announce_resync_in(
     }
 }
 
+/// An event's kind, `payload`'s own `serverEvent` tag at its top. Searching the text for a tag
+/// would not do, since an event may carry JSON of someone else's making (a plugin event's
+/// `payload`) with any tag inside it.
+pub fn kind_of(payload: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Tag {
+        server_event: String,
+    }
+    serde_json::from_str::<Tag>(payload)
+        .ok()
+        .map(|tag| tag.server_event)
+}
+
 /// Publishes an event to everyone its scope names, and waits for the stream to hold every
 /// copy. Called before the transaction that made the change commits, so the stream's order is
 /// the database's order and a refused publish rolls the change back.
@@ -1180,10 +1198,17 @@ async fn send_event(
              is rechecked for it"
         );
     }
-    let payload: bytes::Bytes = serde_json::to_string(event)?.into_bytes().into();
+    let payload = serde_json::to_string(event)?;
+    // Read from the payload as serde wrote it, so the header names the kind exactly as the
+    // `serverEvent` tag does.
+    let kind = kind_of(&payload).ok_or_else(|| {
+        crate::Error::EventRouting("a serialized event carries no serverEvent tag".into())
+    })?;
+    let payload: bytes::Bytes = payload.into_bytes().into();
     let event_id = Uuid::now_v7().to_string();
     let mut headers = aspen_bus::Headers::new();
     headers.insert(EVENT_ID_HEADER, event_id);
+    headers.insert(EVENT_HEADER, kind);
     if let Some(channel) = governing {
         headers.insert(CHANNEL_HEADER, channel.0.to_string());
     }

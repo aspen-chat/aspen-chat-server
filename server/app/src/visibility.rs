@@ -100,18 +100,20 @@ where
 }
 
 impl ModelChange {
-    /// The change a community event makes, if any, read from its payload. Only the few kinds
-    /// that can change one are parsed; the rest are passed over by their tag.
-    pub fn read(payload: &str) -> Option<ModelChange> {
-        const KINDS: [&str; 6] = [
-            r#""serverEvent":"community""#,
-            r#""serverEvent":"role""#,
-            r#""serverEvent":"channel""#,
-            r#""serverEvent":"category""#,
-            r#""serverEvent":"channelOverride""#,
-            r#""serverEvent":"categoryOverride""#,
-        ];
-        if !KINDS.iter().any(|kind| payload.contains(kind)) {
+    /// The change a community event of the kind `kind` (its `serverEvent` tag) makes, if any,
+    /// read from its payload. Only the few kinds that can change one are parsed.
+    pub fn read(kind: Option<&str>, payload: &str) -> Option<ModelChange> {
+        if !matches!(
+            kind,
+            Some(
+                "community"
+                    | "role"
+                    | "channel"
+                    | "category"
+                    | "channelOverride"
+                    | "categoryOverride"
+            )
+        ) {
             return None;
         }
         #[derive(Deserialize)]
@@ -795,6 +797,11 @@ mod tests {
         Uuid::from_u128(n)
     }
 
+    /// What `payload` changes, read with its kind as `publish_event` names it.
+    fn read(payload: &str) -> Option<ModelChange> {
+        ModelChange::read(crate::events::kind_of(payload).as_deref(), payload)
+    }
+
     #[test]
     fn events_are_read_as_the_changes_they_make() {
         let role = RoleId(id(1));
@@ -802,7 +809,7 @@ mod tests {
         let category = CategoryId(id(3));
         let user = UserId(id(4));
         assert_eq!(
-            ModelChange::read(&format!(
+            read(&format!(
                 r#"{{"serverEvent":"role","type":"create","id":"{}","community":"{}","name":"x","position":1,"permissions":["viewChannel"],"everyone":false}}"#,
                 role.0,
                 id(9)
@@ -814,7 +821,7 @@ mod tests {
             })
         );
         assert_eq!(
-            ModelChange::read(&format!(
+            read(&format!(
                 r#"{{"serverEvent":"role","type":"update","id":"{}","position":2}}"#,
                 role.0
             )),
@@ -825,7 +832,7 @@ mod tests {
             })
         );
         assert_eq!(
-            ModelChange::read(&format!(
+            read(&format!(
                 r#"{{"serverEvent":"channelOverride","type":"delete","channel":"{}","role":"{}"}}"#,
                 channel.0, role.0
             )),
@@ -836,7 +843,7 @@ mod tests {
             })
         );
         assert_eq!(
-            ModelChange::read(&format!(
+            read(&format!(
                 r#"{{"serverEvent":"channel","type":"update","id":"{}","parentCategory":"{}"}}"#,
                 channel.0, category.0
             )),
@@ -846,14 +853,14 @@ mod tests {
             })
         );
         assert_eq!(
-            ModelChange::read(&format!(
+            read(&format!(
                 r#"{{"serverEvent":"channel","type":"update","id":"{}","name":"n"}}"#,
                 channel.0
             )),
             None
         );
         assert_eq!(
-            ModelChange::read(&format!(
+            read(&format!(
                 r#"{{"serverEvent":"channel","type":"create","id":"{}","community":"{}","parentCategory":null,"name":"n","ty":"text","sortIndex":0}}"#,
                 channel.0,
                 id(9)
@@ -864,7 +871,7 @@ mod tests {
             })
         );
         assert_eq!(
-            ModelChange::read(&format!(
+            read(&format!(
                 r#"{{"serverEvent":"community","type":"update","id":"{}","owner":"{}"}}"#,
                 id(9),
                 user.0
@@ -873,21 +880,21 @@ mod tests {
         );
         let category = CategoryId(id(10));
         assert_eq!(
-            ModelChange::read(&format!(
+            read(&format!(
                 r#"{{"serverEvent":"category","type":"delete","id":"{}"}}"#,
                 category.0
             )),
             Some(ModelChange::CategoryDeleted(category))
         );
         assert_eq!(
-            ModelChange::read(&format!(
+            read(&format!(
                 r#"{{"serverEvent":"category","type":"update","id":"{}","name":"n"}}"#,
                 category.0
             )),
             None
         );
         assert_eq!(
-            ModelChange::read(r#"{"serverEvent":"message","type":"create","id":"x"}"#),
+            read(r#"{"serverEvent":"message","type":"create","id":"x"}"#),
             None
         );
     }
