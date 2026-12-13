@@ -38,6 +38,19 @@ The reasons behind the choices described in [Roles and permissions](index.md).
   channel.** A channel made private is never open to more people than they allow, and its creation
   reaches only those who may view it.
 
+### View all channels
+
+- **View all channels gives View channel and nothing else.** Every other channel permission stays
+  with the overrides, so the permission has one meaning, and a channel's settings still decide who
+  may post or speak in it, a holder included. A private channel whose overrides deny only View
+  channel lets a holder post with everyone's permissions there; an override denying the rest keeps
+  them to reading. See [View all channels](view-all-channels.md).
+- **A holder is a full viewer.** Tags, unreads, and pushes reach them as for anyone who views the
+  channel, so no feature tells two kinds of viewer apart.
+- **The backfill goes to roles that held every permission, everyone's aside.** They are the Admin
+  template as made and any role given as much, the roles that would hold it had it existed when they
+  were made. A role identified by its name would miss renamed ones and catch others called Admin.
+
 ## Roles and ranking
 
 - **Giving a role takes holding every permission it allows.** Assign roles never hands on more than

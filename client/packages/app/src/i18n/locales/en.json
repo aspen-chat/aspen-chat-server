@@ -2449,6 +2449,10 @@
     "managePlugins": {
       "name": "Manage plugins",
       "hint": "Turn this server's plugins on and off here, change their settings, and read them."
+    },
+    "viewAllChannels": {
+      "name": "View all channels",
+      "hint": "See every channel and category, even those their access settings hide. Those settings still decide everything else they can do there."
     }
   },
   "communitySettings": {
@@ -2656,6 +2660,7 @@
       "owner": "They own the community.",
       "moderator": "They moderate this server.",
       "roles": "From their roles: {roles}.",
+      "viewAllChannels": "From their roles, which see every channel: {roles}.",
       "noRole": "None of their roles allows it.",
       "allowed": "Allowed for {role} in the {layer}.",
       "denied": "Denied for {role} in the {layer}.",

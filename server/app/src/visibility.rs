@@ -961,4 +961,55 @@ mod tests {
         assert!(model.apply(&ModelChange::ChannelDeleted(channel)));
         assert!(!model.apply(&ModelChange::ChannelDeleted(channel)));
     }
+
+    #[test]
+    fn view_all_channels_follows_the_role_that_gives_it() {
+        let everyone = RoleId(id(1));
+        let staff = RoleId(id(2));
+        let channel = ChannelId(id(3));
+        let category = CategoryId(id(4));
+        let member = UserId(id(5));
+        let mut model = CommunityModel::new(CommunityId(id(6)));
+        model.apply(&ModelChange::Role {
+            id: everyone,
+            permissions: Some(Permissions::MEMBER_TEMPLATE),
+            everyone: Some(true),
+        });
+        model.apply(&ModelChange::Role {
+            id: staff,
+            permissions: Some(Permissions::empty()),
+            everyone: Some(false),
+        });
+        model.apply(&ModelChange::ChannelCreated {
+            channel,
+            category: Some(category),
+        });
+        let hide = Some((Permissions::empty(), Permissions::VIEW_CHANNEL));
+        model.apply(&ModelChange::CategoryOverride {
+            category,
+            role: everyone,
+            set: hide,
+        });
+        model.apply(&ModelChange::ChannelOverride {
+            channel,
+            role: staff,
+            set: hide,
+        });
+        assert!(!model.can_view(member, &[staff], channel));
+        assert!(!model.can_view_category(member, &[staff], category));
+        let gives = |permissions| ModelChange::Role {
+            id: staff,
+            permissions: Some(permissions),
+            everyone: None,
+        };
+        assert!(model.apply(&gives(Permissions::VIEW_ALL_CHANNELS)));
+        // It outlasts a denial to the very role that gives it, in the channel and its category.
+        assert!(model.can_view(member, &[staff], channel));
+        assert!(model.can_view_category(member, &[staff], category));
+        assert!(!model.can_view(member, &[], channel));
+        assert!(!model.everyone_views(channel));
+        assert!(model.apply(&gives(Permissions::empty())));
+        assert!(!model.can_view(member, &[staff], channel));
+        assert!(!model.can_view_category(member, &[staff], category));
+    }
 }

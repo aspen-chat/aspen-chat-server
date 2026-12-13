@@ -2449,6 +2449,10 @@
     "managePlugins": {
       "name": "Administrar plugins",
       "hint": "Activar y desactivar aquí los plugins de este servidor, cambiar su configuración y leerlos."
+    },
+    "viewAllChannels": {
+      "name": "Ver todos los canales",
+      "hint": "Ver todos los canales y categorías, incluso los que su configuración de acceso oculta. Esa configuración sigue decidiendo todo lo demás que pueden hacer allí."
     }
   },
   "communitySettings": {
@@ -2656,6 +2660,7 @@
       "owner": "Es quien posee la comunidad.",
       "moderator": "Modera este servidor.",
       "roles": "Por sus roles: {roles}.",
+      "viewAllChannels": "Por sus roles, que ven todos los canales: {roles}.",
       "noRole": "Ninguno de sus roles lo permite.",
       "allowed": "Permitido para {role} en {layer}.",
       "denied": "Denegado para {role} en {layer}.",

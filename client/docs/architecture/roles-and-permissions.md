@@ -150,7 +150,8 @@ Opened from a channel's menu or a category's lock.
   else's) for as long as the reader has not moved it (`selects`); once they have, it is theirs to
   apply or abandon.
 - Advanced holds per-role allow, default, and deny.
-- Check access holds a per-member explanation (`explain`).
+- Check access holds a per-member explanation (`explain`). Where the overrides deny View channel to
+  a holder of View all channels, it names the roles that give that instead.
 - A preset lets its roles in before shutting everyone else out, so their members never lose the
   channel in between.
 

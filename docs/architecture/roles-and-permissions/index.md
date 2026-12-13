@@ -24,6 +24,8 @@ Both resolvers run the cases in `spec/permission_vectors.json`. Change the three
   editing messages.
 - [Overrides and categories](overrides-and-categories.md): how overrides resolve, managing channels
   and categories, and hidden categories.
+- [View all channels](view-all-channels.md): the permission that shows every channel and category
+  whatever their overrides say, and who holds it.
 - [Roles and ranking](roles-and-ranking.md): the everyone role, templates, positions, ranking, and
   giving and taking roles.
 - [Owners and limits](owners-and-limits.md): the owner, deleted communities, and the caps on roles,

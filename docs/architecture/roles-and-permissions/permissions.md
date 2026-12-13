@@ -26,6 +26,7 @@ Community permissions hold across the community. Overrides never touch them and 
 | `changeNickname`    | Choose one's own nickname (see [Nicknames](nicknames.md)).                                                                                     |
 | `manageNicknames`   | Clear others' nicknames.                                                                                                                       |
 | `managePlugins`     | Turn the deployment's plugins on and off in the community, configure them, and read their settings there (see [Plugins](../plugins/index.md)). |
+| `viewAllChannels`   | View every channel and category, whatever their overrides say (see [View all channels](view-all-channels.md)).                                 |
 
 ## Channel permissions
 

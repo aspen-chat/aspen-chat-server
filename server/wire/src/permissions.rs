@@ -29,6 +29,9 @@ bitflags::bitflags! {
         const CHANGE_NICKNAME = 1 << 14;
         const MANAGE_NICKNAMES = 1 << 15;
         const MANAGE_PLUGINS = 1 << 16;
+        /// View every channel and category of the community, whatever their overrides say
+        /// (`CommunityAccess::in_channel`).
+        const VIEW_ALL_CHANNELS = 1 << 17;
 
         // In a channel, and adjustable per channel and category, bits 32 to 62.
         const VIEW_CHANNEL = 1 << 32;
@@ -130,6 +133,7 @@ pub enum Permission {
     ChangeNickname,
     ManageNicknames,
     ManagePlugins,
+    ViewAllChannels,
     ViewChannel,
     SendMessages,
     AttachFiles,
@@ -170,6 +174,7 @@ impl Permission {
             Permission::ChangeNickname => Permissions::CHANGE_NICKNAME,
             Permission::ManageNicknames => Permissions::MANAGE_NICKNAMES,
             Permission::ManagePlugins => Permissions::MANAGE_PLUGINS,
+            Permission::ViewAllChannels => Permissions::VIEW_ALL_CHANNELS,
             Permission::ViewChannel => Permissions::VIEW_CHANNEL,
             Permission::SendMessages => Permissions::SEND_MESSAGES,
             Permission::AttachFiles => Permissions::ATTACH_FILES,

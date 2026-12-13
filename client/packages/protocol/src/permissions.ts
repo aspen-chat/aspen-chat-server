@@ -7,7 +7,8 @@
  * included. In a channel, its category's overrides apply and then the channel's own; within each
  * layer the everyone role's override applies first, then the member's other roles' together,
  * denials before allowances. Overrides touch only channel permissions. The owner holds every
- * permission, whatever the overrides say.
+ * permission, whatever the overrides say. A member holding View all channels views every channel
+ * and category whatever the overrides say; they decide every other channel permission still.
  *
  * The client decides with this only what to offer: the server checks every request itself.
  */
@@ -35,6 +36,7 @@ export const COMMUNITY_PERMISSIONS: readonly Permission[] = [
   "changeNickname",
   "manageNicknames",
   "managePlugins",
+  "viewAllChannels",
 ];
 
 /** Permissions a channel or category override may allow or deny. */
@@ -187,8 +189,8 @@ export class CommunityPermissions {
         others.flatMap((o) => o.deny),
       );
     }
-    // No override hides a channel from a moderator.
-    if (this.moderator) {
+    // No override hides a channel from a moderator, or from a holder of View all channels.
+    if (this.moderator || this.held.has("viewAllChannels")) {
       permissions.add("viewChannel");
     }
     return permissions;
@@ -280,6 +282,8 @@ export type AccessReason =
   | { readonly kind: "owner" }
   | { readonly kind: "moderator" }
   | { readonly kind: "roles"; readonly roles: readonly string[] }
+  /** View channel, from the roles that give View all channels, whatever the overrides say. */
+  | { readonly kind: "viewAllChannels"; readonly roles: readonly string[] }
   | { readonly kind: "none" }
   | {
       readonly kind: "override";
@@ -295,7 +299,8 @@ export interface AccessDecision {
 
 /**
  * The same decision `inChannel` makes for one permission, with what made it: the owner, the
- * roles that grant it, or the last override that allowed or denied it.
+ * roles that grant it, the last override that allowed or denied it, or, for View channel that
+ * the overrides deny, the roles that give View all channels or moderating the deployment.
  */
 export function explain(
   access: CommunityPermissions,
@@ -344,6 +349,14 @@ export function explain(
     const allowing = others.find((o) => o.allow.includes(permission));
     if (allowing !== undefined) {
       decision = decide(allowing, true);
+    }
+  }
+  if (!decision.allowed && permission === "viewChannel") {
+    const seeingAll = access.roles
+      .filter((r) => r.permissions.includes("viewAllChannels"))
+      .map((r) => r.id);
+    if (seeingAll.length > 0) {
+      return { allowed: true, reason: { kind: "viewAllChannels", roles: seeingAll } };
     }
   }
   return moderated(decision);

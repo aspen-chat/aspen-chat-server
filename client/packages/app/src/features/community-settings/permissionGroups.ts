@@ -8,7 +8,13 @@ import type { Permission } from "@aspen/protocol";
 export const PERMISSION_GROUPS = [
   {
     key: "community",
-    permissions: ["manageCommunity", "manageChannels", "manageCategories", "managePlugins"],
+    permissions: [
+      "manageCommunity",
+      "manageChannels",
+      "manageCategories",
+      "viewAllChannels",
+      "managePlugins",
+    ],
   },
   {
     key: "members",
