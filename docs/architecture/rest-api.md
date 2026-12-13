@@ -90,6 +90,12 @@ to its fields; nothing else names `double_option` (`scripts/check_lockstep.py me
 matching `Update` server events skip fields that did not change (`skip_serializing_if`), so clients
 can apply them as merge patches too.
 
+A patch that changes nothing, empty or naming only fields the server ignores (as a newer client's
+may), answers the record as it stands. Diesel cannot write an update that sets no column, so each
+update that builds its changeset from optional fields reads the record instead when the changeset is
+empty (the changesets' `is_empty`, which names every field). `scripts/check_permissions.py`'s
+`patches_that_change_nothing` sends both to each `PATCH` it can reach.
+
 ## Errors are RFC 9457 Problem Details
 
 Errors are RFC 9457 Problem Details (`application/problem+json`), produced by `api::error::ApiError`

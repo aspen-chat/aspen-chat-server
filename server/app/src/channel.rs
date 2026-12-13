@@ -591,6 +591,27 @@ pub struct ChannelChangeset {
     pub mana_max: Option<Option<i32>>,
 }
 
+impl ChannelChangeset {
+    /// Whether it changes nothing, which Diesel cannot write as an update: a patch that is empty,
+    /// or names only fields this server does not know, which it ignores.
+    pub fn is_empty(&self) -> bool {
+        let Self {
+            parent_category,
+            community,
+            name,
+            sort_index,
+            mana_recharge,
+            mana_max,
+        } = self;
+        parent_category.is_none()
+            && community.is_none()
+            && name.is_none()
+            && sort_index.is_none()
+            && mana_recharge.is_none()
+            && mana_max.is_none()
+    }
+}
+
 /// A mana setting as its column holds it; `check_channel_settings` keeps it within the
 /// deployment's, which are themselves within `INTEGER`.
 fn stored(value: u32) -> i32 {
@@ -640,6 +661,22 @@ pub async fn update_channel(
     conn.transaction(|conn| {
         async move {
             let (community, access) = managed_channel(state, conn.as_mut(), caller, id).await?;
+            let changes = ChannelChangeset {
+                parent_category: command.parent_category,
+                community: command.community,
+                name: command.name.clone(),
+                sort_index: command.sort_index,
+                mana_recharge: command.mana_recharge.map(|n| n.map(stored)),
+                mana_max: command.mana_max.map(|n| n.map(stored)),
+            };
+            let live = channel::id.eq(id).and(channel::deleted_at.is_null());
+            if changes.is_empty() {
+                return Ok(channel::table
+                    .select(Channel::as_select())
+                    .filter(live)
+                    .first(conn.as_mut())
+                    .await?);
+            }
             // A deployment moderator may rename a channel, and do nothing else to it here.
             let rename_only = command.parent_category.is_none()
                 && command.community.is_none()
@@ -667,15 +704,8 @@ pub async fn update_channel(
                 ensure_category_of(conn.as_mut(), &access, category, community).await?;
             }
             let rows = diesel::update(channel::table)
-                .set(ChannelChangeset {
-                    parent_category: command.parent_category,
-                    community: command.community,
-                    name: command.name.clone(),
-                    sort_index: command.sort_index,
-                    mana_recharge: command.mana_recharge.map(|n| n.map(stored)),
-                    mana_max: command.mana_max.map(|n| n.map(stored)),
-                })
-                .filter(channel::id.eq(id).and(channel::deleted_at.is_null()))
+                .set(changes)
+                .filter(live)
                 .returning(Channel::as_select())
                 .load(conn.as_mut())
                 .await?;

@@ -235,6 +235,23 @@ pub struct CommunityChangeset {
     pub suppress_join_messages: Option<bool>,
 }
 
+impl CommunityChangeset {
+    /// Whether it changes nothing, which Diesel cannot write as an update: a patch that is empty,
+    /// or names only fields this server does not know, which it ignores.
+    pub fn is_empty(&self) -> bool {
+        let Self {
+            name,
+            icon,
+            default_channel,
+            suppress_join_messages,
+        } = self;
+        name.is_none()
+            && icon.is_none()
+            && default_channel.is_none()
+            && suppress_join_messages.is_none()
+    }
+}
+
 pub async fn update_community(
     state: &GlobalServerContext,
     caller: UserId,
@@ -251,6 +268,20 @@ pub async fn update_community(
     conn.transaction(|conn| {
         async move {
             let access = require_member(conn.as_mut(), caller, id).await?;
+            let changes = CommunityChangeset {
+                name: command.name.clone(),
+                icon: command.icon,
+                default_channel: command.default_channel,
+                suppress_join_messages: command.suppress_join_messages,
+            };
+            let live = community::id.eq(id).and(community::deleted_at.is_null());
+            if changes.is_empty() {
+                return Ok(community::table
+                    .select(Community::as_select())
+                    .filter(live)
+                    .first(conn.as_mut())
+                    .await?);
+            }
             // A deployment moderator may rename a community, and do nothing else to it here.
             if !access.has(Permissions::MANAGE_COMMUNITY) {
                 let rename_only = command.icon.is_none()
@@ -287,13 +318,8 @@ pub async fn update_community(
                 crate::default_channel::check_candidate(conn.as_mut(), id, channel).await?;
             }
             let Some(community) = diesel::update(community::table)
-                .set(CommunityChangeset {
-                    name: command.name.clone(),
-                    icon: command.icon,
-                    default_channel: command.default_channel,
-                    suppress_join_messages: command.suppress_join_messages,
-                })
-                .filter(community::id.eq(id).and(community::deleted_at.is_null()))
+                .set(changes)
+                .filter(live)
                 .returning(Community::as_select())
                 .load(conn.as_mut())
                 .await?

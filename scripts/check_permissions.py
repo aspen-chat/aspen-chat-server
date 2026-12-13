@@ -1988,6 +1988,54 @@ def security_changes(world: World, check: Checks) -> None:
     heard(own, "a password change")
 
 
+def patches_that_change_nothing(world: World, check: Checks) -> None:
+    say("patches that change nothing: an empty one, or one naming only fields the server does not know")
+    stack = world.stack
+    owner = world.owner["token"]
+    stack.command("admin", "grant", world.owner["name"])
+    channel = world.channel("unchanged")
+    sent = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)
+    made = {
+        "an admin role": world.as_owner("POST", "/admin/roles", {"name": f"Same{world.run}", "permissions": []}),
+        "a report category": world.as_owner("POST", "/admin/report-categories", {"name": f"Same{world.run}"}),
+        "a newsletter post": world.as_owner("POST", "/admin/newsletter/posts", {"subject": "Same", "body": "Same"}),
+        "a role": world.as_owner("POST", f"/communities/{world.community}/roles", {"name": "Same", "permissions": []}),
+        "a category": world.as_owner("POST", f"/communities/{world.community}/categories",
+                                     {"name": "Same", "sortIndex": 1}),
+        "a message": world.as_owner("POST", f"/channels/{channel}/messages", {"content": "same", "attachments": []}),
+        "an invite": world.as_owner("POST", f"/communities/{world.community}/invites", {}),
+        "a bot": world.as_owner("POST", "/users/@me/bots", {"name": f"samebot{world.run}"})["bot"],
+        "a scheduled message": world.as_owner("POST", f"/channels/{channel}/scheduled-messages",
+                                              {"content": "later", "attachments": [],
+                                               "sendAt": sent.strftime("%Y-%m-%dT%H:%M:%SZ")}),
+    }
+    paths = {
+        "the federation settings": "/admin/federation",
+        "the deployment settings": "/admin/settings",
+        "the deployment profile": "/deployment",
+        "a community": f"/communities/{world.community}",
+        "a membership": f"/communities/{world.community}/members/@me",
+        "a profile": "/users/@me",
+        "the preferences": "/users/@me/preferences",
+        "a channel": f"/channels/{channel}",
+        "an admin role": f"/admin/roles/{made['an admin role']['id']}",
+        "a report category": f"/admin/report-categories/{made['a report category']['id']}",
+        "a newsletter post": f"/admin/newsletter/posts/{made['a newsletter post']['id']}",
+        "a role": f"/roles/{made['a role']['id']}",
+        "a category": f"/categories/{made['a category']['id']}",
+        "a message": f"/messages/{made['a message']['id']}",
+        "an invite": f"/invites/{made['an invite'].get('code') or made['an invite'].get('id')}",
+        "a bot": f"/bots/{made['a bot']['id']}",
+        "a scheduled message": f"/users/@me/scheduled-messages/{made['a scheduled message']['id']}",
+        "a voice server": f"/voice-servers/{world.as_owner('GET', '/voice-servers')['data'][0]['id']}",
+    }
+    for what, path in paths.items():
+        for body in ({}, {"aFieldNoServerKnows": True}):
+            status, text = stack.request("PATCH", path, body, owner)
+            check(f"{what} patched with {json.dumps(body)} is answered", status == 200, (status, text[:300]))
+    stack.command("admin", "revoke", world.owner["name"])
+
+
 class NoRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -2158,12 +2206,12 @@ def identity_providers(world: World, check: Checks) -> None:
         check("and that identity then signs the member in",
               claimed.get("userId") == world.member["id"], claimed)
         stack.command("admin", "grant", world.owner["name"])
-        refused = stack.request("PATCH", f"/admin/identity-providers/{provider}",
-                                {"issuer": "https://elsewhere.localhost"}, world.owner["token"])
-        check("a provider's issuer cannot be changed from the dashboard", refused[0] == 400, refused)
-        refused = stack.request("PATCH", f"/admin/identity-providers/{provider}",
-                                {"clientId": "other"}, world.owner["token"])
-        check("nor its client id", refused[0] == 400, refused)
+        kept = stack.api("PATCH", f"/admin/identity-providers/{provider}",
+                         {"issuer": "https://elsewhere.localhost"}, world.owner["token"])
+        check("a patch naming a provider's issuer leaves it", kept.get("issuer") == idp.issuer, kept)
+        kept = stack.api("PATCH", f"/admin/identity-providers/{provider}", {"clientId": "other"},
+                         world.owner["token"])
+        check("as does one naming its client id", kept.get("clientId") == idp.client_id, kept)
         stack.command("admin", "revoke", world.owner["name"])
         stack.sql(f"UPDATE user_identity SET issuer = 'https://elsewhere.localhost' "
                   f"WHERE provider = '{provider}' AND \"user\" = '{world.member['id']}'")
@@ -4624,7 +4672,7 @@ SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_an
              role_grants,
              poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, attachments,
              operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, channel_online, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
-             passkeys, security_changes,
+             passkeys, security_changes, patches_that_change_nothing,
              nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, bot_transfers, moderator_ranks, ban_deletions, standing_bans, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
              group_dm_moderators, plugins, profile_annotations, calendar_channels, blackjack_tables, plugin_removal, email, invite_previews,
              deleted_communities, previews, icons, uploads, saved_messages, thread_follows, activity_feed, activity_views,
