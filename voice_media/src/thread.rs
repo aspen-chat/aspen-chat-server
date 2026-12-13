@@ -179,14 +179,21 @@ type AddressKey = (Protocol, SocketAddr, SocketAddr);
 /// The sections a connection should hold.
 type Wanted = Vec<Want>;
 
-/// The most audio a section holds for a new occupant while the offer that moves the section into
-/// its stream is answered: a second, at 20 ms a packet. What comes before is dropped; what is held
-/// is sent on once the answer comes, a round trip later than it would have been.
+/// The most audio a section holds for its occupant while the offer that moves the section into
+/// another stream (its occupant's camera's, or its own) is answered: a second, at 20 ms a packet.
+/// What comes before is dropped; what is held is sent on once the answer comes, a round trip later
+/// than it would have been.
 const HELD_AUDIO_PACKETS: usize = 50;
 
-/// The stream a receiver plays a person's voice and camera in.
+/// The stream a receiver plays a person's camera in, and their voice while it watches the camera.
 fn camera_stream(user: Uuid) -> String {
     format!("{user}-camera")
+}
+
+/// The stream an audio slot is in while its occupant's camera is not watched: its own, so that a
+/// new occupant takes it over with no offer.
+fn slot_stream(slot: u8) -> String {
+    format!("slot-{slot}")
 }
 
 /// The stream a receiver plays a person's share, its picture and its sound, in.
@@ -982,13 +989,45 @@ impl Thread {
         };
         let mut call = Vec::new();
         let mut capture = Vec::new();
-        let user_of = |id: &ParticipantId| self.participants.get(id).map(|o| o.user);
+        let members = self.calls.get(&p.call);
+        let owner_of = |user: &Uuid| {
+            members
+                .and_then(|c| c.by_user.get(user))
+                .and_then(|id| self.participants.get(id))
+        };
+        let watched_camera = |user: Uuid| {
+            p.watch.contains(&(user, MediaSource::Camera))
+                && owner_of(&user).is_some_and(|o| o.sending.contains_key(&MediaSource::Camera))
+        };
+        let offered = self.conns[p.conn].as_ref();
+        let stream_now = |slot: u8| {
+            offered?
+                .sections
+                .iter()
+                .find(|s| s.content == SectionContent::AudioSlot { slot })?
+                .stream
+                .clone()
+        };
         for (slot, occupant) in p.slots.iter().enumerate() {
-            // In its occupant's stream, which their camera shares; an empty slot keeps its own.
+            let slot = slot as u8;
+            // A watched camera's stream holds its owner's slot, so their voice plays in sync
+            // with it, and a slot moved there for a camera no longer watched stays while its
+            // occupant does; every other slot is in a stream of its own, and changes occupant
+            // with only `Event::Slots`.
+            let occupant = occupant.and_then(|id| self.participants.get(&id).map(|o| o.user));
+            let stream = match occupant {
+                Some(user)
+                    if watched_camera(user)
+                        || stream_now(slot).as_deref() == Some(camera_stream(user).as_str()) =>
+                {
+                    camera_stream(user)
+                }
+                Some(_) | None => slot_stream(slot),
+            };
             call.push(Want {
                 kind: MediaKind::Audio,
-                content: SectionContent::AudioSlot { slot: slot as u8 },
-                stream: occupant.as_ref().and_then(user_of).map(camera_stream),
+                content: SectionContent::AudioSlot { slot },
+                stream: Some(stream),
             });
         }
         for source in SOURCES {
@@ -1005,12 +1044,8 @@ impl Thread {
                 }
             }
         }
-        let members = self.calls.get(&p.call);
         for &(user, source) in &p.watch {
-            let Some(owner) = members
-                .and_then(|c| c.by_user.get(&user))
-                .and_then(|id| self.participants.get(id))
-            else {
+            let Some(owner) = owner_of(&user) else {
                 continue;
             };
             if !owner.sending.contains_key(&source) || source.kind() != MediaKind::Video {
@@ -1193,11 +1228,11 @@ impl Thread {
     ///
     /// A participant has as many slots as there are other microphones it hears, up to
     /// `audio_slots`, and never fewer than it had or than one: each section costs its connection
-    /// on every poll whether or not it carries anything, so a call of six holds five. A slot is
-    /// told of (`Event::Slots`) before the offer that gives it its occupant, which moves the slot
-    /// into the occupant's stream, so a receiver plays their voice in sync with their camera;
-    /// nothing of the occupant is sent on it until that offer is answered (what comes meanwhile
-    /// is held), so a receiver also knows whose voice it is before any arrives.
+    /// on every poll whether or not it carries anything, so a call of six holds five. A new
+    /// occupant is told of (`Event::Slots`) before anything of theirs is sent on the slot. A slot
+    /// in a stream of its own carries them at once; one that must move into the stream of their
+    /// watched camera, or out of a camera's stream into its own (`wanted`), does so by offer, and
+    /// carries nothing of theirs until that offer is answered (what comes meanwhile is held).
     fn assign_slots(&mut self, call: CallId) {
         let Some(members) = self.calls.get(&call).map(|c| c.participants.clone()) else {
             return;
@@ -1288,14 +1323,16 @@ impl Thread {
                 if let SectionContent::AudioSlot { slot } = out.content
                     && assignments.iter().any(|a| a.slot == slot)
                 {
+                    // Starts over on the new occupant, rebased; what was held is the last one's.
                     out.source = None;
+                    out.held.clear();
                 }
             }
             p.tell(Event::Slots {
                 participant: receiver,
                 assignments,
             });
-            // Offers the slots their occupants' streams, and routes to them once answered.
+            // Routes the slots to their occupants, offering any that move stream.
             self.settle(receiver);
         }
     }

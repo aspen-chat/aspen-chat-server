@@ -1,10 +1,12 @@
-//! What a slot changing occupant by offer costs a large call of forty people and sixteen slots, in
-//! two patterns of speaking: twenty at once, four of whom fall quiet each second for four who were
-//! (more voices than slots, changing faster than a conversation does), and three at once, one
-//! handing over to someone else every two seconds. Prints, per listener over a minute, the offers
-//! answered, their SDP's bytes, and the slot changes told.
+//! What slots changing occupant cost a large call of forty people and sixteen slots, none of whose
+//! cameras are watched, in two patterns of speaking: twenty at once, four of whom fall quiet each
+//! second for four who were (more voices than slots, changing faster than a conversation does), and
+//! three at once, one handing over to someone else every two seconds. The measurements print, per
+//! listener over a minute, the offers answered, their SDP's bytes, and the slot changes told:
 //!
 //! cargo test --release -p voice_media --test slot_churn -- --ignored --nocapture
+//!
+//! `changing_speakers_renegotiates_nothing` runs with the rest and holds the offers to none.
 
 mod common;
 
@@ -20,6 +22,8 @@ use voice_protocol::signal::MediaSource;
 const PEOPLE: u64 = 40;
 const SLOTS: u8 = 16;
 const MEASURED: Duration = Duration::from_secs(60);
+/// Long enough for the busier pattern to move every slot several times over.
+const CHECKED: Duration = Duration::from_secs(10);
 const LOUD: i8 = -10;
 const QUIET: i8 = -100;
 
@@ -31,19 +35,40 @@ struct Counted {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn changing_speakers_renegotiates_nothing() {
+    let all = measure(20, 4, Duration::from_secs(1), CHECKED).await;
+    let offers: u64 = all.iter().map(|c| c.offers).sum();
+    let changes: u64 = all.iter().map(|c| c.slot_changes).sum();
+    assert!(changes >= PEOPLE * 4, "slots changed occupant: {changes}");
+    assert_eq!(offers, 0, "no offer for a change of occupant");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measurement, run by hand"]
 async fn twenty_speaking_four_changing_each_second() {
-    measure(20, 4, Duration::from_secs(1)).await;
+    report(
+        &measure(20, 4, Duration::from_secs(1), MEASURED).await,
+        MEASURED,
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measurement, run by hand"]
 async fn three_speaking_one_changing_every_two_seconds() {
-    measure(3, 1, Duration::from_secs(2)).await;
+    report(
+        &measure(3, 1, Duration::from_secs(2), MEASURED).await,
+        MEASURED,
+    );
 }
 
-/// `speaking` loud at once, `swapped` of whom fall quiet for as many who were every `every`.
-async fn measure(speaking: usize, swapped: usize, every: Duration) {
+/// `speaking` loud at once, `swapped` of whom fall quiet for as many who were every `every`, for
+/// `measured`; what each listener was sent in that time.
+async fn measure(
+    speaking: usize,
+    swapped: usize,
+    every: Duration,
+    measured: Duration,
+) -> Vec<Counted> {
     let media = Arc::new(media(SLOTS));
     let call = CallId(Uuid::now_v7());
     let measuring = Arc::new(AtomicBool::new(false));
@@ -130,7 +155,7 @@ async fn measure(speaking: usize, swapped: usize, every: Duration) {
     tokio::time::sleep(Duration::from_secs(5)).await;
     measuring.store(true, Ordering::Relaxed);
     let started = tokio::time::Instant::now();
-    while started.elapsed() < MEASURED {
+    while started.elapsed() < measured {
         for _ in 0..swapped {
             let falls = loud.swap_remove(next(loud.len()));
             let rises = quiet.swap_remove(next(quiet.len()));
@@ -147,7 +172,11 @@ async fn measure(speaking: usize, swapped: usize, every: Duration) {
     for task in tasks {
         all.push(task.await.unwrap());
     }
-    let minutes = MEASURED.as_secs_f64() / 60.0;
+    all
+}
+
+fn report(all: &[Counted], measured: Duration) {
+    let minutes = measured.as_secs_f64() / 60.0;
     let per = |f: fn(&Counted) -> u64| {
         let mut values: Vec<f64> = all.iter().map(|c| f(c) as f64 / minutes).collect();
         values.sort_by(f64::total_cmp);
@@ -170,6 +199,6 @@ async fn measure(speaking: usize, swapped: usize, every: Duration) {
     println!(
         "mean offer {:.0} bytes; {:.1} offers a second across the call",
         bytes as f64 / offers.max(1) as f64,
-        offers as f64 / MEASURED.as_secs_f64()
+        offers as f64 / measured.as_secs_f64()
     );
 }

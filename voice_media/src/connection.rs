@@ -651,12 +651,12 @@ mod tests {
         );
     }
 
-    /// A section whose content stays but whose stream changes (a slot's new occupant) is moved
-    /// into the new stream in the next offer, and restarts.
+    /// A section whose content stays but whose stream changes (a slot moving into the stream of
+    /// its occupant's watched camera) is moved into the new stream in the next offer, and restarts.
     #[test]
-    fn a_new_occupant_moves_its_slot_into_their_stream() {
+    fn a_slot_moved_into_another_stream_restarts() {
         let (mut connection, mut client) = connection();
-        let first = offer(&mut connection, &mut client, &[slot(Some("ann-camera"))]);
+        let first = offer(&mut connection, &mut client, &[slot(Some("slot-0"))]);
         let sdp = offer(&mut connection, &mut client, &[slot(Some("bob-camera"))]);
         assert!(sdp.contains("a=msid:bob-camera "), "{sdp}");
         assert_eq!(sdp.matches("\nm=").count(), 1);
@@ -664,7 +664,7 @@ mod tests {
         // stream it is now in: one it has had stays synchronised with the stream it was in.
         assert_ne!(ssrc_of(&first), ssrc_of(&sdp));
         assert_eq!(connection.restarted.len(), 1);
-        // The same occupant again, or none named, offers nothing.
+        // The same stream again, or none named, offers nothing.
         assert!(
             connection
                 .negotiate(&[slot(Some("bob-camera"))], Instant::now())

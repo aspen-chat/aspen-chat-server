@@ -411,12 +411,27 @@ async function scenario(bobBrowser: BrowserName): Promise<void> {
 /**
  * Sync, measured in a call of its own once every other check has finished, so nothing else the
  * machine runs moves what the browsers settle on: Ann's camera and screen, each with its sound,
- * on fresh sections and again on sections taken over, both measured at once (Sync, above).
+ * on fresh sections and again on sections taken over, both measured at once (Sync, above). Bob
+ * starts watching mid-call, while Ann's voice reaches him on a slot in a stream of its own, so the
+ * slot moves into her camera's stream with the offer that adds her camera.
  */
 async function syncScenario(bobBrowser: BrowserName): Promise<void> {
   console.log(`Sync: Ann in Chromium, Bob in ${bobBrowser}`);
   await inCall(bobBrowser, async (ann, bob) => {
     await Promise.all([until(ann, connected), until(bob, connected)]);
+    const annCamera = `${args.ann.userId}-camera`;
+    const slotIn = (r: CallReport, stream: (s: string) => boolean) =>
+      r.sections.some((s) => s.kind === "audio" && s.stream !== null && stream(s.stream));
+    const ownStream = (stream: string) => stream.startsWith("slot-");
+    const unwatched = await until(
+      bob,
+      (r) => received(r, "audio").some((s) => s.packets > 0) && slotIn(r, ownStream),
+    );
+    check(
+      "Bob hears Ann on a slot in a stream of its own before he watches her",
+      received(unwatched, "audio").some((s) => s.packets > 0) && slotIn(unwatched, ownStream),
+      unwatched.sections,
+    );
     await ann.evaluate(async () => {
       await window.aspenCall?.startCamera();
       await window.aspenCall?.startScreenShare();
@@ -433,7 +448,12 @@ async function syncScenario(bobBrowser: BrowserName): Promise<void> {
       showing(arrived) && decoding(arrived, start),
       received(arrived, "video"),
     );
-    const streams = [`${args.ann.userId}-camera`, `${args.ann.userId}-share`];
+    check(
+      "and her slot moves into her camera's stream",
+      slotIn(arrived, (stream) => stream === annCamera),
+      arrived.sections,
+    );
+    const streams = [annCamera, `${args.ann.userId}-share`];
     const inSync = async (what: { camera: string; share: string }) => {
       const [camera, share] = await sync(bob, streams);
       if (camera === undefined || share === undefined) {

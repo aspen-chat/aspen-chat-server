@@ -301,15 +301,19 @@ Why the voice pieces are shaped as they are. The how is in the [voice pages](ind
 - **`slots` says whom each slot carries, and clients attribute by it.** libwebrtc's C++ API has
   contributing sources, but neither its Android nor its iOS layer exposes them. The packets carry
   the speaker's SSRC as their CSRC all the same, for clients that read it.
-- **A slot changes occupant by offer, into the occupant's stream.** Their voice must play in sync
-  with their camera (see [Sync and silencing](#sync-and-silencing)), which a browser does only for
-  tracks of one stream; the cost is a renegotiation per change of speaker, which happens only once
-  more microphones are in the call than slots. In a call of forty
+- **A slot is in a stream of its own, unless its occupant's camera is watched.** A voice must play
+  in sync with its camera (see [Sync and silencing](#sync-and-silencing)), which a browser does only
+  for tracks of one stream, so a watched camera's stream holds its owner's slot. Moving a slot
+  between streams takes an offer, so keeping every slot in its occupant's stream, watched or not,
+  would make every change of speaker one: measured in a call of forty
   (`voice_media/tests/slot_churn.rs`), three speaking at once with a new one every two seconds cost
-  each listener 22 offers a minute of 16 KB each, about 48 kbit/s of signalling; twenty speaking at
-  once, four changing each second, cost 66 a minute, the most one outstanding offer at a time
-  allows, about 140 kbit/s. An offer deflates to about a ninth of its size, so signalling is
-  compressed (below).
+  each listener 22 offers a minute of 16 KB each, and twenty speaking at once, four changing each
+  second, 66 a minute, the most one outstanding offer at a time allows. A slot of its own (`slot-N`)
+  changes occupant with `slots` alone, so only watching someone, and a slot moved for a camera
+  changing occupant, renegotiate; with no camera watched those patterns cost no offer at all, which
+  `slot_churn.rs` holds. Starting to watch folds the slot's move into the offer that adds the
+  camera. Stopping leaves the slot in the camera's stream until its occupant changes, since moving
+  it back would be an offer that buys nothing.
 - **Signalling is compressed, by the WebSocket rather than in the frames.** permessage-deflate is
   negotiated by every browser and web view on its own, so no client and no frame changes, and the
   realistic call above costs a listener about 5 kbit/s. Neither axum's WebSocket nor tungstenite has
@@ -332,9 +336,9 @@ Sync is a correctness requirement: a person's voice with their camera, and a sha
 its sound, play in step wherever the media carries what synchronizing them needs.
 
 - **A browser synchronizes only tracks of one stream, so each section names its stream.** A person's
-  slot and camera are in `{user}-camera`, a share's picture and sound in `{user}-share`. The two
-  pairs are apart because a game capture's picture and sound come from the desktop helper on a
-  connection and clock of their own, not with the camera.
+  camera, and their slot while it is watched, are in `{user}-camera`, a share's picture and sound in
+  `{user}-share`. The two pairs are apart because a game capture's picture and sound come from the
+  desktop helper on a connection and clock of their own, not with the camera.
   ([Signalling](signalling.md#offers-and-answers))
 - **A section moved into another stream is sent on new SSRCs.** libwebrtc (Chromium, and the engine
   Firefox and the phones use) puts a receive stream into a sync group when it makes it for an SSRC,
@@ -358,10 +362,10 @@ its sound, play in step wherever the media carries what synchronizing them needs
   come gives the report no RTP time at all. Pairing on the first report's arrival placed every
   quicker packet in the future, and Chromium then either made no estimate or settled tens of seconds
   off.
-- **A new slot occupant's audio is held until the answer, up to a second.** The slot carries the old
-  speaker until the client knows it moved, and dropping what the new one says meanwhile would cut
-  the start of what they say; a second covers an answer's round trip on the worst networks a call
-  works over.
+- **A slot's occupant's audio is held until the answer that moves the slot's stream, up to a
+  second.** Nothing of theirs is sent on the slot until the client knows its new stream, and
+  dropping what they say meanwhile would cut the start of it; a second covers an answer's round trip
+  on the worst networks a call works over.
 - **The desktop helper stamps every track it sends on one capture clock.** Its game picture and
   sound are encoded on threads of their own; stamping each frame with the instant it is sent would
   put each encoder's delay between them.

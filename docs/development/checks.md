@@ -115,8 +115,10 @@ It runs a deployment whose web client is a page made of the client's own call co
 (`client/packages/protocol/calls/`) and drives two people through it with Playwright
 (`calls/drive.ts`), Chromium with Chromium and then with Firefox: each hears the other on an audio
 slot, a camera arrives only once it is watched, a shared screen and a camera arrive together, a
-screen's sound is stereo without DTX, and leaving takes it all away. It needs the client's
-dependencies installed, Playwright's Chromium and Firefox
+screen's sound is stereo without DTX, and leaving takes it all away. Then, in calls of their own,
+Bob starts watching Ann mid-call, and her voice, on a slot of its own until then, moves into her
+camera's stream and plays in step with her camera, as her screen's sound does with her screen. It
+needs the client's dependencies installed, Playwright's Chromium and Firefox
 (`pnpm --filter @aspen/app exec playwright install chromium firefox`), and a sound server
 (PulseAudio, or PipeWire's), without which Firefox plays and records only silence.
 
