@@ -36,6 +36,12 @@ The connection string is resolved from `--database-url`, then `DATABASE_URL`, th
 cd server/schema && diesel print-schema > src/schema.rs
 ```
 
+CI checks `schema.rs` against what the Diesel CLI makes of its migrated database, with the release
+its `rust-test` job installs
+(`cargo install diesel_cli --version <that release> --no-default-features --features postgres`), so
+print it with that one. CI also checks that every migration's down undoes its up
+([Checks](checks.md#migrations)).
+
 `cargo run -p aspen-migrate -- new <slug>` scaffolds a migration;
 [Adding an entity](adding-an-entity.md) walks through it.
 

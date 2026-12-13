@@ -66,6 +66,9 @@ enum Cmd {
     Redo,
     /// Print applied + pending migrations.
     Status,
+    /// Print every registered migration's id, one a line, in the order `up` applies them.
+    /// Needs no database.
+    List,
     /// One-shot: import `__diesel_schema_migrations` history into
     /// `__aspen_migrations` (each Diesel version mapped to the registry
     /// id with the same timestamp) and drop the
@@ -114,6 +117,12 @@ async fn main() -> Result<()> {
     if let Cmd::Delete { name, yes } = &cli.cmd {
         return commands::delete::delete_migration(name, *yes);
     }
+    if let Cmd::List = &cli.cmd {
+        for migration in MIGRATIONS {
+            println!("{}", migration.id());
+        }
+        return Ok(());
+    }
 
     let url = resolve_database_url(cli.database_url.as_deref())?;
 
@@ -133,7 +142,7 @@ async fn main() -> Result<()> {
         Cmd::Redo => run_redo(&mut conn, MIGRATIONS).await?,
         Cmd::Status => run_status(&mut conn, MIGRATIONS).await?,
         Cmd::ImportDiesel => run_import_diesel(&mut conn, MIGRATIONS).await?,
-        Cmd::New { .. } | Cmd::Delete { .. } => unreachable!("handled above"),
+        Cmd::New { .. } | Cmd::Delete { .. } | Cmd::List => unreachable!("handled above"),
     }
 
     Ok(())

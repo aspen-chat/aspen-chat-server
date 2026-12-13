@@ -18,6 +18,11 @@ release (`release`).
   workspace tests on x86-64, against a migrated PostgreSQL, with the fonts SVG previews' text is
   drawn in built once from the client's packages (`svg-fonts`) for them, the smoke checks, and Ultra
   Lite's packages.
+- Before those tests, every migration applied one at a time and reverted one at a time, each down
+  checked to leave the schema as it was before its up (`scripts/check_migrations.py`;
+  [Checks](checks.md#migrations)), and `server/schema/src/schema.rs` compared with what
+  `diesel print-schema` makes of the migrated database, by the Diesel CLI the job pins to the
+  workspace's Diesel release.
 - The debug servers, built once in a job of their own (`servers`), which writes the API, event, and
   signalling schemas the client, Android, Windows, macOS, iOS, and Flatpak jobs wait for, and which
   every job that runs those servers unpacks (`.github/actions/debug-servers`) rather than building

@@ -170,7 +170,23 @@ jobs:
           timeout 90 sh -c 'until docker compose exec -T database pg_isready -U postgres; do sleep 1; done'
           timeout 30 sh -c 'until docker compose exec -T valkey valkey-cli ping | grep -q PONG; do sleep 1; done'
           timeout 30 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/4222) 2>/dev/null; do sleep 1; done'
-      - run: cargo run --locked -p aspen-migrate -- up
+      # Every migration applied one at a time, then reverted one at a time, each down checked to
+      # leave the schema as it was before its up, and then applied again, leaving the database
+      # migrated for the tests. pg_dump is the database container's own, as new as the server.
+      - name: Migrations, each undone by its down
+        run: |
+          cargo build --locked -p aspen-migrate
+          python3 scripts/check_migrations.py \
+            --pg-dump "docker compose exec -T database pg_dump -U postgres postgres"
+        env:
+          DATABASE_URL: postgres://postgres:aspen_test@127.0.0.1:5432/postgres
+      # server/schema/src/schema.rs is what `diesel print-schema` makes of the migrated database,
+      # by the Diesel CLI of the same release as the workspace's Diesel.
+      - name: schema.rs, as the migrations make it
+        run: |
+          cargo install diesel_cli --version 2.3.14 --locked --no-default-features --features postgres
+          cd server/schema
+          diesel print-schema | diff -u src/schema.rs -
         env:
           DATABASE_URL: postgres://postgres:aspen_test@127.0.0.1:5432/postgres
       - run: cargo test --locked --workspace
@@ -1444,7 +1460,7 @@ jobs:
   # The places that must say the same thing do: the PostgreSQL minimum, the migrations'
   # extensions, the checks' service images, the diagrams against the crates, packages, and NATS
   # names, the translations' languages, pinned actions, the Rust toolchain, and the public media
-  # prefixes (`scripts/check_lockstep.py`, which names each rule).
+  # prefixes, and the Diesel CLI against Diesel (`scripts/check_lockstep.py`, which names each rule).
   lockstep:
     name: Places that must agree
     runs-on: ubuntu-24.04

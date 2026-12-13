@@ -13,6 +13,7 @@ The scripts that check built servers end to end, against deployments they start 
 | [`check_mobile_call.py`](#the-mobile-call-engine)  | The mobile call engine on a simulator, an emulator, or a phone                                                     |
 | [`dev_push.py`, `bench_push.py`](#push)            | Pushes as `spec/push.md` says, and their fan-out                                                                   |
 | [`check_ul.py`, `check_ul_export.py`](#ultra-lite) | An Ultra Lite package as an operator runs it, and leaving it                                                       |
+| [`check_migrations.py`](#migrations)               | Every migration's down undoes its up                                                                               |
 | `dev_federation.py check`                          | Federation between two deployments ([Building and running](building-and-running.md#two-deployments-that-federate)) |
 
 ## The stack the checks run
@@ -174,6 +175,25 @@ from a release build (`up --alpha-bin target/release`) for figures worth compari
 `scripts/push_relay_stand_in.py` stands in for the relay itself, for an app on a simulator or
 emulator, which registers with it and is pushed to through it: the iOS UI tests' wrapper runs
 against it ([the iOS app](../../client/docs/architecture/ios-app.md)).
+
+## Migrations
+
+`scripts/check_migrations.py` needs an empty database, which it leaves migrated, and the
+`aspen-migrate` binary built (`--migrate` names another):
+
+```
+cargo build -p aspen-migrate
+docker compose exec -T database createdb -U postgres migrations_check
+DATABASE_URL=postgres://postgres:aspen_test@127.0.0.1:5432/migrations_check \
+  scripts/check_migrations.py \
+  --pg-dump 'docker compose exec -T database pg_dump -U postgres migrations_check'
+```
+
+It applies the migrations one at a time, dumping the schema before each, then reverts them one at a
+time from the last, checking that each down leaves the schema as it was before that migration's up,
+and then applies them all again. A down that fails, or leaves something behind, fails it with the
+difference; extensions, which a down keeps, and the order of a table's columns are not compared.
+`--pg-dump` must be a `pg_dump` at least as new as the server, which the database's container has.
 
 ## Ultra Lite
 

@@ -5,4 +5,9 @@ DROP TABLE plugin_timer;
 DROP TABLE plugin_asset;
 DELETE FROM channel WHERE ty = 'plugin';
 ALTER TABLE channel DROP COLUMN plugin_type;
--- A value cannot be taken out of an enum type; `plugin` stays in `channel_type`, unused.
+-- PostgreSQL cannot remove a value from an enum, so the type is rebuilt without it once its
+-- channels are gone.
+ALTER TYPE channel_type RENAME TO channel_type_old;
+CREATE TYPE channel_type AS ENUM ('voice', 'text', 'thread', 'dm', 'group_dm');
+ALTER TABLE channel ALTER COLUMN ty TYPE channel_type USING ty::text::channel_type;
+DROP TYPE channel_type_old;

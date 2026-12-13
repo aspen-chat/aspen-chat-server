@@ -30,6 +30,8 @@ name it does not know is refused.
   `message_gen`, which reads it into every merge patch it builds.
 - `unknown-fields`: nothing but the configuration files the servers and `aspen-bench` read
   refuses fields it does not know (`deny_unknown_fields`): no request does.
+- `diesel-cli`: the Diesel CLI CI checks `schema.rs` with, against the release of Diesel the
+  workspace locks.
 
 It reads files alone and needs PyYAML (`python3-yaml`) for the YAML it reads. Formats with no
 parser in Python (Mermaid, HCL, Rust, Caddy, Xcode's project file, `.strings`) are read by patterns
@@ -830,6 +832,47 @@ def unknown_fields() -> None:
     finish(findings)
 
 
+# --- diesel-cli -------------------------------------------------------------------------------
+
+CARGO_LOCK = REPO / "Cargo.lock"
+DIESEL_CLI_INSTALL = re.compile(r"\bcargo\s+install\s+diesel_cli\b(?P<rest>[^\n]*)")
+DIESEL_CLI_VERSION = re.compile(r"--version[ =](?P<version>\d+\.\d+\.\d+)\b")
+
+
+def run_scripts(document) -> list[str]:
+    """Every `run:` value in a parsed workflow."""
+    if isinstance(document, dict):
+        found = [value for key, value in document.items() if key == "run" and isinstance(value, str)]
+        return found + [r for value in document.values() for r in run_scripts(value)]
+    if isinstance(document, list):
+        return [r for value in document for r in run_scripts(value)]
+    return []
+
+
+def diesel_cli() -> None:
+    """`schema.rs` is what `diesel print-schema` writes, which CI checks with the Diesel CLI it
+    installs; a CLI of another release than the workspace's Diesel may write it otherwise, so the
+    two are of one release (major and minor)."""
+    lock = tomllib.loads(read(CARGO_LOCK))
+    locked = sorted({package["version"] for package in lock["package"] if package["name"] == "diesel"})
+    if len(locked) != 1:
+        raise Unreadable(f"{named(CARGO_LOCK)} locks {len(locked)} versions of diesel, not one")
+    release = locked[0].split(".")[:2]
+    installs = [match for script in run_scripts(load_yaml(CI)) for match in DIESEL_CLI_INSTALL.finditer(script)]
+    if not installs:
+        raise Unreadable(f"{named(CI)} installs no diesel_cli, which checks server/schema/src/schema.rs")
+    findings = []
+    for install in installs:
+        version = DIESEL_CLI_VERSION.search(install["rest"])
+        if version is None:
+            findings.append(f"{named(CI)} installs diesel_cli without `--version X.Y.Z`: pin it to the "
+                            f"release of diesel {named(CARGO_LOCK)} locks ({locked[0]})")
+        elif version["version"].split(".")[:2] != release:
+            findings.append(f"{named(CI)} installs diesel_cli {version['version']}, while {named(CARGO_LOCK)} "
+                            f"locks diesel {locked[0]}: install the diesel_cli of that release")
+    finish(findings)
+
+
 RULES: dict[str, Callable[[], None]] = {
     "postgres-minimum": postgres_minimum,
     "postgres-extensions": postgres_extensions_rule,
@@ -843,6 +886,7 @@ RULES: dict[str, Callable[[], None]] = {
     "media-prefixes": media_prefixes,
     "merge-patches": merge_patches,
     "unknown-fields": unknown_fields,
+    "diesel-cli": diesel_cli,
 }
 
 
