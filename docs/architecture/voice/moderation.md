@@ -65,7 +65,9 @@ is refused with `validation`.
    community. It reaches holders of Manage calls and the person muted (`events::audience`).
 2. The event rechecks the person's calls (`rechecks_of`).
 3. Every recheck of a participant in a community's call sends `VoiceCommand::Mute` with the mute as
-   it stands. The voice server leaves it alone when nothing changed.
+   it stands, with when it was read. The voice server leaves it alone when nothing changed, and
+   drops one read before a mute it has applied (see
+   [Commands in order](rechecks.md#commands-in-order)).
 4. A token issued before a change is brought in line once its join is recorded.
 5. Commands are published on core NATS and never acknowledged. One lost is repaired by the recheck
    of everyone in the call that each of the voice server's snapshots causes, within a minute (see

@@ -25,7 +25,8 @@ use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use tracing::{info, warn};
 use voice_protocol::control::{
-    ParticipantSnapshot, REPORT_PARTITIONS, VoiceCommand, VoiceReport, command_subject,
+    ParticipantSnapshot, REPORT_PARTITIONS, StatementTime, VoiceCommand, VoiceReport,
+    command_subject,
 };
 use voice_protocol::signal::KickReason;
 
@@ -376,6 +377,11 @@ struct Seat {
 /// Tells the seat's voice server what its participant may do in the call, or to remove them
 /// when they may no longer be there. A voice server leaves grants that did not change as they
 /// are.
+///
+/// Everything is read in one snapshot (a read-only `REPEATABLE READ` transaction, whose snapshot
+/// is taken by its first statement), and the grant and the mute carry that statement's time: two
+/// rechecks of one participant run on any API servers and reach the voice server in either order,
+/// and it drops one read before one it has applied (`StatementTime`).
 async fn recheck_seat(
     state: &impl Publishing,
     conn: &mut AsyncPgConnection,
@@ -388,52 +394,76 @@ async fn recheck_seat(
         channel,
         user,
     } = seat;
-    // Gone, banned, or a bot whose owner is banned.
-    let present: bool = diesel::select(diesel::dsl::exists(
-        user_table::table.filter(
-            user_table::id
-                .eq(user)
-                .and(user_table::deleted_at.is_null())
-                .and(diesel::dsl::not(crate::user_ban::shut_out())),
-        ),
-    ))
-    .get_result(conn)
-    .await?;
-    let removed = VoiceCommand::Kick {
-        session: session.0,
-        user: user.0,
-        reason: Some(KickReason::AccessLost),
-    };
-    let access = if present {
-        match channel_access(state, conn, user, channel).await {
-            Ok(access) if access.has(Permissions::JOIN_VOICE) => Some(access),
-            Ok(_) | Err(crate::Error::Diesel(diesel::result::Error::NotFound)) => None,
-            Err(e) => return Err(e),
-        }
-    } else {
-        None
-    };
-    let Some(access) = access else {
-        return send_command(state, server, &removed).await;
-    };
-    let grant = VoiceCommand::Grant {
-        session: session.0,
-        user: user.0,
-        grants: super::servers::grants_of(file_transfers, &access),
-    };
-    send_command(state, server, &grant).await?;
-    // A moderator's mute as it stands in the community (`super::mutes`); a DM's call has none.
-    // The voice server changes nothing when it already stands as said.
-    let muted = match access.community.as_ref() {
-        Some(community) => super::mutes::is_muted(conn, community.community, user).await?,
-        None => false,
-    };
-    let mute = VoiceCommand::Mute {
-        session: session.0,
-        user: user.0,
-        muted,
-    };
-    send_command(state, server, &mute).await
+    let commands = conn
+        .build_transaction()
+        .repeatable_read()
+        .read_only()
+        .run(|conn| {
+            async move {
+                let read_at: DateTime<Utc> =
+                    diesel::select(diesel::dsl::sql::<diesel::sql_types::Timestamptz>(
+                        "statement_timestamp()",
+                    ))
+                    .get_result(conn)
+                    .await?;
+                let read_at = Some(StatementTime(read_at.timestamp_micros()));
+                // Gone, banned, or a bot whose owner is banned.
+                let present: bool = diesel::select(diesel::dsl::exists(
+                    user_table::table.filter(
+                        user_table::id
+                            .eq(user)
+                            .and(user_table::deleted_at.is_null())
+                            .and(diesel::dsl::not(crate::user_ban::shut_out())),
+                    ),
+                ))
+                .get_result(conn)
+                .await?;
+                let access = if present {
+                    match channel_access(state, conn, user, channel).await {
+                        Ok(access) if access.has(Permissions::JOIN_VOICE) => Some(access),
+                        Ok(_) | Err(crate::Error::Diesel(diesel::result::Error::NotFound)) => None,
+                        Err(e) => return Err(e),
+                    }
+                } else {
+                    None
+                };
+                let Some(access) = access else {
+                    return Ok(vec![VoiceCommand::Kick {
+                        session: session.0,
+                        user: user.0,
+                        reason: Some(KickReason::AccessLost),
+                    }]);
+                };
+                // A moderator's mute as it stands in the community (`super::mutes`); a DM's call
+                // has none. The voice server changes nothing when it already stands as said.
+                let muted = match access.community.as_ref() {
+                    Some(community) => {
+                        super::mutes::is_muted(conn, community.community, user).await?
+                    }
+                    None => false,
+                };
+                Ok::<_, crate::Error>(vec![
+                    VoiceCommand::Grant {
+                        session: session.0,
+                        user: user.0,
+                        grants: super::servers::grants_of(file_transfers, &access),
+                        read_at,
+                    },
+                    VoiceCommand::Mute {
+                        session: session.0,
+                        user: user.0,
+                        muted,
+                        read_at,
+                    },
+                ])
+            }
+            .scope_boxed()
+        })
+        .await?;
+    for command in &commands {
+        send_command(state, server, command).await?;
+    }
+    Ok(())
 }
 
 async fn send_command(

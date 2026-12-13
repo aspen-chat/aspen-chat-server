@@ -108,10 +108,7 @@ impl VoiceServer {
         {
             let rooms = Arc::clone(&rooms);
             reporter
-                .spawn_commands(config.id, move |command| {
-                    let rooms = Arc::clone(&rooms);
-                    tokio::spawn(async move { rooms.command(command).await });
-                })
+                .spawn_commands(config.id, move |command| rooms.queue_command(command))
                 .await?;
         }
         let state = signalling::AppState {

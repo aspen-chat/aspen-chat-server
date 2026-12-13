@@ -324,13 +324,24 @@ impl VoiceReport {
     }
 }
 
+/// When the API server read the state a command carries: PostgreSQL's `statement_timestamp()`
+/// of the statement whose snapshot the state was read in, in microseconds since the Unix epoch,
+/// as the database's clock tells it. Commands go to a voice server over core NATS, each from
+/// whichever API server rechecked, so two about one participant may arrive in either order; a
+/// voice server applies a `Grant` or `Mute` only if it was read no earlier than the last of its
+/// kind it applied to that participant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StatementTime(pub i64);
+
 /// Something the API server asks a voice server to do.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
+#[strum(serialize_all = "camelCase")]
 pub enum VoiceCommand {
     /// Server-mute or unmute a user. While server-muted their microphone is not forwarded,
     /// whatever they ask; unmuting lifts only this mute, not one they set themself.
@@ -338,6 +349,10 @@ pub enum VoiceCommand {
         session: Uuid,
         user: Uuid,
         muted: bool,
+        /// When the mute was read. An API server that predates stamping sends none, and its
+        /// command is applied as it arrives.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_at: Option<StatementTime>,
     },
     /// Disconnect a user from the session, telling them why: by a moderator when no reason is
     /// given.
@@ -353,6 +368,9 @@ pub enum VoiceCommand {
         session: Uuid,
         user: Uuid,
         grants: crate::token::Grants,
+        /// When the grants were read, as `Mute`'s `read_at`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_at: Option<StatementTime>,
     },
     /// Close the session's room, telling everyone in it the server is closing the call
     /// (`KickReason::ServerStopping`), so their clients rejoin wherever the channel's call is
@@ -371,6 +389,18 @@ pub enum VoiceCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kept: Option<String>,
     },
+}
+
+impl StatementTime {
+    /// Whether a command read at `self` comes after `applied`, the stamp of the last of its kind
+    /// applied to the participant: one read earlier is stale and dropped. A command without a
+    /// stamp, or a participant with none applied yet, takes it.
+    pub fn follows(read_at: Option<Self>, applied: Option<Self>) -> bool {
+        match (read_at, applied) {
+            (Some(read_at), Some(applied)) => read_at >= applied,
+            (None, _) | (_, None) => true,
+        }
+    }
 }
 
 impl VoiceCommand {
@@ -418,6 +448,30 @@ mod tests {
         // Every one.
         assert!(ends(None, None, Some("a")));
         assert!(ends(None, None, None));
+    }
+
+    #[test]
+    fn a_command_read_earlier_than_one_applied_is_stale() {
+        let at = |micros| Some(StatementTime(micros));
+        assert!(StatementTime::follows(at(5), None));
+        assert!(StatementTime::follows(at(5), at(5)));
+        assert!(StatementTime::follows(at(6), at(5)));
+        assert!(!StatementTime::follows(at(4), at(5)));
+        assert!(StatementTime::follows(None, at(5)));
+        // Stamped as microseconds, absent from an older API server's commands.
+        let grant = VoiceCommand::Grant {
+            session: Uuid::nil(),
+            user: Uuid::nil(),
+            grants: crate::token::Grants::default(),
+            read_at: at(1_765_000_000_000_000),
+        };
+        let mut json = serde_json::to_value(&grant).unwrap();
+        assert_eq!(json["readAt"], 1_765_000_000_000_000i64);
+        json.as_object_mut().unwrap().remove("readAt");
+        let VoiceCommand::Grant { read_at, .. } = serde_json::from_value(json).unwrap() else {
+            panic!("a grant");
+        };
+        assert_eq!(read_at, None);
     }
 
     #[test]

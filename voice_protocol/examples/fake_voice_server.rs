@@ -122,6 +122,7 @@ async fn main() {
                 session: uuid(rest.get(2)),
                 user: uuid(rest.get(3)),
                 muted: flag(rest.get(4)),
+                read_at: None,
             },
         )),
         _ => None,

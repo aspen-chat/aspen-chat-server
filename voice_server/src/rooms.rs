@@ -20,7 +20,9 @@ use tokio::sync::{mpsc, watch};
 use tracing::{info, warn};
 use uuid::Uuid;
 use voice_media::{CallId, Command, Event, Failure, Media, ParticipantId};
-use voice_protocol::control::{ParticipantSnapshot, REPORT_PARTITIONS, VoiceReport, partition};
+use voice_protocol::control::{
+    ParticipantSnapshot, REPORT_PARTITIONS, StatementTime, VoiceCommand, VoiceReport, partition,
+};
 use voice_protocol::signal::{
     ConnectionKind, KickReason, MediaSource, ParticipantInfo, RESUME_GRACE_SECONDS, ServerMessage,
     SourceInfo, WatchedVideo,
@@ -35,6 +37,10 @@ const RESUME_GRACE: Duration = Duration::from_secs(RESUME_GRACE_SECONDS);
 pub const AUDIO_SLOTS: u8 = 16;
 /// Videos one participant may watch at once.
 pub const MAX_WATCHED_VIDEO: usize = 25;
+/// Commands from the API server waiting for one call's queue. Past this many, one more is dropped
+/// with a warning: each snapshot has the API server send everyone in the call their grants and mute
+/// as they stand, or a kick, again, within a minute.
+const COMMANDS_QUEUED: usize = 256;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RoomError {
@@ -158,6 +164,11 @@ struct Participant {
     speaking: bool,
     /// What they may send and offer, from their join token and then the API server.
     grants: Grants,
+    /// When the API server read the last `Grant` and `Mute` applied to them, whose older ones
+    /// are dropped (`StatementTime::follows`). Passed on to whoever replaces them from another
+    /// socket.
+    grants_read_at: Option<StatementTime>,
+    mute_read_at: Option<StatementTime>,
     /// The sign-in their join token was issued to (`JoinClaims::sign_in`); none for a bot.
     /// They leave when it ends (`VoiceCommand::EndSignIns`).
     sign_in: Option<String>,
@@ -289,6 +300,9 @@ pub struct Room {
     offers: Mutex<HashMap<Uuid, transfers::Offer>>,
     /// Transfers under way, by offer and receiver. They outlive their offers.
     transfers: Mutex<HashMap<(Uuid, Uuid), transfers::Transfer>>,
+    /// The API server's commands for this call, carried out one at a time in the order they
+    /// came (`Rooms::commands`).
+    commands: mpsc::Sender<VoiceCommand>,
 }
 
 impl Room {
@@ -614,6 +628,9 @@ impl Rooms {
         if room.closed.load(Ordering::Relaxed) {
             return Ok(Entry::Closed);
         }
+        let read_at = participants
+            .get(&user)
+            .map_or((None, None), |old| (old.grants_read_at, old.mute_read_at));
         let seat = match participants.get_mut(&user) {
             Some(old) => old.seat.take(),
             None => {
@@ -666,6 +683,8 @@ impl Rooms {
             held: false,
             speaking: false,
             grants,
+            grants_read_at: read_at.0,
+            mute_read_at: read_at.1,
             sign_in,
             seat,
         };
@@ -763,6 +782,7 @@ impl Rooms {
     fn start_room(self: &Arc<Self>, channel: Uuid) -> Result<Arc<Room>, RoomError> {
         let session = Uuid::now_v7();
         let (events, received) = mpsc::unbounded_channel();
+        let (commands, queued) = mpsc::channel(COMMANDS_QUEUED);
         let room = {
             let mut rooms = self.rooms.lock().expect("rooms lock");
             if let Some(other) = rooms.get(&channel) {
@@ -781,6 +801,7 @@ impl Rooms {
                 ended: watch::Sender::new(false),
                 offers: Mutex::new(HashMap::new()),
                 transfers: Mutex::new(HashMap::new()),
+                commands,
             });
             rooms.insert(channel, Arc::clone(&room));
             self.sessions
@@ -793,6 +814,11 @@ impl Rooms {
             Arc::downgrade(self),
             Arc::downgrade(&room),
             received,
+        ));
+        tokio::spawn(Self::commands(
+            Arc::downgrade(self),
+            Arc::downgrade(&room),
+            queued,
         ));
         self.reporter.report(VoiceReport::SessionStarted {
             server: self.server,
@@ -818,6 +844,22 @@ impl Rooms {
                 return;
             };
             rooms.media_event(&room, event).await;
+        }
+    }
+
+    /// Carries out the API server's commands for a room, one at a time in the order they came,
+    /// until the room goes: two about one participant never race, and a mute and an unmute
+    /// land as they were sent.
+    async fn commands(
+        rooms: Weak<Rooms>,
+        room: Weak<Room>,
+        mut queued: mpsc::Receiver<VoiceCommand>,
+    ) {
+        while let Some(command) = queued.recv().await {
+            let (Some(rooms), Some(room)) = (rooms.upgrade(), room.upgrade()) else {
+                return;
+            };
+            rooms.command(&room, command).await;
         }
     }
 
@@ -1205,15 +1247,26 @@ impl Rooms {
         })
     }
 
-    /// Sets what `user` may do in `room`'s call, as the API server says: their sources no
-    /// longer allowed stop, their offers are withdrawn if they may no longer offer files, and
-    /// they are told. Nothing happens when nothing changed.
-    async fn set_grants(&self, room: &Arc<Room>, user: Uuid, grants: Grants) {
+    /// Sets what `user` may do in `room`'s call, as the API server read it at `read_at`: their
+    /// sources no longer allowed stop, their offers are withdrawn if they may no longer offer
+    /// files, and they are told. Nothing happens when nothing changed, or when grants read later
+    /// have already been applied.
+    async fn set_grants(
+        &self,
+        room: &Room,
+        user: Uuid,
+        grants: Grants,
+        read_at: Option<StatementTime>,
+    ) {
         let refused: Vec<MediaSource> = {
             let mut participants = room.participants.lock().expect("room lock");
             let Some(participant) = participants.get_mut(&user) else {
                 return;
             };
+            if !StatementTime::follows(read_at, participant.grants_read_at) {
+                return;
+            }
+            participant.grants_read_at = read_at.or(participant.grants_read_at);
             if participant.grants == grants {
                 return;
             }
@@ -1469,27 +1522,56 @@ impl Rooms {
         );
     }
 
-    /// A command from the API server, addressed by session.
-    pub async fn command(&self, command: voice_protocol::control::VoiceCommand) {
-        use voice_protocol::control::VoiceCommand;
+    /// Queues a command from the API server for the call its session names, to be carried out
+    /// after those before it (`commands`). One for a call this server no longer holds is let be.
+    pub fn queue_command(&self, command: VoiceCommand) {
+        let session = match &command {
+            VoiceCommand::Mute { session, .. }
+            | VoiceCommand::Kick { session, .. }
+            | VoiceCommand::Grant { session, .. }
+            | VoiceCommand::Close { session }
+            | VoiceCommand::EndSignIns { session, .. } => *session,
+        };
+        let Some(room) = self.room_of_session(session) else {
+            return;
+        };
+        match room.commands.try_send(command) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(command)) => warn!(
+                session = session.to_string(),
+                command = <&'static str>::from(&command),
+                "a call's command queue is full; the command is dropped"
+            ),
+            // The room is going, and its queue with it.
+            Err(mpsc::error::TrySendError::Closed(_)) => {}
+        }
+    }
+
+    /// Carries out one command from the API server for `room`.
+    async fn command(&self, room: &Room, command: VoiceCommand) {
         match command {
             VoiceCommand::Mute {
-                session,
+                session: _,
                 user,
                 muted,
+                read_at,
             } => {
-                // Every recheck sends the mute as it stands; one that changes nothing is let be.
-                let Some(room) = self.room_of_session(session) else {
-                    return;
+                // Every recheck sends the mute as it stands; one that changes nothing is let be,
+                // and one read before a mute already applied is dropped.
+                let unchanged = {
+                    let mut participants = room.participants.lock().expect("room lock");
+                    match participants.get_mut(&user) {
+                        Some(participant)
+                            if StatementTime::follows(read_at, participant.mute_read_at) =>
+                        {
+                            participant.mute_read_at = read_at.or(participant.mute_read_at);
+                            participant.server_muted == muted
+                        }
+                        Some(_) | None => true,
+                    }
                 };
-                let unchanged = room
-                    .participants
-                    .lock()
-                    .expect("room lock")
-                    .get(&user)
-                    .is_none_or(|participant| participant.server_muted == muted);
                 if !unchanged
-                    && let Err(e) = self.apply_state(&room, user, None, |participant| {
+                    && let Err(e) = self.apply_state(room, user, None, |participant| {
                         participant.server_muted = muted;
                     })
                 {
@@ -1497,33 +1579,27 @@ impl Rooms {
                 }
             }
             VoiceCommand::Kick {
-                session,
+                session: _,
                 user,
                 reason,
             } => {
-                if let Some(room) = self.room_of_session(session) {
-                    let reason = reason.unwrap_or(KickReason::Kicked);
-                    self.leave(room.channel, user, None, Some(reason)).await;
-                }
+                let reason = reason.unwrap_or(KickReason::Kicked);
+                self.leave(room.channel, user, None, Some(reason)).await;
             }
             VoiceCommand::Grant {
-                session,
+                session: _,
                 user,
                 grants,
+                read_at,
             } => {
-                if let Some(room) = self.room_of_session(session) {
-                    self.set_grants(&room, user, grants).await;
-                }
+                self.set_grants(room, user, grants, read_at).await;
             }
             VoiceCommand::EndSignIns {
-                session,
+                session: _,
                 user,
                 ended,
                 kept,
             } => {
-                let Some(room) = self.room_of_session(session) else {
-                    return;
-                };
                 let connection = room
                     .participants
                     .lock()
@@ -1548,14 +1624,12 @@ impl Rooms {
                 }
             }
             VoiceCommand::Close { session } => {
-                if let Some(room) = self.room_of_session(session) {
-                    info!(
-                        channel = room.channel.to_string(),
-                        session = session.to_string(),
-                        "closing a call the API server records on another server"
-                    );
-                    self.close_room(&room, KickReason::ServerStopping).await;
-                }
+                info!(
+                    channel = room.channel.to_string(),
+                    session = session.to_string(),
+                    "closing a call the API server records on another server"
+                );
+                self.close_room(room, KickReason::ServerStopping).await;
             }
         }
     }
@@ -1745,6 +1819,89 @@ mod tests {
         std::iter::from_fn(|| reports.try_recv().ok()).collect()
     }
 
+    /// Commands for a call are carried out in the order they came, and a grant or mute read
+    /// before one already applied is dropped.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_older_grant_after_a_newer_one_is_dropped() {
+        let (rooms, _reports) = rooms().await;
+        let channel = Uuid::now_v7();
+        let a = Uuid::now_v7();
+        let mut alice = Client::join(&rooms, channel, a).await;
+        let room = rooms.room(channel).unwrap();
+        let session = room.session;
+        let grant = |grants, at| VoiceCommand::Grant {
+            session,
+            user: a,
+            grants,
+            read_at: Some(StatementTime(at)),
+        };
+        let mute = |muted, at| VoiceCommand::Mute {
+            session,
+            user: a,
+            muted,
+            read_at: Some(StatementTime(at)),
+        };
+        let no_camera = Grants {
+            camera: false,
+            ..EVERYTHING
+        };
+        // Read second, arriving first; then the one read first, which would give the camera
+        // back; then a mute, carried out only after both.
+        rooms.queue_command(grant(no_camera, 2));
+        rooms.queue_command(grant(EVERYTHING, 1));
+        rooms.queue_command(mute(true, 1));
+        alice
+            .until(&rooms, None, |f| {
+                matches!(f, ServerMessage::ParticipantState { muted: true, .. })
+            })
+            .await
+            .expect("Alice is muted");
+        assert_eq!(
+            rooms.grants(alice.seat),
+            no_camera,
+            "the older grant dropped"
+        );
+        let told: Vec<&ServerMessage> = alice
+            .log
+            .iter()
+            .filter(|f| matches!(f, ServerMessage::GrantsChanged { .. }))
+            .collect();
+        assert_eq!(
+            told,
+            vec![&ServerMessage::GrantsChanged { grants: no_camera }]
+        );
+
+        // An unmute read before the mute is dropped too; the grant after it is the marker that
+        // it has been carried out.
+        rooms.queue_command(mute(false, 0));
+        rooms.queue_command(grant(EVERYTHING, 3));
+        alice
+            .until(
+                &rooms,
+                None,
+                |f| matches!(f, ServerMessage::GrantsChanged { grants } if *grants == EVERYTHING),
+            )
+            .await
+            .expect("the camera given back by a newer grant");
+        assert!(
+            room.participants.lock().unwrap()[&a].server_muted,
+            "still muted"
+        );
+        // A command from an API server that stamps none is carried out as it comes.
+        rooms.queue_command(VoiceCommand::Mute {
+            session,
+            user: a,
+            muted: false,
+            read_at: None,
+        });
+        alice
+            .until(&rooms, None, |f| {
+                matches!(f, ServerMessage::ParticipantState { muted: false, .. })
+            })
+            .await
+            .expect("unmuted");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_source_is_told_of_once_its_media_arrives_and_stops_with_its_grant() {
         let (rooms, mut reports) = rooms().await;
@@ -1789,7 +1946,7 @@ mod tests {
             share_screen: false,
             ..EVERYTHING
         };
-        rooms.set_grants(&room, a, grants).await;
+        rooms.set_grants(&room, a, grants, None).await;
         bob.until(&rooms, None, |f| {
             matches!(f, ServerMessage::Sources { user, sources } if *user == a && sources.is_empty())
         })

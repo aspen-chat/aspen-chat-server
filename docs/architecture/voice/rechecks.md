@@ -52,6 +52,25 @@ in line when access changes, and the voice server enforces the grants as they no
 | Still allowed                                                                                 | `VoiceCommand::Grant` with their grants                | See [Grants change](#grants-change)          |
 | In a community's call                                                                         | `VoiceCommand::Mute` with the server mute as it stands | Voice server ignores it when nothing changed |
 
+### Commands in order
+
+Rechecks of one participant run on whichever API servers the changes landed on, at once, and their
+commands reach the voice server over core NATS in no promised order. So:
+
+- A recheck reads everything in one snapshot: a read-only `REPEATABLE READ` transaction, whose first
+  statement takes `statement_timestamp()` (`recheck_seat`). `Grant` and `Mute` carry that time as
+  `readAt` (`voice_protocol::control::StatementTime`, microseconds on the database's clock).
+- The voice server keeps, per participant, the time of the last `Grant` and of the last `Mute` it
+  applied, and drops one read earlier (`StatementTime::follows`). A participant that replaces
+  another socket's keeps them. A command without `readAt`, from an API server that predates it, is
+  applied as it comes.
+- `Kick`, `Close`, and `EndSignIns` carry no time: each only ever ends something, so none can be
+  undone by an older one.
+- Each call carries out its commands one at a time in the order they arrived, on a queue of its own
+  (`Rooms::queue_command`), never a task each, so two never race. A queue holds at most
+  `COMMANDS_QUEUED` (256); one more is dropped with a warning and repaired like a lost one, by the
+  recheck the next snapshot causes.
+
 ## Ended sign-ins
 
 A sign-in ending (`signInsEnded`, `Recheck::SignIns`) sends each server holding one of the user's

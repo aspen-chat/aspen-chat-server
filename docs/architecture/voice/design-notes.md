@@ -75,6 +75,15 @@ Why the voice pieces are shaped as they are. The how is in the [voice pages](ind
   changes nothing when nothing was lost. Acknowledged commands would need a reply from the voice
   server and a retry on each API server for every command in flight.
   ([Snapshots](snapshots.md#what-the-api-server-does-with-it))
+- **`Grant` and `Mute` carry the database's statement time of their read, and the voice server keeps
+  the newest.** Two rechecks of one participant race across API servers and NATS, and a revoked
+  grant overtaken by the grant it revoked would stand until the next snapshot. The database's clock,
+  not an API server's, stamps them, since the reads are ordered by its snapshots; one snapshot per
+  recheck makes the stamp describe everything the command says. Commands that only end something
+  (`Kick`, `Close`, `EndSignIns`) need none. ([Rechecks](rechecks.md#commands-in-order))
+- **A call's commands run in order on a queue of its own.** A task per command let a mute and an
+  unmute sent in that order land the other way round. A queue per call keeps one slow call (a close
+  telling hundreds) from holding up the others.
 
 ## Server selection
 
