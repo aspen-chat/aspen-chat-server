@@ -248,6 +248,10 @@ interface types {
     /// A route's answer.
     record response {
         status: u16,
+        /// Served as given only when it is one of the types the host serves so: JSON, CSV,
+        /// calendars (`text/calendar`), raster images, and the audio and video browsers play.
+        /// Any other type, `text/plain` and `image/svg+xml` among them, and none, is served as
+        /// `application/octet-stream`.
         content-type: option<string>,
         body: list<u8>,
     }
