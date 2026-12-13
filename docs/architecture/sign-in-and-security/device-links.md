@@ -142,8 +142,8 @@ for everyone until it refills, and QR codes still work.
    refused to anyone else with `deviceLinkExpired`, as for an unknown link.
 2. **What decides it?** The giver's sign-in. The link records its `sign_in_id`. The claim issues
    nothing unless a live, unexpired refresh token of the giver, of an undeleted account, still has
-   that id, and `issue_session`'s ban check passes. For a request taken by a typed code, the
-   receiver's confirmation of the giver's account too.
+   that id, and the ban check every sign-in passes through (`user_ban::admit_sign_in`) passes. For a
+   request taken by a typed code, the receiver's confirmation of the giver's account too.
 3. **When access is lost**, between the tap and the claim, the claim is stopped by:
    - Signing out.
    - Being signed out by a password change or a first second factor.

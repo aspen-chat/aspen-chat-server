@@ -122,8 +122,9 @@ pub async fn read_ban(
     standing(conn.as_mut(), target).await
 }
 
-/// Refuses `user` with `DeploymentBanned` while a ban of them stands. Every sign-in passes
-/// through this (`app::login::issue_session`).
+/// Refuses `user` with `DeploymentBanned` while a ban of them stands. A sign-in asks this
+/// before asking for a second factor that could not be used (`login::first_factor_proved`);
+/// what keeps a ban from missing a sign-in is [`admit_sign_in`].
 pub async fn check_not_banned(conn: &mut AsyncPgConnection, user: UserId) -> crate::Result<()> {
     match standing(conn, user).await? {
         Some(ban) => Err(crate::Error::DeploymentBanned {
@@ -132,6 +133,40 @@ pub async fn check_not_banned(conn: &mut AsyncPgConnection, user: UserId) -> cra
         }),
         None => Ok(()),
     }
+}
+
+/// Refuses with `DeploymentBanned` a sign-in of `user` while they are shut out of the
+/// deployment (`shut_out`: banned, or a bot whose owner is). Every path that creates or renews a
+/// sign-in calls it inside the transaction that writes it, before writing: issuing a session
+/// (`login::issue`, which every sign-in passes through), refreshing one
+/// (`login::try_token_refresh`), and giving a bot a token (`bot`).
+///
+/// It locks the user's row `FOR SHARE`, and then a bot's owner's, the order `ban_user` locks them
+/// in when it bans both, and reads the ban after taking each lock. A ban locks its row `FOR
+/// UPDATE` (`ban_one`), so either it committed first and is seen here, or it waits for this
+/// transaction to commit and then ends what it wrote (`login::revoke_all_sessions`). Without the
+/// lock, a ban committing between the check and the write would miss the sign-in, which would
+/// then outlive the ban once it is lifted.
+pub async fn admit_sign_in(conn: &mut AsyncPgConnection, user: UserId) -> crate::Result<()> {
+    let owner: Option<Option<UserId>> = user::table
+        .select(user::bot_owner)
+        .filter(user::id.eq(user))
+        .for_share()
+        .first(conn)
+        .await
+        .optional()?;
+    check_not_banned(conn, user).await?;
+    if let Some(Some(owner)) = owner {
+        user::table
+            .select(user::id)
+            .filter(user::id.eq(owner))
+            .for_share()
+            .first::<UserId>(conn)
+            .await
+            .optional()?;
+        check_not_banned(conn, owner).await?;
+    }
+    Ok(())
 }
 
 /// What a deployment ban asks for: a community ban's reason, end, and deletion window, the
@@ -352,4 +387,196 @@ pub async fn lift_ban(
         .scope_boxed()
     })
     .await
+}
+
+#[cfg(test)]
+mod database_tests {
+    use super::*;
+    use crate::deployment::DeploymentPermissions;
+    use crate::events::TestBus;
+    use diesel_async::SimpleAsyncConnection;
+    use std::sync::Arc;
+
+    /// How long a statement that should be waiting on a lock is given to show it is not.
+    const WAIT: std::time::Duration = std::time::Duration::from_millis(300);
+
+    /// Two committed accounts, the one to be banned and its banner, on a connection of their own
+    /// (the transactions under test must see them), and the connection, which `remove` takes.
+    async fn accounts(url: &str) -> (AsyncPgConnection, UserId, UserId) {
+        let mut conn = crate::database::connect(url).await.unwrap();
+        let (person, banner) = (UserId::new(), UserId::new());
+        conn.batch_execute(&format!(
+            r#"INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at)
+                 VALUES ('{person}', 'p{person}', '', now(), now()),
+                        ('{banner}', 'b{banner}', '', now(), now())"#,
+            person = person.0,
+            banner = banner.0,
+        ))
+        .await
+        .unwrap();
+        (conn, person, banner)
+    }
+
+    async fn remove(mut conn: AsyncPgConnection, users: [UserId; 2]) {
+        for user in users {
+            conn.batch_execute(&format!(
+                r#"DELETE FROM moderation_log WHERE actor = '{user}' OR subject = '{user}';
+                 DELETE FROM refresh_token WHERE "user" = '{user}';
+                 DELETE FROM "user" WHERE id = '{user}';"#,
+                user = user.0,
+            ))
+            .await
+            .unwrap();
+        }
+    }
+
+    /// What `login::issue` writes once `admit_sign_in` lets it: a sign-in, live for a day.
+    async fn sign_in(conn: &mut AsyncPgConnection, user: UserId) -> crate::Result<()> {
+        admit_sign_in(conn, user).await?;
+        conn.batch_execute(&format!(
+            r#"INSERT INTO refresh_token (token, expires, "user", verified_at, method)
+                 VALUES ('{token}', now() + interval '1 day', '{user}', now(), 'password')"#,
+            token = uuid::Uuid::now_v7(),
+            user = user.0,
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Bans `person` as `banner` on `conn`, inside the transaction open there.
+    async fn ban(bus: &TestBus, conn: &mut AsyncPgConnection, banner: UserId, person: UserId) {
+        let access = DeploymentAccess {
+            user: banner,
+            positions: vec![i32::MAX],
+            permissions: DeploymentPermissions::all(),
+        };
+        ban_one(
+            bus,
+            conn,
+            &access,
+            person,
+            &None,
+            None,
+            None,
+            &mut UserBanned::default(),
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn live_sign_ins(conn: &mut AsyncPgConnection, user: UserId) -> i64 {
+        aspen_schema::refresh_token::table
+            .filter(aspen_schema::refresh_token::user.eq(user))
+            .filter(aspen_schema::refresh_token::expires.gt(diesel::dsl::now))
+            .count()
+            .get_result(conn)
+            .await
+            .unwrap()
+    }
+
+    /// A ban made while a sign-in is being written waits for it, and then ends it: no sign-in
+    /// made as the ban was being made outlives it.
+    #[tokio::test]
+    async fn a_ban_waits_for_a_sign_in_under_way_and_ends_it() {
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        let (mut setup, person, banner) = accounts(&url).await;
+        let bus = Arc::new(TestBus::new().await);
+        let mut signing_in = crate::database::connect(&url).await.unwrap();
+        signing_in.batch_execute("BEGIN").await.unwrap();
+        sign_in(&mut signing_in, person).await.unwrap();
+        let banning = tokio::spawn({
+            let (url, bus) = (url.clone(), bus.clone());
+            async move {
+                let mut conn = crate::database::connect(&url).await.unwrap();
+                conn.batch_execute("BEGIN").await.unwrap();
+                ban(&bus, &mut conn, banner, person).await;
+                conn.batch_execute("COMMIT").await.unwrap();
+            }
+        });
+        tokio::time::sleep(WAIT).await;
+        let waited = !banning.is_finished();
+        signing_in.batch_execute("COMMIT").await.unwrap();
+        banning.await.unwrap();
+        let live = live_sign_ins(&mut setup, person).await;
+        remove(setup, [person, banner]).await;
+        assert!(waited, "the ban did not wait for the sign-in");
+        assert_eq!(live, 0, "a sign-in made during the ban outlived it");
+    }
+
+    /// A sign-in begun while a ban is being made waits for it, and is then refused.
+    #[tokio::test]
+    async fn a_sign_in_waits_for_a_ban_under_way_and_is_refused() {
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        let (mut setup, person, banner) = accounts(&url).await;
+        let bus = TestBus::new().await;
+        let mut banning = crate::database::connect(&url).await.unwrap();
+        banning.batch_execute("BEGIN").await.unwrap();
+        ban(&bus, &mut banning, banner, person).await;
+        let signing_in = tokio::spawn({
+            let url = url.clone();
+            async move {
+                let mut conn = crate::database::connect(&url).await.unwrap();
+                conn.batch_execute("BEGIN").await.unwrap();
+                let outcome = sign_in(&mut conn, person).await;
+                let end = if outcome.is_ok() {
+                    "COMMIT"
+                } else {
+                    "ROLLBACK"
+                };
+                conn.batch_execute(end).await.unwrap();
+                outcome
+            }
+        });
+        tokio::time::sleep(WAIT).await;
+        let waited = !signing_in.is_finished();
+        banning.batch_execute("COMMIT").await.unwrap();
+        let outcome = signing_in.await.unwrap();
+        let live = live_sign_ins(&mut setup, person).await;
+        remove(setup, [person, banner]).await;
+        assert!(waited, "the sign-in did not wait for the ban");
+        assert!(
+            matches!(outcome, Err(crate::Error::DeploymentBanned { .. })),
+            "the sign-in was not refused: {outcome:?}"
+        );
+        assert_eq!(live, 0);
+    }
+
+    /// A bot is admitted while neither it nor its owner is banned, and refused once its owner is.
+    #[tokio::test]
+    async fn a_bot_is_refused_while_its_owner_is_banned() {
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        let (mut setup, owner, banner) = accounts(&url).await;
+        let bot = UserId::new();
+        setup
+            .batch_execute(&format!(
+                r#"INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at, bot, bot_owner)
+                     VALUES ('{bot}', 'bot{bot}', '', now(), now(), true, '{owner}')"#,
+                bot = bot.0,
+                owner = owner.0,
+            ))
+            .await
+            .unwrap();
+        let before = admit_sign_in(&mut setup, bot).await;
+        let bus = TestBus::new().await;
+        setup.batch_execute("BEGIN").await.unwrap();
+        ban(&bus, &mut setup, banner, owner).await;
+        setup.batch_execute("COMMIT").await.unwrap();
+        let after = admit_sign_in(&mut setup, bot).await;
+        setup
+            .batch_execute(&format!(r#"DELETE FROM "user" WHERE id = '{}'"#, bot.0))
+            .await
+            .unwrap();
+        remove(setup, [owner, banner]).await;
+        assert!(before.is_ok(), "{before:?}");
+        assert!(
+            matches!(after, Err(crate::Error::DeploymentBanned { .. })),
+            "{after:?}"
+        );
+    }
 }

@@ -252,6 +252,7 @@ pub async fn create(
                     .returning(UserPg::as_returning())
                     .get_result(conn.as_mut())
                     .await?;
+                crate::user_ban::admit_sign_in(conn.as_mut(), bot.id).await?;
                 diesel::insert_into(bot_token::table)
                     .values((
                         bot_token::bot.eq(bot.id),
@@ -332,13 +333,15 @@ pub async fn rotate_token(
 }
 
 /// Gives `bot` the token whose digest is `digested`, ending what its old one holds open: its
-/// event streams and calls close (`signInsEnded`).
+/// event streams and calls close (`signInsEnded`). Refused while the bot is shut out of the
+/// deployment (`user_ban::admit_sign_in`).
 async fn replace_token(
     state: &GlobalServerContext,
     conn: &mut AsyncPgConnection,
     bot: UserId,
     digested: &[u8],
 ) -> crate::Result<()> {
+    crate::user_ban::admit_sign_in(conn, bot).await?;
     diesel::insert_into(bot_token::table)
         .values((bot_token::bot.eq(bot), bot_token::digest.eq(digested)))
         .on_conflict(bot_token::bot)
@@ -560,6 +563,15 @@ pub async fn accept_transfer(
                     )
                     .for_update()
                     .first(conn.as_mut())
+                    .await?;
+                // The bot's row before its owners', the order a ban of a bot with its owner
+                // takes them in (`user_ban::ban_user`), and the order `user_ban::admit_sign_in`
+                // takes them in when the bot is given its token below.
+                user::table
+                    .select(user::id)
+                    .filter(user::id.eq(bot))
+                    .for_update()
+                    .first::<UserId>(conn.as_mut())
                     .await?;
                 // Both owners' rows are locked, in id order, so an acceptance and a creation
                 // for the same person cannot both fit under the cap.

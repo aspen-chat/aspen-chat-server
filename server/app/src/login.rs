@@ -400,7 +400,6 @@ async fn issue(
     let session_token_expires = now + SESSION_TOKEN_LIFETIME;
     let session_token = crate::signed_token::session_token(&state.token_key, session_token_expires);
     let refresh_token = make_token();
-    crate::user_ban::check_not_banned(conn, user_id).await?;
     conn.transaction(|conn| {
         let (refresh_token, session_token) =
             (token_digest(&refresh_token), token_digest(&session_token));
@@ -408,6 +407,7 @@ async fn issue(
             .map(|p| (Some(p.provider), p.session))
             .unwrap_or_default();
         async move {
+            crate::user_ban::admit_sign_in(conn, user_id).await?;
             diesel::insert_into(refresh_token::table)
                 .values((
                     refresh_token::dsl::token.eq(&refresh_token),
@@ -543,22 +543,33 @@ pub async fn try_token_refresh(
     if expires.and_utc() < Utc::now() {
         return Ok(TokenRefreshOutcome::InvalidToken);
     }
-    match crate::user_ban::check_not_banned(conn, owner).await {
-        Ok(()) => {}
-        Err(crate::Error::DeploymentBanned { .. }) => return Ok(TokenRefreshOutcome::InvalidToken),
-        Err(e) => return Err(e),
-    }
     let session_token_expires = Utc::now() + SESSION_TOKEN_LIFETIME;
     let new_token = crate::signed_token::session_token(&state.token_key, session_token_expires);
-    diesel::insert_into(session::table)
-        .values((
-            session::dsl::token.eq(token_digest(&new_token)),
-            session::dsl::expires.eq(session_token_expires.naive_utc()),
-            session::dsl::refresh_token.eq(&refresh_digest),
-        ))
-        .execute(conn)
+    let admitted = conn
+        .transaction(|conn| {
+            let (new_digest, refresh_digest) = (token_digest(&new_token), &refresh_digest);
+            async move {
+                match crate::user_ban::admit_sign_in(conn, owner).await {
+                    Ok(()) => {}
+                    Err(crate::Error::DeploymentBanned { .. }) => return Ok(false),
+                    Err(e) => return Err(e),
+                }
+                diesel::insert_into(session::table)
+                    .values((
+                        session::dsl::token.eq(new_digest),
+                        session::dsl::expires.eq(session_token_expires.naive_utc()),
+                        session::dsl::refresh_token.eq(refresh_digest),
+                    ))
+                    .execute(conn)
+                    .await?;
+                crate::Result::Ok(true)
+            }
+            .scope_boxed()
+        })
         .await?;
-
+    if !admitted {
+        return Ok(TokenRefreshOutcome::InvalidToken);
+    }
     Ok(TokenRefreshOutcome::Ok {
         session_token: new_token,
         session_token_expires,

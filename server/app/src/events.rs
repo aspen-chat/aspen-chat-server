@@ -355,6 +355,38 @@ impl Publishing for Publisher {
     }
 }
 
+/// Event publishing onto a bus held in a test, with the event stream made on it.
+#[cfg(test)]
+pub(crate) struct TestBus {
+    pub(crate) bus: aspen_bus::Bus,
+    homes: ChannelHomes,
+}
+
+#[cfg(test)]
+impl Publishing for TestBus {
+    fn bus(&self) -> &aspen_bus::Bus {
+        &self.bus
+    }
+
+    fn channel_homes(&self) -> &ChannelHomes {
+        &self.homes
+    }
+}
+
+#[cfg(test)]
+impl TestBus {
+    pub(crate) async fn new() -> Self {
+        let bus = aspen_bus::Bus::Memory(aspen_bus::Memory::new(None));
+        bus.create_or_update_stream(crate::event_feed::stream_config(64 << 20))
+            .await
+            .unwrap();
+        Self {
+            bus,
+            homes: channel_homes(),
+        }
+    }
+}
+
 /// Where a channel belongs. It never changes, so the answer is kept while there is room
 /// ([`ChannelHomes`]).
 pub async fn channel_home(

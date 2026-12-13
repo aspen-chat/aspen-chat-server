@@ -2608,6 +2608,44 @@ def banned_owners_bots(world: World, check: Checks) -> None:
     stack.command("admin", "revoke", world.owner["name"])
 
 
+def deployment_ban_sign_ins(world: World, check: Checks) -> None:
+    say("no sign-in, refresh, or bot token is made while a ban from the deployment stands, nor outlives it")
+    stack = world.stack
+    stack.command("admin", "grant", world.owner["name"])
+    stack.command("admin", "allow", "banUsers")
+    person = world.account("signbanned")
+    second = world.sign_in(person["name"])
+    made = stack.api("POST", "/users/@me/bots", {"name": f"sbbot{world.run}"}, person["token"])
+    bot = made["bot"]["id"]
+    whole = f"/admin/users/{person['id']}/ban"
+    world.as_owner("PUT", whole, {"reason": "checking sign-ins"})
+    refused = stack.request("POST", "/auth/login", {"username": person["name"], "password": PASSWORD})
+    check("signing in is refused with deploymentBanned",
+          refused[0] == 403 and code_of(refused[1]) == "deploymentBanned", refused)
+    check("a refresh is refused as an unknown token",
+          stack.status("POST", "/auth/token-refresh", {"refreshToken": second["refresh"]}) == 401)
+    world.as_owner("DELETE", whole)
+    check("lifting the ban revives no sign-in it ended",
+          stack.status("POST", "/auth/token-refresh", {"refreshToken": second["refresh"]}) == 401
+          and stack.status("GET", "/users/@me", token=person["token"]) == 401)
+    again = world.sign_in(person["name"])
+    check("and a new sign-in is made", stack.status("GET", "/users/@me", token=again["token"]) == 200)
+    bot_ban = f"/admin/users/{bot}/ban"
+    world.as_owner("PUT", bot_ban, {"reason": "checking tokens"})
+    stack.api("POST", "/auth/reauthenticate", {"method": "password", "secret": PASSWORD}, again["token"])
+    rotated = stack.request("POST", f"/bots/{bot}/token", token=again["token"])
+    check("a banned bot is given no new token",
+          rotated[0] == 403 and code_of(rotated[1]) == "deploymentBanned", rotated)
+    check("and keeps the one it had, refused while the ban stands",
+          stack.status("GET", "/users/@me", token=made["token"]) == 401)
+    world.as_owner("DELETE", bot_ban)
+    check("which works again once it is lifted", stack.status("GET", "/users/@me", token=made["token"]) == 200)
+    renewed = stack.request("POST", f"/bots/{bot}/token", token=again["token"])
+    check("and the bot may be given a new one", renewed[0] == 200, renewed)
+    stack.command("admin", "deny", "banUsers")
+    stack.command("admin", "revoke", world.owner["name"])
+
+
 def bot_transfers(world: World, check: Checks) -> None:
     say("a bot changes hands only when its recipient accepts, and its old token ends then")
     stack = world.stack
@@ -4734,7 +4772,7 @@ SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_an
              poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, attachments,
              operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, channel_online, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
              passkeys, security_changes, patches_that_change_nothing,
-             nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, bot_transfers, moderator_ranks, ban_deletions, standing_bans, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
+             nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, deployment_ban_sign_ins, bot_transfers, moderator_ranks, ban_deletions, standing_bans, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
              group_dm_moderators, plugins, profile_annotations, calendar_channels, blackjack_tables, plugin_removal, email, invite_previews,
              deleted_communities, previews, icons, uploads, saved_messages, thread_follows, activity_feed, activity_views,
              marking_unread, join_messages, identity_providers, sent_files, invite_codes, usernames, large_communities,
