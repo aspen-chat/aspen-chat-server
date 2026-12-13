@@ -100,11 +100,9 @@ pub fn message_enum_source(
             .map(|spec| spec.field.clone())
             .collect::<Vec<_>>();
         let variant_ident = &variant.ident.clone();
-        let request_serde = if entity.own_clients {
-            quote!(#[serde(rename_all = "camelCase", deny_unknown_fields)])
-        } else {
-            quote!(#[serde(rename_all = "camelCase")])
-        };
+        // Requests take fields they do not know, since clients newer than this deployment send
+        // them; a client checks a capability before sending what an older one may not know.
+        let request_serde = quote!(#[serde(rename_all = "camelCase")]);
         // Create request: everything the client may set at creation time. Identifiers and parent
         // references arrive via the URL path, server authoritative fields are never accepted.
         if entity.commands
@@ -284,9 +282,6 @@ struct Entity {
     commands: bool,
     /// Whether the create request is generated, when requests are.
     create: bool,
-    /// Whether the requests refuse fields they do not know: only this deployment's own clients
-    /// send them.
-    own_clients: bool,
     custom_event: bool,
 }
 
@@ -295,7 +290,6 @@ impl Entity {
         let mut no_events = None;
         let mut no_commands = None;
         let mut no_create = None;
-        let mut own_clients = None;
         let mut custom_event = None;
         for attr in our_attrs(attrs.iter()) {
             parse_parameters(attr, |meta, ident| {
@@ -303,7 +297,6 @@ impl Entity {
                     "no_events" => &mut no_events,
                     "no_commands" => &mut no_commands,
                     "no_create" => &mut no_create,
-                    "own_clients" => &mut own_clients,
                     "custom_event" => &mut custom_event,
                     _ => abort!(
                         ident.span(),
@@ -322,10 +315,7 @@ impl Entity {
             );
         }
         if let Some(span) = custom_event
-            && (no_events.is_some()
-                || no_commands.is_some()
-                || no_create.is_some()
-                || own_clients.is_some())
+            && (no_events.is_some() || no_commands.is_some() || no_create.is_some())
         {
             abort!(
                 span,
@@ -333,17 +323,10 @@ impl Entity {
                 own, so it takes no other entity-level parameter"
             );
         }
-        if let (Some(span), Some(_)) = (own_clients, no_commands) {
-            abort!(
-                span,
-                "own_clients concerns the requests, which no_commands leaves out"
-            );
-        }
         Entity {
             events: no_events.is_none() && custom_event.is_none(),
             commands: no_commands.is_none() && custom_event.is_none(),
             create: no_create.is_none(),
-            own_clients: own_clients.is_some(),
             custom_event: custom_event.is_some(),
         }
     }
@@ -441,31 +424,22 @@ impl FieldSpec {
     }
 }
 
-/// One field of an update request: `Option<ty>`, absent when unchanged.
-///
 /// A JSON Merge Patch of something that is not an entity of `message_enum_source` (a settings
 /// row, a view), with the rules its update requests follow. Each field is written as the value it
 /// sets: `T` becomes an `Option<T>` that is absent or a value, never `null`, and `Option<T>` an
 /// `Option<Option<T>>` in which `null` clears it. The struct derives `Deserialize`, `ToSchema`,
 /// `Default` (a patch that changes nothing), and `Clone`, reads camelCase, and implements
-/// `aspen_wire::MergePatch`. `#[merge_patch(own_clients)]` refuses unknown fields, for a body only
-/// this deployment's own clients send. A field's other attributes stay on it.
+/// `aspen_wire::MergePatch`. Like every request, it takes fields it does not know. A field's other
+/// attributes stay on it.
 #[proc_macro_attribute]
 #[proc_macro_error]
 pub fn merge_patch(
     attr: proc_macro::TokenStream,
     input: proc_macro::TokenStream,
 ) -> proc_macro::TokenStream {
-    let mut own_clients = false;
-    let parameters = syn::meta::parser(|meta| {
-        if meta.path.is_ident("own_clients") {
-            own_clients = true;
-            Ok(())
-        } else {
-            Err(meta.error("merge_patch takes only `own_clients`"))
-        }
-    });
-    parse_macro_input!(attr with parameters);
+    if let Some(parameter) = proc_macro2::TokenStream::from(attr).into_iter().next() {
+        abort!(parameter.span(), "merge_patch takes no parameters");
+    }
     let item: syn::ItemStruct = parse_macro_input!(input);
     let Fields::Named(fields) = &item.fields else {
         abort!(
@@ -488,15 +462,10 @@ pub fn merge_patch(
         };
         patch_field(&field.attrs, &field.vis, name, &field.ty)
     });
-    let serde = if own_clients {
-        quote!(#[serde(rename_all = "camelCase", deny_unknown_fields)])
-    } else {
-        quote!(#[serde(rename_all = "camelCase")])
-    };
     quote! {
         #(#attrs)*
         #[derive(::serde::Deserialize, ::utoipa::ToSchema, Default, Clone)]
-        #serde
+        #[serde(rename_all = "camelCase")]
         #vis struct #ident {
             #(#fields,)*
         }
@@ -506,6 +475,8 @@ pub fn merge_patch(
     .into()
 }
 
+/// One field of an update request: `Option<ty>`, absent when unchanged.
+///
 /// Serde collapses a JSON `null` into the *outer* `None` of an `Option<Option<T>>`, which would
 /// make "clear this field" indistinguishable from "leave it alone". Nullable fields therefore
 /// route through `double_option`, which maps a present `null` to `Some(None)`. Non-nullable

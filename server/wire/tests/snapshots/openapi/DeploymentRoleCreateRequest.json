@@ -22,6 +22,5 @@
         "$ref": "#/components/schemas/DeploymentPermission"
       }
     }
-  },
-  "additionalProperties": false
+  }
 }

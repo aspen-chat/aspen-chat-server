@@ -190,7 +190,6 @@ pub enum CommunitySort {
 
 /// A page of the user list.
 #[derive(Debug, Default, Deserialize, IntoParams)]
-#[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct UserListQuery {
     /// Only those whose username or display name contains this, ignoring case; at most
@@ -215,7 +214,6 @@ pub struct UserListQuery {
 
 /// A page of the community list.
 #[derive(Debug, Default, Deserialize, IntoParams)]
-#[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct CommunityListQuery {
     /// Only those whose name contains this, ignoring case; at most
@@ -431,7 +429,6 @@ pub enum GrowthRange {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
-#[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct GrowthQuery {
     /// How far back to reach.
@@ -583,7 +580,7 @@ impl RegistrationInvite {
 
 /// A new registration invite.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RegistrationInviteRequest {
     /// How many accounts it may create; 1 when absent.
     #[serde(default)]
@@ -974,7 +971,6 @@ impl From<DatabaseLatencyRange> for app::database_latency::Range {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
-#[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct DatabaseLatencyQuery {
     /// How far back to reach.
@@ -1076,7 +1072,7 @@ pub async fn get_database_latency(
 
 /// What a ban from the deployment asks for.
 #[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UserBanRequest {
     /// What the banned person is told when they try to sign in; at most
     /// `app::ban::REASON_MAX_CHARS` characters.
@@ -1243,7 +1239,7 @@ pub async fn get_community_reach(
 /// The ban from the deployment a community takedown gives each member it reaches, as a ban of
 /// one person does.
 #[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct MemberBanRequest {
     /// What each banned person is told when they try to sign in; at most
     /// `app::ban::REASON_MAX_CHARS` characters.
@@ -1262,7 +1258,7 @@ pub struct MemberBanRequest {
 
 /// What a community takedown does beyond deleting the community.
 #[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct CommunityTakedownRequest {
     /// `true` erases everything the community held outright: its messages and their files,
     /// channels, threads, categories, roles, memberships, invites, and emoji, all but the

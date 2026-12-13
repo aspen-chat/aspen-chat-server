@@ -24,6 +24,5 @@
       "type": "boolean",
       "description": "An address it reports as verified becomes a new account's verified address. Off unless\ngiven: a provider that marks any address verified would have mail sent to addresses\nits users merely typed."
     }
-  },
-  "additionalProperties": false
+  }
 }

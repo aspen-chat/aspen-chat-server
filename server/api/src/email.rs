@@ -106,13 +106,13 @@ impl From<EmailAccountUpdateRequest> for email::Preferences {
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct EmailAddressRequest {
     pub address: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct EmailVerificationRequest {
     /// The six digits mailed to the address.
     pub code: String,

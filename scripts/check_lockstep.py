@@ -28,6 +28,8 @@ name it does not know is refused.
   each read path's list of them: AWS's bucket policy and the development Caddy.
 - `merge-patches`: no Rust source names `double_option` but the one that defines it and
   `message_gen`, which reads it into every merge patch it builds.
+- `unknown-fields`: nothing but the configuration files the servers and `aspen-bench` read
+  refuses fields it does not know (`deny_unknown_fields`): no request does.
 
 It reads files alone and needs PyYAML (`python3-yaml`) for the YAML it reads. Formats with no
 parser in Python (Mermaid, HCL, Rust, Caddy, Xcode's project file, `.strings`) are read by patterns
@@ -794,6 +796,40 @@ def merge_patches() -> None:
     finish(findings)
 
 
+# --- unknown-fields ---------------------------------------------------------------------------
+
+# The files a person writes for one program, which refuse a misspelled key rather than ignore it.
+CONFIGURATION_READERS = [
+    REPO / "server" / "app" / "src" / "aspen_config.rs",
+    REPO / "server" / "ul" / "src" / "config.rs",
+    REPO / "voice_server" / "src" / "config.rs",
+    REPO / "tls" / "src" / "lib.rs",
+    REPO / "bench" / "src" / "profile.rs",
+]
+DENY_UNKNOWN_FIELDS = re.compile(r"\bdeny_unknown_fields\b")
+
+
+def unknown_fields() -> None:
+    """Other versions' and deployments' clients call the API, and the apps carry the dashboard,
+    so a request that refused a field it did not know would fail every save a newer client makes
+    to an older deployment. Clients check a capability before sending what an older one may not
+    know; requests ignore the rest. Only a configuration file refuses unknown keys, which are
+    typos there."""
+    findings = [
+        f"{named(source)} refuses fields it does not know (`deny_unknown_fields`): take it out, since no "
+        "request may; a client checks a capability before sending what an older deployment may not know"
+        for source in rust_sources()
+        if source not in CONFIGURATION_READERS
+        and any(DENY_UNKNOWN_FIELDS.search(line) for line in outside_tests(read(source)))
+    ]
+    findings += [
+        f"{named(source)} no longer refuses unknown keys: take it out of `CONFIGURATION_READERS`"
+        for source in CONFIGURATION_READERS
+        if not any(DENY_UNKNOWN_FIELDS.search(line) for line in outside_tests(read(source)))
+    ]
+    finish(findings)
+
+
 RULES: dict[str, Callable[[], None]] = {
     "postgres-minimum": postgres_minimum,
     "postgres-extensions": postgres_extensions_rule,
@@ -806,6 +842,7 @@ RULES: dict[str, Callable[[], None]] = {
     "rust-toolchain": rust_toolchain,
     "media-prefixes": media_prefixes,
     "merge-patches": merge_patches,
+    "unknown-fields": unknown_fields,
 }
 
 

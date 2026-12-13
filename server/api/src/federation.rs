@@ -134,7 +134,7 @@ async fn overview(state: &GlobalServerContext) -> ApiResult<FederationOverview> 
 }
 
 /// A change to the gates. An absent field is unchanged.
-#[merge_patch(own_clients)]
+#[merge_patch]
 #[derive(Debug)]
 pub struct FederationUpdateRequest {
     pub users_emigration: Gate,
@@ -285,7 +285,6 @@ impl FederatedDeployment {
 
 /// A page of the directory.
 #[derive(Debug, Default, Deserialize, IntoParams)]
-#[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct DeploymentListQuery {
     /// Only those whose domain contains this, ignoring case; at most
@@ -344,7 +343,7 @@ pub async fn list_deployments(
 
 /// A deployment to add.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct FederatedDeploymentCreateRequest {
     /// Its domain, with `:port` when it is not served on 443.
     pub domain: String,
@@ -434,7 +433,7 @@ pub async fn get_deployment(
 }
 
 /// A change to a deployment's entry.
-#[merge_patch(own_clients)]
+#[merge_patch]
 #[derive(Debug)]
 pub struct FederatedDeploymentUpdateRequest {
     /// `null` clears it.
@@ -565,7 +564,7 @@ pub async fn contact_deployment(
 
 /// The key being accepted.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct AcceptKeyRequest {
     /// The offered key the administrator was shown, in unpadded base64url; a different key
     /// offered since is not accepted.
@@ -691,7 +690,7 @@ pub async fn remove_from_list(
 
 /// Where to sign in abroad.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct AssertionRequest {
     /// The deployment to sign in at: its domain, with `:port` when it is not served on 443.
     pub audience: String,

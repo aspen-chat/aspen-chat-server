@@ -15,6 +15,5 @@
       "type": "string",
       "description": "1 to `app::report::CATEGORY_NAME_MAX_CHARS` characters, in any language. Only a\ncategory of the deployment's own is renamed."
     }
-  },
-  "additionalProperties": false
+  }
 }

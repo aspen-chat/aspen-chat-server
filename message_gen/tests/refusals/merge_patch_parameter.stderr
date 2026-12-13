@@ -1,0 +1,5 @@
+error: merge_patch takes no parameters
+ --> tests/refusals/merge_patch_parameter.rs:1:28
+  |
+1 | #[message_gen::merge_patch(own_clients)]
+  |                            ^^^^^^^^^^^

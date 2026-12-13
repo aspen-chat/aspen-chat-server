@@ -365,7 +365,6 @@ impl ReportCaseList {
 
 /// A page of the cases list.
 #[derive(Debug, Default, Deserialize, IntoParams)]
-#[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct ReportCaseQuery {
     /// Which cases: `open` (the default), `resolved`, or `dismissed`.
@@ -459,7 +458,6 @@ pub async fn get_report_case(
 
 /// Where a context window starts: around the reported message when neither is given.
 #[derive(Debug, Default, Deserialize, IntoParams)]
-#[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct ReportContextQuery {
     /// The messages before this one.
@@ -544,7 +542,7 @@ pub async fn get_report_context(
 
 /// What a review does about a case; at least one action.
 #[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ReportResolutionRequest {
     /// A warning in the reviewer's own words, sent to the subject by the system account for the
     /// deployment's moderators, at most `app::report::WARNING_MAX_CHARS` characters. Review
@@ -762,7 +760,7 @@ pub async fn update_report_category(
 
 /// The order of the deployment's own categories.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ReportCategoryOrder {
     /// Each of the deployment's own categories, once, in the order they are offered.
     pub categories: Vec<ReportCategoryId>,

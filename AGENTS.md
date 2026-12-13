@@ -203,10 +203,12 @@ need no session, and how rate limits count.
 - **Wire naming** is camelCase (`#[serde(rename_all = "camelCase")]`) on every request, response,
   and record.
 - **Other versions, forks, and deployments call this API**, so within `/api/v1` it changes only by
-  addition, and a request another deployment's client may send is never refused for a field this
-  server does not know: `deny_unknown_fields` is only for requests just this deployment's own
-  clients send (the dashboard, bot management, security settings). `spec/federation.md` holds the
-  rules.
+  addition, and a request ignores what it does not know, never refusing a field
+  (`deny_unknown_fields` is for configuration files alone;
+  `scripts/check_lockstep.py unknown-fields`). Every client may be newer than the deployment it
+  talks to, the dashboard too, since the apps carry it: a client checks a capability (`supports` in
+  the client's protocol package) before sending anything an older deployment may not know.
+  `spec/federation.md` holds the rules.
 
 ### The event stream
 
@@ -281,11 +283,10 @@ so they cannot drift apart. Each field's annotations say who sets it and when it
 that already exists needs `#[message_gen(default)]`, since the API changes only by addition.
 
 It is for every record a request creates or changes, not only those clients hold through the stream:
-a dashboard's record takes `no_events`, one created some other way `no_create`, one only this
-deployment's own clients write `own_clients`. A body that does not fit is one of the reasons
-`api::hand_written` names, never a near copy of a generated type; a test over the OpenAPI document
-fails on a body that is neither generated nor listed. When a record nearly fits, add the option it
-needs to the macro rather than writing its requests by hand.
+a dashboard's record takes `no_events`, one created some other way `no_create`. A body that does not
+fit is one of the reasons `api::hand_written` names, never a near copy of a generated type; a test
+over the OpenAPI document fails on a body that is neither generated nor listed. When a record nearly
+fits, add the option it needs to the macro rather than writing its requests by hand.
 
 ### Configuration
 

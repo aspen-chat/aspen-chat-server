@@ -99,7 +99,7 @@ impl DeploymentProfile {
 
 /// A change to how the deployment presents itself. An absent field is unchanged; `null` clears
 /// it.
-#[merge_patch(own_clients)]
+#[merge_patch]
 #[derive(Debug)]
 pub struct DeploymentProfileUpdateRequest {
     /// Trimmed, from 1 to 64 characters. It is also what the deployment's system account and
@@ -246,7 +246,7 @@ impl DeploymentSettings {
 }
 
 /// A change to the deployment's policies. An absent field is unchanged.
-#[merge_patch(own_clients)]
+#[merge_patch]
 #[derive(Debug)]
 pub struct DeploymentSettingsUpdateRequest {
     pub registration_invite_required: bool,

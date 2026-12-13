@@ -41,7 +41,7 @@ enum MessageEnumSource {
         #[message_gen(record(serde(skip_serializing_if = "Option::is_none")))]
         until: Option<u32>,
     },
-    #[message_gen(no_events, own_clients)]
+    #[message_gen(no_events)]
     Setting {
         #[message_gen(id)]
         id: u32,
@@ -213,18 +213,15 @@ fn updatable_is_changed_and_never_set_at_creation() {
 }
 
 #[test]
-fn own_clients_refuses_unknown_fields_and_says_so() {
+fn requests_take_fields_they_do_not_know() {
     let unknown = json!({ "name": "x", "token": "t", "colour": "red" });
-    assert!(serde_json::from_value::<request::SettingCreateRequest>(unknown.clone()).is_err());
-    assert!(serde_json::from_value::<request::SettingUpdateRequest>(unknown.clone()).is_err());
-    assert!(
-        serde_json::from_value::<request::ThingUpdateRequest>(json!({ "colour": "red" })).is_ok()
-    );
+    assert!(serde_json::from_value::<request::SettingCreateRequest>(unknown.clone()).is_ok());
+    assert!(serde_json::from_value::<request::SettingUpdateRequest>(unknown).is_ok());
     for schema in [
         schema_of::<request::SettingCreateRequest>(),
         schema_of::<request::SettingUpdateRequest>(),
     ] {
-        assert_eq!(schema["additionalProperties"], json!(false));
+        assert!(schema.get("additionalProperties").is_none());
     }
 }
 
@@ -287,11 +284,6 @@ pub struct Knobs {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
-#[message_gen::merge_patch(own_clients)]
-pub struct OwnKnobs {
-    pub on: bool,
-}
-
 fn is_merge_patch<T: aspen_wire::MergePatch>() {}
 
 #[test]
@@ -319,14 +311,7 @@ fn merge_patch_follows_the_update_requests_rules() {
     assert!(schema.get("additionalProperties").is_none());
     assert!(serde_json::from_value::<Knobs>(json!({ "unknown": 1 })).is_ok());
 
-    assert_eq!(
-        schema_of::<OwnKnobs>()["additionalProperties"],
-        json!(false)
-    );
-    assert!(serde_json::from_value::<OwnKnobs>(json!({ "unknown": 1 })).is_err());
-
     is_merge_patch::<Knobs>();
-    is_merge_patch::<OwnKnobs>();
     is_merge_patch::<ThingUpdateRequest>();
     let _: Knobs = Knobs::default().clone();
 }

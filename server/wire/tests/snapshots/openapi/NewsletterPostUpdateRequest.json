@@ -9,6 +9,5 @@
       "type": "string",
       "description": "Up to 200 characters."
     }
-  },
-  "additionalProperties": false
+  }
 }

@@ -1,5 +1,0 @@
-error: merge_patch takes only `own_clients`
- --> tests/refusals/merge_patch_unknown_parameter.rs:1:28
-  |
-1 | #[message_gen::merge_patch(events)]
-  |                            ^^^^^^

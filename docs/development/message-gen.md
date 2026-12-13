@@ -92,10 +92,10 @@ are for its readers alone.
   record and requests: for a record no client holds through the stream (`ReportCategory`,
   `NewsletterPost`, the dashboard's). It refuses `server_authoritative = "mutable"` and
   `permanent = "server_mutable"`, which say an update event carries what the server changes.
-- `#[message_gen(own_clients)]` — Both requests refuse fields they do not know
-  (`deny_unknown_fields`, `additionalProperties: false` in the schema): only this deployment's own
-  clients send them, as for the dashboard's records. Every other request takes what it does not
-  know, since other versions' and deployments' clients call the API (The REST API in `AGENTS.md`).
+
+Every request takes fields it does not know, since clients newer than the deployment send them; a
+client checks a capability before sending what an older deployment may not know (The REST API in
+`AGENTS.md`).
 
 ## Patches of what is not an entity
 
@@ -105,7 +105,7 @@ settings, the federation gates, an email account, a bot's settings, an installed
 message, a passkey's name. Each field is written as the value it sets:
 
 ```rust
-#[merge_patch(own_clients)]
+#[merge_patch]
 #[derive(Debug)]
 pub struct DeploymentProfileUpdateRequest {
     pub display_name: Option<String>, // null clears it
@@ -116,9 +116,8 @@ pub struct DeploymentProfileUpdateRequest {
 A field of type `T` becomes an `Option<T>`, absent or a value, whose schema takes no `null`; an
 `Option<T>` becomes an `Option<Option<T>>` read through `aspen_wire::double_option`, in which `null`
 is `Some(None)`. The struct reads camelCase and derives `Deserialize`, `ToSchema`, `Default` (a
-patch that changes nothing), and `Clone`; a field's other attributes stay on it. `own_clients`
-refuses unknown fields, as the entity-level annotation does. Both it and every generated update
-request implement `aspen_wire::MergePatch`.
+patch that changes nothing), and `Clone`; a field's other attributes stay on it. Both it and every
+generated update request implement `aspen_wire::MergePatch`.
 
 ## When a body is not generated
 
@@ -131,6 +130,4 @@ no operation takes, and on an entry the macro also generates. A record that diff
 model only by an option it lacks gets the option; one that differs in what it means stays out, since
 tying it to the macro would make every change to the macro's rules a change to it.
 
-The same document holds who may send unknown fields: a body under `/admin`, or of an operation in
-`api::hand_written::OWN_CLIENTS`, refuses them (`own_clients`, `deny_unknown_fields`), and every
-other body takes them.
+The same document holds that no body refuses fields it does not know.

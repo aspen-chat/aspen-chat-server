@@ -20,8 +20,8 @@ Layers, the standards); [`message_gen`](message-gen.md) explains the annotations
      `cd server/schema && diesel print-schema > src/schema.rs`.
 2. **Add the entity to `message_enum.rs`** — add a new variant to the `MessageEnumSource` enum with
    appropriate field annotations, and the entity-level options it needs (`no_events` for a record no
-   client holds through the stream, `no_create`, `own_clients`). Its request bodies are then
-   generated; one that cannot be goes into `api::hand_written` with its reason.
+   client holds through the stream, `no_create`). Its request bodies are then generated; one that
+   cannot be goes into `api::hand_written` with its reason.
 3. **Create `server/api/src/<entity>.rs`** — implement the HTTP handler functions following the REST
    API rules ([The REST API](../architecture/rest-api.md)): `POST /<entities>` or
    `POST /<parents>/{parent}/<entities>`, `GET`/`PATCH`/`DELETE /<entities>/{entity}`, plus any list

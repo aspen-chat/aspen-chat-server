@@ -430,7 +430,7 @@ pub async fn list_admin_plugins(
 }
 
 /// A change to an installed plugin. An absent field is unchanged.
-#[merge_patch(own_clients)]
+#[merge_patch]
 #[derive(Debug)]
 pub struct AdminPluginUpdateRequest {
     /// Whether it runs. Turning it on needs every required setting.
@@ -487,7 +487,7 @@ pub async fn update_admin_plugin(
 
 /// The order intercepting plugins run in.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct PluginOrderRequest {
     /// Plugins' ids, first to run first; those left out follow in the order they were in.
     pub plugins: Vec<String>,

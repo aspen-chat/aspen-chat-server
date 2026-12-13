@@ -890,7 +890,7 @@ enum MessageEnumSource {
     /// the deployment's own by the name it was given.
     // Kept by holders of Manage report categories in the dashboard (`app::report`), whose
     // changes reach reviewers as `reportsChanged`.
-    #[message_gen(no_events, own_clients)]
+    #[message_gen(no_events)]
     ReportCategory {
         #[message_gen(id)]
         id: ReportCategoryId,
@@ -965,7 +965,7 @@ enum MessageEnumSource {
     /// A provider as its administrators see it. The client secret is never shown.
     // Added and changed by holders of Manage identity providers, from the dashboard or with
     // `aspen-chat-server identity-providers` (`app::identity_provider`).
-    #[message_gen(no_events, own_clients)]
+    #[message_gen(no_events)]
     IdentityProvider {
         #[message_gen(id)]
         id: IdentityProviderId,
@@ -1008,7 +1008,7 @@ enum MessageEnumSource {
     // Kept in the dashboard by holders of Manage deployment roles (`app::deployment_role`); its
     // holders hear `deploymentAccessChanged`, and a `user` update for `nameHue`, when it
     // changes. `position` changes through `PUT /admin/role-order`.
-    #[message_gen(no_events, own_clients)]
+    #[message_gen(no_events)]
     DeploymentRole {
         #[message_gen(id)]
         id: DeploymentRoleId,
@@ -1024,7 +1024,7 @@ enum MessageEnumSource {
     /// A voice server as operators see it.
     // Registered from the dashboard by holders of Manage voice servers, or with
     // `aspen-chat-server voice-servers` (`app::voice`).
-    #[message_gen(no_events, own_clients)]
+    #[message_gen(no_events)]
     VoiceServer {
         #[message_gen(id)]
         id: VoiceServerId,
@@ -1058,7 +1058,7 @@ enum MessageEnumSource {
     },
     /// A newsletter post, as the dashboard shows it.
     // Written and sent by holders of Send newsletters (`app::email::newsletter`).
-    #[message_gen(no_events, own_clients)]
+    #[message_gen(no_events)]
     NewsletterPost {
         #[message_gen(id)]
         id: NewsletterPostId,

@@ -147,7 +147,7 @@ pub async fn delete_deployment_role(
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct DeploymentRoleOrderRequest {
     /// Every role ranked below the caller's highest, lowest first.
     pub roles: Vec<DeploymentRoleId>,
@@ -282,7 +282,6 @@ impl From<app::moderation_log::ModerationEntry> for ModerationEntry {
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
-#[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct ModerationLogQuery {
     /// Continue after the page whose `nextCursor` this is.
@@ -364,7 +363,6 @@ pub struct FileTransferEntry {
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
-#[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct FileTransferLogQuery {
     /// Continue after the page whose `nextCursor` this is, read with the same `filter[user]`.

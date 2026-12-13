@@ -200,28 +200,10 @@ pub fn exceptions() -> Vec<Exception> {
     ]
 }
 
-/// The operations outside `/admin` whose bodies only this deployment's own clients send, as
-/// `(METHOD, path without API_PREFIX)`, which refuse fields they do not know. Every operation
-/// under `/admin` does too, and every other one takes what it does not know, since other
-/// versions' and deployments' clients call the API.
-pub const OWN_CLIENTS: &[(&str, &str)] = &[
-    ("POST", "/auth/assertions"),
-    ("PATCH", "/bots/{bot}"),
-    ("PUT", "/bots/{bot}/transfer"),
-    ("PATCH", "/deployment"),
-    ("PUT", "/deployment/documents/{document}"),
-    ("POST", "/users/@me/bots"),
-    ("PUT", "/users/{user}/email/address"),
-    ("POST", "/users/{user}/email/verification"),
-    ("POST", "/voice-servers"),
-    ("PATCH", "/voice-servers/{server}"),
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::API_PREFIX;
-    use serde_json::Value;
     use std::collections::{BTreeMap, BTreeSet};
 
     /// A request body of the OpenAPI document, by its operation.
@@ -258,7 +240,7 @@ mod tests {
                         method: method.clone(),
                         path: path.to_string(),
                         name,
-                        refuses_unknown: resolved["additionalProperties"] == Value::Bool(false),
+                        refuses_unknown: resolved["additionalProperties"] == false,
                     });
                 }
             }
@@ -323,44 +305,21 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// Clients newer than this deployment send fields it does not know, and the apps carry the
+    /// dashboard too, so no request refuses them: a client checks a capability before sending
+    /// what an older deployment may not know. `scripts/check_lockstep.py unknown-fields` holds
+    /// the same of every `Deserialize` in the servers' sources.
     #[test]
-    fn unknown_fields_are_refused_by_the_own_clients_alone() {
-        let own: BTreeSet<(&str, &str)> = OWN_CLIENTS.iter().copied().collect();
-        let bodies = bodies();
-        let mut failures = Vec::new();
-        for body in &bodies {
-            let operation = (body.method.as_str(), body.path.as_str());
-            let own_clients = body.path.starts_with("/admin/") || own.contains(&operation);
-            if body.refuses_unknown != own_clients {
-                failures.push(format!(
-                    "{} {} takes {}, which {} unknown fields, though {}",
-                    body.method,
-                    body.path,
-                    body.name,
-                    if body.refuses_unknown {
-                        "refuses"
-                    } else {
-                        "takes"
-                    },
-                    if own_clients {
-                        "only this deployment's own clients send it"
-                    } else {
-                        "any client may send it (api::hand_written::OWN_CLIENTS)"
-                    },
-                ));
-            }
-        }
-        let operations: BTreeSet<(&str, &str)> = bodies
-            .iter()
-            .map(|body| (body.method.as_str(), body.path.as_str()))
+    fn no_body_refuses_fields_it_does_not_know() {
+        let refusing: Vec<String> = bodies()
+            .into_iter()
+            .filter(|body| body.refuses_unknown)
+            .map(|body| format!("{} {} takes {}", body.method, body.path, body.name))
             .collect();
-        for operation in &own {
-            if !operations.contains(operation) {
-                failures.push(format!(
-                    "{operation:?} is in api::hand_written::OWN_CLIENTS, but takes no body"
-                ));
-            }
-        }
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
+        assert!(
+            refusing.is_empty(),
+            "these bodies refuse fields they do not know (`additionalProperties: false`):\n{}",
+            refusing.join("\n")
+        );
     }
 }
