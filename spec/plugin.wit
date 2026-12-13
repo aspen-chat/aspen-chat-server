@@ -316,7 +316,11 @@ interface host {
     counter-add: func(key: string, window-seconds: u32, amount: u32) -> result<u64, error>;
 
     /// Sets the plugin's annotation of this kind on a message (`messages.annotate`).
+    /// `not-found` when the plugin does not run in the message's channel, or, in a route, when
+    /// the caller may not view it.
     annotate-message: func(message: id, annotation: annotation) -> result<_, error>;
+    /// Takes away the plugin's annotation of this kind on a message, as `annotate-message`
+    /// allows, and on a message deleted since.
     clear-message-annotation: func(message: id, kind: string) -> result<_, error>;
 
     /// Sets the plugin's annotation of this kind on a person (`users.annotate`). It is shown
@@ -324,6 +328,7 @@ interface host {
     /// one of those with them; `not-found` when there are none, or, in a route, when the caller
     /// shares none of them with the person.
     annotate-user: func(user: id, annotation: annotation) -> result<_, error>;
+    /// Takes away the plugin's annotation of this kind on a person, as `annotate-user` allows.
     clear-user-annotation: func(user: id, kind: string) -> result<_, error>;
 
     /// The bytes of an attachment of a message the call was shown, or that the caller of a

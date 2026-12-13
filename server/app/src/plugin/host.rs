@@ -76,6 +76,13 @@ pub(super) enum Phase {
     Route { caller: UserId },
 }
 
+/// Whether a host call may name a message that has been deleted.
+#[derive(Debug, Clone, Copy)]
+enum Deleted {
+    Refused,
+    Accepted,
+}
+
 /// An action taken while intercepting, run once the hook has answered.
 #[derive(Debug, Clone)]
 pub(super) enum Deferred {
@@ -585,6 +592,60 @@ impl Call {
         .map_err(|e| self.fail(e.into()))
     }
 
+    /// That the plugin may set or clear its annotations on the message `id`: the plugin runs
+    /// in its channel, and in a route the caller may view that channel; not found otherwise, as
+    /// if it were not. `deleted` says whether a message deleted since may be named: an
+    /// annotation set before the deletion stays on it, shown nowhere, and its plugin may still
+    /// take it off.
+    async fn notes_message(
+        &self,
+        conn: &mut AsyncPgConnection,
+        id: MessageId,
+        deleted: Deleted,
+    ) -> Result<(), wit::Error> {
+        let mut query = message::table
+            .select(message::channel)
+            .filter(message::id.eq(id))
+            .into_boxed();
+        match deleted {
+            Deleted::Refused => query = query.filter(message::deleted_at.is_null()),
+            Deleted::Accepted => {}
+        }
+        let channel_id: ChannelId = query.first(conn).await.map_err(|e| self.hidden(e.into()))?;
+        self.running_at(conn, channel_id).await?;
+        self.caller_views(conn, channel_id).await
+    }
+
+    /// That the plugin may set or clear its annotations on the person `id`: the plugin reaches
+    /// them ([`Self::reaches`]), and in a route, which speaks for its caller, the caller is the
+    /// person or shares with them a community where the plugin runs, which is where the note is
+    /// shown. Not found otherwise, as if they were not.
+    async fn notes_user(&self, conn: &mut AsyncPgConnection, id: UserId) -> Result<(), wit::Error> {
+        if !self.reaches(conn, id).await? {
+            return Err(wit::Error::NotFound);
+        }
+        if let Phase::Route { caller } = self.phase
+            && caller != id
+        {
+            use aspen_schema::community_user;
+            let shown = annotation::shown_in(conn, &self.plugin.id, id)
+                .await
+                .map_err(|e| self.fail(e))?;
+            let shared: bool = diesel::select(diesel::dsl::exists(
+                community_user::table
+                    .filter(community_user::user.eq(caller))
+                    .filter(community_user::community.eq_any(shown)),
+            ))
+            .get_result(conn)
+            .await
+            .map_err(|e| self.fail(e.into()))?;
+            if !shared {
+                return Err(wit::Error::NotFound);
+            }
+        }
+        Ok(())
+    }
+
     /// Whether the plugin runs in `community`.
     async fn running_in(
         &self,
@@ -755,18 +816,8 @@ impl Call {
         let id = MessageId(parse_id(&message_id)?);
         let annotation = annotation::Annotation::try_from(annotation)?;
         let mut conn = self.conn().await?;
-        let channel_id: ChannelId = message::table
-            .select(message::channel)
-            .filter(message::id.eq(id).and(message::deleted_at.is_null()))
-            .first(conn.as_mut())
-            .await
-            .map_err(|e| self.hidden(e.into()))?;
-        self.running_at(conn.as_mut(), channel_id).await?;
-        if let Phase::Route { caller } = self.phase {
-            channel_access(&self.server, conn.as_mut(), caller, channel_id)
-                .await
-                .map_err(|e| self.hidden(e))?;
-        }
+        self.notes_message(conn.as_mut(), id, Deleted::Refused)
+            .await?;
         annotation::set_on_message(&self.server, conn.as_mut(), &self.plugin.id, id, annotation)
             .await
             .map_err(|e| self.fail(e))
@@ -780,6 +831,8 @@ impl Call {
         self.require(PluginPermission::MessagesAnnotate)?;
         let id = MessageId(parse_id(&message_id)?);
         let mut conn = self.conn().await?;
+        self.notes_message(conn.as_mut(), id, Deleted::Accepted)
+            .await?;
         annotation::clear_on_message(&self.server, conn.as_mut(), &self.plugin.id, id, &kind)
             .await
             .map_err(|e| self.fail(e))
@@ -794,30 +847,7 @@ impl Call {
         let id = UserId(parse_id(&user_id)?);
         let annotation = annotation::Annotation::try_from(annotation)?;
         let mut conn = self.conn().await?;
-        if !self.reaches(conn.as_mut(), id).await? {
-            return Err(wit::Error::NotFound);
-        }
-        // A route speaks for its caller, who may speak only of someone they share a community
-        // with where the plugin runs, which is where the note is shown.
-        if let Phase::Route { caller } = self.phase
-            && caller != id
-        {
-            use aspen_schema::community_user;
-            let shown = annotation::shown_in(conn.as_mut(), &self.plugin.id, id)
-                .await
-                .map_err(|e| self.fail(e))?;
-            let shared: bool = diesel::select(diesel::dsl::exists(
-                community_user::table
-                    .filter(community_user::user.eq(caller))
-                    .filter(community_user::community.eq_any(shown)),
-            ))
-            .get_result(conn.as_mut())
-            .await
-            .map_err(|e| self.fail(e.into()))?;
-            if !shared {
-                return Err(wit::Error::NotFound);
-            }
-        }
+        self.notes_user(conn.as_mut(), id).await?;
         annotation::set_on_user(&self.server, conn.as_mut(), &self.plugin.id, id, annotation)
             .await
             .map_err(|e| self.fail(e))
@@ -831,6 +861,7 @@ impl Call {
         self.require(PluginPermission::UsersAnnotate)?;
         let id = UserId(parse_id(&user_id)?);
         let mut conn = self.conn().await?;
+        self.notes_user(conn.as_mut(), id).await?;
         annotation::clear_on_user(&self.server, conn.as_mut(), &self.plugin.id, id, &kind)
             .await
             .map_err(|e| self.fail(e))

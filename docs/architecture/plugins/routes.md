@@ -20,7 +20,9 @@ Code: `api::plugin::route`.
 An answer is served on the API's origin.
 
 - A content type a browser would render as a document or run as script becomes
-  `application/octet-stream`.
+  `application/octet-stream` (`route::renders`). It is judged on the type's essence
+  (`attachment::essence`) and errs towards rendering: an essence that is not a type and a subtype,
+  or that names HTML, XML, CSS, or a script language anywhere, is taken to render.
 - Every answer carries `Content-Security-Policy: default-src 'none'; sandbox`.
 - Every answer carries `X-Content-Type-Options: nosniff`.
 
