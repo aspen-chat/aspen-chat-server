@@ -45,7 +45,7 @@ Nothing outside itself:
 | Address space               | `svg_memory_mib` (1 GiB), the mapped fonts among it       | `RLIMIT_AS`, set as it starts (`process::limit`)         |
 | CPU time                    | Ten seconds, then `SIGXCPU`, and a second later killed    | `RLIMIT_CPU`, `svg::CPU_TIME`                            |
 | Wall time                   | Twenty seconds, then killed                               | `svg::DEADLINE`                                          |
-| Files written, core dumps   | None                                                      | `RLIMIT_FSIZE`, `RLIMIT_CORE`                            |
+| Files written, core dumps   | None                                                      | `RLIMIT_FSIZE`, `RLIMIT_CORE`, undumpable (`prctl`)      |
 | Open files                  | 16                                                        | `RLIMIT_NOFILE`                                          |
 | Environment                 | None but `PATH`                                           | `process::confined`                                      |
 | Pixels read back            | The box's worth, the process killed past it               | `svg::preview`                                           |

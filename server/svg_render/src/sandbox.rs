@@ -6,6 +6,10 @@
 //! made, no program run, and no memory made executable. A system call the allowed code turns
 //! out to need shows as the renderer killed by `SIGSYS`, which its caller logs as a warning,
 //! never as an SVG drawn wrong.
+//!
+//! The process is made undumpable first, so a renderer stopped by the filter or by its resource
+//! limits leaves no core and nothing for the host's crash reporter: a crafted SVG cannot make
+//! the server's machine record crashes.
 
 /// Why the sandbox could not be entered.
 #[derive(Debug)]
@@ -27,6 +31,10 @@ pub fn enter() -> Result<(), Unavailable> {
     use std::collections::BTreeMap;
 
     let failed = |e: &dyn std::fmt::Display| Unavailable(e.to_string());
+    // SAFETY: prctl with PR_SET_DUMPABLE takes integer arguments and touches no memory.
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        return Err(failed(&std::io::Error::last_os_error()));
+    }
     let arch = TargetArch::try_from(std::env::consts::ARCH).map_err(|e| failed(&e))?;
     let condition = |arg: u8, op: SeccompCmpOp, value: u64| {
         SeccompCondition::new(arg, SeccompCmpArgLen::Dword, op, value).map_err(|e| failed(&e))
