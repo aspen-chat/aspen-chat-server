@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "properties": {
+    "capacity": {
+      "type": "integer",
+      "format": "int32",
+      "description": "The most participants the server carries at once."
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "Whether an operator lets it take calls. Changing it lifts any suspension."
+    },
+    "name": {
+      "type": "string"
+    },
+    "url": {
+      "type": "string",
+      "description": "The base URL clients open for signalling and measure latency against."
+    }
+  },
+  "additionalProperties": false
+}

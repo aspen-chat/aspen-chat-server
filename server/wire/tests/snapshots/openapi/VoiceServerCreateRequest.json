@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "required": [
+    "name",
+    "url",
+    "capacity"
+  ],
+  "properties": {
+    "capacity": {
+      "type": "integer",
+      "format": "int32",
+      "description": "The most participants the server carries at once."
+    },
+    "name": {
+      "type": "string"
+    },
+    "url": {
+      "type": "string",
+      "description": "The base URL clients open for signalling and measure latency against."
+    }
+  },
+  "additionalProperties": false
+}

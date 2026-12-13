@@ -11,9 +11,9 @@ use crate::report::BuiltinCategory;
 use crate::user::{CustomStatus, PresenceOverride, UserOnlineStatus};
 use crate::voice::VoiceSessionEndReason;
 use crate::{
-    AnnotationId, AttachmentId, CategoryId, ChannelId, CommunityId, CustomEmojiId, HeldMessageId,
-    IconId, MessageId, NewsletterPostId, PollId, ReportCaseId, ReportCategoryId, RoleId,
-    SavedMessageId, UserId, VoiceServerId, VoiceSessionId,
+    AnnotationId, AttachmentId, CategoryId, ChannelId, CommunityId, CustomEmojiId,
+    DeploymentRoleId, HeldMessageId, IconId, MessageId, NewsletterPostId, PollId, ReportCaseId,
+    ReportCategoryId, RoleId, SavedMessageId, UserId, VoiceServerId, VoiceSessionId,
 };
 use chrono::Utc;
 use message_gen::message_enum_source;
@@ -903,6 +903,58 @@ enum MessageEnumSource {
         /// offered.
         #[message_gen(updatable)]
         hidden: bool,
+    },
+    /// A deployment role.
+    // Kept in the dashboard by holders of Manage deployment roles (`app::deployment_role`); its
+    // holders hear `deploymentAccessChanged`, and a `user` update for `nameHue`, when it
+    // changes. `position` changes through `PUT /admin/role-order`.
+    #[message_gen(no_events, own_clients)]
+    DeploymentRole {
+        #[message_gen(id)]
+        id: DeploymentRoleId,
+        /// Its rank: higher outranks lower, from 1.
+        #[message_gen(server_authoritative)]
+        position: i32,
+        name: String,
+        permissions: Vec<DeploymentPermission>,
+        /// The hue, 0 to 359, that holders' names are drawn in everywhere, over any community
+        /// role's, when this is the highest role they hold that has one; `null` for none.
+        hue: Option<i16>,
+    },
+    /// A voice server as operators see it.
+    // Registered from the dashboard by holders of Manage voice servers, or with
+    // `aspen-chat-server voice-servers` (`app::voice`).
+    #[message_gen(no_events, own_clients)]
+    VoiceServer {
+        #[message_gen(id)]
+        id: VoiceServerId,
+        name: String,
+        /// The base URL clients open for signalling and measure latency against.
+        url: String,
+        /// The most participants the server carries at once.
+        capacity: i32,
+        /// Whether an operator lets it take calls. Changing it lifts any suspension.
+        #[message_gen(updatable)]
+        enabled: bool,
+        /// Until when it takes no new calls because enough distinct people failed to reach it;
+        /// absent when it is not suspended. It takes calls again on its own after that.
+        #[message_gen(server_authoritative)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schema(nullable = false)]
+        suspended_until: Option<chrono::DateTime<Utc>>,
+        /// Participants the server carried at its last report.
+        #[message_gen(server_authoritative)]
+        participants: i32,
+        /// When the server last reported its load; absent until it has reported once.
+        #[message_gen(server_authoritative)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schema(nullable = false)]
+        last_report_at: Option<chrono::DateTime<Utc>>,
+        /// What the voice server needs to sign in to NATS as itself: its user's entry for NATS's
+        /// `authorization { users = [...] }`, with `PASSWORD` to replace by one its operator
+        /// chooses and gives it under `[nats_user]`. Its id goes in its `voice_server.toml` too.
+        #[message_gen(server_authoritative)]
+        nats_user: String,
     },
     /// A newsletter post, as the dashboard shows it.
     // Written and sent by holders of Send newsletters (`app::email::newsletter`).

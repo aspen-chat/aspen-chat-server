@@ -150,6 +150,23 @@ impl VoiceServer {
     }
 }
 
+impl From<VoiceServer> for aspen_wire::message_enum::VoiceServer {
+    /// The server as operators see it; a suspension that has passed is none.
+    fn from(row: VoiceServer) -> Self {
+        Self {
+            nats_user: row.nats_user(),
+            id: row.id,
+            name: row.name,
+            url: row.url,
+            capacity: row.capacity,
+            enabled: row.enabled,
+            suspended_until: row.suspended_until.filter(|until| *until > Utc::now()),
+            participants: row.reported_participants,
+            last_report_at: row.last_report_at,
+        }
+    }
+}
+
 #[derive(Debug, Clone, AsChangeset)]
 #[diesel(table_name = voice_server)]
 #[diesel(check_for_backend(diesel::pg::Pg))]

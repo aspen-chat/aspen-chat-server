@@ -8,7 +8,8 @@ use crate::ban::ModerationPageQuery;
 use crate::error::{ApiResult, Problem};
 use crate::extract::{Created, Json, NoContent, Path, Query};
 use crate::include::{Listed, Page};
-use crate::message_enum::{VoiceMute, VoiceParticipant, VoiceSession};
+use crate::message_enum::request::{VoiceServerCreateRequest, VoiceServerUpdateRequest};
+use crate::message_enum::{VoiceMute, VoiceParticipant, VoiceServer, VoiceSession};
 use crate::{API_PREFIX, TAG_VOICE};
 use aspen_app as app;
 use aspen_app::context::GlobalServerContext;
@@ -32,77 +33,6 @@ pub struct VoiceParticipantModerationRequest {
     /// unmutes them (here, or `DELETE /communities/{community}/voice-mutes/{user}`). Unmuting
     /// lifts only the server mute: someone who also muted themself stays muted.
     pub muted: bool,
-}
-
-/// A voice server as operators see it.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct VoiceServer {
-    pub id: VoiceServerId,
-    pub name: String,
-    /// The base URL clients open for signalling and measure latency against.
-    pub url: String,
-    /// The most participants the server carries at once.
-    pub capacity: i32,
-    /// Whether an operator lets it take calls. Changing it lifts any suspension.
-    pub enabled: bool,
-    /// Until when it takes no new calls because enough distinct people failed to reach it;
-    /// absent when it is not suspended. It takes calls again on its own after that.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub suspended_until: Option<DateTime<Utc>>,
-    /// Participants the server carried at its last report.
-    pub participants: i32,
-    /// When the server last reported its load; absent until it has reported once.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub last_report_at: Option<DateTime<Utc>>,
-    /// What the voice server needs to sign in to NATS as itself: its user's entry for NATS's
-    /// `authorization { users = [...] }`, with `PASSWORD` to replace by one its operator
-    /// chooses and gives it under `[nats_user]`. Its id goes in its `voice_server.toml` too.
-    pub nats_user: String,
-}
-
-impl From<app::voice::VoiceServer> for VoiceServer {
-    fn from(row: app::voice::VoiceServer) -> Self {
-        VoiceServer {
-            nats_user: row.nats_user(),
-            id: row.id,
-            name: row.name,
-            url: row.url,
-            capacity: row.capacity,
-            enabled: row.enabled,
-            suspended_until: row.suspended_until.filter(|until| *until > Utc::now()),
-            participants: row.reported_participants,
-            last_report_at: row.last_report_at,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct VoiceServerCreateRequest {
-    pub name: String,
-    pub url: String,
-    pub capacity: i32,
-}
-
-/// A merge patch: an absent field is unchanged. No field is nullable.
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct VoiceServerUpdateRequest {
-    #[serde(default)]
-    #[schema(nullable = false)]
-    pub name: Option<String>,
-    #[serde(default)]
-    #[schema(nullable = false)]
-    pub url: Option<String>,
-    #[serde(default)]
-    #[schema(nullable = false)]
-    pub capacity: Option<i32>,
-    #[serde(default)]
-    #[schema(nullable = false)]
-    pub enabled: Option<bool>,
 }
 
 /// A voice server a client may try, as named in a join offer.
