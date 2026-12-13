@@ -237,6 +237,11 @@ Why the voice pieces are shaped as they are. The how is in the [voice pages](ind
   whole.
 - **A call lives on one media thread.** Forwarding never crosses threads, so a packet's path takes
   no lock.
+- **A new call goes to the thread with the fewest participants, and never moves.** Placing calls in
+  turn put a new call beside a call of hundreds as readily as on an idle thread. A participant count
+  is a rough measure of a thread's work (video costs more than voice), and rough is enough: moving a
+  call would renegotiate everyone in it onto another port, and a server under its capacity always
+  has a thread with room, so the API server is told nothing more.
 - **Resends may be half of what a stream sends.** Over a lossy, slow link a receiver asks again for
   packets whose resends are still on their way, and str0m's default cap (resends at most 15% of a
   stream's bytes) dropped most of what such a link needed: through a relay losing 5% each way with

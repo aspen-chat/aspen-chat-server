@@ -29,7 +29,7 @@ pub use net::{MAX_TCP_STREAMS, MAX_UNIDENTIFIED_PER_SOURCE};
 pub use thread::Census;
 
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use uuid::Uuid;
 use voice_protocol::signal::{ConnectionKind, MediaSource, Section, SlotAssignment};
 
@@ -200,10 +200,9 @@ pub enum Failure {
 
 pub type Events = tokio::sync::mpsc::UnboundedSender<Event>;
 
-/// Every media thread, and which the next call goes to.
+/// Every media thread.
 pub struct Media {
     threads: Vec<thread::Handle>,
-    next: AtomicUsize,
     stopped: std::sync::Arc<thread::Stopped>,
 }
 
@@ -217,20 +216,27 @@ impl Media {
         let threads = (0..config.threads.max(1))
             .map(|index| thread::Handle::start(&config, index, std::sync::Arc::clone(&stopped)))
             .collect::<std::io::Result<_>>()?;
-        Ok(Self {
-            threads,
-            next: AtomicUsize::new(0),
-            stopped,
-        })
+        Ok(Self { threads, stopped })
     }
 
     pub fn threads(&self) -> usize {
         self.threads.len()
     }
 
-    /// The thread a new call goes to, round robin.
+    /// The thread a new call goes to: the one holding the fewest participants, the first of
+    /// those tied. A call stays on the thread it started on, so this spreads load only as calls
+    /// start. The call's first participant is counted at once, until the thread counts its own,
+    /// so that the calls of a burst (a server's worth of clients rejoining) spread too rather than
+    /// all finding the same thread emptiest.
     pub fn assign(&self) -> usize {
-        self.next.fetch_add(1, Ordering::Relaxed) % self.threads.len()
+        let (index, thread) = self
+            .threads
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, thread)| thread.participants.load(Ordering::Relaxed))
+            .expect("at least one media thread");
+        thread.participants.fetch_add(1, Ordering::Relaxed);
+        index
     }
 
     /// Hands `command` to thread `index`; `false` when that thread has stopped.

@@ -298,7 +298,7 @@ A socket that closes without `leave` leaves its participant in the call for `RES
 ## Rooms
 
 A call is a room: on one media thread, created with the first participant and closed with the last.
-Each step is reported. Calls are given to media threads round robin.
+Each step is reported. A new call goes to the media thread holding the fewest participants.
 
 - Two joins that start a channel's call at once share the room the first of them made.
 - A room closes the moment its last participant leaves. Whoever arrives while it is still being torn

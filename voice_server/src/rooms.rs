@@ -768,8 +768,8 @@ impl Rooms {
             if let Some(other) = rooms.get(&channel) {
                 return Ok(Arc::clone(other));
             }
-            // Assigned only once this room is the one kept, so a start that lost the race takes
-            // no turn of the round robin.
+            // Assigned only once this room is the one kept, so a start that lost the race counts
+            // on no thread.
             let room = Arc::new(Room {
                 session,
                 channel,

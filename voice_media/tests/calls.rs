@@ -1143,3 +1143,32 @@ async fn thousands_of_idle_streams_hold_up_no_one() {
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(cat.drain().len() > 10, "Cat hears Ann over TCP");
 }
+
+/// A new call goes to the thread holding the fewest participants, counting each call placed
+/// before its thread has seated anyone, so a burst of calls spreads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_call_goes_to_the_emptiest_thread() {
+    let media = voice_media::Media::start(voice_media::MediaConfig {
+        addresses: vec![voice_media::MediaAddress {
+            ip: "127.0.0.1".parse().unwrap(),
+            announced: None,
+        }],
+        first_port: 0,
+        threads: 2,
+        audio_slots: 16,
+        max_watched_video: 25,
+    })
+    .unwrap();
+    assert_eq!(media.assign(), 0, "both empty: the first");
+    // Three seated on thread 0, as the test peers are.
+    let call = call();
+    let mut peers: Vec<Peer> = (1..=3).map(|id| Peer::join(&media, call, id)).collect();
+    for peer in &mut peers {
+        peer.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+            .await
+            .unwrap();
+    }
+    // Thread 1 takes each new call until it counts as many as thread 0, then they alternate.
+    let placed: Vec<usize> = (0..5).map(|_| media.assign()).collect();
+    assert_eq!(placed, vec![1, 1, 1, 0, 1]);
+}

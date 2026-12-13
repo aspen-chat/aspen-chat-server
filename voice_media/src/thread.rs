@@ -23,7 +23,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixDatagram;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 use str0m::format::Codec;
@@ -103,6 +103,9 @@ impl Drop for RaiseOnDrop {
 pub struct Handle {
     commands: mpsc::Sender<Command>,
     waker: UnixDatagram,
+    /// How many participants the thread holds, as it last counted them, and calls placed on it
+    /// since whose first participant it has not yet seated (`Media::assign`).
+    pub participants: Arc<AtomicUsize>,
 }
 
 impl Handle {
@@ -125,12 +128,14 @@ impl Handle {
         waker.set_nonblocking(true)?;
         woken.set_nonblocking(true)?;
         let (commands, received) = mpsc::channel();
+        let participants = Arc::new(AtomicUsize::new(0));
         let thread = Thread::new(
             config.clone(),
             listeners,
             woken,
             received,
             StreamReadiness::new()?,
+            Arc::clone(&participants),
         );
         std::thread::Builder::new()
             .name(format!("aspen-media-{index}"))
@@ -138,7 +143,11 @@ impl Handle {
                 let _raise = RaiseOnDrop(stopped);
                 thread.run();
             })?;
-        Ok(Self { commands, waker })
+        Ok(Self {
+            commands,
+            waker,
+            participants,
+        })
     }
 
     pub fn send(&self, command: Command) -> bool {
@@ -455,6 +464,8 @@ struct Thread {
     /// What `wait` hands `ppoll`, kept from pass to pass.
     pollfds: Vec<libc::pollfd>,
     readiness: StreamReadiness,
+    /// `participants.len()`, for the rooms to place new calls by (`Media::assign`).
+    counted: Arc<AtomicUsize>,
     /// The streams the last wait found ready, with what it found, so a pass reads and writes
     /// only those: a thread holding thousands of idle streams spends nothing on them.
     ready_streams: Vec<(usize, u64, libc::c_short)>,
@@ -484,8 +495,10 @@ impl Thread {
         woken: UnixDatagram,
         commands: mpsc::Receiver<Command>,
         readiness: StreamReadiness,
+        counted: Arc<AtomicUsize>,
     ) -> Self {
         Self {
+            counted,
             config,
             listeners,
             woken,
@@ -730,6 +743,8 @@ impl Thread {
                 clock: None,
             },
         );
+        self.counted
+            .store(self.participants.len(), Ordering::Relaxed);
         let entry = self.calls.entry(call).or_default();
         entry.participants.push(participant);
         entry.by_user.insert(user, participant);
@@ -741,6 +756,8 @@ impl Thread {
         let Some(p) = self.participants.remove(&participant) else {
             return;
         };
+        self.counted
+            .store(self.participants.len(), Ordering::Relaxed);
         self.remove_connection(p.conn);
         if let Some(capture) = p.capture {
             self.remove_connection(capture);

@@ -96,8 +96,11 @@ Left unset, `listen_addr` and `[rtc] ip` name every interface over both families
 ## Media threads
 
 `voice_media` runs `media_threads` threads, named `aspen-media-0` onwards. Each holds the str0m
-connections of the calls given to it, round robin; every participant of a call is on its call's
-thread, so forwarding never crosses threads.
+connections of the calls given to it; every participant of a call is on its call's thread, so
+forwarding never crosses threads. A new call goes to the thread holding the fewest participants
+(`Media::assign`), each thread counting its own as they join and leave, and stays there; the server
+reports nothing of this to the API server, since a server under its capacity always has a thread
+with room.
 
 | Per thread  | What                                                                                                  |
 | ----------- | ----------------------------------------------------------------------------------------------------- |
