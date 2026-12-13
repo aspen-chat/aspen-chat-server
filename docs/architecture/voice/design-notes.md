@@ -152,6 +152,10 @@ Why the voice pieces are shaped as they are. The how is in the [voice pages](ind
   voice server slot.
 - **Ending a call locks its session row.** The reaper and a report, ending one call at once, record
   the end once.
+- **Ending a call deletes its participants in one statement and announces none of them.** A call
+  holds up to hundreds of people, and an event each would make ending it work in proportion to its
+  size inside one transaction; the session's `delete` already tells every reader they are gone.
+  ([Ending reasons](sessions.md#ending-reasons))
 - **A duplicate room on another live server is closed, not recorded.** Join tokens name up to ten
   servers, so two rooms can open at once; the recorded call wins and the other's people are sent to
   it. ([Sessions](sessions.md#duplicate-rooms))

@@ -105,6 +105,10 @@ When the recorded call is on another server that still reports:
 ## Ending reasons
 
 Every ending publishes a `voiceSessionEnded` event with a reason just before the session's `delete`.
+Its participants' rows go in one statement with no `voiceParticipant` `delete` of their own: the
+session's `delete` says they are gone, and every reader drops a session's participants with it (the
+client's `RecordStore` in `#removeVoiceSession`). A `voiceParticipant` `delete` is published only
+for someone leaving a call that goes on.
 
 | Reason          | When                                                                                                                                                                            | Client rejoins?                                                                   |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |

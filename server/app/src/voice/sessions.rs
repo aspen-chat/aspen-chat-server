@@ -1338,22 +1338,19 @@ async fn note_company(conn: &mut AsyncPgConnection, session: &VoiceSession) -> c
     Ok(present)
 }
 
-/// Ends a call: every participant is told to leave, the reason is announced, then the
-/// session goes.
+/// Ends a call: its participants' rows go, the reason is announced, then the session goes.
 pub(super) async fn end_session(
-    state: &GlobalServerContext,
+    state: &impl Publishing,
     conn: &mut AsyncPgConnection,
     session: &VoiceSession,
     reason: VoiceSessionEndReason,
 ) -> crate::Result<()> {
-    let participants: Vec<VoiceParticipant> = voice_participant::table
-        .select(VoiceParticipant::as_select())
+    // One statement, and no event per participant: the session's `delete` says they are all
+    // gone, and the client's store drops a session's participants with it.
+    diesel::delete(voice_participant::table)
         .filter(voice_participant::session.eq(session.id))
-        .load(conn)
+        .execute(conn)
         .await?;
-    for participant in participants {
-        remove_participant(state, conn, session, participant.user).await?;
-    }
     // Two may end a call at once (every API server's reapers, a voice server's report): the
     // first to lock its row ends it, and the other finds it gone and leaves it be, so the call
     // is recorded once. The row is locked after the participants' rows, as a join locks them.
@@ -1448,5 +1445,115 @@ mod tests {
         assert!(replaces(a, b, false));
         // Another server that still reports: the reported room is the second call.
         assert!(!replaces(a, b, true));
+    }
+
+    /// Event publishing onto a bus held in the test.
+    struct TestBus {
+        bus: aspen_bus::Bus,
+        homes: crate::events::ChannelHomes,
+    }
+
+    impl Publishing for TestBus {
+        fn bus(&self) -> &aspen_bus::Bus {
+            &self.bus
+        }
+
+        fn channel_homes(&self) -> &crate::events::ChannelHomes {
+            &self.homes
+        }
+    }
+
+    /// Ending a call of many people deletes them all and publishes the session's end and
+    /// `delete` alone, none for its participants. Runs against the database `DATABASE_URL`
+    /// names, inside a transaction that is never committed; without one it checks nothing.
+    #[tokio::test]
+    async fn ending_a_call_announces_the_session_and_none_of_its_people() {
+        use diesel_async::SimpleAsyncConnection;
+        use futures_util::StreamExt;
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        const PEOPLE: usize = 40;
+        let mut conn = crate::database::connect(&url).await.unwrap();
+        conn.begin_test_transaction().await.unwrap();
+        let (community, channel, server, session) = (
+            uuid::Uuid::now_v7(),
+            uuid::Uuid::now_v7(),
+            uuid::Uuid::now_v7(),
+            uuid::Uuid::now_v7(),
+        );
+        let mut setup = format!(
+            "INSERT INTO community (id, name) VALUES ('{community}', 'c');
+             INSERT INTO channel (id, community, name, ty, sort_index)
+                 VALUES ('{channel}', '{community}', 'v', 'voice', 0);
+             INSERT INTO voice_server (id, name, url, capacity, created_at)
+                 VALUES ('{server}', '{server}', 'https://voice.example.org', 500, now());
+             INSERT INTO voice_session (id, channel, voice_server, created_at, had_company)
+                 VALUES ('{session}', '{channel}', '{server}', now(), true);"
+        );
+        for _ in 0..PEOPLE {
+            let user = uuid::Uuid::now_v7();
+            setup.push_str(&format!(
+                r#"INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at)
+                     VALUES ('{user}', '{user}', '', now(), now());
+                 INSERT INTO voice_participant (session, "user", joined_at)
+                     VALUES ('{session}', '{user}', now());"#
+            ));
+        }
+        conn.batch_execute(&setup).await.unwrap();
+        let state = TestBus {
+            bus: aspen_bus::Bus::Memory(aspen_bus::Memory::new(None)),
+            homes: crate::events::channel_homes(),
+        };
+        state
+            .bus
+            .create_or_update_stream(crate::event_feed::stream_config(64 << 20))
+            .await
+            .unwrap();
+        let recorded = find_session(&mut conn, VoiceSessionId::from(session))
+            .await
+            .unwrap()
+            .unwrap();
+        let present = |conn: &mut AsyncPgConnection| {
+            voice_participant::table
+                .filter(voice_participant::session.eq(VoiceSessionId::from(session)))
+                .count()
+                .get_result::<i64>(conn)
+        };
+        assert_eq!(present(&mut conn).await.unwrap(), PEOPLE as i64);
+        end_session(
+            &state,
+            &mut conn,
+            &recorded,
+            VoiceSessionEndReason::ServerLost,
+        )
+        .await
+        .unwrap();
+        assert_eq!(present(&mut conn).await.unwrap(), 0);
+        assert!(
+            find_session(&mut conn, VoiceSessionId::from(session))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let (mut read, held) = state
+            .bus
+            .ordered(
+                crate::ASPEN_NATS_STREAM_NAME,
+                aspen_bus::Start::BySequence(0),
+            )
+            .await
+            .unwrap();
+        let mut published = Vec::new();
+        for _ in 0..held {
+            let message = read.next().await.unwrap().unwrap();
+            let event: serde_json::Value = serde_json::from_slice(&message.payload).unwrap();
+            published.push(format!(
+                "{} {}",
+                event["serverEvent"].as_str().unwrap_or_default(),
+                event["type"].as_str().unwrap_or_default()
+            ));
+        }
+        assert_eq!(published, ["voiceSessionEnded ", "voiceSession delete"]);
     }
 }
