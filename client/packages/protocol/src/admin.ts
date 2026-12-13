@@ -729,9 +729,7 @@ export class AdminApi {
    * Adds an identity provider once the server has read its discovery document, which may take
    * a few seconds; `identityProviderUnreachable`, whose detail says why, when it cannot.
    */
-  async addIdentityProvider(
-    request: IdentityProviderCreateRequest,
-  ): Promise<IdentityProvider> {
+  async addIdentityProvider(request: IdentityProviderCreateRequest): Promise<IdentityProvider> {
     return adminRead(
       await this.#client.api.POST("/api/v1/admin/identity-providers", { body: request }),
     );

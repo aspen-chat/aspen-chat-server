@@ -2,9 +2,8 @@
 
 The steps for a new record type, from its table to its schemas. A new request to change a record
 that already exists starts at step 2: its record belongs in `message_enum.rs` too, whether or not
-clients hear of it through the stream. Each step's rules are in `AGENTS.md`
-(the REST API rules, Layers, the standards); [`message_gen`](message-gen.md) explains the
-annotations of step 2.
+clients hear of it through the stream. Each step's rules are in `AGENTS.md` (the REST API rules,
+Layers, the standards); [`message_gen`](message-gen.md) explains the annotations of step 2.
 
 1. **Create a migration**:
    - Scaffold with `cargo run -p aspen-migrate -- new <slug>`. This creates a
@@ -20,8 +19,8 @@ annotations of step 2.
    - Regenerate `server/schema/src/schema.rs`:
      `cd server/schema && diesel print-schema > src/schema.rs`.
 2. **Add the entity to `message_enum.rs`** — add a new variant to the `MessageEnumSource` enum with
-   appropriate field annotations, and the entity-level options it needs (`no_events` for a record
-   no client holds through the stream, `no_create`, `own_clients`). Its request bodies are then
+   appropriate field annotations, and the entity-level options it needs (`no_events` for a record no
+   client holds through the stream, `no_create`, `own_clients`). Its request bodies are then
    generated; one that cannot be goes into `api::hand_written` with its reason.
 3. **Create `server/api/src/<entity>.rs`** — implement the HTTP handler functions following the REST
    API rules ([The REST API](../architecture/rest-api.md)): `POST /<entities>` or

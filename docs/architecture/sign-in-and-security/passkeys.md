@@ -96,9 +96,9 @@ The hand-off page learns neither the account's list nor its names, so it sends o
 
 1. **Who observes it.** The account's own sessions, through `GET /users/{user}/security` (the user
    themself only, `403` for anyone else) and the `Passkey` records its ceremonies and renames
-   return. No event carries them: `passkeysChanged`, on the user's own subject, says only that
-   they changed. Nothing is pushed, and no sideload includes them. The user handle is the account's
-   id, which is no secret.
+   return. No event carries them: `passkeysChanged`, on the user's own subject, says only that they
+   changed. Nothing is pushed, and no sideload includes them. The user handle is the account's id,
+   which is no secret.
 2. **What decides it.** The session alone (`EnrollingSessionUser`), checked in `api::security`.
 3. **When it is lost.** A session that ends (signing out, a password change, signing out everywhere
    else, a ban, deletion) reads nothing more: `401`. The page signals only what it last read, and

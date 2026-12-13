@@ -44,4 +44,3 @@ a trait impl naming one of their types goes are under Layers in `AGENTS.md`;
 - `aspen_webpush` (`server/webpush/`, `app::push::webpush`), `aspen_federation_core`
   (`server/federation_core/`, `app::federation::jws` and `policy`), and `aspen_email_templates`
   (`server/email_templates/`).
-
