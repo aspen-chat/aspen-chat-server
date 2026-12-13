@@ -47,6 +47,9 @@ is built on are in the [client README](../../client/README.md), and the librarie
   signalling WebSocket is `yawc`, for permessage-deflate
 - **File transfers:** WebRTC data channels between clients, with STUN and a TURN relay in the voice
   server (`turn`, from webrtc-rs)
+- **Link previews:** `reqwest` through `aspen_outbound`'s resolver, `html5ever`'s tokenizer for a
+  page's metadata, and `psl` (the Public Suffix List) naming the site each link is charged to, whose
+  budgets of fetching time a `moka` cache holds (`server/link_preview/`)
 - **Plugins:** `wasmtime` running WebAssembly components (`spec/plugin.wit`), with `wasmtime-wasi`
   giving a component's standard library empty system interfaces; see
   [Plugins](../architecture/plugins/index.md)

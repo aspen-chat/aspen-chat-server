@@ -46,9 +46,13 @@ The server fetches the pages messages link to, and their pictures, to show previ
 - So a link to another port of a public host (your own server's NATS, PostgreSQL, or metrics, at its
   public address) is shown without a preview. Keep those services off public interfaces all the
   same.
-- Each server fetches at most 64 messages' previews at once, and two of one author's.
-- A message past that, or one that waits more than 30 seconds for its turn, is shown without
-  previews.
+- Each server fetches at most 64 pages or pictures at once, and previews at most two of one author's
+  messages at once; a third sent meanwhile is shown without previews.
+- One site (a registrable domain: `example.com` with all its subdomains) may take at most an eighth
+  of that fetching, 480 seconds of it a minute, counted by how long its pages and pictures took. A
+  link to a site that has spent its share waits for it to refill, without taking a place from links
+  to other sites.
+- A link not previewed within 15 seconds of its message being sent is shown without a preview.
 
 ## `[media.s3]`
 
