@@ -5176,7 +5176,11 @@ export class AspenSync {
     }
     const message = this.store.message(event.id);
     if (message === undefined) {
-      return null;
+      // One let go is still remembered while it tags the caller unread.
+      const channel = this.store.unreadTagIn(event.id);
+      return channel !== undefined && (event.type === "delete" || event.mentions != null)
+        ? channel
+        : null;
     }
     const unread = message.id > (this.store.readState(message.channelId)?.lastRead ?? "");
     const changes =

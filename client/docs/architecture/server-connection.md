@@ -94,14 +94,30 @@ record type and id, kept current by `AspenSync` (`sync.ts`): REST bootstrap firs
 stream, whose replay window covers the gap. Components read the store through the hooks in
 `src/api/hooks.ts`, each subscribed to one store topic; never copy server records into component
 state or fetch them with `client.api` directly from a component. New reads and writes go in
-`AspenSync`, and new record types go in the store with their event handling. The store is bounded,
-as a client left running for weeks must be: it keeps the windows of the `KEPT_WINDOWS_MAX` channels
-shown most recently, never dropping one something shows, and of the messages no window holds (those
-arriving in channels not open, a dropped window's, those read one at a time) the
-`LOOSE_MESSAGES_MAX` newest, besides any something shows or that is unread and tags the caller. So a
-message's record may be gone whenever nothing subscribes to it: whatever shows a message by id reads
-it on demand (`useMessageOnDemand`), and a new map keyed by message, channel, or user says what
-removes its entries.
+`AspenSync`, and new record types go in the store with their event handling.
+
+The store is bounded, as a client left running for weeks must be: what it holds grows with what the
+reader's communities are and what is shown, never with how long the session has run. Each collection
+that would grow with the session has a bound, past which what was put longest ago goes, but never
+what something shows (a subscriber to its topic):
+
+| Bound                    | What                                                                                                                                                                                                                                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `KEPT_WINDOWS_MAX`       | Channels' windows, the 30 shown most recently                                                                                                                                                                                                                                            |
+| `LOOSE_MESSAGES_MAX`     | Messages no window holds (arriving in channels not open, a dropped window's, read one at a time), with their reactions, annotations, attachments, and polls                                                                                                                              |
+| `UNREAD_TAGS_MAX`        | Unread messages tagging the reader, by id and channel                                                                                                                                                                                                                                    |
+| `USERS_KEPT_MAX`         | People, 5,000, never one a held record names (`#namedUsers`: an author, someone tagged or reacting, a sampled member, a DM's people, a caller or ringer, a typist, a ban or mute, an owner, a bot of the reader's), with what is kept of them per community and what plugins say of them |
+| `MEMBERS_SAMPLED_MAX`    | A community's member sample with those who joined since it was read                                                                                                                                                                                                                      |
+| `THREADS_KEPT_MAX`       | Threads, never one followed, muted, read, open, or started from a message held                                                                                                                                                                                                           |
+| `ONE_AT_A_TIME_KEPT_MAX` | Refusals, links' findings, icons, warned messages, one person's ban or mute, removed channels, settled held messages                                                                                                                                                                     |
+| `TOUCHES_MAX`            | When each record last changed, for judging reads                                                                                                                                                                                                                                         |
+
+The rest are bounded by what they are of: the reader's communities, channels, roles, settings, and
+calls, a page of a list someone reads, or the server's own limits (scheduled messages, pins).
+`heldSize` counts every entry held, and a test runs a long synthetic session through every bound and
+holds that count flat. So a record may be gone whenever nothing subscribes to it: whatever shows one
+by id reads it on demand (`useMessageOnDemand`, `useUser`), and a new collection keyed by message,
+channel, or user says what bounds it, and is counted by `heldSize`.
 
 Every `RecordStore` method that changes what a topic shows does so inside `#batch`, which is what
 tells listeners; a write outside one changes the store and re-renders nothing.
