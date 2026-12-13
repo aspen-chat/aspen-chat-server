@@ -19,10 +19,16 @@
  *   - voiceSignal.ts      `ClientMessage` and `ServerMessage` of the voice signalling protocol
  *   - callBridge.ts       `CallState` and its parts, as the mobile apps' `NativeCall` reads them
  *
- * Usage: `pnpm codegen [--regen]`. When an input is missing, or `--regen` asks for them afresh so
- * the client never builds against a stale description, they are fetched from CI if it wrote them
- * for this checkout's Rust code (`schemasFromCi`), and otherwise its generators are asked to produce
- * them, which needs a Rust toolchain. Consuming them needs neither.
+ * Usage: `pnpm codegen [--regen | --check | --warn-stale]`. When an input is missing, or `--regen`
+ * asks for them afresh, they are fetched from CI if it wrote them for this checkout's Rust code
+ * (`schemasFromCi`), and otherwise its generators are asked to produce them, which needs a Rust
+ * toolchain; consuming them needs neither. Whatever writes them records the checkout's fingerprint
+ * beside them (`serverFingerprint.ts`). Otherwise the recorded fingerprint is compared with the
+ * checkout's first, and on a difference codegen stops, saying to run `pnpm codegen:regen`, rather
+ * than generate from schemas that may be stale or fetch new ones unasked. `--check` only compares,
+ * for the scripts that read the generated code without generating it (`dev`, `test`);
+ * `--warn-stale`, which `pnpm install` runs, says so and leaves the generated code as it is,
+ * rather than fail the install.
  */
 
 import { execFileSync } from "node:child_process";
@@ -33,9 +39,16 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { compile, type JSONSchema } from "json-schema-to-typescript";
 import openapiTS, { astToString } from "openapi-typescript";
+import {
+  capture,
+  checkoutFingerprint,
+  OUTSIDE_THE_SERVERS,
+  recordFingerprint,
+  repoRoot,
+  staleness,
+} from "./serverFingerprint";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(here, "../../../..");
 const openapiPath = resolve(repoRoot, "openapi.yaml");
 const eventSchemaPath = resolve(repoRoot, "event_schema.json");
 const voiceSchemaPath = resolve(repoRoot, "voice_signal_schema.json");
@@ -58,24 +71,10 @@ const SCHEMA_FILES = [
   "call_bridge_schema.json",
 ] as const;
 
-/**
- * What cannot change the schemas: the client and the documentation. A checkout that differs from
- * a commit only here has that commit's schemas, which the servers and the call engine write.
- */
-const OUTSIDE_THE_SERVERS = [":(exclude)client", ":(exclude)docs", ":(exclude,glob)**/*.md"];
-
 /** How far back through this checkout's history to look for a commit CI built. */
 const ANCESTORS_SEARCHED = 500;
 /** How many of CI's latest runs to look among. */
 const RUNS_LISTED = 200;
-
-function capture(command: string, args: string[]): string {
-  return execFileSync(command, args, {
-    cwd: repoRoot,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-}
 
 /**
  * Whether the working tree's servers are `commit`'s: no tracked change since it outside
@@ -304,12 +303,31 @@ async function generateCallBridge(): Promise<void> {
 
 async function main(): Promise<void> {
   const regen = process.argv.includes("--regen");
+  const checkOnly = process.argv.includes("--check");
+  const warnStale = process.argv.includes("--warn-stale");
   const inputs = [openapiPath, eventSchemaPath, voiceSchemaPath, callBridgeSchemaPath];
   const missing = inputs.filter((path) => !existsSync(path));
-  if (regen || missing.length > 0) {
+  if (!regen && (checkOnly || missing.length === 0)) {
+    const stale = missing.length > 0 ? `${missing.join(", ")} missing.` : staleness();
+    if (stale !== null) {
+      const told = `codegen: ${stale} Run \`pnpm codegen:regen\` in client/ to write the schemas afresh and generate from them.`;
+      if (warnStale) {
+        console.warn(`${told} The generated code is left as it is until then.`);
+      } else {
+        console.error(told);
+        process.exitCode = 1;
+      }
+      return;
+    }
+    if (checkOnly) {
+      return;
+    }
+  } else {
     if (missing.length > 0) {
       console.log(`codegen: ${missing.join(", ")} missing`);
     }
+    // Taken before the schemas are written, so an edit made meanwhile reads as stale afterwards.
+    const fingerprint = checkoutFingerprint();
     if (!schemasFromCi()) {
       try {
         regenerateServerSchemas();
@@ -321,6 +339,9 @@ async function main(): Promise<void> {
         );
         throw error;
       }
+    }
+    if (fingerprint !== null) {
+      recordFingerprint(fingerprint);
     }
   }
   await mkdir(outDir, { recursive: true });

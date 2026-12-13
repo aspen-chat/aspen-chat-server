@@ -14,6 +14,7 @@ client/packages/app/app.tar.gz
 /event_schema.json
 /federation_schema.json
 /voice_signal_schema.json
+/schemas_fingerprint.json
 deploy/aws/.terraform
 deploy/aws/*.tfstate*
 deploy/aws/*.tfvars
