@@ -371,8 +371,7 @@ mod database_tests {
     /// an offer that is gone, and its last page says it is the last however many it holds.
     #[tokio::test]
     async fn the_record_pages_to_a_last_page_that_is_full() {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let mut conn = crate::database::connect(&url).await.unwrap();

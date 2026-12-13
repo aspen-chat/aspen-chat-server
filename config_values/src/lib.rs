@@ -105,6 +105,29 @@ impl<'de, T: DeserializeOwned> Visitor<'de> for TableVisitor<T> {
     }
 }
 
+/// What the servers' tests share: their configurations' templates filled as a deployment fills
+/// them. Behind the `test-support` feature, which the servers enable only as a dev-dependency, so
+/// no server's build holds it.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    /// `template` with each `${name}` placeholder replaced by `values`' value for it, as
+    /// `deploy/aws` fills it (`templatefile`); a placeholder `values` lacks fails the test.
+    pub fn filled(template: &str, values: &[(&str, &str)]) -> String {
+        let (mut text, mut rest) = (String::new(), template);
+        while let Some(start) = rest.find("${") {
+            let end = start + rest[start..].find('}').expect("a placeholder is closed");
+            let name = &rest[start + 2..end];
+            let value = values.iter().find(|(n, _)| *n == name).unwrap_or_else(|| {
+                panic!("the template's `${{{name}}}` has no value in this test: give it one as deploy/aws does")
+            });
+            text.push_str(&rest[..start]);
+            text.push_str(value.1);
+            rest = &rest[end + 1..];
+        }
+        text + rest
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

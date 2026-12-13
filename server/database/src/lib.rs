@@ -467,6 +467,22 @@ fn file<'a>(
     }
 }
 
+/// The database a test that needs one runs against, `DATABASE_URL`, migrated. Without it the
+/// test is skipped, which it says, but not where `CI` is set: there a test that checks nothing
+/// passes as though it had, so its absence panics.
+pub fn test_database_url() -> Option<String> {
+    match std::env::var("DATABASE_URL") {
+        Ok(url) => Some(url),
+        Err(_) if std::env::var_os("CI").is_some() => {
+            panic!("DATABASE_URL is not set, and CI is, where every database test must run")
+        }
+        Err(_) => {
+            eprintln!("DATABASE_URL is not set; skipped");
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -737,8 +753,7 @@ mod tests {
     /// checks nothing.
     #[tokio::test]
     async fn connects() {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::test_database_url() else {
             return;
         };
         use diesel_async::SimpleAsyncConnection;

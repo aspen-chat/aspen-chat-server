@@ -80,3 +80,10 @@ and assistive gestures. It honours a position the list sets at any moment.
 
 The conditions for giving scrolling back to the browser on iOS too, and the experiment that proves
 them, are in `MessageList.tsx`'s header.
+
+## A message link's id in the address
+
+A message link's id segment leaves the URL once the reader scrolls on their own (wheel, touch,
+scrollbar, or a navigation key, tracked by `ListScroller`); scroll events the browser fires for
+layout changes, image loads, or scripted scrolling do not count, and dropping the segment never
+reloads the window.

@@ -213,8 +213,7 @@ mod tests {
     /// committed; without one it checks nothing.
     #[tokio::test]
     async fn a_held_identity_and_a_second_of_one_provider_are_refused_apart() {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let provider = Provider {

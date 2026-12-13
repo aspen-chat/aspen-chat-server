@@ -52,6 +52,8 @@ TLS.
   carries on when it is back. No server needs restarting.
 - A server that cannot reach Valkey when it starts stops with an error.
 
+### NATS memory
+
 NATS keeps Aspen's two streams in memory, and reserves each stream's whole size when it is made.
 What it may reserve is `max_memory_store` in the NATS server's configuration, three quarters of the
 machine's memory when left out:

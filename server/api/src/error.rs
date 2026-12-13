@@ -23,7 +23,7 @@ pub const PROBLEM_JSON: HeaderValue = HeaderValue::from_static("application/prob
 
 /// Stable, machine-readable identifier for a failure. Clients branch on this value; `title` and
 /// `detail` are localized prose meant for display only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema, strum::VariantArray)]
 #[serde(rename_all = "camelCase")]
 pub enum ProblemCode {
     /// The request could not be parsed: malformed JSON, a path segment that is not a UUID, an
@@ -641,5 +641,115 @@ mod tests {
         // Any other unique violation is still a conflict, never `usernameTaken`.
         let problem = crate::user::username_taken(unique_violation(Some("user_email_pkey")));
         assert_eq!(problem.problem.code, ProblemCode::Conflict);
+    }
+
+    /// The operator guide's troubleshooting index (`docs/operators/troubleshooting/index.md`) is
+    /// where an operator looks a code up, so every code is in its table, pointing at a page that
+    /// explains it, or among the codes that need no operator, and it names no code there is not.
+    #[test]
+    fn every_code_is_in_the_operator_guide() {
+        use std::collections::BTreeSet;
+        use std::path::Path;
+        use strum::VariantArray;
+
+        let guide =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/operators/troubleshooting");
+        let read = |page: &str| {
+            std::fs::read_to_string(guide.join(page))
+                .unwrap_or_else(|e| panic!("troubleshooting/{page}: {e}"))
+        };
+        let index = read("index.md");
+        let section = |heading: &str| -> &str {
+            let start = index
+                .find(&format!("\n## {heading}\n"))
+                .unwrap_or_else(|| panic!("troubleshooting/index.md has no `## {heading}`"));
+            let rest = &index[start + heading.len() + 5..];
+            &rest[..rest.find("\n## ").unwrap_or(rest.len())]
+        };
+        let codes: BTreeSet<String> = ProblemCode::VARIANTS
+            .iter()
+            .map(|code| {
+                serde_json::to_value(code)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+
+        let mut listed = BTreeSet::new();
+        for row in section("Every error code")
+            .lines()
+            .filter(|l| l.starts_with("| `"))
+        {
+            let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+            let [code, link] = cells[..] else {
+                panic!("troubleshooting/index.md: the row `{row}` is not a code and a link");
+            };
+            let code = code.trim_matches('`');
+            assert!(
+                listed.insert(code.to_owned()),
+                "troubleshooting/index.md lists `{code}` twice"
+            );
+            let target = link
+                .split_once("](")
+                .and_then(|(_, rest)| rest.strip_suffix(')'))
+                .unwrap_or_else(|| {
+                    panic!("troubleshooting/index.md: `{code}` points at no page: {link}")
+                });
+            let (page, anchor) = target.split_once('#').unwrap_or((target, ""));
+            let text = if page.is_empty() {
+                index.clone()
+            } else {
+                read(page)
+            };
+            assert!(
+                text.contains(&format!("`{code}`")),
+                "troubleshooting/index.md points `{code}` at {target}, which never names it: explain it there"
+            );
+            if !anchor.is_empty() {
+                assert!(
+                    text.lines()
+                        .filter(|l| l.starts_with('#'))
+                        .any(|h| slug(h.trim_start_matches('#')) == anchor),
+                    "troubleshooting/index.md points `{code}` at {target}, which has no heading `#{anchor}`"
+                );
+            }
+        }
+        for code in section("Codes that need no operator")
+            .split('`')
+            .skip(1)
+            .step_by(2)
+        {
+            assert!(
+                listed.insert(code.to_owned()),
+                "troubleshooting/index.md lists `{code}` twice"
+            );
+        }
+        let unlisted: Vec<_> = codes.difference(&listed).collect();
+        assert!(
+            unlisted.is_empty(),
+            "ProblemCode {unlisted:?} are not in docs/operators/troubleshooting/index.md: add each to \
+             Every error code, pointing at where it is explained, or to the codes that need no operator"
+        );
+        let unknown: Vec<_> = listed.difference(&codes).collect();
+        assert!(
+            unknown.is_empty(),
+            "docs/operators/troubleshooting/index.md lists {unknown:?}, which are no ProblemCode: take them out"
+        );
+    }
+
+    /// The anchor GitHub gives a Markdown heading.
+    fn slug(heading: &str) -> String {
+        heading
+            .trim()
+            .to_lowercase()
+            .chars()
+            .filter_map(|c| match c {
+                ' ' => Some('-'),
+                c if c.is_alphanumeric() || c == '-' || c == '_' => Some(c),
+                _ => None,
+            })
+            .collect()
     }
 }

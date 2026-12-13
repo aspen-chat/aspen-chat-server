@@ -20,641 +20,66 @@ holding sessions on several deployments; DMs across deployments; and revocation,
 and moderating foreign users. See `docs/architecture/federation/index.md`. Extend it only with
 explicit direction.
 
-## Tech Stack
+## Where things are
 
-- **Web framework:** Axum (with `utoipa-axum` for OpenAPI integration)
-- **Async runtime:** Tokio (multi-threaded)
-- **ORM:** Diesel with `diesel-async` and `deadpool` connection pooling
-- **Database:** PostgreSQL 18 or later (see PostgreSQL version, below)
-- **Message broker:** NATS JetStream (via `async-nats`)
-- **Password hashing:** Argon2
-- **Passkeys:** `webauthn-rs`, which links the system OpenSSL
-- **ID generation:** UUID v7
-- **Serialization:** Serde + `serde_json`
-- **OpenAPI generation:** utoipa
-- **JSON Schema generation:** schemars
-- **TLS:** rustls (the certificate given with `--cert` and `--key`, which `scripts/dev_ca.py` issues
-  for development from an authority of its own); PostgreSQL over TLS through OpenSSL
-  (`postgres-openssl`, as libpq does), every other service over rustls
-- **Signatures and keys:** `aws-lc-rs`, the crypto rustls uses too (Ed25519 federation keys and
-  compact JWS with EdDSA, join-token keys, Web Push's ECDH, HKDF, AES-GCM, and VAPID signatures, and
-  the voice server's DTLS and SRTP through `str0m`)
-- **Email:** `lettre` over SMTP, written from `askama` templates (`server/templates/email/`), with
-  `chrono-tz` for each digest's time zone; see Email
-- **Search:** PostgreSQL full-text search, with `icu_segmenter` (ICU4X, its data compiled in)
-  finding the words of text written without spaces between them, Chinese, Japanese, and Thai among
-  them, as a message is written (`server/search_text/`); see Search
-- **Bot command patterns:** `regex`, with `regex-syntax` parsing each pattern so that only the
-  subset JavaScript reads alike is accepted (`app::bot_command::pattern`); see Bots
-- **Attachment previews:** `image` (decoders written in Rust), `fast_image_resize`, `moxcms` (colour
-  profiles), and `webp` (libwebp, built from source) for pictures, `resvg` for SVGs, drawn by
-  `aspen-svg-render` (`server/svg_render/`), a program the API server runs for each one under
-  resource limits, behind a seccomp filter it installs on itself (`seccompiler`), with the web
-  client's own fonts (`scripts/svg_fonts.py`), and the operator's `ffmpeg` and `ffprobe`, run as
-  processes of their own, for videos' posters; see Attachment previews
-- **Voice media:** `str0m` in the voice server's `voice_media` crate (`voice_media/`), in its RTP
-  mode and as an ICE-lite peer, with DTLS and SRTP through `aws-lc-rs`, so the voice server links no
-  OpenSSL: media threads, each holding the WebRTC connections of the calls given to it on one UDP
-  and one TCP port, that forward each participant's packets to the others as they are; see Voice. It
-  is the fork `[patch.crates-io]` names, whose `SdpApi::set_stream_id` moves a section into another
-  stream, until str0m releases it. Its signalling WebSocket is `yawc`, for permessage-deflate
-- **File transfers:** WebRTC data channels between clients, with STUN and a TURN relay in the voice
-  server (`turn`, from webrtc-rs)
-- **Plugins:** `wasmtime` running WebAssembly components (`spec/plugin.wit`), with `wasmtime-wasi`
-  giving a component's standard library empty system interfaces; see Plugins
-- **Metrics:** `metrics` with the Prometheus exporter (`aspen_metrics`)
-- **Allocator:** jemalloc (`tikv-jemallocator`) in both servers, replacing `malloc` for the whole
-  process so C libraries use it too, with its background thread on (`malloc_conf` in each `main.rs`)
-  so freed memory returns to the system when a server goes idle; its statistics are exported as
-  `aspen_memory_*`
+| Path                                                                | What it holds                                                                                                                              |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server/`                                                           | The API server: `api`, `app`, `schema`, and the crates beneath `app` (see Layers); `server/ul/` is Ultra Lite, a deployment in one program |
+| `migrate/`                                                          | `aspen-migrate` and every migration                                                                                                        |
+| `message_gen/`                                                      | The macro that generates wire records, requests, and events (see `message_gen`)                                                            |
+| `voice_server/`, `voice_media/`, `voice_protocol/`                  | The voice server, its media threads, and what it and the API server agree on                                                               |
+| `voice_client/`                                                     | The mobile call engine the iOS and Android apps run                                                                                        |
+| `bus/`, `limits/`, `metrics/`, `sockets/`, `tls/`, `config_values/` | Crates both servers share                                                                                                                  |
+| `client/`                                                           | Every client app, one pnpm workspace; see `client/AGENTS.md`                                                                               |
+| `plugins/`                                                          | The example plugins, each a workspace of its own                                                                                           |
+| `bench/`, `bench_protocol/`                                         | `aspen-bench`, the load test ([`bench/README.md`](bench/README.md))                                                                        |
+| `spec/`                                                             | What other programs must agree with: the federation and push protocols, the plugin interface, and the vector files both sides' tests run   |
+| `scripts/`                                                          | Development tools and the end-to-end checks                                                                                                |
+| `deploy/`                                                           | The container images, the AWS configuration, and the templates it writes settings from                                                     |
+| `docs/architecture/`                                                | How each server feature works, and why (see Architecture reference)                                                                        |
+| `docs/operators/`                                                   | The guide for people who run a deployment                                                                                                  |
+| `docs/development/`                                                 | The guides for working on Aspen, below                                                                                                     |
+| `docs/diagrams/`                                                    | The whole drawn in Mermaid                                                                                                                 |
 
-## Building and Running
+The servers are Rust: Axum on Tokio, Diesel (async) on PostgreSQL (see PostgreSQL version), NATS
+JetStream for events, and Valkey for short-lived shared state.
+[Tech stack](docs/development/tech-stack.md) names every library and what it is used for.
 
-`docs/operators/` is the guide for people who run a deployment: installing, every setting,
-federation, backups, and troubleshooting by problem code. It says how, not why: the reasons go in
-`docs/architecture/operations/`. It describes the code as it stands, like every comment: a change to
-a setting (`aspen_config.rs`, `voice_server/src/config.rs`), an operator command, a `ProblemCode`,
-or what an operator must open, route, or back up updates it in the same commit.
+### Guides for working on Aspen
 
-1. Start infrastructure services:
+- [Building and running](docs/development/building-and-running.md): the services, migrations, the
+  web client and the server, regenerating the schemas, two deployments that federate, tokio-console,
+  and sccache.
+- [Configuration for developers](docs/development/configuration.md): how the servers read their
+  settings, a development deployment's values, the code behind each setting, and the deployment
+  settings.
+- [Command line](docs/development/cli.md): the API server's flags and operator subcommands.
+- [Checks](docs/development/checks.md): the end-to-end checks (smoke, permissions, NATS memory,
+  mana, calls in browsers and on phones, push, Ultra Lite) and the stack they run.
+- [CI](docs/development/ci.md): what each workflow runs, and how a workflow pins the actions and
+  versions it uses; read it before editing one.
+- [Builds for other machines](docs/development/builds-for-other-machines.md): baseline builds, Ultra
+  Lite packages, the container images, and the AWS configuration.
+- [Distribution](docs/development/distribution.md): how each build reaches people and updates.
+- [HTTPS in development](docs/development/local-https.md) and
+  [WebRTC builds](docs/development/webrtc-build.md).
+- [Adding an entity](docs/development/adding-an-entity.md), and
+  [`message_gen`](docs/development/message-gen.md)'s annotations.
+- [The crates beneath `app`](docs/development/crates.md),
+  [Adding a language](docs/development/adding-a-language.md), and
+  [Raising the PostgreSQL minimum](docs/development/postgresql-minimum.md).
 
-   ```
-   docker-compose up -d
-   ```
-
-   This starts PostgreSQL (port 5432) and NATS with JetStream (port 4222).
-
-2. Run database migrations:
-
-   ```
-   cargo run -p aspen-migrate -- up
-   ```
-
-   The connection string is resolved from `--database-url`, then `DATABASE_URL`, then `database_url`
-   in `aspen.toml` (same file the server reads). After any schema-changing migration, regenerate
-   `server/schema/src/schema.rs`:
-
-   ```
-   cd server/schema && diesel print-schema > src/schema.rs
-   ```
-
-   If you are upgrading a database that was previously managed by Diesel's migration runner, run
-   `cargo run -p aspen-migrate -- import-diesel` once to copy `__diesel_schema_migrations` history
-   into `__aspen_migrations` (mapping each Diesel `version` to the registry ID with the matching
-   `YYYYMMDDHHMMSS` prefix, preserving `run_on`) and drop the Diesel bookkeeping table. The command
-   refuses to run if `__aspen_migrations` is already populated or if any Diesel row can't be mapped
-   to a registry entry.
-
-3. Build the web client and run the server:
-
-   ```
-   (cd client && pnpm install && pnpm build)
-   cargo run -- --no-https --port 8000
-   ```
-
-   That serves plain HTTP for the Vite dev server to proxy to (`public_url` is
-   `http://localhost:5173`). A server refuses to start without either `--no-https` or a certificate
-   (`--cert` and `--key`), and refuses an `http` `public_url` anywhere but this machine. To reach a
-   development deployment from another device, or to work on anything TLS changes, serve it over
-   HTTPS with a certificate from the development authority: `docs/development/local-https.md` says
-   how, and how to trust that authority on each platform.
-
-   A deployment is one origin: each API server serves the web client too (`api::web_client`), and
-   refuses to start without a built one. The server reads configuration from `aspen.toml` and from
-   environment variables with the `ASPEN_` prefix, which override the file (`__` separates nested
-   keys: `ASPEN_VOICE__IDLE_SESSION_SECONDS`). Every setting can be given there: a setting that is a
-   list or a table deserializes with `aspen_config_values::list` or `table` (`config_values/`,
-   shared with the voice server), which also read text, a list as values separated by commas or a
-   JSON array, a table as a JSON object; a new list or table setting takes one of them. Key config
-   values:
-   - `public_url` — the deployment's one address (`https://chat.example.org`, an origin alone), its
-     API and web client together; required. Every link to the deployment is built on it
-     (`GET /deployment` gives it to clients as `webClientUrl`), and what else names the deployment
-     follows from it: passkeys belong to its host (offered over `https`, or at `localhost` and names
-     under it), and over `https` its host, with `:port` when not 443, is the federation domain,
-     which never changes, since other deployments pin the key they find there: the first server to
-     start with it pins it in the database, and a server started with another refuses to start. An
-     `http` address must be at this machine (`localhost`, a name under it, or a loopback address)
-     and takes no part in federation. In development it is the Vite dev server's,
-     `http://localhost:5173`, which proxies the server's own paths to it
-   - `[web_client] dir` — the built web client (`client/packages/app/dist` by default), which this
-     server serves at `public_url`, answering every path the API does not own with its `index.html`
-     and Open Graph tags (see The web client)
-   - `database_url` — PostgreSQL connection string, a URL or libpq's `key=value` pairs, taking
-     libpq's `sslmode` (`disable`, `prefer` by default, `require`, `verify-ca`, `verify-full`),
-     `sslrootcert` (a file or `system`), `sslcert`, and `sslkey` (`aspen_database`)
-   - `database_pool_size` — the most database connections the server holds (two per logical CPU by
-     default); every write holds one until its event is acknowledged
-   - `database_pool_wait_seconds` — how long a request or task waits for a database connection
-     before it is refused with `serverBusy` (ten by default). Do not hold one connection while
-     waiting for another (give it back first, as `app::message` does around plugins): when every
-     connection is held that way the pool has none to give, and every waiter is refused
-   - `nats_url` — NATS server address
-   - `nats_auth_token` — NATS authentication token, or `[nats_user]` `user` and `password` when NATS
-     has users, as it does once each voice server signs in as a user of its own allowed only its own
-     subjects (see Voice)
-   - `[nats] monitor_url` — the NATS server's monitoring port (`http://nats:8222`), where the server
-     says how much memory its streams may reserve; with it the two in-memory streams are sized to
-     what NATS has and the dashboard shows the limit (see NATS memory)
-   - `[nats.tls]`, `[valkey.tls]`, `[media.s3.tls]`, `[email.tls]` — each service's TLS files
-     (`aspen_tls::TlsFiles`): `ca_file`, authorities trusted besides the system's, and `cert_file`
-     and `key_file`, a client certificate (not for S3). Each is refused where its address would not
-     use TLS; `[nats.tls]` makes TLS required. Both servers warn at startup when NATS on another
-     machine is reached without TLS, and the API server refuses a Valkey password in a `redis://`
-     address to another machine
-   - `[voice]` — the failure threshold and window, the join token lifetime, the candidate cap, the
-     two silence limits, and the idle call limit. The voice servers themselves are rows of
-     `voice_server`, registered from the dashboard or with `aspen-chat-server voice-servers add`
-     (see Voice)
-   - `[media.s3]` — the object storage for attachments, icons, and preview images: `endpoint` (the
-     S3 API as this server reaches it), `public_endpoint` (the same API as clients reach it, which
-     the presigned upload URLs they are handed name; left out, they name `endpoint`, which only
-     suits clients on this machine), `public_base_url` (where clients download objects), `bucket`,
-     `region`, the credentials (`access_key` and `secret_key`, both or neither: without them the AWS
-     SDK's own chain, the environment and then the task's or machine's role), and
-     `upload_url_ttl_seconds`. Clients upload straight to storage, so `public_endpoint` must be
-     reachable from every client and allow their origins (`public_url`'s, and the desktop and mobile
-     apps') by CORS.
-   - `[media.directory]` — the files in a directory of this machine instead (`path`), for a
-     deployment of one API server, which serves them itself at `public_base_url`, an origin of their
-     own that is never `public_url`'s (`app::media_store::Directory`, `api::media`)
-   - `[media] max_attachment_bytes` — the largest attachment anyone may upload (256 MiB by default),
-     which upload URLs are signed for; files a browser could run are stored and served as
-     `application/octet-stream` (`app::attachment::INLINE_TYPES`)
-   - `[media.previews]` — `make` (whether this server makes previews; every server queues them),
-     `concurrency`, `max_picture_bytes` and `max_picture_pixels`, `ffmpeg` and `ffprobe` (the
-     programs that take videos' posters; empty, none are taken), `max_video_bytes`,
-     `ffmpeg_memory_mib` (the address space each run of them may map), `svg_renderer` and
-     `svg_fonts` (the program that draws SVGs and the fonts it draws their text in; empty, none are
-     drawn), `max_svg_bytes`, and `svg_memory_mib`; see Attachment previews
-   - `[limits] max_communities_per_user` — the most communities one user may belong to (500 by
-     default); it bounds what an event stream connection reads and how far a profile change fans
-     out. `max_event_streams_per_user` (20) and `max_event_streams_per_address` (200) cap the event
-     streams one user, and one client address before they identify, hold open on each API server,
-     and `max_identifying_event_streams` (half the pool) how many each API server identifies at once
-     (`app::stream_admission`), turning the rest away with 1013 `serverBusy` and a
-     `retryAfterSeconds`
-   - `[auth]` — `reverify_seconds` (how recent a verification security changes need, ten minutes by
-     default), `password_hashing_threads` (one per logical CPU by default) and
-     `password_hashing_wait_seconds` (ten) bound password work, and `android_apps` names Android
-     apps besides the official one that may use the deployment's passkeys through Credential Manager
-     (`<package>=<certificate SHA-256>`, served in `/.well-known/assetlinks.json`); see Sign-in and
-     security.
-   - `[identity_providers]` — `allow_private_addresses` (whether an OpenID Connect provider people
-     sign in through may be on a private network) and `ca_file` (authorities trusted for providers);
-     the providers themselves are rows of `identity_provider`, kept from the dashboard or with
-     `aspen-chat-server identity-providers` (see Identity providers)
-   - `[presence] away_after_seconds` — how long a connected user may go without using Aspen before
-     showing as away (600 by default)
-   - `[search]` — `deep_concurrency` (2), how many searches that found nothing near the present read
-     on through history at once on the whole deployment, each a core of the database's, and
-     `round_seconds` (20), how long one request reads on before answering with how far it got
-     (`app::deep_search`; see Search)
-   - `[rate_limits]` — per-endpoint rate limits laid over the built-in ones in
-     `server/app/src/rate_limits.toml`, which documents the format; see Rate limits below.
-     `device_exempt` lists the endpoints a request without a session may call without a device
-     credential, `device_puzzle_bits` (20) how hard earning one is (see Sign-in and security), and
-     `bot_multiplier` (10) how many times a person's own limits a bot's are.
-     `max_suspension_seconds` (a day) caps how long an operator's suspension of them lasts on this
-     server (see Benchmarking)
-   - `[metrics]` — `enabled` and `listen_addr` (`127.0.0.1:9464`) for the Prometheus endpoint, a
-     listener of its own; keep it off public interfaces
-   - `[health] listen_addr` — where a private worker answers `GET /api/v1/health` and
-     `/health/ready` (`127.0.0.1:9467`); a server that takes requests answers them on its own
-     listener
-   - `[connections]` — `max`, `max_per_ip`, and `max_per_network` (100000, 512, and 4096), the
-     connections the listener holds open at once, of everyone, of one address, and of one IPv4 /24
-     or IPv6 /48 (trusted proxies count only toward `max`), `max_per_user` (64), what a connection
-     counts toward instead once someone signs in on it, `handshake_seconds` and
-     `header_read_seconds` (10 and 30), how long a client has for its TLS handshake and an HTTP/1.1
-     request's headers, `idle_seconds` (120), how long a connection stays open with nothing
-     happening on it (a response waiting on a client that does not read counts as nothing),
-     `request_seconds` (60), how long a request may take before it is answered `requestTimedOut`
-     (`api::deadline`), `shutdown_seconds` (30), how long a connection asked to close has before it
-     is dropped, and `max_streams` (64), the requests one HTTP/2 connection may have open
-     (`connections`)
-   - `event_queue_size` — how many events one event stream connection may have waiting to be written
-     (512 by default); a connection that falls that far behind is dropped and resumes
-   - `event_feed_shards` — how many tasks route events to this server's event stream connections
-     (one per logical CPU by default; see Event routing)
-   - `event_retained_mib` — how much of the last minute's events, in MiB of their text, each API
-     server keeps for catching connections up (256 by default); past it the oldest go early and a
-     client resuming from before them reloads
-   - `[federation]` — `standing_interval_seconds` and `standing_grace_seconds` (how often foreign
-     users are confirmed with their homes, and how long an unreached home is tolerated),
-     `max_arrivals_per_home_per_day` (500, the most first arrivals from one home in a day), and
-     `[federation.development]` (`extra_root_certificates`, `allow_private_addresses`) for
-     deployments side by side on one machine; see Federation
-   - `[push] enabled` — whether apps may ask to be woken and messages wake them (true by default);
-     see Push
-   - `[email]` — `smtp_url`, `from`, `send` (whether this server sends and makes digests; off, it
-     only queues and needs no `smtp_url`), and `max_per_second` (the deployment-wide sending rate,
-     counted in Valkey). Without it the deployment sends no mail and the email deployment settings
-     cannot be turned on; the `mailpit` service in `docker-compose.yaml` catches a development
-     server's mail (`smtp_url = "smtp://localhost:1025"`, inbox at http://localhost:8025). See Email
-   - `[jobs]` — `run` (whether this server runs background jobs, true by default) and `concurrency`
-     (two per logical CPU), the places any class of job may take beside the one each class keeps;
-     which jobs there are is in the database (see Jobs)
-   - `[plugins]` — `intercept_millis` (25), `observe_millis` (ten seconds), and `route_millis`
-     (three seconds), how long a plugin's call may take to decide a message, handle an event, and
-     answer a route, `memory_mib` (64), the most one call may use, `concurrency` (two per logical
-     CPU) and `concurrency_per_plugin` (one per logical CPU), how many calls run at once in all and
-     of one plugin, `notify_per_minute` (10) and `notify_per_day` (100), how many notices one plugin
-     may give one person, and `storage_total_gib` (16), the most one plugin may keep in all; which
-     plugins are installed, and their settings, are in the database (see Plugins)
-
-   What the deployment's administrators decide is not in `aspen.toml` but in the database, so every
-   server follows one answer and a change needs no restart: the deployment settings
-   (`app::deployment_settings`, one row of `deployment_settings`, each server keeping a copy that
-   follows changes through the NATS key-value bucket `aspen_settings`). They are the display name
-   and icon (which also name the system account and what authenticators call the deployment),
-   `registration_invite_required`, `require_two_factor`, `bots_enabled` and `bots_max_per_user`,
-   `large_community_members`, `custom_emoji_limit`, `upload_quota_gib`, `mana_max_recharge`,
-   `mana_max`, and `mana_attachment_cost` (how fast a busy channel fills; see Channel mana),
-   `evidence_retention_days`, `file_transfers`, `email_required`, `email_verification_required`,
-   `newsletter_enabled`, `event_stream_mib` and `voice_report_stream_mib` (how much of NATS's memory
-   each in-memory stream reserves, automatic when unset; see NATS memory), and the federation gates
-   (`emigration` and `immigration` for users and for bots, each `closed`, `open`, `allowList`, or
-   `blockList`, a shared list, and whether a first arrival from elsewhere needs a registration
-   invite). Holders of Manage deployment settings change them in the dashboard, holders of Manage
-   federation the gates, and `aspen-chat-server settings show|set` any of them; see Administration.
-   A setting belongs in `aspen.toml` when a server needs it to start or it is bound to the
-   deployment's machines and domain, and in the deployment settings when it is a policy
-   administrators choose.
-
-4. Regenerate API schema files:
-
-   ```
-   cargo run -- --gen-openapi-schema
-   ```
-
-   This writes `openapi.yaml`, `event_schema.json`, and `federation_schema.json` (what deployments
-   exchange; see Federation) to the working directory and then exits. The voice server's
-   `--gen-signal-schema` writes `voice_signal_schema.json` the same way, and the mobile call
-   engine's `cargo run -p voice_client --bin call-bridge-schema` writes `call_bridge_schema.json`
-   (the snapshot the apps' web views read of it, `voice_client::state::CallState`). All of them are
-   gitignored; the client's code generator (`pnpm codegen` in `client/`) reads them from the
-   repository root and can get them itself: from CI's `schemas` artifact, through a signed-in GitHub
-   CLI, when the Rust code is as it was at a commit CI built, and otherwise by running the
-   generators. Regenerate them whenever API types change. Every API server also serves each of them,
-   made by the same functions from its own build, under `/api/v1/meta`, beside `version` (the commit
-   it was built from, which `ASPEN_BUILD_COMMIT` and `ASPEN_BUILD_MODIFIED` name as it is compiled)
-   and `file_index.json` (see What a deployment says of itself).
-
-5. Build servers that run elsewhere, on x86-64 or 64-bit ARM (a Raspberry Pi 5, say), on an x86-64
-   Linux machine:
-
-   ```
-   scripts/baseline_build.py --arch x86_64    # or --arch aarch64
-   ```
-
-   A binary built against this machine's libraries needs at least their versions wherever it runs,
-   so a rolling-release workstation's builds refuse to start on a long-term release (its OpenSSL's
-   soname, its glibc's symbols). Every server binary that leaves the machine it was built on is
-   built this way instead. The script fetches a Debian 12 sysroot for the architecture (glibc 2.36
-   and OpenSSL 3, so the binaries run on Debian 12, Ubuntu 24.04, Raspberry Pi OS Bookworm, and
-   newer) into `target/cross/<arch>-bookworm/`, compiles everything with the clang and lld already
-   installed (the Rust code and the crates' C: ring, aws-lc, jemalloc, and libwebp) into a target
-   directory there of its own, and checks the result: the architecture, no glibc symbol newer than
-   the sysroot's, no shared library but the C runtime, `libssl3`, and `libpq5`, and each binary
-   starting against the sysroot's own libraries, through its loader on x86-64 and under Debian's
-   user-mode emulator, which it also unpacks there, on ARM. It needs no root. It tells the API
-   server the commit it builds (`ASPEN_BUILD_COMMIT` and `ASPEN_BUILD_MODIFIED`, from git unless
-   already set), which `/api/v1/meta/version` names. `scripts/baseline_build.py --arch ARCH out`
-   names the directory the binaries land in; where they run they need only `libssl3` and `libpq5`,
-   and the voice server neither. `eval "$(scripts/baseline_build.py --arch ARCH env)"` sets up a
-   shell to run cargo for the target by hand. Every ARM build sets `JEMALLOC_SYS_WITH_LG_PAGE=16`:
-   jemalloc fixes its page size when compiled, a Raspberry Pi 5 boots a 16 KiB-page kernel by
-   default, and a jemalloc built for 4 KiB pages aborts at startup there, while 64 KiB pages serve
-   every smaller kernel page size.
-
-   `scripts/package_ul.py --arch ARCH` makes Ultra Lite as it is released, one file in
-   `target/ul/<arch>/aspen-ul`: the baseline build of `aspen-ul` with its runtime appended, the
-   bundled PostgreSQL (built from source against the same sysroot once per version, into
-   `target/ul/<arch>/`; `--postgres-version` bundles another), the built web client, and the SVG
-   renderer with the fonts `scripts/svg_fonts.py` builds into `target/svg-fonts/`. `--binary` packs
-   a binary already built, a debug one for development, with the `aspen-svg-render` beside it; it
-   also needs `make`, `patchelf`, and `zstd` (see Ultra Lite). `--postgres-only` builds the
-   PostgreSQL alone and prints where it is, which a build of `aspen-ul` runs with `--runtime` (a
-   directory holding it as `pgsql/`, a web client as `web-client/`, and the renderer and its fonts
-   as `svg-render/`). `scripts/check_ul.py --ul target/ul/<arch>/aspen-ul` checks a package as an
-   operator runs it, on a Debian 12 machine under systemd in a container of its own: install, init
-   with a certificate, the plain HTTP redirect, restarts and a crash, backup and restore, an upgrade
-   to another runtime, and export.
-   `scripts/check_ul_export.py --ul BIN [--runtime DIR] --bin target/debug` checks that a deployment
-   leaves Ultra Lite whole, into a full deployment on services of its own.
-
-6. Run two deployments that federate, for developing federation:
-
-   ```
-   scripts/dev_federation.py up      # then: check, down [--drop]
-   ```
-
-   It issues certificates from the development authority (`scripts/dev_ca.py`) for `alpha.localhost`
-   and `beta.localhost` (names under `localhost` resolve to loopback without configuration), and
-   starts the debug builds as `alpha.localhost:8443` and `beta.localhost:8444` over real TLS, each
-   with a database, NATS, and Valkey of its own and gates given with `settings set`, each trusting
-   the authority for calls to the other through `[federation.development]`, and each serving the
-   built web client, or a stand-in when there is none (`scripts/web_client.py`). `check` drives
-   federation between them through the API and the terminal. Everything else it makes is under
-   `target/dev-federation/`; trust `target/dev-ca/ca.pem` to reach the deployments from a browser.
-
-7. Check that a deployment wakes phones as `spec/push.md` says, against the deployments
-   `dev_federation.py up` runs:
-
-   ```
-   scripts/dev_push.py
-   ```
-
-   It stands in for a relay and a phone at `push.localhost`, checking each push's signature and
-   decrypting it (Python's `cryptography`). `scripts/bench_push.py [--members 10000]` measures the
-   fan-out instead: it seeds a community of that many people with the benchmark seeder, gives each a
-   phone at the same stand-in, has the owner post `@everyone`, reports when the first, half, and
-   last pushes arrived, and purges the run. Run alpha from a release build
-   (`up --alpha-bin target/release`) for figures worth comparing. `scripts/push_relay_stand_in.py`
-   stands in for the relay itself, for an app on a simulator or emulator, which registers with it
-   and is pushed to through it: the iOS UI tests' wrapper runs against it
-   (`client/docs/architecture/ios-app.md`).
-
-8. Check built servers against the services in `docker-compose.yaml`:
-
-   ```
-   scripts/smoke_servers.py --bin target/release
-   ```
-
-   It migrates a database of its own, runs a NATS of its own, starts both servers on ports of their
-   own (a development stack keeps running beside it), registers and signs in a user, has an SVG's
-   preview drawn (with the `aspen-svg-render` of `--bin` and the fonts in `target/svg-fonts/`, or
-   those `ASPEN_SVG_FONTS` names), joins a call through the voice server, reads both metrics
-   endpoints, runs `estimate-capacity`, and checks that a voice server whose id is not registered is
-   listed in the fleet and stops when started, then drops the database. `scripts/stack.py` is the
-   deployment both this and the next check run against, serving a stand-in web client
-   (`scripts/web_client.py`), with a WebSocket client of the standard library. In a worktree, set
-   `COMPOSE_PROJECT_NAME` to the main checkout's directory name so they find its running services.
-   With `--ul`, this check, `check_permissions.py`, `check_mana.py`, and `check_calls.py` run
-   against Ultra Lite instead (`stack.UlStack`): `aspen-ul` from `--bin`, run with the PostgreSQL
-   `scripts/package_ul.py --postgres-only` built for this machine (`--ul-postgres` names another),
-   keeping its files in its data directory, and needing no service. A check of what only one kind of
-   deployment has says so and checks nothing there (the permissions check's Valkey losing presence
-   keys, the smoke check's `estimate-capacity`).
-
-   Check that changes to access reach everything already open:
-
-   ```
-   scripts/check_permissions.py --bin target/debug
-   ```
-
-   It tries each change to who may see or do what (an override, a role given, taken, or deleted, a
-   move, a category deleted, a removal, a ban, a sign-out, a password change, an operator command)
-   and watches every place someone on either side could notice: REST reads, an open event stream, a
-   call on the voice server, attachments. Each feature that grants or shows something adds its
-   scenario here (see the revocation checklist under Standards and Expectations). `--only` runs the
-   scenarios it names, and `--shard K/N` every N-th from the K-th, each on a deployment of its own,
-   so N machines run the whole at once, as CI does.
-
-   Check that the NATS streams are sized to their settings and to the memory NATS has:
-
-   ```
-   scripts/check_nats_memory.py --bin target/debug
-   ```
-
-   It runs a deployment whose NATS has a memory limit and a monitoring port, sets sizes from the
-   dashboard and the terminal, asks for one NATS has no room for, and restarts NATS with another
-   limit and no streams.
-
-   Check channel mana end to end:
-
-   ```
-   scripts/check_mana.py --bin target/debug
-   ```
-
-   It spends a channel's mana down, has messages, edits, polls, and echoes wait, and checks that
-   they drain higher ranks first, that a viewer is told the level, and that what waits two minutes
-   is dropped (see Channel mana).
-
-   Check calls in real browsers against the voice server:
-
-   ```
-   scripts/check_calls.py --bin target/debug
-   ```
-
-   It runs a deployment whose web client is a page made of the client's own call code
-   (`client/packages/protocol/calls/`) and drives two people through it with Playwright
-   (`calls/drive.ts`), Chromium with Chromium and then with Firefox: each hears the other on an
-   audio slot, a camera arrives only once it is watched, a shared screen and a camera arrive
-   together, a screen's sound is stereo without DTX, and leaving takes it all away. It needs the
-   client's dependencies installed, Playwright's Chromium and Firefox
-   (`pnpm --filter @aspen/app exec playwright install chromium firefox`), and a sound server
-   (PulseAudio, or PipeWire's), without which Firefox plays and records only silence.
-
-   Check the mobile call engine (`voice_client/`) with its iOS layer on a Mac's simulator or on an
-   iPhone paired with the Mac, or its Android layer on the emulator here or on a phone attached by
-   USB:
-
-   ```
-   scripts/check_mobile_call.py --platform ios --bin target/debug --build
-   scripts/check_mobile_call.py --platform ios --bin target/debug --build --device <udid>
-   scripts/check_mobile_call.py --platform android --bin target/debug --build --avd aspen-test
-   scripts/check_mobile_call.py --platform android --bin target/debug --build --device <serial>
-   ```
-
-   It runs a deployment here, reaches it from the simulator's or emulator's loopback (SSH tunnels to
-   the Mac, `adb reverse` to the emulator or the Android phone), and runs the app's tests of the
-   engine (`CallEngineTests` on iOS, `CallEngineTest` on Android) and of the web view's bridge to it
-   (`AspenCallPluginTests`, `AspenCallPluginTest`, driving the `AspenCall` plugin from the app's own
-   page) against it, with a browser here as the second participant; with `--avd` it starts the
-   emulator headless, and with `--device` (an Android phone's serial from `adb devices`, never an
-   emulator's) it builds the engine for the phone's ABI, expects the browser to hear the phone's
-   live microphone rather than an emulator's silence, and runs `CallDeviceTest` too, what only a
-   phone can show: the earpiece and loudspeaker routes with the proximity wake lock, the call
-   through the screen off and Doze, and a ring on the locked screen answered and declined. Whichever
-   it drives, every `adb` and Gradle command is pinned to it (`ANDROID_SERIAL`), so whatever else is
-   attached is never touched. On iOS, `--device` (an iPhone's UDID from
-   `xcrun devicectl list devices` on the Mac) serves the deployment and the helper to the phone over
-   TLS at this machine's address on the network it shares with the Mac, with a certificate from the
-   development authority the phone must trust (`scripts/dev_ca.py profile`), builds and signs the
-   app and its tests for a device, and expects what a phone's CallKit and microphone give
-   (`client/docs/architecture/ios-app.md`, The proof, and `android-builds.md`, The call engine).
-
-9. Watch the API server's async tasks with [tokio-console](https://github.com/tokio-rs/console),
-   which shows each task's busy and idle time, how often it is woken, and which have waited longest,
-   for finding what a slow request or a stalled stream is waiting on:
-
-   ```
-   RUSTFLAGS="--cfg tokio_unstable" cargo build --release -p aspen-chat-server --features console --target-dir target/console
-   cargo install --locked tokio-console && tokio-console
-   ```
-
-   The `console` feature serves the instrumentation on `127.0.0.1:6669` (`TOKIO_CONSOLE_BIND` moves
-   it; keep it on loopback, like the metrics). Tokio compiles that instrumentation only under
-   `--cfg tokio_unstable`, which the feature refuses to build without and which no other build sets;
-   a target directory of its own keeps the flag from rebuilding the usual one. `ASPEN_LOG` filters
-   the log output alone, not what the console reads.
-
-10. Share what worktrees compile with [sccache](https://github.com/mozilla/sccache), which is
-    optional:
+## Building and running
 
 ```
-sudo pacman -S sccache    # or: cargo install --locked sccache
+docker-compose up -d                          # PostgreSQL, NATS, Valkey, storage, a mail catcher
+cargo run -p aspen-migrate -- up
+(cd client && pnpm install && pnpm build)
+cargo run -- --no-https --port 8000           # public_url is the Vite dev server's, http://localhost:5173
 ```
 
-and name it as Cargo's rustc wrapper in that machine's own `~/.cargo/config.toml`:
-
-```toml
-[build]
-rustc-wrapper = "sccache"
-```
-
-The repository names no wrapper: a project's Cargo configuration overrides the user's and cannot
-differ by platform, so a wrapper named there would have to be installed, and runnable, on every
-machine that builds it, Windows among them. Each worktree keeps a target directory of its own, and a
-compile the cache holds is fetched rather than run again. Most of a cold build's work is C (aws-lc,
-ring, jemalloc, and libwebp, which the `cc` crate sends through a rustc wrapper named `sccache` as
-well), and those hit in any worktree. A Rust dependency hits in another worktree only when sccache's
-server was started with `SCCACHE_BASEDIRS` naming both worktrees' roots (separated by `:`;
-`sccache --stop-server` makes the next build start it afresh) and both builds give
-`CARGO_TARGET_DIR` the same value or none, since its value is part of the cache key. The workspace's
-own crates (Cargo compiles them incrementally), proc-macro crates, and linking are never cached, so
-sccache shortens a worktree's first build, not rebuilds after an edit. The cache is
-`~/.cache/sccache`, 10 GiB unless `SCCACHE_CACHE_SIZE` says otherwise, of which a debug build of the
-servers takes about 2 GiB; `sccache --show-stats` counts its hits.
-
-11. Build the container images, and describe a deployment in files:
-
-```
-docker build -f deploy/docker/Dockerfile --target api -t aspen-api .
-docker build -f deploy/docker/Dockerfile --target voice -t aspen-voice .
-```
-
-`api` holds `aspen-chat-server`, `aspen-migrate`, the web client, `aspen-svg-render` and its fonts,
-and `curl`, and no ffmpeg; `voice` holds `voice_server` and `curl`. Both read their configuration
-from `/etc/aspen`. `deploy/aws/` is an OpenTofu configuration for a whole deployment on AWS, a
-prototype that has been planned (`tofu test`, which needs no account) and never applied. It writes
-`aspen.toml`, `voice_server.toml`, and NATS's configuration from `deploy/templates/`, which hold
-only `${name}` placeholders: a setting a deployment cannot start without is added there and to
-`deploy/aws`. `deploy/aws/migrate.py` moves an Ultra Lite deployment there, its database restored
-from its export's dump and its files uploaded by `storage import`, so whatever a deployment keeps
-outside PostgreSQL and its files must be added to `aspen-ul export` and that move. A whole
-deployment on one machine is Ultra Lite (above, and see Ultra Lite). See `deploy/README.md`, and
-`docs/architecture/operations/deploying-from-files-design-notes.md` for why it is the way it is.
-
-### Continuous integration
-
-`.github/workflows/ci.yml` runs on every push to `main`, every pull request, and every `client-v*`
-tag, from which it also publishes the signed Windows installer and its update feed
-(`publish-windows`) and the Flatpak to Aspen's Flatpak repository (`publish-flatpak`;
-`client/docs/architecture/desktop-updates.md`): `cargo fmt --check`, `cargo clippy -- -D warnings`,
-and the workspace tests on x86-64, with the fonts SVG previews' text is drawn in built once from the
-client's packages (`svg-fonts`) for them, the smoke checks, and Ultra Lite's packages; the example
-plugins' format, lints, tests, and builds for `wasm32-wasip2` (`plugins/word_filter`,
-`plugins/forum`, `plugins/calendar`, and `plugins/blackjack`, each a workspace of its own), whose
-copies of `views/bridge.js` must be the same; the debug servers, built once in a job of their own
-(`servers`), which writes the API, event, and signalling schemas the client, Android, Windows,
-macOS, iOS, and Flatpak jobs wait for, and which every job that runs those servers unpacks
-(`.github/actions/debug-servers`) rather than building them again; the client's format
-(`pnpm format:check`), typecheck, lint, and tests, with its browser tests on Chromium (a desktop and
-a phone) split across six runners; Google's WebRTC built from source for Android on `ubuntu-24.04`
-and for iOS on `macos-26` by `scripts/webrtc_build.py` at the milestone it pins, in a job per
-platform (`webrtc-android`, `webrtc-ios`) that the Android and iOS jobs wait for, the archive and
-the framework fetched from Aspen's store of them in R2 (`aspen-webrtc`), keyed by that milestone and
-the script's text, built only when the store lacks them, stored by `webrtc-publish` from `main`
-alone, and kept as artifacts (`docs/development/webrtc-build.md`); the call engine (`voice_client/`)
-built on them for every target the apps ship by the two `call_engine.py` scripts, its Kotlin
-bindings checked on the JVM (`voice_client/bindings-check/kotlin.sh`) and its Swift bindings on the
-Mac (`swift.sh`); the Android app's build with the engine in, its unit tests, the APK checked to
-carry the engine and WebRTC for each ABI and kept as an artifact, and its device tests on an
-emulator (`client/docs/architecture/android-builds.md`); the engine proved in a call on an emulator
-against a deployment of its own, run on the debug servers
-(`scripts/check_mobile_call.py --platform android`, in `android-call`), while the iOS half of that
-check needs Docker beside the simulator and is run from a development machine; the desktop app's
-Flatpak, built with `package:flatpak`, installed, and its capture helper asked what it can capture
-inside the sandbox; on macOS, the capture helper's lints and tests, the iOS app built for the
-simulator with the engine in and the extension's Web Push check, and on a pull request an unsigned
-dmg, while `main` builds signed dmgs, sent to Apple's notary service without waiting, and an App
-Store build for TestFlight from the `apple-signing` environment
-(`client/docs/architecture/apple-builds.md`); `scripts/dev_federation.py up --start-services`,
-`check`, and `scripts/dev_push.py` against the debug servers; the AWS configuration's `tofu test`
-and `scripts/check_media_prefixes.py` (every list of the public media prefixes against the server's,
-`media_store::PublicPrefix`); both images built, each server started in its own; the workspace's
-tests, in the dev profile, in a `debian:bookworm` container on GitHub's arm64 runner; the baseline
-build script on x86-64 for both architectures; and `scripts/smoke_servers.py` against both builds,
-the ARM one on an arm64 runner, each kept as an artifact; `scripts/check_permissions.py`,
-`scripts/check_nats_memory.py`, `scripts/check_mana.py`, and `scripts/check_calls.py` run against
-the debug servers, each on a runner of its own, the first split across three (`--shard`) and
-building and installing the example plugins, the last calling between Chromium and Firefox through
-Playwright; Ultra Lite's debug build run through the permissions and calls checks too (`--ul`), and
-through `scripts/smoke_servers.py`, `scripts/check_mana.py`, and `scripts/check_ul_export.py` in a
-job of their own, with the bundled PostgreSQL built once (`ul-postgres`) and unpacked where
-`package_ul.py` builds it (`.github/actions/ul-postgres`); and Ultra Lite packaged for both
-architectures from the baseline builds and the built web client (`web-client`), each package run
-through `scripts/check_ul.py` on a runner of its architecture and kept as an artifact. A tag `v*`
-runs the whole workflow and then publishes the two packages and their `SHA256SUMS` as the tag's
-GitHub release (`release`). Lints, tests, and checks run on runners of their own, so a run takes
-about as long as its longest job, and Rust caches, and the bundled PostgreSQL's build, are saved
-from `main` alone: the repository's caches share 10 GB, and every pull request reads `main`'s. Every
-job runs the toolchain `rust-toolchain.toml` pins, which lists the `wasm32-wasip2` target the
-example plugins need, so rustup installs both wherever the repository is built. Clippy warnings fail
-the build.
-
-The version of every action a workflow uses (`uses: actions/checkout@v7`), and of anything else a
-workflow pins (a runner image, a Node.js or Java release), is looked up when it is written or
-changed, never recalled: `gh api repos/<owner>/<action>/releases/latest --jq .tag_name` names the
-newest release, and `runs.using` in that tag's `action.yml` the Node.js it runs on. Actions release
-majors several times a year and GitHub retires the Node.js runtimes under the old ones, so a version
-written from memory is usually behind and soon warns on every run. Read the release notes of each
-major version a bump crosses for what it breaks, and prefer a step the repository's own scripts can
-do to an action that has stopped being released. An action from anyone but GitHub (not under
-`actions/`) is pinned by the commit its release tag names, with the tag beside it as a comment
-(`uses: pnpm/action-setup@<commit> # v6.1.0`), since its owner can move a tag to other code that
-then runs with the job's secrets: `gh api repos/<owner>/<action>/git/ref/tags/<tag>` names the
-commit, or an annotated tag to follow to it with `git/tags/<sha>`.
-
-`.github/workflows/images.yml` publishes both images to the GitHub Container Registry
-(`ghcr.io/aspen-chat/aspen-api` and `aspen-voice`) for x86-64 and 64-bit ARM, each built on a runner
-of its architecture: every push to `main` as `main` and its commit's first twelve characters, and
-every tag `v*` as itself. The AWS configuration runs them by tag. Their layers are kept between runs
-in the same registry (`aspen-image-cache`, a tag per architecture), which CI's `images` job reads,
-never in the Actions cache.
-
-`.github/workflows/emoji-font.yml` runs every week: when `googlefonts/noto-emoji` has changed its
-fonts, it rebuilds the client's bundled emoji fonts with `client/scripts/noto_emoji.py update` and
-opens a pull request (see `client/docs/architecture/fonts.md`). Its pull requests start CI only when
-the repository has an `EMOJI_FONT_TOKEN` secret; the workflow file says why.
-
-`.github/workflows/notarized-dmg.yml` runs every half hour: once Apple's notary service has accepted
-the newest dmgs `main` built, it staples their tickets and keeps them as an artifact
-(`client/docs/architecture/apple-builds.md`).
-
-`docs/development/distribution.md` is how each build reaches people and updates: the channels on
-every platform, the desktop app's updater, hosting, signing, and which of it is built. A change to
-how a build is packaged, signed, or published updates it in the same commit.
-
-### CLI Flags
-
-- `--gen-openapi-schema` — Generate schema files and exit; it reads no configuration
-- `--no-https` — Serve plain HTTP, behind a proxy that terminates TLS or for the Vite dev server
-- `-k, --key` / `-c, --cert` — TLS key/cert paths (PEM format); without them, and without
-  `--no-https`, the server refuses to start
-- `--listen-addr` — Bind address, repeatable; each one given must bind. Given none, `0.0.0.0` and
-  `::`, each family only where the machine has it (`aspen_sockets`)
-- `--port` — Port (default `443`)
-- `--private-worker` — Serve no requests: open no listening socket but the health checks'
-  (`[health] listen_addr`, loopback by default), need no web client, read no events for connections,
-  and do only the background work every API server shares (mail and digests, voice reports, standing
-  checks, plugins' observers and timers, push; `app::context::Role`). Refuses the listening and TLS
-  flags. Without it a server refuses to start without the web client
-
-Operator subcommands read the same configuration, log to stderr, and exit:
-`limits suspend|resume|status` and `bench seed|purge`, both described under Benchmarking,
-`admin grant|revoke|list|allow|deny`, `invites create|list|revoke`, `settings show|set`, and
-`documents show|set|withdraw`, described under Administration, `communities unowned|set-owner`,
-under Roles and permissions, `jobs list|retry|cancel`, under Jobs,
-`attachments purge --message|--attachment`, under Reports, `storage import`, under Ultra Lite,
-`voice-servers list|add|set|remove`, under Voice, `identity-providers list|add|set|remove`, under
-Identity providers,
-`federation status|list|add|remove|contact|accept-key|list-add|list-remove|rotate-key --planned|--compromised`,
-under Federation, and `plugins install|list|show|settings|mode|order|enable|disable|remove|purge`,
-under Plugins.
+[Building and running](docs/development/building-and-running.md) has the rest; Before handing work
+back says what to regenerate when.
 
 ## Architecture
 
@@ -671,212 +96,6 @@ Aspen provides a REST API, along with an autogenerated `openapi.yaml` document w
 software to automatically generate code which meets the API expectations. Additionally, the JSON
 types provided in the WebSocket event stream are described in `event_schema.json` which is a JSON
 Schema document.
-
-### REST API shape
-
-Everything lives under `/api/v1` (`api::API_PREFIX`). The API is resource-oriented so that browsers,
-HTTP caches, proxies, OpenAPI tooling, and (eventually) federation all see the shape they expect:
-
-- **Identity lives in the URL, never in the body.** `GET /channels/{channel}`,
-  `PATCH /messages/{message}`, `DELETE /communities/{community}`. Collections are plural nouns;
-  sub-resources hang off their parent (`GET /communities/{community}/channels`,
-  `POST /channels/{channel}/messages`). The literal segment `@me` addresses the calling user
-  (`GET /users/@me`, `PUT /communities/{community}/members/@me`,
-  `PUT /messages/{message}/reactions/{emoji}/@me`).
-- **Reads are `GET` with query parameters.** Browsers cannot send a body with `GET`, so no read
-  endpoint may take one. Windowed reads use keyset parameters (`?before=`, `?after=`, `?around=`,
-  `?limit=`) over UUIDv7 ids. A read whose parameters cannot reasonably fit in a query string should
-  be a `POST .../search` today and may move to the HTTP `QUERY` method (RFC 10008) once utoipa,
-  axum, and openapi-typescript all support OpenAPI 3.2.
-- **Reads may sideload related records with `?include=`.** A read that supports it accepts a
-  comma-separated list of relationship names
-  (`GET /users/@me/communities?include=channels,categories,members`) and always returns the
-  `{data, included}` envelope from `api::include` (`Sideloaded<T>` for one record,
-  `SideloadedList<T>` for a list), whether or not `include` was given, so the generated client sees
-  one response type per endpoint. `included` is keyed by record type (`communities`, `channels`,
-  `categories`, `users`, `userCommunities`, `messages`, `attachments`, `reactions`, `polls`,
-  `pollVotes`, `ownWriteIns`, `readStates`, `channelMutes`, `categoryCollapses`, `voiceSessions`,
-  `voiceParticipants`, `customEmoji`, `notificationTexts`); a key is present exactly when the caller
-  asked for the relationship that produces it, and holds the same wire records the entity's own
-  endpoints return. The member sample is capped, but the caller's own membership of each community
-  is always among `userCommunities`, because it carries the order of their community list. Each
-  endpoint declares its accepted names as an enum (`api::community::CommunityInclude`,
-  `api::message::MessageInclude`, `api::invite::InviteInclude`, `api::dm::DmInclude`) and parses the
-  parameter with `IncludeSet<E>`, documented in OpenAPI as an array with
-  `style = Form, explode = false`; a name the enum lacks is ignored, never refused, since a newer
-  client or another deployment's may ask for a relationship this version does not have. Sideloads
-  are batched in the `app` layer, one query per relationship however many parent records there are;
-  never load them per record. A read of one record that does not support `include` returns the bare
-  record.
-- **Every list is an object, never a bare array**, whether or not it has anything to say beside its
-  rows today, so that a field can be added to a list's answer later without breaking its readers. A
-  list that sideloads nothing answers `api::include::Listed<T>` (`{data}`), named for utoipa through
-  an alias (`pub type RoleList = Listed<Role>`). A list read a page at a time by a cursor answers
-  `Page<T>` (`{data, nextCursor}`), or `SideloadedPage<T>` when it sideloads: it takes `?cursor=`,
-  the `nextCursor` of the page before; `nextCursor` is always present and is `null` on the last
-  page, which the server decides by reading one row more than the limit; and a cursor that does not
-  decode is refused with `validation`. Cursors are made by `app::cursor` from every column the read
-  is ordered by, so no row is looked up again. Every list a client reads past its first page is read
-  this way, never by a row's id as `before` or `after`, with two exceptions: reads of messages
-  placed by message ids (`before`, `after`, `around`: a channel's window, search, a report's
-  context), and the dashboard's directories, which page by `offset`. Those reads say where they end
-  too, never leaving it to a page's length: a channel's window and a report's context answer
-  `moreBefore` and `moreAfter`, whether messages older and newer than the page exist, each decided
-  by reading one row more than the limit on the side read (the side a `before` or `after` anchor is
-  on is not read, and is answered `true`), and search answers `more`. The one bare array the server
-  answers is `/.well-known/assetlinks.json`, whose shape Android fixes.
-- **List parameters use `sort=` and `filter[field]=`.** A filter that is a list of names is parsed
-  with `api::include::FilterSet<E>` and refuses a name it does not know with `validation`, since
-  ignoring it would answer more than was asked; `include`, which only adds, stays lenient. When a
-  list endpoint gains ordering or filtering, name the parameters `sort` (a field name, `-` prefixed
-  for descending) and `filter[<field>]`, deserialized with `#[serde(rename = "filter[name]")]` on
-  the query struct, so every list reads the same way. The keyset window parameters (`before`,
-  `after`, `around`, `limit`) stay as they are.
-- **Writes:** `POST` on a collection creates and returns `201 Created` with a `Location` header (use
-  `api::extract::Created`). `PATCH` partially updates and returns the updated record. `DELETE`
-  returns `204 No Content` (`api::extract::NoContent`). `PUT` is used for idempotent set-membership
-  operations (join a community, add a reaction) and returns `201` when it created something, `200`
-  when it already existed.
-- **Updates use JSON Merge Patch semantics.** A field that is absent is unchanged; a field that is
-  present is written, and `null` clears a nullable field. `message_gen` generates `*UpdateRequest`
-  types with `Option<T>` fields, routing nullable fields through `aspen_wire::double_option` (which
-  `api::extract` re-exports for hand-written types) so a JSON `null` arrives as `Some(None)`. The
-  matching `Update` server events skip fields that did not change (`skip_serializing_if`), so
-  clients can apply them as merge patches too. Hand-written update types must follow the same
-  pattern.
-- **Errors are RFC 9457 Problem Details** (`application/problem+json`), produced by
-  `api::error::ApiError` and documented as `Problem` on every non-2xx response. `code`
-  (`api::error::ProblemCode`) is the stable discriminator clients branch on; `title` and `detail`
-  are localized prose. `From<app::Error>` handles the common mappings (not found → 404, validation →
-  400, `Unauthorized` → 403, unique violation → 409, anything else → 500 with a `tracing::error!`).
-  Map to a more specific code in the handler only when the handler knows the context
-  (`usernameTaken`, `inviteCodeTaken`). Add a `ProblemCode` variant rather than inventing ad-hoc
-  error bodies.
-- **Extractors:** use `api::extract::{Json, Path, Query}` rather than axum's own so that malformed
-  input yields a Problem instead of plain text, and text holding U+0000 (an escaped `\u0000` in a
-  body, `%00` in a path or query), which PostgreSQL cannot store, is refused with `validation`. They
-  keep axum's type names on purpose; utoipa recognises handler arguments by name.
-- **Auth** is `Authorization: Bearer <session token>` (`api::auth::SessionUser`), declared in
-  OpenAPI as the `bearerAuth` scheme. Every endpoint requires it except `GET /health` and
-  `GET /health/ready` (see Health), registration (`POST /users`), `POST /auth/login` and
-  `/auth/login/second-factor`, `POST /auth/token-refresh`, `GET /auth/methods`, `GET /deployment`
-  (the deployment's display name and icon, which the sign-in screen shows; see Administration) and
-  `GET /deployment/documents/{document}` (its Privacy Policy and Terms of Use, which it links to),
-  the documents under `/meta` (see What a deployment says of itself), the passkey ceremony endpoints
-  (starting a `signIn` ceremony, reading, completing, and claiming one), the device link endpoints a
-  device that is not signed in uses (starting a `request`, scanning an `offer` or typing its code at
-  `POST /auth/device-link-entries`, claiming, and cancelling; see Sign-in and security),
-  `GET /registration-invites/{code}` (see Administration), `POST /auth/federated-sign-in` and
-  `GET /federation/icons/{icon}` (see Federation), the three steps of a password reset under
-  `/auth/password-resets` (see Email), earning a device credential (`POST /auth/device-challenges`
-  and `/auth/device-credentials`; see Sign-in and security), starting, claiming, and making the
-  account of a `signIn` flow through an identity provider (`/auth/identity-provider-flows`; see
-  Identity providers), and the event stream. A request to any of these without a session presents a
-  device credential as `Aspen-Device` unless `[rate_limits] device_exempt` lists the endpoint, and
-  is otherwise refused with `401` `deviceCredentialRequired`;
-  `api::rate_limit::document_rate_limits` declares the header and that answer on each, so handlers
-  do not. Mark authenticated handlers with `security(("bearerAuth" = []))` so generated clients know
-  to send the header, and optionally authenticated ones with `security((), ("bearerAuth" = []))`. A
-  session whose account still owes the server a second factor (see Sign-in and security) is refused
-  by `SessionUser` with `twoFactorEnrollmentRequired`, and one whose email address the deployment
-  requires verified with `emailVerificationRequired` (see Email); the few handlers such a session
-  may reach take `EnrollingSessionUser` instead.
-- **Documentation:** every handler carries a `#[utoipa::path]` with a `tag` (the `api::TAG_*`
-  constants), explicit `params` for path and query inputs, and one `responses` entry per status code
-  it can return, each error status with `body = Problem`. The generated client's typed error
-  handling is only as good as these declarations.
-- **Rate limits** apply to every endpoint (`app::rate_limit`, `api::rate_limit`). Each endpoint's
-  limits count along dimensions: `global`, `ip`, `network` (as `ip`, by the address's IPv4 /24 or
-  IPv6 /48, so hopping within one network does not multiply `ip`), `device`, `user`, `username`
-  (sign-in only, per account the username finds and client network), `username_failures` (sign-in
-  only, an account's wrong passwords from anywhere, looked at before the password is checked and
-  counted only after a wrong one), `ip_failures` (an address's requests whose handler says they
-  proved wrong: a wrong password or code, an unknown invite or refresh token), `network_failures`
-  (as `ip_failures`, by network), `user_failures` and `global_failures` (a signed-in user's, and
-  everyone's, requests that proved wrong, counted as `ip_failures` are), `ip_rejected_tokens` (an
-  address's bot tokens from before tokens were signed that no bot holds, looked at before one is
-  looked up; a made-up session or bot token of the signed kind is refused by its signature with no
-  lookup, `app::signed_token`), and `per_<param>`, `user_per_<param>`, `ip_per_<param>` for any path
-  parameter. A request with a valid session counts as its user and never as its address or device,
-  except on an endpoint nobody signs in to, where it counts as its address and only skips the device
-  credential; one without counts as its address and its device credential, which it must present
-  (`Aspen-Device`) on every endpoint someone may call without signing in but those `device_exempt`
-  lists, and earns by solving a puzzle (see Sign-in and security). Many people behind one address
-  are so each counted on their own, and the address keeps only a ceiling over them. It gets the
-  `default` limits wherever they apply, plus its groups' limits, with its own entry replacing its
-  groups' dimension by dimension; `false` removes a dimension there, the default's included. The
-  built-in limits are `server/app/src/rate_limits.toml`; `[rate_limits]` in `aspen.toml` is laid
-  over them in code, a limit given there replacing the built-in one whole. Besides the OpenAPI
-  operations, `GET /events` (the event stream), `GET /auth/passkey` (the passkey page, outside
-  `/api/v1`), `GET /.well-known/aspen` (the federation document, also outside it),
-  `GET /.well-known/assetlinks.json` (the Android apps that may use its passkeys, also outside it),
-  `GET` and `POST /email/unsubscribe` (the page unsubscribe links open, also outside it),
-  `GET /auth/oidc/callback` and `POST /auth/oidc/back-channel-logout` (where identity providers send
-  the browser back and post their logouts, also outside it), and `GET /invite/{code}` (the web
-  client's invite page, also outside it) can be named; the web client's other pages read nothing and
-  are not limited. A `HEAD` request is keyed, limited, and measured as the `GET` it runs (axum
-  answers it with the `GET` handler and no body). A request with a method its path lacks counts
-  toward the `default` limits that need no session or parameter, and a method that is not a standard
-  one is named `OTHER` in route keys and metrics, so made-up methods make no new buckets or series.
-  The rules are compiled against the real routes at startup, so an unknown endpoint, a parameter the
-  path lacks, or a user limit on an anonymous endpoint stops the server with a config error. Buckets
-  are GCRA timestamps in Valkey, shared by every API server, and a Valkey outage lets requests
-  through with a logged error, except on the endpoints `fail_closed` lists (those that guess a
-  password, a code, or an invite) and for the username limits, which it refuses with `503`
-  `serverBusy`. Global, parameter, address, device, and user limits are checked by a route layer
-  before the handler (`api::rate_limit::limit_requests`), which looks up a presented session token
-  once and leaves it for the session extractors; the username limits in the sign-in handler;
-  failures by the handlers that can tell one (`api::rate_limit::Failures`); the invite page checks
-  its own in its handler, and over them serves the deployment's page without reading the invite
-  rather than refusing it. A refusal is `429` `rateLimited` with `Retry-After`, and
-  `api::rate_limit::document_rate_limits` adds that response to every operation in the OpenAPI
-  document, so handlers do not declare it. The client address is the TCP peer, or, when the peer is
-  listed in `trusted_proxies`, the right-most `X-Forwarded-For` entry that is not itself a trusted
-  proxy (read with or without a port; an entry that is not an address ends the reading, and the
-  client is the trusted proxy that passed it on); IPv6 clients count by their `/ipv6_prefix` (64)
-  network. When adding an endpoint that writes, fans out, fetches from elsewhere, or can be used to
-  guess something, give it its own limits in `rate_limits.toml`.
-- **Caching:** every answer under `/api/v1` carries `nosniff` and `Cache-Control: no-store`
-  (`api_response_headers`); a handler whose answer may be kept (a federation icon) sets its own
-  `Cache-Control`, which the layer leaves alone.
-- **Wire naming** is camelCase everywhere (`#[serde(rename_all = "camelCase")]` on every request,
-  response, and record type).
-- **Other versions and forks call this API too** (clients of other deployments, since federation),
-  so the API changes only by addition within `/api/v1`, and a request another deployment's client
-  may send is never refused for a field this server does not know: `deny_unknown_fields` is only for
-  requests that just this deployment's own clients send (the Administration Dashboard, bot
-  management, security settings). `spec/federation.md` holds the rules.
-
-The WebSocket event stream is served at `/api/v1/events` (`server/api/src/event_stream.rs`). It is
-not part of the OpenAPI document; `event_schema.json` describes every frame in both directions (root
-type `EventStreamProtocol`, with `ClientMessage` and `ServerMessage`). Browsers cannot set headers
-on a WebSocket upgrade, so authentication is in-band: the client's first frame must be
-`{"type":"identify","sessionToken":"…","resumeAfter":<sequence>?}` within ten seconds, or the server
-closes with code 4408 (4400 for a malformed frame, 4401 for a bad token), after sending an `error`
-frame with a localized `detail`. An open stream closes with 4401 when its sign-in ends (after the
-`signInsEnded` event) or expires, 4410 when its account is banned (after `accountBanned`), 4403 when
-the deployment starts requiring a second factor it lacks, and 4428 when the deployment requires a
-verified email address its account does not have; one more stream than
-`[limits] max_event_streams_per_user` or `max_event_streams_per_address` allow on that server, or
-one past its account's rate limits, is closed with 4429, and one the server is too busy to take on
-with 1013 (`serverBusy`); those two `error` frames carry `retryAfterSeconds`, which the client waits
-at least, spreading every retry over a growing window (see Event routing). After it the client sends
-only `{"type":"activity"}` and `{"type":"watchPresence","userIds":[…]}` frames (see Presence under
-Event routing), `{"type":"attending"|"stoppedAttending"}` frames (see Push), and
-`{"type":"typing"|"stoppedTyping","channelId":…}` and `{"type":"viewing","channelIds":[…]}` frames
-(see Typing). The server replies `{"type":"ready","userId":…,"resumed":bool,"serverTime":…}`
-(`serverTime` is the API server's clock as the frame is written, by which the client judges the
-times the server stamped) and then `{"type":"event","sequence":N,"event":{…}}` frames. `sequence` is
-the JetStream stream sequence; a client that reconnects with `resumeAfter` set to the last sequence
-it processed gets exactly the events it missed and `resumed: true` when that position is still
-within `MAX_EVENT_AGE`, otherwise the usual replay window and `resumed: false`, which tells it to
-rebuild its cached state from REST. The server pings every 30 seconds and drops peers that miss two
-pongs. Each `event` payload is an object tagged with `serverEvent` (the entity) and `type`
-(`create`, `update`, `delete`) with the record's fields at the top level, plus a few custom events
-such as `voiceSpeaking`. The frame carries `eventId` when the event may reach the client more than
-once. What happens and is never kept, who is typing and changes to the presence of those a
-connection watches, comes as `{"type":"ephemeral","event":{…}}` frames instead, with no sequence,
-never replayed on resuming.
 
 ### Layers
 
@@ -904,161 +123,101 @@ listener (`serve`, with its connection limits in `connections`) and the operator
 (`run_command`, `operator`). `server/ul/` is `aspen-ul`, a deployment in one program, which runs
 that library, the API, and the voice server inside one process (see Ultra Lite). Beneath `app` are
 crates that need nothing of it, each re-exported from the `app` module that uses it, so a path
-through `app` names it wherever it lives:
-
-- `aspen_wire` (`server/wire/`): what the server and its clients exchange, the IDs, and the SQL
-  trait macros (`wire_name_traits!` and the rest).
-- `aspen_locale` (`server/locale/`): the catalogue, `t!`, and each request's language
-  (`app::locale`).
-- `aspen_previews` (`server/previews/`): decoding, resizing, and encoding attachments' previews,
-  running the SVG renderer, and videos' posters. It names `aspen_svg_render` (`server/svg_render/`)
-  without its `render` feature, for the protocol alone; with it, that crate is the program
-  `aspen-svg-render`, which needs nothing of the workspace.
-- `aspen_search_text` (`server/search_text/`, `app::search::search_text`): what a message is
-  searched by, its content with a space between every two words written without one, which
-  `aspen-migrate` uses too.
-- `aspen_plugin_runtime` (`server/plugin_runtime/`): the bindings `spec/plugin.wit` generates, the
-  engine and its epoch, and a call's limits.
-- `aspen_database` (`server/database/`, `app::database`): connecting to PostgreSQL as `database_url`
-  says, with libpq's TLS parameters over OpenSSL (`postgres-openssl`), for the pool, the operator
-  commands, `aspen-migrate`, and tests. Connect through it, never `AsyncPgConnection::establish`,
-  which cannot use TLS. Its `Pool` times every wait for a connection and every statement run on one
-  (`latency`), which the dashboard charts (see Administration); take pooled connections from it,
-  never from a deadpool pool of your own.
-- `aspen_sockets` (`sockets/`, shared with the voice server): listening sockets of one address
-  family each, so a server listens over IPv4 and IPv6 on one port, and which default addresses a
-  machine without a family leaves out.
-- `aspen_tls` (`tls/`, shared with the voice server): each service's TLS files, NATS connections
-  made with them, and the warning for NATS reached without TLS.
-- `aspen_bus` (`bus/`): the message bus behind Aspen's own types (subjects, streams and their
-  consumers, key-value buckets), which `GlobalServerContext::bus` and `app::events::Publishing` hand
-  out, shared with the voice server, `aspen_limits`, and `aspen-bench`; NATS JetStream is
-  `aspen_bus::Bus::Nats`, and of their code only what connects names `async_nats`; `Bus::Memory`
-  holds the same in the process, for a deployment of one API server.
-- `aspen_ephemeral` (`server/ephemeral/`): the short-lived state every API server shares behind
-  Aspen's own types (keys that expire, counters, sets, pipelines, and each Lua script as a method of
-  its own: rate limit buckets, channel mana, attention, attempt counts, badges), which
-  `GlobalServerContext::ephemeral` hands out; Valkey is `aspen_ephemeral::Ephemeral::Valkey`, and of
-  `app` only `context`, which builds the client, names `fred`; `Ephemeral::Memory` holds the same in
-  the process, bounded in bytes, for a deployment of one API server.
-- `aspen_outbound` (`server/outbound/`, `app::outbound`) and `aspen_link_preview`
-  (`server/link_preview/`): requests to other hosts, and fetching and reading pages for link
-  previews.
-- `aspen_webpush` (`server/webpush/`, `app::push::webpush`), `aspen_federation_core`
-  (`server/federation_core/`, `app::federation::jws` and `policy`), and `aspen_email_templates`
-  (`server/email_templates/`).
+through `app` names it wherever it lives; [The crates beneath `app`](docs/development/crates.md)
+says what each holds.
 
 Code moves into one of these only when it needs nothing of `app`; what reads the database, publishes
 events, or checks permissions stays in `app`. A trait impl naming one of their types goes in that
 crate, or in `app` when the impl also names an `app` type (the orphan rule allows nothing else):
 conversions from `app`'s types into the wire records are `From` impls in `app`.
 
-### Request Flow
+Connect to PostgreSQL through `aspen_database`, never `AsyncPgConnection::establish`, which cannot
+use TLS, and take pooled connections from its `Pool`, which times every wait and statement, never
+from a deadpool pool of your own.
+
+### Request flow
 
 Client REST request → API handler (validate, parse) → App function (permissions, business logic,
 database) → Publish event to NATS → WebSocket stream delivers event to connected clients.
 
-### Architecture reference
+### The REST API
 
-How each feature works is written up in `docs/architecture/`: one file per feature, or a folder
-(`index.md` and a page per subtopic) for the larger ones. The reasons behind a feature's design are
-kept apart from how it works, in `design-notes.md` in its folder or `<feature>-design-notes.md`
-beside its file; `docs/architecture/operations/` holds those for the operator guide. Before working
-on a feature, read its file or folder, and its design notes before changing a choice they explain,
-and keep it describing the code as it stands in the same commit, as every comment must. Where this
-file or one of those says "see Bots" or "described under Voice", it means the file of that title.
+Everything lives under `/api/v1` (`api::API_PREFIX`), shaped as browsers, HTTP caches, proxies,
+OpenAPI tooling, and other deployments expect. These are the rules;
+[The REST API](docs/architecture/rest-api.md) holds them in full, with examples, the endpoints that
+need no session, and how rate limits count.
 
-`docs/diagrams/` draws the whole in Mermaid: the deployment's processes and services and what NATS
-carries between them, the Rust crates and their dependencies, the client packages and the schemas
-generated between server and client, and the flows of posting a message, joining a call, and signing
-in abroad. A change that adds or removes a crate, a dependency between workspace crates, a service,
-a NATS stream or subject, or a client package updates them in the same commit.
+- **Identity lives in the URL, never in the body.** Collections are plural nouns, sub-resources hang
+  off their parent, and the literal segment `@me` addresses the calling user.
+- **Reads are `GET` with query parameters**, never a body. Windowed reads use keyset parameters
+  (`?before=`, `?after=`, `?around=`, `?limit=`) over UUIDv7 ids. A read whose parameters cannot fit
+  in a query string is a `POST .../search`.
+- **Reads may sideload with `?include=`**, and then always answer the `{data, included}` envelope
+  (`api::include`), whether or not `include` was given. `included` is keyed by record type, holds
+  the same wire records the entity's own endpoints return, and has a key exactly when the caller
+  asked for the relationship. Each endpoint declares its names as an enum parsed with
+  `IncludeSet<E>`; a name it lacks is ignored, never refused. Sideloads are batched in `app`, one
+  query per relationship, never per record. A read of one record without `include` returns the bare
+  record.
+- **Every list is an object, never a bare array**: `Listed<T>` (`{data}`), or `Page<T>` /
+  `SideloadedPage<T>` (`{data, nextCursor}`) for a list read past its first page. Cursors are made
+  by `app::cursor` from every column the read is ordered by; `nextCursor` is always present, `null`
+  on the last page, decided by reading one row more than the limit; a cursor that does not decode is
+  refused with `validation`. The exceptions are reads of messages placed by message ids, which say
+  their ends as `moreBefore` and `moreAfter` (search as `more`), and the dashboard's directories,
+  which page by `offset`.
+- **List parameters are `sort=`** (a field, `-` for descending) **and `filter[field]=`**. A filter
+  that is a list of names is parsed with `FilterSet<E>` and refuses a name it does not know;
+  `include`, which only adds, stays lenient.
+- **Writes:** `POST` on a collection answers `201` with a `Location` (`api::extract::Created`),
+  `PATCH` the updated record, `DELETE` `204` (`api::extract::NoContent`), and `PUT`, for idempotent
+  set membership, `201` when it created something and `200` when it already existed.
+- **Updates are JSON Merge Patches**: an absent field is unchanged, `null` clears a nullable one
+  (`aspen_wire::double_option`, re-exported by `api::extract`). `Update` server events skip fields
+  that did not change. Hand-written update types follow the same pattern.
+- **Errors are RFC 9457 Problems** (`api::error::ApiError`, documented as `Problem`). `code`
+  (`ProblemCode`) is what clients branch on; `title` and `detail` are localized prose.
+  `From<app::Error>` maps the common cases; a handler maps to a more specific code only when it
+  knows the context. Add a `ProblemCode` variant rather than inventing an error body.
+- **Extractors** are `api::extract::{Json, Path, Query}`, never axum's own, so malformed input and
+  text holding U+0000 become Problems. They keep axum's names because utoipa recognises arguments by
+  name.
+- **Authentication** is `Authorization: Bearer <session token>` (`api::auth::SessionUser`, the
+  `bearerAuth` scheme), on every endpoint but those listed in the full page. A request without a
+  session presents a device credential (`Aspen-Device`) unless `[rate_limits] device_exempt` lists
+  the endpoint. Mark authenticated handlers `security(("bearerAuth" = []))` and optionally
+  authenticated ones `security((), ("bearerAuth" = []))`. Only the few handlers a session that still
+  owes a second factor or a verified address may reach take `EnrollingSessionUser`.
+- **Documentation:** every handler has a `#[utoipa::path]` with a `tag` (`api::TAG_*`), explicit
+  `params`, and one `responses` entry per status it can return, each error with `body = Problem`.
+  The generated clients' error handling is only as good as these.
+- **Rate limits** cover every endpoint (`app::rate_limit`, `api::rate_limit`, built-ins in
+  `server/app/src/rate_limits.toml`), and `429` is documented on every operation for you. An
+  endpoint that writes, fans out, fetches from elsewhere, or can be used to guess something gets
+  limits of its own there; a handler that can tell a wrong guess counts it
+  (`api::rate_limit::Failures`).
+- **Caching:** every answer under `/api/v1` carries `nosniff` and `Cache-Control: no-store`; a
+  handler whose answer may be kept sets its own `Cache-Control`.
+- **Wire naming** is camelCase (`#[serde(rename_all = "camelCase")]`) on every request, response,
+  and record.
+- **Other versions, forks, and deployments call this API**, so within `/api/v1` it changes only by
+  addition, and a request another deployment's client may send is never refused for a field this
+  server does not know: `deny_unknown_fields` is only for requests just this deployment's own
+  clients send (the dashboard, bot management, security settings). `spec/federation.md` holds the
+  rules.
 
-- `docs/architecture/background-tasks.md` — the poll closer, the voice report listener and reaper,
-  closing polls, message kinds, and poll write-ins
-- `docs/architecture/reactions.md` — reactions, their canonical emoji, summaries, and reactor lists
-- `docs/architecture/pins.md` — pinning messages, the limit, and what deleting a pinned message does
-- `docs/architecture/threads-and-dms/index.md` — threads, following them, echoes, DMs and group DMs,
-  their calls and rings, and the system account
-- `docs/architecture/sign-in-and-security/index.md` — password sign-in, second factors, recovery
-  codes, reverification, password hashing limits, passkeys (their signals, autofill, and Android's
-  own), signing in from another device by a QR code, signing in through OpenID Connect identity
-  providers, and device credentials, which a request without a session is counted by
-- `docs/architecture/user-preferences.md` — account-scoped preferences stored as one JSON object
-- `docs/architecture/read-positions.md` — read positions, threads' among them, unread, and unread
-  tag counts
-- `docs/architecture/saved-messages.md` — saving messages for oneself, the saved list, and what
-  losing access does to a save
-- `docs/architecture/activity-feed.md` — the activity feed: every message that tells its reader, by
-  the notification rule, and its filters
-- `docs/architecture/muting.md` — muting channels and DMs
-- `docs/architecture/joining.md` — a community's default channel, choosing the next when it is
-  deleted, and the messages announcing who joins
-- `docs/architecture/collapsed-categories.md` — folded categories that follow a user between devices
-- `docs/architecture/search.md` — message search: the probe, the walk through history, deep rounds
-  and their places, and its indexes
-- `docs/architecture/notifications.md` — notification levels and what the apps tell of
-- `docs/architecture/tagging.md` — tagging members, roles, and everyone, and what counts
-- `docs/architecture/bots/index.md` — bots, their tokens, links, roles, and commands
-- `docs/architecture/icons.md` — icons: uploading them, storing them fitted within 512 pixels as
-  WebP, the job that fits older ones, and forgetting them
-- `docs/architecture/custom-emoji.md` — a community's own emoji in text and reactions
-- `docs/architecture/blocking.md` — what a block does on the server
-- `docs/architecture/administration/index.md` — deployment roles, deployment moderation and its log,
-  bans from the deployment, registration invites and dual invites, the deployment settings, its
-  Privacy Policy and Terms of Use, and fleet health
-- `docs/architecture/voice/index.md` — voice servers, sessions, reports, the reaper, and the voice
-  server's media, signalling, and limits
-- `docs/architecture/file-transfers.md` — file transfers in calls, the STUN and TURN relay, and
-  their record
-- `docs/architecture/federation/index.md` — every phase of federation: identity and keys, gates and
-  lists, the directory, signing in abroad, protocol versions, DMs across deployments, and standing
-- `docs/architecture/push.md` — waking phones through Web Push
-- `docs/architecture/attachment-previews/index.md` — previews of pictures, SVGs drawn behind a
-  sandbox, and videos' posters, how they are made and queued, messages held for them, and messages
-  sent while their files are still uploading
-- `docs/architecture/channel-mana/index.md` — channel mana: the budget a busy channel spends as
-  messages are posted, its pools, costs, and settings, the queue of what waits for it, by rank and
-  tenure, and its drainer, Bypass channel mana, and the bar viewers see
-- `docs/architecture/email/index.md` — email addresses and their verification, the shown address,
-  password reset by email, the outbox, the daily digest, the newsletter, and unsubscribing
-- `docs/architecture/nats-memory.md` — how large the two in-memory NATS streams are, how that
-  follows the settings and NATS's memory limit, and what the dashboard shows of it
-- `docs/architecture/event-routing/index.md` — event subjects, the event feed and its shards,
-  visibility, `publish_event` scopes, and presence
-- `docs/architecture/typing.md` — who is typing: the event stream's typing frames, the core NATS
-  subject they are published on, their routing, and their expiry
-- `docs/architecture/jobs/index.md` — background jobs: the `job` table, steps and checkpoints,
-  claiming, classes and their places, failing, recurring jobs, each kind, and the dashboard's
-  preview
-- `docs/architecture/health.md` — the two health endpoints, what each is for, and why neither is
-  rate limited
-- `docs/architecture/meta.md` — what a deployment says of itself under `/api/v1/meta`: its schemas,
-  version, and commit, made at startup from its own build, and how they are cached and limited
-- `docs/architecture/benchmarking.md` — `aspen-bench`, seeding and purging runs, suspending rate
-  limits, and the metrics both servers export
-- `docs/architecture/reports/index.md` — reports of messages, profiles, and nicknames, their
-  categories, cases and their review, warnings, what deleting a message keeps, and the evidence kept
-  of its files
-- `docs/architecture/message-links.md` — links between messages, what each reader finds at them, and
-  how they are sideloaded
-- `docs/architecture/replies.md` — replying to a message of the same channel, tagging its author,
-  and what is shown of a deleted original
-- `docs/architecture/scheduled-messages.md` — messages scheduled for later: what can be, the limits,
-  the job that posts each at its time, giving one another time, waiting in a busy channel's mana
-  queue without expiring, and failed ones kept for their author
-- `docs/architecture/roles-and-permissions/index.md` — community permissions, roles, overrides,
-  ranking, bans and bulk bans, large communities, and member search
-- `docs/architecture/ul/index.md` — Ultra Lite (`aspen-ul`): a whole deployment in one program, its
-  bundled PostgreSQL, the in-process bus, store, and voice server, and its data directory
-- `docs/architecture/web-client/index.md` — the web client every API server serves at `public_url`,
-  its files and caching, and its pages' Open Graph tags: the deployment's, and an invite's
-  community's
-- `docs/architecture/plugins/index.md` — installing plugins, where they run, the sandbox,
-  intercepting and observing, what the host answers and as whom, annotations, storage, routes,
-  plugin events, principals, channel types and views, timers, notices, cards, and capability URLs
+### The event stream
 
-### Event Ordering Guarantee
+The WebSocket event stream is `/api/v1/events` (`server/api/src/event_stream.rs`), described frame
+by frame in `event_schema.json`, not the OpenAPI document. The client identifies in its first frame,
+then receives `ready` and `event` frames numbered by the JetStream sequence, and resumes from the
+last it processed; a resume that cannot be served tells it to rebuild from REST.
+[The event stream](docs/architecture/event-stream.md) has the frames and close codes, and
+[Event routing](docs/architecture/event-routing/index.md) who receives what;
+[Adding an event](docs/architecture/event-routing/publishing.md#adding-an-event) lists what a new
+event needs on each side.
+
+### Event ordering guarantee
 
 Updates must be sent to NATS JetStream in the same order they were committed to PostgreSQL. The
 ordering can be arbitrary, but it must be consistent between the two. To achieve this, `UPDATE` SQL
@@ -1082,138 +241,188 @@ timestamp on a response can tell which events it reflects; only the stream can, 
 
 ### PostgreSQL version
 
-Aspen runs on PostgreSQL 18 or later. 18 is the first version with `uuidv7()`, which the migrations
-call (`m20260928_052552_community_roles`, `m20260928_065931_deployment_roles`), and every migration
-runs on every new deployment, so the minimum can never fall below it. Development and CI run the
-minimum itself (`postgres:18-alpine` in `docker-compose.yaml`), so a migration or query needing a
-newer version fails there rather than on an operator's database.
+Aspen runs on PostgreSQL 18 or later, the first version with `uuidv7()`, which the migrations call
+(`m20260928_052552_community_roles`, `m20260928_065931_deployment_roles`); every migration runs on
+every new deployment, so the minimum can never fall below it. Development and CI run the minimum
+itself, the image of `docker-compose.yaml`'s `database` service, so a migration or query needing a
+newer version fails there rather than on an operator's database. Every other place the minimum is
+written or run, the first sentence here among them, is held to that image by
+`scripts/check_lockstep.py postgres-minimum`.
 
-The minimum is written wherever an operator is told it or a database is checked against it, and
-every one changes with it:
+A migration or query that needs something a later version added raises the minimum, which is the
+owner's decision alone: put it to them with the feature and what would work on the current minimum.
+[Raising the PostgreSQL minimum](docs/development/postgresql-minimum.md) says when to propose it and
+what changes with it.
 
-- `MINIMUM_POSTGRES` in `deploy/box/aspen_box/database.py`, which `aspen-box up` and `doctor` check
-  a database kept elsewhere against, and the comment beside it saying why
-- the PostgreSQL row of `docs/operators/installing/1-services.md`, and `deploy/box/README.md`
-- the image of `docker-compose.yaml` and of `deploy/box/compose.yaml`, and `scripts/check_box.py`'s
-  `extpg` (the minimum) and `oldpg` (the version before it, which the check expects refused, by
-  name)
-- `deploy/aws/variables.tf`'s `database` description and `engine_version` default, which RDS runs
-  and the restore task's `postgres` image follows
+### Migrations
 
-Raise it when code needs something a later version added: a function, a piece of syntax, an option
-of a statement, or planner behaviour a query relies on to stay bounded. PostgreSQL's documentation
-and release notes name the version that added each; look it up for anything the migrations and
-queries do not already use, rather than trusting that the development database has it. Propose
-raising it, too, once the minimum's support ends (PostgreSQL supports each major version for five
-years; 18's ends in November 2030). A higher minimum makes every operator upgrade their database
-before they can upgrade Aspen, so put it to the user with the feature and what would work on the
-current minimum instead, and raise it only on their decision. Then change every place above in the
-same commit, with the reason here and in the operator guide's row naming the feature that needs it.
+`cargo run -p aspen-migrate -- new <slug>` scaffolds a migration in `migrate/src/migrations/` and
+registers it; [Adding an entity](docs/development/adding-an-entity.md) walks through the rest.
 
-## `message_gen` Procedural Macro
+- A migration that relies on a PostgreSQL extension creates it before its first use, whether or not
+  another migration creates it too; `scripts/check_lockstep.py postgres-extensions` holds how (with
+  `IF NOT EXISTS`, never dropped by a `down.sql`, named in the operator guide's PostgreSQL row) and
+  catches `pg_trgm`. It cannot see that a scalar column in a GIN index needs `btree_gin`: a
+  migration that indexes one so creates `btree_gin` itself.
+- A migration or query that needs something a PostgreSQL newer than the minimum added raises the
+  minimum, as PostgreSQL version says.
+- After a schema-changing migration, regenerate `server/schema/src/schema.rs`
+  (`cd server/schema && diesel print-schema > src/schema.rs`); never edit it by hand.
 
-`message_gen` is a procedural macro system which generates, for each record type Aspen handles, the
-wire record, the REST request bodies, and the server events, all from one definition so they cannot
-drift apart. Request bodies are used with the REST API, while server events are used with the
-WebSocket event API.
+### `message_gen`
 
-`message_gen` is invoked inside of `server/wire/src/message_enum.rs`, in the `aspen_wire` crate,
-which holds what the server and its clients exchange: the generated types, the IDs, and the types
-the records hold (`Permission`, `ChannelType`, `Card`, and the rest), each re-exported from the
-`app` or `api` module that uses it. The macro is applied to an enum where each variant defines an
-entity and its fields. From this single definition, the macro generates:
+`message_gen` generates, for each record type, the wire record, the REST request bodies
+(`{Entity}CreateRequest`, `{Entity}UpdateRequest`), and the `Create`, `Update`, and `Delete` server
+events, all from one definition (the `MessageEnumSource` enum in `server/wire/src/message_enum.rs`)
+so they cannot drift apart. Each field's annotations say who sets it and when it may change:
+[`message_gen`](docs/development/message-gen.md) lists them. A non-nullable field added to an entity
+that already exists needs `#[message_gen(default)]`, since the API changes only by addition.
 
-- **Record structs** — plain data structs (with Serialize, ToSchema, JsonSchema) in
-  `aspen_wire::message_enum` (`api::message_enum`), returned by REST reads and carried by `Create`
-  events
-- **Request structs** in `aspen_wire::message_enum::request` — `{Entity}CreateRequest` (every
-  client-settable field) and `{Entity}UpdateRequest` (updatable fields as `Option<T>`, merge-patch
-  semantics). Identifiers and parent references are never in a body; they come from the URL path or
-  the session. Neither struct is generated when it would be empty (a `React` is created by `PUT` on
-  a URL that already names everything).
-- **ServerEvent enum** in `aspen_wire::message_enum::server_event` — with `Create`, `Update`,
-  `Delete` variants per entity, used in the WebSocket event stream
+### Configuration
 
-### Field Annotations
+What each setting does is in the operator guide's
+[Configuration](docs/operators/configuration/index.md), why each is shaped as it is in the
+[configuration design notes](docs/architecture/operations/configuration-design-notes.md), and where
+the code reads it in [Configuration for developers](docs/development/configuration.md).
 
-- `#[message_gen(id)]` — Marks the primary identifier field. Required for each entity.
-  Server-authoritative by default (server generates the ID).
-- `#[message_gen(id = "client_authoritative")]` — The client provides the ID value (through the URL
-  path, for example an emoji or an invite code).
-- `#[message_gen(parent)]` — The owning record, supplied through the URL path on create
-  (`POST /channels/{channel}/messages` sets `Message.channel_id`). Implicitly permanent; excluded
-  from both request bodies.
-- `#[message_gen(permanent)]` — Field is set at creation and cannot be updated. Included in
-  `CreateRequest` but not `UpdateRequest`.
-- `#[message_gen(permanent = "server_mutable")]` — As above, but the server may still change the
-  field (`User.name`, which a moderator's reset renames; `Message.attachments`, which taking a file
-  off changes), so the `Update` server event carries it. A request that still gives such a field is
-  refused rather than ignored, with `api::extract::refusing`.
-- `#[message_gen(server_authoritative)]` — Server controls this field entirely. Clients cannot set
-  or modify it (e.g., timestamps, author IDs).
-- `#[message_gen(server_authoritative = "mutable")]` — As above, but the server may change the field
-  after creation (e.g., `Message.edited_at`), so the `Update` server event carries it as an
-  `Option<T>` alongside the client-updatable fields. Set it in the event only when it changed.
-- `#[message_gen(default)]` — The field may be absent from a create request and from the record (in
-  the schemas), and is then its type's default (`Role.hoist`). A non-nullable field added to an
-  entity that already exists needs it, since the API changes only by addition: clients that predate
-  it create without it, and newer clients read records from deployments that predate it.
-- `#[message_gen(default = "create")]` — On a client-settable or permanent field, the field may be
-  absent from a create request alone, and is then its type's default; records always carry it, so
-  their schemas still require it (`Message.attachments`: a message posted without it has none).
-- `#[message_gen(secret)]` — Accepted on create but excluded from records and events. Used for
-  genuinely secret inputs (passwords, invite codes) and for inputs the server transforms rather than
-  stores (`Poll.duration_seconds`, which becomes `closes_at`).
+- **A setting belongs in `aspen.toml`** (`aspen_config.rs`, `voice_server/src/config.rs`) when a
+  server needs it to start or it is bound to the deployment's machines and domain, and **in the
+  deployment settings** (`app::deployment_settings`, in the database, followed by every server
+  without a restart) when it is a policy administrators choose.
+- Every setting can be given in the environment (`ASPEN_`, with `__` between a section and its
+  keys), so a new list or table setting deserializes with `aspen_config_values::list` or `table`,
+  which also read it as text.
+- **Do not hold one database connection while waiting for another**: give it back first, as
+  `app::message` does around plugins. When every connection is held that way the pool has none to
+  give, and every waiter is refused with `serverBusy` after `database_pool_wait_seconds`.
 
-### Entity-Level Annotations
+### Docs and files that change with the code
 
-- `#[message_gen(no_commands)]` — Skip generating REST CRUD commands for this entity (e.g.,
-  `UserStatus` which is managed internally).
-- `#[message_gen(no_events)]` — Skip generating WebSocket server events for this entity (e.g.,
-  `Attachment`, `Icon`).
+Every document describes the code as it stands, like every comment, and changes in the commit that
+changes what it describes.
 
-## Adding a New Entity
+- `docs/operators/` is the guide for people who run a deployment: installing, every setting,
+  federation, backups, and troubleshooting by problem code. It says how, not why: the reasons go in
+  `docs/architecture/operations/`. A change to a setting (`aspen_config.rs`,
+  `voice_server/src/config.rs`) or to what an operator must open, route, or back up updates it in
+  the same commit. Tests fail on an operator command or a `ProblemCode` the guide lacks
+  (`every_operator_command_is_in_the_operator_guide`, `every_code_is_in_the_operator_guide`).
+- `docs/architecture/` and `docs/diagrams/`: see Architecture reference. A frame of the event
+  stream, or a close code, changes [The event stream](docs/architecture/event-stream.md) with it.
+- A new section of `aspen.toml` adds a row to the section table of the operator guide's
+  [Configuration](docs/operators/configuration/index.md), and its page there.
+- `docs/development/`: a change to a workflow updates [CI](docs/development/ci.md), to a flag or an
+  operator subcommand [Command line](docs/development/cli.md), to an end-to-end check
+  [Checks](docs/development/checks.md), and to how a build is packaged, signed, or published
+  [Distribution](docs/development/distribution.md).
+- `deploy/aws/` writes `aspen.toml`, `voice_server.toml`, and NATS's configuration from
+  `deploy/templates/`, which hold only `${name}` placeholders. Each server's tests load its template
+  filled as `deploy/aws` fills it, and `tofu test` refuses a placeholder `deploy/aws` does not fill,
+  so a setting a deployment cannot start without fails until both have it.
+- `deploy/aws/migrate.py` moves an Ultra Lite deployment to AWS, its database restored from its
+  export's dump and its files uploaded by `storage import`, so whatever a deployment keeps outside
+  PostgreSQL and its files must be added to `aspen-ul export` and that move.
 
-1. **Create a migration**:
-   - Scaffold with `cargo run -p aspen-migrate -- new <slug>`. This creates a
-     `migrate/src/migrations/m<ts>_<slug>/{mod.rs,up.sql,down.sql}` directory AND registers the
-     module (`pub mod m<ts>_<slug>;` in `migrations/mod.rs`, `&migrations::m<ts>_<slug>::M,`
-     appended to `MIGRATIONS` in `registry.rs`).
-   - Edit `up.sql` and `down.sql`. For migrations that need real Rust work (data backfills, calls
-     into `MediaStore`, etc.), replace `mod.rs` with a hand-written `impl Migration` instead of
-     `SqlMigration`.
-   - A migration that relies on a PostgreSQL extension (`pg_trgm` for `gin_trgm_ops`, `btree_gin`
-     for a scalar column in a GIN index) runs `CREATE EXTENSION IF NOT EXISTS` for it before its
-     first use, whether or not another migration creates it too. No `down.sql` drops an extension. A
-     new extension is named in the PostgreSQL row of `docs/operators/installing/1-services.md`.
-   - A migration or query that needs something a PostgreSQL newer than the minimum added raises the
-     minimum, as PostgreSQL version (under Architecture) says.
-   - Apply it: `cargo run -p aspen-migrate -- up`.
-   - Regenerate `server/schema/src/schema.rs`:
-     `cd server/schema && diesel print-schema > src/schema.rs`.
-2. **Add the entity to `message_enum.rs`** — add a new variant to the `MessageEnumSource` enum with
-   appropriate field annotations.
-3. **Create `server/api/src/<entity>.rs`** — implement the HTTP handler functions following the REST
-   API shape above (`POST /<entities>` or `POST /<parents>/{parent}/<entities>`,
-   `GET`/`PATCH`/`DELETE /<entities>/{entity}`, plus any list endpoints), each with a complete
-   `#[utoipa::path]`. Register the module in `server/api/src/lib.rs` and add a `TAG_*` constant.
-4. **Create `server/app/src/<entity>.rs`** — implement the business logic functions. Register the
-   module in `server/app/src/lib.rs`.
-5. **Wire routes in `server/api/src/lib.rs`** — add `.routes(routes!(...))` calls in the `start`
-   function.
-6. **Add an ID type** (if needed) in `server/wire/src/lib.rs` using the `id_type!` macro, and
-   re-export it from `server/app/src/lib.rs`.
-7. **Decide who may use it** — check permissions in the app function
-   (`app::permissions::require_member` or `channel_access`, then `require`), and document `403` on
-   the handler when a permission can refuse. Answer the revocation checklist (under Standards and
-   Expectations) for it, in its architecture file, and add its scenario to
-   `scripts/check_permissions.py`.
-8. **Consider its rate limits** — the defaults cover every endpoint, but one that writes or is
-   expensive usually wants its own entry in `server/app/src/rate_limits.toml`.
-9. **Regenerate schemas** — run `cargo run -- --gen-openapi-schema` and commit the updated
-   `openapi.yaml` and `event_schema.json`.
+### Architecture reference
 
-## Error Handling
+How each feature works is written up in `docs/architecture/`: one file per feature, or a folder
+(`index.md` and a page per subtopic) for the larger ones. The reasons behind a feature's design are
+kept apart from how it works, in `design-notes.md` in its folder or `<feature>-design-notes.md`
+beside its file; `docs/architecture/operations/` holds those for the operator guide. Before working
+on a feature, read its file or folder, and its design notes before changing a choice they explain,
+and keep it describing the code as it stands in the same commit, as every comment must. Where this
+file or one of those says "see Bots" or "described under Voice", it means the file of that title.
+
+`docs/diagrams/` draws the whole in Mermaid: the deployment's processes and services and what NATS
+carries between them, the Rust crates and their dependencies, the client packages and the schemas
+generated between server and client, and the flows of posting a message, joining a call, and signing
+in abroad. `scripts/check_lockstep.py` fails on a crate, a client package, or a NATS subject,
+stream, bucket, or consumer they do not draw, and on an arrow between crates that is no dependency;
+a service added or removed is redrawn by hand in the same commit.
+
+- [Activity feed](docs/architecture/activity-feed.md): every message that tells its reader, and its
+  filters
+- [Administration](docs/architecture/administration/index.md): deployment roles and moderation, bans
+  from the deployment, registration invites, the deployment settings and documents, and fleet health
+- [Attachment previews](docs/architecture/attachment-previews/index.md): previews of pictures, SVGs,
+  and videos, messages held for them, and messages sent while their files upload
+- [Background tasks](docs/architecture/background-tasks.md): the poll closer, the voice report
+  listener and reaper, message kinds, and poll write-ins
+- [Benchmarking](docs/architecture/benchmarking.md): `aspen-bench`, seeding and purging runs,
+  suspending rate limits, and the metrics both servers export
+- [Blocking](docs/architecture/blocking.md): what a block does on the server
+- [Bots](docs/architecture/bots/index.md): bots, their tokens, links, roles, and commands
+- [Channel mana](docs/architecture/channel-mana/index.md): the budget a busy channel spends, its
+  queue by rank and tenure, Bypass channel mana, and the bar viewers see
+- [Collapsed categories](docs/architecture/collapsed-categories.md): folded categories that follow a
+  user between devices
+- [Custom emoji](docs/architecture/custom-emoji.md): a community's own emoji in text and reactions
+- [Email](docs/architecture/email/index.md): addresses and verification, password reset by email,
+  the outbox, the digest, the newsletter, and unsubscribing
+- [Event routing](docs/architecture/event-routing/index.md): event subjects, the event feed and its
+  shards, visibility, `publish_event` scopes, and presence
+- [The event stream](docs/architecture/event-stream.md): the WebSocket event stream's frames,
+  identifying, resuming, and close codes
+- [Federation](docs/architecture/federation/index.md): every phase of federation: identity and keys,
+  gates and lists, the directory, signing in abroad, DMs, and standing
+- [File transfers](docs/architecture/file-transfers.md): file transfers in calls, the STUN and TURN
+  relay, and their record
+- [Health](docs/architecture/health.md): the two health endpoints, what each is for, and why neither
+  is rate limited
+- [Icons](docs/architecture/icons.md): uploading icons, storing them as WebP within 512 pixels, and
+  forgetting them
+- [Jobs](docs/architecture/jobs/index.md): background jobs: the `job` table, steps, claiming,
+  classes, failing, recurrence, and each kind
+- [Default channels and join messages](docs/architecture/joining.md): a community's default channel
+  and the messages announcing who joins
+- [Message links](docs/architecture/message-links.md): links between messages, what each reader
+  finds at them, and how they are sideloaded
+- [What a deployment says of itself](docs/architecture/meta.md): its schemas, version, and commit
+  under `/api/v1/meta`
+- [Muting](docs/architecture/muting.md): muting channels and DMs
+- [NATS memory](docs/architecture/nats-memory.md): how large the two in-memory NATS streams are, and
+  how that follows the settings and NATS's limit
+- [Notifications](docs/architecture/notifications.md): notification levels and what the apps tell of
+- [Pins](docs/architecture/pins.md): pinning messages, the limit, and what deleting a pinned message
+  does
+- [Plugins](docs/architecture/plugins/index.md): installing, the sandbox, intercepting and
+  observing, host calls, storage, routes, channel types, timers, notices, and cards
+- [Push](docs/architecture/push.md): waking phones through Web Push
+- [Reactions](docs/architecture/reactions.md): reactions, their canonical emoji, summaries, and
+  reactor lists
+- [Read positions](docs/architecture/read-positions.md): read positions, threads' among them,
+  unread, and unread tag counts
+- [Replies](docs/architecture/replies.md): replying to a message of the same channel, and what is
+  shown of a deleted original
+- [Reports](docs/architecture/reports/index.md): reports, their categories, cases and review,
+  warnings, and the evidence kept of deleted messages
+- [The REST API](docs/architecture/rest-api.md): the REST API's rules in full, with examples, the
+  endpoints that need no session, and how rate limits count
+- [Roles and permissions](docs/architecture/roles-and-permissions/index.md): community permissions,
+  roles, overrides, ranking, bans, large communities, and member search
+- [Saved messages](docs/architecture/saved-messages.md): saving messages for oneself, and what
+  losing access does to a save
+- [Scheduled messages](docs/architecture/scheduled-messages.md): messages scheduled for later, the
+  job that posts them, waiting for mana, and failed ones
+- [Search](docs/architecture/search.md): message search: the probe, the walk through history, deep
+  rounds, and its indexes
+- [Sign-in and security](docs/architecture/sign-in-and-security/index.md): passwords, second
+  factors, reverification, passkeys, device links, identity providers, and device credentials
+- [Tagging](docs/architecture/tagging.md): tagging members, roles, and everyone, and what counts
+- [Threads and DMs](docs/architecture/threads-and-dms/index.md): threads, following them, echoes,
+  DMs and group DMs, their calls and rings, and the system account
+- [Typing](docs/architecture/typing.md): who is typing: its frames, the core NATS subject, routing,
+  and expiry
+- [Ultra Lite](docs/architecture/ul/index.md): a whole deployment in one program, its bundled
+  PostgreSQL, and its data directory
+- [User preferences](docs/architecture/user-preferences.md): account-scoped preferences stored as
+  one JSON object
+- [Voice](docs/architecture/voice/index.md): voice servers, sessions, reports, the reaper, and the
+  voice server's media, signalling, and limits
+- [The web client](docs/architecture/web-client/index.md): the web client every API server serves,
+  its files and caching, and its pages' Open Graph tags
+
+## Error handling
 
 Aspen uses both `thiserror` and `anyhow`, each with a distinct purpose:
 
@@ -1234,9 +443,28 @@ Current guidance:
 - Unit tests go inline as `#[cfg(test)] mod tests` within the module they test.
 - Integration tests will go in a top-level `tests/` directory once the test infrastructure matures.
 - Tests should hit a real PostgreSQL database via `docker-compose`, not mocks, to ensure database
-  behavior matches production.
+  behavior matches production. A test that needs one takes the address of a migrated database from
+  `aspen_database::test_database_url` (`DATABASE_URL`), which skips it without one, but panics where
+  `CI` is set, so CI runs every one. The tests share one database, so each writes only inside a
+  transaction it never commits (`begin_test_transaction`), or to rows of ids of its own.
+- Run them as CI does, against the compose database migrated first (the URL is
+  `docker-compose.yaml`'s), with its Valkey up for `aspen_ephemeral`'s tests and the fonts
+  `scripts/svg_fonts.py` builds in `target/svg-fonts/` for the SVG renderer's:
 
-## Standards and Expectations
+  ```
+  export DATABASE_URL=postgres://postgres:aspen_test@127.0.0.1:5432/postgres
+  cargo run -p aspen-migrate -- up
+  cargo test --workspace
+  ```
+
+  `ASPEN_BUS_TEST_NATS=nats://127.0.0.1:4222` and `ASPEN_BUS_TEST_NATS_TOKEN=aspen_test` (the
+  compose NATS) test the bus on NATS too, not only in memory.
+
+- The scripts that check built servers end to end, and the stack they start, are
+  [Checks](docs/development/checks.md); a feature that grants or shows something adds its scenario
+  to `scripts/check_permissions.py`.
+
+## Standards and expectations
 
 You are an expert level architect and senior software engineer. You will think through your actions
 before you take them, and build out a maintainable and robust system which will survive scrutiny
@@ -1244,15 +472,29 @@ from the most talented software professionals in the world. Consider the perform
 implications of your solutions before you implement them. If you receive a request which is
 ambiguous, you will seek clarification. If you receive a request which is ill advised, you will
 recommend against it. Time is precious, and you'd rather do it right the first time. You will always
-check your work by running `cargo clippy` and fixing any new problems.
+check your work as Before handing work back says, and fix what it finds.
 
-After every change to a file under `client/` or to any Markdown file, run `npm run format` in
-`client/` before handing work back. It runs Prettier (`client/scripts/prettier.mjs`) over everything
-under `client/` that `client/.prettierignore` does not exclude, TypeScript and JavaScript (`.ts`,
-`.tsx`, `.js`, `.mjs`, `.cjs`), JSON, Markdown, CSS, YAML, and HTML, and over every Markdown file
-git tracks elsewhere in the repository. The repository root's `.prettierrc` sets the width to 100
-and wraps Markdown prose to it; tables and code blocks are left as written. CI runs
-`pnpm format:check` and fails on any file left unformatted.
+### Hold a rule by construction, then by a check, and only then in prose
+
+Aspen strongly prefers a mechanical guarantee to a stated rule. What a machine holds stays held;
+what a reader must remember is forgotten the first time someone is in a hurry. So before adding a
+rule to this file or to a doc, ask which of these it can be, and take the first that fits:
+
+1. **A shape that cannot be wrong.** Two places that must agree read one definition, generated,
+   imported, included, or templated, rather than each holding a copy: `message_gen`'s records and
+   events, the schemas the client's code is generated from, a constant both crates import. This is
+   worth a more involved build step. It is DRY, applied as broadly as it will go.
+2. **A mechanical check**, where one source is impractical (server and client, code and a template,
+   a script and a workflow): a test, a lint, a CI step, or a type that fails when the two differ. A
+   rule that files must agree which no test of either side's code can hold is a rule of
+   `scripts/check_lockstep.py`, which CI runs, not a script of its own.
+3. **Prose**, last, for what neither can hold.
+
+The counterweight is as firm: do not conflate things that actually differ. Lists that are merely
+similar, answering different questions and free to diverge, stay separate; sharing one definition
+between them would tie together changes that should be independent, and uniformity is not forced on
+them. Ask whether a change to one must always be a change to the other. One list, one constant
+(under Assumptions nothing enforces) is this rule applied to the code.
 
 ### Check that each edit did what you meant
 
@@ -1389,11 +631,12 @@ writing or reviewing anything that touches the database:
    - A time bound on rows keyed by UUIDv7 written against `timestamp`: bound the id instead
      (`aspen_uuid_floor`, `read_state::position_at`), which turns it into a range on the key.
 2. **Every list is limited, and every limit is clamped.** A read whose length is data-driven
-   (members, messages, reactions, votes, bans, DMs, reports) takes `LIMIT` and pages by keyset
-   (`?before=`, `?after=`). `OFFSET` only behind a small clamp. A count shown to people is cut off
-   where it stops mattering (`count(*)` over a `LIMIT` subquery, shown as "99+"). A sample is chosen
-   by an index walk with `LIMIT`, not by ranking everything and keeping the top. Name each limit as
-   a constant or a setting.
+   (members, messages, reactions, votes, bans, DMs, reports) takes `LIMIT` and pages by cursor
+   (`app::cursor`), or, for messages placed by message ids, by `?before=` and `?after=`, as The REST
+   API says. `OFFSET` only behind a small clamp. A count shown to people is cut off where it stops
+   mattering (`count(*)` over a `LIMIT` subquery, shown as "99+"). A sample is chosen by an index
+   walk with `LIMIT`, not by ranking everything and keeping the top. Name each limit as a constant
+   or a setting.
 3. **The database does what it is good at.** Filter, sort, count, group, deduplicate, and join in
    SQL, not by loading rows into Rust. Never one query per row (N+1): batch with `= ANY`,
    `JOIN unnest(…)`, or a `LATERAL` per parent. Insert many rows in one statement. A
@@ -1471,11 +714,12 @@ when reviewing.
    index by name (`api::error::violates`), or write the statement so the error is not needed
    (`ON CONFLICT … DO NOTHING RETURNING`). Nothing branches on localized text or on a name meant for
    display.
-4. **One list, one constant.** What two places must agree on is written once and read by both
-   (`MessageKind::notifies`, `media_store::PublicPrefix`, `voice_protocol::control::inbox_prefix`, a
-   `strum` derive for names). Where they cannot share code (server and client, code and a Caddy
-   template, the example plugins' copies of `bridge.js`), a test or CI step reads both and fails
-   when they differ (`scripts/check_media_prefixes.py`, the client's test of its TLD list against
+4. **One list, one constant.** As Hold a rule by construction says, what two places must agree on is
+   written once and read by both (`MessageKind::notifies`, `media_store::PublicPrefix`,
+   `voice_protocol::control::inbox_prefix`, a `strum` derive for names). Where they cannot share
+   code (server and client, code and a Caddy template, the example plugins' copies of `bridge.js`),
+   a test or CI step reads both and fails when they differ
+   (`scripts/check_lockstep.py media-prefixes`, the client's test of its TLD list against
    `tlds.txt`). What a client would otherwise work out from other fields, the server says in a field
    of its own (`notifies`, `actorKind`, `notificationTexts`). A struct whose every field must be
    decided on is destructured with no `..`.
@@ -1624,10 +868,10 @@ run time (`aspen_locale::PseudoLocales`, laid over the catalogue as a rust-i18n 
 accents every letter, doubles every vowel, and brackets the whole, which shows untranslated text and
 whether a layout takes longer strings, and `ar-XB` sets each word right to left, which exercises
 right-to-left layout. The client has the same two (`client/packages/app/src/i18n/pseudo.ts`), and
-both pass `spec/pseudo_locale_vectors.json`; change the three together. What a notification or an
-email digest hides as a spoiler is likewise what the client renders as one: both are written out by
-`app::message::notification::written_out`, and `notification::spoilers`, the client's
-`remarkSpoilers.ts`, and `spec/spoiler_vectors.json` change together.
+both pass `spec/pseudo_locale_vectors.json`. What a notification or an email digest hides as a
+spoiler is likewise what the client renders as one: both are written out by
+`app::message::notification::written_out`, and `notification::spoilers` and the client's
+`remarkSpoilers.ts` both pass `spec/spoiler_vectors.json`.
 
 ### Rules
 
@@ -1662,18 +906,40 @@ email digest hides as a spoiler is likewise what the client renders as one: both
 - `server/locales/en.yml` — English, the default and the catalogue every translation is made from
   (along with the pseudo-locales). `es.yml` is Latin American Spanish, in beta: informal tú,
   infinitives on buttons, and the region's words (video, computadora, configuración, reportar,
-  banear). Additional locale files (`fr.yml`, `de.yml`) go alongside them and are negotiated once
-  `aspen_locale::DIRECTIONS` names the language's direction (a test fails until it does); the client
-  needs a catalogue of its own for each (`client/packages/app/src/i18n/locales/<language>.json`,
-  beside its `en.json`, named in `LANGUAGES` and `TRANSLATIONS` in
-  `client/packages/app/src/i18n/locales.ts`, in `BETA` while it is one, and in `NATIVE_NAMES` when
-  its name is not what `Intl.DisplayNames` gives its tag). The client's strings are ICU
-  MessageFormat, with plurals; see `client/AGENTS.md`. A string added to either English catalogue is
-  added to each translation too, or left out of it: a translation's tests (`aspen_locale`'s and
-  `locales.test.ts`) refuse a key English lacks or placeholders that differ from English's, and a
-  key a translation lacks reads in English.
+  banear). [Adding a language](docs/development/adding-a-language.md) says what a new one needs on
+  every side.
+- A string added to either English catalogue is added to each translation too, or left out of it: a
+  translation's tests (`aspen_locale`'s and `locales.test.ts`) refuse a key English lacks or
+  placeholders that differ from English's, and a key a translation lacks reads in English. The
+  client's strings are ICU MessageFormat, with plurals; see `client/AGENTS.md`.
 
-## Git Policy
+## Before handing work back
+
+Run each and read its exit code:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace            # with DATABASE_URL set, as Testing says, or the database tests skip
+python3 scripts/check_lockstep.py # needs PyYAML (python3-yaml)
+```
+
+And, when the change calls for it:
+
+- **A migration changed the schema**: regenerate `server/schema/src/schema.rs`, as Migrations says.
+- **API, event, signalling, or call engine types changed**: regenerate the schemas and the client's
+  code, as `client/AGENTS.md` says under The server contract is generated.
+- **The client changed, or its generated code did**: the checks under Verification before handing
+  work back in `client/AGENTS.md`.
+- **A file under `client/` or any Markdown file changed**: `npm run format` in `client/`. It runs
+  Prettier (`client/scripts/prettier.mjs`) over everything under `client/` that
+  `client/.prettierignore` does not exclude and over every Markdown file git tracks elsewhere, at
+  the root `.prettierrc`'s width of 100, wrapping Markdown prose to it; CI runs `pnpm format:check`
+  and fails on any file left unformatted.
+- **Access, or what a client holds, changed**: the scenario in `scripts/check_permissions.py`, run
+  as [Checks](docs/development/checks.md) says.
+
+## Git policy
 
 You are not to commit anything to `main` or push any branch to `origin`. If your work is deemed to
 be of sufficient quality, a human will send it on for you.

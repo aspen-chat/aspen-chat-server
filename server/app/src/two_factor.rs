@@ -961,10 +961,7 @@ mod tests {
     /// A pool on the database `DATABASE_URL` names and a user made in it for the test, which
     /// `forget` deletes with its counts; none without a database, and the test checks nothing.
     async fn test_user() -> Option<(crate::database::Pool, UserId)> {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
-            return None;
-        };
+        let url = crate::database::test_database_url()?;
         let database: crate::database::Database = url.parse().unwrap();
         let pool = database.pool(Some(40), None).unwrap();
         let user = UserId(uuid::Uuid::now_v7());

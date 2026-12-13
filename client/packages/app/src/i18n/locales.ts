@@ -1,4 +1,3 @@
-import es from "./locales/es.json";
 import { en, register, type Messages, type StringTree } from "./messages";
 import { accented, mirrored, pseudoCatalogue } from "./pseudo";
 
@@ -10,11 +9,26 @@ export const LANGUAGES = ["en", "es", "en-XA", "ar-XB"] as const;
 export type Language = (typeof LANGUAGES)[number];
 
 /**
- * The translations of English, by the tag `LANGUAGES` names each by: each `locales/<tag>.json`
- * as a translation platform writes it, any of English's strings in English's places. One it
- * lacks reads in English.
+ * The translations of English, by the tag `LANGUAGES` names each by: every `locales/<tag>.json`
+ * but English's, as a translation platform writes it, any of English's strings in English's
+ * places. One it lacks reads in English. `locales.test.ts` holds every file here to a tag
+ * `LANGUAGES` names.
  */
-const TRANSLATIONS: Readonly<Partial<Record<Language, StringTree>>> = { es };
+const TRANSLATIONS: Readonly<Partial<Record<Language, StringTree>>> = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<StringTree>(["./locales/*.json", "!./locales/en.json"], {
+      eager: true,
+      import: "default",
+    }),
+  )
+    .map(([path, tree]) => [catalogueTag(path), tree] as const)
+    .filter(([tag]) => isLanguage(tag)),
+);
+
+/** The tag of the catalogue at `path`, `./locales/<tag>.json`. */
+export function catalogueTag(path: string): string {
+  return path.replace(/^.*\//, "").replace(/\.json$/, "");
+}
 
 /**
  * Translations still in beta: offered, named as such in the language list, and shown with a note
@@ -35,7 +49,8 @@ export const NATIVE_NAMES: Readonly<Partial<Record<Language, string>>> = {
 /** The language choice that follows the platform's languages. */
 export const AUTOMATIC = "automatic";
 
-const PSEUDO: readonly string[] = ["en-XA", "ar-XB"];
+/** The pseudo-locales, made from English rather than translated. */
+export const PSEUDO: readonly string[] = ["en-XA", "ar-XB"];
 
 /** Languages written right to left, by primary subtag. */
 const RIGHT_TO_LEFT = new Set(["ar", "ckb", "dv", "fa", "he", "ps", "sd", "ug", "ur", "yi"]);

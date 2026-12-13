@@ -43,6 +43,42 @@ dialog's own that stays in place while it scrolls (the role list of Community se
 so it stays below the row. In a `Drawer`, which lays its title out with no frame variables set, the
 same row lies where it is.
 
+## Planes
+
+A modal or card of several sections draws each as a plane raised off a plainer ground:
+`planesModalClass`, `widePlanesModalClass`, or `columnPlanesModalClass` for the modal, `planeClass`
+for a section (`planeSurfaceClass` for one that lays out its own contents, such as a list), and
+`PlaneColumns` to let planes stand in two or three columns where the modal is wide enough
+(`columnPlanesModalClass` is wide enough for three). Settings, Sign-in and security, community
+settings, the bots dialog, the user card, and the Administration Dashboard's sections are drawn this
+way.
+
+## Closing
+
+- `DialogHeading` puts a Phosphor X in the modal's top right that closes it through the `Dialog`'s
+  `close` slot, and on a later step of a stepped dialog (`OptionButton`s first, as Add new) an arrow
+  before the title back to the choice (`onBack`). It lays out every control its row holds, so it is
+  never wrapped in a row of someone else's, where the title would stop taking the width that puts
+  the X in the corner; a control a title needs beside it is a prop of `DialogHeading`.
+- A modal has no other button that only closes it (no Cancel, Close, Done, or OK); whatever closing
+  must do (answering the screen picker, abandoning a crop) goes in the overlay's `onOpenChange`,
+  which the X, Escape, and a click outside all reach.
+- A modal with a Save button is wrapped in `UnsavedChangesGuard`
+  (`src/features/layout/UnsavedChangesGuard.tsx`), which asks before closing on changes not yet
+  saved: a modal that is one form passes it `dirty`, each form of a modal of several reports through
+  `useUnsavedChanges`, and a close right after a save goes through the guard
+  ([Unsaved changes](unsaved-changes.md)).
+- The exceptions are a modal that must not be left before the reader acts, such as the recovery
+  codes, and an incoming call (`DialogHeading closeButton={false}`), whose Accept and Decline are
+  the ways out; a click beside it does nothing, and Escape declines.
+
+## Sheets of choices
+
+A sheet of choices at the bottom of the screen (`Drawer` at the `bottom` edge, as a message's
+actions on a touch screen; see [Layout and touch](layout.md#touch)) is a menu more than a dialog: it
+is named for assistive technology alone, shows a handle rather than a title, and is put away by a
+tap above it, a pull down, Escape, or the Android back button.
+
 ## Filling a touch-only screen
 
 A modal that holds enough to fill a phone's screen anyway (Settings, Community settings, message

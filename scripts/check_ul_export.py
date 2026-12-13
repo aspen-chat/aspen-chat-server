@@ -33,16 +33,10 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from stack import Failed, Reached, clean_env, fetch, png, put, wait_for  # noqa: E402
+from stack import IMAGES, Failed, Reached, clean_env, fetch, png, put, wait_for  # noqa: E402
 from web_client import stand_in  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
-IMAGES = {
-    "postgres": "postgres:18-alpine",
-    "nats": "nats:2.11-alpine",
-    "valkey": "valkey/valkey:alpine",
-    "seaweedfs": "chrislusf/seaweedfs:4.22",
-}
 BUCKET = "aspen-media"
 # Ultra Lite's own, for `move-to-s3`, so neither move finds the other's files already there.
 UL_BUCKET = "aspen-ul-media"

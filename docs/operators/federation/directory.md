@@ -15,6 +15,7 @@ aspen-chat-server federation status
 aspen-chat-server federation list
 aspen-chat-server federation add friends.example.net --note "The book club"
 aspen-chat-server federation list-add friends.example.net usersEmigrationAllow
+aspen-chat-server federation list-remove friends.example.net usersEmigrationAllow
 ```
 
 ## Deployments recorded on contact

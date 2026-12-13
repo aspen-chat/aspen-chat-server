@@ -85,15 +85,20 @@ flowchart LR
         v_out["Voice servers"]
         cmd_out["API servers: rechecks,<br/>kicks, mutes"]
         settings_out["API servers: settings changes,<br/>fleet heartbeats"]
+        suspend_out["limits suspend, aspen-bench:<br/>rate limit suspensions"]
+        hints_out["API servers: presence hints,<br/>mana levels"]
+        wake_out["API servers: plugin changes,<br/>wake-ups for jobs and mail"]
     end
 
     subgraph js["NATS"]
         omni[["stream aspen_omni_stream<br/>aspen.events.c.{community}.ch.{channel}<br/>aspen.events.c.{community}.all<br/>aspen.events.u.{user}<br/>aspen.events.p.{user}<br/>in memory, one minute"]]
         typing(["aspen.typing<br/>core NATS, never kept"])
         vrep[["stream aspen_voice_reports<br/>aspen.voice.report.{lane}.{server}<br/>aspen.voice.speaking.{lane}.{server}<br/>in memory, work queue"]]
-        tok(["token key requests<br/>core NATS"])
+        tok(["aspen.voice.token-key<br/>token key requests, core NATS"])
         cmd(["aspen.voice.command.{server}<br/>core NATS"])
-        kv[("key-value buckets<br/>aspen_settings, aspen_fleet")]
+        kv[("key-value buckets<br/>aspen_settings, aspen_fleet,<br/>aspen_rate_limits")]
+        hints(["aspen.presence, aspen.mana<br/>core NATS, never kept"])
+        wakes(["aspen.plugins.changed,<br/>aspen.jobs.wake, aspen.email.wake<br/>core NATS"])
     end
 
     subgraph readers["Readers"]
@@ -103,21 +108,27 @@ flowchart LR
         rep["Report readers: a durable<br/>consumer per lane, shared"]
         ans["Token key answerer:<br/>one queue group"]
         v_in["Voice servers"]
-        copies["Every server's settings copy,<br/>the dashboard's fleet section"]
+        copies["Every server's settings copy,<br/>the dashboard's fleet section,<br/>every server's rate limits"]
+        reloads["Every API server's plugins,<br/>job runners, and mail senders"]
+        relays["Each API server's presence feed<br/>and mana relay, to its connections"]
     end
 
     pub --> omni
     typer --> typing
     v_out --> vrep & tok
     cmd_out --> cmd
-    settings_out --> kv
+    settings_out & suspend_out --> kv
+    hints_out --> hints
+    wake_out --> wakes
 
     omni --> feed & pushd & obs
     typing --> feed
+    hints --> relays
     vrep --> rep
     tok --> ans
     cmd --> v_in
     kv --> copies
+    wakes --> reloads
 ```
 
 - Every change is published to `aspen_omni_stream` before its transaction commits, and committed
@@ -129,9 +140,15 @@ flowchart LR
 - Voice servers publish only on their own report subjects and are commanded on their own command
   subject; the stream is shared by every API server, one durable consumer per lane. See
   [Voice reports](../architecture/voice/voice-reports.md).
-- `aspen_settings` holds the deployment settings each server keeps a copy of, and `aspen_fleet` each
-  API server's heartbeat, which the dashboard's fleet section reads. How large the two in-memory
-  streams may grow is in [NATS memory](../architecture/nats-memory.md).
+- `aspen_settings` holds the deployment settings each server keeps a copy of, `aspen_fleet` each API
+  server's heartbeat, which the dashboard's fleet section reads, and `aspen_rate_limits` a
+  suspension of the rate limits (`limits suspend`, or `aspen-bench` running), which every API and
+  voice server watches. See [Benchmarking](../architecture/benchmarking.md). How large the two
+  in-memory streams may grow is in [NATS memory](../architecture/nats-memory.md).
+- Presence hints and channel mana levels reach every API server on core NATS, as typing frames do,
+  since nothing replays them; each tells its own connections. Plugin changes, and the wake-ups of
+  the job runners and of the mail senders when something someone waits for is queued, are core NATS
+  too: one missed costs only the time to the next look.
 
 ## One machine and many
 

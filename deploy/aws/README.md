@@ -193,7 +193,9 @@ zone again, and `sudo systemctl start aspen-ul` on its machine.
 - **TLS to NATS.** NATS is reached in plaintext inside the private network, and both servers warn
   about it at startup.
 - **Metrics.** Both servers' Prometheus endpoints stay on loopback, unscraped.
-- **More than one NATS.** While its one task is replaced, no event is delivered.
+- **More than one NATS.** Its one task stops before the next starts, and until that one is up every
+  write fails, since each waits for NATS to acknowledge its event before it commits; no event is
+  delivered either.
 - **Voice servers elsewhere.** They are in the deployment's region.
 - **Backups of the bucket.** RDS keeps seven days of backups. The bucket has no versioning or
   replication ([Backups](../../docs/operators/backups.md)).

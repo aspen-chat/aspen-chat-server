@@ -1,6 +1,6 @@
 # When access is given or taken away
 
-The revocation checklist (see `AGENTS.md`, Standards and Expectations) answered for plugins.
+The revocation checklist (see `AGENTS.md`, Standards and expectations) answered for plugins.
 
 ## Channels, views, notices, cards, and capability URLs
 

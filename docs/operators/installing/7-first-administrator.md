@@ -26,7 +26,9 @@ with every permission except the moderation ones:
 | `banUsers`            | Banning accounts from the whole deployment.                                                                                               |
 | `messageAnyUser`      | Messaging anyone, past blocks.                                                                                                            |
 
-`aspen-chat-server admin allow <permission>` lets the top role do each of them too.
+`aspen-chat-server admin allow <permission>` lets the top role do each of them too, and
+`admin deny <permission>` stops it again. `admin list` shows who holds which deployment roles, and
+`admin revoke <username>` takes every deployment role from an account.
 
 From then on, administrators manage everything else from the Administration Dashboard. Start with
 its Settings tab: the display name and icon the sign-in screen welcomes people with, and the
@@ -41,6 +43,9 @@ account, turn that on from the terminal, then make the first invite:
 aspen-chat-server settings set --registration-invite-required true
 aspen-chat-server invites create
 ```
+
+`invites list` shows the newest invites, and `invites revoke <code>` revokes one, with a dual
+invite's community invite; the accounts it made are kept.
 
 The rest of the deployment settings can be set the same way (see
 [Deployment settings](../configuration/deployment-settings.md#deployment-settings)).

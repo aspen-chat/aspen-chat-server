@@ -21,6 +21,23 @@ included) render every row through its Markdown again, synchronously, for half a
 When a deleted message's space closes, `useShownWindow` holds the change to the window and shows it
 as a transition.
 
+## When a page is read
+
+History pages in on its own, well ahead of the reader (`useHistoryPaging`, through `AspenSync`'s
+`loadOlder` / `loadNewer`, `HISTORY_PAGE_SIZE` messages at a time):
+
+- within `LOAD_AHEAD_SCREENS` of the end they are heading for, as their own wheel, finger, or keys
+  last moved the list, and never at the end behind them (within `LOAD_UNSURE_SCREENS` of either
+  while that is unknown): a page read at one end of a full window drops messages from the other, and
+  reading at both would trade pages back and forth, changing what is above the view each time;
+- nor is a page read whose arrival would drop messages within `LOAD_UNSURE_SCREENS` of the view
+  (`roomFor`): in a channel a little longer than the window, and only a few screens tall, reading
+  ahead would otherwise drop the very messages being read.
+
+The store keeps the window at most `WINDOW_MAX_MESSAGES` long, evicting the far end's records,
+except that a window followed live grows to `LIVE_WINDOW_MAX_MESSAGES` (twice that) before its
+oldest go, since the reader may be on the oldest of a full window when a message arrives.
+
 ## Where a window ends
 
 A channel's window (`MessageWindow`) says whether older messages remain (`hasOlder`) and whether its

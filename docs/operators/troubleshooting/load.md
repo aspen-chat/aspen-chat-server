@@ -19,6 +19,13 @@
    aspen-chat-server limits suspend --scope networks --network <cidr> --reason …
    ```
 
+   The limits come back by themselves after `--for` (two hours unless given). `limits status` says
+   whether a suspension is in force, and `limits resume` ends it now.
+
+A load test with `aspen-bench` writes the people and communities it plans into the database with
+`aspen-chat-server bench seed --plan <plan> --out <manifest>`, and `bench purge --run <run>` removes
+a run's, with everything that came to depend on them, afterwards.
+
 ## `deviceCredentialRequired`
 
 **Means:** a request without a session presented no device credential (the `Aspen-Device` header),

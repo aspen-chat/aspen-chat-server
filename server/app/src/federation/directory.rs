@@ -443,8 +443,7 @@ mod tests {
     /// were typed, and reads `%` and `_` as themselves.
     #[tokio::test]
     async fn a_search_finds_domains_whatever_case_it_is_typed_in() {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let mut conn = crate::database::connect(&url).await.unwrap();
@@ -474,8 +473,7 @@ mod tests {
     /// committed; without one it checks nothing.
     #[tokio::test]
     async fn only_unused_deployments_long_uncontacted_are_forgotten() {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let mut conn = crate::database::connect(&url).await.unwrap();

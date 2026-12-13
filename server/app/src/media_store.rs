@@ -57,8 +57,8 @@ use crate::aspen_config::{AspenConfig, MediaS3Config};
 /// A prefix of the store whose objects clients read without credentials, at `public_base_url`:
 /// everything the server stores to be downloaded has a key `<prefix>/<id>` under one of these
 /// ([`PublicPrefix::key`]), and nothing else is public. Each read path lists the same prefixes
-/// (docs/operators/installing/storage-read-path.md), which `scripts/check_media_prefixes.py`
-/// holds to [`PublicPrefix::as_str`].
+/// (docs/operators/installing/storage-read-path.md), which
+/// `scripts/check_lockstep.py media-prefixes` holds to [`PublicPrefix::as_str`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
 pub enum PublicPrefix {
     /// What people upload to messages (`app::attachment`).

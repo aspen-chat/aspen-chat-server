@@ -430,8 +430,7 @@ mod tests {
     /// committed; without one it checks nothing.
     #[tokio::test]
     async fn being_seen_in_a_community_writes_that_membership_alone() {
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let user = UserId(uuid::Uuid::now_v7());

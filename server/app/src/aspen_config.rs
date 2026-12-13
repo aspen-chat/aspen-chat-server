@@ -2000,4 +2000,44 @@ mod tests {
                 .is_ok()
         );
     }
+
+    /// `deploy/templates/aspen.toml.tftpl`, filled as `deploy/aws` fills it, is a configuration
+    /// the server starts with, so a setting no deployment can start without is in the template.
+    #[test]
+    fn the_deployment_template_holds_every_setting_a_server_needs() {
+        let template = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../deploy/templates/aspen.toml.tftpl"),
+        )
+        .unwrap();
+        let text = aspen_config_values::test_support::filled(
+            &template,
+            &[
+                ("public_url", r#""https://chat.example.org""#),
+                (
+                    "database_url",
+                    r#""postgres://aspen:a-database-password@db.internal:5432/aspen""#,
+                ),
+                ("valkey_url", r#""redis://valkey.internal:6379""#),
+                ("nats_url", r#""nats://nats.internal:4222""#),
+                ("nats_password", r#""a-nats-password""#),
+                ("nats_monitor_url", r#""http://nats.internal:8222""#),
+                ("trusted_proxies", r#"["10.0.0.0/24", "10.0.1.0/24"]"#),
+                ("s3_endpoint", r#""https://s3.eu-west-1.amazonaws.com""#),
+                ("media_url", r#""https://media.chat.example.org""#),
+                ("bucket", r#""aspen-media""#),
+                ("region", r#""eu-west-1""#),
+                ("s3_more", ""),
+                ("more", ""),
+            ],
+        );
+        if let Err(e) = load_config_sources(vec![Box::new(config::File::from_str(
+            &text,
+            config::FileFormat::Toml,
+        ))]) {
+            panic!(
+                "deploy/templates/aspen.toml.tftpl, filled, does not start a server: {e}. Add the setting there and to deploy/aws"
+            );
+        }
+    }
 }

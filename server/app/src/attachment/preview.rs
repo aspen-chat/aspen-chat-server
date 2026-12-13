@@ -598,8 +598,7 @@ mod tests {
     #[tokio::test]
     async fn an_account_and_its_bots_have_a_bounded_number_of_previews_waiting() {
         use diesel_async::SimpleAsyncConnection;
-        let Ok(url) = std::env::var("DATABASE_URL") else {
-            eprintln!("DATABASE_URL is not set; skipped");
+        let Some(url) = crate::database::test_database_url() else {
             return;
         };
         let mut conn = crate::database::connect(&url).await.unwrap();

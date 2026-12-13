@@ -782,4 +782,36 @@ mod tests {
             assert!(rtc(toml).media_addresses_on(&DUAL).is_err(), "{toml}");
         }
     }
+
+    /// `deploy/templates/voice_server.toml.tftpl`, filled as `deploy/aws` fills it, is a
+    /// configuration a voice server starts with, so a setting none can start without is in it.
+    #[test]
+    fn the_deployment_template_holds_every_setting_a_voice_server_needs() {
+        let template = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../deploy/templates/voice_server.toml.tftpl"),
+        )
+        .unwrap();
+        let text = aspen_config_values::test_support::filled(
+            &template,
+            &[
+                ("id", r#""0193d1f2-7c3e-7a40-9b8e-4a1c2d3e4f50""#),
+                ("name", r#""voice-1""#),
+                ("nats_url", r#""nats://nats.internal:4222""#),
+                ("listen_addr", r#""0.0.0.0:9000""#),
+                ("nats_password", r#""a-nats-password""#),
+                ("trusted_proxies", r#"["10.0.0.0/24", "10.0.1.0/24"]"#),
+                ("announced_address", r#"["203.0.113.7", "2001:db8::7"]"#),
+                ("min_port", "40000"),
+                ("max_port", "40999"),
+                ("rtc_more", ""),
+                ("more", ""),
+            ],
+        );
+        if let Err(e) = load_config_text(&text) {
+            panic!(
+                "deploy/templates/voice_server.toml.tftpl, filled, does not start a voice server: {e}. Add the setting there and to deploy/aws"
+            );
+        }
+    }
 }
