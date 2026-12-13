@@ -865,16 +865,19 @@ enum MessageEnumSource {
         community: Option<CommunityId>,
         payload: serde_json::Value,
     },
-    #[message_gen(no_commands)]
+    // An invite to a community. It is made by `POST /communities/{community}/invites`, whose
+    // body may choose its code and so is written by hand (`api::invite::InviteCreateRequest`).
+    #[message_gen(no_create)]
     Invite {
         #[message_gen(id = "client_authoritative")]
         code: String,
-        #[message_gen(permanent)]
+        #[message_gen(parent)]
         community: CommunityId,
         #[message_gen(server_authoritative)]
         created_by: UserId,
         #[message_gen(server_authoritative)]
         created_at: chrono::DateTime<Utc>,
+        /// When the invite stops working; `null` for one that never expires.
         expires_at: Option<chrono::DateTime<Utc>>,
     },
 }

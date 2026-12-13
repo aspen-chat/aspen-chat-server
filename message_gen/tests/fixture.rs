@@ -32,6 +32,14 @@ enum MessageEnumSource {
         #[message_gen(server_authoritative = "mutable")]
         count: i64,
     },
+    #[message_gen(no_create)]
+    Lent {
+        #[message_gen(id)]
+        id: u32,
+        #[message_gen(parent)]
+        owner: u32,
+        until: Option<u32>,
+    },
     #[message_gen(custom_event)]
     Happened { what: String },
 }
@@ -163,4 +171,14 @@ fn custom_event_is_copied_as_written() {
         serde_json::to_value(event).unwrap(),
         json!({ "serverEvent": "happened", "what": "w" })
     );
+}
+
+#[test]
+fn no_create_makes_the_update_request_alone() {
+    let names: Vec<_> = schemas().into_iter().map(|(name, _)| name).collect();
+    assert!(names.contains(&"LentUpdateRequest".to_string()));
+    assert!(!names.contains(&"LentCreateRequest".to_string()));
+    let request: request::LentUpdateRequest =
+        serde_json::from_value(json!({ "until": null })).unwrap();
+    assert_eq!(request.until, Some(None));
 }

@@ -2702,6 +2702,7 @@
           "format": "uuid"
         },
         "expiresAt": {
+          "description": "When the invite stops working; `null` for one that never expires.",
           "type": [
             "string",
             "null"
@@ -2711,9 +2712,9 @@
       },
       "required": [
         "code",
+        "community",
         "createdBy",
-        "createdAt",
-        "community"
+        "createdAt"
       ]
     },
     "InviteEvent": {
@@ -2738,6 +2739,7 @@
               "type": "string"
             },
             "expiresAt": {
+              "description": "When the invite stops working; `null` for one that never expires.",
               "type": [
                 "string",
                 "null"

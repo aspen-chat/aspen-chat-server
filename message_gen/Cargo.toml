@@ -7,6 +7,7 @@ edition = "2024"
 heck = "0.5.0"
 proc-macro-error = "1.0.4"
 quote = "1.0.40"
+proc-macro2 = "1.0.95"
 syn = { version = "2.0.101", features = ["full", "parsing"] }
 
 [lib]

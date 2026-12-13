@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "properties": {
+    "expiresAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "description": "When the invite stops working; `null` for one that never expires."
+    }
+  }
+}

@@ -61,13 +61,19 @@ are for its readers alone.
 ## Entity-level annotations
 
 - `#[message_gen(no_commands)]` — No request structs are generated for the entity, and it needs no
-  `id` field: the server writes it itself, or a request of another shape does (`VoiceSession`,
-  `VoiceParticipant`, `CommunityBan`, `Invite`). Its record and its `Create`, `Update`, and `Delete`
-  events are generated as for any entity.
+  `id` field: only the server writes it, or requests of another shape do (`VoiceSession`,
+  `VoiceParticipant`, `CommunityBan`). Its record and its `Create`, `Update`, and `Delete` events
+  are generated as for any entity.
+- `#[message_gen(no_create)]` — The update request is generated and the create request is not: the
+  record is made by a request of another shape (`Invite`, whose create may name its own code). It
+  refuses `no_commands`, and the fields only a create request carries (`secret`, `permanent`,
+  `default = "create"`); a field set where the record is made is `parent` when the path names it
+  and `server_authoritative` otherwise.
 - `#[message_gen(custom_event)]` — The variant is no entity but one server event, copied into
   `ServerEvent` as written (its fields its own, its other attributes kept), with no record, request
   structs, or `Create`/`Update`/`Delete` wrapper: `UserPreferencesChanged`, `ChannelRead`, and the
-  others the enum marks so. Its `serverEvent` tag is its name in camelCase.
+  others the enum marks so. Its `serverEvent` tag is its name in camelCase. It takes no other entity-level
+  parameter.
 - `#[message_gen(no_events)]` — The macro still accepts it, and then generates no `Create`,
   `Update`, or `Delete` event for the entity, only its record and requests; no entity in the enum
   uses it.

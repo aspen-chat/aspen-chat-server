@@ -1,6 +1,5 @@
 use crate::auth::SessionUser;
 use crate::error::{ApiError, ApiResult, Problem, ProblemCode, unique, violates};
-use crate::extract::double_option;
 use crate::extract::{Created, Json, NoContent, Path, Query};
 use crate::include::{IncludeSet, Included, Page, Sideloaded};
 use crate::message_enum;
@@ -172,14 +171,6 @@ pub async fn get_invite(
     )))
 }
 
-#[derive(Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct InviteUpdateRequest {
-    /// Omit to leave the expiry unchanged; send `null` to make the invite permanent.
-    #[serde(default, deserialize_with = "double_option")]
-    pub expires_at: Option<Option<DateTime<Utc>>>,
-}
-
 #[utoipa::path(
     patch,
     path = "/invites/{code}",
@@ -199,7 +190,7 @@ pub async fn update_invite(
     State(state): State<GlobalServerContext>,
     SessionUser { user, .. }: SessionUser,
     Path(code): Path<String>,
-    Json(request): Json<InviteUpdateRequest>,
+    Json(request): Json<message_enum::request::InviteUpdateRequest>,
 ) -> ApiResult<Json<message_enum::Invite>> {
     let invite = app::invite::update_invite(&state, user.id, code, request.expires_at).await?;
     Ok(Json(message_enum::Invite::from(&invite)))

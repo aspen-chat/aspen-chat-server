@@ -2,9 +2,9 @@
   "type": "object",
   "required": [
     "code",
+    "community",
     "createdBy",
-    "createdAt",
-    "community"
+    "createdAt"
   ],
   "properties": {
     "code": {
@@ -25,7 +25,8 @@
         "string",
         "null"
       ],
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When the invite stops working; `null` for one that never expires."
     }
   }
 }
