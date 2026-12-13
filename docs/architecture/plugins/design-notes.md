@@ -88,3 +88,9 @@ of the plugin interface itself.
 - **Every URL of a person's ends when they change or reset their password or sign out everywhere
   else.** One copied by whoever took the account is a credential like a sign-in. See
   [Revoking](capability-urls.md#revoking).
+- **A URL's secret is kept as written, not hashed.** `capability-path` gives the same URL each time,
+  so the plugin can show it again, which a hash would not allow. Hashing would protect only against
+  someone holding the database, who also holds the federation key and can sign as the deployment;
+  the database is secret by necessity, and server keys stay in it, so the backup guide lists the
+  URLs among what a leaked backup gives away. See
+  [Keep its backups secret](../../operators/backups.md#keep-its-backups-secret).
