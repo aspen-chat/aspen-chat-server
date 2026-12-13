@@ -660,19 +660,17 @@ writing or reviewing anything that touches the database:
    deleting a role held by a million members, a banned user's messages, or a plugin's storage is a
    job (`app::jobs`, see Jobs), saved in the request's transaction and done in bounded steps, each
    committed on its own. A cascade's reach counts too.
-5. **Every foreign key's referencing column is indexed**, or deleting (or `SET NULL`ing) the
-   referenced row reads the whole referencing table.
-6. **Every table that gains rows over time says what removes them.** Expired sessions and tokens,
+5. **Every table that gains rows over time says what removes them.** Expired sessions and tokens,
    finished or abandoned work, unconfirmed uploads, and expired bans are swept in batches by a
    recurring job (see Jobs). Rows kept on purpose (evidence, logs) say so, and how long.
-7. **Memory is bounded too.** A cache or map that gains an entry per channel, user, or community has
+6. **Memory is bounded too.** A cache or map that gains an entry per channel, user, or community has
    a size bound and evicts (`moka`); a buffer or queue has a capacity; a value read from storage or
    the network has a byte limit.
-8. **Background passes claim bounded batches.** Background work is a job; where a kind claims rows
+7. **Background passes claim bounded batches.** Background work is a job; where a kind claims rows
    of its own, it claims `LIMIT n … FOR UPDATE SKIP LOCKED` in the order of an index whose predicate
    excludes rows it can never take, commits each batch, and keeps claiming while batches come back
    full, so several servers share the work and none rereads what it cannot use.
-9. **Hot paths do not do per-recipient work.** Fan-out to members (push, presence, typing, badges)
+8. **Hot paths do not do per-recipient work.** Fan-out to members (push, presence, typing, badges)
    reads denormalized counters or columns kept up to date where they change, or evaluates once per
    distinct role set rather than per person.
 

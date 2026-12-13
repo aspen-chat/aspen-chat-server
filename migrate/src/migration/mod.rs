@@ -187,4 +187,50 @@ mod tests {
         let ids: Vec<&str> = MIGRATIONS.iter().map(|migration| migration.id()).collect();
         assert_eq!(ids, modules);
     }
+
+    #[derive(diesel::QueryableByName)]
+    struct UnindexedForeignKey {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        table: String,
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        constraint: String,
+    }
+
+    /// Deleting (or `SET NULL`ing) a row checks every foreign key naming its table by looking up
+    /// the referencing column, which without an index it leads reads the whole referencing
+    /// table. The index's leading columns are the key's, in any order; a partial index counts.
+    #[tokio::test]
+    async fn every_foreign_key_leads_an_index() {
+        use diesel_async::RunQueryDsl;
+        let Some(url) = aspen_database::test_database_url() else {
+            return;
+        };
+        let mut conn = aspen_database::connect(&url).await.unwrap();
+        let unindexed: Vec<UnindexedForeignKey> = diesel::sql_query(
+            "SELECT key.conrelid::regclass::text AS table, key.conname::text AS constraint
+               FROM pg_constraint key
+               JOIN pg_namespace ON pg_namespace.oid = key.connamespace
+              WHERE key.contype = 'f' AND pg_namespace.nspname = current_schema()
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_index
+                     WHERE pg_index.indrelid = key.conrelid
+                       AND (pg_index.indkey::int2[])[0:cardinality(key.conkey) - 1]
+                           @> key.conkey
+                       AND (pg_index.indkey::int2[])[0:cardinality(key.conkey) - 1]
+                           <@ key.conkey)
+              ORDER BY 1, 2",
+        )
+        .load(&mut conn)
+        .await
+        .unwrap();
+        let unindexed: Vec<String> = unindexed
+            .iter()
+            .map(|key| format!("{}: {}", key.table, key.constraint))
+            .collect();
+        assert!(
+            unindexed.is_empty(),
+            "foreign keys whose columns lead no index:\n{}",
+            unindexed.join("\n")
+        );
+    }
 }
