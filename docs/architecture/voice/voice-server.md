@@ -179,20 +179,24 @@ to this one server.
   text that is not a JSON object or a binary message, the socket is closed.
 - The limits let someone moving from call to call join a dozen times back to back, and every two
   seconds or so after that, as the API server's limit on join offers does.
+- `answer` is limited by `any` alone. A connection has one offer outstanding, an answer to any other
+  revision is let be before its SDP is read, and a refused answer would leave its offer unanswered
+  until `ANSWER_TIMEOUT` failed the connection and dropped its caller, since no client sends an
+  answer again.
 - `resume` is limited by address alone, before its secret is looked up, so secrets cannot be guessed
   at speed. A refused `resume` is a fatal `error`.
 
-| Frame             | Built-in limit, per user unless named                                                  |
-| ----------------- | -------------------------------------------------------------------------------------- |
-| `any`             | 50 a second, bursts of 400                                                             |
-| `identify`        | 30 a minute, bursts of 12                                                              |
-| `resume`          | 30 a minute per address, bursts of 10                                                  |
-| `answer`, `watch` | 120 a minute, bursts of 40 and 30: each change of what is sent or watched renegotiates |
-| `send`            | 40 a minute, bursts of 20                                                              |
-| `stopSending`     | 30 a minute, bursts of 10                                                              |
-| `setReceiving`    | 600 a minute, bursts of 100: it changes forwarding alone                               |
-| `restartIce`      | 20 a minute, bursts of 6                                                               |
-| `setState`        | 40 a minute, bursts of 20, counting only what unmutes or undeafens                     |
+| Frame          | Built-in limit, per user unless named                                   |
+| -------------- | ----------------------------------------------------------------------- |
+| `any`          | 50 a second, bursts of 400                                              |
+| `identify`     | 30 a minute, bursts of 12                                               |
+| `resume`       | 30 a minute per address, bursts of 10                                   |
+| `watch`        | 120 a minute, bursts of 30: each change of what is watched renegotiates |
+| `send`         | 40 a minute, bursts of 20                                               |
+| `stopSending`  | 30 a minute, bursts of 10                                               |
+| `setReceiving` | 600 a minute, bursts of 100: it changes forwarding alone                |
+| `restartIce`   | 20 a minute, bursts of 6                                                |
+| `setState`     | 40 a minute, bursts of 20, counting only what unmutes or undeafens      |
 
 The file transfer frames' limits are in `limits.toml` beside these, which documents each.
 

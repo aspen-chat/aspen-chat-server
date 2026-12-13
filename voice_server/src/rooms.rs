@@ -754,25 +754,28 @@ impl Rooms {
     fn start_room(self: &Arc<Self>, channel: Uuid) -> Result<Arc<Room>, RoomError> {
         let session = Uuid::now_v7();
         let (events, received) = mpsc::unbounded_channel();
-        let room = Arc::new(Room {
-            session,
-            channel,
-            thread: self.media.assign(),
-            events,
-            participants: Mutex::new(HashMap::new()),
-            by_media: Mutex::new(HashMap::new()),
-            closed: AtomicBool::new(false),
-            ended: watch::Sender::new(false),
-            offers: Mutex::new(HashMap::new()),
-            transfers: Mutex::new(HashMap::new()),
-        });
-        {
+        let room = {
             let mut rooms = self.rooms.lock().expect("rooms lock");
             if let Some(other) = rooms.get(&channel) {
                 return Ok(Arc::clone(other));
             }
+            // Assigned only once this room is the one kept, so a start that lost the race takes
+            // no turn of the round robin.
+            let room = Arc::new(Room {
+                session,
+                channel,
+                thread: self.media.assign(),
+                events,
+                participants: Mutex::new(HashMap::new()),
+                by_media: Mutex::new(HashMap::new()),
+                closed: AtomicBool::new(false),
+                ended: watch::Sender::new(false),
+                offers: Mutex::new(HashMap::new()),
+                transfers: Mutex::new(HashMap::new()),
+            });
             rooms.insert(channel, Arc::clone(&room));
-        }
+            room
+        };
         tokio::spawn(Self::media_events(
             Arc::downgrade(self),
             Arc::downgrade(&room),
