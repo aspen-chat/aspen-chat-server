@@ -101,8 +101,9 @@ scripts/dev_federation.py up      # then: check, down [--drop]
 
 It issues certificates from the development authority (`scripts/dev_ca.py`) for `alpha.localhost`
 and `beta.localhost` (names under `localhost` resolve to loopback without configuration), and starts
-the debug builds as `alpha.localhost:8443` and `beta.localhost:8444` over real TLS, each with a
-database, NATS, and Valkey of its own and gates given with `settings set`, each trusting the
+the debug builds as `alpha.localhost:8443` and `beta.localhost:8444` over real TLS, each a detached
+`stack.Stack` (the deployment the checks run, left running and found again by the pids it records)
+with a database, NATS, and Valkey of its own and gates given with `settings set`, each trusting the
 authority for calls to the other through `[federation.development]`, and each serving the built web
 client, or a stand-in when there is none (`scripts/web_client.py`). `check` drives federation
 between them through the API and the terminal. Everything else it makes is under

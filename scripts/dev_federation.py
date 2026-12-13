@@ -11,15 +11,16 @@ name from the development certificate authority (`scripts/dev_ca.py`), which eac
 calls to the other through `[federation.development] extra_root_certificates`. To reach them from
 a browser or another tool, trust `target/dev-ca/ca.pem` there. Nothing here serves plain HTTP.
 
-Each deployment has a database of its own (`aspen_dev_alpha`, `aspen_dev_beta`) in the
-docker-compose PostgreSQL, and a NATS and a Valkey of its own in containers this script starts,
-so neither shares an event stream, rate limits, or fleet heartbeats with the other or with a
-development stack on the usual ports. Everything else it makes is in `target/dev-federation/`:
-each deployment's `aspen.toml`, and the servers' logs. The
-servers are the debug builds in `target/debug` (`cargo build` first), or, with `--alpha-bin` and
-`--beta-bin`, builds of other versions, which is how two versions are checked against each other;
-`up` leaves them running and `down` stops them, and `up` does not move a running server to another
-build: it says to run `down` first. Databases are kept between runs; `down --drop` drops them too.
+Each is a detached `stack.Stack`: a database of its own (`aspen_dev_alpha`, `aspen_dev_beta`) in
+the docker-compose PostgreSQL, and a NATS and a Valkey of its own in containers it starts, so
+neither shares an event stream, rate limits, or fleet heartbeats with the other or with a
+development stack on the usual ports, and no voice server. Everything else it makes is in
+`target/dev-federation/`: each deployment's `aspen.toml`, its server's log (`api.log`), and the
+server's pid, by which a later run finds it. The servers are the debug builds in `target/debug`
+(`cargo build` first), or, with `--alpha-bin` and `--beta-bin`, builds of other versions, which is
+how two versions are checked against each other; `up` leaves them running and `down` stops them,
+and `up` does not move a running server to another build: it says to run `down` first. Databases
+are kept between runs; `down --drop` drops them too.
 
 Needs Python 3.10, `openssl`, and `docker compose` with the database and SeaweedFS services up
 (`up --start-services` starts them).
@@ -29,29 +30,19 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import signal
-import ssl
 import subprocess
 import sys
-import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-import device_credential
 from dev_ca import CA, issue
-from stack import IMAGES
+from stack import Failed, Ports, Stack, clean_env, start_services, wait_for_services
 from web_client import built_or_stand_in
 
 REPO = Path(__file__).resolve().parent.parent
 WORK = REPO / "target" / "dev-federation"
 BIN = REPO / "target" / "debug"
-# The S3 credentials docker-compose.yaml gives SeaweedFS.
-S3_ACCESS_KEY = "GK484e56c38fb7e14b182bf47a"
-S3_SECRET_KEY = "6b49da9e42f7959cc946d7987a504763f6ec405b88abeeec08aa926b61316027"
 PASSWORD = "dev-federation-password"
 
 
@@ -79,11 +70,7 @@ class Deployment:
 
     @property
     def database(self) -> str:
-        return f"aspen_dev_{self.name}"
-
-    @property
-    def containers(self) -> list[str]:
-        return [f"aspen-dev-{self.name}-nats", f"aspen-dev-{self.name}-valkey"]
+        return stack_of(self).database
 
 
 # Alpha lets its users go only where it allows and takes anyone's; beta shares one block list
@@ -96,10 +83,15 @@ BETA = Deployment("beta", 8444, 4232, 6392, 19472, (
     "--users-emigration", "blockList", "--users-immigration", "blockList", "--users-shared-list", "true",
 ))
 DEPLOYMENTS = [ALPHA, BETA]
-
-
-class Failed(Exception):
-    pass
+# What both deployments' aspen.toml adds to a stack's.
+SETTINGS = (
+    # Checks run back to back, registering and contacting more often than a person would.
+    "[rate_limits]\n"
+    "enabled = false\n"
+    "[federation.development]\n"
+    f"extra_root_certificates = [{json.dumps(str(CA))}]\n"
+    "allow_private_addresses = true\n"
+)
 
 
 def say(message: str) -> None:
@@ -110,271 +102,103 @@ def run(*args: str, **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(list(args), capture_output=True, text=True, **kwargs)
 
 
-def psql(sql: str, database: str = "postgres") -> str:
-    done = run("docker", "compose", "exec", "-T", "database", "psql", "-U", "postgres", "-d", database, "-tAc", sql,
-               cwd=REPO, check=True)
-    return done.stdout.strip()
-
-
-def clean_env() -> dict[str, str]:
-    """This environment without ASPEN_ variables, which would override the configs written."""
-    return {k: v for k, v in os.environ.items() if not k.startswith("ASPEN_")}
-
-
-def make_certificates() -> None:
-    for deployment in DEPLOYMENTS:
-        issue(deployment.host)
-
-
-def start_services(deployment: Deployment) -> None:
-    nats, valkey = deployment.containers
-    for name, image, ports, command in [
-        (nats, IMAGES["nats"], f"127.0.0.1:{deployment.nats_port}:4222", ["--jetstream", "--auth", "aspen_test"]),
-        (valkey, IMAGES["valkey"], f"127.0.0.1:{deployment.valkey_port}:6379", []),
-    ]:
-        state = run("docker", "inspect", "-f", "{{.State.Running}}", name)
-        if state.returncode == 0 and state.stdout.strip() == "true":
-            continue
-        if state.returncode == 0:
-            run("docker", "start", name, check=True)
-        else:
-            run("docker", "run", "-d", "--name", name, "-p", ports, image, *command, check=True)
-
-
-def write_config(deployment: Deployment) -> None:
-    deployment.dir.mkdir(parents=True, exist_ok=True)
-    web_client, built = built_or_stand_in(WORK / "web-client")
-    if not built:
-        say(f"{deployment.name} serves a stand-in web client; `pnpm build` in client/ for the real one")
-    (deployment.dir / "aspen.toml").write_text(
-        f'public_url = "https://{deployment.domain}"\n'
-        f'database_url = "postgres://postgres:aspen_test@127.0.0.1:5432/{deployment.database}"\n'
-        f'nats_url = "nats://127.0.0.1:{deployment.nats_port}"\n'
-        'nats_auth_token = "aspen_test"\n'
-        f'valkey_url = "redis://127.0.0.1:{deployment.valkey_port}"\n'
-        "[media.s3]\n"
-        'endpoint = "http://127.0.0.1:8333"\n'
-        'region = "seaweed"\n'
-        'bucket = "aspen-media"\n'
-        f'access_key = "{S3_ACCESS_KEY}"\n'
-        f'secret_key = "{S3_SECRET_KEY}"\n'
-        'public_base_url = "http://127.0.0.1:8888/buckets/aspen-media"\n'
-        "[metrics]\n"
-        f'listen_addr = "127.0.0.1:{deployment.metrics_port}"\n'
-        "[web_client]\n"
-        f"dir = {json.dumps(str(web_client))}\n"
-        # Checks run back to back, registering and contacting more often than a person would.
-        "[rate_limits]\n"
-        "enabled = false\n"
-        "[federation.development]\n"
-        f"extra_root_certificates = [{json.dumps(str(CA))}]\n"
-        "allow_private_addresses = true\n"
-    )
-
-
-def pid_file(deployment: Deployment) -> Path:
-    return deployment.dir / "server.pid"
-
-
-def running_pid(deployment: Deployment) -> int | None:
-    """The pid of `deployment`'s server, when it runs. The recorded pid outlives its process (a
-    crash, a reboot) and may by then be some other process's, so it counts only while it is an
-    `aspen-chat-server` whose working directory is the deployment's, as `start_server` starts it.
-    Where there is no `/proc` to ask, a live process with that pid is taken to be the server."""
-    try:
-        pid = int(pid_file(deployment).read_text())
-        os.kill(pid, 0)
-        if not Path("/proc/self").exists():
-            return pid
-        process = Path("/proc") / str(pid)
-        program = (process / "cmdline").read_bytes().split(b"\0")[0]
-        if Path(os.fsdecode(program)).name != "aspen-chat-server":
-            return None
-        if not deployment.dir.samefile(process / "cwd"):
-            return None
-        return pid
-    except (OSError, ValueError):
-        return None
-
-
-def tls_context() -> ssl.SSLContext:
-    return ssl.create_default_context(cafile=str(CA))
-
-
-DEVICES = device_credential.Devices()
-
-
-def request(method: str, url: str, body: dict | None = None, token: str | None = None,
-            device: bool = True) -> tuple[int, str]:
-    """Without `token`, presents a device credential of the deployment `url` names unless `device`
-    is off."""
-    headers = {"content-type": "application/json"}
-    if token:
-        headers["authorization"] = f"Bearer {token}"
-    elif device:
-        parts = urllib.parse.urlsplit(url)
-        origin = f"{parts.scheme}://{parts.netloc}"
-        headers[device_credential.HEADER] = DEVICES.credential(
-            origin, lambda method, path, body: request(method, f"{origin}/api/v1{path}", body, device=False))
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, method=method, data=data, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=20, context=tls_context()) as response:
-            return response.status, response.read().decode()
-    except urllib.error.HTTPError as error:
-        return error.code, error.read().decode()
-
-
-def wait_for_server(deployment: Deployment, seconds: float = 60) -> None:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if running_pid(deployment) is None:
-            raise Failed(f"{deployment.name} exited; see {deployment.dir / 'server.log'}")
-        try:
-            if request("GET", f"https://{deployment.domain}/api/v1/health", device=False)[0] == 204:
-                return
-        except (urllib.error.URLError, ConnectionError, TimeoutError):
-            pass
-        time.sleep(1)
-    raise Failed(f"{deployment.name} did not come up within {seconds:.0f} s; see {deployment.dir / 'server.log'}")
-
-
 def bin_of(deployment: Deployment) -> Path:
     """The build a deployment runs: the one `up` was given for it, or `target/debug`."""
     chosen = deployment.dir / "bin"
     return Path(chosen.read_text().strip()) if chosen.exists() else BIN
 
 
-# The servers this run started, which it must wait for when it stops them.
-STARTED: dict[str, subprocess.Popen] = {}
+# Each deployment's stack, made once a run, after `up` has recorded the build it runs.
+STACKS: dict[str, Stack] = {}
 
 
-def start_server(deployment: Deployment, extra_env: dict[str, str] | None = None) -> None:
-    say(f"starting {deployment.name} at https://{deployment.domain}")
-    cert, key = issue(deployment.host)
-    log = open(deployment.dir / "server.log", "a")
-    process = subprocess.Popen(
-        [str(bin_of(deployment) / "aspen-chat-server"), "--port", str(deployment.port),
-         "--listen-addr", "::1", "--listen-addr", "127.0.0.1",
-         "--key", str(key), "--cert", str(cert)],
-        cwd=deployment.dir, env={**clean_env(), **(extra_env or {})}, stdout=log, stderr=subprocess.STDOUT,
-        start_new_session=True,
-    )
-    STARTED[deployment.name] = process
-    pid_file(deployment).write_text(str(process.pid))
+def stack_of(deployment: Deployment) -> Stack:
+    if deployment.name not in STACKS:
+        web_client, _ = built_or_stand_in(WORK / "web-client")
+        STACKS[deployment.name] = Stack(
+            bin_of(deployment), f"dev_{deployment.name}",
+            Ports(nats=deployment.nats_port, api=deployment.port, voice=0, api_metrics=deployment.metrics_port,
+                  voice_metrics=0, rtc_min=0, rtc_max=0, transfer=0, relay_min=0, relay_max=0,
+                  valkey=deployment.valkey_port),
+            SETTINGS, public_host=deployment.host, web_client=web_client, detached=deployment.dir, voice=False,
+            tls=issue(deployment.host), listen=("::1", "127.0.0.1"),
+        )
+    return STACKS[deployment.name]
 
 
-def stop_server(deployment: Deployment) -> None:
-    pid = running_pid(deployment)
-    if pid is None:
-        return
-    say(f"stopping {deployment.name}")
-    os.kill(pid, signal.SIGINT)
-    started = STARTED.pop(deployment.name, None)
-    if started is not None:
-        try:
-            started.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            started.kill()
-            started.wait()
-    else:
-        for _ in range(100):
-            if running_pid(deployment) is None:
-                break
-            time.sleep(0.1)
-        else:
-            os.kill(pid, signal.SIGKILL)
-    pid_file(deployment).unlink(missing_ok=True)
+def running_pid(deployment: Deployment) -> int | None:
+    """The pid of `deployment`'s server, while it runs."""
+    return stack_of(deployment).running("api")
+
+
+def tls_context():
+    return stack_of(ALPHA).tls
+
+
+def request(method: str, url: str, body: dict | None = None, token: str | None = None,
+            device: bool = True) -> tuple[int, str]:
+    """`url` is one of the two deployments'. Without `token`, presents a device credential of
+    that deployment unless `device` is off."""
+    host = urllib.parse.urlsplit(url).netloc
+    deployment = next((d for d in DEPLOYMENTS if d.domain == host), None)
+    if deployment is None:
+        raise Failed(f"{url} is neither deployment's")
+    return stack_of(deployment).request(method, url, body, token, device=device)
 
 
 def restart(deployment: Deployment, extra_env: dict[str, str] | None = None) -> None:
     """Starts `deployment` again, with `extra_env` laid over its configuration."""
-    stop_server(deployment)
-    start_server(deployment, extra_env)
-    wait_for_server(deployment)
-
-
-def start_shared_services() -> None:
-    """Starts the docker-compose PostgreSQL and SeaweedFS both deployments use, and waits for them."""
-    say("starting the database and SeaweedFS")
-    run("docker", "compose", "up", "-d", "database", "seaweedfs", cwd=REPO, check=True)
-    deadline = time.monotonic() + 90
-    while run("docker", "compose", "exec", "-T", "database", "pg_isready", "-U", "postgres", cwd=REPO).returncode != 0:
-        if time.monotonic() > deadline:
-            raise Failed("PostgreSQL did not come up within 90 s")
-        time.sleep(1)
-    while True:
-        try:
-            urllib.request.urlopen("http://127.0.0.1:8333/", timeout=5)
-            break
-        except urllib.error.HTTPError:
-            break
-        except OSError:
-            if time.monotonic() > deadline:
-                raise Failed("SeaweedFS's S3 did not come up within 90 s")
-            time.sleep(1)
+    say(f"restarting {deployment.name}")
+    stack_of(deployment).restart_api(extra_env)
 
 
 def up(args: argparse.Namespace) -> None:
     if args.start_services:
-        start_shared_services()
-    chosen = {}
+        say("starting the database and SeaweedFS")
+        start_services()
+        wait_for_services()
     for deployment, given in [(ALPHA, args.alpha_bin), (BETA, args.beta_bin)]:
         deployment.dir.mkdir(parents=True, exist_ok=True)
-        bins = Path(given).resolve() if given is not None else BIN
-        for name in ["aspen-chat-server", "aspen-migrate"]:
-            if not (bins / name).exists():
-                raise Failed(f"{bins / name} does not exist; run `cargo build` first")
+        bins = Path(given).resolve() if given is not None else BIN.resolve()
+        program = stack_of(deployment).running_program("api")
         # A running server stays the build it was started from, so recording another for it
         # would migrate its database with that one's migrator and have `check` take it for it.
-        if running_pid(deployment) is not None and bin_of(deployment).resolve() != bins.resolve():
+        if program is not None and program.parent != bins:
             raise Failed(
-                f"{deployment.name} is running the build in {bin_of(deployment)}, not {bins}: "
+                f"{deployment.name} is running the build in {program.parent}, not {bins}: "
                 f"run `{sys.argv[0]} down` first, then `up` with the builds to run"
             )
-        chosen[deployment.name] = bins
-    for deployment in DEPLOYMENTS:
-        (deployment.dir / "bin").write_text(str(chosen[deployment.name]))
-    make_certificates()
-    for deployment in DEPLOYMENTS:
-        start_services(deployment)
-        write_config(deployment)
-        if psql(f"SELECT 1 FROM pg_database WHERE datname = '{deployment.database}'") != "1":
-            say(f"making the database {deployment.database}")
-            psql(f"CREATE DATABASE {deployment.database}")
-        migrated = run(str(bin_of(deployment) / "aspen-migrate"), "up", cwd=deployment.dir, env=clean_env())
-        if migrated.returncode != 0:
-            raise Failed(f"migrating {deployment.name} failed: {migrated.stderr[-1000:]}")
-        terminal(deployment, "settings", "set", *deployment.gates)
+        (deployment.dir / "bin").write_text(str(bins))
+    STACKS.clear()
+    if not built_or_stand_in(WORK / "web-client")[1]:
+        say("the deployments serve a stand-in web client; `pnpm build` in client/ for the real one")
     for deployment in DEPLOYMENTS:
         if running_pid(deployment) is not None:
             say(f"{deployment.name} is already running")
-            continue
-        start_server(deployment)
-    for deployment in DEPLOYMENTS:
-        wait_for_server(deployment)
+        else:
+            say(f"starting {deployment.name} at https://{deployment.domain}")
+        stack_of(deployment).start()
+        terminal(deployment, "settings", "set", *deployment.gates)
     say("both deployments are up:")
     for deployment in DEPLOYMENTS:
-        print(f"  https://{deployment.domain}  log {deployment.dir / 'server.log'}")
+        print(f"  https://{deployment.domain}  log {deployment.dir / 'api.log'}")
     print(f"  trust {CA} to reach them from elsewhere")
 
 
 def down(args: argparse.Namespace) -> None:
     for deployment in DEPLOYMENTS:
-        stop_server(deployment)
-        for container in deployment.containers:
-            run("docker", "rm", "-f", container)
+        say(f"stopping {deployment.name}")
+        stack_of(deployment).stop(drop=args.drop)
         if args.drop:
-            say(f"dropping the database {deployment.database}")
-            psql(f"DROP DATABASE IF EXISTS {deployment.database}")
+            say(f"dropped the database {deployment.database}")
 
 
 def terminal(deployment: Deployment, *args: str) -> str:
     """Runs an operator command on `deployment` and returns what it printed."""
-    done = run(str(bin_of(deployment) / "aspen-chat-server"), *args, cwd=deployment.dir, env=clean_env())
-    if done.returncode != 0:
-        raise Failed(f"`{' '.join(args)}` on {deployment.name} failed: {done.stderr[-1000:]}")
-    return done.stdout
+    try:
+        return stack_of(deployment).command(*args)
+    except Failed as failure:
+        raise Failed(f"on {deployment.name}: {failure}") from None
 
 
 def api(deployment: Deployment, method: str, path: str, body: dict | None = None, token: str | None = None,

@@ -30,6 +30,11 @@ keeping its files in its data directory, and needing no service. A check of what
 deployment has says so and checks nothing there (the permissions check's Valkey losing presence
 keys, the smoke check's `estimate-capacity`).
 
+A stack is the check's alone and gone when it ends, unless it is detached: then it keeps its files
+in a directory it is given, runs its processes in sessions of their own with each one's pid recorded
+there, and is left running, for a later program to find and stop. `dev_federation.py`'s deployments
+are detached stacks.
+
 ### Before any check
 
 - Build every binary the stack runs, as CI's `servers` job does; a bare `cargo build` builds only

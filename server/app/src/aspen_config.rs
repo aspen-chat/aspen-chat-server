@@ -1856,8 +1856,6 @@ mod tests {
             value(compose, "AWS_SECRET_ACCESS_KEY="),
             value("scripts/stack.py", "S3_ACCESS_KEY ="),
             value("scripts/stack.py", "S3_SECRET_KEY ="),
-            value("scripts/dev_federation.py", "S3_ACCESS_KEY ="),
-            value("scripts/dev_federation.py", "S3_SECRET_KEY ="),
         ] {
             assert!(DEVELOPMENT_S3_KEYS.contains(&&*key), "{key}");
         }

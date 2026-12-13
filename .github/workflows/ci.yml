@@ -1437,7 +1437,7 @@ jobs:
         run: python3 scripts/dev_push.py
       - name: Server logs
         if: failure()
-        run: tail -n 200 target/dev-federation/*/server.log
+        run: tail -n 200 target/dev-federation/*/api.log
 
   deploy-configurations:
     name: Deployment configurations — OpenTofu tests
