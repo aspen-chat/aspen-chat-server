@@ -332,7 +332,7 @@ federationOfferChanged: "El servidor no ofrece una llave nueva, o una distinta d
 federationArrivalsLimit: "Hoy ya se unieron a este servidor %{max} personas de %{domain}, el máximo que acepta de un mismo servidor por día. Intenta de nuevo mañana, o pide a los administradores de este servidor que suban el límite."
 federationNoAnswer: "No se pudo contactar a %{domain}. Puede estar fuera de servicio: intenta más tarde y revisa que se sirva por HTTPS en https://%{domain}."
 federationNoDocument: "%{domain} respondió %{status} para https://%{domain}/.well-known/aspen. Puede que Aspen no esté corriendo ahí, o que sus administradores no le hayan dado una public_url https en su aspen.toml."
-federationDocumentInvalid: "El documento de %{domain} no nombra ninguna llave que este servidor pueda usar. Puede que use una versión mucho más nueva de Aspen, o que su documento esté dañado."
+federationDocumentInvalid: "El documento de %{domain} no nombra ninguna llave que este servidor pueda usar. Puede que use una versión de Aspen cuyas llaves son solo Ed25519, o una mucho más nueva, o que su documento esté dañado. Sus administradores tienen que actualizarlo o reparar su documento."
 federationNotFound: "No se encontró %{domain} en el DNS. Revisa que esté bien escrito y que sus registros DNS estén publicados."
 federationPrivateAddress: "%{domain} resuelve solo a direcciones de red privadas o locales, a las que este servidor no llama: los demás servidores deben ser accesibles desde la internet pública. (Para probar la federación en una sola máquina, consulta allow_private_addresses en [federation.development].)"
 federationConnectionRefused: "%{domain} rechazó la conexión. Puede que Aspen no esté corriendo ahí, o no en el puerto que indica el dominio."

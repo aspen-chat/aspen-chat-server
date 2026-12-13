@@ -49,7 +49,7 @@ The same pass refreshes other deployments' documents and prunes unused ones; see
 
 ### Limits
 
-- Each request names at most `MAX_USERS` (128) users, so that it and its answer fit within the 16
+- Each request names at most `MAX_USERS` (128) users, so that it and its answer fit within the 24
   KiB a statement may be (`jws::MAX_LENGTH`).
 - An answer's body is read no further than that.
 - A home that keeps failing is left alone for a while, the wait doubling up to an interval. Its

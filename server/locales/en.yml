@@ -332,7 +332,7 @@ federationOfferChanged: "The deployment offers no new key, or a different one th
 federationArrivalsLimit: "%{max} people from %{domain} have already joined this deployment today, the most it takes from one deployment in a day. Try again tomorrow, or ask this deployment's administrators to raise the limit."
 federationNoAnswer: "%{domain} could not be reached. It may be down: try again later, and check it is served over HTTPS at https://%{domain}."
 federationNoDocument: "%{domain} answered %{status} for https://%{domain}/.well-known/aspen. Aspen may not be running there, or its administrators have not given it an https public_url in its aspen.toml."
-federationDocumentInvalid: "%{domain}'s document names no key this server can use. It may run a much newer version of Aspen, or its document is damaged."
+federationDocumentInvalid: "%{domain}'s document names no key this server can use. It may run a version of Aspen whose keys are Ed25519 alone, or a much newer one, or its document is damaged. Its administrators need to upgrade it or repair its document."
 federationNotFound: "%{domain} could not be found in DNS. Check the spelling, and that its DNS records are published."
 federationPrivateAddress: "%{domain} resolves only to private or local network addresses, which this server does not call: other servers must be reachable on the public internet. (For trying federation on one machine, see [federation.development] allow_private_addresses.)"
 federationConnectionRefused: "%{domain} refused the connection. Aspen may not be running there, or not on the port the domain names."

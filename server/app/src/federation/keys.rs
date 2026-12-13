@@ -11,11 +11,9 @@
 use crate::FederationKeyId;
 use crate::context::GlobalServerContext;
 use crate::federation::protocol::{Protocol, Software};
-use crate::federation::{Domain, jws, own_domain};
+use crate::federation::{Domain, composite, jws, own_domain};
 use crate::federation::{Gate, MigrationRules};
 use aspen_schema::federation_key;
-use aws_lc_rs::rand::SystemRandom;
-use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Duration, Utc};
@@ -52,11 +50,18 @@ pub struct PublicKey {
 /// The key this deployment signs with now.
 pub struct SigningKey {
     pub id: FederationKeyId,
-    pub pair: Ed25519KeyPair,
+    pub pair: composite::KeyPair,
 }
 
-/// A key's fingerprint as people compare them: `SHA256:` and the digest of its 32 bytes in
-/// base64, as SSH shows keys.
+impl SigningKey {
+    /// Signs `claims` as a statement of kind `typ`.
+    pub fn sign<T: Serialize>(&self, typ: &str, claims: &T) -> crate::Result<String> {
+        jws::sign(typ, self.id, &self.pair, claims).map_err(key_error)
+    }
+}
+
+/// A key's fingerprint as people compare them: `SHA256:` and the digest of its bytes (both
+/// halves of the [`composite`] key) in base64, as SSH shows keys.
 pub fn fingerprint(public_key: &[u8]) -> String {
     format!(
         "SHA256:{}",
@@ -70,11 +75,11 @@ fn key_error(error: impl std::fmt::Display) -> crate::Error {
     )))
 }
 
-/// A new key: its id, PKCS #8 document, and public key, and the pair to sign with.
-fn new_key() -> crate::Result<(FederationKeyId, Vec<u8>, Ed25519KeyPair)> {
-    let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).map_err(key_error)?;
-    let pair = Ed25519KeyPair::from_pkcs8(document.as_ref()).map_err(key_error)?;
-    Ok((FederationKeyId::new(), document.as_ref().to_vec(), pair))
+/// A new key: its id, its private key ([`composite::PRIVATE_KEY_LEN`] bytes), and the pair to
+/// sign with.
+fn new_key() -> crate::Result<(FederationKeyId, Vec<u8>, composite::KeyPair)> {
+    let (private_key, pair) = composite::KeyPair::generate().map_err(key_error)?;
+    Ok((FederationKeyId::new(), private_key, pair))
 }
 
 /// Makes this deployment's key when it has none, as its first server starts. Servers starting
@@ -93,7 +98,7 @@ pub async fn ensure_key(conn: &mut AsyncPgConnection) -> crate::Result<()> {
         .values((
             federation_key::id.eq(id),
             federation_key::private_key.eq(private_key),
-            federation_key::public_key.eq(pair.public_key().as_ref()),
+            federation_key::public_key.eq(pair.public_key()),
         ))
         .on_conflict_do_nothing()
         .execute(conn)
@@ -119,9 +124,8 @@ pub async fn signing_key(conn: &mut AsyncPgConnection) -> crate::Result<Option<S
         .await
         .optional()?;
     found
-        .map(|(id, document)| {
-            // Accepts version 1 documents, which carry no public key, as well as version 2.
-            let pair = Ed25519KeyPair::from_pkcs8_maybe_unchecked(&document).map_err(key_error)?;
+        .map(|(id, private_key)| {
+            let pair = composite::KeyPair::from_private_key(&private_key).map_err(key_error)?;
             Ok(SigningKey { id, pair })
         })
         .transpose()
@@ -156,7 +160,7 @@ pub async fn rotate_key(
     rotation: Rotation,
 ) -> crate::Result<PublicKey> {
     let (id, private_key, pair) = new_key()?;
-    let public_key = pair.public_key().as_ref().to_vec();
+    let public_key = pair.public_key().to_vec();
     let handover = match rotation {
         Rotation::Compromised => None,
         Rotation::Planned => {
@@ -164,17 +168,15 @@ pub async fn rotate_key(
             let outgoing = signing_key(conn)
                 .await?
                 .ok_or_else(|| key_error("there is no key to hand over from"))?;
-            Some(jws::sign(
+            Some(outgoing.sign(
                 HANDOVER_TYPE,
-                outgoing.id,
-                &outgoing.pair,
                 &Handover {
                     iss: domain.clone(),
                     key: id,
                     public_key: URL_SAFE_NO_PAD.encode(&public_key),
                     iat: Utc::now().timestamp(),
                 },
-            ))
+            )?)
         }
     };
     conn.transaction(|conn| {
@@ -239,7 +241,10 @@ pub struct DocumentKey {
 )]
 #[serde(rename_all = "camelCase")]
 pub enum KeyAlgorithm {
-    Ed25519,
+    /// ML-DSA-65 and Ed25519 together, as RFC 10073 composes them (`spec/federation.md`); the
+    /// statements such a key signs name it as their `alg` too.
+    #[serde(rename = "ML-DSA-65-Ed25519")]
+    MlDsa65Ed25519,
     /// An algorithm another deployment publishes that this one does not know, as a newer one
     /// may; such a key is never used.
     #[serde(other)]
@@ -269,7 +274,7 @@ impl From<PublicKey> for DocumentKey {
     fn from(key: PublicKey) -> Self {
         DocumentKey {
             id: key.id,
-            algorithm: KeyAlgorithm::Ed25519,
+            algorithm: KeyAlgorithm::MlDsa65Ed25519,
             public_key: URL_SAFE_NO_PAD.encode(&key.public_key),
             created_at: key.created_at,
             retired_at: key.retired_at,
@@ -319,20 +324,21 @@ pub async fn document(state: &GlobalServerContext) -> crate::Result<Option<Deplo
     }))
 }
 
-/// The current key a document presents: its first, which must be Ed25519 and 32 bytes.
+/// The current key a document presents: its first, which must be of
+/// [`KeyAlgorithm::MlDsa65Ed25519`] and [`composite::PUBLIC_KEY_LEN`] bytes.
 pub fn current_of(document: &DeploymentDocument) -> Option<Vec<u8>> {
     // Called as a slice method: diesel's query traits in scope also have a `first`.
     <[DocumentKey]>::first(&document.keys).and_then(decode_key)
 }
 
 fn decode_key(key: &DocumentKey) -> Option<Vec<u8>> {
-    if key.algorithm != KeyAlgorithm::Ed25519 {
-        return None;
+    match key.algorithm {
+        KeyAlgorithm::MlDsa65Ed25519 => URL_SAFE_NO_PAD
+            .decode(&key.public_key)
+            .ok()
+            .filter(|bytes| bytes.len() == composite::PUBLIC_KEY_LEN),
+        KeyAlgorithm::Unknown => None,
     }
-    URL_SAFE_NO_PAD
-        .decode(&key.public_key)
-        .ok()
-        .filter(|bytes| bytes.len() == 32)
 }
 
 /// The document's current key, when a chain of handovers in it leads there from `pinned`, each
@@ -391,15 +397,18 @@ mod tests {
     /// A document whose keys were made in turn, each handed over from the one before when
     /// `planned` says so for it.
     fn chain(planned: &[bool]) -> (DeploymentDocument, Vec<Vec<u8>>) {
-        let domain = Domain::parse("b.example").unwrap();
-        let mut pairs: Vec<(FederationKeyId, Ed25519KeyPair)> = Vec::new();
+        chain_of(Domain::parse("b.example").unwrap(), planned)
+    }
+
+    fn chain_of(domain: Domain, planned: &[bool]) -> (DeploymentDocument, Vec<Vec<u8>>) {
+        let mut pairs: Vec<(FederationKeyId, composite::KeyPair)> = Vec::new();
         let mut keys = Vec::new();
         for (index, handed_over) in std::iter::once(false)
             .chain(planned.iter().copied())
             .enumerate()
         {
             let (id, _, pair) = new_key().unwrap();
-            let public_key = URL_SAFE_NO_PAD.encode(pair.public_key().as_ref());
+            let public_key = URL_SAFE_NO_PAD.encode(pair.public_key());
             let handover = (handed_over && index > 0).then(|| {
                 let (outgoing_id, outgoing) = &pairs[index - 1];
                 jws::sign(
@@ -413,10 +422,11 @@ mod tests {
                         iat: 0,
                     },
                 )
+                .unwrap()
             });
             keys.push(DocumentKey {
                 id,
-                algorithm: KeyAlgorithm::Ed25519,
+                algorithm: KeyAlgorithm::MlDsa65Ed25519,
                 public_key,
                 created_at: Utc::now(),
                 retired_at: None,
@@ -426,7 +436,7 @@ mod tests {
         }
         let publics = pairs
             .iter()
-            .map(|(_, pair)| pair.public_key().as_ref().to_vec())
+            .map(|(_, pair)| pair.public_key().to_vec())
             .collect();
         keys.reverse();
         let open = Gates {
@@ -531,6 +541,34 @@ mod tests {
         assert_eq!(follow_handovers(&document, &keys[4]), None);
     }
 
+    /// The most keys a document is read for, each handed over from the one before, under the
+    /// longest domain there can be: a 253-byte name and a five-digit port.
+    #[test]
+    fn the_largest_document_is_read_whole() {
+        let label = |c: char, n: usize| std::iter::repeat_n(c, n).collect::<String>();
+        let domain = Domain::parse(&format!(
+            "{}.{}.{}.{}:65535",
+            label('a', 63),
+            label('b', 63),
+            label('c', 63),
+            label('d', 61)
+        ))
+        .unwrap();
+        let (mut document, keys) = chain_of(domain, &[true; MAX_DOCUMENT_KEYS - 1]);
+        document.software = Some(Software::ours());
+        let bytes = serde_json::to_vec(&document).unwrap();
+        assert!(
+            bytes.len() + 16 * 1024 <= crate::federation::fetch::MAX_DOCUMENT_BYTES,
+            "{} bytes",
+            bytes.len()
+        );
+        let read: DeploymentDocument = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            follow_handovers(&read, &keys[0]),
+            Some(keys[MAX_DOCUMENT_KEYS - 1].clone())
+        );
+    }
+
     #[test]
     fn a_handover_for_another_domain_is_not_followed() {
         let (mut document, keys) = chain(&[true]);
@@ -552,19 +590,55 @@ mod tests {
         assert_eq!(document.protocol.version, 7);
     }
 
+    /// The first documents name no protocol and an Ed25519 key, which is never used.
     #[test]
-    fn the_first_documents_still_read() {
+    fn the_first_documents_still_read_and_their_ed25519_keys_are_not_used() {
         let document: DeploymentDocument = serde_json::from_str(include_str!(
             "../../../../spec/fixtures/federation/document-v1.json"
         ))
         .unwrap();
         assert_eq!(document.protocol, Protocol::default());
-        assert!(current_of(&document).is_some());
+        assert_eq!(document.keys[0].algorithm, KeyAlgorithm::Unknown);
+        assert_eq!(current_of(&document), None);
+    }
+
+    #[test]
+    fn a_key_is_used_only_when_it_is_whole() {
+        let (_, pair) = composite::KeyPair::generate().unwrap();
+        let key = |algorithm, bytes: &[u8]| DocumentKey {
+            id: FederationKeyId::new(),
+            algorithm,
+            public_key: URL_SAFE_NO_PAD.encode(bytes),
+            created_at: Utc::now(),
+            retired_at: None,
+            handover: None,
+        };
+        let public = pair.public_key();
+        assert_eq!(
+            decode_key(&key(KeyAlgorithm::MlDsa65Ed25519, public)),
+            Some(public.to_vec())
+        );
+        assert_eq!(decode_key(&key(KeyAlgorithm::Unknown, public)), None);
+        let short = &public[..composite::PUBLIC_KEY_LEN - 1];
+        assert_eq!(decode_key(&key(KeyAlgorithm::MlDsa65Ed25519, short)), None);
+        let ed25519_alone = &public[composite::PUBLIC_KEY_LEN - 32..];
+        assert_eq!(
+            decode_key(&key(KeyAlgorithm::MlDsa65Ed25519, ed25519_alone)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_documents_algorithm_is_the_one_its_statements_name() {
+        assert_eq!(
+            serde_json::to_value(KeyAlgorithm::MlDsa65Ed25519).unwrap(),
+            serde_json::Value::from(jws::ALGORITHM)
+        );
     }
 
     #[test]
     fn fingerprints_look_like_ssh_ones() {
-        let print = fingerprint(&[0u8; 32]);
+        let print = fingerprint(&[0u8; composite::PUBLIC_KEY_LEN]);
         assert!(print.starts_with("SHA256:"));
         assert_eq!(print.len(), "SHA256:".len() + 43);
     }

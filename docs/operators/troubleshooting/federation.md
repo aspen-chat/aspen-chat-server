@@ -12,7 +12,10 @@ See also [Federation](../federation/index.md) for setting it up.
 - it timed out;
 - its certificate is expired, not yet valid, for another name, or not from a public authority;
 - it redirected;
-- it served something that is not an Aspen document.
+- it served something that is not an Aspen document;
+- its document names no key this deployment can use: its current key must be ML-DSA-65 and Ed25519
+  together (`ML-DSA-65-Ed25519`), so a deployment running a version of Aspen that signs with Ed25519
+  alone is refused until it upgrades.
 
 **What to do:** each detail says whose it is to fix.
 

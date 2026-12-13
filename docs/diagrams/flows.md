@@ -99,7 +99,7 @@ sequenceDiagram
 
     C->>H: POST /api/v1/auth/assertions {audience}
     H->>H: emigration gate for the audience
-    H-->>C: assertion: compact JWS (EdDSA), two minutes of life
+    H-->>C: assertion: compact JWS (ML-DSA-65-Ed25519), two minutes of life
     C->>X: POST /api/v1/auth/federated-sign-in
     X->>X: immigration gate for the issuer
     opt key not yet pinned, or the signature fails once

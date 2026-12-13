@@ -77,7 +77,8 @@ pub async fn contact_verifying<T>(
     Ok((listed, outcome, verified))
 }
 
-/// `domain`'s document as it is now, which must name `domain` and present an Ed25519 key.
+/// `domain`'s document as it is now, which must name `domain` and present a key this
+/// deployment can use (`keys::current_of`).
 pub async fn fetch_document(
     config: &FederationConfig,
     client: &reqwest::Client,
@@ -92,7 +93,7 @@ pub async fn fetch_document(
 }
 
 /// Whether a document fetched for `domain` is one: it names `domain`, and its current key is
-/// an Ed25519 key.
+/// one this deployment can use: ML-DSA-65 and Ed25519 together, whole.
 fn check_document(domain: &Domain, document: &DeploymentDocument) -> crate::Result<()> {
     if document.domain != *domain {
         return Err(crate::Error::DeploymentUnreachable(t!(
@@ -242,19 +243,19 @@ async fn record_key(
 mod tests {
     use super::*;
     use crate::FederationKeyId;
-    use crate::federation::Gate;
     use crate::federation::keys::{DocumentKey, Gates, KeyAlgorithm};
+    use crate::federation::{Gate, composite};
     use base64::Engine as _;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
     #[test]
-    fn a_document_must_name_its_own_domain_and_an_ed25519_key() {
+    fn a_document_must_name_its_own_domain_and_a_whole_composite_key() {
         let domain = Domain::parse("b.example").unwrap();
         let document = |named: &str, key: &str| DeploymentDocument {
             domain: Domain::parse(named).unwrap(),
             keys: vec![DocumentKey {
                 id: FederationKeyId::new(),
-                algorithm: KeyAlgorithm::Ed25519,
+                algorithm: KeyAlgorithm::MlDsa65Ed25519,
                 public_key: key.to_string(),
                 created_at: Utc::now(),
                 retired_at: None,
@@ -271,10 +272,12 @@ mod tests {
             protocol: Default::default(),
             software: None,
         };
-        let key = URL_SAFE_NO_PAD.encode([7u8; 32]);
+        let key = URL_SAFE_NO_PAD.encode([7u8; composite::PUBLIC_KEY_LEN]);
         assert!(check_document(&domain, &document("b.example", &key)).is_ok());
         assert!(check_document(&domain, &document("c.example", &key)).is_err());
-        let short = URL_SAFE_NO_PAD.encode([7u8; 31]);
+        let short = URL_SAFE_NO_PAD.encode([7u8; composite::PUBLIC_KEY_LEN - 1]);
         assert!(check_document(&domain, &document("b.example", &short)).is_err());
+        let ed25519_alone = URL_SAFE_NO_PAD.encode([7u8; 32]);
+        assert!(check_document(&domain, &document("b.example", &ed25519_alone)).is_err());
     }
 }

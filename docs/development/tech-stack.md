@@ -20,9 +20,9 @@ is built on are in the [client README](../../client/README.md), and the librarie
 - **TLS:** rustls (the certificate given with `--cert` and `--key`, which `scripts/dev_ca.py` issues
   for development from an authority of its own); PostgreSQL over TLS through OpenSSL
   (`postgres-openssl`, as libpq does), every other service over rustls
-- **Signatures and keys:** `aws-lc-rs`, the crypto rustls uses too (Ed25519 federation keys and
-  compact JWS with EdDSA, join-token keys, Web Push's ECDH, HKDF, AES-GCM, and VAPID signatures, and
-  the voice server's DTLS and SRTP through `str0m`)
+- **Signatures and keys:** `aws-lc-rs`, the crypto rustls uses too (federation keys of ML-DSA-65 and
+  Ed25519 together and the compact JWS they sign, join-token keys, Web Push's ECDH, HKDF, AES-GCM,
+  and VAPID signatures, and the voice server's DTLS and SRTP through `str0m`)
 - **Email:** `lettre` over SMTP, written from `askama` templates (`server/templates/email/`), with
   `chrono-tz` for each digest's time zone; see [Email](../architecture/email/index.md)
 - **Search:** PostgreSQL full-text search, with `icu_segmenter` (ICU4X, its data compiled in)

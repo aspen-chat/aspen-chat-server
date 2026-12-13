@@ -31,8 +31,9 @@ three.
 
 ## The assertion
 
-An assertion is a compact JWS with EdDSA (`app::federation::jws`, RFC 7515 and 8037). Each kind of
-statement has its own `typ`. It holds:
+An assertion is a compact JWS signed with the deployment's key, ML-DSA-65 and Ed25519 together
+(`app::federation::jws`, RFC 7515; see [Identity and keys](identity-and-keys.md#the-key)). Each kind
+of statement has its own `typ`. It holds:
 
 - the home;
 - the audience;

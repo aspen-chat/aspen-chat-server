@@ -112,7 +112,8 @@ Calls go through `app::federation::fetch`. They:
 - are HTTPS only;
 - follow no redirect;
 - time out after ten seconds;
-- read at most 64 KiB;
+- read at most 256 KiB of a document (`fetch::MAX_DOCUMENT_BYTES`), which holds the sixteen keys
+  read, each with a handover, at about 171 KiB;
 - connect only to public addresses.
 
 ### Public addresses only

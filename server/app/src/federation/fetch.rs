@@ -10,8 +10,11 @@ use std::time::Duration;
 
 /// How long one call to another deployment may take, connecting included.
 const TIMEOUT: Duration = Duration::from_secs(10);
-/// The largest document read from another deployment.
-const MAX_DOCUMENT_BYTES: usize = 64 * 1024;
+/// The largest document read from another deployment. One listing the most keys read
+/// (`keys::MAX_DOCUMENT_KEYS`), each handed over from the one before, takes about 171 KiB:
+/// a key's public half is 2,646 bytes in base64url and its handover 8,616 with the longest
+/// domain.
+pub(crate) const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
 
 /// The client every call to another deployment is made with, built once per process from
 /// `[federation]`. It fails only on an unreadable development certificate.
