@@ -1,6 +1,11 @@
 import type { VoiceParticipantState } from "@aspen/protocol";
 import { describe, expect, it } from "vitest";
-import { VOICE_LIST_LIMIT, visibleParticipants } from "./voiceList";
+import {
+  CALL_TILES_LIMIT,
+  tiledParticipants,
+  VOICE_LIST_LIMIT,
+  visibleParticipants,
+} from "./voiceList";
 
 function person(n: number, lastSpokeAt: number | null): VoiceParticipantState {
   return {
@@ -62,5 +67,31 @@ describe("visibleParticipants", () => {
         .slice(0, 2)
         .map((p) => p.user),
     ).toEqual(["a", "b"]);
+  });
+});
+
+describe("tiledParticipants", () => {
+  const nobody = (): boolean => false;
+
+  it("tiles everyone, in their order, up to the limit", () => {
+    const few = [person(3, 9), person(1, null), person(2, 4)];
+    expect(tiledParticipants(few, nobody).map((p) => p.user)).toEqual(["u3", "u1", "u2"]);
+  });
+
+  it("past the limit tiles the watched, then the latest speakers, in the call's order", () => {
+    const many = Array.from({ length: 500 }, (_, i) => person(i, i < 300 ? null : i));
+    const watched = new Set(["u5", "u7"]);
+    const shown = tiledParticipants(many, (user) => watched.has(user));
+    expect(shown).toHaveLength(CALL_TILES_LIMIT);
+    expect(shown.slice(0, 2).map((p) => p.user)).toEqual(["u5", "u7"]);
+    // The rest are the latest to speak, kept in the call's order rather than by who spoke last.
+    const latest = many.slice(500 - (CALL_TILES_LIMIT - 2)).map((p) => p.user);
+    expect(shown.slice(2).map((p) => p.user)).toEqual(latest);
+  });
+
+  it("tiles no more than the limit when more are watched than it holds", () => {
+    const many = Array.from({ length: CALL_TILES_LIMIT + 10 }, (_, i) => person(i, null));
+    const shown = tiledParticipants(many, () => true);
+    expect(shown.map((p) => p.user)).toEqual(many.slice(0, CALL_TILES_LIMIT).map((p) => p.user));
   });
 });

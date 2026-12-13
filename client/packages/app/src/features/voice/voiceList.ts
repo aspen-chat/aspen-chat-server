@@ -38,3 +38,36 @@ export function visibleParticipants(
     .sort((a, b) => (b.lastSpokeAt ?? -Infinity) - (a.lastSpokeAt ?? -Infinity) || joinOrder(a, b))
     .slice(0, limit);
 }
+
+/**
+ * The most participants the call screen draws a tile for: a tile holds a camera's picture, a
+ * phone's native one included, and a call may hold hundreds.
+ */
+export const CALL_TILES_LIMIT = 24;
+
+/**
+ * Who the call screen draws a tile for. Everyone while the call has no more than `limit` people;
+ * past that, those whose camera is watched (`watched`), then the most recent speakers
+ * (`visibleParticipants`), `limit` in all. Either way in the order `participants` has them, so a
+ * tile keeps its place among the others for as long as it is drawn.
+ */
+export function tiledParticipants(
+  participants: readonly VoiceParticipantState[],
+  watched: (user: string) => boolean,
+  limit = CALL_TILES_LIMIT,
+): VoiceParticipantState[] {
+  if (participants.length <= limit) {
+    return [...participants];
+  }
+  const shown = new Set(
+    participants
+      .filter((participant) => watched(participant.user))
+      .slice(0, limit)
+      .map((participant) => participant.user),
+  );
+  const rest = participants.filter((participant) => !shown.has(participant.user));
+  for (const participant of visibleParticipants(rest, limit - shown.size)) {
+    shown.add(participant.user);
+  }
+  return participants.filter((participant) => shown.has(participant.user));
+}

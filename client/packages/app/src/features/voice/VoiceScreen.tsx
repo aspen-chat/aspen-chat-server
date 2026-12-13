@@ -39,6 +39,7 @@ import { CallBar, ShareProblem } from "@/features/voice/CallBar";
 import { ShareControl } from "@/features/voice/ShareControl";
 import { Identity } from "@/features/voice/VoiceParticipants";
 import { ScreenTile } from "@/features/voice/ScreenTile";
+import { tiledParticipants } from "@/features/voice/voiceList";
 import { FilesPanel } from "@/features/voice/FilesPanel";
 import { TransferLinks } from "@/features/voice/TransferLinks";
 import { useMessages } from "@/i18n/context";
@@ -182,6 +183,8 @@ export function CallStage({
       ]
     : [];
   const focused = screens.find((screen) => screen.id === focusedId) ?? screens[0];
+  const tiled = tiledParticipants(voice.participants, (user) => cameraOf(user) !== null);
+  const untiled = voice.participants.length - tiled.length;
   // The picture the system shows as a picture in picture: the focused screen, else the first
   // camera of someone else; never the user's own.
   const pictureInPicture: PictureInPicture | null =
@@ -216,7 +219,8 @@ export function CallStage({
           <PagedCall
             channelId={channel.id}
             screens={screens}
-            participants={voice.participants}
+            participants={tiled}
+            untiled={untiled}
             ringing={ringing}
             cameraOf={cameraOf}
             pictureInPicture={pictureInPicture}
@@ -307,7 +311,7 @@ export function CallStage({
           ) : (
             <div ref={tiles} className="relative">
               <ul className="@container grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-3">
-                {voice.participants.map((participant) => (
+                {tiled.map((participant) => (
                   <ParticipantTile
                     key={participant.user}
                     channelId={channel.id}
@@ -328,6 +332,11 @@ export function CallStage({
                   <RingingTile key={ring.user} userId={ring.user} />
                 ))}
               </ul>
+              {untiled > 0 && (
+                <p className="pt-2 text-center text-sm text-ink-muted">
+                  {format(m.voice.moreParticipants, { count: untiled })}
+                </p>
+              )}
               {inThisCall && <TransferLinks links={call.files.links} container={tiles} />}
             </div>
           )}
@@ -455,14 +464,18 @@ const TILES_PER_PAGE = 4;
 
 /**
  * The call as pages a phone swipes between: each shared screen a page of its own, then the
- * people and those being rung, `TILES_PER_PAGE` to a page. The pages snap, so nothing is ever
- * half shown and nothing moves but between pages; the dots say which page shows, and a screen
- * reader hears the page's number. The transfers under way are drawn over the people's pages.
+ * people tiled (`tiledParticipants`) and those being rung, `TILES_PER_PAGE` to a page, and under
+ * them how many more are in the call. The pages snap, so nothing is ever half shown and nothing
+ * moves but between pages; the dots say which page shows, and a screen reader hears the page's
+ * number. Only the page shown and its neighbours are drawn, the rest standing empty at their
+ * size, so a swipe lands on a page already drawn and a picture's native surface is held only
+ * near the page that may show it. The transfers under way are drawn over the people's pages.
  */
 function PagedCall({
   channelId,
   screens,
   participants,
+  untiled,
   ringing,
   cameraOf,
   pictureInPicture,
@@ -471,6 +484,8 @@ function PagedCall({
   channelId: string;
   screens: readonly Screen[];
   participants: ReturnType<typeof useChannelVoice>["participants"];
+  /** How many in the call have no tile. */
+  untiled: number;
   ringing: ReturnType<typeof useChannelVoice>["rings"];
   cameraOf: (userId: string) => VideoSource | null;
   pictureInPicture: PictureInPicture | null;
@@ -509,6 +524,7 @@ function PagedCall({
     return <p className="py-8 text-center text-ink-muted">{m.voice.nobodyHere}</p>;
   }
   const current = Math.min(page, pages - 1);
+  const drawn = (index: number): boolean => Math.abs(index - current) <= 1;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ul
@@ -524,38 +540,47 @@ function PagedCall({
         }}
         className="flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden [scrollbar-width:none] focus-visible:outline-2 focus-visible:outline-accent"
       >
-        {screens.map((screen) => (
+        {screens.map((screen, index) => (
           <li key={screen.id} className="flex h-full w-full shrink-0 snap-center items-center p-3">
-            <FocusedScreen
-              screen={screen}
-              className="h-full w-full"
-              pictureInPicture={
-                pictureInPicture?.kind === "screen" && pictureInPicture.id === screen.id
-              }
-            />
+            {drawn(index) && (
+              <FocusedScreen
+                screen={screen}
+                className="h-full w-full"
+                pictureInPicture={
+                  pictureInPicture?.kind === "screen" && pictureInPicture.id === screen.id
+                }
+              />
+            )}
           </li>
         ))}
         {peoplePages.map((shown, index) => (
           <li key={`people-${String(index)}`} className="h-full w-full shrink-0 snap-center p-3">
-            <div ref={index === 0 ? tiles : undefined} className="relative h-full">
-              <ul
-                aria-label={m.voice.participantsLabel}
-                className={
-                  "grid h-full gap-3 " +
-                  (shown.length === 1
-                    ? "grid-cols-1 grid-rows-1"
-                    : shown.length === 2
-                      ? "grid-cols-1 grid-rows-2"
-                      : "grid-cols-2 grid-rows-2")
-                }
-              >
-                {shown}
-              </ul>
-              {index === 0 && <TransferLinks links={links} container={tiles} />}
-            </div>
+            {drawn(screens.length + index) && (
+              <div ref={index === 0 ? tiles : undefined} className="relative h-full">
+                <ul
+                  aria-label={m.voice.participantsLabel}
+                  className={
+                    "grid h-full gap-3 " +
+                    (shown.length === 1
+                      ? "grid-cols-1 grid-rows-1"
+                      : shown.length === 2
+                        ? "grid-cols-1 grid-rows-2"
+                        : "grid-cols-2 grid-rows-2")
+                  }
+                >
+                  {shown}
+                </ul>
+                {index === 0 && <TransferLinks links={links} container={tiles} />}
+              </div>
+            )}
           </li>
         ))}
       </ul>
+      {untiled > 0 && (
+        <p className="px-3 text-center text-sm text-ink-muted">
+          {format(m.voice.moreParticipants, { count: untiled })}
+        </p>
+      )}
       {pages > 1 && (
         <div className="flex justify-center gap-1.5 pb-2">
           <span className="sr-only" role="status">
