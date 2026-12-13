@@ -555,7 +555,7 @@ mod tests {
         ))
         .unwrap();
         let (mut document, keys) = chain_of(domain, &[true; MAX_DOCUMENT_KEYS - 1]);
-        document.software = Some(Software::ours());
+        document.software = Some(crate::federation::protocol::our_software());
         let bytes = serde_json::to_vec(&document).unwrap();
         assert!(
             bytes.len() + 16 * 1024 <= crate::federation::fetch::MAX_DOCUMENT_BYTES,
