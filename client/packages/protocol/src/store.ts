@@ -437,6 +437,8 @@ export class RecordStore {
   readonly #myOrder = new Map<string, number>();
   /** The caller's DMs in the order the server listed them, most recently active first. */
   #dmOrder: string[] = [];
+  /** The DMs `#dmOrder` holds, for asking whether one is listed without a pass over it. */
+  readonly #dmListed = new Set<string>();
   /**
    * The cursor of the page of DMs after those listed, the last answer's `nextCursor`: `null`
    * once the server has listed every DM.
@@ -2583,7 +2585,8 @@ export class RecordStore {
         return;
       }
       const older = this.#installRead(messages, options).sort();
-      let ids = older.concat(window.ids.filter((id) => !older.includes(id)));
+      const read = new Set(older);
+      let ids = older.concat(window.ids.filter((id) => !read.has(id)));
       let atLatest = window.atLatest;
       if (ids.length > WINDOW_MAX_MESSAGES) {
         for (const id of ids.slice(WINDOW_MAX_MESSAGES)) {
@@ -2618,7 +2621,8 @@ export class RecordStore {
       if (atLatest) {
         newer.push(...this.#heldAfter(channelId, newer.at(-1) ?? window.ids.at(-1) ?? ""));
       }
-      let ids = window.ids.filter((id) => !newer.includes(id)).concat(newer);
+      const read = new Set(newer);
+      let ids = window.ids.filter((id) => !read.has(id)).concat(newer);
       let hasOlder = window.hasOlder;
       if (ids.length > WINDOW_MAX_MESSAGES) {
         const excess = ids.length - WINDOW_MAX_MESSAGES;
@@ -2944,6 +2948,10 @@ export class RecordStore {
         }
       }
       this.#dmOrder = dms.map((dm) => dm.id);
+      this.#dmListed.clear();
+      for (const dm of dms) {
+        this.#dmListed.add(dm.id);
+      }
       this.#dmActivity.clear();
       this.#dmsCursor = nextCursor;
       for (const dm of dms) {
@@ -2961,8 +2969,9 @@ export class RecordStore {
   appendDms(dms: readonly Channel[], nextCursor: string | null): void {
     this.#batch(() => {
       for (const dm of dms) {
-        if (!this.#dmOrder.includes(dm.id)) {
+        if (!this.#dmListed.has(dm.id)) {
           this.#dmOrder.push(dm.id);
+          this.#dmListed.add(dm.id);
         }
         this.#putChannel(dm);
       }
@@ -3059,6 +3068,7 @@ export class RecordStore {
       this.#myCommunities.clear();
       this.#myOrder.clear();
       this.#dmOrder = [];
+      this.#dmListed.clear();
       this.#dmsCursor = null;
       this.#dmActivity.clear();
       this.#removedChannels.clear();
@@ -4406,7 +4416,7 @@ export class RecordStore {
     }
     if (isDm(channel)) {
       // A DM the listing did not have is new, so newer than everything listed.
-      if (!this.#dmOrder.includes(channel.id) && !this.#dmActivity.has(channel.id)) {
+      if (!this.#dmListed.has(channel.id) && !this.#dmActivity.has(channel.id)) {
         this.#dmActivity.set(channel.id, channel.id);
       }
       this.#touch("dms");
@@ -4739,7 +4749,9 @@ export class RecordStore {
     this.#touch(`channel:${id}`);
     this.#touch(`channelAccess:${id}`);
     if (isDm(channel)) {
-      this.#dmOrder = this.#dmOrder.filter((other) => other !== id);
+      if (this.#dmListed.delete(id)) {
+        this.#dmOrder = this.#dmOrder.filter((other) => other !== id);
+      }
       this.#dmActivity.delete(id);
       this.#touch("dms");
     }
