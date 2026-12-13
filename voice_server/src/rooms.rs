@@ -332,7 +332,11 @@ pub struct Rooms {
     media: Media,
     reporter: Reports,
     relay: Arc<Relay>,
+    /// Each channel's call.
     rooms: Mutex<HashMap<Uuid, Arc<Room>>>,
+    /// The same calls by session, which the API server's commands name. Changed only under
+    /// `rooms`'s lock, so the two always hold the same calls.
+    sessions: Mutex<HashMap<Uuid, Arc<Room>>>,
     /// Which participant each resume secret takes back: its channel and user.
     resumes: Mutex<HashMap<String, (Uuid, Uuid)>>,
     next_connection: AtomicU64,
@@ -358,6 +362,7 @@ impl Rooms {
             reporter,
             relay,
             rooms: Mutex::new(HashMap::new()),
+            sessions: Mutex::new(HashMap::new()),
             resumes: Mutex::new(HashMap::new()),
             next_connection: AtomicU64::new(0),
             next_media: AtomicU64::new(1),
@@ -420,7 +425,8 @@ impl Rooms {
         }
     }
 
-    /// Takes `room` out of the channel's place, unless another has already taken it.
+    /// Takes `room` out of the channel's place, unless another has already taken it, and out of
+    /// its session's.
     fn forget(&self, room: &Arc<Room>) {
         let mut rooms = self.rooms.lock().expect("rooms lock");
         if rooms
@@ -429,6 +435,10 @@ impl Rooms {
         {
             rooms.remove(&room.channel);
         }
+        self.sessions
+            .lock()
+            .expect("sessions lock")
+            .remove(&room.session);
     }
 
     /// Every call this server holds and who is in it, ending with the list of them in each lane
@@ -479,11 +489,10 @@ impl Rooms {
     }
 
     fn room_of_session(&self, session: Uuid) -> Option<Arc<Room>> {
-        self.rooms
+        self.sessions
             .lock()
-            .expect("rooms lock")
-            .values()
-            .find(|room| room.session == session)
+            .expect("sessions lock")
+            .get(&session)
             .cloned()
     }
 
@@ -774,6 +783,10 @@ impl Rooms {
                 transfers: Mutex::new(HashMap::new()),
             });
             rooms.insert(channel, Arc::clone(&room));
+            self.sessions
+                .lock()
+                .expect("sessions lock")
+                .insert(session, Arc::clone(&room));
             room
         };
         tokio::spawn(Self::media_events(

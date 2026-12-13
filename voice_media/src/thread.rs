@@ -165,6 +165,8 @@ fn thread_allocated_bytes() -> Option<u64> {
 }
 
 type SourceKey = (ParticipantId, MediaSource);
+/// How packets reach a connection: the protocol, the local address, and the client's.
+type AddressKey = (Protocol, SocketAddr, SocketAddr);
 /// The sections a connection should hold.
 type Wanted = Vec<Want>;
 
@@ -425,6 +427,16 @@ fn send_on(
     }
 }
 
+/// `Thread::mark`, on the two fields it changes, for a caller that holds others borrowed.
+fn mark_in(marked: &mut Vec<bool>, dirty: &mut Vec<usize>, index: usize) {
+    if marked.len() <= index {
+        marked.resize(index + 1, false);
+    }
+    if !std::mem::replace(&mut marked[index], true) {
+        dirty.push(index);
+    }
+}
+
 struct Thread {
     config: MediaConfig,
     listeners: Vec<Listener>,
@@ -451,7 +463,9 @@ struct Thread {
     /// The timeout each connection last put on the heap, so an unchanged one is not pushed again.
     queued: Vec<Option<Instant>>,
     reported: Vec<bool>,
-    by_addr: HashMap<(Protocol, SocketAddr, SocketAddr), usize>,
+    by_addr: HashMap<AddressKey, usize>,
+    /// The keys of `by_addr` each connection holds, so one removed takes exactly those.
+    paired: Vec<Vec<AddressKey>>,
     by_ufrag: HashMap<String, usize>,
     timers: BinaryHeap<Reverse<(Instant, usize)>>,
     participants: HashMap<ParticipantId, Participant>,
@@ -490,6 +504,7 @@ impl Thread {
             queued: Vec::new(),
             reported: Vec::new(),
             by_addr: HashMap::new(),
+            paired: Vec::new(),
             by_ufrag: HashMap::new(),
             timers: BinaryHeap::new(),
             participants: HashMap::new(),
@@ -665,6 +680,7 @@ impl Thread {
                 self.conns.push(None);
                 self.queued.push(None);
                 self.reported.push(false);
+                self.paired.push(Vec::new());
                 self.conns.len() - 1
             }
         };
@@ -679,7 +695,11 @@ impl Thread {
         if let Some(conn) = self.conns[index].take() {
             self.by_ufrag.remove(&conn.ufrag);
         }
-        self.by_addr.retain(|_, at| *at != index);
+        for key in std::mem::take(&mut self.paired[index]) {
+            if self.by_addr.get(&key) == Some(&index) {
+                self.by_addr.remove(&key);
+            }
+        }
         self.queued[index] = None;
     }
 
@@ -1524,6 +1544,12 @@ impl Thread {
                     return false;
                 }
                 self.by_addr.insert(key, index);
+                // Keys since taken by another connection, or by none, go as one is added, so
+                // a connection that moves network again and again holds only its own.
+                let by_addr = &self.by_addr;
+                let paired = &mut self.paired[index];
+                paired.retain(|key| by_addr.get(key) == Some(&index));
+                paired.push(key);
                 index
             }
         };
@@ -1679,12 +1705,7 @@ impl Thread {
 
     /// Notes that connection `index` has something to send, for `flush_dirty`.
     fn mark(&mut self, index: usize) {
-        if self.marked.len() <= index {
-            self.marked.resize(index + 1, false);
-        }
-        if !std::mem::replace(&mut self.marked[index], true) {
-            self.dirty.push(index);
-        }
+        mark_in(&mut self.marked, &mut self.dirty, index);
     }
 
     fn flush_dirty(&mut self) {
@@ -1762,18 +1783,27 @@ impl Thread {
             payload: packet.payload.clone(),
             wallclock,
         };
-        let Some(routes) = self.routes.get(&key).cloned() else {
+        // Borrowed beside what each route changes, never copied: this runs for every packet.
+        let Self {
+            routes,
+            participants,
+            conns,
+            marked,
+            dirty,
+            ..
+        } = self;
+        let Some(routes) = routes.get(&key) else {
             return;
         };
         let now = Instant::now();
         let mut want_keyframe = false;
         for route in routes {
-            let Some(receiver) = self.participants.get_mut(&route.receiver) else {
+            let Some(receiver) = participants.get_mut(&route.receiver) else {
                 continue;
             };
             let (deafened, on_hold) = (receiver.deafened, receiver.on_hold);
             let target = receiver.conn;
-            let answered = self.conns[target].as_ref().map_or(0, |c| c.answered);
+            let answered = conns[target].as_ref().map_or(0, |c| c.answered);
             let Some(out) = receiver.outs.get_mut(&route.mid) else {
                 continue;
             };
@@ -1791,11 +1821,11 @@ impl Thread {
                 }
                 continue;
             }
-            let Some(target_conn) = self.conns[target].as_mut() else {
+            let Some(target_conn) = conns[target].as_mut() else {
                 continue;
             };
             match send_on(out, target_conn, route.mid, &forwarded, now) {
-                Sent::Written => self.mark(target),
+                Sent::Written => mark_in(marked, dirty, target),
                 Sent::WantsKeyframe => want_keyframe = true,
                 Sent::Not => {}
             }
