@@ -26,6 +26,8 @@ name it does not know is refused.
   `rust-toolchain.toml` pins.
 - `media-prefixes`: the prefixes the server stores public objects under (`PublicPrefix`), against
   each read path's list of them: AWS's bucket policy and the development Caddy.
+- `merge-patches`: no Rust source names `double_option` but the one that defines it and
+  `message_gen`, which reads it into every merge patch it builds.
 
 It reads files alone and needs PyYAML (`python3-yaml`) for the YAML it reads. Formats with no
 parser in Python (Mermaid, HCL, Rust, Caddy, Xcode's project file, `.strings`) are read by patterns
@@ -767,6 +769,31 @@ def media_prefixes() -> None:
     finish(findings)
 
 
+# --- merge-patches ----------------------------------------------------------------------------
+
+WIRE_LIB = REPO / "server" / "wire" / "src" / "lib.rs"
+MESSAGE_GEN = REPO / "message_gen"
+DOUBLE_OPTION = re.compile(r"\bdouble_option\b")
+
+
+def merge_patches() -> None:
+    """A merge patch's nullable fields read a present `null` as `Some(None)` through
+    `aspen_wire::double_option`, and its other fields keep `null` out of their schemas. Both rules
+    live in `message_gen`, which applies them to every generated update request and to every
+    struct `#[merge_patch]` makes, so a patch whose fields are written by hand, which can follow
+    one rule and miss the other, is one that names `double_option` itself."""
+    if not any(DOUBLE_OPTION.search(line) for line in outside_tests(read(WIRE_LIB))):
+        raise Unreadable(f"{named(WIRE_LIB)} no longer defines `double_option`")
+    findings = [
+        f"{named(source)} names `double_option`: write the patch with `#[merge_patch]`, or make its record "
+        "an entity of `message_enum.rs`, whose update request is generated"
+        for source in rust_sources()
+        if source != WIRE_LIB and not source.is_relative_to(MESSAGE_GEN)
+        and any(DOUBLE_OPTION.search(line) for line in outside_tests(read(source)))
+    ]
+    finish(findings)
+
+
 RULES: dict[str, Callable[[], None]] = {
     "postgres-minimum": postgres_minimum,
     "postgres-extensions": postgres_extensions_rule,
@@ -778,6 +805,7 @@ RULES: dict[str, Callable[[], None]] = {
     "pinned-actions": pinned_actions,
     "rust-toolchain": rust_toolchain,
     "media-prefixes": media_prefixes,
+    "merge-patches": merge_patches,
 }
 
 

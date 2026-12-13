@@ -147,7 +147,7 @@ pub async fn delete_deployment_role(
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeploymentRoleOrderRequest {
     /// Every role ranked below the caller's highest, lowest first.
     pub roles: Vec<DeploymentRoleId>,

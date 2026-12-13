@@ -120,3 +120,18 @@ is `Some(None)`. The struct reads camelCase and derives `Deserialize`, `ToSchema
 patch that changes nothing), and `Clone`; a field's other attributes stay on it. `own_clients`
 refuses unknown fields, as the entity-level annotation does. Both it and every generated update
 request implement `aspen_wire::MergePatch`.
+
+## When a body is not generated
+
+A request body written by hand is listed in `api::hand_written` with one of its reasons (`Why`):
+the id is chosen by the client and sent in the body, it is another path to a record the macro owns,
+the record is a single row or a computed view, or it is not a merge patch at all. A merge patch
+among them takes `#[merge_patch]`, which the list's `patch::<T>` requires of it. A test over the
+OpenAPI document fails on a `POST`, `PUT`, or `PATCH` body that is neither generated nor listed, on
+an entry no operation takes, and on an entry the macro also generates. A record that differs from
+the macro's model only by an option it lacks gets the option; one that differs in what it means
+stays out, since tying it to the macro would make every change to the macro's rules a change to it.
+
+The same document holds who may send unknown fields: a body under `/admin`, or of an operation in
+`api::hand_written::OWN_CLIENTS`, refuses them (`own_clients`, `deny_unknown_fields`), and every
+other body takes them.

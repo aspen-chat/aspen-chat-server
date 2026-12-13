@@ -32,6 +32,8 @@ pub fn message_enum_source(
     let mut record_types = Vec::new();
     // Every record and request generated, named as its schema is, for `schemas()`.
     let mut generated = Vec::new();
+    // The requests among them, for `request::names()`.
+    let mut requests = Vec::new();
     for variant in en.variants {
         let entity = Entity::parse(&variant.attrs);
         if entity.custom_event {
@@ -113,6 +115,7 @@ pub fn message_enum_source(
         {
             let create_request_ident = format_ident!("{}CreateRequest", variant.ident);
             generated.push(quote!(request::#create_request_ident));
+            requests.push(create_request_ident.clone());
             let fields = client_fields
                 .iter()
                 .chain(&permanent_fields)
@@ -146,6 +149,7 @@ pub fn message_enum_source(
             if entity.commands && !(patched_fields.is_empty() && replaced_secrets.is_empty()) {
                 let update_request_ident = format_ident!("{}UpdateRequest", variant.ident);
                 generated.push(quote!(request::#update_request_ident));
+                requests.push(update_request_ident.clone());
                 let fields = patched_fields.iter().chain(&replaced_secrets).map(|spec| {
                     patch_field(
                         &spec.field.attrs,
@@ -247,6 +251,12 @@ pub fn message_enum_source(
         pub mod request {
             use super::*;
             #(#request_structs)*
+
+            /// The schema name of every request body generated here, which `api::hand_written`'s
+            /// test tells from the bodies written by hand.
+            pub fn names() -> ::std::vec::Vec<::std::string::String> {
+                ::std::vec![#(<#requests as ::utoipa::ToSchema>::name().into_owned()),*]
+            }
         }
 
         pub mod server_event {
