@@ -9,6 +9,8 @@
 //! - Its principal answers the command `/wordcount` with the channel's count, and its route
 //!   `GET channels/{channel}/count` answers the same to anyone who may view the channel, for any
 //!   channel but one of a plugin's kind, which holds no messages.
+//! - Its route `DELETE messages/{message}/annotations/{kind}` lets someone who may manage the
+//!   message's channel dismiss its `watched` or `burst` note there.
 //!
 //! `aspen-plugin.json` beside this crate is its manifest.
 
@@ -19,8 +21,8 @@ wit_bindgen::generate!({
 
 use aspen::plugin::host;
 use aspen::plugin::types::{
-    Annotation, Audience, Context, Draft, Message, Observed, Request, Response, Scope, Severity,
-    Text, Verdict,
+    Annotation, Audience, Context, Draft, Error, Message, Observed, Request, Response, Scope,
+    Severity, Text, Verdict,
 };
 use exports::aspen::plugin::hooks::Guest;
 use serde::{Deserialize, Serialize};
@@ -117,6 +119,10 @@ fn mask(content: &str, words: &[String]) -> String {
         .collect()
 }
 
+/// The kinds of note the filter sets, and so the ones its route dismisses.
+const WATCHED: &str = "watched";
+const BURST: &str = "burst";
+
 fn count_key() -> String {
     "messages".to_string()
 }
@@ -142,7 +148,7 @@ fn observe_message(message: Message, context: &Context) -> Result<(), String> {
         host::annotate_message(
             &message.id,
             &Annotation {
-                kind: "watched".into(),
+                kind: WATCHED.into(),
                 severity: Severity::Notice,
                 label: text("watchedLabel", &[("word", word)]),
                 detail: Some(text("watchedDetail", &[])),
@@ -157,7 +163,7 @@ fn observe_message(message: Message, context: &Context) -> Result<(), String> {
         host::annotate_message(
             &message.id,
             &Annotation {
-                kind: "burst".into(),
+                kind: BURST.into(),
                 severity: Severity::Warning,
                 label: text("burstLabel", &[]),
                 detail: None,
@@ -236,8 +242,48 @@ impl Guest for WordFilter {
                     Err(_) => json(404, "{\"error\":\"notFound\"}".into()),
                 }
             }
+            ("DELETE", ["messages", message, "annotations", kind])
+                if [WATCHED, BURST].contains(kind) =>
+            {
+                dismiss(message, kind)
+            }
             _ => json(404, "{\"error\":\"notFound\"}".into()),
         }
+    }
+}
+
+/// Takes the filter's note of `kind` off `message` for a caller who may manage messages in its
+/// channel. The message is read as the caller, so one in a channel they may not view is not
+/// found; the host checks the same again as it clears the note.
+fn dismiss(message: &str, kind: &str) -> Response {
+    let channel = match host::read_message(message) {
+        Ok(found) => found.place.channel,
+        Err(error) => return failed(error),
+    };
+    match host::caller_may(&channel, "manageMessages") {
+        Ok(true) => {}
+        Ok(false) => return json(403, "{\"error\":\"forbidden\"}".into()),
+        Err(error) => return failed(error),
+    }
+    match host::clear_message_annotation(message, kind) {
+        Ok(()) => Response {
+            status: 204,
+            content_type: None,
+            body: Vec::new(),
+        },
+        Err(error) => failed(error),
+    }
+}
+
+/// A route's answer to a host call that failed: what the caller may not see is not found, and
+/// what the host could not do now is worth trying again.
+fn failed(error: Error) -> Response {
+    match error {
+        Error::NotFound => json(404, "{\"error\":\"notFound\"}".into()),
+        Error::Denied(_) => json(403, "{\"error\":\"forbidden\"}".into()),
+        Error::Invalid(_) => json(400, "{\"error\":\"invalid\"}".into()),
+        Error::Limit(_) => json(429, "{\"error\":\"limit\"}".into()),
+        Error::Unavailable(_) => json(503, "{\"error\":\"unavailable\"}".into()),
     }
 }
 
