@@ -1,0 +1,111 @@
+{
+  "type": "object",
+  "required": [
+    "id",
+    "onlineStatus",
+    "bot",
+    "system",
+    "botPublic",
+    "name"
+  ],
+  "properties": {
+    "bio": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "bot": {
+      "type": "boolean"
+    },
+    "botOwner": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/UserId"
+        }
+      ]
+    },
+    "botPublic": {
+      "type": "boolean"
+    },
+    "displayName": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "homeDomain": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "homeId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "icon": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/IconId"
+        }
+      ]
+    },
+    "id": {
+      "$ref": "#/components/schemas/UserId"
+    },
+    "name": {
+      "type": "string"
+    },
+    "nameHue": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32"
+    },
+    "onlineStatus": {
+      "$ref": "#/components/schemas/UserOnlineStatus"
+    },
+    "plugin": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pronouns": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "publicEmail": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/CustomStatus"
+        }
+      ]
+    },
+    "system": {
+      "type": "boolean"
+    }
+  }
+}

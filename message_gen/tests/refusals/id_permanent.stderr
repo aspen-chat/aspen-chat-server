@@ -1,0 +1,5 @@
+error: ids are implicitly permanent, do not explicitly declare them permanent
+ --> tests/refusals/id_permanent.rs:6:9
+  |
+6 |         #[message_gen(id, permanent)]
+  |         ^

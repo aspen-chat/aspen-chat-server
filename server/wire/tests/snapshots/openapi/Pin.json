@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "required": [
+    "messageId",
+    "timestamp",
+    "sortIndex"
+  ],
+  "properties": {
+    "messageId": {
+      "$ref": "#/components/schemas/MessageId"
+    },
+    "sortIndex": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

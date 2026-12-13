@@ -1,0 +1,35 @@
+{
+  "type": "object",
+  "required": [
+    "community",
+    "user",
+    "roles"
+  ],
+  "properties": {
+    "community": {
+      "$ref": "#/components/schemas/CommunityId"
+    },
+    "nickname": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/RoleId"
+      }
+    },
+    "sortIndex": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32"
+    },
+    "user": {
+      "$ref": "#/components/schemas/UserId"
+    }
+  }
+}

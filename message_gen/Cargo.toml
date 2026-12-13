@@ -11,3 +11,14 @@ syn = { version = "2.0.101", features = ["full", "parsing"] }
 
 [lib]
 proc-macro = true
+
+[dev-dependencies]
+# The tests expand the attributes into a crate of their own, as `aspen_wire` does: compile-fail
+# cases for every refusal (`tests/refusals/`, through trybuild) and a fixture whose generated
+# types are read and written (`tests/fixture.rs`).
+aspen_wire = { path = "../server/wire" }
+schemars = "1.2.1"
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.140"
+trybuild = "1.0.127"
+utoipa = "5.4.0"

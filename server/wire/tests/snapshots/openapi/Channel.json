@@ -1,0 +1,105 @@
+{
+  "type": "object",
+  "required": [
+    "id",
+    "replyCount",
+    "recipients",
+    "name",
+    "sortIndex",
+    "ty"
+  ],
+  "properties": {
+    "community": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/CommunityId"
+        }
+      ]
+    },
+    "id": {
+      "$ref": "#/components/schemas/ChannelId"
+    },
+    "lastReplyAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "manaMax": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32",
+      "minimum": 0
+    },
+    "manaRecharge": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32",
+      "minimum": 0
+    },
+    "name": {
+      "type": "string"
+    },
+    "parentCategory": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/CategoryId"
+        }
+      ]
+    },
+    "parentChannel": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/ChannelId"
+        }
+      ]
+    },
+    "pluginType": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "recipients": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/UserId"
+      }
+    },
+    "replyCount": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "sortIndex": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "starterMessage": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/MessageId"
+        }
+      ]
+    },
+    "ty": {
+      "$ref": "#/components/schemas/ChannelType"
+    }
+  }
+}

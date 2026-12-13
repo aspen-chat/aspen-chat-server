@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "required": [
+    "inviteCode"
+  ],
+  "properties": {
+    "inviteCode": {
+      "type": "string"
+    }
+  }
+}

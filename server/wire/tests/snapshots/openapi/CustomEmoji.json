@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "required": [
+    "id",
+    "community",
+    "name",
+    "icon"
+  ],
+  "properties": {
+    "community": {
+      "$ref": "#/components/schemas/CommunityId"
+    },
+    "createdBy": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/UserId"
+        }
+      ]
+    },
+    "icon": {
+      "$ref": "#/components/schemas/IconId"
+    },
+    "id": {
+      "$ref": "#/components/schemas/CustomEmojiId"
+    },
+    "name": {
+      "type": "string"
+    }
+  }
+}

@@ -2,6 +2,10 @@
 //! `message_enum`: the records, the request bodies, and the server events, with the IDs and the
 //! types the records hold, and how each is stored in the database.
 
+// `message_gen` names what it needs from this crate as `::aspen_wire::…`, which then resolves
+// here as it does in every crate that uses its attributes.
+extern crate self as aspen_wire;
+
 // The catalogue `t!` reads, which `aspen_locale` holds.
 use aspen_locale::{_rust_i18n_try_translate, t};
 use diesel::deserialize::FromSql;

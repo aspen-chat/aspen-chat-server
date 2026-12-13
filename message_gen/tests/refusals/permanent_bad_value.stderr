@@ -1,0 +1,5 @@
+error: must be "server_mutable" or unspecified for a field nothing changes after creation
+ --> tests/refusals/permanent_bad_value.rs:8:44
+  |
+8 |         #[message_gen(permanent = "mutable")]
+  |                                            ^

@@ -1,0 +1,71 @@
+{
+  "type": "object",
+  "required": [
+    "name",
+    "password"
+  ],
+  "properties": {
+    "bio": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "displayName": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "email": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "icon": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/IconId"
+        }
+      ]
+    },
+    "inviteCode": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "type": "string"
+    },
+    "newsletter": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "password": {
+      "type": "string"
+    },
+    "pronouns": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/CustomStatus"
+        }
+      ]
+    }
+  }
+}

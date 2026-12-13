@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "required": [
+    "community",
+    "user",
+    "bannedAt"
+  ],
+  "properties": {
+    "bannedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "bannedBy": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/UserId"
+        }
+      ]
+    },
+    "community": {
+      "$ref": "#/components/schemas/CommunityId"
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "until": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "user": {
+      "$ref": "#/components/schemas/UserId"
+    }
+  }
+}

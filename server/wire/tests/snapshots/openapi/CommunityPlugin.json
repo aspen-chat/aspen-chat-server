@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "required": [
+    "community",
+    "plugin",
+    "enabled",
+    "settings",
+    "secretsSet"
+  ],
+  "properties": {
+    "community": {
+      "$ref": "#/components/schemas/CommunityId"
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "plugin": {
+      "type": "string"
+    },
+    "secretsSet": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "settings": {}
+  }
+}

@@ -1,0 +1,166 @@
+//! What `message_gen` generates, read and written on a small enum of its own.
+
+use message_gen::message_enum_source;
+use serde_json::json;
+
+#[message_enum_source]
+enum MessageEnumSource {
+    Thing {
+        #[message_gen(id)]
+        id: u32,
+        #[message_gen(parent)]
+        owner: u32,
+        name: String,
+        note: Option<String>,
+        #[message_gen(permanent)]
+        kind: String,
+        #[message_gen(server_authoritative)]
+        made_by: u32,
+        #[message_gen(server_authoritative = "mutable")]
+        edited: bool,
+        #[message_gen(default)]
+        late: bool,
+        #[message_gen(default = "create")]
+        tags: Vec<String>,
+        #[message_gen(secret)]
+        password: String,
+    },
+    #[message_gen(no_commands)]
+    Watched {
+        #[message_gen(id)]
+        id: u32,
+        #[message_gen(server_authoritative = "mutable")]
+        count: i64,
+    },
+    #[message_gen(custom_event)]
+    Happened { what: String },
+}
+
+use request::{ThingCreateRequest, ThingUpdateRequest};
+use server_event::{ServerEvent, ThingEvent};
+
+fn schema_of<T: utoipa::PartialSchema>() -> serde_json::Value {
+    serde_json::to_value(T::schema()).unwrap()
+}
+
+fn required_of<T: utoipa::PartialSchema>() -> Vec<String> {
+    serde_json::from_value(schema_of::<T>()["required"].clone()).unwrap_or_default()
+}
+
+#[test]
+fn update_request_tells_absent_from_null() {
+    let untouched: ThingUpdateRequest = serde_json::from_value(json!({})).unwrap();
+    assert!(untouched.name.is_none() && untouched.note.is_none());
+    let cleared: ThingUpdateRequest = serde_json::from_value(json!({ "note": null })).unwrap();
+    assert_eq!(cleared.note, Some(None));
+    let set: ThingUpdateRequest =
+        serde_json::from_value(json!({ "note": "n", "name": "x" })).unwrap();
+    assert_eq!(set.note, Some(Some("n".into())));
+    assert_eq!(set.name.as_deref(), Some("x"));
+}
+
+#[test]
+fn non_nullable_field_reads_null_as_absent_and_says_it_is_not_nullable() {
+    let request: ThingUpdateRequest = serde_json::from_value(json!({ "name": null })).unwrap();
+    assert!(request.name.is_none());
+    let schema = schema_of::<ThingUpdateRequest>();
+    assert_eq!(schema["properties"]["name"]["type"], json!("string"));
+    assert_eq!(
+        schema["properties"]["note"]["type"],
+        json!(["string", "null"])
+    );
+    assert!(required_of::<ThingUpdateRequest>().is_empty());
+}
+
+#[test]
+fn update_request_holds_only_fields_clients_change() {
+    let properties = schema_of::<ThingUpdateRequest>()["properties"].clone();
+    let mut names: Vec<_> = properties.as_object().unwrap().keys().cloned().collect();
+    names.sort();
+    assert_eq!(names, ["late", "name", "note", "tags"]);
+}
+
+#[test]
+fn create_request_holds_client_permanent_and_secret_fields() {
+    let properties = schema_of::<ThingCreateRequest>()["properties"].clone();
+    let mut names: Vec<_> = properties.as_object().unwrap().keys().cloned().collect();
+    names.sort();
+    assert_eq!(names, ["kind", "late", "name", "note", "password", "tags"]);
+    let mut required = required_of::<ThingCreateRequest>();
+    required.sort();
+    assert_eq!(required, ["kind", "name", "password"]);
+}
+
+#[test]
+fn defaults_apply_where_they_are_declared() {
+    let bare: ThingCreateRequest =
+        serde_json::from_value(json!({ "name": "x", "kind": "k", "password": "p" })).unwrap();
+    assert!(!bare.late && bare.tags.is_empty());
+    let record = required_of::<Thing>();
+    assert!(
+        !record.contains(&"late".to_string()),
+        "`default` leaves records too"
+    );
+    assert!(
+        record.contains(&"tags".to_string()),
+        "`default = \"create\"` leaves records whole"
+    );
+}
+
+#[test]
+fn record_keeps_secrets_out() {
+    let record = Thing {
+        id: 1,
+        owner: 2,
+        made_by: 3,
+        edited: false,
+        name: "x".into(),
+        note: None,
+        late: false,
+        tags: Vec::new(),
+        kind: "k".into(),
+    };
+    let value = serde_json::to_value(record).unwrap();
+    assert!(value.get("password").is_none());
+    assert_eq!(value["madeBy"], json!(3));
+}
+
+#[test]
+fn update_event_carries_changed_and_server_mutable_fields_alone() {
+    let event = ServerEvent::Thing(ThingEvent::Update {
+        id: 1,
+        name: None,
+        note: Some(None),
+        late: None,
+        tags: None,
+        edited: Some(true),
+    });
+    assert_eq!(
+        serde_json::to_value(event).unwrap(),
+        json!({ "serverEvent": "thing", "type": "update", "id": 1, "note": null, "edited": true })
+    );
+}
+
+#[test]
+fn no_commands_makes_events_without_requests() {
+    let event = ServerEvent::Watched(server_event::WatchedEvent::Update {
+        id: 1,
+        count: Some(2),
+    });
+    assert_eq!(serde_json::to_value(event).unwrap()["count"], json!(2));
+    let names: Vec<_> = schemas().into_iter().map(|(name, _)| name).collect();
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.starts_with("Watched") && n.ends_with("Request"))
+    );
+}
+
+#[test]
+fn custom_event_is_copied_as_written() {
+    let event = ServerEvent::Happened { what: "w".into() };
+    assert_eq!(
+        serde_json::to_value(event).unwrap(),
+        json!({ "serverEvent": "happened", "what": "w" })
+    );
+}

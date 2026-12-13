@@ -1,0 +1,171 @@
+{
+  "type": "object",
+  "required": [
+    "id",
+    "channelId",
+    "author",
+    "timestamp",
+    "linkPreviews",
+    "kind",
+    "mentions",
+    "linkedMessages",
+    "alteredBy",
+    "content",
+    "attachments"
+  ],
+  "properties": {
+    "alteredBy": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "attachments": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/AttachmentId"
+      }
+    },
+    "author": {
+      "$ref": "#/components/schemas/UserId"
+    },
+    "callSeconds": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32"
+    },
+    "card": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/Card"
+        }
+      ]
+    },
+    "channelId": {
+      "$ref": "#/components/schemas/ChannelId"
+    },
+    "commandBot": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/UserId"
+        }
+      ]
+    },
+    "content": {
+      "type": "string"
+    },
+    "echo": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/MessageId"
+        }
+      ]
+    },
+    "echoOf": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/MessageId"
+        }
+      ]
+    },
+    "editedAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "growth": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/CommunityGrowth"
+        }
+      ]
+    },
+    "id": {
+      "$ref": "#/components/schemas/MessageId"
+    },
+    "kind": {
+      "$ref": "#/components/schemas/MessageKind"
+    },
+    "linkPreviews": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/LinkPreview"
+      }
+    },
+    "linkedMessages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/MessageId"
+      }
+    },
+    "mentions": {
+      "$ref": "#/components/schemas/Mentions"
+    },
+    "notifies": {
+      "type": "boolean"
+    },
+    "poll": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/PollId"
+        }
+      ]
+    },
+    "replyTo": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/MessageId"
+        }
+      ]
+    },
+    "thread": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/ChannelId"
+        }
+      ]
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "warning": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/Warning"
+        }
+      ]
+    }
+  }
+}

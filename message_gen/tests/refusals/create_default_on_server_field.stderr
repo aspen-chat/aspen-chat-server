@@ -1,0 +1,5 @@
+error: default = "create" concerns create requests, which carry only client-settable and permanent fields
+ --> tests/refusals/create_default_on_server_field.rs:8:9
+  |
+8 |         #[message_gen(server_authoritative, default = "create")]
+  |         ^

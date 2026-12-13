@@ -1,0 +1,5 @@
+error: unrecognized message_gen parameter `bogus`
+ --> tests/refusals/entity_unknown_parameter.rs:5:19
+  |
+5 |     #[message_gen(bogus)]
+  |                   ^^^^^

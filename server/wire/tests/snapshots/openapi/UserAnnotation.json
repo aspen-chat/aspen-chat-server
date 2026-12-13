@@ -1,0 +1,47 @@
+{
+  "type": "object",
+  "required": [
+    "id",
+    "user",
+    "plugin",
+    "kind",
+    "severity",
+    "label"
+  ],
+  "properties": {
+    "detail": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/PluginText"
+        }
+      ]
+    },
+    "id": {
+      "$ref": "#/components/schemas/AnnotationId"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "label": {
+      "$ref": "#/components/schemas/PluginText"
+    },
+    "link": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "plugin": {
+      "type": "string"
+    },
+    "severity": {
+      "$ref": "#/components/schemas/Severity"
+    },
+    "user": {
+      "$ref": "#/components/schemas/UserId"
+    }
+  }
+}

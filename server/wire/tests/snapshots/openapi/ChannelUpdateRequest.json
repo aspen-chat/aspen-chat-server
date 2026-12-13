@@ -1,0 +1,48 @@
+{
+  "type": "object",
+  "properties": {
+    "community": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/CommunityId"
+        }
+      ]
+    },
+    "manaMax": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32",
+      "minimum": 0
+    },
+    "manaRecharge": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32",
+      "minimum": 0
+    },
+    "name": {
+      "type": "string"
+    },
+    "parentCategory": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/CategoryId"
+        }
+      ]
+    },
+    "sortIndex": {
+      "type": "integer",
+      "format": "int32"
+    }
+  }
+}

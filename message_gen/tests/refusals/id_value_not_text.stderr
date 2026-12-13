@@ -1,0 +1,5 @@
+error: id value must be unspecified, or "client_authoritative"
+ --> tests/refusals/id_value_not_text.rs:6:29
+  |
+6 |         #[message_gen(id = 1)]
+  |                             ^

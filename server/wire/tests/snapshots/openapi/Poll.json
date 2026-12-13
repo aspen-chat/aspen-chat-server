@@ -1,0 +1,84 @@
+{
+  "type": "object",
+  "required": [
+    "id",
+    "channelId",
+    "messageId",
+    "createdBy",
+    "createdAt",
+    "closesAt",
+    "results",
+    "writeIns",
+    "question",
+    "options",
+    "multipleChoice",
+    "allowWriteIns",
+    "anonymous"
+  ],
+  "properties": {
+    "allowWriteIns": {
+      "type": "boolean"
+    },
+    "anonymous": {
+      "type": "boolean"
+    },
+    "channelId": {
+      "$ref": "#/components/schemas/ChannelId"
+    },
+    "closedAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "closesAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "createdBy": {
+      "$ref": "#/components/schemas/UserId"
+    },
+    "id": {
+      "$ref": "#/components/schemas/PollId"
+    },
+    "messageId": {
+      "$ref": "#/components/schemas/MessageId"
+    },
+    "multipleChoice": {
+      "type": "boolean"
+    },
+    "options": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/PollOption"
+      }
+    },
+    "question": {
+      "type": "string"
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/PollOptionResult"
+      }
+    },
+    "writeIns": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "$ref": "#/components/schemas/PollWriteIn"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "type": "object",
+  "required": [
+    "name",
+    "sortIndex",
+    "ty"
+  ],
+  "properties": {
+    "community": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/CommunityId"
+        }
+      ]
+    },
+    "manaMax": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32",
+      "minimum": 0
+    },
+    "manaRecharge": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32",
+      "minimum": 0
+    },
+    "name": {
+      "type": "string"
+    },
+    "overrides": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/components/schemas/RoleOverride"
+      }
+    },
+    "parentCategory": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/CategoryId"
+        }
+      ]
+    },
+    "pluginType": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sortIndex": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "ty": {
+      "$ref": "#/components/schemas/ChannelType"
+    }
+  }
+}

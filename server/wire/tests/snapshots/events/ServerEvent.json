@@ -1,0 +1,5148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ServerEvent",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "user"
+        }
+      },
+      "$ref": "#/$defs/UserEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "userPreferencesChanged"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "user": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "user",
+        "updatedAt"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "emailAccountChanged"
+        },
+        "unverified": {
+          "type": "boolean"
+        },
+        "user": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "user",
+        "unverified"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "lastRead": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "channelRead"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "channel",
+        "lastRead"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "lastMessage": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "lastRead": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "mentions": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "channelMarkedUnread"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "channel",
+        "lastRead",
+        "mentions"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "attachment": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "preview": {
+          "$ref": "#/$defs/AttachmentPreview"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "attachmentPreviewed"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "attachment",
+        "preview"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "attachment": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "attachmentChanged"
+        },
+        "spoiler": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "attachment",
+        "message",
+        "spoiler"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "held": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "message": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "heldMessagePosted"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "held",
+        "channel",
+        "message"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "held": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "heldMessageFailed"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "held",
+        "channel",
+        "detail"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "held": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "heldMessageCancelled"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "held",
+        "channel"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "held": {
+          "$ref": "#/$defs/HeldMessage"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "heldMessageChanged"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "held"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "scheduled": {
+          "$ref": "#/$defs/ScheduledMessage"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "scheduledMessageChanged"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "scheduled"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "bulkBan": {
+          "$ref": "#/$defs/BulkBan"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "bulkBanChanged"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "bulkBan"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "community": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "communityResync"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "community"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "userResync"
+        },
+        "user": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "user"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ended": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kept": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "signInsEnded"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "at"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeploymentPermission"
+          }
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "deploymentAccessChanged"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "permissions"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "accountBanned"
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "at"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "case": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "open": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "reportsChanged"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "case",
+        "open"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "collapsed": {
+          "type": "boolean"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "categoryCollapseChanged"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "categories",
+        "collapsed"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "bot": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "botCommandsChanged"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "bot"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "arguments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Argument"
+          }
+        },
+        "bot": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "command": {
+          "type": "string"
+        },
+        "community": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "invocation": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "invoker": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "botCommandInvoked"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "invocation",
+        "channel",
+        "invoker",
+        "bot",
+        "command",
+        "arguments"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "blocked": {
+          "type": "boolean"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "userBlockChanged"
+        },
+        "user": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "user",
+        "blocked"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "byDisplayName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "byName": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "foreignDmJoined"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "domain",
+        "channel",
+        "byName"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "muted": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "channelMuteChanged"
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "channel"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "categoryMuteChanged"
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "category",
+        "muted"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "presenceOverride": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceOverride"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "presenceOverrideChanged"
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "channel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "community": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NotificationLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "notificationSettingChanged"
+        }
+      },
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "saved": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "savedMessageChanged"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "message"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "following": {
+          "type": "boolean"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "threadFollowChanged"
+        },
+        "thread": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "thread",
+        "following"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "poll": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "pollVotesChanged"
+        },
+        "writeIns": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "serverEvent",
+        "poll",
+        "options",
+        "writeIns"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "foreignDeploymentsChanged"
+        },
+        "used": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "domain",
+        "used"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "message"
+        }
+      },
+      "$ref": "#/$defs/MessageEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "poll"
+        }
+      },
+      "$ref": "#/$defs/PollEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "pin"
+        }
+      },
+      "$ref": "#/$defs/PinEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "react"
+        }
+      },
+      "$ref": "#/$defs/ReactEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "channel"
+        }
+      },
+      "$ref": "#/$defs/ChannelEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "category"
+        }
+      },
+      "$ref": "#/$defs/CategoryEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "community"
+        }
+      },
+      "$ref": "#/$defs/CommunityEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "customEmoji"
+        }
+      },
+      "$ref": "#/$defs/CustomEmojiEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "role"
+        }
+      },
+      "$ref": "#/$defs/RoleEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "channelOverride"
+        }
+      },
+      "$ref": "#/$defs/ChannelOverrideEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "categoryOverride"
+        }
+      },
+      "$ref": "#/$defs/CategoryOverrideEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "userCommunity"
+        }
+      },
+      "$ref": "#/$defs/UserCommunityEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "voiceSession"
+        }
+      },
+      "$ref": "#/$defs/VoiceSessionEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "voiceParticipant"
+        }
+      },
+      "$ref": "#/$defs/VoiceParticipantEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "voiceRing"
+        }
+      },
+      "$ref": "#/$defs/VoiceRingEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "reason": {
+          "$ref": "#/$defs/VoiceSessionEndReason"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "voiceSessionEnded"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "id",
+        "channel",
+        "reason"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "voiceSpeaking"
+        },
+        "speaking": {
+          "type": "boolean"
+        },
+        "user": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "channel",
+        "user",
+        "speaking"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "communityBan"
+        }
+      },
+      "$ref": "#/$defs/CommunityBanEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "voiceMute"
+        }
+      },
+      "$ref": "#/$defs/VoiceMuteEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "messageAnnotation"
+        }
+      },
+      "$ref": "#/$defs/MessageAnnotationEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "userAnnotation"
+        }
+      },
+      "$ref": "#/$defs/UserAnnotationEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "communityPlugin"
+        }
+      },
+      "$ref": "#/$defs/CommunityPluginEvent",
+      "required": [
+        "serverEvent"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "community": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "parentChannel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "pluginNotice"
+        },
+        "text": {
+          "$ref": "#/$defs/PluginText"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "id",
+        "plugin",
+        "channel",
+        "text"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "community": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "payload": true,
+        "plugin": {
+          "type": "string"
+        },
+        "serverEvent": {
+          "type": "string",
+          "const": "pluginEvent"
+        }
+      },
+      "required": [
+        "serverEvent",
+        "plugin",
+        "kind",
+        "payload"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "serverEvent": {
+          "type": "string",
+          "const": "invite"
+        }
+      },
+      "$ref": "#/$defs/InviteEvent",
+      "required": [
+        "serverEvent"
+      ]
+    }
+  ],
+  "$defs": {
+    "Argument": {
+      "description": "One argument as the bot receives it: named, typed, and checked against its type, an emoji\nin its fully qualified form.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/ParameterType"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "value"
+      ]
+    },
+    "AttachmentPreview": {
+      "description": "A smaller copy of an attachment for showing it inline: a picture fitted within\n`aspen_previews::BOX` and encoded for the web, the same of an SVG drawn at its own size, or\nof a video's poster.",
+      "type": "object",
+      "properties": {
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "mimeType": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "width": {
+          "description": "Its size in pixels, as it is shown upright.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "url",
+        "mimeType",
+        "width",
+        "height"
+      ]
+    },
+    "BulkBan": {
+      "description": "A bulk ban as its banner's apps follow it: `bulkBanChanged` carries it as it is asked for,\nafter each batch its job bans, and as it ends, and `GET /bulk-bans/{ban}` reads it for a\nweek after it was asked for. `banned + skipped` is how many of `total` it has come to.",
+      "type": "object",
+      "properties": {
+        "banned": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "community": {
+          "description": "The community it bans from; `null` for a ban from the deployment.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "deletedMessages": {
+          "description": "How many messages the bans are deleting, as each ban's deletion window asked.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "skipped": {
+          "description": "Those passed over: the banner, the owner, the system account, anyone banned already or\nranked at or above the banner, an account deleted since, and, once it stops, everyone\nit had not come to.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "status": {
+          "$ref": "#/$defs/BulkBanStatus"
+        },
+        "total": {
+          "description": "How many accounts it names.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "total",
+        "banned",
+        "skipped",
+        "deletedMessages",
+        "status"
+      ]
+    },
+    "BulkBanStatus": {
+      "description": "How a bulk ban stands.",
+      "oneOf": [
+        {
+          "description": "Its job is banning the accounts it names, a batch at a time.",
+          "type": "string",
+          "const": "running"
+        },
+        {
+          "description": "Every account it names was banned or passed over.",
+          "type": "string",
+          "const": "done"
+        },
+        {
+          "description": "It stopped before the end because its banner may no longer ban as it asked (they lost\nthe permission, or the community is gone); those not reached are counted as skipped.",
+          "type": "string",
+          "const": "stopped"
+        },
+        {
+          "description": "Its job failed again and again and was given up; an operator may try it again\n(`aspen-chat-server jobs retry`).",
+          "type": "string",
+          "const": "failed"
+        }
+      ]
+    },
+    "ButtonStyle": {
+      "type": "string",
+      "enum": [
+        "primary",
+        "secondary",
+        "danger"
+      ]
+    },
+    "Card": {
+      "description": "What a message of a plugin's account shows beneath its text.",
+      "type": "object",
+      "properties": {
+        "buttons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CardButton"
+          }
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CardField"
+          }
+        },
+        "plugin": {
+          "description": "The plugin whose card it is, whose catalogue its text is drawn from.",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "plugin",
+        "fields",
+        "buttons"
+      ]
+    },
+    "CardButton": {
+      "description": "A button, which calls the card's plugin as whoever presses it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "$ref": "#/$defs/PluginText"
+        },
+        "style": {
+          "$ref": "#/$defs/ButtonStyle"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "style"
+      ]
+    },
+    "CardField": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/PluginText"
+        },
+        "value": {
+          "$ref": "#/$defs/CardValue"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ]
+    },
+    "CardValue": {
+      "description": "What a card's field shows.",
+      "oneOf": [
+        {
+          "description": "Text as it is, not translated.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "plain"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "description": "A time, which each client shows in its reader's time zone and language.",
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "type": {
+              "type": "string",
+              "const": "time"
+            }
+          },
+          "required": [
+            "type",
+            "at"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "count"
+            }
+          },
+          "required": [
+            "type",
+            "count"
+          ]
+        },
+        {
+          "description": "A person, whom clients name.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "person"
+            },
+            "user": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "type",
+            "user"
+          ]
+        },
+        {
+          "description": "An `https` link, and the text it shows.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "$ref": "#/$defs/PluginText"
+            },
+            "type": {
+              "type": "string",
+              "const": "link"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "url",
+            "text"
+          ]
+        }
+      ]
+    },
+    "Category": {
+      "type": "object",
+      "properties": {
+        "community": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sortIndex": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "required": [
+        "id",
+        "community",
+        "name",
+        "sortIndex"
+      ]
+    },
+    "CategoryEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/Category",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sortIndex": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
+    },
+    "CategoryOverride": {
+      "type": "object",
+      "properties": {
+        "allow": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Permission"
+          }
+        },
+        "category": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Permission"
+          }
+        },
+        "role": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "category",
+        "role",
+        "allow",
+        "deny"
+      ]
+    },
+    "CategoryOverrideEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/CategoryOverride",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "allow": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/Permission"
+              }
+            },
+            "category": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "deny": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/Permission"
+              }
+            },
+            "role": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "category",
+            "role"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "category": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "role": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "category",
+            "role"
+          ]
+        }
+      ]
+    },
+    "Channel": {
+      "type": "object",
+      "properties": {
+        "community": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "lastReplyAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "manaMax": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 0
+        },
+        "manaRecharge": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "parentCategory": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "parentChannel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "pluginType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recipients": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "replyCount": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "sortIndex": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "starterMessage": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "ty": {
+          "$ref": "#/$defs/ChannelType"
+        }
+      },
+      "required": [
+        "id",
+        "replyCount",
+        "recipients",
+        "name",
+        "sortIndex",
+        "ty"
+      ]
+    },
+    "ChannelEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/Channel",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "community": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "lastReplyAt": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "manaMax": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "manaRecharge": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "parentCategory": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "recipients": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "replyCount": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            },
+            "sortIndex": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
+    },
+    "ChannelOverride": {
+      "type": "object",
+      "properties": {
+        "allow": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Permission"
+          }
+        },
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Permission"
+          }
+        },
+        "role": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "channel",
+        "role",
+        "allow",
+        "deny"
+      ]
+    },
+    "ChannelOverrideEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/ChannelOverride",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "allow": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/Permission"
+              }
+            },
+            "channel": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "deny": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/Permission"
+              }
+            },
+            "role": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "channel",
+            "role"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "channel": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "role": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "channel",
+            "role"
+          ]
+        }
+      ]
+    },
+    "ChannelType": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "text",
+            "voice"
+          ]
+        },
+        {
+          "description": "Replies to one message of a text channel, DM, or group DM; see `Channel.parentChannel`.",
+          "type": "string",
+          "const": "thread"
+        },
+        {
+          "description": "A conversation between two people, outside any community.",
+          "type": "string",
+          "const": "dm"
+        },
+        {
+          "description": "A conversation among up to `app::dm::MAX_RECIPIENTS` people, outside any community.",
+          "type": "string",
+          "const": "groupDm"
+        },
+        {
+          "description": "A channel of a kind a plugin adds, which `pluginType` names; its contents are the\nplugin's, shown by its view (`app::plugin::channel_type`).",
+          "type": "string",
+          "const": "plugin"
+        }
+      ]
+    },
+    "Community": {
+      "type": "object",
+      "properties": {
+        "defaultChannel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid",
+          "default": null
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "small": {
+          "type": "boolean",
+          "default": false
+        },
+        "suppressJoinMessages": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "CommunityBan": {
+      "type": "object",
+      "properties": {
+        "bannedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "bannedBy": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "community": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "user": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "community",
+        "user",
+        "bannedAt"
+      ]
+    },
+    "CommunityBanEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/CommunityBan",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "community": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            },
+            "user": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "type",
+            "community",
+            "user"
+          ]
+        }
+      ]
+    },
+    "CommunityEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/Community",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "defaultChannel": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "icon": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "owner": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "small": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "suppressJoinMessages": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
+    },
+    "CommunityGrowth": {
+      "description": "What changed when a community became large, carried by its `CommunityGrew` message so each\nreader's client can say so in their own language.",
+      "type": "object",
+      "properties": {
+        "members": {
+          "description": "How many members the community had when it crossed the deployment's threshold: the\nthreshold, or more when a join before could not make it large.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "mentionEveryoneTaken": {
+          "description": "Whether Mention everyone was taken from the everyone role. It is not when the role\nhad already lost it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "members",
+        "mentionEveryoneTaken"
+      ]
+    },
+    "CommunityPlugin": {
+      "type": "object",
+      "properties": {
+        "community": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "secretsSet": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "settings": true
+      },
+      "required": [
+        "community",
+        "plugin",
+        "enabled",
+        "settings",
+        "secretsSet"
+      ]
+    },
+    "CommunityPluginEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/CommunityPlugin",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "community": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "secretsSet": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "settings": true,
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "community",
+            "plugin"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "community": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "community",
+            "plugin"
+          ]
+        }
+      ]
+    },
+    "CustomEmoji": {
+      "type": "object",
+      "properties": {
+        "community": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "createdBy": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "icon": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "community",
+        "name",
+        "icon"
+      ]
+    },
+    "CustomEmojiEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/CustomEmoji",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
+    },
+    "CustomStatus": {
+      "description": "What a user says they are up to: a short line of text and, optionally, an emoji beside it.",
+      "type": "object",
+      "properties": {
+        "emoji": {
+          "description": "A single emoji, or none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "DeploymentPermission": {
+      "description": "Something a deployment role may allow.",
+      "type": "string",
+      "enum": [
+        "viewDashboard",
+        "manageRegistrationInvites",
+        "manageVoiceServers",
+        "manageDeploymentRoles",
+        "moderateCommunities",
+        "manageFederation",
+        "reviewReports",
+        "removeContent",
+        "manageReportCategories",
+        "banUsers",
+        "messageAnyUser",
+        "manageDeploymentSettings",
+        "managePlugins",
+        "sendNewsletters",
+        "viewJobs",
+        "manageIdentityProviders"
+      ]
+    },
+    "HeldKind": {
+      "description": "What a held message is. A `message` or a `command` waits for its files to be uploaded, and\nthen for their previews; the rest wait only for mana.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "message"
+          ]
+        },
+        {
+          "description": "A slash command, as its invocation was given.",
+          "type": "string",
+          "const": "command"
+        },
+        {
+          "description": "An edit of the author's message `target`.",
+          "type": "string",
+          "const": "edit"
+        },
+        {
+          "description": "A poll, as it was asked for; its duration counts from when it is posted.",
+          "type": "string",
+          "const": "poll"
+        },
+        {
+          "description": "The echo of the author's thread reply `target` to the thread's parent.",
+          "type": "string",
+          "const": "echo"
+        }
+      ]
+    },
+    "HeldMessage": {
+      "description": "Something its author sent that is held, as their apps show it waiting\n(`app::message::held`): a message or a command sent while its files were still uploading,\nuntil each is confirmed; a message while a preview of one of its attachments is being made;\nor, its channel being busy, a message, command, edit, poll, or echo waiting its turn for the\nchannel's mana (`app::mana`). `heldMessageChanged` carries it when what it waits for changes;\n`heldMessagePosted` names the message it becomes (an edit's, the message it changed);\n`heldMessageFailed` says why it was dropped instead; and `heldMessageCancelled` that its\nauthor cancelled it.",
+      "type": "object",
+      "properties": {
+        "attachments": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "awaitedUploads": {
+          "description": "Whether it was sent while its files were still uploading, which stays true once they\nare all there: the author's apps show such a message where it will be posted, not yet\nsent, until it is. Absent from a deployment that never holds a message for its uploads.",
+          "type": "boolean",
+          "default": false
+        },
+        "channelId": {
+          "description": "Where it is posted; for an echo, the thread's parent.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "content": {
+          "description": "Its text: a message's, a command's as shown, an edit's new text, or a poll's question.",
+          "type": "string"
+        },
+        "echoToParent": {
+          "type": "boolean"
+        },
+        "heldAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "$ref": "#/$defs/HeldKind"
+        },
+        "replyTo": {
+          "description": "The message it replies to, which it is posted replying to.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "tagReplied": {
+          "description": "Whether it tags the author of `replyTo`; absent from a deployment that predates replies.",
+          "type": "boolean",
+          "default": false
+        },
+        "target": {
+          "description": "The message an edit changes, or a thread reply an echo copies.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "waiting": {
+          "$ref": "#/$defs/HeldWaiting"
+        }
+      },
+      "required": [
+        "id",
+        "channelId",
+        "content",
+        "attachments",
+        "echoToParent",
+        "heldAt",
+        "waiting",
+        "kind"
+      ]
+    },
+    "HeldWaiting": {
+      "description": "What a held message waits for before it is posted.",
+      "oneOf": [
+        {
+          "description": "Its attachments' previews, being made.",
+          "type": "string",
+          "const": "preview"
+        },
+        {
+          "description": "Its channel's mana: the channel is busy, and it waits its turn.",
+          "type": "string",
+          "const": "mana"
+        },
+        {
+          "description": "The time its author scheduled it for, or, having failed, its author's decision.",
+          "type": "string",
+          "const": "scheduled"
+        },
+        {
+          "description": "Its files: it was sent while some were still uploading, and waits for each to be\nconfirmed.",
+          "type": "string",
+          "const": "uploads"
+        }
+      ]
+    },
+    "Invite": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "community": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expiresAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "createdBy",
+        "createdAt",
+        "community"
+      ]
+    },
+    "InviteEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/Invite",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "expiresAt": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "code"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "code"
+          ]
+        }
+      ]
+    },
+    "LinkPreview": {
+      "description": "Wire-level representation of a single link preview.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "imageHeight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "imageUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "imageWidth": {
+          "description": "The picture's size in pixels, both or neither, so readers can make room for it before\nit loads.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "siteName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "themeColor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "video": {
+          "description": "Present when the link is a video on a provider the server embeds players from.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VideoEmbed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "url"
+      ]
+    },
+    "Mentions": {
+      "description": "Who a message tags, as far as its author was allowed to: these are the tags that count.",
+      "type": "object",
+      "properties": {
+        "everyone": {
+          "description": "Whether the message tags everyone who can see the channel.",
+          "type": "boolean"
+        },
+        "roles": {
+          "description": "Roles tagged, in the order first tagged; everyone's is tagged as `everyone` instead.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "users": {
+          "description": "Members tagged by name, in the order first tagged.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "required": [
+        "users",
+        "roles",
+        "everyone"
+      ]
+    },
+    "Message": {
+      "type": "object",
+      "properties": {
+        "alteredBy": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "author": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "callSeconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "card": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Card"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "channelId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "commandBot": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "content": {
+          "type": "string"
+        },
+        "echo": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "echoOf": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "editedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "growth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommunityGrowth"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "$ref": "#/$defs/MessageKind"
+        },
+        "linkPreviews": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LinkPreview"
+          }
+        },
+        "linkedMessages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "mentions": {
+          "$ref": "#/$defs/Mentions"
+        },
+        "notifies": {
+          "type": "boolean",
+          "default": false
+        },
+        "poll": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "replyTo": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "warning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Warning"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "channelId",
+        "author",
+        "timestamp",
+        "linkPreviews",
+        "kind",
+        "mentions",
+        "linkedMessages",
+        "alteredBy",
+        "content",
+        "attachments"
+      ]
+    },
+    "MessageAnnotation": {
+      "type": "object",
+      "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "label": {
+          "$ref": "#/$defs/PluginText"
+        },
+        "link": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        }
+      },
+      "required": [
+        "id",
+        "message",
+        "plugin",
+        "kind",
+        "severity",
+        "label"
+      ]
+    },
+    "MessageAnnotationEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/MessageAnnotation",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "detail": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PluginText"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "label": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PluginText"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "link": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "severity": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Severity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
+    },
+    "MessageEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/Message",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "alteredBy": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "attachments": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "card": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Card"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "content": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "echo": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "editedAt": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "linkPreviews": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/LinkPreview"
+              }
+            },
+            "linkedMessages": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "mentions": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Mentions"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "thread": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
+    },
+    "MessageKind": {
+      "description": "What a message is. Both poll kinds and echoes carry no `content`; the client renders the poll\nkinds from the poll record the message's `poll` field names, and an echo from its reply.",
+      "oneOf": [
+        {
+          "description": "Text written by its author.",
+          "type": "string",
+          "const": "standard"
+        },
+        {
+          "description": "The message a poll was opened with.",
+          "type": "string",
+          "const": "poll"
+        },
+        {
+          "description": "The system message announcing a poll's outcome; its `author` is the poll's creator.",
+          "type": "string",
+          "const": "pollClosed"
+        },
+        {
+          "description": "A thread reply shown in the thread's parent channel, by reference: `echoOf` names the\nreply, and the echo has no content of its own. Its `author` is the reply's.",
+          "type": "string",
+          "const": "threadEcho"
+        },
+        {
+          "description": "The system message recording that a DM's call ended; `callSeconds` says how long it\nlasted and its `author` is who started it. It has no content of its own.",
+          "type": "string",
+          "const": "call"
+        },
+        {
+          "description": "The system message recording that a DM's call ended without anyone joining whoever\nstarted it, its `author`. It has no content of its own.",
+          "type": "string",
+          "const": "missedCall"
+        },
+        {
+          "description": "A bot command its `author` invoked, as it was sent (`/name` and its arguments), to the\nbot `commandBot` names (see `app::bot_command`).",
+          "type": "string",
+          "const": "command"
+        },
+        {
+          "description": "A moderator's warning to the person `warning` names, sent for the deployment's\nmoderators by the system account in its DM with them: the reviewer's words as\n`content`, about what `warning` holds (see `app::report`).",
+          "type": "string",
+          "const": "warning"
+        },
+        {
+          "description": "The system message announcing that its `author` joined the community, posted in its\ndefault channel (see `app::default_channel`). It has no content of its own.",
+          "type": "string",
+          "const": "memberJoined"
+        },
+        {
+          "description": "The system message announcing that the community has become large, posted in its\ndefault channel by the system account and tagging everyone (see `app::large_community`).\nIt has no content of its own; its `growth` says what changed.",
+          "type": "string",
+          "const": "communityGrew"
+        }
+      ]
+    },
+    "NicknameSnapshot": {
+      "description": "A nickname a warning is about, with the community it was chosen in, named as it was when the\nwarning was sent, so the warning reads the same once the person has left or the community is\ngone.",
+      "type": "object",
+      "properties": {
+        "community": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "communityName": {
+          "type": "string"
+        },
+        "nickname": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "community",
+        "communityName",
+        "nickname"
+      ]
+    },
+    "NotificationLevel": {
+      "description": "How much of a community or channel to be told of.",
+      "oneOf": [
+        {
+          "description": "Every message.",
+          "type": "string",
+          "const": "all"
+        },
+        {
+          "description": "Only messages that tag the user: by name, through a role they hold, or as everyone.",
+          "type": "string",
+          "const": "tags"
+        },
+        {
+          "description": "Nothing, not even tags.",
+          "type": "string",
+          "const": "nothing"
+        }
+      ]
+    },
+    "ParameterType": {
+      "description": "What a parameter's value must be.",
+      "oneOf": [
+        {
+          "description": "Someone's id; a client completes it from the people there.",
+          "type": "string",
+          "const": "userId"
+        },
+        {
+          "description": "A channel's id, one the person invoking may view.",
+          "type": "string",
+          "const": "channelId"
+        },
+        {
+          "description": "A message's id, one the person invoking may read.",
+          "type": "string",
+          "const": "messageId"
+        },
+        {
+          "description": "A community's id, one the person invoking belongs to.",
+          "type": "string",
+          "const": "communityId"
+        },
+        {
+          "description": "A role's id, of the community the command is invoked in.",
+          "type": "string",
+          "const": "roleId"
+        },
+        {
+          "description": "A file the person invoking attaches to the command.",
+          "type": "string",
+          "const": "attachmentId"
+        },
+        {
+          "description": "A deployment's domain, as federation names deployments.",
+          "type": "string",
+          "const": "deploymentHost"
+        },
+        {
+          "description": "One emoji.",
+          "type": "string",
+          "const": "react"
+        },
+        {
+          "description": "Any text; as the last parameter it takes the rest of what was typed.",
+          "type": "string",
+          "const": "any"
+        },
+        {
+          "description": "Text that matches the parameter's `pattern` whole.",
+          "type": "string",
+          "const": "regex"
+        }
+      ]
+    },
+    "Permission": {
+      "description": "Something a member may be allowed to do. The first group holds across the community; the\nsecond is what a channel or category override may allow or deny.",
+      "type": "string",
+      "enum": [
+        "manageCommunity",
+        "manageChannels",
+        "manageCategories",
+        "createInvites",
+        "manageInvites",
+        "manageRoles",
+        "assignRoles",
+        "removeMembers",
+        "manageMessages",
+        "pinMessages",
+        "manageCalls",
+        "addBots",
+        "manageCustomEmoji",
+        "banMembers",
+        "changeNickname",
+        "manageNicknames",
+        "managePlugins",
+        "viewChannel",
+        "sendMessages",
+        "attachFiles",
+        "addReactions",
+        "startThreads",
+        "sendInThreads",
+        "createPolls",
+        "joinVoice",
+        "speak",
+        "shareScreen",
+        "mentionMembers",
+        "mentionRoles",
+        "mentionEveryone",
+        "transferFiles",
+        "useCamera",
+        "bypassChannelMana"
+      ]
+    },
+    "Pin": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sortIndex": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "messageId",
+        "timestamp",
+        "sortIndex"
+      ]
+    },
+    "PinEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/Pin",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "messageId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "sortIndex": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "messageId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "messageId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "messageId"
+          ]
+        }
+      ]
+    },
+    "PluginText": {
+      "description": "What a plugin says to people: a key of its `messages`, and the values of its placeholders.",
+      "type": "object",
+      "properties": {
+        "args": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ]
+    },
+    "Poll": {
+      "type": "object",
+      "properties": {
+        "allowWriteIns": {
+          "type": "boolean"
+        },
+        "anonymous": {
+          "type": "boolean"
+        },
+        "channelId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "closedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "closesAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "messageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "multipleChoice": {
+          "type": "boolean"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PollOption"
+          }
+        },
+        "question": {
+          "type": "string"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PollOptionResult"
+          }
+        },
+        "writeIns": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PollWriteIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "channelId",
+        "messageId",
+        "createdBy",
+        "createdAt",
+        "closesAt",
+        "results",
+        "writeIns",
+        "question",
+        "options",
+        "multipleChoice",
+        "allowWriteIns",
+        "anonymous"
+      ]
+    },
+    "PollEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/Poll",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "closedAt": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "results": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/PollOptionResult"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            },
+            "writeIns": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/PollWriteIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
+    },
+    "PollOption": {
+      "description": "One choice on a poll: its text and, optionally, an emoji shown beside it.",
+      "type": "object",
+      "properties": {
+        "emoji": {
+          "description": "A single emoji, or none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ]
+    },
+    "PollOptionResult": {
+      "description": "The tally for one option of a poll.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "voters": {
+          "description": "The first to vote for the option, oldest vote first, at most `app::poll::SHOWN_VOTERS`\n(five); everyone is `GET /polls/{poll}/votes/{option}`. Absent on an anonymous poll.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "required": [
+        "count"
+      ]
+    },
+    "PollWriteIn": {
+      "description": "An answer a voter added to a poll.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "writtenBy": {
+          "description": "Who wrote it in. Absent on an anonymous poll, where it would say how they voted, and\nonce their account is gone.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "label"
+      ]
+    },
+    "PresenceOverride": {
+      "description": "What a user may choose to show of their presence in place of what their connections say\n(`app::presence_override`).",
+      "oneOf": [
+        {
+          "description": "Offline to everyone else while connected.",
+          "type": "string",
+          "const": "invisible"
+        },
+        {
+          "description": "Away while connected, however recently they used Aspen.",
+          "type": "string",
+          "const": "away"
+        },
+        {
+          "description": "Do not disturb while connected; and, connected or not, no notice, phone push, or ring\nreaches them.",
+          "type": "string",
+          "const": "doNotDisturb"
+        }
+      ]
+    },
+    "ProfileAspect": {
+      "description": "Something on a profile a report may find objectionable.",
+      "type": "string",
+      "enum": [
+        "displayName",
+        "username",
+        "picture",
+        "status",
+        "bio",
+        "pronouns"
+      ]
+    },
+    "ProfileSnapshot": {
+      "description": "A profile as a report found it.",
+      "type": "object",
+      "properties": {
+        "bio": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "displayName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon": {
+          "description": "The picture, which is kept while a report names it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pronouns": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CustomStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "React": {
+      "type": "object",
+      "properties": {
+        "emoji": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "userId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "messageId",
+        "emoji",
+        "userId"
+      ]
+    },
+    "ReactEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/React",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "emoji": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            },
+            "userId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "type",
+            "messageId",
+            "emoji",
+            "userId"
+          ]
+        }
+      ]
+    },
+    "Role": {
+      "type": "object",
+      "properties": {
+        "bot": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "community": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "everyone": {
+          "type": "boolean"
+        },
+        "hoist": {
+          "type": "boolean",
+          "default": false
+        },
+        "hue": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int16",
+          "maximum": 32767,
+          "minimum": -32768
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Permission"
+          }
+        },
+        "position": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "required": [
+        "id",
+        "community",
+        "position",
+        "everyone",
+        "name",
+        "permissions"
+      ]
+    },
+    "RoleEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/Role",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "hoist": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "hue": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int16",
+              "maximum": 32767,
+              "minimum": -32768
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "permissions": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/Permission"
+              }
+            },
+            "position": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
+    },
+    "ScheduledMessage": {
+      "description": "A message its author scheduled for later (`app::message::scheduled`), which only they are\ntold of until it is posted. `scheduledMessageChanged` carries it whenever it changes;\n`heldMessagePosted` names the message it becomes, `heldMessageCancelled` says it was deleted\nbefore then, and `heldMessageFailed` that it was dropped because its author can no longer\nsee where it would go.",
+      "type": "object",
+      "properties": {
+        "attachments": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "channelId": {
+          "description": "Where it is posted: a channel, a thread, or a DM.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "content": {
+          "type": "string"
+        },
+        "failure": {
+          "description": "Why it could not be posted, in the language it was scheduled in; with `status` `failed`\nonly.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "replyTo": {
+          "description": "The message it replies to, which it is posted replying to.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "sendAt": {
+          "description": "When it is posted; once `status` is no longer `scheduled`, when it was to be.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "$ref": "#/$defs/ScheduledStatus"
+        },
+        "tagReplied": {
+          "description": "Whether it tags the author of `replyTo`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "channelId",
+        "content",
+        "attachments",
+        "tagReplied",
+        "sendAt",
+        "status"
+      ]
+    },
+    "ScheduledStatus": {
+      "description": "How a scheduled message stands.",
+      "oneOf": [
+        {
+          "description": "It was scheduled while some of its files were still uploading, and waits for each to be\nconfirmed; it is then `scheduled`, or posted if `sendAt` has come meanwhile.",
+          "type": "string",
+          "const": "uploading"
+        },
+        {
+          "description": "It is posted at `sendAt`.",
+          "type": "string",
+          "const": "scheduled"
+        },
+        {
+          "description": "Its time came while its channel was busy, and it waits its turn for the channel's mana,\nhowever long that takes.",
+          "type": "string",
+          "const": "waitingForMana"
+        },
+        {
+          "description": "It could not be posted, `failure` says why, and it is kept for its author to schedule\nagain or delete.",
+          "type": "string",
+          "const": "failed"
+        }
+      ]
+    },
+    "Severity": {
+      "description": "How much an annotation matters, which decides how a client draws it.",
+      "type": "string",
+      "enum": [
+        "info",
+        "notice",
+        "warning"
+      ]
+    },
+    "User": {
+      "type": "object",
+      "properties": {
+        "bio": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bot": {
+          "type": "boolean"
+        },
+        "botOwner": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "botPublic": {
+          "type": "boolean"
+        },
+        "displayName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "homeDomain": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "homeId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nameHue": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int16",
+          "maximum": 32767,
+          "minimum": -32768
+        },
+        "onlineStatus": {
+          "$ref": "#/$defs/UserOnlineStatus"
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pronouns": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "publicEmail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CustomStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "system": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "onlineStatus",
+        "bot",
+        "system",
+        "botPublic",
+        "name"
+      ]
+    },
+    "UserAnnotation": {
+      "type": "object",
+      "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "label": {
+          "$ref": "#/$defs/PluginText"
+        },
+        "link": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "user": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id",
+        "user",
+        "plugin",
+        "kind",
+        "severity",
+        "label"
+      ]
+    },
+    "UserAnnotationEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/UserAnnotation",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "detail": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PluginText"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "label": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PluginText"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "link": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "severity": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Severity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
+    },
+    "UserCommunity": {
+      "type": "object",
+      "properties": {
+        "community": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "nickname": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "sortIndex": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "user": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "community",
+        "user",
+        "roles"
+      ]
+    },
+    "UserCommunityEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/UserCommunity",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "community": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "nickname": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "roles": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "sortIndex": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            },
+            "user": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "type",
+            "community",
+            "user"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "community": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            },
+            "user": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "type",
+            "community",
+            "user"
+          ]
+        }
+      ]
+    },
+    "UserEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/User",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bio": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "botOwner": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "botPublic": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "displayName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "icon": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "nameHue": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int16",
+              "maximum": 32767,
+              "minimum": -32768
+            },
+            "pronouns": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "publicEmail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CustomStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
+    },
+    "UserOnlineStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "online",
+            "offline",
+            "away"
+          ]
+        },
+        {
+          "description": "Connected, and asking not to be disturbed: they are told of nothing and no call rings\nthem.",
+          "type": "string",
+          "const": "doNotDisturb"
+        },
+        {
+          "description": "Connected, but showing as offline to everyone else. Only the user themself is told this.",
+          "type": "string",
+          "const": "invisible"
+        }
+      ]
+    },
+    "VideoEmbed": {
+      "description": "An embeddable player for a link to a video on an allowlisted provider. `src` is the\nprovider's own player page, always `https`, on a host the server allowlists; clients frame\nit only after the reader asks to play.",
+      "type": "object",
+      "properties": {
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "src": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "src",
+        "width",
+        "height"
+      ]
+    },
+    "VoiceMute": {
+      "type": "object",
+      "properties": {
+        "community": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "mutedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "mutedBy": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "user": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "community",
+        "user",
+        "mutedAt"
+      ]
+    },
+    "VoiceMuteEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/VoiceMute",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "community": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            },
+            "user": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "type",
+            "community",
+            "user"
+          ]
+        }
+      ]
+    },
+    "VoiceParticipant": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "deafened": {
+          "type": "boolean"
+        },
+        "held": {
+          "type": "boolean",
+          "default": false
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "session": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sharingScreen": {
+          "type": "boolean"
+        },
+        "user": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "session",
+        "user",
+        "channel",
+        "joinedAt",
+        "muted",
+        "deafened",
+        "sharingScreen"
+      ]
+    },
+    "VoiceParticipantEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/VoiceParticipant",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "deafened": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "held": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "muted": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "session": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "sharingScreen": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "update"
+            },
+            "user": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "type",
+            "session",
+            "user"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            },
+            "user": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "type",
+            "session",
+            "user"
+          ]
+        }
+      ]
+    },
+    "VoiceRing": {
+      "type": "object",
+      "properties": {
+        "caller": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "session": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "until": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "user": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "session",
+        "user",
+        "channel",
+        "caller",
+        "until"
+      ]
+    },
+    "VoiceRingEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/VoiceRing",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            },
+            "user": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "type",
+            "session",
+            "user"
+          ]
+        }
+      ]
+    },
+    "VoiceSession": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "voiceServer": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id",
+        "channel",
+        "voiceServer",
+        "createdAt"
+      ]
+    },
+    "VoiceSessionEndReason": {
+      "description": "Why a call ended, carried by the `voiceSessionEnded` event so a client can tell its user.",
+      "oneOf": [
+        {
+          "description": "The last participant left.",
+          "type": "string",
+          "const": "empty"
+        },
+        {
+          "description": "The voice server stopped reporting and the call was ended for it.",
+          "type": "string",
+          "const": "serverLost"
+        },
+        {
+          "description": "The call went a day without ever holding two people, so it was ended to free the\nvoice server; the lone participant is shown a dialog saying so.",
+          "type": "string",
+          "const": "idle"
+        },
+        {
+          "description": "An operator removed the voice server.",
+          "type": "string",
+          "const": "serverRemoved"
+        }
+      ]
+    },
+    "VoiceSessionEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "create"
+            }
+          },
+          "$ref": "#/$defs/VoiceSession",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "delete"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ]
+        }
+      ]
+    },
+    "Warning": {
+      "description": "What a moderator's warning is about: the person warned, and the message reported, or their\nprofile as the reports found it with the aspects they named. The message is shown to the\npeople of the warning's DM even once deleted.",
+      "type": "object",
+      "properties": {
+        "aspects": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ProfileAspect"
+          }
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "nickname": {
+          "description": "For a warning about a nickname, the nickname as the latest report found it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NicknameSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subject": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "subject"
+      ]
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "type": "object",
+  "required": [
+    "category",
+    "role",
+    "allow",
+    "deny"
+  ],
+  "properties": {
+    "allow": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/Permission"
+      }
+    },
+    "category": {
+      "$ref": "#/components/schemas/CategoryId"
+    },
+    "deny": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/Permission"
+      }
+    },
+    "role": {
+      "$ref": "#/components/schemas/RoleId"
+    }
+  }
+}

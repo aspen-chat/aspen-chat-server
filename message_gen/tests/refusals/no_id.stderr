@@ -1,0 +1,5 @@
+error: no id field found, at least one field in each variant must be annotated with #[message_enum_source(id)]
+ --> tests/refusals/no_id.rs:5:5
+  |
+5 |     Thing {
+  |     ^^^^^

@@ -1,0 +1,5 @@
+error: parent fields are implicitly permanent and are supplied through the URL path; do not combine parent with any other annotation
+ --> tests/refusals/parent_and_permanent.rs:8:9
+  |
+8 |         #[message_gen(parent, permanent)]
+  |         ^

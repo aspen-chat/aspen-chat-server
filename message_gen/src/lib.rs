@@ -30,6 +30,8 @@ pub fn message_enum_source(
     let mut event_variants = Vec::new();
     let mut event_variant_types = Vec::new();
     let mut record_types = Vec::new();
+    // Every record and request generated, named as its schema is, for `schemas()`.
+    let mut generated = Vec::new();
     for variant in en.variants {
         let mut events = true;
         let mut commands = true;
@@ -174,6 +176,7 @@ pub fn message_enum_source(
                 || !secret_fields.is_empty())
         {
             let create_request_ident = format_ident!("{}CreateRequest", variant.ident);
+            generated.push(quote!(request::#create_request_ident));
             // Serialize, so a request that must wait (a poll waiting for its channel's mana)
             // is kept as it came.
             request_structs.push(quote! {
@@ -223,7 +226,7 @@ pub fn message_enum_source(
                 .iter()
                 .map(|f| {
                     if is_option(&f.ty) {
-                        quote!(#[serde(default, deserialize_with = "crate::double_option")])
+                        quote!(#[serde(default, deserialize_with = "::aspen_wire::double_option")])
                     } else {
                         quote!(#[serde(default)] #[schema(nullable = false)])
                     }
@@ -245,6 +248,7 @@ pub fn message_enum_source(
                 })
                 .collect::<Vec<_>>();
             if commands && !other_fields.is_empty() {
+                generated.push(quote!(request::#update_request_ident));
                 // Every field is optional, so the default is a patch that changes nothing.
                 request_structs.push(quote! {
                     #[derive(::serde::Deserialize, ::utoipa::ToSchema, Default, Clone)]
@@ -293,6 +297,7 @@ pub fn message_enum_source(
                 }
             });
         }
+        generated.push(quote!(#variant_ident));
         // Structure definition for use in associations (pub fields so app layer can construct these)
         record_types.push(quote! {
             #[derive(Debug, Clone, ::serde::Serialize, ::utoipa::ToSchema, ::schemars::JsonSchema)]
@@ -308,6 +313,18 @@ pub fn message_enum_source(
     }
     quote! {
         #(#record_types)*
+
+        /// The OpenAPI schema of every record and request generated here, by name, which the
+        /// snapshot test of `aspen_wire` holds, so a change to the macro shows in what it makes.
+        pub fn schemas() -> ::std::vec::Vec<(
+            ::std::string::String,
+            ::utoipa::openapi::RefOr<::utoipa::openapi::schema::Schema>,
+        )> {
+            ::std::vec![#((
+                <#generated as ::utoipa::ToSchema>::name().into_owned(),
+                <#generated as ::utoipa::PartialSchema>::schema(),
+            )),*]
+        }
 
         pub mod request {
             use super::*;

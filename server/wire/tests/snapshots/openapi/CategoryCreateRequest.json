@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "required": [
+    "name",
+    "sortIndex"
+  ],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "sortIndex": {
+      "type": "integer",
+      "format": "int32"
+    }
+  }
+}

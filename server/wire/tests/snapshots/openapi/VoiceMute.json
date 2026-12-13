@@ -1,0 +1,30 @@
+{
+  "type": "object",
+  "required": [
+    "community",
+    "user",
+    "mutedAt"
+  ],
+  "properties": {
+    "community": {
+      "$ref": "#/components/schemas/CommunityId"
+    },
+    "mutedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "mutedBy": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/UserId"
+        }
+      ]
+    },
+    "user": {
+      "$ref": "#/components/schemas/UserId"
+    }
+  }
+}
