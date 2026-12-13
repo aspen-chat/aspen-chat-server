@@ -1,5 +1,6 @@
 //! What a moderator's warning is about.
 
+use crate::t;
 use crate::user::CustomStatus;
 use crate::{CommunityId, IconId, MessageId, UserId};
 use diesel::{AsExpression, FromSqlRow};
@@ -99,4 +100,74 @@ pub struct NicknameSnapshot {
     pub community: CommunityId,
     pub community_name: String,
     pub nickname: String,
+}
+
+/// The categories every deployment has, in the order they are offered; Other comes last,
+/// after the deployment's own.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    ToSchema,
+    JsonSchema,
+    FromSqlRow,
+    AsExpression,
+    strum::VariantArray,
+)]
+#[serde(rename_all = "camelCase")]
+#[diesel(sql_type = diesel::sql_types::Text)]
+pub enum BuiltinCategory {
+    Spam,
+    Harassment,
+    HateSpeech,
+    Violence,
+    SelfHarm,
+    IllegalContent,
+    Impersonation,
+    /// Something no other category names; a report in it must explain itself.
+    Other,
+}
+
+crate::wire_name_traits!(BuiltinCategory);
+crate::text_sql_traits!(BuiltinCategory);
+
+impl BuiltinCategory {
+    pub fn name(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Spam => t!("reportCategorySpam"),
+            Self::Harassment => t!("reportCategoryHarassment"),
+            Self::HateSpeech => t!("reportCategoryHateSpeech"),
+            Self::Violence => t!("reportCategoryViolence"),
+            Self::SelfHarm => t!("reportCategorySelfHarm"),
+            Self::IllegalContent => t!("reportCategoryIllegalContent"),
+            Self::Impersonation => t!("reportCategoryImpersonation"),
+            Self::Other => t!("reportCategoryOther"),
+        }
+    }
+
+    pub fn description(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Spam => t!("reportCategorySpamDescription"),
+            Self::Harassment => t!("reportCategoryHarassmentDescription"),
+            Self::HateSpeech => t!("reportCategoryHateSpeechDescription"),
+            Self::Violence => t!("reportCategoryViolenceDescription"),
+            Self::SelfHarm => t!("reportCategorySelfHarmDescription"),
+            Self::IllegalContent => t!("reportCategoryIllegalContentDescription"),
+            Self::Impersonation => t!("reportCategoryImpersonationDescription"),
+            Self::Other => t!("reportCategoryOtherDescription"),
+        }
+    }
+
+    /// Where it is offered among the built-in categories.
+    pub fn rank(self) -> usize {
+        <Self as strum::VariantArray>::VARIANTS
+            .iter()
+            .position(|c| *c == self)
+            .unwrap_or(usize::MAX)
+    }
 }

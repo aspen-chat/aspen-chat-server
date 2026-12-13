@@ -40,6 +40,16 @@ enum MessageEnumSource {
         owner: u32,
         until: Option<u32>,
     },
+    #[message_gen(no_events, own_clients)]
+    Setting {
+        #[message_gen(id)]
+        id: u32,
+        name: String,
+        #[message_gen(updatable)]
+        enabled: bool,
+        #[message_gen(server_authoritative)]
+        changed_by: u32,
+    },
     #[message_gen(custom_event)]
     Happened { what: String },
 }
@@ -181,4 +191,38 @@ fn no_create_makes_the_update_request_alone() {
     let request: request::LentUpdateRequest =
         serde_json::from_value(json!({ "until": null })).unwrap();
     assert_eq!(request.until, Some(None));
+}
+
+#[test]
+fn updatable_is_changed_and_never_set_at_creation() {
+    let create = schema_of::<request::SettingCreateRequest>();
+    assert!(create["properties"].get("enabled").is_none());
+    let update: request::SettingUpdateRequest =
+        serde_json::from_value(json!({ "enabled": true })).unwrap();
+    assert_eq!(update.enabled, Some(true));
+    assert!(required_of::<Setting>().contains(&"enabled".to_string()));
+}
+
+#[test]
+fn own_clients_refuses_unknown_fields_and_says_so() {
+    let unknown = json!({ "name": "x", "colour": "red" });
+    assert!(serde_json::from_value::<request::SettingCreateRequest>(unknown.clone()).is_err());
+    assert!(serde_json::from_value::<request::SettingUpdateRequest>(unknown.clone()).is_err());
+    assert!(
+        serde_json::from_value::<request::ThingUpdateRequest>(json!({ "colour": "red" })).is_ok()
+    );
+    for schema in [
+        schema_of::<request::SettingCreateRequest>(),
+        schema_of::<request::SettingUpdateRequest>(),
+    ] {
+        assert_eq!(schema["additionalProperties"], json!(false));
+    }
+}
+
+#[test]
+fn no_events_makes_no_event() {
+    let schema = serde_json::to_value(schemars::schema_for!(ServerEvent)).unwrap();
+    let text = schema.to_string();
+    assert!(text.contains("\"thing\""));
+    assert!(!text.contains("\"setting\""));
 }

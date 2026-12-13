@@ -10,6 +10,7 @@ use crate::auth::SessionUser;
 use crate::error::{ApiResult, Problem};
 use crate::extract::{Created, Json, NoContent, Path, Query};
 use crate::include::Listed;
+use crate::message_enum::request::{ReportCategoryCreateRequest, ReportCategoryUpdateRequest};
 use crate::message_enum::{Channel, Community, Message, User};
 use aspen_app as app;
 use aspen_app::context::GlobalServerContext;
@@ -688,18 +689,6 @@ pub async fn list_all_report_categories(
     Ok(Json(app::report::categories(&state, true).await?.into()))
 }
 
-/// A category of the deployment's own.
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReportCategoryCreateRequest {
-    /// 1 to `app::report::CATEGORY_NAME_MAX_CHARS` characters, in any language.
-    pub name: String,
-    /// What it covers, shown beneath its name; at most
-    /// `app::report::CATEGORY_DESCRIPTION_MAX_CHARS` characters.
-    #[serde(default)]
-    pub description: Option<String>,
-}
-
 /// Adds a category of the deployment's own, offered after the others it added and before
 /// Other. Takes Manage report categories.
 #[utoipa::path(
@@ -732,22 +721,6 @@ pub async fn create_report_category(
         format!("{API_PREFIX}/admin/report-categories/{}", category.id.0),
         category,
     ))
-}
-
-/// A change to a category, as a merge patch.
-#[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReportCategoryUpdateRequest {
-    /// A category of the deployment's own only.
-    #[serde(default)]
-    pub name: Option<String>,
-    /// A category of the deployment's own only; `null` clears it.
-    #[serde(default, deserialize_with = "crate::extract::double_option")]
-    #[schema(nullable)]
-    pub description: Option<Option<String>>,
-    /// Whether it is no longer offered; reports made with it keep it. Other is always offered.
-    #[serde(default)]
-    pub hidden: Option<bool>,
 }
 
 /// Renames, describes, hides, or shows a category. A built-in one may only be hidden or shown.

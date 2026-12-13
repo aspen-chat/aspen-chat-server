@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "required": [
+    "subject",
+    "body"
+  ],
+  "properties": {
+    "body": {
+      "type": "string",
+      "description": "Markdown, up to 100000 characters."
+    },
+    "subject": {
+      "type": "string",
+      "description": "Up to 200 characters."
+    }
+  },
+  "additionalProperties": false
+}

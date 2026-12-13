@@ -59,6 +59,13 @@ pub fn message_enum_source(
         let id_fields = of(|kind| kind == Kind::Id);
         let parent_fields = of(|kind| kind == Kind::Parent);
         let client_fields = of(|kind| kind == Kind::Client);
+        let updatable_fields = of(|kind| kind == Kind::Updatable);
+        // Every field an update request carries.
+        let patched_fields = client_fields
+            .iter()
+            .chain(&updatable_fields)
+            .copied()
+            .collect::<Vec<_>>();
         let permanent_fields = of(|kind| matches!(kind, Kind::Permanent { .. }));
         let server_fields = of(|kind| matches!(kind, Kind::Server { .. }));
         // Accepted on create but kept out of records and events: secrets, and inputs the server
@@ -89,6 +96,11 @@ pub fn message_enum_source(
             .map(|spec| spec.field.clone())
             .collect::<Vec<_>>();
         let variant_ident = &variant.ident.clone();
+        let request_serde = if entity.own_clients {
+            quote!(#[serde(rename_all = "camelCase", deny_unknown_fields)])
+        } else {
+            quote!(#[serde(rename_all = "camelCase")])
+        };
         // Create request: everything the client may set at creation time. Identifiers and parent
         // references arrive via the URL path, server authoritative fields are never accepted.
         if entity.commands
@@ -108,7 +120,7 @@ pub fn message_enum_source(
             // is kept as it came.
             request_structs.push(quote! {
                 #[derive(::serde::Deserialize, ::serde::Serialize, ::utoipa::ToSchema, Clone)]
-                #[serde(rename_all = "camelCase")]
+                #request_serde
                 pub struct #create_request_ident {
                     #(#fields,)*
                 }
@@ -125,24 +137,24 @@ pub fn message_enum_source(
         // Update request and update event. Both use JSON Merge Patch semantics: a field that is
         // absent is left unchanged, a field that is present (including an explicit `null` for
         // nullable fields) is written. Skip both when the variant has no updatable fields.
-        if !client_fields.is_empty() || !server_mutable_fields.is_empty() {
-            if entity.commands && !client_fields.is_empty() {
+        if !patched_fields.is_empty() || !server_mutable_fields.is_empty() {
+            if entity.commands && !patched_fields.is_empty() {
                 let update_request_ident = format_ident!("{}UpdateRequest", variant.ident);
                 generated.push(quote!(request::#update_request_ident));
-                let fields = client_fields
+                let fields = patched_fields
                     .iter()
                     .map(|spec| patch_field(&spec.field.attrs, spec.ident(), &spec.field.ty));
                 // Every field is optional, so the default is a patch that changes nothing.
                 request_structs.push(quote! {
                     #[derive(::serde::Deserialize, ::utoipa::ToSchema, Default, Clone)]
-                    #[serde(rename_all = "camelCase")]
+                    #request_serde
                     pub struct #update_request_ident {
                         #(#fields,)*
                     }
                 });
             }
             if entity.events {
-                let changed = client_fields
+                let changed = patched_fields
                     .iter()
                     .chain(&server_mutable_fields)
                     .map(|spec| {
@@ -193,6 +205,7 @@ pub fn message_enum_source(
             .chain(&server_fields)
             .chain(&client_fields)
             .chain(&permanent_fields)
+            .chain(&updatable_fields)
             .map(|spec| spec.declare(Surface::Record));
         // Structure definition for use in associations (pub fields so app layer can construct these)
         record_types.push(quote! {
@@ -249,6 +262,9 @@ struct Entity {
     commands: bool,
     /// Whether the create request is generated, when requests are.
     create: bool,
+    /// Whether the requests refuse fields they do not know: only this deployment's own clients
+    /// send them.
+    own_clients: bool,
     custom_event: bool,
 }
 
@@ -257,6 +273,7 @@ impl Entity {
         let mut no_events = None;
         let mut no_commands = None;
         let mut no_create = None;
+        let mut own_clients = None;
         let mut custom_event = None;
         for attr in our_attrs(attrs.iter()) {
             parse_parameters(attr, |meta, ident| {
@@ -264,6 +281,7 @@ impl Entity {
                     "no_events" => &mut no_events,
                     "no_commands" => &mut no_commands,
                     "no_create" => &mut no_create,
+                    "own_clients" => &mut own_clients,
                     "custom_event" => &mut custom_event,
                     _ => abort!(
                         ident.span(),
@@ -282,7 +300,10 @@ impl Entity {
             );
         }
         if let Some(span) = custom_event
-            && (no_events.is_some() || no_commands.is_some() || no_create.is_some())
+            && (no_events.is_some()
+                || no_commands.is_some()
+                || no_create.is_some()
+                || own_clients.is_some())
         {
             abort!(
                 span,
@@ -290,10 +311,17 @@ impl Entity {
                 own, so it takes no other entity-level parameter"
             );
         }
+        if let (Some(span), Some(_)) = (own_clients, no_commands) {
+            abort!(
+                span,
+                "own_clients concerns the requests, which no_commands leaves out"
+            );
+        }
         Entity {
             events: no_events.is_none() && custom_event.is_none(),
             commands: no_commands.is_none() && custom_event.is_none(),
             create: no_create.is_none(),
+            own_clients: own_clients.is_some(),
             custom_event: custom_event.is_some(),
         }
     }
@@ -318,6 +346,8 @@ enum Kind {
     },
     /// Accepted on create, and never in a record or event.
     Secret,
+    /// Changed by update requests, and not set at creation.
+    Updatable,
 }
 
 /// Whether a field may be absent, taking its type's default.
@@ -464,6 +494,7 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
     let mut is_server_authoritative = false;
     let mut mutable = false;
     let mut is_secret = false;
+    let mut is_updatable = false;
     let mut defaulted = Defaulted::No;
     for attr in our_attrs(field.attrs.iter()) {
         parse_parameters(attr, |meta, ident| match ident.to_string().as_str() {
@@ -528,6 +559,7 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
                 };
             }
             "secret" => is_secret = true,
+            "updatable" => is_updatable = true,
             _ => abort!(
                 ident.span(),
                 "unrecognized message_gen parameter `{}`",
@@ -580,6 +612,14 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
             "the combination of secret and permanent is not implemented"
         )
     }
+    if is_updatable && (is_id || is_parent || is_permanent || is_server_authoritative || is_secret)
+    {
+        abort!(
+            field.span(),
+            "updatable is a field clients change after creation and do not set at creation; \
+            it takes no other kind of field's annotation"
+        )
+    }
     let kind = if is_id {
         Kind::Id
     } else if is_parent {
@@ -590,6 +630,8 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
         Kind::Server { mutable }
     } else if is_secret {
         Kind::Secret
+    } else if is_updatable {
+        Kind::Updatable
     } else {
         Kind::Client
     };
@@ -605,6 +647,20 @@ fn field_spec(field: Field, entity: &Entity) -> FieldSpec {
             field.span(),
             "with no_create there is no create request to carry a secret or permanent field; \
             a field clients never set is server_authoritative"
+        );
+    }
+    if !entity.events
+        && matches!(
+            kind,
+            Kind::Permanent {
+                server_mutable: true
+            } | Kind::Server { mutable: true }
+        )
+    {
+        abort!(
+            field.span(),
+            "with no_events no update event carries what the server changes, so a field is \
+            server_authoritative or permanent without saying the server changes it"
         );
     }
     if !entity.create && defaulted == Defaulted::Create {

@@ -7,12 +7,13 @@ use crate::permissions::Permission;
 use crate::plugin::PluginText;
 use crate::plugin::annotation::Severity;
 use crate::poll::{PollOption, PollOptionResult, PollWriteIn};
+use crate::report::BuiltinCategory;
 use crate::user::{CustomStatus, PresenceOverride, UserOnlineStatus};
 use crate::voice::VoiceSessionEndReason;
 use crate::{
     AnnotationId, AttachmentId, CategoryId, ChannelId, CommunityId, CustomEmojiId, HeldMessageId,
-    IconId, MessageId, PollId, ReportCaseId, RoleId, SavedMessageId, UserId, VoiceServerId,
-    VoiceSessionId,
+    IconId, MessageId, NewsletterPostId, PollId, ReportCaseId, ReportCategoryId, RoleId,
+    SavedMessageId, UserId, VoiceServerId, VoiceSessionId,
 };
 use chrono::Utc;
 use message_gen::message_enum_source;
@@ -879,6 +880,60 @@ enum MessageEnumSource {
         created_at: chrono::DateTime<Utc>,
         /// When the invite stops working; `null` for one that never expires.
         expires_at: Option<chrono::DateTime<Utc>>,
+    },
+    /// A report category as offered: a built-in one by its name in the reader's language, or
+    /// the deployment's own by the name it was given.
+    // Kept by holders of Manage report categories in the dashboard (`app::report`), whose
+    // changes reach reviewers as `reportsChanged`.
+    #[message_gen(no_events, own_clients)]
+    ReportCategory {
+        #[message_gen(id)]
+        id: ReportCategoryId,
+        /// Which built-in category this is; `null` for one the deployment added.
+        #[message_gen(server_authoritative)]
+        builtin: Option<BuiltinCategory>,
+        /// 1 to `app::report::CATEGORY_NAME_MAX_CHARS` characters, in any language. Only a
+        /// category of the deployment's own is renamed.
+        name: String,
+        /// What it covers, shown beneath its name; at most
+        /// `app::report::CATEGORY_DESCRIPTION_MAX_CHARS` characters, and `null` for none. Only a
+        /// category of the deployment's own is described.
+        description: Option<String>,
+        /// Whether it is no longer offered; reports made with it keep it. Other is always
+        /// offered.
+        #[message_gen(updatable)]
+        hidden: bool,
+    },
+    /// A newsletter post, as the dashboard shows it.
+    // Written and sent by holders of Send newsletters (`app::email::newsletter`).
+    #[message_gen(no_events, own_clients)]
+    NewsletterPost {
+        #[message_gen(id)]
+        id: NewsletterPostId,
+        /// Up to 200 characters.
+        subject: String,
+        /// Markdown, up to 100000 characters.
+        body: String,
+        /// The body as the mail shows it.
+        #[message_gen(server_authoritative)]
+        html: String,
+        #[message_gen(server_authoritative)]
+        author: Option<UserId>,
+        #[message_gen(server_authoritative)]
+        created_at: chrono::DateTime<Utc>,
+        #[message_gen(server_authoritative)]
+        updated_at: chrono::DateTime<Utc>,
+        /// When it was sent; `null` while it is a draft.
+        #[message_gen(server_authoritative)]
+        sent_at: Option<chrono::DateTime<Utc>>,
+        #[message_gen(server_authoritative)]
+        sent_by: Option<UserId>,
+        /// When every subscriber's mail had been queued; `null` until then.
+        #[message_gen(server_authoritative)]
+        queued_at: Option<chrono::DateTime<Utc>>,
+        /// How many subscribers its mail has been queued for.
+        #[message_gen(server_authoritative)]
+        recipients: i64,
     },
 }
 

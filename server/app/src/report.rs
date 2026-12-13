@@ -39,9 +39,12 @@ use aspen_schema::{
     community, community_user, deployment_role, message, report, report_case, report_category,
     user, user_deployment_role,
 };
+pub use aspen_wire::message_enum::ReportCategory;
 use aspen_wire::message_enum::request::UserUpdateRequest;
 use aspen_wire::message_enum::server_event::ServerEvent;
-pub use aspen_wire::report::{NicknameSnapshot, ProfileAspect, ProfileSnapshot, Warning};
+pub use aspen_wire::report::{
+    BuiltinCategory, NicknameSnapshot, ProfileAspect, ProfileSnapshot, Warning,
+};
 use aspen_wire::user::CustomStatus;
 use chrono::{DateTime, Utc};
 use diesel::deserialize::FromSql;
@@ -174,90 +177,6 @@ pub enum ReportStatus {
 
 crate::wire_name_traits!(ReportStatus);
 crate::text_sql_traits!(ReportStatus);
-
-/// The categories every deployment has, in the order they are offered; Other comes last,
-/// after the deployment's own.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    ToSchema,
-    JsonSchema,
-    FromSqlRow,
-    AsExpression,
-    strum::VariantArray,
-)]
-#[serde(rename_all = "camelCase")]
-#[diesel(sql_type = Text)]
-pub enum BuiltinCategory {
-    Spam,
-    Harassment,
-    HateSpeech,
-    Violence,
-    SelfHarm,
-    IllegalContent,
-    Impersonation,
-    /// Something no other category names; a report in it must explain itself.
-    Other,
-}
-
-crate::wire_name_traits!(BuiltinCategory);
-crate::text_sql_traits!(BuiltinCategory);
-
-impl BuiltinCategory {
-    fn name(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::Spam => t!("reportCategorySpam"),
-            Self::Harassment => t!("reportCategoryHarassment"),
-            Self::HateSpeech => t!("reportCategoryHateSpeech"),
-            Self::Violence => t!("reportCategoryViolence"),
-            Self::SelfHarm => t!("reportCategorySelfHarm"),
-            Self::IllegalContent => t!("reportCategoryIllegalContent"),
-            Self::Impersonation => t!("reportCategoryImpersonation"),
-            Self::Other => t!("reportCategoryOther"),
-        }
-    }
-
-    fn description(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::Spam => t!("reportCategorySpamDescription"),
-            Self::Harassment => t!("reportCategoryHarassmentDescription"),
-            Self::HateSpeech => t!("reportCategoryHateSpeechDescription"),
-            Self::Violence => t!("reportCategoryViolenceDescription"),
-            Self::SelfHarm => t!("reportCategorySelfHarmDescription"),
-            Self::IllegalContent => t!("reportCategoryIllegalContentDescription"),
-            Self::Impersonation => t!("reportCategoryImpersonationDescription"),
-            Self::Other => t!("reportCategoryOtherDescription"),
-        }
-    }
-
-    /// Where it is offered among the built-in categories.
-    fn rank(self) -> usize {
-        <Self as strum::VariantArray>::VARIANTS
-            .iter()
-            .position(|c| *c == self)
-            .unwrap_or(usize::MAX)
-    }
-}
-
-/// A report category as offered: a built-in one by its name in the reader's language, or the
-/// deployment's own by the name it was given.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ReportCategory {
-    pub id: ReportCategoryId,
-    /// Which built-in category this is; `null` for one the deployment added.
-    pub builtin: Option<BuiltinCategory>,
-    pub name: String,
-    pub description: Option<String>,
-    /// Whether it is no longer offered; reports made with it keep it.
-    pub hidden: bool,
-}
 
 #[derive(Debug, Clone, Queryable, Selectable)]
 #[diesel(table_name = report_category)]

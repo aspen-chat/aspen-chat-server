@@ -1,0 +1,5 @@
+error: own_clients concerns the requests, which no_commands leaves out
+ --> tests/refusals/own_clients_with_no_commands.rs:5:19
+  |
+5 |     #[message_gen(own_clients, no_commands)]
+  |                   ^^^^^^^^^^^

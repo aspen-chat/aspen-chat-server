@@ -1,0 +1,5 @@
+error: updatable is a field clients change after creation and do not set at creation; it takes no other kind of field's annotation
+ --> tests/refusals/updatable_permanent.rs:8:9
+  |
+8 |         #[message_gen(permanent, updatable)]
+  |         ^

@@ -49,6 +49,24 @@ pub struct NewsletterPost {
     pub recipients: i64,
 }
 
+impl From<NewsletterPost> for aspen_wire::message_enum::NewsletterPost {
+    fn from(post: NewsletterPost) -> Self {
+        Self {
+            html: html(&post.body),
+            id: post.id,
+            subject: post.subject,
+            body: post.body,
+            author: post.author,
+            created_at: post.created_at,
+            updated_at: post.updated_at,
+            sent_at: post.sent_at,
+            sent_by: post.sent_by,
+            queued_at: post.queued_at,
+            recipients: post.recipients,
+        }
+    }
+}
+
 /// `body`, a post's Markdown, as HTML for mail. HTML written into the Markdown is shown as the
 /// text it is, never passed through.
 pub fn html(body: &str) -> String {

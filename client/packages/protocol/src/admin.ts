@@ -34,7 +34,7 @@ export type DeploymentSettings = components["schemas"]["DeploymentSettings"];
 export type DeploymentSettingsUpdateRequest =
   components["schemas"]["DeploymentSettingsUpdateRequest"];
 export type FederationUpdateRequest = components["schemas"]["FederationUpdateRequest"];
-export type NewsletterPost = components["schemas"]["NewsletterPostRecord"];
+export type NewsletterPost = components["schemas"]["NewsletterPost"];
 export type NewsletterPostCreateRequest = components["schemas"]["NewsletterPostCreateRequest"];
 export type NewsletterPostUpdateRequest = components["schemas"]["NewsletterPostUpdateRequest"];
 

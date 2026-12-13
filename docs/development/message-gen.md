@@ -57,6 +57,9 @@ are for its readers alone.
 - `#[message_gen(secret)]` — Accepted on create but excluded from records and events. Used for
   genuinely secret inputs (passwords, invite codes) and for inputs the server transforms rather than
   stores (`Poll.duration_seconds`, which becomes `closes_at`).
+- `#[message_gen(updatable)]` — Clients change the field after creation but do not set it at
+  creation: it is in the record, the update request, and the `Update` event, not the create request
+  (`ReportCategory.hidden`). It takes no other kind's annotation, nor `default = "create"`.
 
 ## Entity-level annotations
 
@@ -74,6 +77,11 @@ are for its readers alone.
   structs, or `Create`/`Update`/`Delete` wrapper: `UserPreferencesChanged`, `ChannelRead`, and the
   others the enum marks so. Its `serverEvent` tag is its name in camelCase. It takes no other entity-level
   parameter.
-- `#[message_gen(no_events)]` — The macro still accepts it, and then generates no `Create`,
-  `Update`, or `Delete` event for the entity, only its record and requests; no entity in the enum
-  uses it.
+- `#[message_gen(no_events)]` — No `Create`, `Update`, or `Delete` event is generated, only the
+  record and requests: for a record no client holds through the stream (`ReportCategory`,
+  `NewsletterPost`, the dashboard's). It refuses `server_authoritative = "mutable"` and
+  `permanent = "server_mutable"`, which say an update event carries what the server changes.
+- `#[message_gen(own_clients)]` — Both requests refuse fields they do not know
+  (`deny_unknown_fields`, `additionalProperties: false` in the schema): only this deployment's own
+  clients send them, as for the dashboard's records. Every other request takes what it does not
+  know, since other versions' and deployments' clients call the API (The REST API in `AGENTS.md`).

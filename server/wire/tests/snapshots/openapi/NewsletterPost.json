@@ -1,0 +1,79 @@
+{
+  "type": "object",
+  "description": "A newsletter post, as the dashboard shows it.",
+  "required": [
+    "id",
+    "html",
+    "createdAt",
+    "updatedAt",
+    "recipients",
+    "subject",
+    "body"
+  ],
+  "properties": {
+    "author": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/UserId"
+        }
+      ]
+    },
+    "body": {
+      "type": "string",
+      "description": "Markdown, up to 100000 characters."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "html": {
+      "type": "string",
+      "description": "The body as the mail shows it."
+    },
+    "id": {
+      "$ref": "#/components/schemas/NewsletterPostId"
+    },
+    "queuedAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "description": "When every subscriber's mail had been queued; `null` until then."
+    },
+    "recipients": {
+      "type": "integer",
+      "format": "int64",
+      "description": "How many subscribers its mail has been queued for."
+    },
+    "sentAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "description": "When it was sent; `null` while it is a draft."
+    },
+    "sentBy": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/components/schemas/UserId"
+        }
+      ]
+    },
+    "subject": {
+      "type": "string",
+      "description": "Up to 200 characters."
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}
