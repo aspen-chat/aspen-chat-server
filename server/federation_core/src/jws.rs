@@ -165,7 +165,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn a_statement_verifies_only_with_its_key_and_kind() {
         let (signer, other) = (key(), key());
         let kid = FederationKeyId::new();
@@ -181,7 +180,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn a_changed_statement_does_not_verify() {
         let signer = key();
         let token = sign("test", FederationKeyId::new(), &signer, &claims()).unwrap();
@@ -203,7 +201,6 @@ mod tests {
     /// each half is a valid signature of the statement by its own key, and the whole verifies
     /// with neither key.
     #[test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn a_statement_with_only_one_valid_half_is_refused() {
         let (signer, other) = (key(), key());
         let kid = FederationKeyId::new();
@@ -236,7 +233,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn a_changed_header_does_not_verify() {
         let signer = key();
         let token = sign("test", FederationKeyId::new(), &signer, &claims()).unwrap();

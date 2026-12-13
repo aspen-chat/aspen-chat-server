@@ -39,10 +39,10 @@ pinned in the deployment settings as `federation_domain`; see
     message representative (the prefix, label, and SHA-512 of what is signed), and verifies only
     when both halves do.
 - It follows RFC 10073 exactly: the ML-DSA-65 half is signed and verified with the label as its
-  context string, and `spec/federation.md` says exactly what is signed. `aws-lc-rs` offers ML-DSA
-  with a context string only once aws/aws-lc-rs#1340 lands (`PqdsaKeyPair::sign_with_context`,
-  `PqdsaVerifier::verify_with_context`). Until then the two calls are `todo!`, so this deployment
-  can neither sign nor verify a statement, and the tests that do are ignored.
+  context string, and `spec/federation.md` says exactly what is signed. `aws-lc-rs` takes a context
+  string only under its `unstable` feature (`PqdsaKeyPair::sign_with_context`,
+  `PqdsaVerifier::verify_with_context`), which `aspen_federation_core` turns on, and its FIPS module
+  refuses a non-empty one.
 - The composite's tests include RFC 10073's test vector for `id-MLDSA65-Ed25519-SHA512`
   (`server/federation_core/testdata/`).
 - The document names the algorithm of each key, `ML-DSA-65-Ed25519`, and statements name it as their

@@ -431,7 +431,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn only_a_signature_of_another_key_leaves_a_statement_to_another_key() {
         let from = Domain::parse("b.example").unwrap();
         let (signer, other) = (key(), key());

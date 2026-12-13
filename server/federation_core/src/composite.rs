@@ -9,15 +9,15 @@
 //! `SerializeSignatureValue`, and `SerializePrivateKey`).
 //!
 //! It follows RFC 10073 exactly, the ML-DSA half included, which is signed and verified with
-//! the label as ML-DSA's context string. `aws-lc-rs` signs and verifies ML-DSA with a context
-//! string only once aws/aws-lc-rs#1340 lands (`PqdsaKeyPair::sign_with_context` and
-//! `PqdsaVerifier::verify_with_context`); until then those two calls are `todo!`, so nothing
-//! signs or verifies.
+//! the label as ML-DSA's context string. `aws-lc-rs` takes a context string only under its
+//! `unstable` feature (`PqdsaKeyPair::sign_with_context`, `PqdsaVerifier::verify_with_context`),
+//! and its FIPS module refuses a non-empty one.
 
 use aws_lc_rs::digest::{SHA512, digest};
 use aws_lc_rs::error::Unspecified;
 use aws_lc_rs::signature::{
-    ED25519, Ed25519KeyPair, KeyPair as _, ML_DSA_65_SIGNING, PqdsaKeyPair, UnparsedPublicKey,
+    ED25519, Ed25519KeyPair, KeyPair as _, ML_DSA_65, ML_DSA_65_SIGNING, ParsedPublicKey,
+    PqdsaKeyPair, PqdsaVerifier, UnparsedPublicKey,
 };
 
 const ML_DSA_PUBLIC_KEY_LEN: usize = 1952;
@@ -82,9 +82,8 @@ impl KeyPair {
             return Err(Unspecified);
         }
         let (ml_dsa_seed, ed25519_seed) = private_key.split_at(ML_DSA_SEED_LEN);
-        let ml_dsa =
-            PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, ml_dsa_seed).map_err(|_| Unspecified)?;
-        let ed25519 = Ed25519KeyPair::from_seed_unchecked(ed25519_seed).map_err(|_| Unspecified)?;
+        let ml_dsa = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, ml_dsa_seed)?;
+        let ed25519 = Ed25519KeyPair::from_seed_unchecked(ed25519_seed)?;
         let public_key = [ml_dsa.public_key().as_ref(), ed25519.public_key().as_ref()].concat();
         if public_key.len() != PUBLIC_KEY_LEN {
             return Err(Unspecified);
@@ -107,13 +106,13 @@ impl KeyPair {
         let mut signature = vec![0; SIGNATURE_LEN];
         let (ml_dsa, ed25519) = signature.split_at_mut(ML_DSA_SIGNATURE_LEN);
         ed25519.copy_from_slice(self.ed25519.sign(&representative).as_ref());
-        // What the awaited call takes, named so that nothing goes unused until it lands.
-        let _awaiting = (&self.ml_dsa, ml_dsa, LABEL);
-        todo!(
-            "sign `representative` with ML-DSA-65 into `ml_dsa`, with LABEL as the context \
-             string: `self.ml_dsa.sign_with_context`, awaiting aws-lc-rs's ML-DSA context \
-             strings (aws/aws-lc-rs#1340)"
-        )
+        let written = self
+            .ml_dsa
+            .sign_with_context(&representative, LABEL, ml_dsa)?;
+        if written != ML_DSA_SIGNATURE_LEN {
+            return Err(Unspecified);
+        }
+        Ok(signature)
     }
 }
 
@@ -126,13 +125,8 @@ pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<(),
     let (ml_dsa_key, ed25519_key) = public_key.split_at(ML_DSA_PUBLIC_KEY_LEN);
     let (ml_dsa_signature, ed25519_signature) = signature.split_at(ML_DSA_SIGNATURE_LEN);
     UnparsedPublicKey::new(&ED25519, ed25519_key).verify(&representative, ed25519_signature)?;
-    // What the awaited call takes, named so that nothing goes unused until it lands.
-    let _awaiting = (ml_dsa_key, ml_dsa_signature, LABEL);
-    todo!(
-        "verify `ml_dsa_signature` of `representative` with ML-DSA-65 under `ml_dsa_key`, with \
-         LABEL as the context string: `PqdsaVerifier::verify_with_context`, awaiting aws-lc-rs's \
-         ML-DSA context strings (aws/aws-lc-rs#1340)"
-    )
+    let ml_dsa_key = ParsedPublicKey::new(&ML_DSA_65, ml_dsa_key)?;
+    PqdsaVerifier::new(&ml_dsa_key)?.verify_with_context(&representative, LABEL, ml_dsa_signature)
 }
 
 #[cfg(test)]
@@ -207,7 +201,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn the_rfcs_signature_verifies_and_ours_verify_under_its_key() {
         let vector = vector();
         assert!(verify(&vector.public_key, &vector.message, &vector.signature).is_ok());
@@ -220,7 +213,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn a_pair_read_from_its_private_key_signs_as_the_pair() {
         let (private_key, pair) = KeyPair::generate().unwrap();
         let read = KeyPair::from_private_key(&private_key).unwrap();
@@ -229,7 +221,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn a_signature_verifies_only_for_its_message_key_and_length() {
         let ((_, pair), (_, other)) = (KeyPair::generate().unwrap(), KeyPair::generate().unwrap());
         let signature = pair.sign(b"m").unwrap();

@@ -457,7 +457,6 @@ mod tests {
     /// Runs against the database `DATABASE_URL` names, inside a transaction that is never
     /// committed; without one it checks nothing.
     #[tokio::test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     async fn a_key_long_in_use_stays_in_the_document_for_the_window_after_it_is_replaced() {
         use diesel_async::SimpleAsyncConnection;
         let Some(url) = crate::database::test_database_url() else {
@@ -516,7 +515,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn planned_handovers_lead_from_any_pinned_key_to_the_current_one() {
         let (document, keys) = chain(&[true, true]);
         for pinned in &keys {
@@ -525,7 +523,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn a_compromise_breaks_the_chain() {
         let (document, keys) = chain(&[true, false]);
         assert_eq!(follow_handovers(&document, &keys[0]), None);
@@ -534,7 +531,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn only_the_first_keys_of_a_document_are_followed() {
         let (document, keys) = chain(&[true; 20]);
         // The document lists the newest first, so the sixteenth it lists is keys[5].
@@ -548,7 +544,6 @@ mod tests {
     /// The most keys a document is read for, each handed over from the one before, under the
     /// longest domain there can be: a 253-byte name and a five-digit port.
     #[test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn the_largest_document_is_read_whole() {
         let label = |c: char, n: usize| std::iter::repeat_n(c, n).collect::<String>();
         let domain = Domain::parse(&format!(
@@ -575,7 +570,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "awaits aws-lc-rs ML-DSA context strings (aws/aws-lc-rs#1340)"]
     fn a_handover_for_another_domain_is_not_followed() {
         let (mut document, keys) = chain(&[true]);
         document.domain = Domain::parse("c.example").unwrap();
