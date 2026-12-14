@@ -201,6 +201,51 @@ fn a_username_shared_but_for_case_finds_whoever_wrote_it_so_and_no_one_else() {
 }
 
 #[test]
+fn names_order_by_code_point_and_ties_by_id_whatever_the_language() {
+    let (mut store, _) = store();
+    let community = |n: usize, name: &str| -> Community {
+        parse(json!({
+            "id": id("cccccccc-cccc-7ccc-8ccc", n), "owner": null, "small": false, "name": name,
+            "icon": null, "defaultChannel": null, "suppressJoinMessages": false,
+        }))
+    };
+    let communities = vec![
+        community(1, "b"),
+        community(2, "á"),
+        community(3, "B"),
+        community(5, "a"),
+        community(4, "a"),
+    ];
+    let channels = ["b", "á", "B", "a", "a"]
+        .iter()
+        .enumerate()
+        .map(|(n, name)| channel(10 - n, json!({ "name": name })))
+        .collect();
+    store.bootstrap(
+        user(1),
+        communities,
+        Included {
+            channels: Some(channels),
+            ..Included::default()
+        },
+        None,
+    );
+    let named = store
+        .communities()
+        .iter()
+        .map(|community| (community.name.as_str(), community.id.0.as_u128() as u8))
+        .collect::<Vec<_>>();
+    assert_eq!(named, [("B", 3), ("a", 4), ("a", 5), ("b", 1), ("á", 2)]);
+    let community: CommunityId = parse(json!(COMMUNITY));
+    let named = store
+        .channels(community)
+        .iter()
+        .map(|channel| (channel.name.as_str(), channel.id.0.as_u128() as u8))
+        .collect::<Vec<_>>();
+    assert_eq!(named, [("B", 8), ("a", 6), ("a", 7), ("b", 10), ("á", 9)]);
+}
+
+#[test]
 fn people_past_their_cap_go_but_none_named_or_shown() {
     let (mut store, _) = store();
     store.subscribe(Topic::User(uid(10)));
