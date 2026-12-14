@@ -63,7 +63,7 @@ impl Engine {
         }
     }
 
-    /// The latest snapshot the observer was given.
+    /// The latest snapshot, kept just before the observer is given it.
     pub fn state(&self) -> CallState {
         self.latest.lock().expect("state lock").clone()
     }

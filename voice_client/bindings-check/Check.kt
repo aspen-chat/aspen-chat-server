@@ -70,7 +70,9 @@ fun main() {
     val channel = UUID.randomUUID().toString()
     engine.join(channel)
     val started = System.nanoTime()
-    while (engine.state().status != CallStatus.FAILED) {
+    // Waits on the observer rather than on `engine.state()`, which the engine updates just before
+    // it hands the observer the same snapshot, so a wait on it could end before the observer has it.
+    while (snapshots.seen.lastOrNull()?.status != CallStatus.FAILED) {
         check(System.nanoTime() - started < 10_000_000_000L) { "the call never failed: ${engine.state()}" }
         Thread.sleep(5)
     }

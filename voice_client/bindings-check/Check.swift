@@ -92,7 +92,9 @@ func run() async throws -> String {
     let channel = UUID().uuidString.lowercased()
     engine.join(channel: channel)
     let started = Date()
-    while engine.state().status != .failed {
+    // Waits on the observer rather than on `engine.state()`, which the engine updates just before
+    // it hands the observer the same snapshot, so a wait on it could end before the observer has it.
+    while snapshots.seen.with({ $0.last?.status }) != .failed {
         precondition(Date().timeIntervalSince(started) < 10, "the call never failed: \(engine.state())")
         try await Task.sleep(nanoseconds: 5_000_000)
     }
