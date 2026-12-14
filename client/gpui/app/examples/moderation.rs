@@ -1,9 +1,12 @@
 //! Drives managing and moderating a community headlessly against a running deployment, checking
 //! what each change leaves on the deployment and saving a PNG of each state:
 //! `cargo run -p aspen_gpui --example moderation -- http://127.0.0.1:19200 <directory>`.
-//! Registers two accounts, the community's owner and a member who holds no role, and shows the
-//! member's window offers none of the owner's controls. The deployment must allow registration
-//! without an invite. A development build only, since the address is plain HTTP at this machine.
+//! Registers three accounts, the community's owner and two members who hold no role, shows the
+//! first member's window offers none of the owner's controls, and then has the owner use the
+//! community's settings: renaming it, colouring a role and giving it a permission, giving the
+//! member that role, banning them and lifting the ban, and banning the second member by when they
+//! joined. The deployment must allow registration without an invite. A development build only,
+//! since the address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -12,16 +15,17 @@
 )]
 mod support;
 
+use aspen_client_api::ProblemCode;
 use aspen_client_api::operations;
 use aspen_client_api::operations::GetCommunityQuery;
 use aspen_client_api::{CommunityInclude, Included};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
 use aspen_client_io::Io;
-use aspen_wire::message_enum::Channel;
+use aspen_wire::message_enum::{Channel, Role as CommunityRole};
 use aspen_wire::notification_setting::NotificationLevel;
 use aspen_wire::permissions::{Permission, Permissions, from_names};
-use aspen_wire::{CategoryId, ChannelId, CommunityId, RoleId};
+use aspen_wire::{CategoryId, ChannelId, CommunityId, RoleId, UserId};
 use futures::executor::block_on;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::*;
@@ -78,6 +82,51 @@ fn press_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str
 fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
     cx.update_window(window, |_, window, cx| window.press(key, cx))
         .unwrap();
+}
+
+/// Scrolls the settings' tab panel, by the wheel, until the control labelled `label` lies inside
+/// it, as a person would before clicking it.
+fn reveal(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    shows(cx, window, label);
+    for _ in 0..60 {
+        let step = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let panel = window.find_all_by_role(Role::TabPanel).into_iter().next()?;
+                let target = window.try_find_by_label(label)?;
+                let (inside, at) = (panel.bounds(), target.bounds().center());
+                let step = if at.y > inside.bottom() - px(8.) {
+                    -120.
+                } else if at.y < inside.top() + px(8.) {
+                    120.
+                } else {
+                    return None;
+                };
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: inside.center(),
+                        delta: ScrollDelta::Pixels(point(px(0.), px(step))),
+                        modifiers: Modifiers::default(),
+                        touch_phase: TouchPhase::Moved,
+                        source: ScrollSource::Pointer,
+                    }),
+                    cx,
+                );
+                Some(())
+            })
+            .unwrap();
+        if step.is_none() {
+            return;
+        }
+        cx.run_until_parked();
+    }
+    panic!("{label} never scrolled into view");
+}
+
+/// Scrolls `label` into view, then clicks it.
+fn press_in_panel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    reveal(cx, window, label);
+    click_label(cx, window, label);
 }
 
 /// Replaces what the input labelled `label` holds with `text`.
@@ -169,6 +218,17 @@ struct Seeds {
     mods: RoleId,
 }
 
+/// Joins `community` by a fresh invite of `owner`'s.
+fn join(owner: &Client, joiner: &Client, community: CommunityId) {
+    let invite = block_on(owner.call(operations::create_invite(&community, &request(json!({})))))
+        .expect("inviting");
+    block_on(joiner.call(operations::join_community(
+        &community,
+        &request(json!({ "inviteCode": invite.code })),
+    )))
+    .expect("joining");
+}
+
 fn seed(owner: &Client, member: &Client) -> Seeds {
     let name = format!("Moderation {}", fastrand::u16(..));
     let community = block_on(owner.call(operations::create_community(&request(json!({
@@ -203,13 +263,7 @@ fn seed(owner: &Client, member: &Client) -> Seeds {
         .find(|role| role.everyone)
         .expect("everyone's role")
         .id;
-    let invite = block_on(owner.call(operations::create_invite(&community, &request(json!({})))))
-        .expect("inviting");
-    block_on(member.call(operations::join_community(
-        &community,
-        &request(json!({ "inviteCode": invite.code })),
-    )))
-    .expect("joining");
+    join(owner, member, community);
     Seeds {
         community,
         everyone,
@@ -226,11 +280,15 @@ fn main() {
     let io = Io::new().unwrap();
     let owner_name = support::register(&io, &origin);
     let member_name = support::register(&io, &origin);
+    let joiner_name = support::register(&io, &origin);
     // One session each for every request, so the drive stays within the deployment's limit of
     // sign-ins.
     let owner = support::signed_in(&io, &origin, &owner_name);
     let member = support::signed_in(&io, &origin, &member_name);
+    let joiner = support::signed_in(&io, &origin, &joiner_name);
     let seeds = seed(&owner, &member);
+    let member_id = me(&member);
+    let joiner_id = me(&joiner);
 
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &origin, &owner_name);
@@ -247,6 +305,252 @@ fn main() {
     cx.update_window(guest, |_, window, _| window.activate_window())
         .unwrap();
     withheld_from_a_member(&mut cx, guest, &directory);
+    settings_withheld_from_a_member(&mut cx, guest, &owner_name, &directory);
+
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    settings(&mut cx, window, &owner, &seeds, &directory);
+    roles(&mut cx, window, &owner, &seeds, &directory);
+    members(
+        &mut cx,
+        window,
+        &owner,
+        &seeds,
+        (member_id, &member_name),
+        &directory,
+    );
+    join(&owner, &joiner, seeds.community);
+    bulk_ban(
+        &mut cx,
+        window,
+        &owner,
+        &seeds,
+        (joiner_id, &joiner_name),
+        &directory,
+    );
+}
+
+/// The account `client` is signed in to.
+fn me(client: &Client) -> UserId {
+    client.session().expect("a session").user_id
+}
+
+fn community_roles(owner: &Client, community: CommunityId) -> Vec<CommunityRole> {
+    block_on(owner.call(operations::list_roles(&community)))
+        .expect("listing the roles")
+        .data
+}
+
+/// The roles `user` holds in `community`, or `None` once they are no member.
+fn member_roles(owner: &Client, community: CommunityId, user: UserId) -> Option<Vec<RoleId>> {
+    match block_on(owner.call(operations::get_community_member(
+        &community,
+        &user.0.to_string(),
+    ))) {
+        Ok(membership) => Some(membership.roles),
+        Err(error) if error.is(ProblemCode::NotFound) => None,
+        Err(error) => panic!("reading a membership: {error:?}"),
+    }
+}
+
+/// The ban standing on `user` in `community`: its reason and whether it ends.
+fn ban_of(owner: &Client, community: CommunityId, user: UserId) -> Option<(Option<String>, bool)> {
+    match block_on(owner.call(operations::read_community_ban(&community, &user))) {
+        Ok(ban) => Some((ban.reason, ban.until.is_some())),
+        Err(error) if error.is(ProblemCode::NotFound) => None,
+        Err(error) => panic!("reading a ban: {error:?}"),
+    }
+}
+
+/// A member opening the community's settings finds its overview, which offers them leaving and
+/// nothing of managing it, and its members, whom they may not act on.
+fn settings_withheld_from_a_member(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner_name: &str,
+    directory: &Path,
+) {
+    press_label(cx, window, &tr::community_settings::open());
+    shows(cx, window, &tr::community_settings::leave());
+    save(cx, window, directory, "member-settings");
+    let withheld = |cx: &mut HeadlessAppContext, labels: &[String]| {
+        cx.update_window(window, |_, window, _| {
+            for label in labels {
+                assert!(
+                    window.try_find_by_label(label).is_none(),
+                    "{label} offered to a member"
+                );
+            }
+        })
+        .unwrap();
+    };
+    withheld(
+        cx,
+        &[
+            tr::community_settings::roles_tab(),
+            tr::channel_layout::tab(),
+            tr::community_settings::name_label(),
+            tr::community_settings::delete(),
+        ],
+    );
+    press_label(cx, window, &tr::community_settings::members_tab());
+    shows(cx, window, owner_name);
+    save(cx, window, directory, "member-settings-members");
+    withheld(
+        cx,
+        &[
+            tr::members::ban_heading(owner_name),
+            tr::members::remove(),
+            tr::members::roles_of(owner_name),
+            tr::bulk_ban::open(),
+            tr::members::banned_heading(),
+        ],
+    );
+    press(cx, window, "escape");
+}
+
+/// Community settings' overview, renaming the community, and its layout.
+fn settings(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    seeds: &Seeds,
+    directory: &Path,
+) {
+    press_label(cx, window, &tr::community_settings::open());
+    shows(cx, window, &tr::community_settings::name_label());
+    save(cx, window, directory, "settings-overview");
+    retype(cx, window, &tr::community_settings::name_label(), "Renamed");
+    press_label(cx, window, &tr::community_settings::save());
+    until_held(
+        cx,
+        window,
+        "the community renamed",
+        || {
+            block_on(owner.call(operations::get_community(
+                &seeds.community,
+                &GetCommunityQuery { include: None },
+            )))
+            .expect("reading the community")
+            .data
+            .name
+        },
+        |name| name == "Renamed",
+    );
+    press_label(cx, window, &tr::channel_layout::tab());
+    shows(cx, window, "general");
+    save(cx, window, directory, "settings-layout");
+}
+
+/// Community settings' roles: Mods given a colour and Manage messages.
+fn roles(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    seeds: &Seeds,
+    directory: &Path,
+) {
+    press_label(cx, window, &tr::community_settings::roles_tab());
+    press_label(cx, window, "Mods");
+    press_label(cx, window, &tr::roles::color_label());
+    let manage_messages =
+        aspen_client_core::community_settings::permission_name(Permission::ManageMessages);
+    press_in_panel(cx, window, &manage_messages);
+    linger(cx, window, Duration::from_millis(200));
+    save(cx, window, directory, "settings-role");
+    press_in_panel(cx, window, &tr::roles::save());
+    until_held(
+        cx,
+        window,
+        "Mods coloured, with Manage messages",
+        || community_roles(owner, seeds.community),
+        |roles| {
+            roles.iter().any(|role| {
+                role.id == seeds.mods
+                    && role.hue.is_some()
+                    && from_names(&role.permissions).contains(Permissions::MANAGE_MESSAGES)
+            })
+        },
+    );
+}
+
+/// Community settings' members: the member given Mods, then banned for a day with a reason, and
+/// the ban lifted from the banned list.
+fn members(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    seeds: &Seeds,
+    (member, member_name): (UserId, &str),
+    directory: &Path,
+) {
+    press_label(cx, window, &tr::community_settings::members_tab());
+    press_label(cx, window, &tr::members::roles_of(member_name));
+    press_label(cx, window, "Mods");
+    until_held(
+        cx,
+        window,
+        "the member holding Mods",
+        || member_roles(owner, seeds.community, member),
+        |roles| {
+            roles
+                .as_ref()
+                .is_some_and(|roles| roles.contains(&seeds.mods))
+        },
+    );
+    shows(cx, window, &tr::bulk_ban::open());
+    save(cx, window, directory, "settings-members");
+
+    press_label(cx, window, &tr::members::ban_heading(member_name));
+    shows(cx, window, &tr::members::ban_reason_label());
+    type_into(cx, window, &tr::members::ban_reason_label(), "spam");
+    press_label(cx, window, &tr::members::ban_duration_label());
+    press_label(cx, window, &tr::members::ban_durations::day());
+    linger(cx, window, Duration::from_millis(200));
+    save(cx, window, directory, "ban");
+    press_label(cx, window, &tr::members::ban_now());
+    until_held(
+        cx,
+        window,
+        "the member banned for a day for spam",
+        || ban_of(owner, seeds.community, member),
+        |ban| *ban == Some((Some("spam".to_owned()), true)),
+    );
+    assert!(member_roles(owner, seeds.community, member).is_none());
+    shows(cx, window, &tr::members::lift_ban());
+    save(cx, window, directory, "banned-list");
+    press_label(cx, window, &tr::members::lift_ban());
+    until_held(
+        cx,
+        window,
+        "the ban lifted",
+        || ban_of(owner, seeds.community, member),
+        Option::is_none,
+    );
+    settle(cx, window, "the lifted ban gone from the list", |window| {
+        window.try_find_by_label(&tr::members::lift_ban()).is_none()
+    });
+}
+
+/// A bulk ban of whoever joined in the past hour: the owner passed over, the second member
+/// banned by the server's job.
+fn bulk_ban(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    seeds: &Seeds,
+    (joiner, joiner_name): (UserId, &str),
+    directory: &Path,
+) {
+    press_label(cx, window, &tr::bulk_ban::open());
+    press_label(cx, window, &tr::bulk_ban::preview());
+    shows(cx, window, joiner_name);
+    shows(cx, window, &tr::bulk_ban::confirm(1));
+    save(cx, window, directory, "bulk-ban-preview");
+    press_label(cx, window, &tr::bulk_ban::confirm(1));
+    shows(cx, window, &tr::bulk_ban::status::done());
+    save(cx, window, directory, "bulk-ban-done");
+    assert!(ban_of(owner, seeds.community, joiner).is_some());
 }
 
 /// "Add new…": a read-only text channel, which then opens; a category; and, from the

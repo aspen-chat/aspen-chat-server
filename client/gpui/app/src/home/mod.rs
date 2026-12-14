@@ -6,7 +6,7 @@ mod header;
 mod marks;
 mod pane;
 mod rail;
-mod rows;
+pub(crate) mod rows;
 
 use crate::conversation::Conversation;
 use crate::failure::failure_text;

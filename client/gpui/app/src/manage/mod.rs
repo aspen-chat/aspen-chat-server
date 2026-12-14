@@ -5,8 +5,11 @@
 
 pub mod access;
 pub mod add;
+pub mod bans;
 pub mod menus;
 pub mod picker;
+pub mod search;
+pub mod settings;
 
 use crate::failure::{failure_text, say_failure};
 use aspen_client_core::net::Error;

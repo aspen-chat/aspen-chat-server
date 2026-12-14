@@ -1,11 +1,8 @@
-//! Choosing one member of a community by typing their name (`MemberPicker.tsx`,
-//! `memberSearch.ts`): the member sample until something is typed, then, for those who may
-//! search ([`may_search_members`]), a search of every member once typing pauses; everyone else
-//! narrows the sample, which in a small community is everyone. Emptying the field chooses no one.
+//! Choosing one member of a community by typing their name (`MemberPicker.tsx`), from whom a
+//! [`MemberSearch`] finds. Emptying the field chooses no one.
 
 use super::labelled;
-use crate::failure::failure_text;
-use aspen_client_core::community_settings::may_search_members;
+use super::search::{MemberSearch, Offered};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::{handle_of, shown_name};
 use aspen_client_core::sync::Sync;
@@ -14,10 +11,6 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
-use std::time::Duration;
-
-/// How long typing pauses before a search is sent.
-const SEARCH_DELAY: Duration = Duration::from_millis(300);
 
 /// How many people the list shows at once; typing more narrows it.
 const SHOWN: usize = 8;
@@ -27,19 +20,14 @@ pub type OnPick = Rc<dyn Fn(Option<UserId>, &mut Window, &mut App)>;
 
 pub struct MemberPicker {
     sync: Sync,
-    community: CommunityId,
     label: SharedString,
     /// Members not offered, such as the caller.
     exclude: Vec<UserId>,
     input: Entity<InputState>,
     chosen: Option<UserId>,
-    /// What the server found, and for which text.
-    found: Option<(String, Vec<UserId>)>,
-    error: Option<(String, String)>,
+    search: Entity<MemberSearch>,
     on_pick: OnPick,
-    searching: Option<Task<()>>,
-    _sample: Task<()>,
-    _events: Subscription,
+    _events: [Subscription; 2],
 }
 
 impl MemberPicker {
@@ -62,26 +50,17 @@ impl MemberPicker {
                 }
             },
         );
-        let loader = sync.clone();
-        let sample = cx.spawn(async move |_, _| {
-            if loader.store().member_ids(community).len() <= 1 {
-                // The list shows what the store holds; a failure leaves the search to the server.
-                let _ = loader.load_member_sample(community).await;
-            }
-        });
+        let search = cx.new(|cx| MemberSearch::new(sync.clone(), community, cx));
+        let found = cx.observe(&search, |_, _, cx| cx.notify());
         MemberPicker {
             sync,
-            community,
             label,
             exclude,
             input,
             chosen: None,
-            found: None,
-            error: None,
+            search,
             on_pick,
-            searching: None,
-            _sample: sample,
-            _events: events,
+            _events: [events, found],
         }
     }
 
@@ -104,36 +83,15 @@ impl MemberPicker {
             .is_none_or(|chosen| self.query(cx) != self.name_of(chosen))
     }
 
-    fn may_search(&self) -> bool {
-        may_search_members(self.sync.store().access(self.community).as_ref())
-    }
-
     fn typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.query(cx);
         if text.is_empty() && self.chosen.take().is_some() {
             (self.on_pick)(None, window, cx);
         }
-        self.searching = None;
-        if self.typing(cx) && !text.is_empty() && self.may_search() {
-            let (sync, community) = (self.sync.clone(), self.community);
-            self.searching = Some(cx.spawn(async move |picker, cx| {
-                cx.background_executor().timer(SEARCH_DELAY).await;
-                let found = sync.search_members(community, &text).await;
-                let _ = picker.update(cx, |picker, cx| {
-                    match found {
-                        Ok(users) => {
-                            picker.found = Some((text, users.into_iter().map(|u| u.id).collect()));
-                            picker.error = None;
-                        }
-                        Err(error) => {
-                            let message = failure_text(&error, picker.sync.client().base_url());
-                            picker.error = Some((text, message));
-                        }
-                    }
-                    cx.notify();
-                });
-            }));
-        }
+        // While the field shows whom it names, nothing is searched for.
+        let sought = if self.typing(cx) { text } else { String::new() };
+        self.search
+            .update(cx, |search, cx| search.typed(&sought, cx));
         cx.notify();
     }
 
@@ -146,42 +104,16 @@ impl MemberPicker {
         cx.notify();
     }
 
-    /// Whom the list offers, and whether a search for what is typed is still on its way.
-    fn offered(&self, cx: &App) -> (Vec<UserId>, bool) {
-        let text = self.query(cx);
-        let store = self.sync.store();
-        let held: Vec<UserId> = if text.is_empty() || !self.may_search() {
-            let lower = text.to_lowercase();
-            store
-                .members(self.community)
-                .into_iter()
-                .filter(|user| {
-                    lower.is_empty()
-                        || shown_name(user).to_lowercase().contains(&lower)
-                        || user.name.to_lowercase().contains(&lower)
-                })
-                .map(|user| user.id)
-                .collect()
-        } else {
-            match &self.found {
-                // Someone found who has since left drops out with their membership's event.
-                Some((found, users)) if *found == text => users
-                    .iter()
-                    .copied()
-                    .filter(|user| store.member_roles(self.community, *user).is_some())
-                    .collect(),
-                _ => {
-                    let failed = self.error.as_ref().is_some_and(|(at, _)| *at == text);
-                    return (Vec::new(), !failed);
-                }
-            }
-        };
-        let held = held
+    /// Whom the list offers, the caller and others excluded left out.
+    fn offered(&self, cx: &App) -> Offered {
+        let mut offered = self.search.read(cx).offered(&self.query(cx));
+        offered.users = offered
+            .users
             .into_iter()
             .filter(|user| !self.exclude.contains(user))
             .take(SHOWN)
             .collect();
-        (held, false)
+        offered
     }
 }
 
@@ -189,16 +121,14 @@ impl Render for MemberPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let typing = self.typing(cx);
-        let text = self.query(cx);
-        let error = self
-            .error
-            .as_ref()
-            .filter(|(at, _)| *at == text)
-            .map(|(_, message)| message.clone());
         let list = typing.then(|| {
-            let (offered, searching) = self.offered(cx);
+            let Offered {
+                users,
+                searching,
+                error,
+            } = self.offered(cx);
             let store = self.sync.store();
-            let rows: Vec<AnyElement> = offered
+            let rows: Vec<AnyElement> = users
                 .iter()
                 .enumerate()
                 .filter_map(|(at, user)| {

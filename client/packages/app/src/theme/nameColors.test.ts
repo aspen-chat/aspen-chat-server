@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { MIN_CONTRAST, contrast, hueColors, luminanceOf } from "./nameColors";
 import { PALETTES } from "./palettes";
+import vectors from "../../../../../spec/name_color_vectors.json";
 
 /** The grounds a name sits on: every palette's surfaces, and `accent-soft` behind mentions. */
 const GROUND_TOKENS = [
@@ -107,6 +108,13 @@ describe("name colours", () => {
       const { light, dark } = hueColors(hue);
       expect(strongest(light), `hue ${String(hue)} light ${light}`).toBe(named);
       expect(strongest(dark), `hue ${String(hue)} dark ${dark}`).toBe(named);
+    }
+  });
+
+  it("are the colours the shared vectors hold, which the GPUI client draws too", () => {
+    expect(vectors).toHaveLength(360);
+    for (const { hue, light, dark } of vectors) {
+      expect(hueColors(hue), `hue ${String(hue)}`).toEqual({ light, dark });
     }
   });
 

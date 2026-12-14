@@ -3,7 +3,7 @@
 //! reporting to the deployment's moderators.
 
 use super::{LIST_PAGE, Sync};
-use crate::community_settings::BanTerms;
+use crate::community_settings::{BanTerms, BulkBanPreview, BulkBanWindow};
 use crate::net::Error;
 use crate::store::PagedList;
 use aspen_client_api::operations::{
@@ -14,11 +14,11 @@ use aspen_client_api::{
     BulkBanCandidatePage, BulkBanInclude, CommunityBanRequest, CommunityBanRequestReason,
     CommunityBulkBanRequest, CommunityBulkBanRequestReason, Included, MessageReportRequest,
     MessageReportRequestExplanation, NicknameReportRequest, NicknameReportRequestExplanation,
-    ProfileReportRequest, ProfileReportRequestExplanation,
+    ProblemCode, ProfileReportRequest, ProfileReportRequestExplanation,
 };
 use aspen_wire::bulk_ban::BulkBan;
-use aspen_wire::message_enum::ReportCategory;
 use aspen_wire::message_enum::server_event::{CommunityBanEvent, ServerEvent};
+use aspen_wire::message_enum::{CommunityBan, ReportCategory};
 use aspen_wire::report::ProfileAspect;
 use aspen_wire::{BulkBanId, CommunityId, MessageId, ReportCategoryId, UserId};
 use chrono::{DateTime, Utc};
@@ -81,6 +81,25 @@ impl Sync {
         Ok(outcome.deleted_messages)
     }
 
+    /// The ban standing on `user` in a community, for a ban form to show what banning again
+    /// replaces; `None` when none stands.
+    pub async fn standing_ban(
+        &self,
+        community: CommunityId,
+        user: UserId,
+    ) -> Result<Option<CommunityBan>, Error> {
+        match self
+            .0
+            .client
+            .call(ops::read_community_ban(&community, &user))
+            .await
+        {
+            Ok(ban) => Ok(Some(ban)),
+            Err(error) if error.is(ProblemCode::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Lifts a ban; its deletion is applied at once.
     pub async fn lift_ban(&self, community: CommunityId, user: UserId) -> Result<(), Error> {
         self.0
@@ -122,6 +141,34 @@ impl Sync {
         let included = std::mem::take(&mut page.included);
         self.write(|store| store.ingest(included, Some(since)));
         Ok(page)
+    }
+
+    /// Whom a bulk ban's window, reaching back from now on the server's clock, picks from a
+    /// community: its pages read in turn until the last, or until they hold as many as one bulk
+    /// ban may name ([`BulkBanPreview::take_page`]).
+    pub async fn bulk_ban_preview(
+        &self,
+        community: CommunityId,
+        window: BulkBanWindow,
+    ) -> Result<BulkBanPreview, Error> {
+        let now = self.0.client.server_now_ms();
+        let mut preview = BulkBanPreview::default();
+        // A clock outside the calendar's range picks no one, rather than everyone since 1970.
+        let Some(from) = DateTime::from_timestamp_millis(now - window.ms()) else {
+            return Ok(preview);
+        };
+        let until = None;
+        let mut cursor = None;
+        loop {
+            let page = self
+                .bulk_ban_candidates(community, from, until, cursor)
+                .await?;
+            let max = usize::try_from(page.max_accounts).unwrap_or(0);
+            if preview.take_page(page.data, max, page.next_cursor.as_deref()) {
+                return Ok(preview);
+            }
+            cursor = page.next_cursor;
+        }
     }
 
     /// Bans `users` from a community on `terms`, each as a ban of that one person would, by a

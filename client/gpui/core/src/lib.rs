@@ -16,6 +16,7 @@ pub mod layout_order;
 pub mod mana;
 pub mod media;
 pub mod message_actions;
+pub mod name_colors;
 pub mod net;
 pub mod new_messages;
 pub mod notify_rules;

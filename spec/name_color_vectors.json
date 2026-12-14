@@ -1,0 +1,1802 @@
+[
+  {
+    "hue": 0,
+    "light": "#b1372b",
+    "dark": "#ff9687"
+  },
+  {
+    "hue": 1,
+    "light": "#b1372b",
+    "dark": "#ff9687"
+  },
+  {
+    "hue": 2,
+    "light": "#b2392c",
+    "dark": "#ff9686"
+  },
+  {
+    "hue": 3,
+    "light": "#b2392c",
+    "dark": "#ff9686"
+  },
+  {
+    "hue": 4,
+    "light": "#b2392b",
+    "dark": "#ff9686"
+  },
+  {
+    "hue": 5,
+    "light": "#b2392b",
+    "dark": "#ff9686"
+  },
+  {
+    "hue": 6,
+    "light": "#b2392a",
+    "dark": "#ff9685"
+  },
+  {
+    "hue": 7,
+    "light": "#b23929",
+    "dark": "#ff9685"
+  },
+  {
+    "hue": 8,
+    "light": "#b23929",
+    "dark": "#ff9784"
+  },
+  {
+    "hue": 9,
+    "light": "#b23928",
+    "dark": "#ff9784"
+  },
+  {
+    "hue": 10,
+    "light": "#b13825",
+    "dark": "#ff9783"
+  },
+  {
+    "hue": 11,
+    "light": "#b13824",
+    "dark": "#ff9782"
+  },
+  {
+    "hue": 12,
+    "light": "#b03822",
+    "dark": "#ff9781"
+  },
+  {
+    "hue": 13,
+    "light": "#b03921",
+    "dark": "#ff9780"
+  },
+  {
+    "hue": 14,
+    "light": "#b0391f",
+    "dark": "#ff977f"
+  },
+  {
+    "hue": 15,
+    "light": "#b0391d",
+    "dark": "#ff977e"
+  },
+  {
+    "hue": 16,
+    "light": "#b0391a",
+    "dark": "#ff987d"
+  },
+  {
+    "hue": 17,
+    "light": "#b03a17",
+    "dark": "#fe987c"
+  },
+  {
+    "hue": 18,
+    "light": "#b03a14",
+    "dark": "#fe987b"
+  },
+  {
+    "hue": 19,
+    "light": "#b03b10",
+    "dark": "#fe9879"
+  },
+  {
+    "hue": 20,
+    "light": "#af3b0b",
+    "dark": "#fe9978"
+  },
+  {
+    "hue": 21,
+    "light": "#af3c04",
+    "dark": "#fd9976"
+  },
+  {
+    "hue": 22,
+    "light": "#ae3d00",
+    "dark": "#fd9a75"
+  },
+  {
+    "hue": 23,
+    "light": "#ac3f00",
+    "dark": "#fd9a73"
+  },
+  {
+    "hue": 24,
+    "light": "#ab4200",
+    "dark": "#fc9b71"
+  },
+  {
+    "hue": 25,
+    "light": "#a94400",
+    "dark": "#fc9b6f"
+  },
+  {
+    "hue": 26,
+    "light": "#a54500",
+    "dark": "#fb9c6d"
+  },
+  {
+    "hue": 27,
+    "light": "#a34700",
+    "dark": "#fb9c6b"
+  },
+  {
+    "hue": 28,
+    "light": "#a14900",
+    "dark": "#fa9d69"
+  },
+  {
+    "hue": 29,
+    "light": "#9f4a00",
+    "dark": "#f99e67"
+  },
+  {
+    "hue": 30,
+    "light": "#9d4c00",
+    "dark": "#f89f64"
+  },
+  {
+    "hue": 31,
+    "light": "#9c4e00",
+    "dark": "#f7a062"
+  },
+  {
+    "hue": 32,
+    "light": "#984e00",
+    "dark": "#f6a060"
+  },
+  {
+    "hue": 33,
+    "light": "#985100",
+    "dark": "#f5a15d"
+  },
+  {
+    "hue": 34,
+    "light": "#945100",
+    "dark": "#f3a25b"
+  },
+  {
+    "hue": 35,
+    "light": "#925300",
+    "dark": "#f2a459"
+  },
+  {
+    "hue": 36,
+    "light": "#905400",
+    "dark": "#f1a557"
+  },
+  {
+    "hue": 37,
+    "light": "#8e5600",
+    "dark": "#efa654"
+  },
+  {
+    "hue": 38,
+    "light": "#8d5700",
+    "dark": "#eda752"
+  },
+  {
+    "hue": 39,
+    "light": "#8b5800",
+    "dark": "#eba851"
+  },
+  {
+    "hue": 40,
+    "light": "#895900",
+    "dark": "#e9a94f"
+  },
+  {
+    "hue": 41,
+    "light": "#875a00",
+    "dark": "#e7ab4d"
+  },
+  {
+    "hue": 42,
+    "light": "#855b00",
+    "dark": "#e5ac4c"
+  },
+  {
+    "hue": 43,
+    "light": "#825b00",
+    "dark": "#e3ad4b"
+  },
+  {
+    "hue": 44,
+    "light": "#805c00",
+    "dark": "#e1af4a"
+  },
+  {
+    "hue": 45,
+    "light": "#7e5d00",
+    "dark": "#deb049"
+  },
+  {
+    "hue": 46,
+    "light": "#7d5e00",
+    "dark": "#dcb149"
+  },
+  {
+    "hue": 47,
+    "light": "#7b5f00",
+    "dark": "#dab249"
+  },
+  {
+    "hue": 48,
+    "light": "#7a6000",
+    "dark": "#d7b349"
+  },
+  {
+    "hue": 49,
+    "light": "#786100",
+    "dark": "#d5b549"
+  },
+  {
+    "hue": 50,
+    "light": "#766100",
+    "dark": "#d2b649"
+  },
+  {
+    "hue": 51,
+    "light": "#756200",
+    "dark": "#d0b74a"
+  },
+  {
+    "hue": 52,
+    "light": "#736300",
+    "dark": "#ceb84b"
+  },
+  {
+    "hue": 53,
+    "light": "#706200",
+    "dark": "#cbb94c"
+  },
+  {
+    "hue": 54,
+    "light": "#706400",
+    "dark": "#c9ba4d"
+  },
+  {
+    "hue": 55,
+    "light": "#6d6300",
+    "dark": "#c7bb4e"
+  },
+  {
+    "hue": 56,
+    "light": "#6c6400",
+    "dark": "#c5bb4f"
+  },
+  {
+    "hue": 57,
+    "light": "#6a6500",
+    "dark": "#c3bc50"
+  },
+  {
+    "hue": 58,
+    "light": "#696500",
+    "dark": "#c1bd51"
+  },
+  {
+    "hue": 59,
+    "light": "#686600",
+    "dark": "#bfbe52"
+  },
+  {
+    "hue": 60,
+    "light": "#666600",
+    "dark": "#bdbe53"
+  },
+  {
+    "hue": 61,
+    "light": "#656700",
+    "dark": "#bbbf54"
+  },
+  {
+    "hue": 62,
+    "light": "#646700",
+    "dark": "#b9c056"
+  },
+  {
+    "hue": 63,
+    "light": "#626800",
+    "dark": "#b7c057"
+  },
+  {
+    "hue": 64,
+    "light": "#616800",
+    "dark": "#b5c158"
+  },
+  {
+    "hue": 65,
+    "light": "#5f6900",
+    "dark": "#b4c159"
+  },
+  {
+    "hue": 66,
+    "light": "#5e6900",
+    "dark": "#b2c25b"
+  },
+  {
+    "hue": 67,
+    "light": "#5b6800",
+    "dark": "#b0c25c"
+  },
+  {
+    "hue": 68,
+    "light": "#5b6a00",
+    "dark": "#aec35d"
+  },
+  {
+    "hue": 69,
+    "light": "#586900",
+    "dark": "#adc45f"
+  },
+  {
+    "hue": 70,
+    "light": "#586b00",
+    "dark": "#abc460"
+  },
+  {
+    "hue": 71,
+    "light": "#556a00",
+    "dark": "#a9c461"
+  },
+  {
+    "hue": 72,
+    "light": "#546b00",
+    "dark": "#a8c562"
+  },
+  {
+    "hue": 73,
+    "light": "#526b00",
+    "dark": "#a6c564"
+  },
+  {
+    "hue": 74,
+    "light": "#516c00",
+    "dark": "#a4c665"
+  },
+  {
+    "hue": 75,
+    "light": "#4f6c00",
+    "dark": "#a3c666"
+  },
+  {
+    "hue": 76,
+    "light": "#4d6c00",
+    "dark": "#a1c767"
+  },
+  {
+    "hue": 77,
+    "light": "#4c6d00",
+    "dark": "#a0c768"
+  },
+  {
+    "hue": 78,
+    "light": "#4a6d00",
+    "dark": "#9fc76a"
+  },
+  {
+    "hue": 79,
+    "light": "#486e00",
+    "dark": "#9dc86b"
+  },
+  {
+    "hue": 80,
+    "light": "#476e00",
+    "dark": "#9cc86c"
+  },
+  {
+    "hue": 81,
+    "light": "#456e00",
+    "dark": "#9bc86d"
+  },
+  {
+    "hue": 82,
+    "light": "#436f00",
+    "dark": "#99c86e"
+  },
+  {
+    "hue": 83,
+    "light": "#426f00",
+    "dark": "#98c96f"
+  },
+  {
+    "hue": 84,
+    "light": "#3f6e00",
+    "dark": "#97c970"
+  },
+  {
+    "hue": 85,
+    "light": "#3d6e00",
+    "dark": "#96c970"
+  },
+  {
+    "hue": 86,
+    "light": "#3c7000",
+    "dark": "#95c971"
+  },
+  {
+    "hue": 87,
+    "light": "#3a6f00",
+    "dark": "#94ca72"
+  },
+  {
+    "hue": 88,
+    "light": "#386f00",
+    "dark": "#93ca73"
+  },
+  {
+    "hue": 89,
+    "light": "#367000",
+    "dark": "#92ca74"
+  },
+  {
+    "hue": 90,
+    "light": "#357100",
+    "dark": "#91ca75"
+  },
+  {
+    "hue": 91,
+    "light": "#327000",
+    "dark": "#90ca75"
+  },
+  {
+    "hue": 92,
+    "light": "#317000",
+    "dark": "#8fcb76"
+  },
+  {
+    "hue": 93,
+    "light": "#2f7100",
+    "dark": "#8ecb77"
+  },
+  {
+    "hue": 94,
+    "light": "#2d7100",
+    "dark": "#8ecb77"
+  },
+  {
+    "hue": 95,
+    "light": "#2b7100",
+    "dark": "#8dcb78"
+  },
+  {
+    "hue": 96,
+    "light": "#297100",
+    "dark": "#8ccb78"
+  },
+  {
+    "hue": 97,
+    "light": "#277200",
+    "dark": "#8bcb79"
+  },
+  {
+    "hue": 98,
+    "light": "#257200",
+    "dark": "#8bcb79"
+  },
+  {
+    "hue": 99,
+    "light": "#237200",
+    "dark": "#8acc7a"
+  },
+  {
+    "hue": 100,
+    "light": "#217200",
+    "dark": "#8acc7a"
+  },
+  {
+    "hue": 101,
+    "light": "#1f7200",
+    "dark": "#89cc7b"
+  },
+  {
+    "hue": 102,
+    "light": "#1d7300",
+    "dark": "#89cc7b"
+  },
+  {
+    "hue": 103,
+    "light": "#1b7300",
+    "dark": "#88cc7c"
+  },
+  {
+    "hue": 104,
+    "light": "#197300",
+    "dark": "#88cc7c"
+  },
+  {
+    "hue": 105,
+    "light": "#177300",
+    "dark": "#87cc7c"
+  },
+  {
+    "hue": 106,
+    "light": "#167300",
+    "dark": "#87cc7c"
+  },
+  {
+    "hue": 107,
+    "light": "#147301",
+    "dark": "#87cc7d"
+  },
+  {
+    "hue": 108,
+    "light": "#137302",
+    "dark": "#86cc7d"
+  },
+  {
+    "hue": 109,
+    "light": "#127303",
+    "dark": "#86cc7d"
+  },
+  {
+    "hue": 110,
+    "light": "#117304",
+    "dark": "#86cc7d"
+  },
+  {
+    "hue": 111,
+    "light": "#0d7202",
+    "dark": "#86cc7e"
+  },
+  {
+    "hue": 112,
+    "light": "#0c7203",
+    "dark": "#85cc7e"
+  },
+  {
+    "hue": 113,
+    "light": "#0b7203",
+    "dark": "#85cc7e"
+  },
+  {
+    "hue": 114,
+    "light": "#0a7204",
+    "dark": "#85cc7e"
+  },
+  {
+    "hue": 115,
+    "light": "#0d7407",
+    "dark": "#85cc7e"
+  },
+  {
+    "hue": 116,
+    "light": "#0c7408",
+    "dark": "#85cc7e"
+  },
+  {
+    "hue": 117,
+    "light": "#0c7408",
+    "dark": "#85cc7e"
+  },
+  {
+    "hue": 118,
+    "light": "#0b7408",
+    "dark": "#85cc7e"
+  },
+  {
+    "hue": 119,
+    "light": "#0b7408",
+    "dark": "#85cd7e"
+  },
+  {
+    "hue": 120,
+    "light": "#0b7409",
+    "dark": "#85cd7f"
+  },
+  {
+    "hue": 121,
+    "light": "#0a7409",
+    "dark": "#84cd7f"
+  },
+  {
+    "hue": 122,
+    "light": "#0a7409",
+    "dark": "#84cd7f"
+  },
+  {
+    "hue": 123,
+    "light": "#09740a",
+    "dark": "#84cd7f"
+  },
+  {
+    "hue": 124,
+    "light": "#08740a",
+    "dark": "#84cd7f"
+  },
+  {
+    "hue": 125,
+    "light": "#07740a",
+    "dark": "#84cd7f"
+  },
+  {
+    "hue": 126,
+    "light": "#06740b",
+    "dark": "#84cd7f"
+  },
+  {
+    "hue": 127,
+    "light": "#05740c",
+    "dark": "#84cd7f"
+  },
+  {
+    "hue": 128,
+    "light": "#04740c",
+    "dark": "#83cd7f"
+  },
+  {
+    "hue": 129,
+    "light": "#03740d",
+    "dark": "#83cd80"
+  },
+  {
+    "hue": 130,
+    "light": "#01740e",
+    "dark": "#83cd80"
+  },
+  {
+    "hue": 131,
+    "light": "#00740f",
+    "dark": "#82cd80"
+  },
+  {
+    "hue": 132,
+    "light": "#007411",
+    "dark": "#82cd80"
+  },
+  {
+    "hue": 133,
+    "light": "#007413",
+    "dark": "#82cd81"
+  },
+  {
+    "hue": 134,
+    "light": "#007415",
+    "dark": "#81cd81"
+  },
+  {
+    "hue": 135,
+    "light": "#007418",
+    "dark": "#81cd81"
+  },
+  {
+    "hue": 136,
+    "light": "#00741a",
+    "dark": "#80cd82"
+  },
+  {
+    "hue": 137,
+    "light": "#00741c",
+    "dark": "#80cd82"
+  },
+  {
+    "hue": 138,
+    "light": "#00741e",
+    "dark": "#7fcd83"
+  },
+  {
+    "hue": 139,
+    "light": "#00721f",
+    "dark": "#7ecd83"
+  },
+  {
+    "hue": 140,
+    "light": "#007221",
+    "dark": "#7ece84"
+  },
+  {
+    "hue": 141,
+    "light": "#007324",
+    "dark": "#7dce85"
+  },
+  {
+    "hue": 142,
+    "light": "#007326",
+    "dark": "#7cce85"
+  },
+  {
+    "hue": 143,
+    "light": "#007328",
+    "dark": "#7bce86"
+  },
+  {
+    "hue": 144,
+    "light": "#00732a",
+    "dark": "#7ace87"
+  },
+  {
+    "hue": 145,
+    "light": "#00732c",
+    "dark": "#79ce87"
+  },
+  {
+    "hue": 146,
+    "light": "#00732e",
+    "dark": "#78ce88"
+  },
+  {
+    "hue": 147,
+    "light": "#007330",
+    "dark": "#77ce89"
+  },
+  {
+    "hue": 148,
+    "light": "#007332",
+    "dark": "#76cf8a"
+  },
+  {
+    "hue": 149,
+    "light": "#007334",
+    "dark": "#75cf8b"
+  },
+  {
+    "hue": 150,
+    "light": "#007336",
+    "dark": "#74cf8c"
+  },
+  {
+    "hue": 151,
+    "light": "#007338",
+    "dark": "#72cf8d"
+  },
+  {
+    "hue": 152,
+    "light": "#00723a",
+    "dark": "#71cf8e"
+  },
+  {
+    "hue": 153,
+    "light": "#00723c",
+    "dark": "#6fcf90"
+  },
+  {
+    "hue": 154,
+    "light": "#00723e",
+    "dark": "#6dd091"
+  },
+  {
+    "hue": 155,
+    "light": "#00723f",
+    "dark": "#6bd092"
+  },
+  {
+    "hue": 156,
+    "light": "#007241",
+    "dark": "#6ad094"
+  },
+  {
+    "hue": 157,
+    "light": "#007243",
+    "dark": "#68d095"
+  },
+  {
+    "hue": 158,
+    "light": "#007245",
+    "dark": "#65d097"
+  },
+  {
+    "hue": 159,
+    "light": "#007147",
+    "dark": "#63d199"
+  },
+  {
+    "hue": 160,
+    "light": "#007149",
+    "dark": "#61d19b"
+  },
+  {
+    "hue": 161,
+    "light": "#00714b",
+    "dark": "#5ed19d"
+  },
+  {
+    "hue": 162,
+    "light": "#00714d",
+    "dark": "#5cd19f"
+  },
+  {
+    "hue": 163,
+    "light": "#00714f",
+    "dark": "#59d1a1"
+  },
+  {
+    "hue": 164,
+    "light": "#007151",
+    "dark": "#56d1a3"
+  },
+  {
+    "hue": 165,
+    "light": "#007052",
+    "dark": "#53d2a5"
+  },
+  {
+    "hue": 166,
+    "light": "#007054",
+    "dark": "#50d2a8"
+  },
+  {
+    "hue": 167,
+    "light": "#007056",
+    "dark": "#4cd2aa"
+  },
+  {
+    "hue": 168,
+    "light": "#007058",
+    "dark": "#49d2ad"
+  },
+  {
+    "hue": 169,
+    "light": "#00715b",
+    "dark": "#45d2af"
+  },
+  {
+    "hue": 170,
+    "light": "#006f5c",
+    "dark": "#41d2b2"
+  },
+  {
+    "hue": 171,
+    "light": "#006f5d",
+    "dark": "#3dd2b5"
+  },
+  {
+    "hue": 172,
+    "light": "#006f5f",
+    "dark": "#39d2b8"
+  },
+  {
+    "hue": 173,
+    "light": "#007062",
+    "dark": "#35d2bb"
+  },
+  {
+    "hue": 174,
+    "light": "#007064",
+    "dark": "#31d2be"
+  },
+  {
+    "hue": 175,
+    "light": "#007066",
+    "dark": "#2dd2c1"
+  },
+  {
+    "hue": 176,
+    "light": "#007068",
+    "dark": "#29d2c4"
+  },
+  {
+    "hue": 177,
+    "light": "#006e68",
+    "dark": "#24d2c7"
+  },
+  {
+    "hue": 178,
+    "light": "#006f6b",
+    "dark": "#21d1ca"
+  },
+  {
+    "hue": 179,
+    "light": "#006f6d",
+    "dark": "#1dd1ce"
+  },
+  {
+    "hue": 180,
+    "light": "#006f6f",
+    "dark": "#1ad1d1"
+  },
+  {
+    "hue": 181,
+    "light": "#006f71",
+    "dark": "#18d0d4"
+  },
+  {
+    "hue": 182,
+    "light": "#006e72",
+    "dark": "#17d0d7"
+  },
+  {
+    "hue": 183,
+    "light": "#006e74",
+    "dark": "#18cfda"
+  },
+  {
+    "hue": 184,
+    "light": "#006e76",
+    "dark": "#19cfdd"
+  },
+  {
+    "hue": 185,
+    "light": "#006d78",
+    "dark": "#1ccee1"
+  },
+  {
+    "hue": 186,
+    "light": "#006d7a",
+    "dark": "#20cee4"
+  },
+  {
+    "hue": 187,
+    "light": "#006d7c",
+    "dark": "#25cde7"
+  },
+  {
+    "hue": 188,
+    "light": "#006c7e",
+    "dark": "#2accea"
+  },
+  {
+    "hue": 189,
+    "light": "#006c80",
+    "dark": "#2fcbed"
+  },
+  {
+    "hue": 190,
+    "light": "#006c83",
+    "dark": "#34caf0"
+  },
+  {
+    "hue": 191,
+    "light": "#006b85",
+    "dark": "#3ac9f2"
+  },
+  {
+    "hue": 192,
+    "light": "#006c89",
+    "dark": "#3fc8f5"
+  },
+  {
+    "hue": 193,
+    "light": "#006c8b",
+    "dark": "#44c7f7"
+  },
+  {
+    "hue": 194,
+    "light": "#006b8e",
+    "dark": "#49c6f9"
+  },
+  {
+    "hue": 195,
+    "light": "#006b90",
+    "dark": "#4ec6fb"
+  },
+  {
+    "hue": 196,
+    "light": "#006a93",
+    "dark": "#53c5fd"
+  },
+  {
+    "hue": 197,
+    "light": "#006a96",
+    "dark": "#57c4ff"
+  },
+  {
+    "hue": 198,
+    "light": "#006998",
+    "dark": "#5fc2ff"
+  },
+  {
+    "hue": 199,
+    "light": "#00689b",
+    "dark": "#65c1ff"
+  },
+  {
+    "hue": 200,
+    "light": "#00689e",
+    "dark": "#6ac0ff"
+  },
+  {
+    "hue": 201,
+    "light": "#0067a1",
+    "dark": "#6fc0ff"
+  },
+  {
+    "hue": 202,
+    "light": "#0066a4",
+    "dark": "#73bfff"
+  },
+  {
+    "hue": 203,
+    "light": "#0065a7",
+    "dark": "#76beff"
+  },
+  {
+    "hue": 204,
+    "light": "#0066ad",
+    "dark": "#79bdff"
+  },
+  {
+    "hue": 205,
+    "light": "#0065b0",
+    "dark": "#7cbdff"
+  },
+  {
+    "hue": 206,
+    "light": "#0064b4",
+    "dark": "#7fbcff"
+  },
+  {
+    "hue": 207,
+    "light": "#0063b7",
+    "dark": "#81bbff"
+  },
+  {
+    "hue": 208,
+    "light": "#0062bb",
+    "dark": "#83bbff"
+  },
+  {
+    "hue": 209,
+    "light": "#0b61bb",
+    "dark": "#85baff"
+  },
+  {
+    "hue": 210,
+    "light": "#1562bd",
+    "dark": "#87baff"
+  },
+  {
+    "hue": 211,
+    "light": "#1960bc",
+    "dark": "#89baff"
+  },
+  {
+    "hue": 212,
+    "light": "#1f61be",
+    "dark": "#8ab9ff"
+  },
+  {
+    "hue": 213,
+    "light": "#215fbc",
+    "dark": "#8bb9ff"
+  },
+  {
+    "hue": 214,
+    "light": "#2560be",
+    "dark": "#8cb8ff"
+  },
+  {
+    "hue": 215,
+    "light": "#2860be",
+    "dark": "#8db8ff"
+  },
+  {
+    "hue": 216,
+    "light": "#2a5fbe",
+    "dark": "#8eb8ff"
+  },
+  {
+    "hue": 217,
+    "light": "#2b5fbe",
+    "dark": "#8fb8ff"
+  },
+  {
+    "hue": 218,
+    "light": "#2d5fbe",
+    "dark": "#90b7ff"
+  },
+  {
+    "hue": 219,
+    "light": "#2e5ebe",
+    "dark": "#91b7ff"
+  },
+  {
+    "hue": 220,
+    "light": "#305ebf",
+    "dark": "#91b7ff"
+  },
+  {
+    "hue": 221,
+    "light": "#315ebf",
+    "dark": "#92b7ff"
+  },
+  {
+    "hue": 222,
+    "light": "#315ebf",
+    "dark": "#92b7ff"
+  },
+  {
+    "hue": 223,
+    "light": "#325ebf",
+    "dark": "#92b7ff"
+  },
+  {
+    "hue": 224,
+    "light": "#335ebf",
+    "dark": "#93b7ff"
+  },
+  {
+    "hue": 225,
+    "light": "#335ebf",
+    "dark": "#93b7ff"
+  },
+  {
+    "hue": 226,
+    "light": "#335dbf",
+    "dark": "#93b7ff"
+  },
+  {
+    "hue": 227,
+    "light": "#345dbf",
+    "dark": "#93b7ff"
+  },
+  {
+    "hue": 228,
+    "light": "#345dbf",
+    "dark": "#93b6ff"
+  },
+  {
+    "hue": 229,
+    "light": "#345dbf",
+    "dark": "#93b6ff"
+  },
+  {
+    "hue": 230,
+    "light": "#345dbf",
+    "dark": "#93b6ff"
+  },
+  {
+    "hue": 231,
+    "light": "#345dbf",
+    "dark": "#93b6ff"
+  },
+  {
+    "hue": 232,
+    "light": "#345dbf",
+    "dark": "#93b6ff"
+  },
+  {
+    "hue": 233,
+    "light": "#345dbf",
+    "dark": "#93b6ff"
+  },
+  {
+    "hue": 234,
+    "light": "#345dbf",
+    "dark": "#93b6ff"
+  },
+  {
+    "hue": 235,
+    "light": "#345dbf",
+    "dark": "#93b6ff"
+  },
+  {
+    "hue": 236,
+    "light": "#345dbf",
+    "dark": "#93b6ff"
+  },
+  {
+    "hue": 237,
+    "light": "#345dbf",
+    "dark": "#93b6ff"
+  },
+  {
+    "hue": 238,
+    "light": "#345dbf",
+    "dark": "#93b6ff"
+  },
+  {
+    "hue": 239,
+    "light": "#345dbf",
+    "dark": "#93b6ff"
+  },
+  {
+    "hue": 240,
+    "light": "#345dbf",
+    "dark": "#93b7ff"
+  },
+  {
+    "hue": 241,
+    "light": "#355dbf",
+    "dark": "#94b6ff"
+  },
+  {
+    "hue": 242,
+    "light": "#355dbf",
+    "dark": "#94b6ff"
+  },
+  {
+    "hue": 243,
+    "light": "#365dbf",
+    "dark": "#94b6ff"
+  },
+  {
+    "hue": 244,
+    "light": "#375dbf",
+    "dark": "#95b6ff"
+  },
+  {
+    "hue": 245,
+    "light": "#385cbf",
+    "dark": "#96b6ff"
+  },
+  {
+    "hue": 246,
+    "light": "#395cbf",
+    "dark": "#96b6ff"
+  },
+  {
+    "hue": 247,
+    "light": "#3b5cbf",
+    "dark": "#97b5ff"
+  },
+  {
+    "hue": 248,
+    "light": "#3c5bbf",
+    "dark": "#98b5ff"
+  },
+  {
+    "hue": 249,
+    "light": "#3f5cc0",
+    "dark": "#99b5ff"
+  },
+  {
+    "hue": 250,
+    "light": "#415cc0",
+    "dark": "#9ab4ff"
+  },
+  {
+    "hue": 251,
+    "light": "#435bc0",
+    "dark": "#9bb4ff"
+  },
+  {
+    "hue": 252,
+    "light": "#455bc0",
+    "dark": "#9db4ff"
+  },
+  {
+    "hue": 253,
+    "light": "#475ac0",
+    "dark": "#9eb3ff"
+  },
+  {
+    "hue": 254,
+    "light": "#4a5ac0",
+    "dark": "#9fb3ff"
+  },
+  {
+    "hue": 255,
+    "light": "#4c59c0",
+    "dark": "#a1b2ff"
+  },
+  {
+    "hue": 256,
+    "light": "#4e58c0",
+    "dark": "#a2b2ff"
+  },
+  {
+    "hue": 257,
+    "light": "#5058bf",
+    "dark": "#a4b1ff"
+  },
+  {
+    "hue": 258,
+    "light": "#5357bf",
+    "dark": "#a6b0ff"
+  },
+  {
+    "hue": 259,
+    "light": "#5556bf",
+    "dark": "#a7b0ff"
+  },
+  {
+    "hue": 260,
+    "light": "#5755be",
+    "dark": "#a9afff"
+  },
+  {
+    "hue": 261,
+    "light": "#5a55be",
+    "dark": "#abafff"
+  },
+  {
+    "hue": 262,
+    "light": "#5d55bf",
+    "dark": "#acaeff"
+  },
+  {
+    "hue": 263,
+    "light": "#5e53bd",
+    "dark": "#aeadff"
+  },
+  {
+    "hue": 264,
+    "light": "#6152bc",
+    "dark": "#b0acff"
+  },
+  {
+    "hue": 265,
+    "light": "#6453bd",
+    "dark": "#b2acff"
+  },
+  {
+    "hue": 266,
+    "light": "#6652bc",
+    "dark": "#b4abff"
+  },
+  {
+    "hue": 267,
+    "light": "#6851bb",
+    "dark": "#b6aaff"
+  },
+  {
+    "hue": 268,
+    "light": "#694fb9",
+    "dark": "#b8a9ff"
+  },
+  {
+    "hue": 269,
+    "light": "#6d50ba",
+    "dark": "#b9a8ff"
+  },
+  {
+    "hue": 270,
+    "light": "#6f4fb9",
+    "dark": "#bba8ff"
+  },
+  {
+    "hue": 271,
+    "light": "#714eb8",
+    "dark": "#bda7ff"
+  },
+  {
+    "hue": 272,
+    "light": "#724eb7",
+    "dark": "#bfa6ff"
+  },
+  {
+    "hue": 273,
+    "light": "#744db6",
+    "dark": "#c1a5ff"
+  },
+  {
+    "hue": 274,
+    "light": "#764cb5",
+    "dark": "#c3a4ff"
+  },
+  {
+    "hue": 275,
+    "light": "#784bb3",
+    "dark": "#c5a3fe"
+  },
+  {
+    "hue": 276,
+    "light": "#7a4bb2",
+    "dark": "#c7a3fd"
+  },
+  {
+    "hue": 277,
+    "light": "#7b4ab1",
+    "dark": "#c8a2fc"
+  },
+  {
+    "hue": 278,
+    "light": "#7d49b0",
+    "dark": "#caa2fa"
+  },
+  {
+    "hue": 279,
+    "light": "#7e49af",
+    "dark": "#cca1f9"
+  },
+  {
+    "hue": 280,
+    "light": "#8048ae",
+    "dark": "#cda0f8"
+  },
+  {
+    "hue": 281,
+    "light": "#8147ac",
+    "dark": "#cfa0f7"
+  },
+  {
+    "hue": 282,
+    "light": "#8448ad",
+    "dark": "#d09ff6"
+  },
+  {
+    "hue": 283,
+    "light": "#8446aa",
+    "dark": "#d29ff5"
+  },
+  {
+    "hue": 284,
+    "light": "#8747aa",
+    "dark": "#d39ef4"
+  },
+  {
+    "hue": 285,
+    "light": "#8745a7",
+    "dark": "#d49ef2"
+  },
+  {
+    "hue": 286,
+    "light": "#8844a6",
+    "dark": "#d69ef1"
+  },
+  {
+    "hue": 287,
+    "light": "#8b45a6",
+    "dark": "#d79df0"
+  },
+  {
+    "hue": 288,
+    "light": "#8c45a5",
+    "dark": "#d89def"
+  },
+  {
+    "hue": 289,
+    "light": "#8d44a4",
+    "dark": "#d99cee"
+  },
+  {
+    "hue": 290,
+    "light": "#8e44a3",
+    "dark": "#db9ced"
+  },
+  {
+    "hue": 291,
+    "light": "#8f43a1",
+    "dark": "#dd9ded"
+  },
+  {
+    "hue": 292,
+    "light": "#9043a0",
+    "dark": "#dd9bea"
+  },
+  {
+    "hue": 293,
+    "light": "#91429f",
+    "dark": "#de9be9"
+  },
+  {
+    "hue": 294,
+    "light": "#92429e",
+    "dark": "#e19cea"
+  },
+  {
+    "hue": 295,
+    "light": "#93429c",
+    "dark": "#e09ae7"
+  },
+  {
+    "hue": 296,
+    "light": "#94419b",
+    "dark": "#e19ae6"
+  },
+  {
+    "hue": 297,
+    "light": "#95419a",
+    "dark": "#e49be6"
+  },
+  {
+    "hue": 298,
+    "light": "#964098",
+    "dark": "#e49be5"
+  },
+  {
+    "hue": 299,
+    "light": "#974097",
+    "dark": "#e499e2"
+  },
+  {
+    "hue": 300,
+    "light": "#983f96",
+    "dark": "#e69ae3"
+  },
+  {
+    "hue": 301,
+    "light": "#993f95",
+    "dark": "#e79ae1"
+  },
+  {
+    "hue": 302,
+    "light": "#993f93",
+    "dark": "#e899e0"
+  },
+  {
+    "hue": 303,
+    "light": "#9a3e92",
+    "dark": "#e999df"
+  },
+  {
+    "hue": 304,
+    "light": "#9b3e91",
+    "dark": "#ea99de"
+  },
+  {
+    "hue": 305,
+    "light": "#9c3e8f",
+    "dark": "#ea99dc"
+  },
+  {
+    "hue": 306,
+    "light": "#9d3d8e",
+    "dark": "#eb98db"
+  },
+  {
+    "hue": 307,
+    "light": "#9e3d8d",
+    "dark": "#eb97d8"
+  },
+  {
+    "hue": 308,
+    "light": "#9e3c8b",
+    "dark": "#ed98d8"
+  },
+  {
+    "hue": 309,
+    "light": "#9f3c8a",
+    "dark": "#ee98d7"
+  },
+  {
+    "hue": 310,
+    "light": "#a03c88",
+    "dark": "#ef97d6"
+  },
+  {
+    "hue": 311,
+    "light": "#a13b86",
+    "dark": "#f097d4"
+  },
+  {
+    "hue": 312,
+    "light": "#a23b85",
+    "dark": "#f097d3"
+  },
+  {
+    "hue": 313,
+    "light": "#a23a83",
+    "dark": "#f197d1"
+  },
+  {
+    "hue": 314,
+    "light": "#a33a81",
+    "dark": "#f296cf"
+  },
+  {
+    "hue": 315,
+    "light": "#a43a80",
+    "dark": "#f396ce"
+  },
+  {
+    "hue": 316,
+    "light": "#a5397e",
+    "dark": "#f496cc"
+  },
+  {
+    "hue": 317,
+    "light": "#a6397c",
+    "dark": "#f596ca"
+  },
+  {
+    "hue": 318,
+    "light": "#a6387a",
+    "dark": "#f596c9"
+  },
+  {
+    "hue": 319,
+    "light": "#a73878",
+    "dark": "#f695c7"
+  },
+  {
+    "hue": 320,
+    "light": "#a83876",
+    "dark": "#f795c5"
+  },
+  {
+    "hue": 321,
+    "light": "#a83774",
+    "dark": "#f895c3"
+  },
+  {
+    "hue": 322,
+    "light": "#a93772",
+    "dark": "#f895c1"
+  },
+  {
+    "hue": 323,
+    "light": "#aa3770",
+    "dark": "#f995bf"
+  },
+  {
+    "hue": 324,
+    "light": "#ab376e",
+    "dark": "#fa95bd"
+  },
+  {
+    "hue": 325,
+    "light": "#ab366c",
+    "dark": "#fa94bc"
+  },
+  {
+    "hue": 326,
+    "light": "#ac366a",
+    "dark": "#fb94ba"
+  },
+  {
+    "hue": 327,
+    "light": "#ac3667",
+    "dark": "#fc94b8"
+  },
+  {
+    "hue": 328,
+    "light": "#ad3665",
+    "dark": "#fc94b5"
+  },
+  {
+    "hue": 329,
+    "light": "#ae3563",
+    "dark": "#fd94b3"
+  },
+  {
+    "hue": 330,
+    "light": "#ae3561",
+    "dark": "#fc93b0"
+  },
+  {
+    "hue": 331,
+    "light": "#af355e",
+    "dark": "#fe94af"
+  },
+  {
+    "hue": 332,
+    "light": "#af355c",
+    "dark": "#fd93ac"
+  },
+  {
+    "hue": 333,
+    "light": "#b0355a",
+    "dark": "#ff94ab"
+  },
+  {
+    "hue": 334,
+    "light": "#b03557",
+    "dark": "#ff94a9"
+  },
+  {
+    "hue": 335,
+    "light": "#b03555",
+    "dark": "#ff95a7"
+  },
+  {
+    "hue": 336,
+    "light": "#b13553",
+    "dark": "#ff95a5"
+  },
+  {
+    "hue": 337,
+    "light": "#b13550",
+    "dark": "#ff95a3"
+  },
+  {
+    "hue": 338,
+    "light": "#b1354e",
+    "dark": "#ff96a2"
+  },
+  {
+    "hue": 339,
+    "light": "#b2354c",
+    "dark": "#ff96a0"
+  },
+  {
+    "hue": 340,
+    "light": "#b23549",
+    "dark": "#ff969e"
+  },
+  {
+    "hue": 341,
+    "light": "#b23547",
+    "dark": "#ff949a"
+  },
+  {
+    "hue": 342,
+    "light": "#b23645",
+    "dark": "#ff9498"
+  },
+  {
+    "hue": 343,
+    "light": "#b23643",
+    "dark": "#ff9799"
+  },
+  {
+    "hue": 344,
+    "light": "#b23641",
+    "dark": "#ff9798"
+  },
+  {
+    "hue": 345,
+    "light": "#b2363f",
+    "dark": "#ff9594"
+  },
+  {
+    "hue": 346,
+    "light": "#b3363d",
+    "dark": "#ff9592"
+  },
+  {
+    "hue": 347,
+    "light": "#b1353a",
+    "dark": "#ff9591"
+  },
+  {
+    "hue": 348,
+    "light": "#b13538",
+    "dark": "#ff9590"
+  },
+  {
+    "hue": 349,
+    "light": "#b13536",
+    "dark": "#ff958e"
+  },
+  {
+    "hue": 350,
+    "light": "#b33736",
+    "dark": "#ff9890"
+  },
+  {
+    "hue": 351,
+    "light": "#b33735",
+    "dark": "#ff968c"
+  },
+  {
+    "hue": 352,
+    "light": "#b13632",
+    "dark": "#ff968b"
+  },
+  {
+    "hue": 353,
+    "light": "#b13630",
+    "dark": "#ff968a"
+  },
+  {
+    "hue": 354,
+    "light": "#b1362f",
+    "dark": "#ff968a"
+  },
+  {
+    "hue": 355,
+    "light": "#b1362e",
+    "dark": "#ff9689"
+  },
+  {
+    "hue": 356,
+    "light": "#b1372e",
+    "dark": "#ff9688"
+  },
+  {
+    "hue": 357,
+    "light": "#b1372d",
+    "dark": "#ff9688"
+  },
+  {
+    "hue": 358,
+    "light": "#b1372c",
+    "dark": "#ff9688"
+  },
+  {
+    "hue": 359,
+    "light": "#b1372c",
+    "dark": "#ff9687"
+  }
+]

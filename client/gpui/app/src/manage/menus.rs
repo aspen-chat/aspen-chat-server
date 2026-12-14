@@ -352,7 +352,10 @@ pub fn channel_management(
                     let hint = match ty {
                         ChannelType::Voice => tr::channel_actions::delete_voice_hint(),
                         ChannelType::Plugin => tr::channel_actions::delete_unknown_plugin_hint(),
-                        _ => tr::channel_actions::delete_hint(),
+                        ChannelType::Text
+                        | ChannelType::Thread
+                        | ChannelType::Dm
+                        | ChannelType::GroupDm => tr::channel_actions::delete_hint(),
                     };
                     open_confirm(
                         &delete_sync,

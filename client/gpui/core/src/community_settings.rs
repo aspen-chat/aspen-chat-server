@@ -5,9 +5,10 @@
 
 use crate::i18n::tr;
 use crate::store::CommunityAccess;
-use aspen_wire::RoleId;
+use aspen_wire::bulk_ban::{BulkBanCandidate, BulkBanSkip};
 use aspen_wire::message_enum::{Community, Role};
 use aspen_wire::permissions::{MODERATION, Override, Permission, Permissions};
+use aspen_wire::{RoleId, UserId};
 use indexmap::IndexSet;
 
 /// Community settings' tabs, in their order (`COMMUNITY_TABS`).
@@ -550,6 +551,105 @@ impl BanChoice {
     }
 }
 
+/// The windows of join times a bulk ban offers outright, each reaching back from now on the
+/// server's clock (`WINDOWS` in `BulkBanDialog.tsx`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum BulkBanWindow {
+    Minutes15,
+    #[default]
+    Hour,
+    Hours6,
+    Day,
+    Week,
+}
+
+impl BulkBanWindow {
+    pub const ALL: [BulkBanWindow; 5] = [
+        BulkBanWindow::Minutes15,
+        BulkBanWindow::Hour,
+        BulkBanWindow::Hours6,
+        BulkBanWindow::Day,
+        BulkBanWindow::Week,
+    ];
+
+    pub fn ms(self) -> i64 {
+        match self {
+            BulkBanWindow::Minutes15 => 15 * 60_000,
+            BulkBanWindow::Hour => 3_600_000,
+            BulkBanWindow::Hours6 => 6 * 3_600_000,
+            BulkBanWindow::Day => 86_400_000,
+            BulkBanWindow::Week => 7 * 86_400_000,
+        }
+    }
+
+    pub fn name(self) -> String {
+        match self {
+            BulkBanWindow::Minutes15 => tr::bulk_ban::windows::minutes15(),
+            BulkBanWindow::Hour => tr::bulk_ban::windows::hour(),
+            BulkBanWindow::Hours6 => tr::bulk_ban::windows::hours6(),
+            BulkBanWindow::Day => tr::bulk_ban::windows::day(),
+            BulkBanWindow::Week => tr::bulk_ban::windows::week(),
+        }
+    }
+}
+
+/// Whom a bulk ban's window picks, read a page at a time, earliest first, until the last page
+/// or as many as one bulk ban may name (`readPreview`), those it passes over among them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BulkBanPreview {
+    pub rows: Vec<BulkBanCandidate>,
+    /// How many accounts one bulk ban may name.
+    pub max: usize,
+    /// Whether more joined in the window than one bulk ban may name.
+    pub truncated: bool,
+}
+
+impl BulkBanPreview {
+    /// Takes in a page whose answer allows `max` accounts and gives `next_cursor`; whether the
+    /// preview is whole, with no page to read after it.
+    pub fn take_page(
+        &mut self,
+        rows: Vec<BulkBanCandidate>,
+        max: usize,
+        next_cursor: Option<&str>,
+    ) -> bool {
+        self.max = max;
+        self.rows.extend(rows);
+        if self.rows.len() > max {
+            self.rows.truncate(max);
+            self.truncated = true;
+            return true;
+        }
+        if next_cursor.is_none() {
+            return true;
+        }
+        if self.rows.len() == max {
+            self.truncated = true;
+            return true;
+        }
+        false
+    }
+
+    /// The accounts a ban of the preview may name.
+    pub fn bannable(&self) -> impl Iterator<Item = UserId> + '_ {
+        self.rows
+            .iter()
+            .filter(|row| row.skip.is_none())
+            .map(|row| row.user)
+    }
+}
+
+/// Why a bulk ban passes over someone, in the reader's words.
+pub fn skip_text(skip: BulkBanSkip) -> String {
+    match skip {
+        BulkBanSkip::Caller => tr::bulk_ban::skips::caller(),
+        BulkBanSkip::Owner => tr::bulk_ban::skips::owner(),
+        BulkBanSkip::SystemAccount => tr::bulk_ban::skips::system_account(),
+        BulkBanSkip::AlreadyBanned => tr::bulk_ban::skips::already_banned(),
+        BulkBanSkip::Outranks => tr::bulk_ban::skips::outranks(),
+    }
+}
+
 /// Whether the caller may search every member of a community, as the server allows it: those
 /// who act on members. Everyone else has the sample, which in a small community is everyone.
 pub fn may_search_members(access: Option<&CommunityAccess>) -> bool {
@@ -636,6 +736,45 @@ pub fn assignable_roles(
 mod tests {
     use super::*;
     use aspen_wire::permissions::RoleGrant;
+
+    fn candidate(n: u128, skip: Option<BulkBanSkip>) -> BulkBanCandidate {
+        BulkBanCandidate {
+            user: UserId(uuid::Uuid::from_u128(n)),
+            joined_at: chrono::DateTime::UNIX_EPOCH,
+            skip,
+        }
+    }
+
+    #[test]
+    fn a_preview_stops_at_the_last_page_or_the_most_one_ban_names() {
+        let mut whole = BulkBanPreview::default();
+        assert!(!whole.take_page(vec![candidate(1, None)], 3, Some("next")));
+        assert!(whole.take_page(vec![candidate(2, Some(BulkBanSkip::Owner))], 3, None));
+        assert!(!whole.truncated);
+        assert_eq!(whole.bannable().count(), 1);
+
+        let mut full = BulkBanPreview::default();
+        assert!(full.take_page(
+            vec![candidate(1, None), candidate(2, None)],
+            2,
+            Some("next")
+        ));
+        assert!(full.truncated);
+
+        let mut over = BulkBanPreview::default();
+        let page = (1..=4).map(|n| candidate(n, None)).collect();
+        assert!(over.take_page(page, 3, Some("next")));
+        assert!(over.truncated);
+        assert_eq!(over.rows.len(), 3);
+
+        let mut exact_last = BulkBanPreview::default();
+        assert!(exact_last.take_page(vec![candidate(1, None), candidate(2, None)], 2, None));
+        assert!(!exact_last.truncated);
+
+        let mut empty = BulkBanPreview::default();
+        assert!(empty.take_page(Vec::new(), 2, None));
+        assert!(empty.rows.is_empty());
+    }
 
     fn role(n: u128) -> RoleId {
         RoleId(uuid::Uuid::from_u128(n))
