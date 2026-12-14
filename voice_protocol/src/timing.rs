@@ -68,11 +68,13 @@ mod tests {
     /// `restartIce` allows, and every resume pause leaves room for its `ready` within the grace.
     #[test]
     fn the_waits_fit_the_limits_they_serve() {
-        assert!(CALL_TIMING.ice_recovery_limit_ms / CALL_TIMING.ice_restart_interval_ms <= 8);
-        assert!(
-            CALL_TIMING.resume_delay_max_ms + CALL_TIMING.ready_timeout_ms
-                < CALL_TIMING.resume_grace_seconds * 1_000
-        );
+        const {
+            assert!(CALL_TIMING.ice_recovery_limit_ms / CALL_TIMING.ice_restart_interval_ms <= 8);
+            assert!(
+                CALL_TIMING.resume_delay_max_ms + CALL_TIMING.ready_timeout_ms
+                    < CALL_TIMING.resume_grace_seconds * 1_000
+            );
+        }
         assert!((0.0..1.0).contains(&CALL_TIMING.offer_silence_jitter));
     }
 }
