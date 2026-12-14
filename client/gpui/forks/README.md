@@ -36,30 +36,53 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   names is on Android, and GPUI panics when no family in the stack resolves. The other constructors
   report a missing family as before.
 
+- **COLRv1 colour glyphs:** swash draws `COLR` version 0 layers and bitmap strikes but not version 1
+  paint graphs, so every emoji of a COLRv1-only font (Android's from 13 on, and Google's COLRv1
+  build some Linux distributions install) is drawn blank. `src/colr.rs` paints them: skrifa (through
+  cosmic-text) walks the glyph's paint graph at the face's variation coordinates, and each step is
+  painted into a tiny-skia pixmap: transforms, clips to a glyph outline or a box, solid fills,
+  linear, radial, and sweep gradients with pad, repeat, and reflect, and layers composited with
+  every COLRv1 composite mode. `render_glyph_image` asks it first for an emoji glyph, and a glyph
+  with no COLRv1 paint (a COLRv0 or bitmap one) goes to swash as before. What it does not do:
+  - the foreground colour (palette index `0xFFFF`) is black, since GPUI gives a colour glyph no text
+    colour, and only the first palette is used, so a font's dark palette is never chosen;
+  - a radial gradient whose radius goes negative is cut where it reaches zero, which is exact for
+    pad and changes the period of repeat and reflect;
+  - a glyph without a clip box is drawn within its advance, from the descent to the ascent, and a
+    glyph wider or taller than 2048 pixels is left to swash.
+
+  Its manifest names `tiny-skia`, marked. `tests/colr.rs` draws `tests/colr/aspen-colr-test.ttf`,
+  which `tests/colr/build.py` writes with fontTools, and a COLRv1 and a bitmap emoji font where one
+  is installed (or named by `ASPEN_COLRV1_EMOJI_FONT`).
+
 - **Upstream's own fix:** GPUI's `main` draws variable fonts at the requested weight since
   zed-industries/gpui#313 and #359 (with fallback faces following the weight, which this fork does
-  not do). Drop this fork when the client moves to a GPUI release that has them.
+  not do). It does not draw COLRv1 paint graphs: since zed-industries/gpui#417 it draws such a
+  glyph's outline in the text colour, and zed-industries/gpui#86, open, asks for colour. Drop this
+  fork when the client moves to a GPUI release that has the weights and draws COLRv1 in colour; run
+  `tests/colr.rs` against it first.
 
 ### Running its tests
 
-Aspen's tests of the change are `tests/variable_weight.rs`, which reads the client's bundled fonts.
-The fork is a workspace of its own, so they run from its directory, against the versions the client
-builds:
+Aspen's tests of the changes are `tests/variable_weight.rs`, which reads the client's bundled fonts,
+and `tests/colr.rs`. The fork is a workspace of its own, so they run from its directory, against the
+versions the client builds:
 
 ```sh
 cd client/gpui/forks/gpui_renderer_wgpu
 cp ../../Cargo.lock .   # ignored; cargo adds the fork's dev-dependencies to it
-cargo test --test variable_weight
+cargo test --test variable_weight --test colr
 ```
 
 Upstream's unit tests (`src/`) read fixture fonts from the GPUI repository and do not compile here.
-Run them, with the fork's sources laid over, in a checkout of GPUI at `v0.3.0` with
-`client/gpui/fonts` linked at its root as `fonts`, so `tests/variable_weight.rs` finds its fonts
-there too:
+Run them, with the fork's sources laid over and `tiny-skia` added for `src/colr.rs`, in a checkout
+of GPUI at `v0.3.0` with `client/gpui/fonts` linked at its root as `fonts`, so Aspen's tests find
+their fonts there too:
 
 ```sh
 cp -r client/gpui/forks/gpui_renderer_wgpu/{src,tests} <gpui>/crates/gpui_renderer_wgpu/
 ln -s "$PWD/client/gpui/fonts" <gpui>/fonts
+(cd <gpui> && cargo add -p gpui_renderer_wgpu tiny-skia@0.12 --no-default-features -F std,simd)
 (cd <gpui> && cargo test -p gpui_renderer_wgpu --all-features)
 ```
 

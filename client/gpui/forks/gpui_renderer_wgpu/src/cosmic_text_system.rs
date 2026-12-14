@@ -713,6 +713,26 @@ impl CosmicTextSystemState {
             params.subpixel_variant.y as f32 / SUBPIXEL_VARIANTS_Y as f32 / params.scale_factor,
         );
 
+        // Aspen fork: a COLRv1 glyph is painted by `colr`, since swash draws it blank; every other
+        // glyph, a COLRv0 or bitmap one among them, is drawn by swash below.
+        if params.is_emoji {
+            let face_index = self
+                .font_system
+                .db()
+                .face(loaded_font.font.id())
+                .map_or(0, |face| face.index);
+            if let Some(image) = crate::colr::render(
+                font_ref.data,
+                face_index,
+                &loaded_font.coords,
+                params.glyph_id.0.try_into()?,
+                pixel_size * params.scale_factor,
+                (subpixel_offset.x, subpixel_offset.y),
+            ) {
+                return Ok(Some(image));
+            }
+        }
+
         let mut scaler = self
             .swash_scale_context
             .builder(font_ref)
