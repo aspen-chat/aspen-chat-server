@@ -145,6 +145,8 @@ pub fn message_enum_source(
             });
         }
         let mut event_sub_variants = Vec::new();
+        // The fields an `Update` event carries, when the entity has one.
+        let mut updated_fields = Vec::new();
         if entity.events {
             event_sub_variants.push(quote! {
                 #[serde(rename_all = "camelCase")]
@@ -202,6 +204,11 @@ pub fn message_enum_source(
                             #ident: Option<#ty>
                         }
                     });
+                updated_fields = patched_fields
+                    .iter()
+                    .chain(&server_mutable_fields)
+                    .map(|spec| spec.ident().clone())
+                    .collect();
                 event_sub_variants.push(quote! {
                     #[serde(rename_all = "camelCase")]
                     Update {
@@ -222,6 +229,27 @@ pub fn message_enum_source(
             event_variants.push(quote! {
                 #variant_ident(#event_variant_ident)
             });
+            // A client holding the record applies the stream's updates through `merge`, so the
+            // fields an update writes are named here alone.
+            let merge = (!updated_fields.is_empty()).then(|| {
+                quote! {
+                    impl super::#variant_ident {
+                        /// Writes `event`'s fields onto the record when it is an `Update`, as a
+                        /// JSON Merge Patch: each field it carries is written, a nullable field's
+                        /// `null` included, and the rest are left as they are. `Create` and
+                        /// `Delete` change nothing here.
+                        pub fn merge(&mut self, event: #event_variant_ident) {
+                            if let #event_variant_ident::Update { #(#updated_fields,)* .. } = event {
+                                #(
+                                    if let ::std::option::Option::Some(value) = #updated_fields {
+                                        self.#updated_fields = value;
+                                    }
+                                )*
+                            }
+                        }
+                    }
+                }
+            });
             event_variant_types.push(quote! {
                 #[derive(Debug, Clone, ::serde::Serialize, ::serde::Deserialize, ::schemars::JsonSchema)]
                 #[serde(rename_all = "camelCase")]
@@ -229,6 +257,8 @@ pub fn message_enum_source(
                 pub enum #event_variant_ident {
                     #(#event_sub_variants,)*
                 }
+
+                #merge
             });
         }
         generated.push(quote!(#variant_ident));

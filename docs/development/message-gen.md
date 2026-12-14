@@ -24,6 +24,9 @@ entity and its fields. From this single definition, the macro generates:
   every Rust reader of the stream (the event feed, plugin observers, `voice_client`, the bench)
   decodes the types the server wrote rather than a copy of them. An `Update` event's nullable field
   reads through `aspen_wire::double_option`, as a patch's does: absent is unchanged, `null` a clear.
+  Each record with an `Update` event has `merge`, which writes the event's fields onto it by those
+  rules, so a client holding records (the GPUI client's store) applies updates from this one list of
+  fields.
 - **ServerEventKind**, beside it — each variant's kind alone (strum's `EnumDiscriminants`), named as
   its `serverEvent` tag, which `publish_event` writes in the `Aspen-Event` header. A reader matches
   it by name, with no wildcard, and decodes only the kinds it acts on, so a new event does not build

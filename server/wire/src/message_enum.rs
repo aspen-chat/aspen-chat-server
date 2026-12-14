@@ -1550,6 +1550,39 @@ mod tests {
         );
     }
 
+    /// `merge` writes what an update carries, a nullable field's `null` among it, and leaves the
+    /// rest of the record as it was.
+    #[test]
+    fn merge_writes_only_what_an_update_carries() {
+        let id = crate::CommunityId::new();
+        let owner = UserId::new();
+        let mut community = super::Community {
+            id,
+            name: "Before".into(),
+            icon: Some(IconId::new()),
+            owner: Some(owner),
+            default_channel: None,
+            suppress_join_messages: true,
+            small: true,
+        };
+        let update: CommunityEvent = serde_json::from_value(json!({
+            "type": "update",
+            "id": id.0,
+            "name": "After",
+            "icon": null,
+        }))
+        .unwrap();
+        community.merge(update);
+        assert_eq!(community.name, "After");
+        assert_eq!(community.icon, None);
+        assert_eq!(community.owner, Some(owner));
+        assert!(community.suppress_join_messages);
+        assert!(community.small);
+
+        community.merge(CommunityEvent::Delete { id });
+        assert_eq!(community.name, "After");
+    }
+
     /// A server-set field marked mutable rides along in update events, and only when it changed.
     #[test]
     fn mutable_server_field_appears_in_update_events_only_when_set() {
