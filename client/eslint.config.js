@@ -18,6 +18,8 @@ export default tseslint.config(
       "packages/app/src/generated/",
       "packages/mobile/ios/",
       "packages/mobile/android/",
+      // Cargo's output, which holds the GPUI client's web build (wasm-bindgen's JavaScript).
+      "gpui/target/",
     ],
   },
   js.configs.recommended,
