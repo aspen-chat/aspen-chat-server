@@ -135,11 +135,16 @@ These permissions let the voice server:
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `aspen.voice.report.{lane}.{id}`, `aspen.voice.speaking.{lane}.{id}` | Publish its own reports.                                                                                 |
 | `aspen.voice.command.{id}`                                           | Receive its own commands.                                                                                |
+| `aspen.voice.probe.{id}`, `allow_responses: true`                    | Answer the API servers' probes, sent when a client says it could not reach the server.                   |
 | `KV_aspen_rate_limits` subjects                                      | Follow a suspension of rate limits (the key-value bucket `aspen_rate_limits`).                           |
 | `aspen.voice.token-key`                                              | Ask the API servers for the public half of the key they sign join tokens with.                           |
 | `_INBOX_voice.{id}`                                                  | Receive the replies to its own requests. It asks for them under this prefix, not NATS's shared `_INBOX`. |
 
 A voice server still given `nats_auth_token` works, and warns at startup.
+
+A voice server whose NATS user lacks the probe permissions cannot answer a probe, so the first
+client to report it unreachable has it taken out of offers and its calls ended until its next load
+report, though it was running.
 
 ### The join token key
 

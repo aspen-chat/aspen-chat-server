@@ -88,6 +88,13 @@ pub fn command_subject(server: Uuid) -> String {
     format!("aspen.voice.command.{server}")
 }
 
+/// The subject one voice server answers probes on: whatever is asked there is answered at once
+/// with an empty payload. An API server asks when a client says it could not reach the server,
+/// and stops offering a server that does not answer (`app::voice::probe`).
+pub fn probe_subject(server: Uuid) -> String {
+    format!("aspen.voice.probe.{server}")
+}
+
 /// What the subjects of a voice server's replies start with, rather than NATS's shared `_INBOX`,
 /// so a NATS user for the server may be allowed its own replies and no one else's.
 pub fn inbox_prefix(server: Uuid) -> String {
@@ -111,7 +118,9 @@ pub fn is_voice_inbox(subject: &str, server: Option<Uuid>) -> bool {
 
 /// Everything a voice server's NATS user must be allowed, and nothing more: the one list of it,
 /// which `voice-servers add` prints and `deploy/templates/nats_voice_user.tftpl` is checked
-/// against.
+/// against. Besides `publish`, it may answer each request it receives once
+/// (`allow_responses`), which is how it answers probes: the API servers' reply subjects are in
+/// NATS's shared `_INBOX`, where it may publish nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NatsPermissions {
     pub publish: Vec<String>,
@@ -120,8 +129,8 @@ pub struct NatsPermissions {
 
 /// What `server`'s NATS user is allowed: to publish its own reports, to ask for the join token
 /// key, and to follow a suspension of rate limits (the key-value bucket
-/// `aspen_limits::suspension::BUCKET`); to receive its own commands, and the replies to its own
-/// requests.
+/// `aspen_limits::suspension::BUCKET`); to receive its own commands and probes, and the replies
+/// to its own requests.
 pub fn nats_permissions(server: Uuid) -> NatsPermissions {
     let kv = format!("KV_{}", aspen_limits::suspension::BUCKET);
     NatsPermissions {
@@ -140,6 +149,7 @@ pub fn nats_permissions(server: Uuid) -> NatsPermissions {
         ],
         subscribe: vec![
             command_subject(server),
+            probe_subject(server),
             format!("{}.>", inbox_prefix(server)),
         ],
     }
@@ -156,7 +166,7 @@ impl NatsPermissions {
                 .join(",\n")
         };
         format!(
-            "    {{ user: {user:?}, password: {password:?}, permissions: {{\n        publish: {{ allow: [\n{}\n        ] }}\n        subscribe: {{ allow: [\n{}\n        ] }}\n    }} }}\n",
+            "    {{ user: {user:?}, password: {password:?}, permissions: {{\n        publish: {{ allow: [\n{}\n        ] }}\n        subscribe: {{ allow: [\n{}\n        ] }}\n        allow_responses: true\n    }} }}\n",
             quoted(&self.publish),
             quoted(&self.subscribe),
         )

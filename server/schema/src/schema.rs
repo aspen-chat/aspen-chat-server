@@ -1074,6 +1074,7 @@ diesel::table! {
         last_report_at -> Nullable<Timestamptz>,
         reported_participants -> Int4,
         suspended_until -> Nullable<Timestamptz>,
+        lost_at_report -> Nullable<Timestamptz>,
     }
 }
 

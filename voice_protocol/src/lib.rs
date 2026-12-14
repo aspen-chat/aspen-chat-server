@@ -6,14 +6,15 @@
 //! when it is given `token_secret`, also with that shared secret. Voice servers then keep the API
 //! server informed over NATS with the [`control`] messages, and the API server turns those into
 //! the events every client follows. The client and a voice server talk [`signal`] frames over a
-//! WebSocket.
+//! WebSocket, and both clients' call engines wait at each step as [`timing`] says.
 //!
-//! The mobile apps' call engine (`voice_client`) needs [`signal`] alone, so [`control`] (NATS,
+//! The mobile apps' call engine (`voice_client`) needs [`signal`] and [`timing`] alone, so [`control`] (NATS,
 //! and the limits' bucket names) and [`token`] (ML-DSA-44 and HMAC) are each behind a feature of
 //! the same name, both on by default; a phone's build turns the defaults off and links neither.
 
 #[cfg(feature = "control")]
 pub mod control;
 pub mod signal;
+pub mod timing;
 #[cfg(feature = "token")]
 pub mod token;

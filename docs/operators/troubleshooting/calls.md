@@ -86,10 +86,18 @@ fleet tab shows it silent.
 server tells them nothing. The log says `ending a call whose voice server stopped reporting`, once
 for each call, as they are ended:
 
+- within a second or two of the call's own people giving up on reaching it (twenty seconds after
+  losing it), when the API server probes the voice server over NATS and it does not answer. The log
+  says `a voice server a client could not reach did not answer its probes` first;
 - within a second or two of someone asking to join the channel, once the server has been silent for
-  `[voice] offer_silence_seconds` (a minute). The call's own people ask again on their own a minute
-  after their first attempt fails;
+  `[voice] offer_silence_seconds` (a minute);
 - otherwise by the reaper, after `[voice] session_silence_seconds` (fifteen minutes).
+
+A voice server that is running but whose NATS user cannot answer probes (`aspen.voice.probe.{id}`
+and `allow_responses: true`, see
+[Step 6: Voice servers](../installing/6-voice-servers.md#give-it-a-nats-user)) has its calls ended
+this way too, the first time a client cannot reach it, and is offered again from its next load
+report.
 
 The people of an ended call are sent to rejoin on another voice server. Nothing needs doing unless
 no other voice server takes calls.

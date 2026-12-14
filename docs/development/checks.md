@@ -86,7 +86,8 @@ watches every place someone on either side could notice: REST reads, an open eve
 the voice server, attachments. Each feature that grants or shows something adds its scenario here
 (see the revocation checklist under Standards and expectations in `AGENTS.md`). `--only` runs the
 scenarios it names, and `--shard K/N` every N-th from the K-th, each on a deployment of its own, so
-N machines run the whole at once, as CI does.
+N machines run the whole at once, as CI does. With `--ul`, `lost_voice_servers`, which kills the
+voice server under a call, says it is skipped: aspen-ul's voice server is within it.
 
 ## NATS memory
 

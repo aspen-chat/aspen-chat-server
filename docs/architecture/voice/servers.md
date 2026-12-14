@@ -53,3 +53,7 @@ Commands from the API server to a voice server (mute, kick, grant, close, end si
 `aspen.voice.command.{server}`. Each `VoiceCommand` is described where it is used:
 [rechecks](rechecks.md), [moderation](moderation.md), and
 [duplicate rooms](sessions.md#duplicate-rooms).
+
+An API server asks whether a voice server is there on `aspen.voice.probe.{server}`, a core NATS
+request each voice server answers with an empty reply (`Reporter::spawn_probe_answers`); see
+[When a server dies](sessions.md#when-a-server-dies).

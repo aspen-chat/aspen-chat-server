@@ -1,6 +1,6 @@
 //! The link to the API server over the bus: reports go into the report stream in the order they are
-//! made, each on its subject (`VoiceReport::subject`), and commands for this server come in on
-//! its own subject.
+//! made, each on its subject (`VoiceReport::subject`), commands for this server come in on its
+//! own subject, and probes asking whether it is there are answered on another.
 
 use crate::config::{NatsAuth, NatsUser, VoiceServerConfig};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +11,7 @@ use tracing::{error, warn};
 use uuid::Uuid;
 use voice_protocol::control::{
     LOAD_REPORT_INTERVAL_SECONDS, SNAPSHOT_INTERVAL_SECONDS, VoiceCommand, VoiceReport,
-    command_subject,
+    command_subject, probe_subject,
 };
 
 #[derive(Clone)]
@@ -186,6 +186,27 @@ impl Reporter {
                 }
             }
             error!("the voice command subscription ended");
+        });
+        Ok(())
+    }
+
+    /// Answers every probe addressed to `server` (`probe_subject`) at once, forever: an API
+    /// server whose client could not reach this server asks, and stops offering it when no
+    /// answer comes.
+    pub async fn spawn_probe_answers(&self, server: Uuid) -> anyhow::Result<()> {
+        use futures_util::StreamExt;
+        let mut probes = self.bus.subscribe(probe_subject(server)).await?;
+        let bus = self.bus.clone();
+        tokio::spawn(async move {
+            while let Some(probe) = probes.next().await {
+                let Some(reply) = probe.reply else {
+                    continue;
+                };
+                if let Err(e) = bus.publish(reply, bytes::Bytes::new()).await {
+                    warn!(error = e.to_string(), "could not answer a probe");
+                }
+            }
+            error!("the probe subscription ended");
         });
         Ok(())
     }

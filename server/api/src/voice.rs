@@ -19,7 +19,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 pub type VoiceServerList = Listed<VoiceServer>;
 pub type VoiceMutePage = Page<VoiceMute>;
@@ -75,6 +75,21 @@ pub struct VoiceJoinOffer {
     /// and stay so until a moderator lifts it, whatever they ask.
     #[serde(default)]
     pub server_muted: bool,
+    /// How long a client that could not reach a server waits before asking again, when it named
+    /// that server `unreachable` and was offered it once more (the server answered this
+    /// deployment, so it is not given up on yet). The client adds up to a quarter more at
+    /// random, so the people of one call spread out.
+    pub offer_silence_seconds: u64,
+}
+
+/// What a client says as it asks to join a channel's call.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct VoiceJoinQuery {
+    /// A voice server the caller could not reach: the channel's call's, or one it was offered
+    /// lately. The deployment asks that server whether it is there, and when it does not
+    /// answer, offers it to no one, ends its calls, and offers this caller servers that are.
+    pub unreachable: Option<VoiceServerId>,
 }
 
 /// The call on a channel, if any, and who is in it.
@@ -106,7 +121,7 @@ pub struct VoiceServerFailureOutcome {
     post,
     path = "/channels/{channel}/voice/join",
     tag = TAG_VOICE,
-    params(("channel" = ChannelId, Path)),
+    params(("channel" = ChannelId, Path), VoiceJoinQuery),
     security(("bearerAuth" = [])),
     responses(
         (status = OK, body = VoiceJoinOffer),
@@ -121,8 +136,9 @@ pub async fn join_voice(
     State(state): State<GlobalServerContext>,
     SessionUser { caller, .. }: SessionUser,
     Path(channel): Path<ChannelId>,
+    Query(query): Query<VoiceJoinQuery>,
 ) -> ApiResult<Json<VoiceJoinOffer>> {
-    let offer = app::voice::join_offer(&state, &caller, channel).await?;
+    let offer = app::voice::join_offer(&state, &caller, channel, query.unreachable).await?;
     Ok(Json(VoiceJoinOffer {
         channel_id: channel,
         session: offer.session,
@@ -142,6 +158,7 @@ pub async fn join_voice(
         transfer_files: offer.transfer_files,
         use_camera: offer.camera,
         server_muted: offer.server_muted,
+        offer_silence_seconds: offer.offer_silence_seconds,
     }))
 }
 

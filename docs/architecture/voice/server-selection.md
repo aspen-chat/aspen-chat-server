@@ -20,11 +20,15 @@ All under `[voice]` in `aspen.toml`:
 - Otherwise every candidate is a server that:
   - is enabled,
   - has room,
-  - has reported within `offer_silence_seconds`. A server that has never reported has not started.
+  - has reported within `offer_silence_seconds`, and since it was last found lost (see
+    [Found lost](sessions.md#found-lost)). A server that has never reported has not started.
 - At most `candidate_limit` are chosen, at random for now.
-- A call bound to a server silent for `offer_silence_seconds` is ended with `serverLost` when
-  someone asks to join its channel, and they get fresh candidates (see
-  [When a server dies](sessions.md#when-a-server-dies)).
+- A call bound to a silent server is ended with `serverLost` when someone asks to join its channel,
+  and they get fresh candidates (see [When a server dies](sessions.md#when-a-server-dies)).
+- An offer asked for with `?unreachable={server}` probes that server first, and finds it lost when
+  it does not answer ([Found lost](sessions.md#found-lost)).
+- Every offer carries `offerSilenceSeconds`, how long a client that could not reach a server still
+  answering waits before asking again.
 
 Each offer also notes in Valkey which servers it named, for the
 [report checks](voice-reports.md#where-a-report-came-from) and the failure checks below.

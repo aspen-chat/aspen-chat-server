@@ -45,6 +45,10 @@ pub enum Error {
     /// A consumer was removed, or is not of the kind it was opened as, so reading it ends.
     #[error("the consumer ended: {0}")]
     ConsumerEnded(#[source] BoxError),
+    /// A request reached no one listening on its subject, or no answer came in time: the bus
+    /// itself was reached.
+    #[error("no one answered on {0}")]
+    NoAnswer(String),
     /// Anything else, with what was being done.
     #[error("message bus error while {doing}: {source}")]
     Failed {
@@ -394,6 +398,21 @@ impl Bus {
         match self {
             Bus::Nats(nats) => nats.request(subject.into(), payload).await,
             Bus::Memory(memory) => memory.request(subject.into(), payload).await,
+            Bus::Remote(_) => Err(remote::refused("asking")),
+        }
+    }
+
+    /// Publishes `payload` on `subject` and waits at most `within` for the first answer: none in
+    /// time, or no one listening, is [`Error::NoAnswer`], told apart from the bus failing.
+    pub async fn request_within(
+        &self,
+        subject: impl Into<String>,
+        payload: Bytes,
+        within: Duration,
+    ) -> Result<Message> {
+        match self {
+            Bus::Nats(nats) => nats.request_within(subject.into(), payload, within).await,
+            Bus::Memory(memory) => memory.request_within(subject.into(), payload, within).await,
             Bus::Remote(_) => Err(remote::refused("asking")),
         }
     }

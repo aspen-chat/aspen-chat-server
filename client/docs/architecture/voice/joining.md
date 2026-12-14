@@ -67,15 +67,19 @@ server for twenty seconds, its media still flowing: the peer connection does not
 socket. The call opens a socket to the same server and sends `resume` with the secret the last
 `ready` gave (`#resume`).
 
-- It tries `RESUME_ATTEMPTS` (three) times, the first at once and each after waiting a random time
-  of up to `RESUME_DELAY_MAX_MS` (a second) more than the one before, all well inside the server's
-  grace.
+- It tries at once, and again after each failure that did not reach the server, waiting a random
+  time of up to `RESUME_DELAY_MAX_MS` (a second) between tries, for as long as the next try could
+  still finish within the server's grace (`RESUME_GRACE_MS`), as the phones' engine does.
 - A server that answers `ready` takes the call back and restates each connection's offer: the one
   outstanding, which the call answers (or answers again; see
   [media](media.md#the-calls-connection)), or else `sections`. The call then sends its `watch` and
   its mute and deafen again.
-- A socket that opened and refused the secret will not take the call back, and is not tried again.
-  When no attempt succeeds the call is rejoined (see [session endings](#session-endings)).
+- A socket that opened and refused the secret will not take the call back, and is not tried again:
+  the call is rejoined at once. When no try reaches the server within the grace, the call is
+  rejoined naming the server as one it could not reach (see [session endings](#session-endings)).
+
+The call's waits (`READY_TIMEOUT_MS`, `RESUME_DELAY_MAX_MS`, and the rest) are generated from
+`voice_protocol::timing`, which the phones' engine reads too (`generated/callTiming.ts`).
 
 ## Moving between calls
 
@@ -104,14 +108,15 @@ nothing, so a rejoin is not rejoined again when the API server ends the session 
 | `empty`                       | The user's own leave.                                                        |
 
 A signalling socket that closes on its own and cannot be [resumed](#resuming) rejoins after the same
-random pause. The API server may not know yet that the voice server is gone, and offers it again;
-when the rejoin cannot reach any server offered (none answers, or the token is refused), the call
-stays `rejoining`, waits `DEAD_SERVER_RETRY_MS` (a minute, the server's `offer_silence_seconds`: a
-voice server silent for that long is no longer offered, and a call bound to it is ended when someone
-next asks to join its channel) and asks for an offer once more, which names a living server. A
-second failure, or a failure of any other kind (the offer refused, the microphone, a request turned
-away, a server not reached over HTTPS), fails the call at once, as does a failed rejoin after
-`serverLost` or `serverRemoved`, whose offer was fresh already.
+random pause, asking for its offer with `?unreachable=` naming the server. The API server probes
+that server over NATS; when it does not answer, the API server stops offering it, ends its calls,
+and offers servers that answer, so the rejoin takes a second or two. When it answers, the offer may
+name it again; a rejoin that cannot reach any server offered (none answers, or the token is refused)
+stays `rejoining`, waits the offer's `offerSilenceSeconds` and up to a quarter more at random
+(`offerSilenceWaitMs`, a minute for a deployment whose offers do not say), and asks once more,
+naming the server it last failed on. A second failure, or a failure of any other kind (the offer
+refused, the microphone, a request turned away, a server not reached over HTTPS), fails the call at
+once, as does a failed rejoin after `serverLost` or `serverRemoved`, whose offer was fresh already.
 
 ### `kicked` frames
 

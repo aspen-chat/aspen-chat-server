@@ -569,6 +569,8 @@ async fn answered(bus: &Bus, request: Request) -> Answer {
         Ok(answer) => answer,
         Err(Error::NoSuchStream(name)) => Answer::NoSuchStream(name),
         Err(Error::NoRoom(why)) => Answer::NoRoom(why.to_string()),
-        Err(e @ (Error::ConsumerEnded(_) | Error::Failed { .. })) => Answer::Failed(e.to_string()),
+        Err(e @ (Error::ConsumerEnded(_) | Error::NoAnswer(_) | Error::Failed { .. })) => {
+            Answer::Failed(e.to_string())
+        }
     }
 }

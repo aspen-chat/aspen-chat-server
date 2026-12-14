@@ -84,7 +84,8 @@ dashboard sees every server without reaching their loopback metrics endpoints.
 ### Voice servers
 
 Voice servers' health is their registry rows: enabled, capacity, and whether their last report is
-within `offer_silence_seconds`.
+within `offer_silence_seconds` and later than when it was last found lost (`voice::reported_since`,
+which offers read too).
 
 ### Unregistered voice servers
 

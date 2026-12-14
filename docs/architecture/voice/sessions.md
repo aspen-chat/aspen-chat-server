@@ -29,11 +29,11 @@ Community reads sideload calls with `include=voice`, as the DM list does.
 
 All under `[voice]` in `aspen.toml`:
 
-| Setting                   | Default         | Effect                                                                                                                                                                                                                 |
-| ------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `offer_silence_seconds`   | a minute        | A silent server is not offered to new joiners. A call bound to it is ended with `serverLost` by the next join offer for its channel (see [When a server dies](#when-a-server-dies)); the joiner gets fresh candidates. |
-| `session_silence_seconds` | fifteen minutes | The reaper ends every session on a server silent this long: the calls of a dead server nobody tries to join.                                                                                                           |
-| `idle_session_seconds`    | a day           | The reaper ends any call that has gone this long without ever holding two people at once.                                                                                                                              |
+| Setting                   | Default         | Effect                                                                                                                                                                                                                                                                |
+| ------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `offer_silence_seconds`   | a minute        | A silent server is not offered to new joiners. A call bound to it is ended with `serverLost` by the next join offer for its channel (see [When a server dies](#when-a-server-dies)); the joiner gets fresh candidates. Join offers carry it as `offerSilenceSeconds`. |
+| `session_silence_seconds` | fifteen minutes | The reaper ends every session on a server silent this long: the calls of a dead server nobody tries to join.                                                                                                                                                          |
+| `idle_session_seconds`    | a day           | The reaper ends any call that has gone this long without ever holding two people at once.                                                                                                                                                                             |
 
 Nested `[voice]` keys can be set from the environment with a double underscore, for instance
 `ASPEN_VOICE__IDLE_SESSION_SECONDS=30`. Tests shorten the limits this way.
@@ -41,6 +41,10 @@ Nested `[voice]` keys can be set from the environment with a double underscore, 
 - The reaper is a recurring job (`reapVoice`, every fifteen seconds; see [Jobs](../jobs/index.md)),
   which one server runs at a time.
 - Each step ends at most fifty calls of each kind, each in a transaction of its own.
+- Both of its reads judge age by the database's clock (`now()`), never an API server's, so which
+  server runs it changes nothing. Calls alone are read through a partial index on `alone_since`;
+  calls of silent servers through a `UNION` of one branch per way of being silent (no report within
+  the limit, never a report and started before it, found lost and not heard from since).
 - Ending a call locks its session's row once its participants are gone.
 - When two end one call at once (the reaper, a join offer, and a voice server's report), the second
   finds it ended. The call is recorded once.
@@ -52,39 +56,60 @@ Nested `[voice]` keys can be set from the environment with a double underscore, 
 ## When a server dies
 
 A voice server that dies stops reporting, but the calls it held stay recorded until something ends
-them. Three things do, in this order:
+them. A server counts as silent once it has not reported for `offer_silence_seconds`, or at once
+when it is found lost (below). Three things end its calls, in this order:
 
-1. **A join offer for the channel** (`servers::join_offer`). Once the server has been silent for
-   `offer_silence_seconds`, the first person to ask to join the channel's call ends the recorded
-   session with `serverLost`, in a transaction of its own, before being offered fresh servers. The
-   call's people are told to rejoin, as any `serverLost` does. The offer notes the lost call's
-   start, starter, and whether it had company in Valkey (`voice_carried:{channel}`, kept for as long
-   as a report of the new session is believed), and `record_session` reads the note when the new
-   server's `sessionStarted` arrives, so the call goes on with its record as if the row had still
-   been there (see [When a room is lost](#when-a-room-is-lost)). The note is deleted only once that
-   report's transaction commits, so a report that fails and is delivered again finds it again. A
-   Valkey outage loses the note, and the call starts afresh.
+1. **A join offer for the channel** (`servers::join_offer`). Once the server is silent, the first
+   person to ask to join the channel's call ends the recorded session with `serverLost`, in a
+   transaction of its own, before being offered fresh servers. The call's people are told to rejoin,
+   as any `serverLost` does. The offer notes the lost call's start, starter, and whether it had
+   company in Valkey (`voice_carried:{channel}`, kept for as long as a report of the new session is
+   believed), and `record_session` reads the note when the new server's `sessionStarted` arrives, so
+   the call goes on with its record as if the row had still been there (see
+   [When a room is lost](#when-a-room-is-lost)). The note is deleted only once that report's
+   transaction commits, so a report that fails and is delivered again finds it again. A Valkey
+   outage loses the note, and the call starts afresh.
 2. **A new server's `sessionStarted`**, when a joiner reaches one before any offer found the server
    silent (see [When a room is lost](#when-a-room-is-lost)).
-3. **The reaper**, after `session_silence_seconds`, for the calls nobody tried to join.
+3. **The reaper**, after `session_silence_seconds`, or at its next run for a server found lost, for
+   the calls nobody tried to join.
 
-The call's own participants rejoin within a second of losing their socket, which is before the
-server has been silent for `offer_silence_seconds`: their first offer still names the dead server,
-and their attempt fails. A client is expected to ask for another offer once `offer_silence_seconds`
-have passed since the first, rather than giving up; the reference client does so once (`VoiceCall`
-in `client/packages/protocol/src/voice.ts`). That second offer finds the server silent, ends the
-recorded call, and names servers that can take it.
+### Found lost
+
+The call's own participants try to resume on the server until its grace
+(`voice_protocol::signal::RESUME_GRACE_SECONDS`) runs out, then ask for a join offer naming the
+server they could not reach (`POST /api/v1/channels/{id}/voice/join?unreachable={server}`). Both
+engines do so (`VoiceCall` in `client/packages/protocol/src/voice.ts`, and `voice_client`).
+
+- The API server takes the word only of someone whose channel's call is on that server, or who was
+  offered it lately (`was_offered`), and only of a server not already silent.
+- It probes the server over NATS (`voice::probe`): a request on `aspen.voice.probe.{server}`,
+  waiting a second for the answer, and a second like it when the first goes unanswered. A server
+  that is gone has no subscription, which NATS says at once; one that hangs takes the two seconds.
+  Every check of one server that starts while a probe of it is out waits on that probe, so the
+  people of one call cost each API server one probe. No database connection is held while it waits.
+- A server that misses both is found lost: its `last_report_at` is copied to `lost_at_report`, and
+  it counts as silent until it reports again, which is compared on the report stream's own clock.
+  The offer then ends the call and names servers that answer, so the rejoin takes a second or two
+  after the grace. Every API server reads the column, so none offers it again.
+- A server that answers is offered again. A client that still cannot reach it waits the offer's
+  `offerSilenceSeconds`, and up to a quarter of it more at random, and asks once more, naming it
+  again; by then a server that went quiet for good is silent. Failing that, the call fails.
+- A probe this API server could not send (its own NATS link down) changes nothing.
+
+The engines' waits are written once, in `voice_protocol::timing::CALL_TIMING`, which the phones'
+engine reads and the web client's is generated from (`voice_signal_schema.json`'s `x-callTiming`).
 
 ## When a room is lost
 
 When a voice server reports a session and one is already recorded for that channel, `record_session`
 decides which is the channel's call by where the recorded one is.
 
-| Recorded session is on                                                                                                           | Result                                                                                                            |
-| -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| the reporting server itself (a room it lost, to a restart say)                                                                   | Recorded session ends with `serverLost`. Its participants rejoin, and their offers now name the reporting server. |
-| a server that has stopped reporting within `offer_silence_seconds` (one the joiner could not reach, which offers no longer name) | Same as above.                                                                                                    |
-| another server that still reports                                                                                                | See [Duplicate rooms](#duplicate-rooms).                                                                          |
+| Recorded session is on                                                        | Result                                                                                                            |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| the reporting server itself (a room it lost, to a restart say)                | Recorded session ends with `serverLost`. Its participants rejoin, and their offers now name the reporting server. |
+| a silent server (one the joiner could not reach, which offers no longer name) | Same as above.                                                                                                    |
+| another server that still reports                                             | See [Duplicate rooms](#duplicate-rooms).                                                                          |
 
 ## Duplicate rooms
 
@@ -105,6 +130,10 @@ When the recorded call is on another server that still reports:
 ## Ending reasons
 
 Every ending publishes a `voiceSessionEnded` event with a reason just before the session's `delete`.
+Its participants' rows go in one statement with no `voiceParticipant` `delete` of their own: the
+session's `delete` says they are gone, and every reader drops a session's participants with it (the
+client's `RecordStore` in `#removeVoiceSession`). A `voiceParticipant` `delete` is published only
+for someone leaving a call that goes on.
 
 | Reason          | When                                                                                                                                                                            | Client rejoins?                                                                   |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |

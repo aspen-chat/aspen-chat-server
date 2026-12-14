@@ -47,30 +47,18 @@ use voice_protocol::signal::{
     ClientMessage, ConnectionKind, KickReason, MediaSource, ParticipantInfo, RESUME_GRACE_SECONDS,
     Section, SectionContent, ServerMessage, SlotAssignment, SourceInfo, TransferMode, WatchedVideo,
 };
+use voice_protocol::timing::CALL_TIMING;
 
-/// How long a candidate has to accept the socket and answer `identify` (or `resume`) with
-/// `ready`.
-pub const READY_TIMEOUT: Duration = Duration::from_secs(6);
-/// How long a candidate has to answer `GET /health` when the candidates are ranked.
-pub const PING_TIMEOUT: Duration = Duration::from_secs(3);
-/// How long the peer connection has to connect once the server has sent `ready`. The server
-/// gives up after thirty seconds of its own; a client that gives up sooner tries the next
-/// candidate while the user still waits.
-pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// How often a connection lost mid-call (`disconnected` or `failed`) asks for an ICE restart
-/// until it connects again, and how long it may stay lost before the call is joined again. A
-/// restart tried while the network is still away fails in its turn, and libwebrtc never checks a
-/// failed ICE generation again, so the restart asked for after the network returns is the one
-/// that reconnects; eight in half a minute stay within the voice server's limit on `restartIce`.
-pub const ICE_RESTART_INTERVAL: Duration = Duration::from_secs(4);
-pub const ICE_RECOVERY_LIMIT: Duration = Duration::from_secs(30);
-/// The most a lost call waits before joining again.
-pub const REJOIN_DELAY_MAX: Duration = Duration::from_secs(1);
-/// How long a rejoin that could not reach the server the API server still offered waits before
-/// asking for an offer once more. It is the API server's `offer_silence_seconds`: a voice server
-/// silent for that long is no longer offered, and a call bound to it is ended when someone next
-/// asks to join its channel, so the second offer names a living server.
-pub const DEAD_SERVER_RETRY: Duration = Duration::from_secs(60);
+/// The engine's waits, written once for this engine and the web client's in
+/// `voice_protocol::timing`, which says what each is for.
+pub const READY_TIMEOUT: Duration = Duration::from_millis(CALL_TIMING.ready_timeout_ms);
+pub const PING_TIMEOUT: Duration = Duration::from_millis(CALL_TIMING.ping_timeout_ms);
+pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(CALL_TIMING.connect_timeout_ms);
+pub const ICE_RESTART_INTERVAL: Duration =
+    Duration::from_millis(CALL_TIMING.ice_restart_interval_ms);
+pub const ICE_RECOVERY_LIMIT: Duration = Duration::from_millis(CALL_TIMING.ice_recovery_limit_ms);
+pub const REJOIN_DELAY_MAX: Duration = Duration::from_millis(CALL_TIMING.rejoin_delay_max_ms);
+pub const RESUME_DELAY_MAX: Duration = Duration::from_millis(CALL_TIMING.resume_delay_max_ms);
 /// How long the server keeps a participant whose socket dropped, for `resume`.
 pub const RESUME_GRACE: Duration = Duration::from_secs(RESUME_GRACE_SECONDS);
 
@@ -293,8 +281,9 @@ pub(crate) enum Timer {
     Connect,
     /// The random pause before a rejoin.
     RejoinDelay,
-    /// `DEAD_SERVER_RETRY` before the second offer of a rejoin.
-    DeadServerRetry,
+    /// The offer's `offer_silence_seconds`, and up to `offer_silence_jitter` of it more, before
+    /// the second offer of a rejoin whose server was found answering.
+    OfferSilence,
     /// The random pause before trying `resume` again.
     ResumeRetry,
     /// `ICE_RESTART_INTERVAL` into a loss of the connection; `epoch` is the loss's, so a tick of
@@ -368,9 +357,11 @@ impl DataChannelObserver for Unread {
 #[derive(Clone, Copy, Debug)]
 struct Rejoin {
     channel: Uuid,
-    /// The server went away without a word, so the API server may still offer it: a rejoin that
-    /// cannot reach the servers offered waits `DEAD_SERVER_RETRY` and asks once more.
-    server_silent: bool,
+    /// The server the call could not reach again, named in the offer asked for so the API
+    /// server probes it: one that does not answer is offered no more, and one that does may be
+    /// offered again, which a rejoin that cannot reach it waits out (`Timer::OfferSilence`) and
+    /// asks once more.
+    unreachable: Option<Uuid>,
     /// Whether that second offer has been asked for.
     retried: bool,
 }
@@ -387,6 +378,8 @@ struct Attempt {
     candidates: VecDeque<Candidate>,
     current: Option<Trying>,
     last_error: Option<Failure>,
+    /// The last server tried that failed in a way of its own, which a second offer names.
+    failed_on: Option<Uuid>,
 }
 
 struct Resuming {
@@ -625,8 +618,9 @@ impl Call {
         });
     }
 
-    fn pause(&self) -> Duration {
-        Duration::from_millis(((self.random)() * REJOIN_DELAY_MAX.as_millis() as f64) as u64)
+    /// A random pause of at most `max`.
+    fn pause(&self, max: Duration) -> Duration {
+        max.mul_f64((self.random)())
     }
 
     /// Wraps a socket and reads it until it closes, each frame arriving on the queue.
@@ -1176,7 +1170,7 @@ impl Call {
         }
         match reason {
             SessionEndReason::ServerLost | SessionEndReason::ServerRemoved => {
-                self.rejoin(false).await
+                self.rejoin(None).await
             }
             SessionEndReason::Idle => self.end(Some(EndedReason::Idle)).await,
             SessionEndReason::Empty => {}
@@ -1187,17 +1181,19 @@ impl Call {
 
     fn start_attempt(&mut self, channel: Uuid, rejoin: Option<Rejoin>) {
         self.step += 1;
+        let unreachable = rejoin.as_ref().and_then(|plan| plan.unreachable);
         self.attempt = Some(Attempt {
             rejoin,
             offer: None,
             candidates: VecDeque::new(),
             current: None,
             last_error: None,
+            failed_on: None,
         });
         let (api, internal, generation) =
             (self.api.clone(), self.internal.clone(), self.generation);
         tokio::spawn(async move {
-            let result = api.join_offer(channel).await;
+            let result = api.join_offer(channel, unreachable).await;
             let _ = internal.send(Internal::Offered { generation, result });
         });
     }
@@ -1486,6 +1482,7 @@ impl Call {
         if server.is_none() {
             server = self.live.as_ref().map(|live| live.server.id);
         }
+        attempt.failed_on = server.or(attempt.failed_on);
         self.release_live().await;
         if let Some(server) = server {
             let api = self.api.clone();
@@ -1496,13 +1493,21 @@ impl Call {
         self.next_candidate().await;
     }
 
-    /// The attempt is over without a call. A rejoin after the server went silent, whose offer
-    /// may have named the dead server still, asks for one more offer after `DEAD_SERVER_RETRY`
-    /// when every server offered failed; everything else fails the call now.
+    /// The attempt is over without a call. A rejoin that named the server it could not reach,
+    /// and was offered servers it could not reach either (that one, found answering, say), asks
+    /// for one more offer once the offer's `offer_silence_seconds` and up to
+    /// `offer_silence_jitter` of it more have passed, naming the server it last failed on;
+    /// everything else fails the call now.
     async fn fail_attempt(&mut self, failure: Failure) {
-        let plan = self.attempt.as_ref().and_then(|attempt| attempt.rejoin);
+        let attempt = self.attempt.as_ref();
+        let plan = attempt.and_then(|attempt| attempt.rejoin);
+        let silence = attempt
+            .and_then(|attempt| attempt.offer.as_ref())
+            .and_then(|offer| offer.offer_silence_seconds)
+            .unwrap_or(CALL_TIMING.default_offer_silence_seconds);
+        let failed_on = attempt.and_then(|attempt| attempt.failed_on);
         if let Some(plan) = plan
-            && plan.server_silent
+            && plan.unreachable.is_some()
             && !plan.retried
             && failure.is_servers()
         {
@@ -1510,9 +1515,12 @@ impl Call {
             self.state.status = CallStatus::Rejoining;
             self.pending_rejoin = Some(Rejoin {
                 retried: true,
+                unreachable: failed_on.or(plan.unreachable),
                 ..plan
             });
-            self.timer(Timer::DeadServerRetry, DEAD_SERVER_RETRY);
+            let wait = Duration::from_secs(silence)
+                .mul_f64(1.0 + CALL_TIMING.offer_silence_jitter * (self.random)());
+            self.timer(Timer::OfferSilence, wait);
             return;
         }
         self.teardown(false).await;
@@ -1534,11 +1542,12 @@ impl Call {
         self.send_state().await;
     }
 
-    /// Joins the channel again after a random pause of at most `REJOIN_DELAY_MAX`. With
-    /// `server_silent`, the server went away without a word, so the API server may still offer
-    /// it, not yet knowing it is gone: a rejoin that fails to reach the servers offered then
-    /// waits `DEAD_SERVER_RETRY` and asks for an offer once more before giving up.
-    async fn rejoin(&mut self, server_silent: bool) {
+    /// Joins the channel again after a random pause of at most `REJOIN_DELAY_MAX`. `unreachable`
+    /// is the server the call was on when it could not be reached again (every resume failed
+    /// within the grace): the offer names it, so the API server probes it and, when it does not
+    /// answer, ends its calls and offers servers that do; when it answers and is offered again,
+    /// a rejoin that cannot reach it waits (`fail_attempt`) and asks once more before giving up.
+    async fn rejoin(&mut self, unreachable: Option<Uuid>) {
         let Some(channel) = self.state.channel else {
             return;
         };
@@ -1550,10 +1559,10 @@ impl Call {
         self.state.status = CallStatus::Rejoining;
         self.pending_rejoin = Some(Rejoin {
             channel,
-            server_silent,
+            unreachable,
             retried: false,
         });
-        let pause = self.pause();
+        let pause = self.pause(REJOIN_DELAY_MAX);
         self.timer(Timer::RejoinDelay, pause);
     }
 
@@ -1861,7 +1870,7 @@ impl Call {
             return;
         }
         if Instant::now().duration_since(lost.since) >= ICE_RECOVERY_LIMIT {
-            self.rejoin(false).await;
+            self.rejoin(None).await;
             return;
         }
         self.restart_ice(ConnectionKind::Call).await;
@@ -1889,7 +1898,7 @@ impl Call {
                     .await;
                 }
             }
-            Timer::RejoinDelay | Timer::DeadServerRetry => {
+            Timer::RejoinDelay | Timer::OfferSilence => {
                 if let Some(plan) = self.pending_rejoin.take() {
                     self.start_attempt(plan.channel, Some(plan));
                 }
@@ -2086,7 +2095,7 @@ impl Call {
             // The server is going down, or the call goes on elsewhere: the join offer names
             // the server to go to. A connection that failed at the server (an offer unanswered,
             // media that never came) is rejoined the same way.
-            KickReason::ServerStopping | KickReason::ConnectionFailed => self.rejoin(false).await,
+            KickReason::ServerStopping | KickReason::ConnectionFailed => self.rejoin(None).await,
             KickReason::Kicked => self.end(Some(EndedReason::Kicked)).await,
             KickReason::AccessLost => self.end(Some(EndedReason::AccessLost)).await,
             // Another of the user's own clients took the call over, or the sign-in it joined
@@ -2223,7 +2232,7 @@ impl Call {
                 if self.attempt.is_some() {
                     self.fail_attempt(Failure::Device(detail)).await;
                 } else {
-                    self.rejoin(false).await;
+                    self.rejoin(None).await;
                 }
             }
         }
@@ -2631,15 +2640,15 @@ impl Call {
                 {
                     link.close();
                 }
-                self.rejoin(false).await;
+                self.rejoin(None).await;
             }
             _ => {}
         }
     }
 
     /// A resume did not reach the server. It is tried again after a random pause while the next
-    /// try can still finish within the grace; past that the channel is joined again, as after a
-    /// server that went silent.
+    /// try can still finish within the grace; past that the channel is joined again, naming the
+    /// server as one the call could not reach.
     async fn resume_step_failed(&mut self) {
         let Some(live) = &mut self.live else {
             return;
@@ -2651,12 +2660,13 @@ impl Call {
             link.close();
         }
         let deadline = resuming.deadline;
+        let server = live.server.id;
         self.step += 1;
-        let pause = self.pause();
+        let pause = self.pause(RESUME_DELAY_MAX);
         if Instant::now() + pause + READY_TIMEOUT <= deadline {
             self.timer(Timer::ResumeRetry, pause);
         } else {
-            self.rejoin(true).await;
+            self.rejoin(Some(server)).await;
         }
     }
 }

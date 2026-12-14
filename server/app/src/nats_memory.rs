@@ -322,6 +322,7 @@ pub async fn fit(
                 )),
                 aspen_bus::Error::NoSuchStream(_)
                 | aspen_bus::Error::ConsumerEnded(_)
+                | aspen_bus::Error::NoAnswer(_)
                 | aspen_bus::Error::Failed { .. } => e.into(),
             })?;
         if !fits {

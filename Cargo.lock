@@ -8428,6 +8428,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "uniffi",
+ "url",
  "uuid",
  "voice_protocol",
 ]

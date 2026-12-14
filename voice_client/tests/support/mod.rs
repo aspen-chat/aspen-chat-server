@@ -93,12 +93,24 @@ impl FakeHttp {
     }
 
     pub fn offers_asked(&self) -> usize {
+        self.unreachable_named().len()
+    }
+
+    /// The server each join offer asked for named `unreachable`, in order.
+    pub fn unreachable_named(&self) -> Vec<Option<Uuid>> {
         self.requests
             .lock()
             .unwrap()
             .iter()
-            .filter(|request| request.url.ends_with("/voice/join"))
-            .count()
+            .filter_map(|request| {
+                let url = url::Url::parse(&request.url).unwrap();
+                is_join(&url).then(|| {
+                    url.query_pairs()
+                        .find(|(name, _)| name == "unreachable")
+                        .map(|(_, server)| Uuid::parse_str(&server).unwrap())
+                })
+            })
+            .collect()
     }
 
     pub fn health_asked(&self) -> Vec<String> {
@@ -132,7 +144,7 @@ impl Http for FakeHttp {
                 Health::Down => Ok(plain(503, "")),
             };
         }
-        if request.url.ends_with("/voice/join") {
+        if is_join(&url::Url::parse(&request.url).unwrap()) {
             let offers = self.offers.lock().unwrap();
             let mut served = self.offers_served.lock().unwrap();
             let answer = offers
@@ -149,6 +161,12 @@ impl Http for FakeHttp {
         }
         Ok(plain(404, ""))
     }
+}
+
+/// Whether `url` is a channel's join route, `…/channels/{channel}/voice/join`.
+fn is_join(url: &url::Url) -> bool {
+    let segments: Vec<&str> = url.path_segments().into_iter().flatten().collect();
+    segments.ends_with(&["voice", "join"])
 }
 
 pub fn plain(status: u16, body: &str) -> HttpResponse {
@@ -169,6 +187,8 @@ pub struct Offer {
     pub camera: bool,
     pub transfer_files: bool,
     pub server_muted: bool,
+    /// Left out of the offer when `None`, as a deployment older than it leaves it out.
+    pub offer_silence_seconds: Option<u64>,
 }
 
 impl Offer {
@@ -185,6 +205,7 @@ impl Offer {
             camera: true,
             transfer_files: true,
             server_muted: false,
+            offer_silence_seconds: None,
         }
     }
 
@@ -197,7 +218,7 @@ impl Offer {
         plain(
             200,
             &format!(
-                r#"{{"channelId":"{}","candidates":[{}],"token":"{}","expiresAt":"2026-01-01T00:00:00Z","speak":{},"shareScreen":{},"transferFiles":{},"useCamera":{},"serverMuted":{}}}"#,
+                r#"{{"channelId":"{}","candidates":[{}],"token":"{}","expiresAt":"2026-01-01T00:00:00Z","speak":{},"shareScreen":{},"transferFiles":{},"useCamera":{},"serverMuted":{}{}}}"#,
                 self.channel,
                 candidates.join(","),
                 self.token,
@@ -205,7 +226,10 @@ impl Offer {
                 self.share_screen,
                 self.transfer_files,
                 self.camera,
-                self.server_muted
+                self.server_muted,
+                self.offer_silence_seconds
+                    .map(|seconds| format!(r#","offerSilenceSeconds":{seconds}"#))
+                    .unwrap_or_default()
             ),
         )
     }

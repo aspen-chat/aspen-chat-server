@@ -3,15 +3,16 @@ import {
   AspenClient,
   CallSetupError,
   CameraError,
-  DEAD_SERVER_RETRY_MS,
   ICE_RECOVERY_LIMIT_MS,
   ICE_RESTART_INTERVAL_MS,
   InsecureAddressError,
   MemorySessionStore,
   READY_TIMEOUT_MS,
   REJOIN_DELAY_MAX_MS,
-  RESUME_ATTEMPTS,
+  RESUME_DELAY_MAX_MS,
+  RESUME_GRACE_MS,
   VoiceCall,
+  offerSilenceWaitMs,
   rankCandidates,
   signallingUrl,
   type CallConnection,
@@ -515,17 +516,22 @@ function makeCall(options: {
   speak?: boolean;
   shareScreen?: boolean;
   useCamera?: boolean;
+  /** The silence the join offer says; left out, as an older deployment's offer does. */
+  offerSilenceSeconds?: number;
 }) {
   FakeSocket.instances = [];
   FakeSocket.unreachable = new Set();
   FakeSocket.secrets = 0;
   const calls: string[] = [];
   const timers: { fn: () => void; delay: number }[] = [];
+  /** The server each join offer was asked for naming as unreachable, in order. */
+  const unreachable: (string | null)[] = [];
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
     calls.push(`${request.method} ${url.host}${url.pathname}`);
     if (url.pathname.endsWith("/voice/join")) {
+      unreachable.push(url.searchParams.get("unreachable"));
       return new Response(
         JSON.stringify({
           channelId: channel,
@@ -546,6 +552,9 @@ function makeCall(options: {
           shareScreen: options.shareScreen ?? true,
           transferFiles: false,
           useCamera: options.useCamera ?? true,
+          ...(options.offerSilenceSeconds === undefined
+            ? {}
+            : { offerSilenceSeconds: options.offerSilenceSeconds }),
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
@@ -589,7 +598,7 @@ function makeCall(options: {
     const section = socket?.sections().find((s) => s.carries === "sending" && s.source === source);
     return section === undefined ? undefined : connection()?.transceiver(section.mid);
   };
-  return { call, calls, timers, connection, sendingOn, ...fake };
+  return { call, calls, timers, unreachable, connection, sendingOn, ...fake };
 }
 
 /** The types of the frames a socket sent, leaving out answers, which follow every offer. */
@@ -1742,68 +1751,120 @@ describe("VoiceCall resuming", () => {
     expect(calls.filter((c) => c.endsWith("/voice/join"))).toHaveLength(2);
   });
 
-  it("tries again while the server cannot be reached, then rejoins", async () => {
+  it("tries again while the server cannot be reached within its grace, then rejoins naming it", async () => {
     FakeSocket.behaviour = new Map();
-    const { call, timers } = makeCall({ candidates: ["near"], latency: { near: 1 } });
+    let clock = 0;
+    const { call, timers, unreachable } = makeCall({
+      candidates: ["near"],
+      latency: { near: 1 },
+      now: () => clock,
+    });
     await call.join(channel);
     FakeSocket.unreachable.add("near");
     FakeSocket.instances[0]?.drop();
-    for (let attempt = 0; attempt < RESUME_ATTEMPTS; attempt += 1) {
+    // Each resume that does not reach the server is tried again after a pause while the next
+    // could still be answered within the grace, the call connected throughout.
+    const pause = Math.floor(0.5 * RESUME_DELAY_MAX_MS);
+    let tries = 0;
+    while (clock + pause + READY_TIMEOUT_MS <= RESUME_GRACE_MS) {
       timers.at(-1)?.fn();
       await settle();
-      expect(call.state.status).toBe(attempt < RESUME_ATTEMPTS - 1 ? "connected" : "rejoining");
+      tries += 1;
+      expect(call.state.status).toBe("connected");
+      clock += pause;
     }
-    expect(FakeSocket.instances).toHaveLength(1 + RESUME_ATTEMPTS);
+    expect(tries).toBeGreaterThan(2);
+    expect(FakeSocket.instances).toHaveLength(1 + tries);
     expect(FakeSocket.instances.slice(1).every((s) => s.sent.length === 0)).toBe(true);
+    expect(unreachable).toEqual([null]);
+    // Past it, the channel is joined again, the offer naming the server it could not reach.
+    timers.at(-1)?.fn();
+    await settle();
+    expect(call.state.status).toBe("rejoining");
+    FakeSocket.unreachable.delete("near");
+    timers.at(-1)?.fn();
+    await settle();
+    expect(unreachable).toEqual([null, servers.near.id]);
+    expect(call.state.status).toBe("connected");
   });
 });
 
 describe("VoiceCall after its server goes silent", () => {
   const joins = (calls: string[]) => calls.filter((c) => c.endsWith("/voice/join")).length;
 
-  it("asks for an offer once more after a minute when the offered server cannot be reached", async () => {
+  /** Joins, then loses the server past every resume: the rejoin names it. */
+  async function rejoinNamingNear(options: { offerSilenceSeconds?: number } = {}) {
     FakeSocket.behaviour = new Map();
-    const { call, calls, timers } = makeCall({ candidates: ["near"], latency: { near: 1 } });
-    await call.join(channel);
-    expect(joins(calls)).toBe(1);
-    // The socket closes without a word and will not resume; the API server, not yet knowing,
-    // offers the same server.
-    FakeSocket.behaviour.set("near", "refuse");
+    let clock = 0;
+    const made = makeCall({
+      candidates: ["near"],
+      latency: { near: 1 },
+      now: () => clock,
+      ...options,
+    });
+    await made.call.join(channel);
+    FakeSocket.unreachable.add("near");
     FakeSocket.instances[0]?.drop();
-    timers.at(-1)?.fn();
+    while (made.call.state.status === "connected") {
+      made.timers.at(-1)?.fn();
+      await settle();
+      clock += RESUME_DELAY_MAX_MS;
+    }
+    made.timers.at(-1)?.fn();
     await settle();
-    expect(call.state.status).toBe("rejoining");
-    timers.at(-1)?.fn();
-    await settle();
-    expect(joins(calls)).toBe(2);
+    expect(made.unreachable).toEqual([null, servers.near.id]);
+    return made;
+  }
+
+  it("waits the offer's silence when offered the server it named, then asks once more naming it", async () => {
+    const { call, calls, timers, unreachable } = await rejoinNamingNear({ offerSilenceSeconds: 8 });
+    // The API server found the server answering and offered it again; it still cannot be
+    // reached, so the call waits out the offer's silence and a share of it more.
     expect(call.state.status).toBe("rejoining");
     const wait = timers.at(-1);
-    expect(wait?.delay).toBe(DEAD_SERVER_RETRY_MS);
-    // By then the server has gone unreported for as long and the offer names a living one.
-    FakeSocket.behaviour.set("near", "ready");
+    expect(wait?.delay).toBe(9_000);
+    expect(joins(calls)).toBe(2);
+    FakeSocket.unreachable.delete("near");
     wait?.fn();
     await settle();
-    expect(joins(calls)).toBe(3);
+    expect(unreachable).toEqual([null, servers.near.id, servers.near.id]);
     expect(call.state.status).toBe("connected");
-    expect(DEAD_SERVER_RETRY_MS).toBe(60_000);
   });
 
-  it("gives up at once when the second offer's server cannot be reached either, or the API server ended the call", async () => {
-    FakeSocket.behaviour = new Map();
-    const { call, calls, timers } = makeCall({ candidates: ["near"], latency: { near: 1 } });
-    await call.join(channel);
-    FakeSocket.behaviour.set("near", "refuse");
-    FakeSocket.instances[0]?.drop();
+  it("waits the default silence of a deployment whose offer does not say", async () => {
+    const { timers } = await rejoinNamingNear();
+    expect(timers.at(-1)?.delay).toBe(67_500);
+    expect(offerSilenceWaitMs(null, 0)).toBe(60_000);
+    expect(offerSilenceWaitMs(null, 0.999)).toBeLessThan(75_000);
+  });
+
+  it("gives up when the second offer's server cannot be reached either", async () => {
+    const { call, calls, timers } = await rejoinNamingNear();
     timers.at(-1)?.fn();
     await settle();
+    expect(call.state.status).toBe("failed");
+    expect(call.state.errorKind).toBe("server");
+    expect(joins(calls)).toBe(3);
+  });
+
+  it("gives up at once when a server that answered, or the API server's fresh offer, cannot be reached", async () => {
+    FakeSocket.behaviour = new Map();
+    const { call, calls, timers, unreachable } = makeCall({
+      candidates: ["near"],
+      latency: { near: 1 },
+    });
+    await call.join(channel);
+    // The server refuses the secret, so it is there; the rejoin's offer names no server.
+    FakeSocket.behaviour.set("near", "refuse");
+    FakeSocket.instances[0]?.drop();
     timers.at(-1)?.fn();
     await settle();
     expect(call.state.status).toBe("rejoining");
     timers.at(-1)?.fn();
     await settle();
     expect(call.state.status).toBe("failed");
-    expect(call.state.errorKind).toBe("server");
-    expect(joins(calls)).toBe(3);
+    expect(joins(calls)).toBe(2);
+    expect(unreachable).toEqual([null, null]);
     // A call the API server ended for a lost server is offered another at once; failing to
     // reach it is a failure.
     FakeSocket.behaviour.set("near", "ready");

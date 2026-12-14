@@ -40,3 +40,5 @@ voice_protocol = { version = "0.1.0", path = "../voice_protocol", default-featur
 [dev-dependencies]
 # The scenarios run on a paused clock (`start_paused`, `tokio::time::advance`).
 tokio = { version = "1.44.2", features = ["test-util"] }
+# Reading the requests the scenarios' API server is sent.
+url = "2.5.8"

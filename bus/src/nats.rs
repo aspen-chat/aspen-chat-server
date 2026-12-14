@@ -101,6 +101,29 @@ impl Nats {
             .map_err(|e| failed("asking")(boxed(e)))
     }
 
+    pub(crate) async fn request_within(
+        &self,
+        subject: String,
+        payload: Bytes,
+        within: Duration,
+    ) -> Result<Message> {
+        use async_nats::RequestErrorKind;
+        let request = async_nats::Request::new()
+            .payload(payload)
+            .timeout(Some(within));
+        match self.0.client.send_request(subject.clone(), request).await {
+            Ok(answer) => Ok(message(answer)),
+            Err(e) => match e.kind() {
+                RequestErrorKind::TimedOut | RequestErrorKind::NoResponders => {
+                    Err(Error::NoAnswer(subject))
+                }
+                RequestErrorKind::InvalidSubject
+                | RequestErrorKind::MaxPayloadExceeded
+                | RequestErrorKind::Other => Err(failed("asking")(boxed(e))),
+            },
+        }
+    }
+
     pub(crate) async fn publish_to_stream(
         &self,
         subject: String,

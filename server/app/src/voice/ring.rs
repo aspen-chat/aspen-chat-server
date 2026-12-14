@@ -4,6 +4,7 @@ use super::VoiceSession;
 use super::sessions::session_on_channel;
 use crate::channel::ChannelType;
 use crate::context::GlobalServerContext;
+use crate::events::Publishing;
 use crate::message::MessageKind;
 use crate::permissions::channel_access;
 use crate::{ChannelId, EventScope, UserId, VoiceSessionId, publish_event};
@@ -178,7 +179,7 @@ pub async fn read_channels_rings(
 /// call in a voice channel, or one no one was ever in, leaves nothing. The session is read
 /// afresh, since whether it had company is decided as people join.
 pub(super) async fn record_call(
-    state: &GlobalServerContext,
+    state: &impl Publishing,
     conn: &mut AsyncPgConnection,
     session: &VoiceSession,
 ) -> crate::Result<()> {

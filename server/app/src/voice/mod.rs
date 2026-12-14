@@ -9,11 +9,13 @@
 //! and ends when the last one leaves, so the channel can land anywhere the next time.
 
 pub mod mutes;
+mod probe;
 mod reports;
 mod ring;
 mod servers;
 mod sessions;
 
+pub use probe::Probes;
 pub use reports::{spawn_report_listener, stream_config as report_stream_config};
 use ring::clear_spent_rings;
 pub use ring::{decline_ring, read_channels_rings};
@@ -22,6 +24,7 @@ pub use servers::{
     create_server, create_server_in, delete_idle_server, delete_server, join_offer, list_servers,
     list_servers_in, report_failure, update_server, update_server_in,
 };
+pub(crate) use servers::{offer_silence, reported_since};
 use sessions::reap_idle_sessions;
 pub use sessions::{
     RECHECKS_AT_ONCE, Recheck, kick_everywhere, kick_participant, mute_participant, recheck,
@@ -35,7 +38,8 @@ use aspen_schema::{channel, voice_participant, voice_server, voice_session};
 use aspen_wire::message_enum;
 use chrono::{DateTime, Utc};
 use diesel::{
-    AsChangeset, ExpressionMethods, Insertable, QueryDsl, Queryable, Selectable, SelectableHelper,
+    AsChangeset, ExpressionMethods, Insertable, QueryDsl, Queryable, QueryableByName, Selectable,
+    SelectableHelper,
 };
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use tracing::{error, warn};
@@ -139,6 +143,9 @@ pub struct VoiceServer {
     /// Until when it is left out of join offers because people kept failing to reach it
     /// (`report_failure`); it then takes calls again on its own.
     pub suspended_until: Option<DateTime<Utc>>,
+    /// The `last_report_at` it had when it missed the probes a client's word set off
+    /// (`probe`): it counts as silent (`servers::reporting`) until a later report.
+    pub lost_at_report: Option<DateTime<Utc>>,
 }
 
 impl VoiceServer {
@@ -177,7 +184,7 @@ pub struct VoiceServerChangeset {
     pub enabled: Option<bool>,
 }
 
-#[derive(Debug, Clone, Queryable, Selectable, Insertable)]
+#[derive(Debug, Clone, Queryable, QueryableByName, Selectable, Insertable)]
 #[diesel(table_name = voice_session)]
 #[diesel(check_for_backend(diesel::pg::Pg))]
 struct VoiceSession {
@@ -192,6 +199,10 @@ struct VoiceSession {
     /// Whether the call has ever held two people at once.
     had_company: bool,
 }
+
+/// [`VoiceSession`]'s columns, of the table named `s`, for queries written in SQL.
+const VOICE_SESSION_COLUMNS: &str =
+    "s.id, s.channel, s.voice_server, s.created_at, s.alone_since, s.started_by, s.had_company";
 
 #[derive(Debug, Clone, Queryable, Selectable, Insertable)]
 #[diesel(table_name = voice_participant)]
