@@ -1,1 +1,3 @@
 /target
+# Further build directories, one per task building the workspace at once (`CARGO_TARGET_DIR`).
+/targets

@@ -25,6 +25,7 @@ mod tagging;
 mod typing;
 
 use crate::failure::failure_text;
+use crate::foot::{CONTROL, FORM_PAD_BOTTOM, FORM_PAD_TOP};
 use crate::gallery::Gallery;
 use crate::icons::Icon;
 use crate::media::{Arrived, Media};
@@ -33,6 +34,7 @@ use aspen_client_core::composer::picks::{PickedText, encode_picked, trim_picked}
 use aspen_client_core::composer::{LengthNote, message_length};
 use aspen_client_core::i18n::{self, Direction, tr};
 use aspen_client_core::net::Runtime as _;
+use aspen_client_core::preferences::EMOTICON_EMOJI;
 use aspen_client_core::store::{HeldPlace, RecordStore, Topic};
 use aspen_client_core::sync::{Reply, Sync, UploadKey, Viewing};
 use aspen_client_io::Io;
@@ -53,8 +55,6 @@ use tagging::Tagging;
 
 /// How long typing pauses before the draft is kept.
 const DRAFT_SAVE_DELAY: Duration = Duration::from_millis(400);
-/// The height of the box's buttons and of the box holding one line (`composer-control`).
-const CONTROL: Pixels = px(42.);
 /// The box's own padding and border on either side, which its placeholder is set within.
 const BOX_INSET: Pixels = px(11.);
 
@@ -282,7 +282,7 @@ impl Composer {
         if value != self.written.text {
             let (written, conversion) =
                 self.emoticons
-                    .typed(&self.written, &value, caret, !composing);
+                    .typed(&self.written, &value, caret, !composing && self.converts());
             self.written = written;
             if let Some(conversion) = conversion {
                 self.caret = conversion.caret;
@@ -370,6 +370,11 @@ impl Composer {
         }
     }
 
+    /// Whether typed emoticons become emoji: the account's "emoticons to emoji" preference.
+    fn converts(&self) -> bool {
+        self.sync.preferences().account(&EMOTICON_EMOJI)
+    }
+
     /// The text as it is sent: trimmed, an emoticon left at its end as its emoji, each pick as
     /// its reference, and a custom emoji's `:name:` typed by hand looked up among the
     /// community's.
@@ -385,7 +390,11 @@ impl Composer {
             })
             .unwrap_or_default();
         encode_picked(
-            &trim_picked(&self.emoticons.outgoing(&self.written)),
+            &trim_picked(&if self.converts() {
+                self.emoticons.outgoing(&self.written)
+            } else {
+                self.written.clone()
+            }),
             |text| encode_custom_emoji(text, &custom),
         )
     }
@@ -660,8 +669,8 @@ impl Render for Composer {
         let theme = cx.theme();
         let form = v_flex()
             .px_4()
-            .pt_2()
-            .pb_1()
+            .pt(FORM_PAD_TOP)
+            .pb(FORM_PAD_BOTTOM)
             .gap_2()
             .children(held)
             .children(reply_bar)

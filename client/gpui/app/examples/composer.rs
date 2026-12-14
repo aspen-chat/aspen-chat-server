@@ -14,7 +14,7 @@ mod support;
 
 use aspen_client_api::operations;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::Spawn;
+use aspen_client_core::net::{MemoryStorage, Spawn};
 use aspen_client_core::sync::{Status, Sync};
 use aspen_client_io::Io;
 use futures::executor::block_on;
@@ -64,6 +64,7 @@ fn main() {
         Rc::new(io.clone()),
         Rc::new(io.clone()),
         spawn,
+        Rc::new(MemoryStorage::default()),
     )
     .expect("the deployment has an event stream");
     typist.start();

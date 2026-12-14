@@ -1,0 +1,407 @@
+//! A signed-in deployment: the caller's communities down the side (`rail`), the channels of the
+//! one chosen (`channels`) in a pane the reader sizes (`pane`), and the channel open beside them.
+
+mod channels;
+mod header;
+mod marks;
+mod pane;
+mod rail;
+mod rows;
+
+use crate::conversation::Conversation;
+use crate::failure::failure_text;
+use crate::foot::foot_height;
+use crate::media::{Arrived, Media};
+use crate::theme::ActiveTokens as _;
+use aspen_client_core::channel_list::landing_channel;
+use aspen_client_core::composer::drafts::Drafts;
+use aspen_client_core::i18n::tr;
+use aspen_client_core::identity::shown_name;
+use aspen_client_core::net::{Client, Spawn, Storage};
+use aspen_client_core::preferences::CHANNEL_LIST;
+use aspen_client_core::store::{RecordStore, Topic};
+use aspen_client_core::sync::{PresenceWatch, Status, Sync, SyncListener};
+use aspen_client_io::Io;
+use aspen_wire::channel::ChannelType;
+use aspen_wire::message_enum::Message;
+use aspen_wire::{ChannelId, CommunityId};
+use channels::ListState;
+use futures::StreamExt;
+use futures::channel::mpsc;
+use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
+use gpui_kit::component::{ActiveTheme, Disableable, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use pane::{EdgeDrag, Pane};
+use rail::RailState;
+use std::rc::Rc;
+
+/// What the sync told, carried to the window's thread. The sync tells its listener while it
+/// writes the store, when no view may be updated, so each note waits for the window's turn.
+enum Note {
+    Changed(Vec<Topic>),
+    Status,
+}
+
+struct Notes(mpsc::UnboundedSender<Note>);
+
+impl SyncListener for Notes {
+    fn changed(&self, topics: &[Topic]) {
+        let _ = self.0.unbounded_send(Note::Changed(topics.to_vec()));
+    }
+
+    fn status(&self, _: Status) {
+        let _ = self.0.unbounded_send(Note::Status);
+    }
+
+    fn arrived(&self, _: &Message, _: bool) {}
+}
+
+pub struct Home {
+    sync: Sync,
+    io: Io,
+    /// What the caller wrote in each channel's box and did not send, kept on this device.
+    drafts: Drafts,
+    /// The community shown; `None` before the bootstrap names any, or when the caller belongs
+    /// to none.
+    community: Option<CommunityId>,
+    /// The channel open: its header shows, and a text channel's conversation beneath it.
+    channel: Option<ChannelId>,
+    conversation: Option<Entity<Conversation>>,
+    /// Keeps the open channel's online count current.
+    presence: Option<PresenceWatch>,
+    rail: RailState,
+    list: ListState,
+    /// The channel list's width.
+    pane: Pane,
+    signing_out: Option<Task<()>>,
+    _notes: Task<()>,
+    /// Redraws the rail as its communities' pictures arrive.
+    _arrivals: Subscription,
+}
+
+impl Home {
+    pub fn new(
+        io: Io,
+        storage: Rc<dyn Storage>,
+        client: Client,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let executor = cx.foreground_executor().clone();
+        let spawn: Spawn = Rc::new(move |future| executor.spawn(future).detach());
+        let sync = Sync::new(
+            client,
+            Rc::new(io.clone()),
+            Rc::new(io.clone()),
+            spawn,
+            storage.clone(),
+        )
+        .expect("a deployment signed in to has an http or https origin");
+        let (sender, mut notes) = mpsc::unbounded();
+        sync.listen(Rc::new(Notes(sender)));
+        let notes = cx.spawn_in(window, async move |home, cx| {
+            while let Some(first) = notes.next().await {
+                // Everything told since the window last ran is taken together.
+                let mut batch = vec![first];
+                while let Ok(note) = notes.try_recv() {
+                    batch.push(note);
+                }
+                if home
+                    .update_in(cx, |home, window, cx| home.noted(batch, window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        sync.start();
+        Media::install(&io, cx);
+        let arrivals = Media::global(cx).arrivals().clone();
+        let arrivals = cx.subscribe(&arrivals, |_, _, _: &Arrived, cx| cx.notify());
+        Home {
+            sync,
+            io,
+            drafts: Drafts::new(storage),
+            community: None,
+            channel: None,
+            conversation: None,
+            presence: None,
+            rail: RailState::default(),
+            list: ListState::default(),
+            pane: Pane::new(CHANNEL_LIST, cx),
+            signing_out: None,
+            _notes: notes,
+            _arrivals: arrivals,
+        }
+    }
+
+    fn noted(&mut self, notes: Vec<Note>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut topics = Vec::new();
+        for note in notes {
+            match note {
+                Note::Changed(changed) => topics.extend(changed),
+                Note::Status => {}
+            }
+        }
+        self.settle(window, cx);
+        if let Some(conversation) = &self.conversation {
+            conversation.update(cx, |conversation, cx| conversation.changed(&topics, cx));
+        }
+        cx.notify();
+    }
+
+    /// Keeps what is shown among what the caller holds: the first community when the one shown
+    /// is gone or none was chosen, and where it lands when the open channel is gone from it.
+    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (community, channel) = {
+            let store = self.sync.store();
+            let community = self
+                .community
+                .filter(|id| store.is_member(*id))
+                .or_else(|| store.communities().first().map(|community| community.id));
+            let open = self.channel.filter(|channel| {
+                store
+                    .channel(*channel)
+                    .is_some_and(|held| held.community.is_some() && held.community == community)
+            });
+            let channel = open.or_else(|| community.and_then(|c| landing(&store, c)));
+            (community, channel)
+        };
+        self.community = community;
+        self.open(channel, window, cx);
+    }
+
+    fn choose_community(
+        &mut self,
+        community: CommunityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.community == Some(community) {
+            return;
+        }
+        self.community = Some(community);
+        let channel = landing(&self.sync.store(), community);
+        self.open(channel, window, cx);
+        cx.notify();
+    }
+
+    /// Opens `channel`: its header, and beneath it a text channel's conversation. A voice or a
+    /// plugin's channel shows its header alone, as this client has neither calls nor plugins'
+    /// views.
+    fn open(&mut self, channel: Option<ChannelId>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.channel == channel {
+            return;
+        }
+        self.channel = channel;
+        let text = channel.filter(|channel| {
+            self.sync
+                .store()
+                .channel(*channel)
+                .is_some_and(|held| held.ty == ChannelType::Text)
+        });
+        self.conversation = text.map(|channel| {
+            let sync = self.sync.clone();
+            let (io, drafts) = (self.io.clone(), self.drafts.clone());
+            cx.new(|cx| Conversation::new(sync, io, drafts, channel, window, cx))
+        });
+        self.presence = channel.map(|channel| self.sync.watch_channel_presence(channel));
+        cx.notify();
+    }
+
+    /// Revokes the session. `Root` leaves this screen when the client reports the session
+    /// ended, as it does for a refresh token the deployment refuses, so nothing more is done
+    /// here.
+    fn sign_out(&mut self, cx: &mut Context<Self>) {
+        let client = self.sync.client().clone();
+        self.signing_out = Some(cx.spawn(async move |_, _| client.logout().await));
+        cx.notify();
+    }
+
+    /// The caller's name and signing out, at the sidebar's foot, as tall as a channel's foot
+    /// beside it at rest ([`foot_height`]).
+    fn footer(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let tokens = cx.tokens();
+        let me: SharedString = self
+            .sync
+            .store()
+            .me()
+            .map(shown_name)
+            .unwrap_or_default()
+            .to_owned()
+            .into();
+        div()
+            .flex_row_dir(cx)
+            .flex_none()
+            .min_h(foot_height(window))
+            .items_center()
+            .justify_between()
+            .py_3()
+            .ps(px(8.), cx)
+            .pe(px(20.), cx)
+            .gap_2()
+            .border_t_1()
+            .border_color(tokens.line)
+            .child(div().text_sm().truncate().child(me))
+            .child(
+                Button::new("sign-out")
+                    .danger()
+                    .compact()
+                    .label(tr::sign_out())
+                    .disabled(self.signing_out.is_some())
+                    .on_click(cx.listener(|home, _, _, cx| home.sign_out(cx))),
+            )
+            .into_any_element()
+    }
+
+    /// The sync's state, when it is not simply live.
+    fn status_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let text = match self.sync.status() {
+            Status::Live | Status::Stopped => return None,
+            Status::Bootstrapping => tr::sync_status::bootstrapping(),
+            Status::Connecting => tr::sync_status::connecting(),
+            Status::Reconnecting => tr::sync_status::reconnecting(),
+            Status::Resyncing => tr::sync_status::resyncing(),
+            Status::Failed => match self.sync.last_error() {
+                Some(error) => failure_text(&error, self.sync.client().base_url()),
+                None => tr::sync_status::reconnecting(),
+            },
+        };
+        let failed = self.sync.status() == Status::Failed;
+        Some(
+            h_flex()
+                .px_3()
+                .py_1()
+                .gap_2()
+                .text_sm()
+                .bg(cx.theme().muted)
+                .text_color(cx.theme().muted_foreground)
+                .child(text)
+                .when(failed, |line| {
+                    line.child(
+                        Button::new("sync-retry")
+                            .compact()
+                            .label(tr::saved_sign_ins::try_again())
+                            .on_click(cx.listener(|home, _, _, cx| {
+                                home.sync.start();
+                                cx.notify();
+                            })),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+}
+
+/// Where `community` opens ([`landing_channel`]).
+fn landing(store: &RecordStore, community: CommunityId) -> Option<ChannelId> {
+    let channels = store.channels(community);
+    landing_channel(store.community(community), &channels).map(|channel| channel.id)
+}
+
+/// `row` with `menu` opening on a right click and on Shift+F10 from within it. The menu is held
+/// by a wrapper of its own because a context menu needs the element it wraps to be styleable,
+/// which a row registered for UI queries (`test_support`) no longer is. `id` is the row's.
+fn with_menu(
+    id: String,
+    row: impl IntoElement,
+    menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+) -> AnyElement {
+    div()
+        .id(ElementId::Name(format!("{id}-menu").into()))
+        .child(row)
+        .context_menu(menu)
+        .into_any_element()
+}
+
+/// What follows the pointer while a row is dragged: its name, as its handle would say it.
+pub struct DragGhost {
+    label: SharedString,
+}
+
+impl DragGhost {
+    pub fn new(label: SharedString) -> DragGhost {
+        DragGhost { label }
+    }
+}
+
+impl Render for DragGhost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = cx.tokens();
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(tokens.line)
+            .bg(tokens.surface_raised)
+            .text_color(tokens.ink)
+            .text_sm()
+            .shadow_md()
+            .child(self.label.clone())
+    }
+}
+
+impl Render for Home {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = cx.tokens();
+        let rail = self.rail(window, cx);
+        let sidebar_header = self.sidebar_header(window, cx);
+        let channel_list = self.channel_list(window, cx);
+        let footer = self.footer(window, cx);
+        let status = self.status_line(cx);
+        let header = self.channel_header(window, cx);
+        let main = match &self.conversation {
+            Some(conversation) => conversation.clone().into_any_element(),
+            None => div().flex_1().into_any_element(),
+        };
+        let width = self.pane.width(&self.sync);
+        let edge = self.pane.edge(
+            tr::layout::channel_list(),
+            &self.sync,
+            |home: &mut Home| &mut home.pane,
+            window,
+            cx,
+        );
+        div()
+            .flex_row_dir(cx)
+            .size_full()
+            .on_drag_move(cx.listener(|home, event: &DragMoveEvent<EdgeDrag>, _, cx| {
+                if home.pane.dragged(event.event.position.x, cx) {
+                    cx.notify();
+                }
+            }))
+            .on_drop(cx.listener(|home, _: &EdgeDrag, _, cx| {
+                home.pane.dropped(&home.sync);
+                cx.notify();
+            }))
+            .child(rail)
+            .child(
+                v_flex()
+                    .id("sidebar")
+                    .relative()
+                    .w(px(width))
+                    .h_full()
+                    .flex_none()
+                    .bg(tokens.surface_raised)
+                    .border_e(px(1.), cx)
+                    .border_color(tokens.line)
+                    .child(sidebar_header)
+                    .child(channel_list)
+                    .child(footer)
+                    .child(edge),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .h_full()
+                    .min_w_0()
+                    .children(header)
+                    .children(status)
+                    .child(main),
+            )
+    }
+}

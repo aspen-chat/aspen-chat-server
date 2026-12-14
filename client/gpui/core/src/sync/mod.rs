@@ -18,7 +18,9 @@ mod composing;
 mod kept;
 mod live;
 mod on_demand;
+mod preferences;
 mod reads;
+mod sidebar;
 mod uploads;
 
 pub use actions::Edited;
@@ -38,7 +40,8 @@ pub use uploads::{
 };
 
 use crate::net::stream::{EventStream, Ready, StreamHandler, event_stream_url, reconnect_delay};
-use crate::net::{Client, Error, Runtime, Spawn, server_delay};
+use crate::net::{Client, Error, Runtime, Spawn, Storage, server_delay};
+use crate::preferences::PreferenceStore;
 use crate::store::{ChosenPresence, RecordStore, Topic};
 use aspen_client_api::operations::{
     self as ops, ListBlocksQuery, ListDmsQuery, ListHeldMessagesQuery, ListUserCommunitiesQuery,
@@ -129,6 +132,7 @@ struct Inner {
     runtime: Rc<dyn Runtime>,
     spawn: Spawn,
     store: RefCell<RecordStore>,
+    preferences: RefCell<PreferenceStore>,
     stream: EventStream,
     listener: RefCell<Option<Rc<dyn SyncListener>>>,
     state: RefCell<State>,
@@ -170,6 +174,7 @@ struct State {
     latest_loads: HashMap<ChannelId, (u64, Load)>,
     load_ids: u64,
     user_loads: HashSet<UserId>,
+    icon_loads: HashSet<IconId>,
     /// Read positions to report, the newest per channel, sent together after `READ_REPORT`.
     unreported: HashMap<ChannelId, MessageId>,
     read_report: Option<Abort>,
@@ -216,7 +221,6 @@ struct State {
     frequent_emoji_loads: HashMap<Option<CommunityId>, Load>,
     poll_loads: HashSet<PollId>,
     attachment_loads: HashSet<AttachmentId>,
-    icon_loads: HashSet<IconId>,
 }
 
 impl Default for State {
@@ -237,6 +241,7 @@ impl Default for State {
             latest_loads: HashMap::new(),
             load_ids: 0,
             user_loads: HashSet::new(),
+            icon_loads: HashSet::new(),
             unreported: HashMap::new(),
             read_report: None,
             access_reloads: HashMap::new(),
@@ -266,7 +271,6 @@ impl Default for State {
             frequent_emoji_loads: HashMap::new(),
             poll_loads: HashSet::new(),
             attachment_loads: HashSet::new(),
-            icon_loads: HashSet::new(),
         }
     }
 }
@@ -275,11 +279,13 @@ impl Default for State {
 struct Handler(Weak<Inner>);
 
 impl Sync {
+    /// `storage` is the install's, where its device preferences are kept.
     pub fn new(
         client: Client,
         runtime: Rc<dyn Runtime>,
         connector: Rc<dyn crate::net::stream::Connector>,
         spawn: Spawn,
+        storage: Rc<dyn Storage>,
     ) -> Result<Sync, String> {
         let url = event_stream_url(client.base_url())
             .ok_or_else(|| format!("{} has no event stream address", client.base_url()))?;
@@ -303,6 +309,7 @@ impl Sync {
                 runtime,
                 spawn,
                 store: RefCell::new(store),
+                preferences: RefCell::new(PreferenceStore::new(storage)),
                 listener: RefCell::new(None),
                 state: RefCell::new(State::default()),
                 uploads: RefCell::default(),
@@ -386,6 +393,7 @@ impl Sync {
         drop(left);
         self.stop_uploads();
         self.write(|store| store.clear());
+        self.clear_account_preferences();
         // Clearing the store asked for whom to watch to be told again, which a stopped sync
         // tells no one.
         self.0.state.borrow_mut().watch_timer = None;
@@ -548,6 +556,7 @@ impl Sync {
             saves,
             follows,
             chosen_presence,
+            preferences,
             _profile,
         ) = futures::join!(
             client.call(ops::get_user(&me)),
@@ -589,6 +598,7 @@ impl Sync {
             client.call(ops::read_saves()),
             client.call(ops::read_follows()),
             client.call(ops::read_presence_override()),
+            client.call(ops::get_preferences(&me)),
             // Read with each bootstrap, so a deployment upgraded meanwhile is held to its own.
             client.deployment_profile(),
         );
@@ -604,6 +614,7 @@ impl Sync {
             saves: optional(saves)?,
             follows: optional(follows)?,
             chosen_presence: optional(chosen_presence)?,
+            preferences: preferences?,
         })
     }
 
@@ -646,6 +657,7 @@ impl Sync {
             saves,
             follows,
             chosen_presence,
+            preferences,
         } = read;
         // The files of the messages the deployment holds for their uploads: an upload a
         // message waited for when this sync last listened, whose message has since been posted,
@@ -732,6 +744,7 @@ impl Sync {
             })
         });
         self.retain_uploads(&waited_for);
+        self.install_account_preferences(preferences);
     }
 
     /// Bootstraps again later when what failed passes: no answer, or the deployment busy,
@@ -987,6 +1000,14 @@ impl Sync {
         };
         let mutes_changed = matches!(&event, ServerEvent::ChannelMuteChanged { .. });
         let chosen_presence_changed = matches!(&event, ServerEvent::PresenceOverrideChanged { .. });
+        let preferences_written = match &event {
+            ServerEvent::UserPreferencesChanged { user, updated_at }
+                if self.0.store.borrow().my_user_id() == Some(*user) =>
+            {
+                Some(*updated_at)
+            }
+            _ => None,
+        };
         self.write(|store| store.apply_event(event));
         for channel in orphaned {
             self.reload_read_state(channel);
@@ -1006,6 +1027,9 @@ impl Sync {
         }
         if chosen_presence_changed {
             self.schedule_chosen_presence_end();
+        }
+        if let Some(written) = preferences_written {
+            self.preferences_written(written);
         }
     }
 
@@ -1082,6 +1106,7 @@ struct BootstrapRead {
     saves: Option<aspen_client_api::ListedSavedMessage>,
     follows: Option<aspen_client_api::ListedThreadFollow>,
     chosen_presence: Option<aspen_client_api::PresenceOverrideState>,
+    preferences: aspen_client_api::UserPreferences,
 }
 
 /// Whether a request failed for what it named not being there: a `404`, a Problem's or bare.

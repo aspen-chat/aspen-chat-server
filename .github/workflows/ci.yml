@@ -579,9 +579,63 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/client/gpui/target
         run: |
           cp Cargo.lock forks/gpui_renderer_wgpu/
-          (cd forks/gpui_renderer_wgpu && cargo test --test variable_weight)
+          (cd forks/gpui_renderer_wgpu && cargo test --test variable_weight --test colr)
           cp Cargo.lock forks/markdown/
           (cd forks/markdown && cargo test)
+          cp Cargo.lock forks/gpui_platform_android/
+          (cd forks/gpui_platform_android && cargo test)
+          cp Cargo.lock forks/accesskit_android/
+          (cd forks/accesskit_android && cargo test)
+
+  # The GPUI client's Android app (`client/gpui/android`), built by `build.py` for both ABIs it
+  # ships: the native library by cargo-ndk, then the APK by Gradle. The `gpui-client` job builds
+  # `aspen-android` for Linux alone, where it is empty, and runs the platform fork's host tests, so
+  # this is the only build of that fork for Android. Its API crate is generated from the
+  # `openapi.yaml` the servers job writes.
+  gpui-android:
+    name: GPUI client — the Android APK
+    needs: servers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: client/gpui
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust (the toolchain client/gpui/rust-toolchain.toml pins, with its targets)
+        run: rustup toolchain install
+      # Keyed on its own: the Android targets share nothing with the `gpui-client` job's build.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: gpui-android
+          workspaces: client/gpui
+          cmd-format: bash -c "cd ${{ github.workspace }}/client/gpui && {0}"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: schemas
+          path: .
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      # The runner's SDK has the platforms the app compiles against but another NDK; build.py
+      # names the one it needs.
+      - name: The NDK and cargo-ndk
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$(python3 android/build.py --ndk-version)"
+          cargo install cargo-ndk --locked --version 4.1.2
+      # Without debug information: the line tables a development build keeps are for a debugger
+      # on a device, and would double what the cache and the artifact hold.
+      - name: Build the APK
+        run: python3 android/build.py
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gpui-android-apk-debug
+          path: client/gpui/android/project/app/build/outputs/apk/debug/*.apk
+          retention-days: 14
 
   # The installer is signed for pushes to `main` alone, whatever is signed carrying the
   # publisher's name: the Azure credentials are in the `windows-signing` environment, which only

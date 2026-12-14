@@ -57,6 +57,8 @@ impl Io {
             .enable_all()
             .build()
             .map_err(|error| format!("could not start the I/O runtime: {error}"))?;
+        #[cfg(target_os = "android")]
+        android_verifier()?;
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)
@@ -88,16 +90,42 @@ impl Io {
     }
 }
 
+/// Hands the platform verifier the app's context, through which it asks Android's own trust
+/// store (and its user-added and pinned authorities) about each certificate. Its Kotlin half is
+/// the `rustls-platform-verifier-android` package the APK carries. Without this every TLS
+/// handshake fails, so it runs before either client is made.
+#[cfg(target_os = "android")]
+fn android_verifier() -> Result<(), String> {
+    let context = ndk_context::android_context();
+    // SAFETY: `ndk-context` holds the process's JavaVM and the activity's context, which the
+    // activity's glue set before calling `android_main` and keeps for the process's life.
+    let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) };
+    vm.attach_current_thread(|env| {
+        // SAFETY: as above; the context is a global reference the glue owns, which the verifier
+        // takes a global reference of its own to.
+        let context = unsafe { jni::objects::JObject::from_raw(env, context.context().cast()) };
+        rustls_platform_verifier::android::init_with_env(env, context)
+    })
+    .map_err(|error: jni::errors::Error| format!("could not set up TLS: {error}"))
+}
+
 impl Io {
     /// The app's data directory, its storage, and its saved sign-ins under the system's keyring.
+    #[cfg(not(target_os = "android"))]
     pub fn profile(&self) -> Result<crate::Profile, String> {
-        use crate::native_profile::{FileStorage, FileVault, SystemKeyring, data_dir};
-        let dir = data_dir()?;
+        self.profile_in(&crate::native_profile::data_dir()?)
+    }
+
+    /// The storage and saved sign-ins kept in `dir`, the saved sign-ins under the system's keyring.
+    /// On Android `dir` is the one the activity names (`internal_data_path`), which no path from
+    /// the environment gives.
+    pub fn profile_in(&self, dir: &std::path::Path) -> Result<crate::Profile, String> {
+        use crate::native_profile::{FileStorage, FileVault, SystemKeyring};
         Ok(crate::Profile {
-            storage: std::rc::Rc::new(FileStorage::open(&dir)),
+            storage: std::rc::Rc::new(FileStorage::open(dir)),
             vault: Some(std::rc::Rc::new(FileVault::new(
                 self.clone(),
-                &dir,
+                dir,
                 SystemKeyring::new(),
             ))),
             page_origin: None,

@@ -4,6 +4,7 @@
 //! or stops. It is no live region: a screen reader announcing every start and stop would talk
 //! over the conversation itself.
 
+use crate::foot::TYPING_LINE;
 use aspen_client_core::composer::typing::{SentencePart, sentence};
 use aspen_client_core::i18n::{self, Direction};
 use aspen_client_core::identity::shown_name;
@@ -17,8 +18,6 @@ use std::time::Duration;
 /// One turn of the dots, and how far apart they light (`typing-dot`).
 const DOTS_TURN: Duration = Duration::from_millis(1200);
 const DOT_DELAY: f32 = 240. / 1200.;
-/// The line's height: one line of message text.
-const LINE: Rems = rems(1.3125);
 
 /// The line of who is typing in `channel`, named as `community` names them.
 pub fn line(
@@ -32,14 +31,14 @@ pub fn line(
     let parts = sentence(typers.len());
     let line = h_flex()
         .id("typing")
-        .h(LINE)
+        .h(TYPING_LINE)
         .px_4()
         .items_center()
         .border_t_1()
         .border_color(theme.border)
         .bg(theme.muted)
         .text_sm()
-        .line_height(LINE)
+        .line_height(TYPING_LINE)
         .text_color(theme.muted_foreground);
     if parts.is_empty() {
         return line.into_any_element();

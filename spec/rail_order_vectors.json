@@ -1,0 +1,328 @@
+{
+  "description": "How the community rail is arranged and what a drop on it means, which the TypeScript client (src/features/communities/railOrder.ts) and the GPUI client (aspen_client_core::rail) both pass. A place is a community on the user's home (`domain` null) or on another deployment; its rail key is `key`. A layout is the `rail.order` and `rail.folders` account preferences. A rail is written as a picture: communities by rail key, a folder as `[a b]`, `[a b]+` while it is open. `arrange` cases arrange `places` by `layout` and expect `shape`, and `sequence` (every community in rail order, folders opened in place) where given. `move` cases arrange the five home places a to e by `layout`, drop `dragged` at `key` (`before`, `after`, or `on` it), and expect the rail `shape`, or null where the drop means nothing; a folder the drop makes takes the id `new`; `folders`, where given, is the layout's folders after the drop. `update` cases change one folder; `ungroup` cases undo one.",
+  "keys": [
+    { "place": { "domain": null, "communityId": "a" }, "key": "a" },
+    { "place": { "domain": "b.example:8443", "communityId": "a" }, "key": "b.example:8443/a" }
+  ],
+  "folderKeys": [{ "id": "f", "key": "folder:f" }],
+  "arrange": [
+    {
+      "name": "follows the saved order across deployments, then adds the rest at the end",
+      "places": [
+        { "domain": null, "communityId": "h1" },
+        { "domain": null, "communityId": "h2" },
+        { "domain": "b.example", "communityId": "f1" },
+        { "domain": "b.example", "communityId": "f2" }
+      ],
+      "layout": { "order": ["b.example/f2", "h2", "gone", "h1"], "folders": [] },
+      "shape": "b.example/f2 h2 h1 b.example/f1",
+      "sequence": ["b.example/f2", "h2", "h1", "b.example/f1"]
+    },
+    {
+      "name": "with no saved order keeps each deployment's own, as the places come",
+      "places": [
+        { "domain": null, "communityId": "h1" },
+        { "domain": "b.example", "communityId": "f1" },
+        { "domain": null, "communityId": "h2" }
+      ],
+      "layout": { "order": [], "folders": [] },
+      "shape": "h1 b.example/f1 h2",
+      "sequence": ["h1", "b.example/f1", "h2"]
+    },
+    {
+      "name": "stands a folder where the order names it, holding its communities in its own order",
+      "layout": {
+        "order": ["e", "folder:f", "a"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": false, "members": ["d", "b"] }
+        ]
+      },
+      "shape": "e [d b] a c",
+      "sequence": ["e", "d", "b", "a", "c"]
+    },
+    {
+      "name": "leaves out communities no longer belonged to, and folders left with none",
+      "layout": {
+        "order": ["folder:f", "folder:g"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": false, "members": ["gone", "b"] },
+          { "id": "g", "name": "", "color": "accent", "open": false, "members": ["gone too"] }
+        ]
+      },
+      "shape": "[b] a c d e"
+    },
+    {
+      "name": "gives a community two folders claim to the first, and shows an unordered folder after the rest the order names",
+      "layout": {
+        "order": ["a"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": false, "members": ["b", "c"] },
+          { "id": "g", "name": "", "color": "accent", "open": false, "members": ["c", "d"] }
+        ]
+      },
+      "shape": "a [b c] [d] e"
+    },
+    {
+      "name": "a folder named twice in the order stands once, where it is first named",
+      "layout": {
+        "order": ["folder:f", "a", "folder:f"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": true, "members": ["b", "c"] }
+        ]
+      },
+      "shape": "[b c]+ a d e"
+    }
+  ],
+  "move": [
+    {
+      "name": "moves a community after another",
+      "layout": { "order": ["a", "b", "c", "d", "e"], "folders": [] },
+      "dragged": "a",
+      "key": "c",
+      "position": "after",
+      "shape": "b c a d e"
+    },
+    {
+      "name": "moves a community before another",
+      "layout": { "order": ["a", "b", "c", "d", "e"], "folders": [] },
+      "dragged": "e",
+      "key": "a",
+      "position": "before",
+      "shape": "e a b c d"
+    },
+    {
+      "name": "makes a folder of a community dropped on another, where the other stood",
+      "layout": { "order": ["a", "b", "c", "d", "e"], "folders": [] },
+      "dragged": "d",
+      "key": "b",
+      "position": "on",
+      "shape": "a [b d] c e",
+      "folders": [
+        { "id": "new", "name": "", "color": "accent", "open": false, "members": ["b", "d"] }
+      ]
+    },
+    {
+      "name": "adds a community dropped on a closed folder to its end",
+      "layout": {
+        "order": ["a", "folder:f", "d", "e"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": false, "members": ["b", "c"] }
+        ]
+      },
+      "dragged": "e",
+      "key": "folder:f",
+      "position": "on",
+      "shape": "a [b c e] d"
+    },
+    {
+      "name": "adds a community dropped on one of an open folder's communities after it",
+      "layout": {
+        "order": ["a", "folder:f", "d", "e"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": true, "members": ["b", "c"] }
+        ]
+      },
+      "dragged": "e",
+      "key": "b",
+      "position": "on",
+      "shape": "a [b e c]+ d"
+    },
+    {
+      "name": "places a community among an open folder's own",
+      "layout": {
+        "order": ["a", "folder:f", "d", "e"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": true, "members": ["b", "c"] }
+        ]
+      },
+      "dragged": "a",
+      "key": "c",
+      "position": "before",
+      "shape": "[b a c]+ d e"
+    },
+    {
+      "name": "just after an open folder's own row is its first place",
+      "layout": {
+        "order": ["a", "folder:f", "d", "e"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": true, "members": ["b", "c"] }
+        ]
+      },
+      "dragged": "e",
+      "key": "folder:f",
+      "position": "after",
+      "shape": "a [e b c]+ d"
+    },
+    {
+      "name": "after an open folder's last community takes a community out, and a folder of one goes",
+      "layout": {
+        "order": ["a", "folder:f", "d", "e"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": true, "members": ["b", "c"] }
+        ]
+      },
+      "dragged": "b",
+      "key": "c",
+      "position": "after",
+      "shape": "a c b d e"
+    },
+    {
+      "name": "puts a community after a closed folder rather than in it",
+      "layout": {
+        "order": ["a", "folder:f", "d", "e"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": false, "members": ["b", "c"] }
+        ]
+      },
+      "dragged": "e",
+      "key": "folder:f",
+      "position": "after",
+      "shape": "a [b c] e d"
+    },
+    {
+      "name": "puts a community before a closed folder rather than in it",
+      "layout": {
+        "order": ["a", "folder:f", "d", "e"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": false, "members": ["b", "c"] }
+        ]
+      },
+      "dragged": "e",
+      "key": "folder:f",
+      "position": "before",
+      "shape": "a e [b c] d"
+    },
+    {
+      "name": "undoes a folder that a move leaves with one community, which takes its place",
+      "layout": {
+        "order": ["a", "folder:f", "d", "e"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": false, "members": ["b", "c"] }
+        ]
+      },
+      "dragged": "b",
+      "key": "e",
+      "position": "after",
+      "shape": "a c d e b",
+      "folders": []
+    },
+    {
+      "name": "moves a folder whole",
+      "layout": {
+        "order": ["a", "folder:f", "d", "e"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": false, "members": ["b", "c"] }
+        ]
+      },
+      "dragged": "folder:f",
+      "key": "e",
+      "position": "after",
+      "shape": "a d e [b c]"
+    },
+    {
+      "name": "a folder never goes onto anything",
+      "layout": {
+        "order": ["a", "folder:f", "d", "e"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": false, "members": ["b", "c"] }
+        ]
+      },
+      "dragged": "folder:f",
+      "key": "a",
+      "position": "on",
+      "shape": null
+    },
+    {
+      "name": "a folder dropped by another folder's community stands beside that folder",
+      "layout": {
+        "order": ["folder:f", "folder:g", "e"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": false, "members": ["a", "b"] },
+          { "id": "g", "name": "", "color": "accent", "open": true, "members": ["c", "d"] }
+        ]
+      },
+      "dragged": "folder:f",
+      "key": "c",
+      "position": "before",
+      "shape": "[c d]+ [a b] e"
+    },
+    {
+      "name": "ignores a drop onto itself",
+      "layout": { "order": ["a", "b", "c", "d", "e"], "folders": [] },
+      "dragged": "a",
+      "key": "a",
+      "position": "on",
+      "shape": null
+    },
+    {
+      "name": "ignores a drop by a community the rail does not hold",
+      "layout": { "order": ["a", "b", "c", "d", "e"], "folders": [] },
+      "dragged": "a",
+      "key": "gone",
+      "position": "after",
+      "shape": null
+    },
+    {
+      "name": "keeps a folder's name, colour, and state through moves",
+      "layout": {
+        "order": ["a", "folder:f"],
+        "folders": [
+          { "id": "f", "name": "Games", "color": "rose", "open": true, "members": ["b", "c"] }
+        ]
+      },
+      "dragged": "d",
+      "key": "b",
+      "position": "on",
+      "shape": "a [b d c]+ e",
+      "folders": [
+        { "id": "f", "name": "Games", "color": "rose", "open": true, "members": ["b", "d", "c"] }
+      ]
+    }
+  ],
+  "update": [
+    {
+      "name": "changes one folder and nothing else",
+      "layout": {
+        "order": ["a", "folder:f", "d"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": false, "members": ["b", "c"] }
+        ]
+      },
+      "folder": "f",
+      "change": { "open": true, "name": "Work" },
+      "folders": [
+        { "id": "f", "name": "Work", "color": "accent", "open": true, "members": ["b", "c"] }
+      ],
+      "shape": "a [b c]+ d e"
+    },
+    {
+      "name": "tints one folder",
+      "layout": {
+        "order": ["a", "folder:f", "d"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": false, "members": ["b", "c"] }
+        ]
+      },
+      "folder": "f",
+      "change": { "color": "slate" },
+      "folders": [
+        { "id": "f", "name": "", "color": "slate", "open": false, "members": ["b", "c"] }
+      ],
+      "shape": "a [b c] d e"
+    }
+  ],
+  "ungroup": [
+    {
+      "name": "stands a folder's communities where it stood",
+      "layout": {
+        "order": ["a", "folder:f", "d"],
+        "folders": [
+          { "id": "f", "name": "", "color": "accent", "open": false, "members": ["b", "c"] }
+        ]
+      },
+      "folder": "f",
+      "folders": [],
+      "shape": "a b c d e"
+    }
+  ]
+}

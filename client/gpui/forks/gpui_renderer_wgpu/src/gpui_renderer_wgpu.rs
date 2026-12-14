@@ -1,3 +1,5 @@
+// Aspen fork: COLRv1 colour glyphs, which the cosmic-text text system draws through it.
+mod colr;
 mod cosmic_text_system;
 mod wgpu_atlas;
 mod wgpu_context;

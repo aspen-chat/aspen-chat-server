@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["api", "core", "io", "app", "desktop", "web", "markup"]
+members = ["api", "core", "io", "app", "desktop", "web", "android", "markup"]
+# Each fork is a workspace of its own (`forks/README.md`); the one a member names by path, rather
+# than patches in, would otherwise be taken for a member.
+exclude = ["forks/gpui_platform_android"]
 
 [workspace.package]
 edition = "2024"
@@ -14,6 +17,10 @@ gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre
 
 # Forks of dependencies, each listed with what it changes in `forks/README.md`.
 [patch.crates-io]
+# AccessKit's Android adapter, which the Android platform hands GPUI's tree to, made to send no
+# event while accessibility is off: 0.7.5 unwraps the exception Android throws then, and aborts the
+# app once the service that read the tree has gone.
+accesskit_android = { path = "forks/accesskit_android" }
 # GPUI's cosmic-text text system, which Linux and the web build draw with, made to draw a variable
 # font at the weight asked for: GPUI 0.3.0's draws every weight of a face with a `wght` axis at the
 # face's default.

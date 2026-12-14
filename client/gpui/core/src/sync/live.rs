@@ -423,7 +423,7 @@ impl Sync {
     }
 
     /// The deployment's limits: as last read, or read now.
-    async fn limits(&self) -> Result<Limits, Error> {
+    pub(super) async fn limits(&self) -> Result<Limits, Error> {
         match self.0.client.known_limits() {
             Some(limits) => Ok(limits),
             None => Ok(self.0.client.deployment_profile().await?.limits),

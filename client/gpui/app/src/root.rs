@@ -5,14 +5,15 @@ use crate::sign_in::SignedIn;
 use crate::signed_out::SignedOut;
 use crate::theme::{self, Choices, Look};
 use aspen_client_core::age_gate::{AgeSignal, Gate, gate_after, store_age_answer};
-use aspen_client_core::i18n::tr;
+use aspen_client_core::i18n::{self, Direction, tr};
 use aspen_client_core::net::{
-    self, Client, Runtime, SessionVault, Spawn, VaultBackend, VaultOpening,
+    self, Client, Runtime, SessionVault, Spawn, Storage, VaultBackend, VaultOpening,
 };
 use aspen_client_core::signed_out::StartingServer;
 use aspen_client_io::{Io, Profile};
 use futures::StreamExt;
 use futures::channel::mpsc;
+use gpui_kit::base::LayoutDirection;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::*;
@@ -59,6 +60,13 @@ enum Screen {
 
 impl Root {
     pub fn new(io: Io, profile: Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Laid out in the direction of the language shown, which gpui-kit takes from the
+        // system's otherwise.
+        match i18n::shown().direction {
+            Direction::LeftToRight => LayoutDirection::Ltr,
+            Direction::RightToLeft => LayoutDirection::Rtl,
+        }
+        .set_global(cx);
         theme::apply(Choices::stored(&*profile.storage), window.appearance(), cx);
         let appearance = cx.observe_window_appearance(window, |_, window, cx| {
             let choices = cx.global::<Look>().choices;
@@ -210,9 +218,11 @@ impl Root {
         }
     }
 
+    /// The deployment `client` signed in to; `storage` is the install's, where its device
+    /// preferences are kept.
     fn home(
         io: Io,
-        storage: Rc<dyn net::Storage>,
+        storage: Rc<dyn Storage>,
         client: Client,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -300,7 +310,7 @@ impl Root {
 }
 
 impl Render for Root {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.screen {
             Screen::AgeChecking { .. } => div().into_any_element(),
             Screen::AgeQuestion => age_gate::question(
@@ -324,8 +334,16 @@ impl Render for Root {
             Screen::SignedOut { signed_out, .. } => signed_out.clone().into_any_element(),
             Screen::Home { home, .. } => home.clone().into_any_element(),
         };
+        // A phone's status and navigation bars, a display cutout, and the soft keyboard cover
+        // these edges (none on a desktop). The background is drawn beneath them and everything
+        // else is kept clear of them, so the message box stays above the keyboard.
+        let insets = window.insets().effective();
         div()
             .size_full()
+            .pt(insets.top)
+            .pr(insets.right)
+            .pb(insets.bottom)
+            .pl(insets.left)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(content)

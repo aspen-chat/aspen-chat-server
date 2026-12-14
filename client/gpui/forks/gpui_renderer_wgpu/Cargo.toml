@@ -50,6 +50,10 @@ harness = false
 name = "variable_weight"
 path = "tests/variable_weight.rs"
 
+[[test]]
+name = "colr"
+path = "tests/colr.rs"
+
 [dependencies.anyhow]
 version = "1.0.86"
 
@@ -125,6 +129,12 @@ features = [
 
 [dependencies.swash]
 version = "0.2.6"
+
+# Aspen fork: the pixmap COLRv1 glyphs are painted into (`src/colr.rs`).
+[dependencies.tiny-skia]
+version = "0.12"
+default-features = false
+features = ["std", "simd"]
 
 [dependencies.ttf-parser]
 version = "0.25"

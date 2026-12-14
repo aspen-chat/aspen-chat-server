@@ -195,7 +195,9 @@ fn main() {
     save(&mut cx, window, &directory, "pasted-picture");
     press(&mut cx, window, "enter");
     wait_tray_empty(&mut cx, window);
-    settle_sent(&owner, seeded.channel, |message| message.attachments.len() == 1);
+    settle_sent(&owner, seeded.channel, |message| {
+        message.attachments.len() == 1
+    });
     let sent = &newest(1)[0];
     let carried = attachments(&owner, sent);
     let name = &carried[0].file_name;
@@ -324,7 +326,11 @@ fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
 fn input_value(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) -> String {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.find_by_label(label).value().unwrap_or_default().to_owned()
+        window
+            .find_by_label(label)
+            .value()
+            .unwrap_or_default()
+            .to_owned()
     })
     .unwrap()
 }
@@ -379,15 +385,17 @@ fn deny_attaching(owner: &Client, general: ChannelId) {
         .find(|role| role.everyone)
         .expect("the everyone role")
         .id;
-    block_on(owner.call(operations::set_channel_override(
-        &random,
-        &everyone,
-        &serde_json::from_value(json!({
-            "allow": [],
-            "deny": [Permission::AttachFiles],
-        }))
-        .unwrap(),
-    )))
+    block_on(
+        owner.call(operations::set_channel_override(
+            &random,
+            &everyone,
+            &serde_json::from_value(json!({
+                "allow": [],
+                "deny": [Permission::AttachFiles],
+            }))
+            .unwrap(),
+        )),
+    )
     .expect("denying Attach files");
 }
 
@@ -403,7 +411,10 @@ fn png(width: u32, height: u32) -> Vec<u8> {
     });
     let mut bytes = Vec::new();
     image
-        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
         .unwrap();
     bytes
 }
