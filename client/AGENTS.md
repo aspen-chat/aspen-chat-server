@@ -427,13 +427,20 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   ```sh
   cargo fmt --all --check
   cargo clippy --workspace --all-targets -- -D warnings
-  cargo clippy --target wasm32-unknown-unknown --workspace --exclude aspen-desktop -- -D warnings
+  cargo clippy --target wasm32-unknown-unknown --workspace --exclude aspen-desktop --exclude aspen-browser -- -D warnings
   cargo test --workspace
   ```
 
   The web build is linted without its tests, whose dependencies do not build for
-  `wasm32-unknown-unknown`, and without `aspen-desktop`, which is native alone. On Linux, GPUI needs
-  fontconfig, FreeType, and xkbcommon's development files (with its X11 half).
+  `wasm32-unknown-unknown`, and without `aspen-desktop` and `aspen-browser`, which are native alone.
+  On Linux, GPUI needs fontconfig, FreeType, and xkbcommon's development files (with its X11 half).
+
+- **The browser helper** (`gpui/browser`, `aspen-browser`) links CEF, whose binary distribution its
+  build downloads (about 300 MB) and whose C++ wrapper it builds with CMake and Ninja. Set
+  `CEF_PATH` to a directory outside the tree, where the download survives `cargo clean`. Its tests
+  run Chromium sandboxed, which on Ubuntu 24.04 needs unprivileged user namespaces allowed. The app
+  finds the helper beside its own executable, or at `ASPEN_BROWSER`; the drivers `browser`,
+  `player`, and `plugin_view` use the one cargo built (`cargo build -p aspen-browser` first).
 
 - **The forks** in `gpui/forks/` are workspaces of their own, so `cargo test --workspace` does not
   run their tests; run them from each fork's directory as `gpui/forks/README.md` says, with the

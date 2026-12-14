@@ -66,6 +66,19 @@ come once Aspen's Google Play Console account is set up.
 
 The App Store, with TestFlight for the beta, once what [The stores](#the-stores) lists is built.
 
+### The GPUI client's browser
+
+The GPUI desktop client (`client/gpui`, not yet published) shows players and plugins' views through
+its browser helper, `aspen-browser`, which links CEF (`client/docs/architecture/gpui-client.md`, The
+browser). Each desktop build ships the helper beside the app's executable with CEF's files beside
+the helper, in the layout CEF's binary distribution has: on Linux `libcef.so`, the `.pak` files,
+`icudtl.dat`, `v8_context_snapshot.bin`, `libvk_swiftshader.so` with its ICD, `libvulkan.so.1`, and
+`locales/` (the helper finds `libcef.so` through its run path, `$ORIGIN`), and `chrome-sandbox`
+set-uid root where unprivileged user namespaces are off, or the helper cannot run sandboxed; on
+Windows the same files as DLLs beside the executables; on macOS the helper as an app bundle of its
+own inside the app's, with `Chromium Embedded Framework.framework` and CEF's helper apps, which is
+not built yet. CEF's standard build is shipped, which plays no H.264.
+
 ### Servers
 
 | What                                                     | Where                                                  | Built                                 |

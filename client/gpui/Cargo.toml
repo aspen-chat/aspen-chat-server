@@ -1,6 +1,18 @@
 [workspace]
 resolver = "2"
-members = ["api", "core", "io", "app", "desktop", "web", "android", "markup"]
+members = [
+    "api",
+    "core",
+    "io",
+    "app",
+    "desktop",
+    "web",
+    "android",
+    "markup",
+    "browser",
+    "browser_protocol",
+    "embed_shell",
+]
 # Each fork is a workspace of its own (`forks/README.md`); the one a member names by path, rather
 # than patches in, would otherwise be taken for a member.
 exclude = ["forks/gpui_platform_android"]

@@ -20,6 +20,9 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `io` (`aspen_client_io`)                         | What the core is given to reach a deployment with: HTTP, WebSockets, timers, and the clock, on a small tokio runtime natively and through the browser on the web, and where each platform keeps a profile.   |
 | `markup` (`aspen_client_markup`)                 | How a message's text is read: the TypeScript client's Markdown pipeline (`remark-parse`, `remark-gfm`, and its own plugins) ported onto markdown-rs, and the tree the app draws from.                        |
 | `app` (`aspen_gpui`)                             | The views, on the core, for every platform.                                                                                                                                                                  |
+| `browser` (`aspen-browser`)                      | The desktop's browser helper: a process of its own linking CEF, which draws pages off screen for the app (see The browser).                                                                                  |
+| `browser_protocol` (`aspen_browser_protocol`)    | What the app and the helper say to each other over the helper's standard input and output.                                                                                                                   |
+| `embed_shell` (`aspen_embed_shell`)              | The shell page a shown page is framed in, and the plugin bridge's script, for any browser that hosts it.                                                                                                     |
 | `desktop` (`aspen-desktop`), `web` (`aspen-web`) | The shells: a native window on each desktop and on iOS, and the WebAssembly module `web/build.py` binds to `web/index.html`.                                                                                 |
 | `android` (`aspen-android`)                      | The Android shell: the native library the APK's activity loads, and the Gradle project and `android/build.py` that build the APK around it.                                                                  |
 
@@ -65,6 +68,12 @@ the other's files or both run the same vectors.
   is newer than what is held, and the device scope in the profile's storage. Every preference it
   defines, its storage prefix, the folder tints, and the channel list's sizing are in
   `spec/preference_vectors.json`, which each client's definitions are tested against.
+- **The frames and the plugin bridge.** `spec/embed_frames.json` holds the attributes of the iframe
+  a provider's player and a plugin's view are put in (`VideoCard.tsx`, `PluginChannel.tsx`, through
+  `features/layout/frames.ts`), which `aspen_embed_shell` gives its frame too, and
+  `spec/plugin_view_bridge.json` the theme's tokens a view is handed, the most people it may ask
+  after, and where the view fonts are served, which `PluginChannel.tsx` and `viewFonts.ts` read and
+  `aspen_client_core::plugin_view`'s tests hold its constants to.
 - **The vectors.** Each file in `spec/` below is run by a test on each side, so neither changes what
   it does without the other:
 
@@ -146,6 +155,60 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
 
 `app/examples/sidebar.rs` drives all of this headlessly against a deployment, checks what each
 change leaves there, and saves a screen of each state.
+
+## The browser
+
+A provider's player in a video card and a plugin's view of a channel are web pages, which the app
+shows inside itself. On the desktop they are drawn by CEF (the Chromium Embedded Framework), in a
+helper process, `aspen-browser`, so the app never links CEF: the app spawns the helper from beside
+its own executable (or from `ASPEN_BROWSER`) the first time a page is shown, and it exits once no
+page has been open for a minute (`embed::helper`). On the web build and on phones the view says the
+page cannot be shown here and offers the system's browser (`embed::unavailable`); phones are to host
+the same shell in their system web view.
+
+- **The protocol.** `aspen_browser_protocol`'s commands and events, as postcard frames over the
+  helper's standard input and output. The app opens a view by `ViewId`, sizes it, and passes on the
+  pointer, keys, the input method, and focus; the helper sends each frame drawn as BGRA pixels, one
+  at a time, the next only once the app has painted the last (`FrameTaken`), and what the page asks
+  of the app. A helper that ends is a crashed view offering to load again; one that never spoke is a
+  missing one.
+- **The shell.** Every page is put in an iframe in a shell page the helper serves itself, at
+  `https://embed.aspen.invalid`, with the frame attributes `spec/embed_frames.json` holds, so a page
+  runs in the sandbox, and with the opaque origin, the TypeScript client gives it. The shell's
+  scripts are inline, allowed by their hashes alone. What is specific to the host is one small
+  transport script (`browser/src/host.js`, which posts to the shell's own origin): how the page
+  reaches the app (`aspenHost.send`) and how the app reaches the page (`aspenShell.receive`).
+- **Chromium's settings.** The main frame never leaves the shell; a popup or a link opening a new
+  window goes to the system's browser for `http` and `https` alone. Downloads, file pickers, and
+  permission prompts are refused. The profile is kept in memory. The shell's origin may let its
+  frame reach loopback and private addresses (Chromium's Local Network Access), so a development
+  deployment's view loads; a framed page may not reach them itself. The app's language is
+  Chromium's. On Linux the helper draws with `--ozone-platform=headless` and runs sandboxed; on
+  Ubuntu 24.04 that needs unprivileged user namespaces allowed (or `chrome-sandbox` set-uid root).
+  On Windows the helper runs unsandboxed until it is started through a bootstrap executable; macOS
+  needs the helper in an app bundle of its own, with CEF's framework and helper apps, which is not
+  built yet.
+- **Codecs.** CEF's standard builds play VP9 and AV1 but not H.264, so a provider that offers only
+  H.264 does not play inline; the owner's decision on H.264 licensing is deferred.
+- **Accessibility.** The view is an iframe with the page's title as its name, but the page's own
+  tree is not bridged into the app's, so a screen reader cannot read inside it: a defect until the
+  helper passes CEF's accessibility tree on.
+
+### Plugins' views
+
+`plugin_channel::plugin_channel` is what the channel view calls for a channel of a plugin's kind,
+and `aspen_client_core::plugin_view` the app's side of the bridge, rule for rule as
+`PluginChannel.tsx` keeps it (`spec/plugins.md`, Views): `hello` with the context and a port when
+the frame first loads, the port alone after that, and a later load closing the port and offering to
+load the view again. The app answers `request` (the plugin's route, called as the person), `users`
+(at most a hundred people), and `open` (a channel the person holds, which the channel view navigates
+to), and passes on the plugin's events for the channel, its community, and the person, and every
+change of theme. An answer goes back over the port it was asked on alone (`BrowserView::reply`). The
+view's fonts are the faces the app bundles; the per-script Noto faces and the reader's own fonts
+that the TypeScript client also names are not handed over.
+
+The drivers `--example browser`, `--example player`, and `--example plugin_view` show a test page, a
+provider's player, and the calendar plugin's view headlessly; each says how to run it.
 
 ## Forks
 

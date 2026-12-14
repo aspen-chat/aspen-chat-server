@@ -66,7 +66,7 @@ impl Sync {
     /// The read of `key` that `loads` holds while it is on its way, or a new one made by `read`
     /// (given the sync and its generation, against which it checks before writing), held there
     /// until it ends.
-    fn read_once<K: Eq + Hash + Copy + 'static>(
+    pub(super) fn read_once<K: Eq + Hash + Copy + 'static>(
         &self,
         key: K,
         loads: fn(&mut State) -> &mut HashMap<K, Load>,

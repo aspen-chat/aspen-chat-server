@@ -11,6 +11,7 @@ aspen_client_api = { path = "../api" }
 aspen_client_core = { path = "../core" }
 aspen_client_io = { path = "../io" }
 aspen_client_markup = { path = "../markup" }
+aspen_embed_shell = { path = "../embed_shell" }
 aspen_wire = { path = "../../../server/wire" }
 futures = { version = "0.3", default-features = false, features = ["std"] }
 # Reads a link preview's `themeColor`, which may be any CSS colour.
@@ -21,12 +22,18 @@ gpui-kit.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 indexmap = "2"
 log = "0.4"
+serde_json = "1"
 url = "2"
 uuid = { version = "1.16.0", features = ["v7"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Where a saved file is offered to go first: the reader's downloads.
 dirs = "6"
+
+# The desktop's browser helper, which no build for the web or a phone runs.
+[target.'cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))'.dependencies]
+aspen_browser_protocol = { path = "../browser_protocol" }
+image = { version = "0.25", default-features = false }
 
 [build-dependencies]
 cssparser = "0.36"

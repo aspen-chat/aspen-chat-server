@@ -2145,6 +2145,12 @@
       "capabilities": "Repartir enlaces privados que no requieren iniciar sesión"
     }
   },
+  "embed": {
+    "unavailable": "Esto no se puede mostrar dentro de Aspen porque su navegador integrado falta o no pudo iniciarse. Puedes abrirlo en tu navegador web.",
+    "openInBrowser": "Abrir en tu navegador",
+    "crashed": "Esto dejó de funcionar dentro de Aspen. Cárgalo de nuevo para continuar.",
+    "reload": "Cargar de nuevo"
+  },
   "federation": {
     "title": "Federación",
     "hint": "Otros servidores de Aspen, y si los usuarios y bots de este pueden usarlos o los suyos pueden usar este: las puertas, y las listas que leen.",

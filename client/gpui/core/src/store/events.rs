@@ -306,8 +306,8 @@ impl RecordStore {
                 // A bot's own stream hears of invocations; there is nothing here to keep.
             }
             ServerEvent::PluginEvent { .. } => {
-                // A plugin's own events are for views of its own, which this client does not
-                // run.
+                // A plugin's own events are for its views, which the sync hands them to
+                // (`Sync::on_plugin_event`); there is nothing here to keep.
             }
             ServerEvent::CommunityResync { .. }
             | ServerEvent::UserResync { .. }

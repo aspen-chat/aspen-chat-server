@@ -1,13 +1,13 @@
 //! What the views ask the sync for: a channel's messages a window at a time, people the store
 //! lacks, a community read again, read positions reported, and messages sent.
 
-use super::{Status, Sync, WindowLoad};
+use super::{Load, Status, Sync, WindowLoad};
 use crate::net::Error;
 use aspen_client_api::operations::{self as ops, GetCommunityQuery, ListChannelMessagesQuery};
 use aspen_client_api::{CommunityInclude, HeldMessage, Included, MessageInclude, ReadStateUpdate};
-use aspen_wire::message_enum::Message;
 use aspen_wire::message_enum::request::MessageCreateRequest;
 use aspen_wire::message_enum::server_event::{ReactEvent, ServerEvent};
+use aspen_wire::message_enum::{Message, User};
 use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
@@ -369,43 +369,65 @@ impl Sync {
     }
 
     /// Fetches a person the store lacks, once. A message that arrives by event may be by someone
-    /// no member sample holds.
+    /// no member sample holds. A read that fails is passing: the next view that needs them asks
+    /// again.
     pub fn ensure_user(&self, user: UserId) {
+        drop(self.user_load(user));
+    }
+
+    /// The people of `ids`, in order, each as the store holds them or as read now; `None` for
+    /// one the deployment does not have. Reads of several share what is on its way, and fail
+    /// when one fails for any other reason.
+    pub async fn load_users(&self, ids: &[UserId]) -> Result<Vec<Option<User>>, Error> {
+        let loads: Vec<Load> = ids.iter().filter_map(|id| self.user_load(*id)).collect();
+        for read in futures::future::join_all(loads).await {
+            read?;
+        }
+        let store = self.store();
+        Ok(ids.iter().map(|id| store.user(*id).cloned()).collect())
+    }
+
+    /// The read of a person the store lacks, shared with any on its way; `None` when the store
+    /// holds them, or knows the deployment does not.
+    fn user_load(&self, user: UserId) -> Option<Load> {
         {
             let store = self.store();
             if store.user(user).is_some() || store.missing(crate::store::Missing::User(user)) {
-                return;
+                return None;
             }
         }
-        if !self.0.state.borrow_mut().user_loads.insert(user) {
-            return;
-        }
-        let sync = self.clone();
-        let generation = self.0.state.borrow().generation;
-        self.spawn(async move {
-            let since = sync.0.runtime.now_ms();
-            let read = sync.0.client.call(ops::get_user(&user.0.to_string())).await;
-            sync.0.state.borrow_mut().user_loads.remove(&user);
-            if !sync.current(generation) {
-                return;
-            }
-            match read {
-                Ok(found) => sync.write(|store| {
-                    store.ingest(
-                        Included {
-                            users: Some(vec![found]),
-                            ..Default::default()
-                        },
-                        Some(since),
-                    )
-                }),
-                Err(error) if error.is(aspen_client_api::ProblemCode::NotFound) => {
-                    sync.write(|store| store.mark_missing(crate::store::Missing::User(user)))
+        Some(self.read_once(
+            user,
+            |state| &mut state.user_loads,
+            move |sync, generation| {
+                async move {
+                    let since = sync.0.runtime.now_ms();
+                    let read = sync.0.client.call(ops::get_user(&user.0.to_string())).await;
+                    match read {
+                        Ok(found) if sync.current(generation) => sync.write(|store| {
+                            store.ingest(
+                                Included {
+                                    users: Some(vec![found]),
+                                    ..Default::default()
+                                },
+                                Some(since),
+                            )
+                        }),
+                        Err(error) if error.is(aspen_client_api::ProblemCode::NotFound) => {
+                            if sync.current(generation) {
+                                sync.write(|store| {
+                                    store.mark_missing(crate::store::Missing::User(user))
+                                });
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(error) => return Err(error),
+                    }
+                    Ok(())
                 }
-                // Passing; the next view that needs them asks again.
-                Err(_) => {}
-            }
-        });
+                .boxed_local()
+            },
+        ))
     }
 
     /// Reads a community again, with everything its bootstrap reads.

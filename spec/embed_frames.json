@@ -1,0 +1,12 @@
+{
+  "$comment": "The attributes of the frames the clients put other sites' pages in: a provider's video player (VideoCard.tsx) and a plugin's view of a channel (PluginChannel.tsx). The TypeScript client gives its iframes these values, and the GPUI client's shell page (aspen_embed_shell::frames) gives them to its iframe, whichever browser hosts it, so a page runs in the same sandbox, with the same opaque origin, in either.",
+  "player": {
+    "sandbox": "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation",
+    "allow": "autoplay; fullscreen; picture-in-picture; encrypted-media",
+    "referrerPolicy": "strict-origin-when-cross-origin"
+  },
+  "pluginView": {
+    "sandbox": "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox",
+    "referrerPolicy": "no-referrer"
+  }
+}

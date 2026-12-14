@@ -1788,3 +1788,118 @@ fn an_icon_is_read_once_and_one_the_deployment_lacks_is_missing() {
     assert!(h.sync.store().icon(held).is_some());
     assert!(h.sync.store().missing(Missing::Icon(gone)));
 }
+
+const NOBODY: &str = "11111111-1111-7111-8111-000000000003";
+const BROKEN: &str = "11111111-1111-7111-8111-000000000004";
+
+fn people(request: &Request) -> Option<Response> {
+    match path(request).strip_prefix("/api/v1/users/")? {
+        AUTHOR => Some(json(
+            200,
+            record_json("user", json!({ "id": AUTHOR, "name": "author" })),
+        )),
+        NOBODY => Some(problem(404, "notFound")),
+        BROKEN => Some(problem(500, "internal")),
+        _ => None,
+    }
+}
+
+#[test]
+fn people_asked_for_together_are_read_once_and_one_not_there_is_none() {
+    let mut h = live(people, vec![]);
+    h.sync.ensure_user(user_id(AUTHOR));
+    let found = h
+        .pool
+        .run_until(
+            h.sync
+                .load_users(&[user_id(AUTHOR), user_id(NOBODY), user_id(AUTHOR)]),
+        )
+        .unwrap();
+    let names: Vec<Option<String>> = found
+        .into_iter()
+        .map(|user| user.map(|user| user.name))
+        .collect();
+    assert_eq!(
+        names,
+        vec![Some("author".to_owned()), None, Some("author".to_owned())]
+    );
+    assert_eq!(h.asked(&format!("/api/v1/users/{AUTHOR}")), 1);
+    // Both are known now: neither is asked for again.
+    h.pool
+        .run_until(h.sync.load_users(&[user_id(AUTHOR), user_id(NOBODY)]))
+        .unwrap();
+    assert_eq!(h.asked(&format!("/api/v1/users/{AUTHOR}")), 1);
+    assert_eq!(h.asked(&format!("/api/v1/users/{NOBODY}")), 1);
+}
+
+#[test]
+fn a_read_of_people_that_fails_says_so_and_is_tried_again_when_asked() {
+    let mut h = live(people, vec![]);
+    let read = h
+        .pool
+        .run_until(h.sync.load_users(&[user_id(AUTHOR), user_id(BROKEN)]));
+    assert!(read.is_err());
+    assert!(!h.sync.store().missing(Missing::User(user_id(BROKEN))));
+    assert!(
+        h.pool
+            .run_until(h.sync.load_users(&[user_id(BROKEN)]))
+            .is_err()
+    );
+    assert_eq!(h.asked(&format!("/api/v1/users/{BROKEN}")), 2);
+}
+
+fn plugin_event(sequence: u64, plugin: &str) -> Incoming {
+    event(
+        sequence,
+        json!({
+            "serverEvent": "pluginEvent", "plugin": plugin, "kind": "moved",
+            "channel": CHANNEL, "community": null, "payload": { "to": "e4" },
+        }),
+    )
+}
+
+#[test]
+fn a_plugin_s_events_reach_each_listener_until_it_stops_listening() {
+    let mut h = harness(
+        |_| None,
+        vec![Connection::open(vec![
+            ready(true, None),
+            caught_up(),
+            plugin_event(1, "org.example.chess"),
+        ])],
+    );
+    let first = Rc::new(RefCell::new(Vec::new()));
+    let second = Rc::new(RefCell::new(Vec::new()));
+    let noted = Rc::clone(&first);
+    let listening = h.sync.on_plugin_event(Rc::new(move |event: &PluginEvent| {
+        noted.borrow_mut().push(event.clone())
+    }));
+    let noted = Rc::clone(&second);
+    let stopped = h.sync.on_plugin_event(Rc::new(move |event: &PluginEvent| {
+        noted.borrow_mut().push(event.clone())
+    }));
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live);
+    let expected = PluginEvent {
+        plugin: "org.example.chess".into(),
+        kind: "moved".into(),
+        channel: Some(channel_id()),
+        community: None,
+        payload: json!({ "to": "e4" }),
+    };
+    assert_eq!(*first.borrow(), vec![expected.clone()]);
+    assert_eq!(*second.borrow(), vec![expected]);
+    drop(stopped);
+    h.sync.on_event(
+        serde_json::from_value(json!({
+            "serverEvent": "pluginEvent", "plugin": "org.example.chess", "kind": "resigned",
+            "channel": null, "community": COMMUNITY, "payload": null,
+        }))
+        .unwrap(),
+    );
+    assert_eq!(first.borrow().len(), 2);
+    assert_eq!(first.borrow()[1].community, Some(community_id()));
+    assert_eq!(second.borrow().len(), 1);
+    drop(listening);
+}
