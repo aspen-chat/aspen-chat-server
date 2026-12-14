@@ -13,7 +13,8 @@ name it does not know is refused.
   PostgreSQL row, and how the migrations create them.
 - `service-images`: the services the checks run (`IMAGES` in `scripts/stack.py`), against the
   ones `docker-compose.yaml` and CI's service containers run.
-- `crate-diagram`: the workspace's crates and their dependencies, against `docs/diagrams/crates.md`.
+- `crate-diagram`: the crates of the root workspace and the GPUI client's (`client/gpui`), the
+  forks either patches in, and their dependencies, against `docs/diagrams/crates.md`.
 - `client-diagram`: the client's packages and their workspace dependencies, against
   `docs/diagrams/client.md`.
 - `nats-diagram`: the NATS subjects, streams, buckets, and durable consumers the servers name,
@@ -354,6 +355,8 @@ def normalized(crate: str) -> str:
 # --- crate-diagram ----------------------------------------------------------------------------
 
 CRATES_DIAGRAM = REPO / "docs" / "diagrams" / "crates.md"
+# The Cargo workspaces whose crates `crates.md` draws: the servers' and the GPUI client's.
+WORKSPACES = (REPO, REPO / "client" / "gpui")
 DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
@@ -369,17 +372,29 @@ def manifest_dependencies(manifest: dict) -> set[str]:
 
 
 def crate_diagram() -> None:
-    """Every crate of the workspace, and every crate it excludes, is drawn, and every arrow drawn
-    between two of the workspace's crates is a dependency its `Cargo.toml` declares."""
-    workspace = tomllib.loads(read(REPO / "Cargo.toml"))["workspace"]
+    """Every crate of each workspace in `WORKSPACES`, every crate one excludes, and every fork one
+    patches in from the tree (a `[patch]` entry with a `path`) is drawn, and every arrow drawn from
+    one of their crates to another of them, or to a fork, is a dependency its `Cargo.toml`
+    declares."""
     crates: dict[str, set[str]] = {}
-    for member in workspace["members"]:
-        manifest = tomllib.loads(read(REPO / member / "Cargo.toml"))
-        crates[normalized(manifest["package"]["name"])] = manifest_dependencies(manifest)
-    excluded = {}
-    for path in workspace.get("exclude", []):
-        manifest = tomllib.loads(read(REPO / path / "Cargo.toml"))
-        excluded[path] = normalized(manifest["package"]["name"])
+    excluded: dict[str, str] = {}
+    forks: dict[str, str] = {}
+    for root in WORKSPACES:
+        document = tomllib.loads(read(root / "Cargo.toml"))
+        workspace = document["workspace"]
+        for member in workspace["members"]:
+            manifest = tomllib.loads(read(root / member / "Cargo.toml"))
+            crate = normalized(manifest["package"]["name"])
+            if crate in crates:
+                raise Unreadable(f"two workspaces have a crate named `{crate}`, which the diagram cannot tell apart")
+            crates[crate] = manifest_dependencies(manifest)
+        for path in workspace.get("exclude", []):
+            manifest = tomllib.loads(read(root / path / "Cargo.toml"))
+            excluded[named(root / path)] = normalized(manifest["package"]["name"])
+        for source in document.get("patch", {}).values():
+            for key, spec in source.items():
+                if isinstance(spec, dict) and "path" in spec:
+                    forks[named(root / spec["path"])] = normalized(spec.get("package", key))
 
     diagram = Diagram(CRATES_DIAGRAM)
     drawn = {normalized(diagram.name(node)) for node in diagram.labels}
@@ -393,11 +408,17 @@ def crate_diagram() -> None:
         "draw it in Outside the workspace"
         for path, crate in sorted(excluded.items()) if crate not in drawn and path not in every_label
     ]
+    findings += [
+        f"{named(CRATES_DIAGRAM)} draws no node for the fork `{path}` (`{crate}`), which a workspace patches in: "
+        "draw it with what depends on it"
+        for path, crate in sorted(forks.items()) if crate not in drawn
+    ]
     for source, target, label in diagram.edges:
         if label is not None:
             continue
         depender, dependee = normalized(diagram.name(source)), normalized(diagram.name(target))
-        if depender in crates and dependee in crates and dependee not in crates[depender]:
+        known = dependee in crates or dependee in forks.values()
+        if depender in crates and known and dependee not in crates[depender]:
             findings.append(f"{named(CRATES_DIAGRAM)} draws `{depender}` depending on `{dependee}`, which its "
                             "Cargo.toml does not: take the arrow out, or label it with what it is instead")
     finish(findings)

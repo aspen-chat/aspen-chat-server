@@ -1,7 +1,9 @@
 # Rust crates
 
-The root `Cargo.toml` is one workspace of every server-side crate. Each arrow below is a dependency
-in a crate's `Cargo.toml`, pointing from the crate that depends to the crate it depends on.
+The root `Cargo.toml` is one workspace of every server-side crate, and `client/gpui/Cargo.toml`
+another, of the GPUI client's ([The GPUI client](#the-gpui-client)). Each arrow below is a
+dependency in a crate's `Cargo.toml`, pointing from the crate that depends to the crate it depends
+on.
 
 ## The API server
 
@@ -184,3 +186,57 @@ flowchart LR
   server as a str0m WebRTC peer of its own (the capture connection), answering the offers the
   desktop app passes it, its DTLS and SRTP through str0m's Rust crypto. See
   [Client packages](client.md).
+
+## The GPUI client
+
+`client/gpui` is a workspace of its own: a client written with Zed's GPUI, built natively for Linux,
+macOS, Windows, and iOS, and for `wasm32-unknown-unknown` to draw on a canvas in a browser. It needs
+a newer Rust than the servers, which its own `rust-toolchain.toml` pins. It shares crates with the
+root workspace by path, and builds two crates from forks kept beside it, which `[patch.crates-io]`
+puts in place of the published ones.
+
+```mermaid
+flowchart TB
+    subgraph gpui_shells["Shells"]
+        gpui_desktop["aspen-desktop<br/>client/gpui/desktop:<br/>Linux, macOS, Windows, iOS"]
+        gpui_web["aspen-web<br/>client/gpui/web: wasm32,<br/>drawn on a canvas"]
+    end
+    gpui_app["aspen_gpui<br/>client/gpui/app: the views"]
+    gpui_io["aspen_client_io<br/>client/gpui/io: HTTP, WebSockets, timers:<br/>tokio natively, the browser on the web"]
+    gpui_core["aspen_client_core<br/>client/gpui/core: the store, sync,<br/>strings, no UI"]
+    gpui_markup["aspen_client_markup<br/>client/gpui/markup: a message's Markdown"]
+    gpui_api["aspen_client_api<br/>client/gpui/api: generated<br/>from openapi.yaml"]
+    gpui_kit[/"gpui-kit (crates.io)<br/>GPUI 0.3.0 and its controls"/]
+
+    subgraph gpui_forks["client/gpui/forks: patched in"]
+        fork_renderer[/"gpui_renderer_wgpu<br/>variable fonts drawn at<br/>the weight asked for"/]
+        fork_markdown[/"markdown<br/>markdown-rs, reading * and _<br/>as micromark does"/]
+    end
+
+    subgraph gpui_root["From the root workspace"]
+        gpui_wire["aspen_wire<br/>records, requests, events, ids"]
+        gpui_locale["aspen_locale<br/>pseudo-locales"]
+        gpui_limits["aspen_limits<br/>the device puzzle"]
+    end
+
+    gpui_desktop & gpui_web --> gpui_app & gpui_io & gpui_kit
+    gpui_app --> gpui_core & gpui_io & gpui_markup & gpui_api & gpui_wire & gpui_kit
+    gpui_io --> gpui_core
+    gpui_core --> gpui_api & gpui_wire & gpui_locale & gpui_limits
+    gpui_api --> gpui_wire
+    gpui_markup --> fork_markdown
+    gpui_kit -- "through gpui_platform's<br/>Linux and web backends" --> fork_renderer
+```
+
+- `aspen_client_core` is to the GPUI client what `@aspen/protocol` is to the TypeScript one, and
+  holds to it through the vectors in `spec/` both run. `aspen_client_io` gives it the platform's
+  I/O, so the core is the same on every platform and tested without one.
+- `aspen_client_api`'s build script reads `openapi.yaml` at the repository root, the document
+  `aspen-chat-server --gen-openapi-schema` writes, and uses `aspen_wire`'s own types for every
+  schema `aspen_wire` defines ([Client packages](client.md#schemas-join-the-server-and-the-client)).
+- `aspen_wire` is built without its `database` feature, `aspen_locale` without `layer`, and
+  `aspen_limits` without `rates`, so none of them brings the server's Diesel, axum, or NATS into the
+  client: the core reads the pseudo-locales from `aspen_locale` and solves a device credential's
+  puzzle with `aspen_limits`.
+- The forks, what each changes, and how to run their tests are in `client/gpui/forks/README.md`.
+  `aspen_gpui` also names `gpui_renderer_wgpu` for its tests, which draw text with it.

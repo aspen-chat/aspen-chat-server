@@ -2,7 +2,8 @@
 
 `client/` is a pnpm workspace: one TypeScript web app, shipped to browsers as it is, to desktops
 inside Electron, and to phones inside Capacitor. `client/AGENTS.md` holds the rules that keep the
-packages apart.
+packages apart. Beside it, `client/gpui` is a Cargo workspace of a client written in Rust with GPUI,
+whose crates are drawn in [Rust crates](crates.md#the-gpui-client).
 
 ## Packages and shells
 
@@ -48,7 +49,8 @@ flowchart TB
 
 The client never declares a server type by hand. Each server writes the schemas of what it sends and
 accepts, and `pnpm codegen` turns them into `@aspen/protocol`'s generated types, so a change on the
-server surfaces as a compile error in the client.
+server surfaces as a compile error in the client. The GPUI client's `aspen_client_api` is generated
+from `openapi.yaml` too, by its build script, whenever the document changes.
 
 ```mermaid
 flowchart LR
@@ -68,12 +70,14 @@ flowchart LR
 
     codegen["pnpm codegen<br/>(packages/protocol/scripts/codegen.ts)"]
     generated["@aspen/protocol<br/>src/generated/"]
+    gpui_api["aspen_client_api<br/>client/gpui/api: build.rs"]
 
     enum --> mg --> wire --> api --> chat
     vp --> vs
     chat --> openapi & events & federation
     vs --> signal
     openapi & events & signal --> codegen --> generated
+    openapi & wire --> gpui_api
 ```
 
 - The four files are written to the repository root and are gitignored; `pnpm codegen:regen` writes
@@ -81,5 +85,8 @@ flowchart LR
 - `openapi.yaml` becomes the types the openapi-fetch client is typed with; `event_schema.json` is
   copied verbatim for the event stream's runtime validator; `voice_signal_schema.json` types the
   voice server's signalling frames.
+- `aspen_client_api` makes a Rust type of each of `openapi.yaml`'s schemas but those `aspen_wire`
+  defines, which it uses as they are, and a function of each operation; the GPUI client reads the
+  event stream as `aspen_wire`'s events, with no schema between them.
 - `federation_schema.json` describes what deployments exchange with each other, which no client
   reads (see [Federation](../architecture/federation/index.md)).
