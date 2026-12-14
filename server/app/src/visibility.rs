@@ -953,7 +953,6 @@ mod tests {
         let moved = |parent_category, name| ChannelEvent::Update {
             id: channel,
             parent_category,
-            community: None,
             name,
             sort_index: None,
             reply_count: None,
