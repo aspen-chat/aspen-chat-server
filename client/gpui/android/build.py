@@ -24,7 +24,7 @@ from pathlib import Path
 ANDROID = Path(__file__).resolve().parent
 WORKSPACE = ANDROID.parent
 PROJECT = ANDROID / "project"
-# The NDK the app is built with, the one CI installs.
+# The NDK the app is built with, which CI installs after asking for it with `--ndk-version`.
 NDK_VERSION = "29.0.14206865"
 # The oldest Android the app runs on: `minSdk` in `project/app/build.gradle.kts`.
 MIN_SDK = 26
@@ -73,7 +73,15 @@ def main() -> None:
         choices=ABIS,
         help="an ABI to build for (repeatable); every one when none is given",
     )
+    parser.add_argument(
+        "--ndk-version",
+        action="store_true",
+        help="print the version of the NDK the build needs, and build nothing",
+    )
     args = parser.parse_args()
+    if args.ndk_version:
+        print(NDK_VERSION)
+        return
     abis = args.abi or list(ABIS)
 
     sdk = Path(os.environ.get("ANDROID_HOME", Path.home() / "Android" / "Sdk"))

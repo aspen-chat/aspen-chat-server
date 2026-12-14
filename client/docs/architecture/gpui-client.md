@@ -4,8 +4,9 @@
 Longbridge's gpui-kit, which brings GPUI's controls. It is a Cargo workspace of its own, apart from
 the root workspace of the servers, and builds with the toolchain its own `rust-toolchain.toml` pins,
 since GPUI needs a newer Rust than the servers do. It builds natively for Linux, macOS, Windows, and
-iOS, and for `wasm32-unknown-unknown`, where it draws on a canvas in a browser, single-threaded, so
-the page needs no cross-origin isolation and can frame other origins' embeds.
+iOS, for Android as an APK (see Android), and for `wasm32-unknown-unknown`, where it draws on a
+canvas in a browser, single-threaded, so the page needs no cross-origin isolation and can frame
+other origins' embeds.
 
 [Rust crates](../../../docs/diagrams/crates.md#the-gpui-client) draws its crates and what each
 depends on; `client/AGENTS.md` says how to run its checks.
@@ -20,6 +21,7 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `markup` (`aspen_client_markup`)                 | How a message's text is read: the TypeScript client's Markdown pipeline (`remark-parse`, `remark-gfm`, and its own plugins) ported onto markdown-rs, and the tree the app draws from.                        |
 | `app` (`aspen_gpui`)                             | The views, on the core, for every platform.                                                                                                                                                                  |
 | `desktop` (`aspen-desktop`), `web` (`aspen-web`) | The shells: a native window on each desktop and on iOS, and the WebAssembly module `web/build.py` binds to `web/index.html`.                                                                                 |
+| `android` (`aspen-android`)                      | The Android shell: the native library the APK's activity loads, and the Gradle project and `android/build.py` that build the APK around it.                                                                  |
 
 The core is to this client what `@aspen/protocol` is to the TypeScript one, and stays as free of a
 toolkit for the same reason. `io` is kept apart from it so that the core is one piece of code on
@@ -70,9 +72,47 @@ the other's files or both run the same vectors.
 
 ## Forks
 
-Two crates are built from copies under `client/gpui/forks/`, put in place of the published ones by
-`[patch.crates-io]`: `gpui_renderer_wgpu`, whose text system draws a variable font at the weight
-asked for, and `markdown` (markdown-rs), which reads `*` and `_` written against each other as
-micromark does. Each changes as little as it can, marks each change `Aspen fork:`, and is a
-workspace of its own, its tests run from its own directory. `forks/README.md` says what each
-changes, how to run its tests, and when it can be dropped.
+Four crates are built from copies under `client/gpui/forks/`. Three are put in place of the
+published ones by `[patch.crates-io]`: `gpui_renderer_wgpu`, whose text system draws a variable font
+at the weight asked for and paints COLRv1 colour glyphs; `markdown` (markdown-rs), which reads `*`
+and `_` written against each other as micromark does; and `accesskit_android`, which sends Android
+no accessibility event while accessibility is off. The fourth, `gpui_platform_android`, is GPUI's
+Android platform, which `aspen-android` names by path (see Android). Each changes as little as it
+can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its own
+directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
+dropped.
+
+## Android
+
+The app is `com.aspen_chat.client.gpui`, for Android 8 (API 26) and later, targeting Android 16 (API
+36), on `x86_64` and `arm64-v8a`. `android/build.py` builds `libaspen_android.so` for each ABI with
+cargo-ndk, at the NDK version it names, and then the APK with the Gradle project in
+`android/project/`.
+
+- **The activity.** `MainActivity` is a `GpuiActivity`, the platform's `GameActivity`, which loads
+  the library and calls its `android_main` on a thread that becomes GPUI's main thread. The
+  platform, `forks/gpui_platform_android` (pgpui's Android backend, on `android-activity`), runs the
+  activity's events and draws on its window with `gpui_renderer_wgpu`, in Vulkan where the device
+  has it and GLES otherwise.
+- **Text.** The renderer's text system reads `/system/fonts` in the device's locale, so a script's
+  fallback face is the one the device's language would choose, and paints Android's COLRv1 emoji.
+- **The keyboard.** The platform's IME bridge keeps Android's soft keyboard on the field that has
+  focus and in step with the field's text, composition, and selection, and maps the field's
+  `TextInputConfiguration` to Android's input type and action key.
+- **Bars, cutout, and keyboard.** The window is laid out edge to edge, and `Root` pads the app by
+  `Window::insets().effective()`, which counts the system bars, the display cutout, and the
+  keyboard. The bars' icons follow the app's scheme rather than the system's
+  (`android/src/system_bars.rs`, which calls `MainActivity.setLightSystemBars`).
+- **Back.** The back key, the navigation bar's button, and the predictive back gesture reach GPUI as
+  its back gesture, with the gesture's progress; when no element claims one, Android's own back
+  applies and the app goes to the background.
+- **Accessibility.** GPUI's AccessKit tree is given to Android's accessibility services through
+  `accesskit_android`, on the activity's surface view.
+- **Suspending.** The surface is dropped when the app goes to the background and made again when it
+  returns; the GPU device, the glyph atlas, and the event stream carry on.
+- **The profile.** `aspen_client_io` keeps the profile in the activity's internal data directory,
+  and the vault's key in Android's keyring store (`android-native-keyring-store`: shared preferences
+  encrypted by a key the Android Keystore holds), in the same format as on every other native
+  platform (`native_profile`). TLS is verified by Android's own trust store, through
+  `rustls-platform-verifier` and its Kotlin half, which the APK carries at the release the library
+  links.

@@ -190,16 +190,18 @@ flowchart LR
 ## The GPUI client
 
 `client/gpui` is a workspace of its own: a client written with Zed's GPUI, built natively for Linux,
-macOS, Windows, and iOS, and for `wasm32-unknown-unknown` to draw on a canvas in a browser. It needs
-a newer Rust than the servers, which its own `rust-toolchain.toml` pins. It shares crates with the
-root workspace by path, and builds two crates from forks kept beside it, which `[patch.crates-io]`
-puts in place of the published ones.
+macOS, Windows, iOS, and Android, and for `wasm32-unknown-unknown` to draw on a canvas in a browser.
+It needs a newer Rust than the servers, which its own `rust-toolchain.toml` pins. It shares crates
+with the root workspace by path, and builds crates from forks kept beside it: three that
+`[patch.crates-io]` puts in place of the published ones, and GPUI's Android platform, which the
+Android shell names by path.
 
 ```mermaid
 flowchart TB
     subgraph gpui_shells["Shells"]
         gpui_desktop["aspen-desktop<br/>client/gpui/desktop:<br/>Linux, macOS, Windows, iOS"]
         gpui_web["aspen-web<br/>client/gpui/web: wasm32,<br/>drawn on a canvas"]
+        gpui_android["aspen-android<br/>client/gpui/android: the native<br/>library the APK loads"]
     end
     gpui_app["aspen_gpui<br/>client/gpui/app: the views"]
     gpui_io["aspen_client_io<br/>client/gpui/io: HTTP, WebSockets, timers:<br/>tokio natively, the browser on the web"]
@@ -208,8 +210,10 @@ flowchart TB
     gpui_api["aspen_client_api<br/>client/gpui/api: generated<br/>from openapi.yaml"]
     gpui_kit[/"gpui-kit (crates.io)<br/>GPUI 0.3.0 and its controls"/]
 
-    subgraph gpui_forks["client/gpui/forks: patched in"]
-        fork_renderer[/"gpui_renderer_wgpu<br/>variable fonts drawn at<br/>the weight asked for"/]
+    subgraph gpui_forks["client/gpui/forks: patched in, or named by path"]
+        fork_renderer[/"gpui_renderer_wgpu<br/>variable fonts drawn at the weight<br/>asked for, COLRv1 glyphs painted"/]
+        fork_platform_android[/"gpui_platform_android<br/>GPUI on Android, from pgpui:<br/>keyboard, insets, back, accessibility"/]
+        fork_accesskit_android[/"accesskit_android<br/>no event sent while<br/>accessibility is off"/]
         fork_markdown[/"markdown<br/>markdown-rs, reading * and _<br/>as micromark does"/]
     end
 
@@ -226,6 +230,8 @@ flowchart TB
     gpui_api --> gpui_wire
     gpui_markup --> fork_markdown
     gpui_kit -- "through gpui_platform's<br/>Linux and web backends" --> fork_renderer
+    gpui_android --> gpui_app & gpui_io & gpui_kit & fork_platform_android
+    fork_platform_android --> fork_renderer & fork_accesskit_android
 ```
 
 - `aspen_client_core` is to the GPUI client what `@aspen/protocol` is to the TypeScript one, and
@@ -240,3 +246,6 @@ flowchart TB
   puzzle with `aspen_limits`.
 - The forks, what each changes, and how to run their tests are in `client/gpui/forks/README.md`.
   `aspen_gpui` also names `gpui_renderer_wgpu` for its tests, which draw text with it.
+  `gpui_platform_android` is a path dependency of `aspen-android` rather than a patch, so the
+  workspace excludes it, and it draws with `gpui_renderer_wgpu` and gives GPUI's accessibility tree
+  to `accesskit_android`.
