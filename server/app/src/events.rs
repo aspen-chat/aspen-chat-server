@@ -105,7 +105,9 @@ pub enum EventScope {
     /// and not for their DM partners: a plugin's note on a person, shown only where the plugin
     /// runs, or with no communities at all, what one person alone is told of another (a bot's
     /// making and deletion reach its owner this way). `communities` are the user's own: at most
-    /// `[limits] max_communities_per_user` for a person, however many it is in for a bot.
+    /// `[limits] max_communities_per_user` for a person; for a bot, however many it is in where
+    /// a plugin notes it, and a batch of those it is leaving as it is deleted
+    /// (`bot_retirement`).
     UserIn {
         user: UserId,
         communities: Vec<CommunityId>,

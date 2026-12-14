@@ -519,6 +519,7 @@ async fn step(state: &GlobalServerContext, job: &Claimed) -> crate::Result<Outco
         JobKind::DeliverNotice => crate::federation::notices::deliver_step(state, job).await,
         JobKind::BulkBan => crate::bulk_ban::step(state, job).await,
         JobKind::AnnounceUser => crate::profile_fanout::step(state, job).await,
+        JobKind::RetireBot => crate::bot_retirement::step(state, job).await,
     }
 }
 

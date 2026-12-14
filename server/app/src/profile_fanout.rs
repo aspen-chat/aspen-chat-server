@@ -90,17 +90,30 @@ pub(crate) async fn enqueue(
 }
 
 /// Whether a job announcing an older event about the same user as the job keyed `own` stands,
-/// which that one waits for. One given up is not waited for. Bounded by the `(kind, key)`
-/// index: the user's keys are one range of it.
+/// which that one waits for. One given up is not waited for.
 async fn older_waiting(conn: &mut AsyncPgConnection, own: &str) -> crate::Result<bool> {
-    use aspen_schema::job;
     let user = own.split_once('/').map_or("", |(user, _)| user);
+    standing(conn, user, own).await
+}
+
+/// Whether a job announcing an event about `user` stands, which retiring a bot waits for
+/// (`app::bot_retirement`), so no community hears of a change to it after hearing it is gone.
+/// One given up is not waited for.
+pub(crate) async fn announcing(conn: &mut AsyncPgConnection, user: UserId) -> crate::Result<bool> {
+    // '0' follows '/', so every key `{user}/…` sorts below it.
+    standing(conn, &user.0.to_string(), &format!("{}0", user.0)).await
+}
+
+/// Whether a job announcing an event about the user whose id is `user` stands with a key below
+/// `below`. Bounded by the `(kind, key)` index: the user's keys are one range of it.
+async fn standing(conn: &mut AsyncPgConnection, user: &str, below: &str) -> crate::Result<bool> {
+    use aspen_schema::job;
     Ok(diesel::select(diesel::dsl::exists(
         job::table.filter(
             job::kind
                 .eq(JobKind::AnnounceUser)
                 .and(job::key.gt(format!("{user}/")))
-                .and(job::key.lt(own))
+                .and(job::key.lt(below))
                 .and(job::failed_at.is_null()),
         ),
     ))
@@ -323,5 +336,16 @@ mod database_tests {
         .await
         .unwrap();
         assert!(!older_waiting(&mut conn, &newer).await.unwrap());
+        assert!(
+            announcing(&mut conn, bot).await.unwrap(),
+            "the newer one stands"
+        );
+        conn.batch_execute(&format!(
+            "UPDATE job SET failed_at = now() WHERE kind = 'announceUser' AND key = '{newer}'"
+        ))
+        .await
+        .unwrap();
+        assert!(!announcing(&mut conn, bot).await.unwrap());
+        assert!(announcing(&mut conn, other).await.unwrap());
     }
 }

@@ -44,6 +44,7 @@ described under [Claiming and classes](claiming.md#classes).
 | [`takeDownCommunity`](#takedowncommunity)           | normal                                             |                                                                | Bans a taken-down community's members and erases what it held.                                                                                                                     |
 | [`bulkBan`](#bulkban)                               | interactive                                        |                                                                | Bans the accounts a bulk ban names.                                                                                                                                                |
 | [`announceUser`](#announceuser)                     | normal                                             |                                                                | Publishes an event about a bot to its communities.                                                                                                                                 |
+| [`retireBot`](#retirebot)                           | normal                                             |                                                                | Takes a deleted bot out of its communities.                                                                                                                                        |
 
 ## Polls, calls, and upkeep
 
@@ -267,6 +268,14 @@ Publishes one event about a bot, already published to its own subjects, to its c
 the bot and the event's id (`profile_fanout::step`): two hundred communities a step, in order of id.
 It waits while an older one about the same bot stands, so each community hears them in order. See
 [Events about a user](../event-routing/publishing.md#events-about-a-user).
+
+### `retireBot`
+
+Takes a deleted bot out of its communities, keyed by the bot (`bot_retirement::step`): fifty
+memberships a step, in order of community, each step in a transaction of its own, announcing each
+departure and then the bot's deletion to the live communities among them. It waits while an
+`announceUser` job about the bot stands. See
+[Deleting a bot](../bots/bot-accounts.md#deleting-a-bot).
 
 ### `shutOut`
 

@@ -28,6 +28,7 @@ pub mod benchmark;
 pub mod block;
 pub mod bot;
 pub mod bot_command;
+pub mod bot_retirement;
 pub mod bulk_ban;
 pub mod category;
 pub mod category_collapse;

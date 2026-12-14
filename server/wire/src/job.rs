@@ -162,6 +162,8 @@ pub enum JobKind {
     /// Publishing an event about a bot to its communities, a batch at a time
     /// (`app::profile_fanout`).
     AnnounceUser,
+    /// Taking a deleted bot out of its communities, a batch at a time (`app::bot_retirement`).
+    RetireBot,
 }
 
 crate::wire_name_traits!(JobKind);

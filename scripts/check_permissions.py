@@ -4278,31 +4278,60 @@ def new_channel_overrides(world: World, check: Checks) -> None:
 
 
 def bot_deletion_reaches_everyone(world: World, check: Checks) -> None:
-    say("a bot made and deleted, told to its owner's other devices and the communities it was in")
+    say("a bot made and deleted, told to its owner's other devices and to each community it was in, by a job")
     stack, owner = world.stack, world.owner
+    # Made before the owner's stream opens: a connection that joins a community no connection on
+    # its server reads is dropped to resume (docs/architecture/event-routing/subjects-and-feed.md).
+    elsewhere = world.as_owner("POST", "/communities", {"name": f"Bot's other {world.run}"})["id"]
+    neighbour = world.account("dneighbour")
+    invite = world.as_owner("POST", f"/communities/{elsewhere}/invites", {})
+    stack.api("PUT", f"/communities/{elsewhere}/members/@me",
+              {"inviteCode": invite.get("code") or invite.get("id")}, neighbour["token"])
     other = stack.events(owner["token"])
     other.gather(0.5)
     world.stream.gather(0.5)
-    bot = stack.api("POST", "/users/@me/bots", {"name": f"dbot{world.run}"}, owner["token"])["bot"]["id"]
+    made = stack.api("POST", "/users/@me/bots", {"name": f"dbot{world.run}"}, owner["token"])
+    bot, bot_token = made["bot"]["id"], made["token"]
     got = other.gather(1.0)
     check("the owner's other device is told of the new bot", len(of(got, "user", type="create", id=bot)) == 1,
           [(e["serverEvent"], e.get("type")) for e in got])
     check("while a member who shares no community with it yet is not",
           not of(world.stream.gather(0.8), "user", id=bot))
     world.as_owner("PUT", f"/communities/{world.community}/members/{bot}", {})
+    world.as_owner("PUT", f"/communities/{elsewhere}/members/{bot}", {})
+    neighbour_stream = stack.events(neighbour["token"])
+    neighbour_stream.gather(0.5)
     world.stream.gather(0.8)
     check("added to the community, the member reads it", stack.status("GET", f"/users/{bot}", token=world.member["token"]) == 200)
+
+    def in_sample() -> bool:
+        read = stack.api("GET", "/users/@me/communities?include=members", token=neighbour["token"])
+        return any(m["user"] == bot and m["community"] == elsewhere
+                   for m in read["included"].get("userCommunities", []))
+
+    check("and a member of its other community finds it among the members", in_sample())
+    other.gather(0.3)
+    bot_stream = stack.events(bot_token)
+    bot_stream.gather(0.5)
     stack.api("DELETE", f"/bots/{bot}", token=owner["token"])
-    heard = world.stream.gather(1.0)
-    check("deleting it tells the member's open stream the bot is gone, once",
-          len(of(heard, "user", type="delete", id=bot)) == 1, [(e["serverEvent"], e.get("type")) for e in heard])
-    check("besides its membership", bool(of(heard, "userCommunity", type="delete")), [e["serverEvent"] for e in heard])
-    heard = other.gather(1.0)
-    check("and the owner's other device too", bool(of(heard, "user", type="delete", id=bot)),
-          [(e["serverEvent"], e.get("type")) for e in heard])
-    check("whose fresh read of their bots lacks it",
+    check("deleting it refuses its token at once", stack.status("GET", "/users/@me", token=bot_token) == 401)
+    bot_stream.gather(1.0)
+    check("and closes its open stream", bot_stream.closed is not None, bot_stream.closed)
+    heard = other.gather(3.0)
+    check("the owner's other device is told it is gone", bool(of(heard, "user", type="delete", id=bot)),
+          ([(e["serverEvent"], e.get("type")) for e in heard], other.closed))
+    for who, stream in (("the member's open stream", world.stream),
+                        ("and the open stream of a member of its other community", neighbour_stream)):
+        heard = stream.gather(3.0)
+        check(f"{who} is told the bot left and is gone, once",
+              bool(of(heard, "userCommunity", type="delete", user=bot))
+              and len(of(heard, "user", type="delete", id=bot)) == 1,
+              [(e["serverEvent"], e.get("type")) for e in heard])
+    check("whose fresh read of the members lacks it, as the open stream now does", not in_sample())
+    check("and the owner's fresh read of their bots lacks it",
           all(b["id"] != bot for b in stack.api("GET", "/users/@me/bots", token=owner["token"])["data"]))
     other.close()
+    neighbour_stream.close()
 
 
 def bot_profiles_reach_communities(world: World, check: Checks) -> None:

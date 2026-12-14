@@ -42,6 +42,9 @@ communities by an `announceUser` job (`app::profile_fanout`) saved in the same t
   the membership.
 - The profile copy is noted under the user as their own subject's copy is (`events::noting`), so a
   rollback after publishing is answered with `userResync` on their own subject.
+- A bot's deletion is the exception: it is told to its communities as the `retireBot` job takes the
+  bot out of each, after any `announceUser` job about it has finished (see
+  [Deleting a bot](../bots/bot-accounts.md#deleting-a-bot)).
 
 ## `publish_events`
 

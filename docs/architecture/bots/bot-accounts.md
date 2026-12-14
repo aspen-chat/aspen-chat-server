@@ -28,7 +28,10 @@ A bot has no password, second factors, or sessions:
 ## Joining communities
 
 Bots join communities by accepting invites like anyone, or through their link (see
-[Adding a bot to a community](adding-to-communities.md)).
+[Adding a bot to a community](adding-to-communities.md)). The cap on memberships does not count a
+bot's (see [Owners and limits](../roles-and-permissions/owners-and-limits.md)), and a bot's event
+stream reads every community it is in, with no cap of its own: a bot that serves many communities
+needs all of them, by the owner's choice.
 
 ## Owners
 
@@ -65,10 +68,41 @@ records they hold, so the owner is told on their own subject:
 - Making a bot publishes its `user` `create` to the owner alone (`EventScope::UserIn` with no
   communities), in the transaction that makes it; their other devices list it. Everyone else meets
   the bot as it joins their communities.
-- Deleting a bot (`app::user::retire`) publishes its `user` `delete` twice: to the communities it
-  was in, read before it leaves them, and to its owner alone, so their other devices drop it.
-  Members keep its name on its old messages until the `delete` reaches them, and then show it as any
-  deleted user's.
+- Deleting a bot (`app::user::retire`) publishes its `user` `delete` to its own subject and to its
+  owner alone in the request, so their other devices drop it, and to each community it was in as it
+  leaves that community (below). Members keep its name on its old messages until the `delete`
+  reaches them, and then show it as any deleted user's.
+
+## Deleting a bot
+
+A bot belongs to as many communities as add it, so its deletion ends no membership in the request.
+Every way an account is deleted goes through `app::user::retire`, so every way a bot is:
+`DELETE /bots/{bot}`, and, for a bot from elsewhere, its home's notice that it is gone or a standing
+pass its home answers so (see [Federation](../federation/index.md)). An owner's deletion takes no
+bot with it (below). For a bot, `retire`:
+
+- marks it deleted, deletes its token, ends its sign-ins, and publishes `signInsEnded`, which closes
+  its open event streams; its `user` `delete` rechecks its calls, which it leaves
+  (`app::events::rechecks_of`). All of this is in the request's transaction.
+- saves a `retireBot` job (`app::bot_retirement`), which ends its memberships fifty a step, each
+  step in a transaction of its own. Each departure is announced as any is
+  (`community::end_membership`, which also deletes the bot's role there), and then the bot's `user`
+  `delete` to the live communities of the step. The job waits while an event about the bot is still
+  being published to its communities (`announceUser`), so none hears of a change to it after hearing
+  it is gone.
+
+While the job runs, the memberships it has not reached remain, and nothing can act through them:
+
+- The bot cannot sign in or act: its token is gone and a deleted account resolves to no one.
+- Member lists and member reads leave out deleted accounts, so it is not shown among the members.
+- Its commands are not offered, since `bot_command` reads only bots not deleted.
+- A community's member count counts it until its membership ends.
+- An event stream already open in one of those communities hears the departure and the `delete` when
+  the job reaches that community. A client that loads meanwhile does not see the bot among the
+  members, and the `delete` that follows removes nothing it shows.
+
+`scripts/check_permissions.py`'s `bot_deletion_reaches_everyone` holds this with the bot in two
+communities and an open stream in each.
 
 ## When the owner's account is deleted
 
