@@ -49,6 +49,22 @@ impl RecordStore {
         is_unread(self.read_states.get(&channel))
     }
 
+    /// Topics `Read(channel)` and `Channel(channel)`: whether the caller keeps a read position
+    /// in the channel, which marking it unread moves: a channel or DM they belong to, which has a
+    /// read state, or a thread.
+    pub fn keeps_read_position(&self, channel: ChannelId) -> bool {
+        self.read_states.contains_key(&channel)
+            || self
+                .channel(channel)
+                .is_some_and(|held| held.ty == ChannelType::Thread)
+    }
+
+    /// Topic `Read(channel)`: whether the caller keeps a read position in the channel and has
+    /// read it to its end, in do not disturb too, which only hides what is unread.
+    pub fn read_to_its_end(&self, channel: ChannelId) -> bool {
+        self.read_states.contains_key(&channel) && !self.unread(channel)
+    }
+
     /// Topic `Read(channel)`: how many unread messages in the channel tag the caller. They count
     /// in muted channels too, which is how a tag reaches someone through a mute.
     pub fn mentions(&self, channel: ChannelId) -> i32 {

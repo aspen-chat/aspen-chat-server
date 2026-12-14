@@ -1,0 +1,102 @@
+//! Round pictures of communities (`Avatar.tsx`): the icon when there is one, otherwise the
+//! initials of the name. While the icon's record or its picture is on its way a skeleton stands
+//! in, so the initials never flash before a picture replaces them; an icon that is gone, or
+//! whose picture cannot be read or drawn, shows the initials. Pictures are read and kept by the
+//! app's one [`Media`], whose arrivals redraw whoever drew them waiting.
+
+use crate::media::{Media, Seen};
+use crate::saved::LOOPBACK_PLAIN_TEXT;
+use crate::theme::ActiveTokens as _;
+use aspen_client_core::initials::initials;
+use aspen_client_core::signed_out::media_url;
+use aspen_client_core::store::Missing;
+use aspen_client_core::sync::Sync;
+use aspen_wire::IconId;
+use gpui_kit::component::skeleton::Skeleton;
+use gpui_kit::*;
+
+/// How large a picture is drawn, as the TypeScript client's `Avatar` sizes them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AvatarSize {
+    /// The pictures on a closed folder of the rail.
+    Xs,
+    /// A community on the rail.
+    Lg,
+}
+
+impl AvatarSize {
+    /// Across, and the size of its initials.
+    fn measures(self) -> (Pixels, Pixels) {
+        match self {
+            AvatarSize::Xs => (px(20.), px(8.)),
+            AvatarSize::Lg => (px(48.), px(16.)),
+        }
+    }
+}
+
+/// A round picture of `name`: `icon`'s picture when it has one, otherwise its initials.
+/// Decorative: what it stands beside names it.
+pub fn avatar(
+    name: &str,
+    icon: Option<IconId>,
+    size: AvatarSize,
+    sync: &Sync,
+    cx: &mut App,
+) -> AnyElement {
+    let (size, text) = size.measures();
+    let tokens = cx.tokens();
+    let held = icon.map(|icon| {
+        let store = sync.store();
+        (
+            store.icon(icon).cloned(),
+            store.missing(Missing::Icon(icon)),
+        )
+    });
+    let picture = match held {
+        None | Some((None, true)) => None,
+        Some((None, false)) => {
+            if let Some(icon) = icon {
+                sync.ensure_icon(icon);
+            }
+            Some(Seen::Reading)
+        }
+        Some((Some(record), _)) => {
+            Some(match media_url(&record.download_url, LOOPBACK_PLAIN_TEXT) {
+                Some(address) => Media::global(cx).picture(&address, cx),
+                None => {
+                    log::warn!("an icon at {} cannot be shown", record.download_url);
+                    Seen::Failed
+                }
+            })
+        }
+    };
+    match picture {
+        Some(Seen::Reading) => Skeleton::new()
+            .size(size)
+            .flex_none()
+            .rounded_full()
+            .into_any_element(),
+        Some(Seen::Ready(image)) => img(image)
+            .size(size)
+            .flex_none()
+            .rounded_full()
+            .object_fit(ObjectFit::Cover)
+            .bg(tokens.surface_sunken)
+            .into_any_element(),
+        None | Some(Seen::Failed) => div()
+            .size(size)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(tokens.accent_soft)
+            .text_color(tokens.accent_strong)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(text)
+            .line_height(text)
+            .overflow_hidden()
+            .child(initials(name))
+            .into_any_element(),
+    }
+}

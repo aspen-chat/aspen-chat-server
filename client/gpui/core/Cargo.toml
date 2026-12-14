@@ -37,6 +37,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Which way a person's text reads, as the first strong character in it says.
 unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data"] }
+# Where one character a person sees ends, as `Intl.Segmenter` finds graphemes.
+unicode-segmentation = "1.12"
 uuid = "1.16.0"
 # Lists written as the shown locale writes them, read in parts (the typing line).
 writeable = "0.6"

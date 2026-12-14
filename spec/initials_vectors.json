@@ -1,0 +1,21 @@
+{
+  "description": "The initials a round picture shows for a user or community without an icon, which the TypeScript client (src/features/communities/initials.ts) and the GPUI client (aspen_client_core::initials) both pass: the first character of the name's first and last words, each a whole extended grapheme cluster (UAX #29), upper-cased by Unicode's default case mapping; `?` for a name with no word. Words are split at white space.",
+  "cases": [
+    { "name": "Mira Okonkwo", "initials": "MO" },
+    { "name": "  ada  ", "initials": "A" },
+    { "name": "", "initials": "?" },
+    { "name": "   ", "initials": "?" },
+    { "name": "Ada Byron Lovelace", "initials": "AL" },
+    { "name": "Sam 🦊", "initials": "S🦊" },
+    { "name": "👨‍👩‍👧 family", "initials": "👨‍👩‍👧F" },
+    { "name": "🇯🇵 Tokyo", "initials": "🇯🇵T" },
+    { "name": "émile zola", "initials": "ÉZ" },
+    { "name": "émile zola", "initials": "ÉZ" },
+    { "name": "高橋 由紀", "initials": "高由" },
+    { "name": "straße", "initials": "S" },
+    { "name": "ßtraße", "initials": "SS" },
+    { "name": "مرحبا بكم", "initials": "مب" },
+    { "name": "tab\tseparated\nlines", "initials": "TL" },
+    { "name": "no break space", "initials": "NS" }
+  ]
+}

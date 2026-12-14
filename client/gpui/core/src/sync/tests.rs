@@ -34,10 +34,13 @@ const COMMUNITY: &str = "cccccccc-cccc-7ccc-8ccc-000000000009";
 struct Heard {
     statuses: RefCell<Vec<Status>>,
     arrived: RefCell<Vec<(MessageId, bool)>>,
+    topics: RefCell<Vec<Topic>>,
 }
 
 impl SyncListener for Heard {
-    fn changed(&self, _: &[Topic]) {}
+    fn changed(&self, topics: &[Topic]) {
+        self.topics.borrow_mut().extend_from_slice(topics);
+    }
 
     fn status(&self, status: Status) {
         self.statuses.borrow_mut().push(status);
@@ -152,6 +155,7 @@ fn harness(
         Rc::clone(&runtime) as Rc<dyn Runtime>,
         Rc::clone(&connector) as Rc<dyn crate::net::stream::Connector>,
         spawn,
+        Rc::new(crate::net::MemoryStorage::default()),
     )
     .unwrap();
     let heard = Rc::new(Heard::default());
@@ -200,6 +204,7 @@ fn empty(request: &Request) -> Response {
             json!({ "data": [], "included": {}, "nextCursor": null }),
         ),
         "/api/v1/users/@me/thread-follows" => json(200, json!({ "data": [] })),
+        "/api/v1/users/@me/preferences" => json(200, json!({ "values": {}, "updatedAt": null })),
         _ => problem(404, "notFound"),
     }
 }
@@ -1291,4 +1296,495 @@ fn a_file_or_icon_gone_is_marked_missing_and_a_failure_is_asked_again() {
         let attachment = format!("/api/v1/attachments/{}", attachment_id().0);
         assert_eq!(h.asked(&attachment), if missing { 1 } else { 2 }, "{code}");
     }
+}
+
+/// The deployment's answer to a read or a write of the account's preferences, holding `values`
+/// as written at `updated_at`.
+fn preferences(values: Value, updated_at: &str) -> Response {
+    json(200, json!({ "values": values, "updatedAt": updated_at }))
+}
+
+fn written_elsewhere(sequence: u64, updated_at: &str) -> Incoming {
+    event(
+        sequence,
+        json!({ "serverEvent": "userPreferencesChanged", "user": ME, "updatedAt": updated_at }),
+    )
+}
+
+#[test]
+fn account_preferences_are_read_with_the_bootstrap_and_again_only_when_written_since() {
+    let reads = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&reads);
+    let mut h = live(
+        move |request| {
+            (path(request) == "/api/v1/users/@me/preferences").then(|| {
+                counted.set(counted.get() + 1);
+                if counted.get() == 1 {
+                    preferences(json!({ "rail.order": ["a"] }), "2027-01-15T07:00:00Z")
+                } else {
+                    preferences(json!({ "rail.order": ["b", "a"] }), "2027-01-15T08:00:00Z")
+                }
+            })
+        },
+        vec![
+            // This device's own write, as held, and one older still: neither is read.
+            written_elsewhere(1, "2027-01-15T07:00:00Z"),
+            written_elsewhere(2, "2027-01-15T06:00:00Z"),
+        ],
+    );
+    assert_eq!(reads.get(), 1);
+    assert_eq!(
+        h.sync
+            .preferences()
+            .account(&crate::preferences::RAIL_ORDER),
+        ["a"]
+    );
+    assert!(
+        h.heard
+            .topics
+            .borrow()
+            .contains(&Topic::Preference("rail.order".into()))
+    );
+    h.heard.topics.borrow_mut().clear();
+    h.sync.on_event(
+        serde_json::from_value(json!({
+            "serverEvent": "userPreferencesChanged", "user": ME,
+            "updatedAt": "2027-01-15T08:00:00Z",
+        }))
+        .unwrap(),
+    );
+    h.run();
+    assert_eq!(reads.get(), 2);
+    assert_eq!(
+        h.sync
+            .preferences()
+            .account(&crate::preferences::RAIL_ORDER),
+        ["b", "a"]
+    );
+    assert_eq!(
+        *h.heard.topics.borrow(),
+        [Topic::Preference("rail.order".into())]
+    );
+    // Someone else's write is not the caller's.
+    h.sync.on_event(
+        serde_json::from_value(json!({
+            "serverEvent": "userPreferencesChanged", "user": AUTHOR,
+            "updatedAt": "2027-01-15T09:00:00Z",
+        }))
+        .unwrap(),
+    );
+    h.run();
+    assert_eq!(reads.get(), 2);
+}
+
+#[test]
+fn account_preferences_are_written_together_and_held_as_answered() {
+    let mut h = live(
+        |request| {
+            (path(request) == "/api/v1/users/@me/preferences"
+                && request.method == crate::net::Method::Patch)
+                .then(|| {
+                    preferences(
+                        json!({ "rail.order": ["folder:f"], "rail.folders": [] }),
+                        "2027-01-15T08:00:00Z",
+                    )
+                })
+        },
+        vec![],
+    );
+    let values = [
+        crate::preferences::AccountValue::new(
+            &crate::preferences::RAIL_ORDER,
+            &vec!["folder:f".to_owned()],
+        ),
+        crate::preferences::AccountValue::new(&crate::preferences::RAIL_FOLDERS, &Vec::new()),
+    ];
+    let wrote = h.pool.run_until(h.sync.set_account_preferences(&values));
+    assert!(wrote.is_ok());
+    let sent = h.requests("/api/v1/users/@me/preferences");
+    let patches: Vec<&Request> = sent
+        .iter()
+        .filter(|request| request.method == crate::net::Method::Patch)
+        .collect();
+    assert_eq!(patches.len(), 1);
+    assert_eq!(
+        body(patches[0]),
+        json!({ "rail.order": ["folder:f"], "rail.folders": [] })
+    );
+    assert_eq!(
+        h.sync
+            .preferences()
+            .account(&crate::preferences::RAIL_ORDER),
+        ["folder:f"]
+    );
+    // Its announcement, written when the answer says, reads nothing.
+    h.sync.on_event(
+        serde_json::from_value(json!({
+            "serverEvent": "userPreferencesChanged", "user": ME,
+            "updatedAt": "2027-01-15T08:00:00Z",
+        }))
+        .unwrap(),
+    );
+    h.run();
+    assert_eq!(h.requests("/api/v1/users/@me/preferences").len(), 2);
+}
+
+#[test]
+fn a_device_preference_is_told_by_its_key_and_stopping_forgets_the_accounts_alone() {
+    let mut h = live(
+        |request| {
+            (path(request) == "/api/v1/users/@me/preferences")
+                .then(|| preferences(json!({ "rail.order": ["a"] }), "2027-01-15T07:00:00Z"))
+        },
+        vec![],
+    );
+    let sizing = &crate::preferences::CHANNEL_LIST;
+    h.heard.topics.borrow_mut().clear();
+    h.sync
+        .set_device_preference(&sizing.preference, &sizing.keeping(250.));
+    assert_eq!(
+        *h.heard.topics.borrow(),
+        [Topic::Preference("layout.channelList.width".into())]
+    );
+    h.sync.stop();
+    h.run();
+    assert!(
+        h.sync
+            .preferences()
+            .account(&crate::preferences::RAIL_ORDER)
+            .is_empty()
+    );
+    assert_eq!(sizing.kept(&h.sync.preferences()), Some(250.));
+}
+
+const OTHER_COMMUNITY: &str = "cccccccc-cccc-7ccc-8ccc-00000000000a";
+const CATEGORY: &str = "cacacaca-caca-7aca-8aca-000000000001";
+
+fn channel_at(n: usize) -> String {
+    format!("aaaaaaaa-aaaa-7aaa-8aaa-{n:012}")
+}
+
+fn message_at(n: usize) -> String {
+    format!("01900000-0000-7000-8000-{n:012}")
+}
+
+fn no_content() -> Response {
+    Response {
+        status: 204,
+        headers: Vec::new(),
+        body: Vec::new(),
+    }
+}
+
+/// The caller's communities: `COMMUNITY` first and `OTHER_COMMUNITY` second, the first holding
+/// channels 1 and 2 in `CATEGORY` and 3 at its top level. Channel 1 is unread from message 2
+/// to 5, channel 2 read to its newest, message 5, and channel 3 has no read state.
+fn sidebar_answer(request: &Request) -> Option<Response> {
+    let channel = |n: usize, sort_index: i32, category: Option<&str>| {
+        record_json(
+            "channel",
+            json!({
+                "id": channel_at(n), "name": format!("c{n}"), "community": COMMUNITY,
+                "sortIndex": sort_index, "parentCategory": category,
+            }),
+        )
+    };
+    let read = |n: usize, last_read: usize| {
+        json!({
+            "channel": channel_at(n), "lastRead": message_at(last_read),
+            "lastMessage": message_at(5), "mentions": 0,
+        })
+    };
+    let membership = |community: &str, sort_index: i32| {
+        record_json(
+            "membership",
+            json!({ "community": community, "user": ME, "sortIndex": sort_index }),
+        )
+    };
+    (path(request) == "/api/v1/users/@me/communities").then(|| {
+        json(
+            200,
+            json!({
+                "data": [
+                    record_json("community", json!({ "id": COMMUNITY, "name": "First" })),
+                    record_json("community", json!({ "id": OTHER_COMMUNITY, "name": "Second" })),
+                ],
+                "included": {
+                    "channels": [
+                        channel(1, 0, Some(CATEGORY)),
+                        channel(2, 1, Some(CATEGORY)),
+                        channel(3, 0, None),
+                    ],
+                    "categories": [record_json(
+                        "category",
+                        json!({ "id": CATEGORY, "community": COMMUNITY }),
+                    )],
+                    "readStates": [read(1, 1), read(2, 5)],
+                    "userCommunities": [
+                        membership(COMMUNITY, 0),
+                        membership(OTHER_COMMUNITY, 1),
+                    ],
+                },
+            }),
+        )
+    })
+}
+
+fn nth_channel(n: usize) -> ChannelId {
+    serde_json::from_value(json!(channel_at(n))).unwrap()
+}
+
+fn nth_message(n: usize) -> MessageId {
+    serde_json::from_value(json!(message_at(n))).unwrap()
+}
+
+fn category_id() -> aspen_wire::CategoryId {
+    serde_json::from_value(json!(CATEGORY)).unwrap()
+}
+
+#[test]
+fn arranging_channels_holds_the_order_at_once_and_puts_back_a_refused_patch() {
+    let mut h = live(
+        |request| {
+            let to = path(request);
+            if request.method != crate::net::Method::Patch {
+                return sidebar_answer(request);
+            }
+            if to == format!("/api/v1/channels/{}", channel_at(3)) {
+                return Some(problem(403, "forbidden"));
+            }
+            to.starts_with("/api/v1/channels/")
+                .then(|| json(200, record_json("channel", json!({ "id": channel_at(1) }))))
+        },
+        vec![],
+    );
+    // Channel 3 moves into the category at its head, 2 stays second, and 1 goes last.
+    let arranged = h.pool.run_until(h.sync.arrange_channels(
+        &[nth_channel(3), nth_channel(2), nth_channel(1)],
+        Some(category_id()),
+    ));
+    assert!(arranged.is_err());
+    let patched = |n: usize| h.requests(&format!("/api/v1/channels/{}", channel_at(n)));
+    assert_eq!(patched(2).len(), 0);
+    assert_eq!(body(&patched(1)[0]), json!({ "sortIndex": 2 }));
+    assert_eq!(
+        body(&patched(3)[0]),
+        json!({ "sortIndex": 0, "parentCategory": CATEGORY })
+    );
+    let store = h.sync.store();
+    let first = store.channel(nth_channel(1)).unwrap();
+    assert_eq!(
+        (first.sort_index, first.parent_category),
+        (2, Some(category_id()))
+    );
+    // The refused move is put back where the deployment still has it.
+    let third = store.channel(nth_channel(3)).unwrap();
+    assert_eq!((third.sort_index, third.parent_category), (0, None));
+}
+
+#[test]
+fn reordering_communities_patches_those_moved_and_puts_back_a_refused_one() {
+    let refused = format!("/api/v1/communities/{COMMUNITY}/members/@me");
+    let mut h = live(
+        move |request| {
+            if request.method != crate::net::Method::Patch {
+                return sidebar_answer(request);
+            }
+            Some(if path(request) == refused {
+                problem(403, "forbidden")
+            } else {
+                json(
+                    200,
+                    record_json(
+                        "membership",
+                        json!({ "community": OTHER_COMMUNITY, "user": ME, "sortIndex": 0 }),
+                    ),
+                )
+            })
+        },
+        vec![],
+    );
+    let other: CommunityId = serde_json::from_value(json!(OTHER_COMMUNITY)).unwrap();
+    assert_eq!(h.sync.store().community_order(other), 1);
+    let reordered = h
+        .pool
+        .run_until(h.sync.reorder_communities(&[other, community_id()]));
+    assert!(reordered.is_err());
+    let sent = h.requests(&format!(
+        "/api/v1/communities/{OTHER_COMMUNITY}/members/@me"
+    ));
+    assert_eq!(body(&sent[0]), json!({ "sortIndex": 0 }));
+    assert_eq!(h.sync.store().community_order(other), 0);
+    assert_eq!(h.sync.store().community_order(community_id()), 0);
+    // Arranged again as it already is, nothing is sent.
+    let before = h.script.sent.borrow().len();
+    assert!(
+        h.pool
+            .run_until(h.sync.reorder_communities(&[other]))
+            .is_ok()
+    );
+    assert_eq!(h.script.sent.borrow().len(), before);
+}
+
+#[test]
+fn marking_unread_from_a_message_moves_back_at_once_and_a_refusal_lets_go() {
+    let refused = format!("/api/v1/channels/{}/read-states/@me", channel_at(2));
+    let mut h = live(
+        move |request| {
+            let to = path(request);
+            if !to.ends_with("/read-states/@me") {
+                return sidebar_answer(request);
+            }
+            Some(match request.method {
+                crate::net::Method::Put if to == refused => problem(403, "forbidden"),
+                crate::net::Method::Put => no_content(),
+                _ => json(
+                    200,
+                    json!({
+                        "channel": channel_at(2), "lastRead": message_at(5),
+                        "lastMessage": message_at(5), "mentions": 0,
+                    }),
+                ),
+            })
+        },
+        vec![],
+    );
+    // A read of channel 1 not yet reported would undo the marking, so it is dropped.
+    h.sync.mark_read(nth_channel(1), nth_message(4));
+    let marked = h
+        .pool
+        .run_until(h.sync.mark_unread(nth_channel(1), Some(nth_message(3))));
+    assert!(marked.is_ok());
+    {
+        let store = h.sync.store();
+        let state = store.read_state(nth_channel(1)).unwrap();
+        // Just before message 3, whose id here is one past message 2's.
+        assert_eq!(state.last_read, nth_message(2));
+        assert_eq!(state.last_message, Some(nth_message(5)));
+        assert!(store.unread(nth_channel(1)) && store.unread_held(nth_channel(1)));
+    }
+    let sent = h.requests(&format!(
+        "/api/v1/channels/{}/read-states/@me",
+        channel_at(1)
+    ));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(body(&sent[0]), json!({ "unreadFrom": message_at(3) }));
+    h.sync.flush_reads();
+    h.run();
+    assert_eq!(
+        h.requests(&format!(
+            "/api/v1/channels/{}/read-states/@me",
+            channel_at(1)
+        ))
+        .len(),
+        1
+    );
+
+    let refused = h.pool.run_until(h.sync.mark_unread(nth_channel(2), None));
+    assert!(refused.is_err());
+    h.run();
+    let store = h.sync.store();
+    assert!(!store.unread_held(nth_channel(2)));
+    assert!(!store.unread(nth_channel(2)));
+    let to_two = h.requests(&format!(
+        "/api/v1/channels/{}/read-states/@me",
+        channel_at(2)
+    ));
+    assert_eq!(body(&to_two[0]), json!({ "unreadNewest": true }));
+    assert_eq!(to_two.len(), 2, "the refusal reads the state back");
+}
+
+#[test]
+fn marking_channels_read_reports_the_unread_alone_together() {
+    let mut h = live(
+        |request| {
+            if path(request) == "/api/v1/users/@me/read-states" {
+                return Some(no_content());
+            }
+            sidebar_answer(request)
+        },
+        vec![],
+    );
+    let marked = h.pool.run_until(h.sync.mark_channels_read(&[
+        nth_channel(1),
+        nth_channel(2),
+        nth_channel(3),
+    ]));
+    assert!(marked.is_ok());
+    let sent = h.requests("/api/v1/users/@me/read-states");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        body(&sent[0]),
+        json!({ "positions": [{ "channel": channel_at(1), "lastRead": message_at(5) }] })
+    );
+    assert!(!h.sync.store().unread(nth_channel(1)));
+}
+
+#[test]
+fn folding_a_category_and_every_category_puts_and_opening_deletes() {
+    let mut h = live(
+        |request| {
+            let to = path(request);
+            if !to.contains("collapses") {
+                return None;
+            }
+            Some(match request.method {
+                crate::net::Method::Put if to.starts_with("/api/v1/categories/") => json(
+                    201,
+                    json!({ "category": CATEGORY, "collapsedAt": SERVER_TIME }),
+                ),
+                crate::net::Method::Put => json(200, json!({ "categories": [] })),
+                _ => no_content(),
+            })
+        },
+        vec![],
+    );
+    let one = format!("/api/v1/categories/{CATEGORY}/collapses/@me");
+    let all = format!("/api/v1/communities/{COMMUNITY}/category-collapses/@me");
+    for collapsed in [true, false] {
+        let folded = h
+            .pool
+            .run_until(h.sync.set_category_collapsed(category_id(), collapsed));
+        assert!(folded.is_ok(), "{folded:?}");
+        let folded = h.pool.run_until(
+            h.sync
+                .set_all_categories_collapsed(community_id(), collapsed),
+        );
+        assert!(folded.is_ok(), "{folded:?}");
+    }
+    let methods = |to: &str| {
+        h.requests(to)
+            .iter()
+            .map(|request| request.method)
+            .collect::<Vec<_>>()
+    };
+    let put_then_delete = [crate::net::Method::Put, crate::net::Method::Delete];
+    assert_eq!(methods(&one), put_then_delete);
+    assert_eq!(methods(&all), put_then_delete);
+}
+
+#[test]
+fn an_icon_is_read_once_and_one_the_deployment_lacks_is_missing() {
+    const HELD: &str = "1c0e1c0e-1c0e-71c0-81c0-000000000001";
+    const GONE: &str = "1c0e1c0e-1c0e-71c0-81c0-000000000002";
+    let mut h = live(
+        |request| {
+            (path(request) == format!("/api/v1/icons/{HELD}"))
+                .then(|| json(200, record_json("icon", json!({ "id": HELD }))))
+        },
+        vec![],
+    );
+    let held: aspen_wire::IconId = serde_json::from_value(json!(HELD)).unwrap();
+    let gone: aspen_wire::IconId = serde_json::from_value(json!(GONE)).unwrap();
+    h.sync.ensure_icon(held);
+    h.sync.ensure_icon(held);
+    h.sync.ensure_icon(gone);
+    h.run();
+    h.sync.ensure_icon(held);
+    h.sync.ensure_icon(gone);
+    h.run();
+    assert_eq!(h.asked(&format!("/api/v1/icons/{HELD}")), 1);
+    assert_eq!(h.asked(&format!("/api/v1/icons/{GONE}")), 1);
+    assert!(h.sync.store().icon(held).is_some());
+    assert!(h.sync.store().missing(Missing::Icon(gone)));
 }

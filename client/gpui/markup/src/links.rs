@@ -376,3 +376,81 @@ pub fn named_invite(href: &str) -> Option<(String, String)> {
     };
     Some((code, domain))
 }
+
+/// The link to share for a channel (`channelUrl`): its route in the app, on the deployment's
+/// address `base_url`. `community` is `None` for a DM. `None` when `base_url` is no address.
+pub fn channel_url(base_url: &str, community: Option<&str>, channel: &str) -> Option<String> {
+    Some(
+        Url::parse(base_url)
+            .ok()?
+            .join(&channel_path(community, channel))
+            .ok()?
+            .into(),
+    )
+}
+
+/// The link to share for a message (`messageUrl`), as [`channel_url`] makes a channel's.
+pub fn message_url(
+    base_url: &str,
+    community: Option<&str>,
+    channel: &str,
+    message: &str,
+) -> Option<String> {
+    let path = format!("{}/messages/{message}", channel_path(community, channel));
+    Some(Url::parse(base_url).ok()?.join(&path).ok()?.into())
+}
+
+fn channel_path(community: Option<&str>, channel: &str) -> String {
+    match community {
+        Some(community) => format!("/communities/{community}/channels/{channel}"),
+        None => format!("/dms/{channel}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COMMUNITY: &str = "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f";
+    const CHANNEL: &str = "01a0da3e-2ad6-7371-aa93-f00b2c6d541e";
+    const MESSAGE: &str = "01a0dbf0-e813-7371-9e7c-86ae12110432";
+
+    fn place(community: Option<&str>) -> Place {
+        Place {
+            community: community.map(str::to_owned),
+            channel: CHANNEL.to_owned(),
+        }
+    }
+
+    fn read_back(link: Option<String>) -> Option<SelfRoute> {
+        let hosts = KnownHosts {
+            home: vec!["chat.example".to_owned(), "localhost:8000".to_owned()],
+            foreign: Vec::new(),
+        };
+        let target = self_link(&link?, &hosts)?;
+        assert_eq!(target.domain, None);
+        Some(target.route)
+    }
+
+    #[test]
+    fn channel_and_message_links_are_read_back_as_they_are_made() {
+        for base in ["https://chat.example", "http://localhost:8000/"] {
+            for community in [Some(COMMUNITY), None] {
+                assert_eq!(
+                    read_back(channel_url(base, community, CHANNEL)),
+                    Some(SelfRoute::Channel {
+                        place: place(community)
+                    })
+                );
+                assert_eq!(
+                    read_back(message_url(base, community, CHANNEL, MESSAGE)),
+                    Some(SelfRoute::Message {
+                        place: place(community),
+                        message: MESSAGE.to_owned()
+                    })
+                );
+            }
+        }
+        assert_eq!(channel_url("not an address", None, CHANNEL), None);
+    }
+}

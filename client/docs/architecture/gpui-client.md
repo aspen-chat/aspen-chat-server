@@ -59,19 +59,30 @@ the other's files or both run the same vectors.
   `icons::tests` read the TypeScript sources and fail when the icons it imports or draws, the ones
   it mirrors in right-to-left text (`Icon::mirrored_in_rtl`), or its Phosphor release differ from
   the manifest.
+- **The preferences.** `core::preferences` keeps the TypeScript client's `PreferenceStore` keys, in
+  its shapes and under its storage prefix, so either client reads what the other wrote: the account
+  scope on the deployment, read with the bootstrap and again on `userPreferencesChanged` when that
+  is newer than what is held, and the device scope in the profile's storage. Every preference it
+  defines, its storage prefix, the folder tints, and the channel list's sizing are in
+  `spec/preference_vectors.json`, which each client's definitions are tested against.
 - **The vectors.** Each file in `spec/` below is run by a test on each side, so neither changes what
   it does without the other:
 
-  | Vectors                                         | The GPUI client                 | The TypeScript client                                                                                 |
-  | ----------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------- |
-  | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`   | `packages/protocol/test/storeVectors.test.ts`                                                         |
-  | `spec/markup/`                                  | `markup/tests/vectors.rs`       | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
-  | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`       | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
-  | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`       | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
-  | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`          | `packages/app/src/api/ageGate.test.ts`                                                                |
-  | `spec/typing_sentence_vectors.json`             | `core/src/composer/typing.rs`   | `packages/app/src/features/messages/typingSentence.test.ts`                                           |
-  | `spec/emoticon_vectors.json`                    | `app/src/composer/emoticons.rs` | `packages/app/src/features/emoji/emoticons.test.ts`                                                   |
-  | `spec/media_vectors.json`                       | `core/src/media/tests.rs`       | `packages/app/src/features/messages/mediaVectors.test.ts`                                             |
+  | Vectors                                         | The GPUI client                  | The TypeScript client                                                                                 |
+  | ----------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
+  | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`    | `packages/protocol/test/storeVectors.test.ts`                                                         |
+  | `spec/markup/`                                  | `markup/tests/vectors.rs`        | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
+  | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`        | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
+  | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`        | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
+  | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`           | `packages/app/src/api/ageGate.test.ts`                                                                |
+  | `spec/typing_sentence_vectors.json`             | `core/src/composer/typing.rs`    | `packages/app/src/features/messages/typingSentence.test.ts`                                           |
+  | `spec/emoticon_vectors.json`                    | `app/src/composer/emoticons.rs`  | `packages/app/src/features/emoji/emoticons.test.ts`                                                   |
+  | `spec/media_vectors.json`                       | `core/src/media/tests.rs`        | `packages/app/src/features/messages/mediaVectors.test.ts`                                             |
+  | `spec/rail_order_vectors.json`                  | `core/src/rail.rs`               | `packages/app/src/features/communities/railOrder.test.ts`                                             |
+  | `spec/reorder_vectors.json`                     | `core/src/reorder.rs`            | `packages/app/src/features/layout/reorder.test.ts`                                                    |
+  | `spec/initials_vectors.json`                    | `core/src/initials.rs`           | `packages/app/src/features/communities/initials.test.ts`                                              |
+  | `spec/landing_vectors.json`                     | `core/src/channel_list/tests.rs` | `packages/app/src/features/channels/landing.test.ts`                                                  |
+  | `spec/preference_vectors.json`                  | `core/src/preferences.rs`        | `packages/app/src/features/layout/preferenceVectors.test.ts`                                          |
 
 ## What a message shows besides its text
 
@@ -101,6 +112,40 @@ What differs from the TypeScript client:
   its picture over them and reads the line out with its `:name:`.
 - **The web build** decodes on the page's one thread, and reads files from a storage that must
   answer the page's origin with CORS.
+
+## The sidebar
+
+`app/src/home/` draws the community rail, the channel list, and the heads of both panes; what they
+decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the vectors above.
+
+- **The rail** is arranged by the `rail.order` and `rail.folders` account preferences, so it looks
+  the same on every device and in both clients. A drag or Alt+Up and Alt+Down moves a community or a
+  folder (`rail::move_in_rail`, `rail::step_in_rail`); a move between the user's own communities
+  also writes the deployment's order of them (`reorderCommunities`), as the TypeScript client does.
+  A folder's menu renames, tints, and ungroups it. Until the preferences answer, the rail shows the
+  move it asked for, so a drop does not spring back while it is written.
+- **Community pictures** are read and kept by `app::media`, the cache a message's pictures use, with
+  a skeleton while one is on its way and the community's initials when it has none.
+- **The channel list** is the deployment's order of channels and categories. A drag, or Alt+Up and
+  Alt+Down on a row, writes it with `arrangeChannels` for a holder of Manage channels. Categories
+  fold through the deployment's collapses, so a fold follows the user between devices. Each row is
+  named for assistive technology with what it shows (unread, muted, its tags).
+- **Menus.** A channel's and a category's menu open from a right click, Shift+F10, and a button on
+  the row named for it. Each row is wrapped in an element of its own that holds its menu
+  (`home::with_menu`), since the row itself is registered for UI queries (`test_support`), which
+  leaves it unstyleable.
+- **Keys.** Up, Down, Home, and End move between the rows of a list (the rail, and each category's
+  channels), each list one stop of the Tab key at its chosen row; Alt with Up or Down moves the row,
+  across the end of its category into the next.
+- **The channel list's width** is a device preference (`CHANNEL_LIST`), set by dragging its edge or
+  from the keyboard on the edge, whose arrows follow the reading direction.
+- **Right to left**, every row and pane mirrors, through gpui-kit's `LayoutDirection` and its
+  logical spacing (`LogicalStyledExt`).
+- **The foot.** The user bar at the sidebar's foot is as tall as a channel's foot at rest, so the
+  rules over them meet in one line; both are drawn from `app::foot`'s dimensions.
+
+`app/examples/sidebar.rs` drives all of this headlessly against a deployment, checks what each
+change leaves there, and saves a screen of each state.
 
 ## Forks
 
