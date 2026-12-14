@@ -3,6 +3,7 @@
 
 use crate::net::stream::{Connected, Connector, Incoming, Outgoing};
 use crate::net::{PuzzleSolver, Request, Response, Runtime, Transport, Unanswered};
+use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt, StreamExt};
 use std::cell::{Cell, RefCell};
@@ -70,12 +71,14 @@ pub fn path(request: &Request) -> String {
 }
 
 /// Notes each wait; its clock stands at `now` and its chance at `random`. Waits end at once
-/// unless `waits_end` is false, when they never do.
+/// unless `waits_end` is false, when each lasts until the test ends it (`end_waits`).
 pub struct TestRuntime {
     pub now: Cell<i64>,
     pub random: Cell<f64>,
     pub waits_end: Cell<bool>,
     pub slept: RefCell<Vec<Duration>>,
+    /// The waits begun while `waits_end` was false and not yet ended, in the order begun.
+    waiting: RefCell<Vec<(Duration, oneshot::Sender<()>)>>,
 }
 
 impl TestRuntime {
@@ -85,7 +88,36 @@ impl TestRuntime {
             random: Cell::new(random),
             waits_end: Cell::new(true),
             slept: RefCell::default(),
+            waiting: RefCell::default(),
         })
+    }
+
+    /// The waits under way: begun, not ended, and not given up by whoever began them.
+    pub fn waiting(&self) -> Vec<Duration> {
+        self.waiting
+            .borrow()
+            .iter()
+            .filter(|(_, wait)| !wait.is_canceled())
+            .map(|(duration, _)| *duration)
+            .collect()
+    }
+
+    /// Ends every wait under way that is `duration` long, and answers how many there were.
+    pub fn end_waits(&self, duration: Duration) -> usize {
+        let ending: Vec<oneshot::Sender<()>> = {
+            let mut waiting = self.waiting.borrow_mut();
+            waiting.retain(|(_, wait)| !wait.is_canceled());
+            let (ending, left) = std::mem::take(&mut *waiting)
+                .into_iter()
+                .partition(|(length, _)| *length == duration);
+            *waiting = left;
+            ending.into_iter().map(|(_, wait)| wait).collect()
+        };
+        let ended = ending.len();
+        for wait in ending {
+            let _ = wait.send(());
+        }
+        ended
     }
 }
 
@@ -93,10 +125,17 @@ impl Runtime for TestRuntime {
     fn sleep(&self, duration: Duration) -> LocalBoxFuture<'static, ()> {
         self.slept.borrow_mut().push(duration);
         if self.waits_end.get() {
-            futures::future::ready(()).boxed_local()
-        } else {
-            futures::future::pending().boxed_local()
+            return futures::future::ready(()).boxed_local();
         }
+        let (end, ended) = oneshot::channel();
+        self.waiting.borrow_mut().push((duration, end));
+        // A wait the test never ends lasts for ever, as one the runtime is dropped with does.
+        ended
+            .then(|ended| match ended {
+                Ok(()) => futures::future::ready(()).boxed_local(),
+                Err(_) => futures::future::pending().boxed_local(),
+            })
+            .boxed_local()
     }
 
     fn now_ms(&self) -> i64 {

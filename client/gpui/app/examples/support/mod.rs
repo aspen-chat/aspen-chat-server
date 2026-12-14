@@ -152,3 +152,9 @@ pub fn read_position(io: &Io, origin: &str, name: &str, channel: ChannelId) -> M
         .expect("reading the read position")
         .last_read
 }
+
+/// The welcome the signed-out screens show the deployment at `origin`, as its profile reads now.
+pub fn welcome(io: &Io, origin: &str) -> String {
+    let profile = block_on(client(io, origin).deployment_profile()).expect("reading the profile");
+    aspen_client_core::signed_out::welcome_text(profile.display_name.as_deref())
+}

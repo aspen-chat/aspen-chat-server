@@ -1,18 +1,24 @@
 use super::*;
+use crate::mana::ChannelMana;
 use crate::net::stream::Incoming;
 use crate::net::{
     ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, Request, Response, Session,
     SessionStore,
 };
+use crate::store::HeldPlace;
 use crate::testing::{
     Connection, Script, Scripted, ScriptedTransport, Solved, TestRuntime, json, path, problem,
     record, record_json,
 };
+use aspen_client_api::HeldMessageId;
+use aspen_wire::event_stream::ClientMessage;
 use aspen_wire::message_enum::Community;
 use aspen_wire::message_enum::server_event::CommunityEvent;
+use aspen_wire::user::PresenceOverride;
 use futures::executor::LocalPool;
 use futures::task::LocalSpawnExt;
 use serde_json::{Value, json};
+use std::cell::Cell;
 
 const ORIGIN: &str = "https://chat.example.org";
 /// 2027-01-15T08:00:00Z, which every `ready` here names as the server's time too.
@@ -48,6 +54,7 @@ struct Harness {
     script: Rc<Script>,
     runtime: Rc<TestRuntime>,
     heard: Rc<Heard>,
+    connector: Rc<Scripted>,
 }
 
 impl Harness {
@@ -62,6 +69,47 @@ impl Harness {
             .iter()
             .filter(|sent| *sent == path)
             .count()
+    }
+
+    /// The requests that went to `path`, in the order answered.
+    fn requests(&self, to: &str) -> Vec<Request> {
+        self.script
+            .sent
+            .borrow()
+            .iter()
+            .filter(|request| path(request) == to)
+            .cloned()
+            .collect()
+    }
+
+    /// What this client told the stream on its latest connection, past identifying itself.
+    fn told(&self) -> Vec<ClientMessage> {
+        let connections = self.connector.sent.borrow();
+        let Some(latest) = connections.last() else {
+            return Vec::new();
+        };
+        latest
+            .0
+            .borrow()
+            .iter()
+            .map(|text| serde_json::from_str(text).unwrap())
+            .filter(|told| !matches!(told, ClientMessage::Identify { .. }))
+            .collect()
+    }
+
+    /// Forgets what the latest connection was told so far.
+    fn forget_told(&self) {
+        if let Some(latest) = self.connector.sent.borrow().last() {
+            latest.0.borrow_mut().clear();
+        }
+    }
+
+    /// Advances the device's clock by `ms`, then ends the waits `wait` long and lets what they
+    /// held run.
+    fn pass(&mut self, ms: i64, wait: Duration) {
+        self.runtime.now.set(self.runtime.now.get() + ms);
+        assert!(self.runtime.end_waits(wait) > 0, "nothing waited {wait:?}");
+        self.run();
     }
 }
 
@@ -98,10 +146,11 @@ fn harness(
     let pool = LocalPool::new();
     let spawner = pool.spawner();
     let spawn: Spawn = Rc::new(move |work| spawner.spawn_local(work).unwrap());
+    let connector = Scripted::new(connections);
     let sync = Sync::new(
         client,
         Rc::clone(&runtime) as Rc<dyn Runtime>,
-        Scripted::new(connections),
+        Rc::clone(&connector) as Rc<dyn crate::net::stream::Connector>,
         spawn,
     )
     .unwrap();
@@ -113,13 +162,35 @@ fn harness(
         script,
         runtime,
         heard,
+        connector,
     }
 }
 
-/// A deployment where the caller belongs to nothing, follows nothing, and blocks no one; it
-/// has no admin read or profile to give.
+/// A sync gone live on a connection that heard `frames` after its replay, and stays open.
+fn live(
+    respond: impl Fn(&Request) -> Option<Response> + 'static,
+    frames: Vec<Incoming>,
+) -> Harness {
+    let mut heard = vec![ready(true, None), caught_up()];
+    heard.extend(frames);
+    let mut h = harness(respond, vec![Connection::open(heard)]);
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live);
+    h
+}
+
+/// A deployment where the caller belongs to nothing, follows nothing, holds nothing back, and
+/// blocks no one, with the built-in limits; it has no admin read to give, and no plugins.
 fn empty(request: &Request) -> Response {
     match path(request).as_str() {
+        "/api/v1/deployment" => json(
+            200,
+            json!({
+                "displayName": "Gardeners", "icon": null, "webClientUrl": ORIGIN,
+                "limits": aspen_wire::limits::LIMITS,
+            }),
+        ),
         "/api/v1/users/@me" => json(200, record_json("user", json!({ "id": ME }))),
         "/api/v1/users/@me/communities" | "/api/v1/users/@me/blocks" => {
             json(200, json!({ "data": [], "included": {} }))
@@ -378,4 +449,641 @@ fn stopping_forgets_what_is_held_and_a_read_left_behind_writes_nothing() {
     h.run();
     assert_eq!(h.sync.status(), Status::Stopped);
     assert!(h.sync.store().me().is_none());
+}
+
+fn ephemeral(event: Value) -> Incoming {
+    Incoming::Text(json!({ "type": "ephemeral", "event": event }).to_string())
+}
+
+fn channel_n(n: usize) -> ChannelId {
+    serde_json::from_value(json!(format!("aaaaaaaa-aaaa-7aaa-8aaa-{n:012x}"))).unwrap()
+}
+
+fn user_id(id: &str) -> UserId {
+    serde_json::from_value(json!(id)).unwrap()
+}
+
+fn typing(user: &str, typing: bool) -> Incoming {
+    ephemeral(json!({ "type": "typing", "channelId": CHANNEL, "userId": user, "typing": typing }))
+}
+
+fn the_query(request: &Request, name: &str) -> Option<String> {
+    url::Url::parse(&request.url)
+        .unwrap()
+        .query_pairs()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.into_owned())
+}
+
+fn body(request: &Request) -> Value {
+    serde_json::from_slice(request.body.as_deref().unwrap_or(b"null")).unwrap()
+}
+
+const POLL: &str = "b0b0b0b0-b0b0-7b0b-8b0b-000000000001";
+const HELD: &str = "4e4e4e4e-4e4e-74e4-84e4-000000000001";
+const MESSAGE: &str = "01900000-0000-7000-8000-000000000001";
+
+fn poll_id() -> PollId {
+    serde_json::from_value(json!(POLL)).unwrap()
+}
+
+fn message_id() -> MessageId {
+    serde_json::from_value(json!(MESSAGE)).unwrap()
+}
+
+#[test]
+fn typing_is_said_at_most_every_refresh_and_stopped_only_where_it_was_said() {
+    let h = live(|_| None, vec![]);
+    h.forget_told();
+    let channel = channel_id();
+    h.sync.note_typing(channel);
+    h.runtime.now.set(NOW + TYPING_REFRESH_MS - 1);
+    h.sync.note_typing(channel);
+    h.runtime.now.set(NOW + TYPING_REFRESH_MS);
+    h.sync.note_typing(channel);
+    h.sync.stop_typing(channel);
+    h.sync.stop_typing(channel);
+    h.sync.stop_typing(channel_n(2));
+    let typing = ClientMessage::Typing {
+        channel_id: channel,
+    };
+    assert_eq!(
+        h.told(),
+        vec![
+            typing.clone(),
+            typing,
+            ClientMessage::StoppedTyping {
+                channel_id: channel
+            },
+        ]
+    );
+}
+
+#[test]
+fn typing_notices_turned_off_say_the_caller_stopped_and_keep_quiet_until_on() {
+    let h = live(|_| None, vec![]);
+    h.forget_told();
+    let channel = channel_id();
+    h.sync.note_typing(channel);
+    h.sync.set_typing_notices(false);
+    h.runtime.now.set(NOW + TYPING_REFRESH_MS);
+    h.sync.note_typing(channel);
+    h.sync.set_typing_notices(true);
+    h.sync.note_typing(channel);
+    let typing = ClientMessage::Typing {
+        channel_id: channel,
+    };
+    assert_eq!(
+        h.told(),
+        vec![
+            typing.clone(),
+            ClientMessage::StoppedTyping {
+                channel_id: channel
+            },
+            typing,
+        ]
+    );
+}
+
+#[test]
+fn the_channels_shown_are_told_latest_first_up_to_the_limit_until_the_last_view_goes() {
+    let h = live(|_| None, vec![]);
+    let limit = aspen_wire::limits::LIMITS.viewing_channels as usize;
+    let mut views: Vec<Viewing> = (1..=limit + 1)
+        .map(|n| h.sync.watch_typing(channel_n(n)))
+        .collect();
+    let latest_first = |from: usize, to: usize| ClientMessage::Viewing {
+        channel_ids: (from..=to).rev().map(channel_n).collect(),
+    };
+    assert_eq!(h.told().last(), Some(&latest_first(2, limit + 1)));
+    // Shown twice, the newest stays shown until both let go.
+    let again = h.sync.watch_typing(channel_n(limit + 1));
+    views.pop();
+    assert_eq!(h.told().last(), Some(&latest_first(2, limit + 1)));
+    drop(again);
+    assert_eq!(h.told().last(), Some(&latest_first(1, limit)));
+}
+
+#[test]
+fn the_channels_shown_outlast_a_stop_and_are_told_to_each_new_connection() {
+    let mut h = harness(
+        |_| None,
+        vec![
+            Connection::open(vec![ready(true, None), caught_up()]),
+            Connection::open(vec![ready(true, None), caught_up()]),
+        ],
+    );
+    let _shown = h.sync.watch_typing(channel_id());
+    let shown = ClientMessage::Viewing {
+        channel_ids: vec![channel_id()],
+    };
+    h.sync.start();
+    h.run();
+    assert!(h.told().contains(&shown));
+    h.sync.stop();
+    h.run();
+    h.sync.start();
+    h.run();
+    assert_eq!(h.connector.sent.borrow().len(), 2);
+    assert!(h.told().contains(&shown));
+}
+
+#[test]
+fn others_typing_is_shown_until_it_runs_out() {
+    let mut h = live(|_| None, vec![typing(AUTHOR, true)]);
+    assert_eq!(h.sync.store().typers(channel_id()), vec![user_id(AUTHOR)]);
+    h.pass(
+        TYPING_EXPIRY_MS,
+        Duration::from_millis(TYPING_EXPIRY_MS as u64),
+    );
+    assert!(h.sync.store().typers(channel_id()).is_empty());
+}
+
+#[test]
+fn others_stopping_typing_is_shown_at_once() {
+    let h = live(|_| None, vec![typing(AUTHOR, true), typing(AUTHOR, false)]);
+    assert!(h.sync.store().typers(channel_id()).is_empty());
+}
+
+#[test]
+fn a_lost_connection_forgets_who_was_typing_and_every_channels_mana() {
+    let mut h = harness(
+        |_| None,
+        vec![Connection::ending(vec![
+            ready(true, None),
+            caught_up(),
+            typing(AUTHOR, true),
+            ephemeral(json!({
+                "type": "mana", "channelId": CHANNEL, "level": 0, "max": 10, "recharge": 1,
+                "at": SERVER_TIME, "queued": false,
+            })),
+        ])],
+    );
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Reconnecting);
+    assert!(h.sync.store().typers(channel_id()).is_empty());
+    assert!(h.sync.store().mana(channel_id()).is_none());
+}
+
+#[test]
+fn mana_is_timed_by_the_device_and_ordered_by_the_server() {
+    let h = live(
+        |_| None,
+        vec![ephemeral(json!({
+            "type": "mana", "channelId": CHANNEL, "level": -500, "max": 10, "recharge": 1,
+            "at": "2027-01-15T07:59:00Z", "queued": true,
+        }))],
+    );
+    assert_eq!(
+        h.sync.store().mana(channel_id()).copied(),
+        Some(ChannelMana {
+            level: -500,
+            max: 10,
+            recharge: 1,
+            at: NOW,
+            server_at: NOW - 60_000,
+            queued: true,
+        })
+    );
+}
+
+#[test]
+fn the_first_whole_read_of_presence_waits_for_the_watch_to_be_taken_up() {
+    let mut h = live(|_| None, vec![]);
+    let watched = ClientMessage::WatchPresence {
+        user_ids: vec![user_id(ME)],
+    };
+    assert!(h.told().contains(&watched));
+    assert_eq!(h.asked("/api/v1/users/statuses"), 0);
+    h.sync.on_ephemeral(EphemeralEvent::PresenceWatching);
+    h.run();
+    let read = h.requests("/api/v1/users/statuses");
+    assert_eq!(read.len(), 1);
+    assert_eq!(the_query(&read[0], "ids").as_deref(), Some(ME));
+    assert!(h.runtime.waiting().contains(&PRESENCE_POLL));
+}
+
+#[test]
+fn a_watch_never_taken_up_is_sent_again_and_everyone_read_anyway() {
+    let mut h = live(|_| None, vec![]);
+    let watched = ClientMessage::WatchPresence {
+        user_ids: vec![user_id(ME)],
+    };
+    let watches = |h: &Harness| h.told().iter().filter(|told| **told == watched).count();
+    assert_eq!(watches(&h), 1);
+    h.pass(
+        WATCH_ACK_TIMEOUT_MS,
+        Duration::from_millis(WATCH_ACK_TIMEOUT_MS as u64),
+    );
+    assert_eq!(watches(&h), 2);
+    assert_eq!(h.asked("/api/v1/users/statuses"), 1);
+}
+
+#[test]
+fn whom_to_watch_is_told_again_once_what_it_follows_settles() {
+    let mut h = live(|_| None, vec![event(1, community_created())]);
+    h.forget_told();
+    // The community arrived; its members are read with it, and the caller is still first.
+    h.pass(0, live::WATCH_SETTLE);
+    assert!(h.told().is_empty(), "the same list is not sent twice");
+    assert!(
+        h.runtime
+            .waiting()
+            .iter()
+            .all(|wait| *wait != live::WATCH_SETTLE)
+    );
+}
+
+/// What happens while a request is on its way, run as the deployment answers it.
+type Meanwhile = Box<dyn FnOnce()>;
+
+#[test]
+fn a_channels_online_count_is_read_when_shown_and_a_count_told_since_wins() {
+    let presence = format!("/api/v1/channels/{CHANNEL}/presence");
+    let during: Rc<RefCell<Option<Meanwhile>>> = Rc::default();
+    let hook = Rc::clone(&during);
+    let answered = presence.clone();
+    let mut h = live(
+        move |request| {
+            (path(request) == answered).then(|| {
+                if let Some(meanwhile) = hook.borrow_mut().take() {
+                    meanwhile();
+                }
+                json(200, json!({ "online": 3 }))
+            })
+        },
+        vec![],
+    );
+    let watch = h.sync.watch_channel_presence(channel_id());
+    h.run();
+    assert_eq!(h.sync.store().channel_online(channel_id()), Some(3));
+    drop(watch);
+    let (sync, runtime) = (h.sync.clone(), Rc::clone(&h.runtime));
+    *during.borrow_mut() = Some(Box::new(move || {
+        runtime.now.set(NOW + 1_000);
+        sync.on_ephemeral(EphemeralEvent::ChannelOnline {
+            channel_id: channel_id(),
+            online: 7,
+        });
+    }));
+    let _watch = h.sync.watch_channel_presence(channel_id());
+    h.run();
+    assert_eq!(h.asked(&presence), 2);
+    assert_eq!(h.sync.store().channel_online(channel_id()), Some(7));
+}
+
+#[test]
+fn a_chosen_presence_read_at_bootstrap_ends_on_the_servers_clock_and_reads_the_caller_again() {
+    let mut h = live(
+        |request| {
+            (path(request) == "/api/v1/users/@me/presence-override").then(|| {
+                json(
+                    200,
+                    json!({ "presenceOverride": "away", "until": "2027-01-15T08:01:30Z" }),
+                )
+            })
+        },
+        vec![],
+    );
+    assert_eq!(
+        h.sync
+            .store()
+            .chosen_presence()
+            .map(|chosen| chosen.presence_override),
+        Some(PresenceOverride::Away)
+    );
+    // Ninety seconds away, waited for a minute at a time.
+    h.pass(60_000, live::LONGEST_CLOCK_WAIT);
+    assert!(h.sync.store().chosen_presence().is_some());
+    h.pass(30_000, Duration::from_secs(30));
+    assert!(h.sync.store().chosen_presence().is_none());
+    let read = h.requests("/api/v1/users/statuses");
+    assert_eq!(read.len(), 1);
+    assert_eq!(the_query(&read[0], "ids").as_deref(), Some(ME));
+}
+
+#[test]
+fn choosing_a_presence_holds_it_at_once() {
+    let mut h = live(
+        |request| {
+            (path(request) == "/api/v1/users/@me/presence-override").then(|| {
+                if request.method == crate::net::Method::Put {
+                    json(
+                        200,
+                        json!({ "presenceOverride": "doNotDisturb", "until": null }),
+                    )
+                } else {
+                    problem(404, "notFound")
+                }
+            })
+        },
+        vec![],
+    );
+    let chose = h.pool.run_until(h.sync.set_chosen_presence(
+        Some(PresenceOverride::DoNotDisturb),
+        Some(Duration::from_secs(3600)),
+    ));
+    assert!(chose.is_ok());
+    assert!(h.sync.store().do_not_disturb());
+    let put = h.requests("/api/v1/users/@me/presence-override");
+    assert_eq!(
+        body(put.last().unwrap()),
+        json!({ "presenceOverride": "doNotDisturb", "durationSeconds": 3600 })
+    );
+}
+
+#[test]
+fn a_timed_mute_ends_on_the_servers_clock() {
+    let mut h = live(
+        |_| None,
+        vec![event(
+            1,
+            json!({
+                "serverEvent": "channelMuteChanged", "channel": CHANNEL, "muted": true,
+                "until": "2027-01-15T08:00:45Z",
+            }),
+        )],
+    );
+    assert!(h.sync.store().next_mute_end().is_some());
+    h.pass(45_000, Duration::from_secs(45));
+    assert_eq!(h.sync.store().next_mute_end(), None);
+}
+
+#[test]
+fn held_messages_are_read_page_by_page_until_no_cursor_follows() {
+    let mut h = live(
+        |request| {
+            (path(request) == "/api/v1/users/@me/held-messages").then(|| {
+                let (id, next) = match the_query(request, "cursor") {
+                    None => (HELD, json!("next")),
+                    Some(_) => ("4e4e4e4e-4e4e-74e4-84e4-000000000002", Value::Null),
+                };
+                json(
+                    200,
+                    json!({ "data": [record_json("heldMessage", json!({ "id": id }))], "nextCursor": next }),
+                )
+            })
+        },
+        vec![],
+    );
+    let read = h.requests("/api/v1/users/@me/held-messages");
+    assert_eq!(read.len(), 2);
+    assert_eq!(the_query(&read[1], "cursor").as_deref(), Some("next"));
+    let held = h
+        .sync
+        .store()
+        .held_messages(HeldPlace::Channel(channel_id()))
+        .len();
+    assert_eq!(held, 2);
+    // Cancelled, it goes at once, and so does one the deployment no longer holds.
+    let held: HeldMessageId = serde_json::from_value(json!(HELD)).unwrap();
+    assert!(h.pool.run_until(h.sync.cancel_held(held)).is_ok());
+    h.run();
+    let held = h
+        .sync
+        .store()
+        .held_messages(HeldPlace::Channel(channel_id()))
+        .len();
+    assert_eq!(held, 1);
+}
+
+#[test]
+fn scheduled_messages_and_saves_are_read_with_the_bootstrap() {
+    let h = live(
+        |request| match path(request).as_str() {
+            "/api/v1/users/@me/scheduled-messages" => Some(json(
+                200,
+                json!({ "data": [record_json("scheduledMessage", json!({}))] }),
+            )),
+            "/api/v1/users/@me/saved-messages" => Some(json(
+                200,
+                json!({ "data": [{
+                    "id": "5a5a5a5a-5a5a-75a5-85a5-000000000001", "message": MESSAGE,
+                    "savedAt": SERVER_TIME,
+                }] }),
+            )),
+            _ => None,
+        },
+        vec![],
+    );
+    assert_eq!(h.sync.store().scheduled_messages(channel_id()).len(), 1);
+    assert!(h.sync.store().is_saved(message_id()));
+}
+
+#[test]
+fn saving_and_unsaving_are_held_at_once() {
+    let saves = format!("/api/v1/users/@me/saved-messages/{MESSAGE}");
+    let answered = saves.clone();
+    let mut h = live(
+        move |request| {
+            (path(request) == answered).then(|| match request.method {
+                crate::net::Method::Put => json(
+                    201,
+                    json!({
+                        "id": "5a5a5a5a-5a5a-75a5-85a5-000000000001", "message": MESSAGE,
+                        "savedAt": SERVER_TIME,
+                    }),
+                ),
+                _ => Response {
+                    status: 204,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                },
+            })
+        },
+        vec![],
+    );
+    assert!(
+        h.pool
+            .run_until(h.sync.set_saved(message_id(), true))
+            .is_ok()
+    );
+    assert!(h.sync.store().is_saved(message_id()));
+    assert!(
+        h.pool
+            .run_until(h.sync.set_saved(message_id(), false))
+            .is_ok()
+    );
+    assert!(!h.sync.store().is_saved(message_id()));
+    assert_eq!(h.asked(&saves), 2);
+}
+
+#[test]
+fn a_channels_pins_asked_for_together_are_read_once() {
+    let pins = format!("/api/v1/channels/{CHANNEL}/pins");
+    let answered = pins.clone();
+    let mut h = live(
+        move |request| {
+            (path(request) == answered)
+                .then(|| json(200, json!({ "data": [record_json("pin", json!({}))] })))
+        },
+        vec![],
+    );
+    let both = futures::future::join(
+        h.sync.load_pins(channel_id()),
+        h.sync.load_pins(channel_id()),
+    );
+    let (first, second) = h.pool.run_until(both);
+    assert!(first.is_ok() && second.is_ok());
+    assert_eq!(h.asked(&pins), 1);
+    assert_eq!(
+        h.sync.store().pins(channel_id()).map(|pins| pins.len()),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_vote_and_a_write_in_are_the_callers_own_but_an_answer_found_is_not_written() {
+    let written = Rc::new(Cell::new(201));
+    let status = Rc::clone(&written);
+    let mut h = live(
+        move |request| {
+            let path = path(request);
+            if path == format!("/api/v1/polls/{POLL}/votes/1/@me") {
+                return Some(json(200, record_json("poll", json!({}))));
+            }
+            (path == format!("/api/v1/polls/{POLL}/write-ins")).then(|| {
+                json(
+                    status.get(),
+                    json!({ "option": 2, "poll": record_json("poll", json!({})) }),
+                )
+            })
+        },
+        vec![],
+    );
+    assert!(h.pool.run_until(h.sync.vote(poll_id(), 1)).is_ok());
+    assert!(h.sync.store().my_votes(poll_id()).contains(&1));
+    let label = || aspen_client_api::WriteInRequestLabel::try_from("mine").unwrap();
+    written.set(200);
+    let found = h.pool.run_until(h.sync.write_in(poll_id(), label()));
+    assert_eq!(found.ok(), Some(2));
+    assert!(h.sync.store().my_votes(poll_id()).contains(&2));
+    assert!(h.sync.store().my_write_ins(poll_id()).is_empty());
+    written.set(201);
+    let added = h.pool.run_until(h.sync.write_in(poll_id(), label()));
+    assert_eq!(added.ok(), Some(2));
+    assert!(h.sync.store().my_write_ins(poll_id()).contains(&2));
+}
+
+#[test]
+fn a_change_to_the_plugins_run_reads_them_again() {
+    let installed = Rc::new(Cell::new(false));
+    let answers = Rc::clone(&installed);
+    let mut h = live(
+        move |request| {
+            (path(request) == "/api/v1/plugins").then(|| {
+                let plugins = if answers.get() {
+                    vec![record_json("plugin", json!({}))]
+                } else {
+                    Vec::new()
+                };
+                json(200, json!({ "data": plugins }))
+            })
+        },
+        vec![],
+    );
+    assert!(h.sync.store().plugins().is_empty());
+    installed.set(true);
+    h.sync.on_ephemeral(EphemeralEvent::PluginCatalogueChanged);
+    h.run();
+    assert!(h.sync.store().plugin("org.example.checker").is_some());
+}
+
+#[test]
+fn a_message_altered_by_a_plugin_not_known_reads_the_plugins_and_one_known_does_not() {
+    let altered = |id: &str, plugin: &str| {
+        let mut message = message_record(id, "2027-01-15T08:00:01Z");
+        message["alteredBy"] = json!([plugin]);
+        json!({ "serverEvent": "message", "type": "create" })
+            .as_object()
+            .unwrap()
+            .clone()
+            .into_iter()
+            .chain(message.as_object().unwrap().clone())
+            .collect::<serde_json::Map<_, _>>()
+    };
+    let mut h = live(
+        |request| {
+            (path(request) == "/api/v1/plugins")
+                .then(|| json(200, json!({ "data": [record_json("plugin", json!({}))] })))
+        },
+        vec![],
+    );
+    let before = h.asked("/api/v1/plugins");
+    h.sync.on_event(
+        serde_json::from_value(Value::Object(altered(MESSAGE, "org.example.checker"))).unwrap(),
+    );
+    h.run();
+    assert_eq!(h.asked("/api/v1/plugins"), before);
+    h.sync.on_event(
+        serde_json::from_value(Value::Object(altered(
+            "01900000-0000-7000-8000-000000000002",
+            "org.example.other",
+        )))
+        .unwrap(),
+    );
+    h.run();
+    assert_eq!(h.asked("/api/v1/plugins"), before + 1);
+}
+
+#[test]
+fn a_message_held_on_sending_is_shown_held() {
+    let messages = format!("/api/v1/channels/{CHANNEL}/messages");
+    let mut h = live(
+        move |request| {
+            (path(request) == messages && request.method == crate::net::Method::Post)
+                .then(|| json(202, record_json("heldMessage", json!({}))))
+        },
+        vec![],
+    );
+    let sent = h
+        .pool
+        .run_until(h.sync.send_message(channel_id(), "held".into(), None));
+    assert!(matches!(sent, Ok(Sent::Held(_))));
+    let held = h
+        .sync
+        .store()
+        .held_messages(HeldPlace::Channel(channel_id()))
+        .len();
+    assert_eq!(held, 1);
+}
+
+#[test]
+fn a_window_read_takes_what_plugins_say_of_its_messages() {
+    let messages = format!("/api/v1/channels/{CHANNEL}/messages");
+    let mut h = live(
+        move |request| {
+            if path(request) == "/api/v1/plugins" {
+                return Some(json(
+                    200,
+                    json!({ "data": [record_json("plugin", json!({}))] }),
+                ));
+            }
+            (path(request) == messages).then(|| {
+                json(
+                    200,
+                    json!({
+                        "data": [message_record(MESSAGE, "2027-01-15T07:00:00Z")],
+                        "included": { "messageAnnotations": [record_json("messageAnnotation", json!({}))] },
+                        "moreBefore": false, "moreAfter": false,
+                    }),
+                )
+            })
+        },
+        vec![],
+    );
+    assert!(h.pool.run_until(h.sync.load_latest(channel_id())).is_ok());
+    assert_eq!(h.sync.store().annotations(message_id()).len(), 1);
+}
+
+#[test]
+fn stopping_ends_the_timers_and_tells_the_views() {
+    let mut h = live(|_| None, vec![typing(AUTHOR, true)]);
+    let expiry = Duration::from_millis(TYPING_EXPIRY_MS as u64);
+    assert!(h.runtime.waiting().contains(&expiry));
+    h.sync.stop();
+    h.run();
+    assert!(!h.runtime.waiting().contains(&expiry));
+    assert_eq!(h.heard.statuses.borrow().last(), Some(&Status::Stopped));
 }

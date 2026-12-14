@@ -1,12 +1,11 @@
 use crate::failure::failure_text;
-use crate::saved::{LOOPBACK_PLAIN_TEXT, Saved};
 use aspen_client_api::{SecondFactorMethod, TypedSecondFactor};
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{Client, LoginOutcome, ServerAddressError, normalize_server_url};
+use aspen_client_core::net::{Client, LoginOutcome};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::v_flex;
 use gpui_kit::component::{ActiveTheme, Disableable};
-use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -14,10 +13,9 @@ use gpui_kit::*;
 pub struct SignedIn(pub Client);
 
 /// Signing in to a deployment with a username and password, then a second factor when the
-/// account has two-factor sign-in on. The TypeScript client's `ServerForm` and `LoginForm`.
+/// account has two-factor sign-in on. The TypeScript client's `LoginForm`.
 pub struct SignIn {
-    saved: Saved,
-    server: Entity<InputState>,
+    client: Client,
     username: Entity<InputState>,
     password: Entity<InputState>,
     code: Entity<InputState>,
@@ -42,19 +40,11 @@ enum Step {
 impl EventEmitter<SignedIn> for SignIn {}
 
 impl SignIn {
-    /// Starts on the server the app starts on, which in a browser tab is the page's and is not
-    /// shown, since there is none to choose.
-    pub fn new(saved: Saved, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let starting = saved.starting_server().unwrap_or_default();
-        let server = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr::server_placeholder())
-                .default_value(starting.clone())
-        });
+    pub fn new(client: Client, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let username = cx.new(|cx| InputState::new(window, cx));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let code = cx.new(|cx| InputState::new(window, cx));
-        let _subscriptions = [&server, &username, &password, &code]
+        let _subscriptions = [&username, &password, &code]
             .into_iter()
             .map(|input| {
                 cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
@@ -64,15 +54,9 @@ impl SignIn {
                 })
             })
             .collect();
-        let first = if saved.server_is_fixed() || !starting.is_empty() {
-            &username
-        } else {
-            &server
-        };
-        first.update(cx, |first, cx| first.focus(window, cx));
+        username.update(cx, |username, cx| username.focus(window, cx));
         SignIn {
-            saved,
-            server,
+            client,
             username,
             password,
             code,
@@ -110,22 +94,7 @@ impl SignIn {
     }
 
     fn sign_in(&mut self, cx: &mut Context<Self>) {
-        let typed = self.server.read(cx).value();
-        let origin = match normalize_server_url(&typed, LOOPBACK_PLAIN_TEXT) {
-            Ok(origin) => origin,
-            Err(refused) => {
-                self.error = Some(
-                    match refused {
-                        ServerAddressError::Invalid => tr::invalid_server_url(),
-                        ServerAddressError::Insecure => tr::insecure_server_url(),
-                    }
-                    .into(),
-                );
-                cx.notify();
-                return;
-            }
-        };
-        let client = self.saved.client(origin);
+        let client = self.client.clone();
         let username = self.username.read(cx).value().to_string();
         let password = self.password.read(cx).value().to_string();
         self.run(cx, async move {
@@ -149,10 +118,7 @@ impl SignIn {
             let _ = this.update(cx, |this, cx| {
                 this.pending = false;
                 match outcome {
-                    Ok(LoginOutcome::SignedIn(_)) => {
-                        this.saved.remember_server(client.base_url());
-                        cx.emit(SignedIn(client))
-                    }
+                    Ok(LoginOutcome::SignedIn(_)) => cx.emit(SignedIn(client)),
                     Ok(LoginOutcome::SecondFactorRequired { ticket, methods }) => {
                         let method = if methods.contains(&SecondFactorMethod::Totp) {
                             TypedSecondFactor::Totp
@@ -207,10 +173,15 @@ impl Render for SignIn {
         let form = match &self.step {
             Step::Password => v_flex()
                 .gap_4()
-                .child(div().text_2xl().child(tr::login_heading()))
-                .when(!self.saved.server_is_fixed(), |form| {
-                    form.child(field(tr::server_label(), &self.server))
-                })
+                .child(
+                    div()
+                        .id("login-heading")
+                        .role(Role::Heading)
+                        .aria_level(1)
+                        .aria_label(tr::login_heading())
+                        .text_2xl()
+                        .child(tr::login_heading()),
+                )
                 .child(field(tr::username_label(), &self.username))
                 .child(field(tr::password_label(), &self.password))
                 .child(
@@ -271,12 +242,20 @@ impl Render for SignIn {
                     )
             }
         };
-        h_flex().size_full().justify_center().items_center().child(
-            v_flex().w(px(360.)).gap_4().child(form).children(
-                self.error
-                    .clone()
-                    .map(|error| div().text_sm().text_color(cx.theme().danger).child(error)),
-            ),
-        )
+        v_flex()
+            .w_full()
+            .max_w(rems(24.))
+            .gap_4()
+            .child(form)
+            .children(self.error.clone().map(|error| {
+                div()
+                    .id("sign-in-error")
+                    .role(Role::Alert)
+                    .aria_label(error.clone())
+                    .text_sm()
+                    .text_color(cx.theme().danger)
+                    .child(error)
+                    .test_support()
+            }))
     }
 }

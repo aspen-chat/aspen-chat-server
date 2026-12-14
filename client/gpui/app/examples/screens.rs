@@ -56,7 +56,24 @@ fn main() {
         };
         open(cx, &io, profile)
     };
+
+    // An install that has not answered is asked its age before anything else, and one that says
+    // no is shown only the refusal.
     let window = refusing(&mut cx);
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::age_gate::question())
+            .is_some()
+    });
+    save(&mut cx, window, &directory, "age-gate");
+    click_label(&mut cx, window, &tr::age_gate::no());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::age_gate::blocked()).is_some()
+    });
+    save(&mut cx, window, &directory, "age-gate-refused");
+
+    let window = refusing(&mut cx);
+    answer_yes(&mut cx, window);
     settle(&mut cx, window, |window| {
         window
             .try_find_by_label(&tr::saved_sign_ins::continue_without_saving())
@@ -69,19 +86,45 @@ fn main() {
         &tr::saved_sign_ins::continue_without_saving(),
     );
     settle(&mut cx, window, |window| {
-        window.try_find_by_label(&tr::sign_in()).is_some()
+        window
+            .try_find_by_label(&tr::deployment_url_label())
+            .is_some()
     });
 
+    // A first launch asks for the deployment, then welcomes the person to it.
     let profile = Profile {
         storage: storage.clone(),
         vault: Some(kept.clone()),
         page_origin: None,
     };
     let window = open(&mut cx, &io, profile);
-    settle(&mut cx, window, |_| true);
-    save(&mut cx, window, &directory, "sign-in");
+    answer_yes(&mut cx, window);
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::deployment_url_label())
+            .is_some()
+    });
+    save(&mut cx, window, &directory, "server-form");
+    type_into(&mut cx, window, &tr::deployment_url_label(), &origin);
+    click_label(&mut cx, window, &tr::r#continue());
+    let welcome = support::welcome(&io, &origin);
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&welcome).is_some()
+    });
+    // Its icon is read and drawn after the welcome's words.
+    linger(&mut cx, window, Duration::from_secs(1));
+    save(&mut cx, window, &directory, "welcome");
 
-    type_into(&mut cx, window, &tr::server_label(), &origin);
+    click_label(&mut cx, window, &tr::change_server());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::back_to_sign_in()).is_some()
+    });
+    save(&mut cx, window, &directory, "change-server");
+    click_label(&mut cx, window, &tr::back_to_sign_in());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&welcome).is_some()
+    });
+
     type_into(&mut cx, window, &tr::username_label(), &name);
     type_into(&mut cx, window, &tr::password_label(), support::PASSWORD);
     save(&mut cx, window, &directory, "sign-in-filled");
@@ -148,6 +191,16 @@ fn main() {
         window.try_find_by_label(&tr::sign_in()).is_some()
     });
     save(&mut cx, window, &directory, "signed-out");
+}
+
+/// Answers yes to the age question `window` asks.
+fn answer_yes(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    settle(cx, window, |window| {
+        window
+            .try_find_by_label(&tr::age_gate::question())
+            .is_some()
+    });
+    click_label(cx, window, &tr::age_gate::yes());
 }
 
 /// Opens a window of the app over `profile`.

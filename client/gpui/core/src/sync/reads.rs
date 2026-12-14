@@ -12,7 +12,7 @@ use aspen_wire::message_enum::request::MessageCreateRequest;
 use aspen_wire::message_enum::server_event::{ReactEvent, ServerEvent};
 use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use futures::FutureExt;
-use futures::future::{AbortHandle, Abortable, LocalBoxFuture};
+use futures::future::LocalBoxFuture;
 use std::time::Duration;
 
 /// How many messages a channel opens with.
@@ -347,10 +347,19 @@ impl Sync {
         let ids: Vec<MessageId> = read.data.iter().map(|message| message.id).collect();
         let mut included = read.included;
         let reactions = included.reactions.take().unwrap_or_default();
+        // What plugins say comes for the messages read and for those the read names (an echo's
+        // reply), each of which has exactly what is listed for it.
+        let annotated: Vec<MessageId> = ids
+            .iter()
+            .copied()
+            .chain(included.messages.iter().flatten().map(|message| message.id))
+            .collect();
+        let annotations = included.message_annotations.take().unwrap_or_default();
         self.write(|store| {
             store.batch(|store| {
                 ingest_message_read(store, included, since);
                 store.set_reactions(&ids, reactions, Some(since));
+                store.set_annotations(&annotated, annotations);
             })
         });
         Ok(WindowRead {
@@ -532,15 +541,8 @@ impl Sync {
             state.read_report.is_none()
         };
         if start_timer {
-            let (handle, registration) = AbortHandle::new_pair();
-            self.0.state.borrow_mut().read_report = Some(handle);
-            let sync = self.clone();
-            let sleep = self.0.runtime.sleep(READ_REPORT);
-            self.spawn(async move {
-                if Abortable::new(sleep, registration).await.is_ok() {
-                    sync.flush_reads();
-                }
-            });
+            let timer = self.after(READ_REPORT, |sync| sync.flush_reads());
+            self.0.state.borrow_mut().read_report = Some(timer);
         }
     }
 
@@ -585,9 +587,7 @@ impl Sync {
     pub fn flush_reads(&self) {
         let reports = {
             let mut state = self.0.state.borrow_mut();
-            if let Some(timer) = state.read_report.take() {
-                timer.abort();
-            }
+            state.read_report = None;
             std::mem::take(&mut state.unreported)
         };
         for (channel, message) in reports {
@@ -640,9 +640,11 @@ impl Sync {
                 self.write(|store| store.add_message(message.clone()));
                 Ok(Sent::Posted(Box::new(message)))
             }
-            // The store keeps held messages in its phase B; until then the stream's
-            // `heldMessage` events are what the app has of it.
-            CreateMessageAnswer::Status202(held) => Ok(Sent::Held(held)),
+            // Shown at the foot of the channel until it is posted; its events settle it.
+            CreateMessageAnswer::Status202(held) => {
+                self.write(|store| store.put_held_message(held.clone()));
+                Ok(Sent::Held(held))
+            }
         }
     }
 
@@ -658,7 +660,11 @@ impl Sync {
 /// Takes in what a message read sideloaded. Its memberships say which roles the authors hold and
 /// what they are called there, for drawing their names; they are not the community's member
 /// sample, which they leave alone.
-fn ingest_message_read(store: &mut crate::store::RecordStore, mut included: Included, since: i64) {
+pub(super) fn ingest_message_read(
+    store: &mut crate::store::RecordStore,
+    mut included: Included,
+    since: i64,
+) {
     let memberships = included.user_communities.take().unwrap_or_default();
     store.ingest(included, Some(since));
     store.note_memberships(memberships, Some(since));

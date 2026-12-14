@@ -1,19 +1,29 @@
 //! Keeps a [`RecordStore`] in step with one deployment, as the TypeScript client's `AspenSync`
 //! does: reads what the caller holds from REST (the bootstrap), follows the event stream, and
 //! reads again whatever the stream cannot replay. The views read the store and are told which
-//! [`Topic`]s each write changed; they ask for more (a channel's window, a person) through this.
+//! [`Topic`]s each write changed; they ask for more (a channel's window, a person, a channel's
+//! pins) and change what the caller keeps (a vote, a save) through this.
 //!
 //! Everything runs on the UI's thread. Work that waits (a read, the stream, a timer) runs on the
 //! [`Spawn`] the shell gives, and every piece of it checks the sync's generation when it resumes,
-//! so what `stop` left behind writes nothing.
+//! so what `stop` left behind writes nothing. Every timer is an [`Abort`] held in the sync's
+//! state, so `stop`, which lets the state go, ends them all.
 //!
-//! The store's phase B (held and scheduled messages, saves, plugins, the chosen presence, typing,
-//! presence and mana) is not read here yet: the store does not hold those records.
+//! What only a live connection tells (who is typing, presence, mana, online counts) is in
+//! `live`; what the caller keeps beside the conversation (pins, saves, held and scheduled
+//! messages, polls, plugins, commands, frequent emoji) in `kept`.
 
 mod actions;
+mod kept;
+mod live;
 mod reads;
 
 pub use actions::Edited;
+pub use kept::{Load, MessagePage, SAVED_PAGE};
+pub use live::{
+    PRESENCE_POLL, PRESENCE_READ_MS, PresenceWatch, TYPING_EXPIRY_MS, TYPING_REFRESH_MS, Viewing,
+    WATCH_ACK_TIMEOUT_MS,
+};
 pub use reads::{
     ACCESS_RELOAD_SPREAD, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS, MESSAGE_PAGE_SIZE, READ_REPORT,
     Reply, Sent,
@@ -21,18 +31,20 @@ pub use reads::{
 
 use crate::net::stream::{EventStream, Ready, StreamHandler, event_stream_url, reconnect_delay};
 use crate::net::{Client, Error, Runtime, Spawn, server_delay};
-use crate::store::{RecordStore, Topic};
+use crate::store::{ChosenPresence, RecordStore, Topic};
 use aspen_client_api::operations::{
-    self as ops, ListBlocksQuery, ListDmsQuery, ListUserCommunitiesQuery,
+    self as ops, ListBlocksQuery, ListDmsQuery, ListHeldMessagesQuery, ListUserCommunitiesQuery,
 };
 use aspen_client_api::{BlockInclude, CommunityInclude, DmInclude};
 use aspen_wire::ephemeral::EphemeralEvent;
+use aspen_wire::held::HeldMessage;
 use aspen_wire::message_enum::Message;
 use aspen_wire::message_enum::server_event::{MessageEvent, ServerEvent};
-use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
+use aspen_wire::{ChannelId, CommunityId, MessageId, PollId, UserId};
 use futures::FutureExt;
 use futures::channel::oneshot;
-use futures::future::{AbortHandle, Abortable, LocalBoxFuture, Shared};
+use futures::future::{AbortHandle, Abortable};
+use indexmap::IndexMap;
 use std::cell::{Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -54,6 +66,10 @@ const REPLAY_CLOCK_SLACK_MS: i64 = 5_000;
 const NOTIFY_CLOCK_SLACK_MS: i64 = 5_000;
 /// How many DMs one read of the DM list asks for, the most the server lists at once.
 pub const DM_PAGE: i64 = 100;
+/// How many records one read of a list the deployment pages by cursor asks for (held
+/// messages). Whether another page follows is the answer's `nextCursor` to say, never how many
+/// records it holds.
+pub const LIST_PAGE: i64 = 100;
 /// The least time between two activity reports; the event stream's `ACTIVITY_INTERVAL`, which
 /// ignores reports closer together.
 pub const ACTIVITY_INTERVAL_MS: i64 = 60_000;
@@ -111,7 +127,17 @@ struct Inner {
 }
 
 /// A read of a channel's window, which those asking for it while it is on its way share.
-pub type WindowLoad = Shared<LocalBoxFuture<'static, Result<(), Error>>>;
+pub type WindowLoad = Load;
+
+/// Ends a task of the sync's (a timer, the stream) when dropped, so whatever holds it decides
+/// how long the task may run: replacing a timer ends the one before, and `stop` ends them all.
+struct Abort(AbortHandle);
+
+impl Drop for Abort {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 struct State {
     status: Status,
@@ -127,16 +153,16 @@ struct State {
     /// A connection made during a bootstrap could not replay everything since it began.
     reread_wanted: bool,
     reload_attempt: u32,
-    reload: Option<AbortHandle>,
-    stream_task: Option<AbortHandle>,
+    reload: Option<Abort>,
+    stream_task: Option<Abort>,
     /// Each channel's read of its window on its way, by the number that tells it from the next.
-    window_loads: HashMap<ChannelId, (u64, WindowLoad)>,
-    latest_loads: HashMap<ChannelId, (u64, WindowLoad)>,
+    window_loads: HashMap<ChannelId, (u64, Load)>,
+    latest_loads: HashMap<ChannelId, (u64, Load)>,
     load_ids: u64,
     user_loads: HashSet<UserId>,
     /// Read positions to report, the newest per channel, sent together after `READ_REPORT`.
     unreported: HashMap<ChannelId, MessageId>,
-    read_report: Option<AbortHandle>,
+    read_report: Option<Abort>,
     /// Communities whose access is to be read again, each with how many community reads had
     /// been sent when it was asked for.
     access_reloads: HashMap<CommunityId, u64>,
@@ -148,6 +174,37 @@ struct State {
     attended_at: Option<i64>,
     attending_sent_at: Option<i64>,
     web_client_build: Option<String>,
+    /// Whether the caller lets others see that they are typing (`set_typing_notices`).
+    typing_notices: bool,
+    /// The channels the deployment was told the caller is typing in, and when it was last told.
+    typing_sent: HashMap<ChannelId, i64>,
+    /// When the next of those shown typing runs out.
+    typing_timer: Option<Abort>,
+    /// The channels shown where who is typing is shown, each with how many places show it, in
+    /// the order first shown (`watch_typing`).
+    viewing: IndexMap<ChannelId, usize>,
+    /// The channels whose online count is shown, each with how many places show it.
+    presence_channels: IndexMap<ChannelId, usize>,
+    /// The next presence poll.
+    presence_timer: Option<Abort>,
+    /// When everyone's presence was last read whole; `None` until it is, and on every connection.
+    presence_read_at: Option<i64>,
+    /// When this connection's first watch list was sent, while the first whole read waits for
+    /// the deployment to take it up; `None` once it has, or when none was sent.
+    first_watch_at: Option<i64>,
+    /// The watch list the stream was last told of; empty on a fresh connection.
+    watch_sent: Vec<UserId>,
+    watch_timer: Option<Abort>,
+    mute_timer: Option<Abort>,
+    chosen_presence_timer: Option<Abort>,
+    /// The read of the plugin catalogue in flight, which every ask shares.
+    plugin_load: Option<Load>,
+    /// The read of the catalogue to follow the one in flight (`reload_plugins`), if one is due.
+    plugin_reload: Option<Load>,
+    pin_loads: HashMap<ChannelId, Load>,
+    command_loads: HashMap<ChannelId, Load>,
+    frequent_emoji_loads: HashMap<Option<CommunityId>, Load>,
+    poll_loads: HashSet<PollId>,
 }
 
 impl Default for State {
@@ -178,6 +235,24 @@ impl Default for State {
             attended_at: None,
             attending_sent_at: None,
             web_client_build: None,
+            typing_notices: true,
+            typing_sent: HashMap::new(),
+            typing_timer: None,
+            viewing: IndexMap::new(),
+            presence_channels: IndexMap::new(),
+            presence_timer: None,
+            presence_read_at: None,
+            first_watch_at: None,
+            watch_sent: Vec::new(),
+            watch_timer: None,
+            mute_timer: None,
+            chosen_presence_timer: None,
+            plugin_load: None,
+            plugin_reload: None,
+            pin_loads: HashMap::new(),
+            command_loads: HashMap::new(),
+            frequent_emoji_loads: HashMap::new(),
+            poll_loads: HashSet::new(),
         }
     }
 }
@@ -254,9 +329,7 @@ impl Sync {
             if !matches!(state.status, Status::Stopped | Status::Failed) {
                 return;
             }
-            if let Some(reload) = state.reload.take() {
-                reload.abort();
-            }
+            state.reload = None;
             state.generation += 1;
             state.last_error = None;
             state.generation
@@ -276,32 +349,30 @@ impl Sync {
         });
     }
 
-    /// Disconnects and forgets what is held.
+    /// Disconnects and forgets what is held. What the views keep asking for (the channels they
+    /// show, through their [`Viewing`] and [`PresenceWatch`]) and what the caller chose
+    /// (`set_typing_notices`) outlast it, for a `start` that follows.
     pub fn stop(&self) {
-        let waiters = {
+        let left = {
             let mut state = self.0.state.borrow_mut();
-            let generation = state.generation + 1;
-            let web_client_build = state.web_client_build.take();
-            for handle in [
-                state.reload.take(),
-                state.stream_task.take(),
-                state.read_report.take(),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                handle.abort();
-            }
-            let waiters = std::mem::take(&mut state.caught_up_waiters);
-            *state = State {
-                generation,
-                web_client_build,
+            let kept = State {
+                status: state.status,
+                generation: state.generation + 1,
+                web_client_build: state.web_client_build.take(),
+                typing_notices: state.typing_notices,
+                viewing: std::mem::take(&mut state.viewing),
+                presence_channels: std::mem::take(&mut state.presence_channels),
                 ..State::default()
             };
-            waiters
+            std::mem::replace(&mut *state, kept)
         };
-        drop(waiters);
+        // Its timers and tasks end as it goes, its waiters are released, and its reads are let
+        // go, outside the borrow, since what they hold may call back in.
+        drop(left);
         self.write(|store| store.clear());
+        // Clearing the store asked for whom to watch to be told again, which a stopped sync
+        // tells no one.
+        self.0.state.borrow_mut().watch_timer = None;
         self.set_status(Status::Stopped);
     }
 
@@ -313,6 +384,22 @@ impl Sync {
         (self.0.spawn)(work.boxed_local());
     }
 
+    /// Runs `then` once `wait` has passed, unless the [`Abort`] answered is dropped first; the
+    /// timer holds the sync only weakly.
+    fn after(&self, wait: Duration, then: impl FnOnce(&Sync) + 'static) -> Abort {
+        let (handle, registration) = AbortHandle::new_pair();
+        let sleep = self.0.runtime.sleep(wait);
+        let weak = Rc::downgrade(&self.0);
+        self.spawn(async move {
+            if Abortable::new(sleep, registration).await.is_ok()
+                && let Some(inner) = weak.upgrade()
+            {
+                then(&Sync(inner));
+            }
+        });
+        Abort(handle)
+    }
+
     /// Runs `write` on the store, then tells the views what it changed. The store is not
     /// borrowed while they are told, so they may read it.
     fn write<R>(&self, write: impl FnOnce(&mut RecordStore) -> R) -> R {
@@ -321,11 +408,21 @@ impl Sync {
             let result = write(&mut store);
             (result, store.take_changes())
         };
-        if !topics.is_empty() {
-            let listener = self.0.listener.borrow().clone();
-            if let Some(listener) = listener {
-                listener.changed(&topics);
-            }
+        if topics.is_empty() {
+            return result;
+        }
+        // Whom to watch follows the members shown, the calls, the communities, and the caller.
+        if topics.iter().any(|topic| {
+            matches!(
+                topic,
+                Topic::Me | Topic::Communities | Topic::Members(_) | Topic::Voice(_)
+            )
+        }) {
+            self.schedule_watching();
+        }
+        let listener = self.0.listener.borrow().clone();
+        if let Some(listener) = listener {
+            listener.changed(&topics);
         }
         result
     }
@@ -342,13 +439,15 @@ impl Sync {
         if let Some(listener) = listener {
             listener.status(status);
         }
+        if status == Status::Live {
+            let sync = self.clone();
+            self.spawn(async move { sync.poll_presence().await });
+        }
     }
 
     fn run_stream(&self) {
         let (handle, registration) = AbortHandle::new_pair();
-        if let Some(old) = self.0.state.borrow_mut().stream_task.replace(handle) {
-            old.abort();
-        }
+        self.0.state.borrow_mut().stream_task = Some(Abort(handle));
         let weak = Rc::downgrade(&self.0);
         self.spawn(async move {
             let Some(inner) = weak.upgrade() else {
@@ -378,6 +477,9 @@ impl Sync {
                     return false;
                 }
                 self.install_bootstrap(read);
+                // What ends by the server's clock was read anew.
+                self.schedule_mute_end();
+                self.schedule_chosen_presence_end();
                 let (held, reread) = {
                     let mut state = self.0.state.borrow_mut();
                     state.bootstrapped_at = started_at;
@@ -418,7 +520,20 @@ impl Sync {
     async fn read_bootstrap(&self) -> Result<BootstrapRead, Error> {
         let client = &self.0.client;
         let me = String::from("@me");
-        let (me, communities, dms, admin, blocks, follows, _profile) = futures::join!(
+        let (
+            me,
+            communities,
+            dms,
+            admin,
+            blocks,
+            plugins,
+            held,
+            scheduled,
+            saves,
+            follows,
+            chosen_presence,
+            _profile,
+        ) = futures::join!(
             client.call(ops::get_user(&me)),
             client.call(ops::list_user_communities(
                 &me,
@@ -452,7 +567,12 @@ impl Sync {
             client.call(ops::list_blocks(&ListBlocksQuery {
                 include: Some(vec![BlockInclude::Users]),
             })),
+            client.call(ops::list_plugins()),
+            self.read_held_messages(),
+            client.call(ops::list_scheduled_messages()),
+            client.call(ops::read_saves()),
             client.call(ops::read_follows()),
+            client.call(ops::read_presence_override()),
             // Read with each bootstrap, so a deployment upgraded meanwhile is held to its own.
             client.deployment_profile(),
         );
@@ -462,8 +582,39 @@ impl Sync {
             dms: dms?,
             admin: optional(admin)?,
             blocks: blocks?,
+            plugins: optional(plugins)?,
+            held: held?,
+            scheduled: optional(scheduled)?,
+            saves: optional(saves)?,
             follows: optional(follows)?,
+            chosen_presence: optional(chosen_presence)?,
         })
+    }
+
+    /// Every held message of the caller's, a page after each cursor the page before gave, until
+    /// one gives none; they are few, since each is posted within seconds. A deployment that does
+    /// not hold messages has none.
+    async fn read_held_messages(&self) -> Result<Vec<HeldMessage>, Error> {
+        let mut held = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = self
+                .0
+                .client
+                .call(ops::list_held_messages(&ListHeldMessagesQuery {
+                    cursor: cursor.take(),
+                    limit: Some(LIST_PAGE),
+                }))
+                .await;
+            let Some(page) = optional(page)? else {
+                return Ok(held);
+            };
+            held.extend(page.data);
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => return Ok(held),
+            }
+        }
     }
 
     fn install_bootstrap(&self, read: BootstrapRead) {
@@ -473,7 +624,12 @@ impl Sync {
             dms,
             admin,
             blocks,
+            plugins,
+            held,
+            scheduled,
+            saves,
             follows,
+            chosen_presence,
         } = read;
         self.write(|store| {
             store.batch(|store| {
@@ -515,10 +671,28 @@ impl Sync {
                 store.ingest(dms.included, None);
                 store.set_dms(dms.data, dms.next_cursor);
                 store.replace_mutes(channel_mutes, category_mutes);
+                store.set_chosen_presence(chosen_presence.and_then(|chosen| {
+                    chosen
+                        .presence_override
+                        .map(|presence_override| ChosenPresence {
+                            presence_override,
+                            until: chosen.until,
+                        })
+                }));
                 store.replace_notification_settings(settings);
                 let blocked: Vec<UserId> = blocks.data.iter().map(|block| block.user).collect();
                 store.ingest(blocks.included, None);
                 store.replace_blocks(&blocked);
+                store.set_plugins(plugins.map(|plugins| plugins.data).unwrap_or_default());
+                // Read before the events held back meanwhile, applied after, which settle any
+                // posted since; the same holds of those scheduled for later.
+                store.replace_held_messages(held);
+                store.replace_scheduled_messages(
+                    scheduled
+                        .map(|scheduled| scheduled.data)
+                        .unwrap_or_default(),
+                );
+                store.replace_saves(&saves.map(|saves| saves.data).unwrap_or_default());
                 let followed: Vec<ChannelId> = follows
                     .map(|follows| follows.data.iter().map(|follow| follow.thread).collect())
                     .unwrap_or_default();
@@ -552,19 +726,11 @@ impl Sync {
         if let Some(retry_after) = error.retry_after() {
             wait = wait.max(server_delay(retry_after, random));
         }
-        let wait = wait.min(MAX_RELOAD_WAIT);
-        let (handle, registration) = AbortHandle::new_pair();
-        if let Some(old) = self.0.state.borrow_mut().reload.replace(handle) {
-            old.abort();
-        }
-        let sync = self.clone();
-        let sleep = self.0.runtime.sleep(wait);
-        self.spawn(async move {
-            if Abortable::new(sleep, registration).await.is_ok() {
-                sync.0.state.borrow_mut().reload = None;
-                sync.start();
-            }
+        let reload = self.after(wait.min(MAX_RELOAD_WAIT), |sync| {
+            sync.0.state.borrow_mut().reload = None;
+            sync.start();
         });
+        self.0.state.borrow_mut().reload = Some(reload);
     }
 
     /// Reads everything again, the stream's gap being more than it can replay. Nothing when a
@@ -649,6 +815,9 @@ impl Sync {
             .client
             .clock()
             .note(Some(&ready.server_time.to_rfc3339()), ready.received_at_ms);
+        // What ends by the server's clock waited for it, or was timed by it as it stood.
+        self.schedule_mute_end();
+        self.schedule_chosen_presence_end();
         let build_changed = {
             let mut state = self.0.state.borrow_mut();
             state.catching_up = true;
@@ -661,6 +830,7 @@ impl Sync {
         };
         self.report_activity();
         self.report_attending();
+        self.on_connected();
         if build_changed {
             let status = self.status();
             let listener = self.0.listener.borrow().clone();
@@ -671,6 +841,9 @@ impl Sync {
         if self.status() == Status::Failed {
             return;
         }
+        // A change to the plugins the deployment runs while this client was not connected was
+        // told to no one; one small read per connection catches it.
+        drop(self.reload_plugins());
         let bootstrapping = self.0.state.borrow().held.is_some();
         if self.replay_may_lack(&ready) {
             if bootstrapping {
@@ -745,6 +918,9 @@ impl Sync {
             }
             _ => Vec::new(),
         };
+        if self.names_unknown_plugin(&event) {
+            drop(self.load_plugins());
+        }
         let resync_community = match &event {
             ServerEvent::CommunityResync { community } => Some(*community),
             _ => None,
@@ -757,6 +933,8 @@ impl Sync {
             ServerEvent::ChannelRead { channel, .. } => Some(*channel),
             _ => None,
         };
+        let mutes_changed = matches!(&event, ServerEvent::ChannelMuteChanged { .. });
+        let chosen_presence_changed = matches!(&event, ServerEvent::PresenceOverrideChanged { .. });
         self.write(|store| store.apply_event(event));
         for channel in orphaned {
             self.reload_read_state(channel);
@@ -770,6 +948,12 @@ impl Sync {
         }
         if let Some(author) = author {
             self.ensure_user(author);
+        }
+        if mutes_changed {
+            self.schedule_mute_end();
+        }
+        if chosen_presence_changed {
+            self.schedule_chosen_presence_end();
         }
     }
 
@@ -840,15 +1024,25 @@ struct BootstrapRead {
     dms: aspen_client_api::SideloadedPageChannel,
     admin: Option<aspen_client_api::AdminAccess>,
     blocks: aspen_client_api::SideloadedListUserBlock,
+    plugins: Option<aspen_client_api::ListedPluginInfo>,
+    held: Vec<HeldMessage>,
+    scheduled: Option<aspen_client_api::ListedScheduledMessage>,
+    saves: Option<aspen_client_api::ListedSavedMessage>,
     follows: Option<aspen_client_api::ListedThreadFollow>,
+    chosen_presence: Option<aspen_client_api::PresenceOverrideState>,
+}
+
+/// Whether a request failed for what it named not being there: a `404`, a Problem's or bare.
+fn not_found(error: &Error) -> bool {
+    matches!(error, Error::Status(404))
+        || error.problem().is_some_and(|problem| problem.status == 404)
 }
 
 /// A read a deployment may not have: its 404 is none of what it lists.
 fn optional<T>(read: Result<T, Error>) -> Result<Option<T>, Error> {
     match read {
         Ok(value) => Ok(Some(value)),
-        Err(Error::Status(404)) => Ok(None),
-        Err(error) if error.problem().is_some_and(|problem| problem.status == 404) => Ok(None),
+        Err(error) if not_found(&error) => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -867,9 +1061,9 @@ impl StreamHandler for Handler {
     }
 
     fn ephemeral(&self, event: EphemeralEvent) {
-        // Typing, presence, and mana are the store's phase B; until it holds them, what is never
-        // kept changes nothing here.
-        let _ = event;
+        if let Some(inner) = self.0.upgrade() {
+            Sync(inner).on_ephemeral(event);
+        }
     }
 
     fn ready(&self, ready: Ready) {
@@ -888,6 +1082,10 @@ impl StreamHandler for Handler {
         log::info!("event stream lost: {reason}");
         if let Some(inner) = self.0.upgrade() {
             let sync = Sync(inner);
+            // Nobody will say when those shown typing stop, and the deployment let go of what
+            // this connection said; a channel's mana is told again once it is viewed anew.
+            sync.forget_typing();
+            sync.write(|store| store.forget_mana());
             // A replay under way ended with the connection; the next starts afresh.
             sync.0.state.borrow_mut().catching_up = false;
             sync.release_caught_up();

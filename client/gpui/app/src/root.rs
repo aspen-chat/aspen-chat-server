@@ -1,9 +1,15 @@
+use crate::age_gate;
 use crate::home::Home;
 use crate::saved::Saved;
-use crate::sign_in::{SignIn, SignedIn};
+use crate::sign_in::SignedIn;
+use crate::signed_out::SignedOut;
 use crate::theme::{self, Choices, Look};
+use aspen_client_core::age_gate::{AgeSignal, Gate, gate_after, store_age_answer};
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{self, Client, SessionVault, Spawn, VaultBackend, VaultOpening};
+use aspen_client_core::net::{
+    self, Client, Runtime, SessionVault, Spawn, VaultBackend, VaultOpening,
+};
+use aspen_client_core::signed_out::StartingServer;
 use aspen_client_io::{Io, Profile};
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -12,25 +18,34 @@ use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
-/// The window's content: opening the saved sign-ins, signing in, then the deployment signed in
-/// to, until its session ends.
+/// The window's content: the age gate, opening the saved sign-ins, signing in, then the
+/// deployment signed in to, until its session ends.
 pub struct Root {
     io: Io,
     profile: Profile,
     /// Set once the saved sign-ins are open, or the app goes on without them.
     saved: Option<Saved>,
     screen: Screen,
+    /// The age gate's dialog's, which takes the keyboard while it shows.
+    gate_focus: FocusHandle,
     /// Redraws in the scheme the system turns to, while the reader follows the system's.
     _appearance: Subscription,
 }
 
 enum Screen {
+    /// Waiting for the device to say how old its user is. Nothing of the app shows before the
+    /// age gate lets it, not even the saved sign-ins' keyring prompt.
+    AgeChecking { _asking: Task<()> },
+    /// Asking the person whether they are 18 or older.
+    AgeQuestion,
+    /// Closed to its person: only the refusal shows.
+    AgeRefused,
     /// Waiting on the system's secure storage, and on a locked keyring's password prompt.
     Opening { _opening: Task<()> },
     /// The saved sign-ins cannot be read. Nothing is ever saved unencrypted in their place.
     Refused { unreadable: bool },
-    SignIn {
-        sign_in: Entity<SignIn>,
+    SignedOut {
+        signed_out: Entity<SignedOut>,
         _signed_in: Subscription,
     },
     Home {
@@ -53,14 +68,58 @@ impl Root {
             io,
             profile,
             saved: None,
-            screen: Screen::Refused { unreadable: false },
+            screen: Screen::AgeQuestion,
+            gate_focus: cx.focus_handle(),
             _appearance: appearance,
         };
-        match root.profile.vault.clone() {
-            Some(backend) => root.open(backend, window, cx),
-            None => root.start(None, window, cx),
+        match root.io.ask_age() {
+            None => root.pass_gate(AgeSignal::None, window, cx),
+            Some(asking) => {
+                let asking = cx.spawn_in(window, async move |root, cx| {
+                    let signal = asking.await;
+                    let _ = root.update_in(cx, |root, window, cx| {
+                        root.pass_gate(signal, window, cx);
+                        cx.notify();
+                    });
+                });
+                root.screen = Screen::AgeChecking { _asking: asking };
+            }
         }
         root
+    }
+
+    /// Goes on as the age gate decides once the device has said `signal`.
+    fn pass_gate(&mut self, signal: AgeSignal, window: &mut Window, cx: &mut Context<Self>) {
+        match gate_after(signal, &*self.profile.storage, self.io.now_ms()) {
+            Gate::Open => self.open_app(window, cx),
+            Gate::Asking => {
+                self.screen = Screen::AgeQuestion;
+                self.gate_focus.focus(window, cx);
+            }
+            Gate::Blocked => {
+                self.screen = Screen::AgeRefused;
+                self.gate_focus.focus(window, cx);
+            }
+        }
+    }
+
+    /// Keeps the person's answer to the age question and opens the app or refuses it.
+    fn answer_age(&mut self, over_18: bool, window: &mut Window, cx: &mut Context<Self>) {
+        store_age_answer(&*self.profile.storage, over_18, self.io.now_ms());
+        if over_18 {
+            self.open_app(window, cx);
+        } else {
+            self.screen = Screen::AgeRefused;
+        }
+        cx.notify();
+    }
+
+    /// Past the age gate: opens the saved sign-ins, then goes on to the app.
+    fn open_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.profile.vault.clone() {
+            Some(backend) => self.open(backend, window, cx),
+            None => self.start(None, window, cx),
+        }
     }
 
     /// Runs futures the vault writes its changes with on this window's thread.
@@ -115,23 +174,28 @@ impl Root {
             self.profile.page_origin.clone(),
         );
         self.screen = match saved.starting_server() {
-            Some(server) if saved.has_session() => {
+            StartingServer::Known(server) if saved.has_session() => {
                 Self::home(self.io.clone(), saved.client(server), window, cx)
             }
-            _ => Self::sign_in(&saved, window, cx),
+            StartingServer::Known(_) | StartingServer::Ask | StartingServer::InsecurePage(_) => {
+                Self::signed_out(&saved, window, cx)
+            }
         };
         self.saved = Some(saved);
     }
 
-    fn sign_in(saved: &Saved, window: &mut Window, cx: &mut Context<Self>) -> Screen {
-        let sign_in = cx.new(|cx| SignIn::new(saved.clone(), window, cx));
-        let signed_in =
-            cx.subscribe_in(&sign_in, window, |root, _, SignedIn(client), window, cx| {
+    fn signed_out(saved: &Saved, window: &mut Window, cx: &mut Context<Self>) -> Screen {
+        let signed_out = cx.new(|cx| SignedOut::new(saved.clone(), window, cx));
+        let signed_in = cx.subscribe_in(
+            &signed_out,
+            window,
+            |root, _, SignedIn(client), window, cx| {
                 root.screen = Self::home(root.io.clone(), client.clone(), window, cx);
                 cx.notify();
-            });
-        Screen::SignIn {
-            sign_in,
+            },
+        );
+        Screen::SignedOut {
+            signed_out,
             _signed_in: signed_in,
         }
     }
@@ -147,7 +211,7 @@ impl Root {
             if ends.next().await.is_some() {
                 let _ = root.update_in(cx, |root, window, cx| {
                     let saved = root.saved.clone().expect("Home follows opening");
-                    root.screen = Self::sign_in(&saved, window, cx);
+                    root.screen = Self::signed_out(&saved, window, cx);
                     cx.notify();
                 });
             }
@@ -222,6 +286,18 @@ impl Root {
 impl Render for Root {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.screen {
+            Screen::AgeChecking { .. } => div().into_any_element(),
+            Screen::AgeQuestion => age_gate::question(
+                &self.gate_focus,
+                {
+                    let root = cx.entity().downgrade();
+                    move |over_18, window, cx| {
+                        let _ = root.update(cx, |root, cx| root.answer_age(over_18, window, cx));
+                    }
+                },
+                cx,
+            ),
+            Screen::AgeRefused => age_gate::refusal(&self.gate_focus, cx),
             Screen::Opening { .. } => v_flex()
                 .size_full()
                 .justify_center()
@@ -229,7 +305,7 @@ impl Render for Root {
                 .child(tr::saved_sign_ins::opening())
                 .into_any_element(),
             Screen::Refused { unreadable } => self.refused(*unreadable, cx),
-            Screen::SignIn { sign_in, .. } => sign_in.clone().into_any_element(),
+            Screen::SignedOut { signed_out, .. } => signed_out.clone().into_any_element(),
             Screen::Home { home, .. } => home.clone().into_any_element(),
         };
         div()

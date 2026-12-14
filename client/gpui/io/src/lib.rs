@@ -3,6 +3,7 @@
 //! runtime of their own and hand each answer back to the UI thread, which awaits it; on the web
 //! they are the browser's `fetch`, `WebSocket`, and timers.
 
+mod age;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]
