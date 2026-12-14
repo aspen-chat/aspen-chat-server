@@ -404,8 +404,10 @@ impl RecordStore {
     }
 
     /// Topic `ChannelAccess(channel)`: what the caller may do in a channel. In a DM (or a thread
-    /// in one) that is every channel permission; in a channel of a community they are not known
-    /// to be in, nothing.
+    /// in one) that is what `dm_access` gives a recipient, or a deployment moderator who is not
+    /// one; in a channel of a community they are not known to be in, nothing. Worked out anew on
+    /// each call, the community's roles sorted and its overrides scanned, so a list of many
+    /// channels takes `access` once and `permissions_in` for each.
     pub fn channel_access(&self, channel: ChannelId) -> Permissions {
         let Some(held) = self.channels.get(&channel) else {
             return Permissions::empty();

@@ -66,7 +66,7 @@ impl RecordStore {
     }
 
     /// Topic `Unread`: the communities with an unread channel, and the DMs when a DM is unread.
-    /// A muted channel counts for neither.
+    /// A muted channel counts for neither. Each call reads every read state held.
     pub fn unread_places(&self) -> Vec<UnreadPlace> {
         notify_rules::unread_places(
             self.read_states.values(),

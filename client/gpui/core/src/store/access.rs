@@ -123,7 +123,7 @@ pub(crate) fn member_access<'a>(
     Some(CommunityAccess::new(owner, held, moderator))
 }
 
-/// What the caller may do in a DM: every channel permission as a recipient, unless `read_only`
+/// What the caller may do in a DM: `DM_PERMISSIONS` as a recipient, unless `read_only`
 /// (a block, or the system account's notices) leaves it to be read; a deployment moderator who
 /// is not a recipient may look and take things away.
 pub(crate) fn dm_access(recipient: bool, read_only: bool, moderator: bool) -> Permissions {
