@@ -43,6 +43,9 @@ fn main() {
     cx.update(|cx| {
         gpui_kit::init(cx);
         aspen_gpui::fonts::install(cx).unwrap();
+        // Motion is timed on the executor's clock, which stands still here, so a dialog would
+        // stay faded out; with motion reduced, each screen is captured as it settles.
+        cx.set_reduce_motion(true);
     });
     // Nothing is kept past the drive: no keyring, no files. A second window over the same
     // storage and vault stands for the app opened again.
@@ -166,6 +169,79 @@ fn main() {
     linger(&mut cx, window, Duration::from_secs(2));
     save(&mut cx, window, &directory, "sent");
 
+    // The message just sent is the newest, the row over the message box.
+    // One session for every check, so the checks do not run into the deployment's sign-in limit.
+    let reader = support::signed_in(&io, &origin, &name);
+    let newest = || support::newest_messages(&reader, seeded.channel, 2);
+    let sent = newest()[0].clone();
+    assert_eq!(sent.content, "Sent from the GPUI client");
+    hover_newest(&mut cx, window, "general");
+    click_label(&mut cx, window, &tr::edit_message());
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::edit_message_label())
+            .is_some()
+    });
+    save(&mut cx, window, &directory, "editing");
+    cx.update_window(window, |_, window, cx| {
+        window.input(", edited", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::edit_message_label())
+            .is_none()
+    });
+    linger(&mut cx, window, Duration::from_secs(1));
+    assert_eq!(newest()[0].content, "Sent from the GPUI client, edited");
+    save(&mut cx, window, &directory, "edited");
+
+    hover_newest(&mut cx, window, "general");
+    click_label(&mut cx, window, &tr::replies::reply());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::replies::cancel()).is_some()
+    });
+    save(&mut cx, window, &directory, "replying");
+    type_into(
+        &mut cx,
+        window,
+        &tr::message_placeholder("general"),
+        "A reply from the GPUI client",
+    );
+    cx.update_window(window, |_, window, cx| window.press("enter", cx))
+        .unwrap();
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::replies::cancel()).is_none()
+    });
+    linger(&mut cx, window, Duration::from_secs(2));
+    let reply = newest()[0].clone();
+    assert_eq!(
+        reply.reply_to,
+        Some(sent.id),
+        "the reply answers the message"
+    );
+    save(&mut cx, window, &directory, "replied");
+
+    hover_newest(&mut cx, window, "general");
+    click_label(&mut cx, window, &tr::more_message_actions());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::delete_message()).is_some()
+    });
+    save(&mut cx, window, &directory, "message-menu");
+    click_label(&mut cx, window, &tr::delete_message());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::delete()).is_some()
+    });
+    save(&mut cx, window, &directory, "deleting");
+    click_label(&mut cx, window, &tr::delete());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::delete()).is_none()
+    });
+    linger(&mut cx, window, Duration::from_secs(1));
+    assert_eq!(newest()[0].id, sent.id, "the reply is gone");
+    save(&mut cx, window, &directory, "deleted");
+
     click_label(&mut cx, window, "random");
     settle(&mut cx, window, |window| {
         window
@@ -248,6 +324,24 @@ fn click_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str
         click(window, &element, cx);
     })
     .unwrap();
+}
+
+/// Puts the pointer over the newest message of `channel`, the row just above its message box, so
+/// its actions show.
+fn hover_newest(cx: &mut HeadlessAppContext, window: AnyWindowHandle, channel: &str) {
+    cx.update_window(window, |_, window, cx| {
+        let composer = window
+            .find_by_label(&tr::message_placeholder(channel))
+            .bounds();
+        let over = point(composer.center().x, composer.origin.y - px(40.));
+        window.pointer_move(over, None, cx);
+    })
+    .unwrap();
+    settle(cx, window, |window| {
+        window
+            .try_find_by_label(&tr::more_message_actions())
+            .is_some()
+    });
 }
 
 /// Focuses the input labelled `label` and types `text` into it.

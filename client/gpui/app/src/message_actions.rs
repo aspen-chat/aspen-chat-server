@@ -1,0 +1,356 @@
+//! A message's actions (`MessageActions.tsx`, `MessageContextMenu.tsx`): the row of buttons at
+//! the corner of the message under the pointer, and the menu a right click or the row's More
+//! button opens. Both offer an action through one handler, so the two never differ in
+//! what it does. The row keeps to what is done often, so that it fits a narrow pane; the menu
+//! offers everything, deleting last, away from the rest.
+
+use crate::icons::Icon;
+use aspen_client_core::i18n::tr;
+use aspen_client_core::message_actions::MessageActions;
+use aspen_client_core::sync::Sync;
+use aspen_wire::MessageId;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{
+    ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::rc::Rc;
+
+/// What a message's actions are offered for.
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub message: MessageId,
+    pub actions: MessageActions,
+    /// Whether the channel's message box is open for the reader to write a reply in.
+    pub can_reply: bool,
+    /// The message's text, which Copy text copies; empty for a message without any.
+    pub text: SharedString,
+    /// The link to share for it, which Copy link copies.
+    pub link: SharedString,
+}
+
+/// What the view holding the message does: the actions that change what it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chosen {
+    Reply,
+    Edit,
+}
+
+pub type OnChosen = Rc<dyn Fn(MessageId, Chosen, &mut Window, &mut App)>;
+
+/// What lies under the pointer, as rows and bars report it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Under {
+    Row,
+    Bar,
+}
+
+/// Whose actions show, from where the pointer is. A row's bar rises over the row above, so the
+/// pointer on a bar is also over that row, and GPUI reports both hovered whichever is drawn on
+/// top; the bar wins while the pointer is on it. Each row and bar reports entering and leaving, in
+/// no order the decision depends on.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Pointer {
+    row: Option<MessageId>,
+    bar: Option<MessageId>,
+}
+
+impl Pointer {
+    /// The message whose actions show.
+    pub fn over(&self) -> Option<MessageId> {
+        self.bar.or(self.row)
+    }
+
+    /// Notes the pointer entering or leaving `message`'s row or bar, answering whether whose
+    /// actions show changed.
+    pub fn moved(&mut self, under: Under, message: MessageId, entered: bool) -> bool {
+        let before = self.over();
+        let slot = match under {
+            Under::Row => &mut self.row,
+            Under::Bar => &mut self.bar,
+        };
+        if entered {
+            *slot = Some(message);
+        } else if *slot == Some(message) {
+            *slot = None;
+        }
+        self.over() != before
+    }
+
+    /// Forgets a bar that goes away without the pointer leaving it, as when its message opens for
+    /// editing.
+    pub fn bar_gone(&mut self) {
+        self.bar = None;
+    }
+
+    /// Forgets messages no longer shown.
+    pub fn retain(&mut self, shown: impl Fn(MessageId) -> bool) {
+        self.row = self.row.filter(|&message| shown(message));
+        self.bar = self.bar.filter(|&message| shown(message));
+    }
+}
+
+/// The row of buttons at the message's corner, risen over its top edge. Its last button opens the
+/// menu, telling `on_menu` as the menu opens and closes, so the row stays while it is open. It
+/// tells `on_hover` as the pointer enters and leaves it (see [`Pointer`]). It does not occlude
+/// what lies beneath: occluding would hide the list holding it too, which would take the pointer
+/// on the bar as the pointer leaving the list.
+pub fn bar(
+    target: &Target,
+    on_chosen: &OnChosen,
+    sync: &Sync,
+    on_menu: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let button = |id: &'static str, icon: Icon, label: String| {
+        Button::new(id)
+            .ghost()
+            .small()
+            .icon(icon)
+            .accessibility_label(label.clone())
+            .tooltip(label)
+    };
+    let chosen = |chosen: Chosen| {
+        let (on_chosen, message) = (on_chosen.clone(), target.message);
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            on_chosen(message, chosen, window, cx)
+        }
+    };
+    let (menu_target, menu_chosen, menu_sync) = (target.clone(), on_chosen.clone(), sync.clone());
+    h_flex()
+        .id("message-actions")
+        .role(Role::Group)
+        .aria_label(tr::message_actions_label())
+        .on_hover(on_hover)
+        .absolute()
+        .top(rems(-1.))
+        .right_2()
+        .gap_0p5()
+        .p_0p5()
+        .rounded_lg()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
+        .shadow_sm()
+        .when(target.can_reply, |row| {
+            row.child(
+                button("reply", Icon::ArrowBendUpLeft, tr::replies::reply())
+                    .on_click(chosen(Chosen::Reply)),
+            )
+        })
+        .when(target.actions.edit, |row| {
+            row.child(
+                button("edit", Icon::PencilSimple, tr::edit_message())
+                    .on_click(chosen(Chosen::Edit)),
+            )
+        })
+        .child(
+            button("more", Icon::DotsThree, tr::more_message_actions())
+                .dropdown_menu(move |popup, _, _| {
+                    menu(popup, &menu_target, &menu_chosen, &menu_sync)
+                })
+                .on_open_change(on_menu),
+        )
+}
+
+/// Every action the reader may take with the message, as a menu.
+pub fn menu(popup: PopupMenu, target: &Target, on_chosen: &OnChosen, sync: &Sync) -> PopupMenu {
+    let chosen = |chosen: Chosen| {
+        let (on_chosen, message) = (on_chosen.clone(), target.message);
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            on_chosen(message, chosen, window, cx)
+        }
+    };
+    let copy = |text: SharedString, copied: String| {
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+            window.push_notification(Notification::new().message(copied.clone()), cx);
+        }
+    };
+    let (message, sync) = (target.message, sync.clone());
+    popup
+        .when(target.can_reply, |popup| {
+            popup.item(
+                PopupMenuItem::new(tr::replies::reply())
+                    .icon(Icon::ArrowBendUpLeft)
+                    .on_click(chosen(Chosen::Reply)),
+            )
+        })
+        .when(target.actions.edit, |popup| {
+            popup.item(
+                PopupMenuItem::new(tr::edit_message())
+                    .icon(Icon::PencilSimple)
+                    .on_click(chosen(Chosen::Edit)),
+            )
+        })
+        .when(!target.text.is_empty(), |popup| {
+            popup.item(
+                PopupMenuItem::new(tr::copy_message_text())
+                    .icon(Icon::Copy)
+                    .on_click(copy(target.text.clone(), tr::copied_message_text())),
+            )
+        })
+        .item(
+            PopupMenuItem::new(tr::reports::copy_link())
+                .icon(Icon::Link)
+                .on_click(copy(target.link.clone(), tr::reports::copied_link())),
+        )
+        .when(target.actions.delete, |popup| {
+            popup.separator().item(
+                PopupMenuItem::new(tr::delete_message())
+                    .icon(Icon::Trash)
+                    .danger()
+                    .on_click(move |_, window, cx| confirm_delete(message, &sync, window, cx)),
+            )
+        })
+}
+
+/// Asks before deleting the message, which cannot be undone (`DeleteMessageDialog.tsx`). The
+/// dialog's X closes it without deleting.
+fn confirm_delete(message: MessageId, sync: &Sync, window: &mut Window, cx: &mut App) {
+    let confirm = cx.new(|_| DeleteConfirm {
+        sync: sync.clone(),
+        message,
+        pending: false,
+        error: None,
+    });
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog
+            .title(tr::delete_message_heading())
+            .child(confirm.clone())
+    });
+}
+
+struct DeleteConfirm {
+    sync: Sync,
+    message: MessageId,
+    pending: bool,
+    /// Why the last try failed, shown until the next.
+    error: Option<String>,
+}
+
+impl DeleteConfirm {
+    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending {
+            return;
+        }
+        self.pending = true;
+        self.error = None;
+        cx.notify();
+        let (sync, message) = (self.sync.clone(), self.message);
+        cx.spawn_in(window, async move |confirm, cx| {
+            let deleted = sync.delete_message(message).await;
+            let _ = confirm.update_in(cx, |confirm, window, cx| match deleted {
+                Ok(()) => window.close_dialog(cx),
+                Err(error) => {
+                    confirm.pending = false;
+                    confirm.error = Some(crate::failure::failure_text(
+                        &error,
+                        confirm.sync.client().base_url(),
+                    ));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for DeleteConfirm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(tr::delete_message_hint()),
+            )
+            .children(self.error.clone().map(|error| {
+                div()
+                    .id("delete-failed")
+                    .role(Role::Alert)
+                    .text_sm()
+                    .text_color(theme.danger)
+                    .child(error)
+            }))
+            .child(
+                h_flex().justify_end().child(
+                    Button::new("delete")
+                        .danger()
+                        .disabled(self.pending)
+                        .label(if self.pending {
+                            tr::deleting()
+                        } else {
+                            tr::delete()
+                        })
+                        .on_click(cx.listener(|confirm, _, window, cx| confirm.delete(window, cx))),
+                ),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pointer, Under};
+    use aspen_wire::MessageId;
+
+    fn ids() -> (MessageId, MessageId) {
+        (MessageId::new(), MessageId::new())
+    }
+
+    #[test]
+    fn the_bar_keeps_its_message_over_the_row_above() {
+        let (above, below) = ids();
+        // Reported in each order GPUI may report them, as the pointer goes from the lower row
+        // onto its bar, which lies over the row above.
+        for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]] {
+            let mut pointer = Pointer::default();
+            pointer.moved(Under::Row, below, true);
+            let steps = [
+                (Under::Bar, below, true),
+                (Under::Row, below, false),
+                (Under::Row, above, true),
+            ];
+            for step in order {
+                let (under, message, entered) = steps[step];
+                pointer.moved(under, message, entered);
+            }
+            assert_eq!(pointer.over(), Some(below), "{order:?}");
+            // Leaving the bar upwards lands on the row above, which said so while the bar held.
+            assert!(pointer.moved(Under::Bar, below, false));
+            assert_eq!(pointer.over(), Some(above));
+        }
+    }
+
+    #[test]
+    fn leaving_a_row_puts_its_actions_away() {
+        let (above, below) = ids();
+        let mut pointer = Pointer::default();
+        assert!(pointer.moved(Under::Row, above, true));
+        assert!(pointer.moved(Under::Row, below, true));
+        // The row left earlier says so late; the row the pointer is on keeps its actions.
+        assert!(!pointer.moved(Under::Row, above, false));
+        assert_eq!(pointer.over(), Some(below));
+        assert!(pointer.moved(Under::Row, below, false));
+        assert_eq!(pointer.over(), None);
+    }
+
+    #[test]
+    fn a_bar_gone_or_a_message_removed_is_forgotten() {
+        let (above, below) = ids();
+        let mut pointer = Pointer::default();
+        pointer.moved(Under::Row, above, true);
+        pointer.moved(Under::Bar, below, true);
+        pointer.bar_gone();
+        assert_eq!(pointer.over(), Some(above));
+        pointer.retain(|message| message != above);
+        assert_eq!(pointer.over(), None);
+    }
+}

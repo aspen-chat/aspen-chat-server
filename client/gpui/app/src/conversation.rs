@@ -3,21 +3,27 @@
 
 use crate::failure::failure_text;
 use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
+use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
 use crate::reactions::Chips;
+use crate::replies::{self, OnJump};
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::identity::shown_name;
+use aspen_client_core::message_actions::{MessageActions, Reader};
 use aspen_client_core::new_messages::{LineAt, NewMessagesLine, Reading, line_at};
-use aspen_client_core::store::{RecordStore, Topic};
-use aspen_client_core::sync::Sync;
+use aspen_client_core::store::{Missing, RecordStore, Topic};
+use aspen_client_core::sync::{Edited, Reply, Sync};
 use aspen_client_io::Io;
 use aspen_client_markup::{Document, KnownHosts, LinkTarget};
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::permissions::Permissions;
-use aspen_wire::{ChannelId, MessageId};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
+use aspen_wire::{ChannelId, CommunityId, MessageId};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
+use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -43,6 +49,7 @@ struct ListMetrics {
 }
 
 pub struct Conversation {
+    this: WeakEntity<Conversation>,
     sync: Sync,
     io: Io,
     channel: ChannelId,
@@ -71,6 +78,17 @@ pub struct Conversation {
     documents: RefCell<HashMap<MessageId, (String, Rc<Document>)>>,
     revealed: HashSet<SpoilerKey>,
     on_click: OnClick,
+    /// Where the pointer is, which decides whose actions show at its corner.
+    pointer: Pointer,
+    /// The message whose actions' menu is open, whose actions stay while it is.
+    menu_open: Option<MessageId>,
+    editing: Option<Editing>,
+    /// What the composer's text replies to, shown over it until it is sent or cancelled.
+    reply: Option<Reply>,
+    /// The messages replies answer that were read on their own, so each is asked for once.
+    asked: RefCell<HashSet<MessageId>>,
+    on_chosen: OnChosen,
+    on_jump: OnJump,
     _composer: Subscription,
     _activation: Subscription,
 }
@@ -128,7 +146,18 @@ impl Conversation {
         let on_click: OnClick = Rc::new(move |clicked, _, cx| {
             let _ = weak.update(cx, |conversation, cx| conversation.clicked(clicked, cx));
         });
+        let weak = cx.entity().downgrade();
+        let on_chosen: OnChosen = Rc::new(move |message, chosen, window, cx| {
+            let _ = weak.update(cx, |conversation, cx| {
+                conversation.chosen(message, chosen, window, cx)
+            });
+        });
+        let weak = cx.entity().downgrade();
+        let on_jump: OnJump = Rc::new(move |message, _, cx| {
+            let _ = weak.update(cx, |conversation, cx| conversation.jump_to(message, cx));
+        });
         let mut conversation = Conversation {
+            this: cx.entity().downgrade(),
             sync,
             io,
             channel,
@@ -147,6 +176,13 @@ impl Conversation {
             documents: RefCell::default(),
             revealed: HashSet::new(),
             on_click,
+            pointer: Pointer::default(),
+            menu_open: None,
+            editing: None,
+            reply: None,
+            asked: RefCell::default(),
+            on_chosen,
+            on_jump,
             _composer: subscription,
             _activation: activation,
         };
@@ -173,6 +209,12 @@ impl Conversation {
             {
                 self.list.remeasure_items(at..at + 1);
                 regroup = true;
+            }
+            // A reply's line shows what it answers.
+            if let Topic::Message(id) | Topic::Link(id) = topic {
+                for at in self.replies_to(*id) {
+                    self.list.remeasure_items(at..at + 1);
+                }
             }
         }
         if regroup {
@@ -206,6 +248,14 @@ impl Conversation {
         let held: HashSet<&MessageId> = self.ids.iter().collect();
         self.documents.get_mut().retain(|id, _| held.contains(id));
         self.revealed.retain(|key| held.contains(&key.message));
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| !held.contains(&editing.message))
+        {
+            self.editing = None;
+        }
+        self.pointer.retain(|message| held.contains(&message));
         self.regroup();
         cx.notify();
     }
@@ -222,6 +272,196 @@ impl Conversation {
             }
             Clicked::Open(LinkTarget::Text) => {}
         }
+    }
+
+    fn chosen(
+        &mut self,
+        message: MessageId,
+        chosen: Chosen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match chosen {
+            Chosen::Reply => {
+                // Replying tags the author unless the writer turns it off.
+                self.reply = Some(Reply {
+                    to: message,
+                    tag: true,
+                });
+                self.composer
+                    .update(cx, |composer, cx| composer.focus(window, cx));
+            }
+            Chosen::Edit => {
+                // The editor takes the bar's place before the pointer can leave it.
+                self.pointer.bar_gone();
+                self.start_editing(message, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Opens the message's editor in place of its body, holding its text as it was written.
+    fn start_editing(&mut self, message: MessageId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(content) = self
+            .sync
+            .store()
+            .message(message)
+            .map(|message| message.content.clone())
+        else {
+            return;
+        };
+        let input = cx.new(|cx| {
+            let mut input = TextareaState::new(window, cx)
+                .auto_grow(1, 10)
+                .submit_on_enter(true);
+            let end = content.len();
+            input.set_value(content, window, cx);
+            // The caret starts after the text, as a browser's does when a box's text is set.
+            input.set_selected_range(end..end, cx);
+            input
+        });
+        let events = cx.subscribe_in(&input, window, move |conversation, _, event, window, cx| {
+            match event {
+                InputEvent::PressEnter { shift: false, .. } => conversation.save_edit(window, cx),
+                // The editor grows and shrinks with its text.
+                InputEvent::Change => conversation.remeasure(message),
+                InputEvent::PressEnter { shift: true, .. }
+                | InputEvent::Focus
+                | InputEvent::Blur => {}
+            }
+        });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        if let Some(previous) = self.editing.replace(Editing {
+            message,
+            input,
+            saving: false,
+            error: None,
+            _events: events,
+        }) {
+            self.remeasure(previous.message);
+        }
+        self.remeasure(message);
+    }
+
+    fn stop_editing(&mut self, cx: &mut Context<Self>) {
+        if let Some(editing) = self.editing.take() {
+            self.remeasure(editing.message);
+            cx.notify();
+        }
+    }
+
+    /// Saves the editor's text, closing it once saved; text unchanged closes it at once, and
+    /// text emptied saves nothing, since a message is deleted, not emptied.
+    fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editing) = self.editing.as_mut() else {
+            return;
+        };
+        let content = editing.input.read(cx).value().trim().to_owned();
+        if content.is_empty() || editing.saving {
+            return;
+        }
+        let message = editing.message;
+        let unchanged = self
+            .sync
+            .store()
+            .message(message)
+            .is_some_and(|held| held.content == content);
+        if unchanged {
+            self.stop_editing(cx);
+            return;
+        }
+        editing.saving = true;
+        editing.error = None;
+        cx.notify();
+        let sync = self.sync.clone();
+        cx.spawn_in(window, async move |conversation, cx| {
+            let edited = sync.edit_message(message, content).await;
+            let _ = conversation.update(cx, |conversation, cx| {
+                let Some(editing) = conversation
+                    .editing
+                    .as_mut()
+                    .filter(|editing| editing.message == message)
+                else {
+                    return;
+                };
+                match edited {
+                    Ok(Edited::Edited(_) | Edited::Held(_)) => conversation.stop_editing(cx),
+                    Err(error) => {
+                        editing.saving = false;
+                        editing.error =
+                            Some(failure_text(&error, conversation.sync.client().base_url()));
+                        conversation.remeasure(message);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Brings `message` into view, reading the history around it when the window lacks it.
+    fn jump_to(&mut self, message: MessageId, cx: &mut Context<Self>) {
+        if let Some(at) = self.ids.iter().position(|id| *id == message) {
+            self.list.scroll_to_reveal_item(at);
+            cx.notify();
+            return;
+        }
+        let load = self.sync.load_around(self.channel, message);
+        self.loading = Some(cx.spawn(async move |conversation, cx| {
+            let result = load.await;
+            let _ = conversation.update(cx, |conversation, cx| {
+                conversation.loading = None;
+                match result {
+                    Ok(()) => {
+                        conversation.failure = None;
+                        conversation.refresh(cx);
+                        if let Some(at) = conversation.ids.iter().position(|id| *id == message) {
+                            conversation.list.scroll_to_reveal_item(at);
+                        }
+                    }
+                    Err(error) => {
+                        conversation.failure =
+                            Some(failure_text(&error, conversation.sync.client().base_url()));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// The rows of the replies to `message`.
+    fn replies_to(&self, message: MessageId) -> Vec<usize> {
+        let store = self.sync.store();
+        self.ids
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| {
+                store
+                    .message(**id)
+                    .is_some_and(|reply| reply.reply_to == Some(message))
+            })
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    fn remeasure(&self, message: MessageId) {
+        if let Some(at) = self.ids.iter().position(|id| *id == message) {
+            self.list.remeasure_items(at..at + 1);
+        }
+    }
+
+    /// Reads the message a reply answers when the store lacks it, once.
+    fn ask_for(&self, message: MessageId, cx: &App) {
+        if !self.asked.borrow_mut().insert(message) {
+            return;
+        }
+        let sync = self.sync.clone();
+        cx.spawn(async move |_| {
+            if let Err(error) = sync.load_message(message).await {
+                log::warn!("reading the message a reply answers failed: {error}");
+            }
+        })
+        .detach();
     }
 
     /// `message`'s text as read, read again only when its content changed.
@@ -435,21 +675,26 @@ impl Conversation {
         }
         self.composer
             .update(cx, |composer, cx| composer.set_value("", window, cx));
+        let reply = self.reply.take();
         let sync = self.sync.clone();
         let channel = self.channel;
         cx.spawn_in(window, async move |conversation, cx| {
-            let sent = sync.send_message(channel, content.clone(), None).await;
+            let sent = sync.send_message(channel, content.clone(), reply).await;
             let _ = conversation.update_in(cx, |conversation, window, cx| {
                 match sent {
                     Ok(_) => conversation.failure = None,
                     Err(error) => {
                         conversation.failure =
                             Some(failure_text(&error, conversation.sync.client().base_url()));
-                        // The draft comes back, unless something new was begun meanwhile.
+                        // The draft and its reply come back, unless something new was begun
+                        // meanwhile.
                         if conversation.composer.read(cx).value().is_empty() {
                             conversation
                                 .composer
                                 .update(cx, |composer, cx| composer.set_value(content, window, cx));
+                            if conversation.reply.is_none() {
+                                conversation.reply = reply;
+                            }
                         }
                     }
                 }
@@ -486,46 +731,150 @@ impl Conversation {
         let Some(message) = self.ids.get(at).and_then(|id| store.message(*id)) else {
             return div().into_any_element();
         };
+        let id = message.id;
         let community = store
             .channel(self.channel)
             .and_then(|channel| channel.community);
-        let drawing = Drawing {
-            message: message.id,
-            store: &store,
-            community,
-            hosts: &self.hosts,
-            revealed: &self.revealed,
-            on_click: self.on_click.clone(),
-        };
-        let can_react = store
-            .channel_access(self.channel)
-            .contains(Permissions::ADD_REACTIONS);
-        let body = v_flex()
-            .w_full()
-            .min_w_0()
-            .child(div().w_full().text_sm().child(markdown::body(
-                &self.document(message),
-                &drawing,
-                cx,
-            )))
-            .children(
-                Chips {
-                    message: message.id,
+        let in_thread = store
+            .channel(self.channel)
+            .is_some_and(|channel| channel.parent_channel.is_some());
+        let permissions = store.channel_access(self.channel);
+        let editing = self
+            .editing
+            .as_ref()
+            .filter(|editing| editing.message == id);
+        let body = match editing {
+            Some(editing) => self.editor(editing, cx),
+            None => {
+                let drawing = Drawing {
+                    message: id,
                     store: &store,
                     community,
-                    can_react,
-                    sync: &self.sync,
-                }
-                .draw(),
-            );
-        if self.continuing.contains(&message.id) {
-            return div()
+                    hosts: &self.hosts,
+                    revealed: &self.revealed,
+                    on_click: self.on_click.clone(),
+                };
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .child(div().w_full().text_sm().child(markdown::body(
+                        &self.document(message),
+                        &drawing,
+                        cx,
+                    )))
+                    .children(
+                        Chips {
+                            message: id,
+                            store: &store,
+                            community,
+                            can_react: permissions.contains(Permissions::ADD_REACTIONS),
+                            sync: &self.sync,
+                        }
+                        .draw(),
+                    )
+                    .into_any_element()
+            }
+        };
+        let contents = if self.continuing.contains(&id) {
+            div()
                 .pl(BESIDE_COLUMN)
                 .pr_4()
                 .py_0p5()
                 .child(body)
-                .into_any_element();
+                .into_any_element()
+        } else {
+            self.headed(message, community, body, &store, cx)
+        };
+        let target = Target {
+            message: id,
+            actions: MessageActions::of(
+                message,
+                Reader {
+                    me: store.my_user_id(),
+                    permissions,
+                    in_thread,
+                    // Threads are not opened from here yet.
+                    threads_offered: false,
+                },
+                store
+                    .user(message.author)
+                    .is_some_and(|author| author.system),
+            ),
+            can_reply: permissions.contains(if in_thread {
+                Permissions::SEND_IN_THREADS
+            } else {
+                Permissions::SEND_MESSAGES
+            }),
+            text: message.content.clone().into(),
+            link: message_url(self.sync.client().base_url(), community, self.channel, id)
+                .unwrap_or_default()
+                .into(),
+        };
+        drop(store);
+        let shows_actions =
+            (self.pointer.over() == Some(id) || self.menu_open == Some(id)) && editing.is_none();
+        let menu = self.this.clone();
+        let (menu_target, on_chosen, sync) =
+            (target.clone(), self.on_chosen.clone(), self.sync.clone());
+        div()
+            .id(SharedString::from(format!("message-{id}")))
+            .relative()
+            .w_full()
+            .on_hover(self.on_pointer(Under::Row, id))
+            .child(contents)
+            .when(shows_actions, |row| {
+                let on_menu = move |open: &bool, _: &mut Window, cx: &mut App| {
+                    let open = *open;
+                    let _ = menu.update(cx, |conversation, cx| {
+                        if open {
+                            conversation.menu_open = Some(id);
+                        } else if conversation.menu_open == Some(id) {
+                            conversation.menu_open = None;
+                        }
+                        cx.notify();
+                    });
+                };
+                row.child(message_actions::bar(
+                    &target,
+                    &self.on_chosen,
+                    &self.sync,
+                    on_menu,
+                    self.on_pointer(Under::Bar, id),
+                    cx,
+                ))
+            })
+            .context_menu(move |popup, _, _| {
+                message_actions::menu(popup, &menu_target, &on_chosen, &sync)
+            })
+            .into_any_element()
+    }
+
+    /// Tells the pointer entering and leaving `message`'s row or bar.
+    fn on_pointer(
+        &self,
+        under: Under,
+        message: MessageId,
+    ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+        let this = self.this.clone();
+        move |entered, _, cx| {
+            let _ = this.update(cx, |conversation, cx| {
+                if conversation.pointer.moved(under, message, *entered) {
+                    cx.notify();
+                }
+            });
         }
+    }
+
+    /// A message that begins its author's group: the line of what it replies to, then its
+    /// author's picture, name, and when it was sent, beside its body.
+    fn headed(
+        &self,
+        message: &Message,
+        community: Option<CommunityId>,
+        body: AnyElement,
+        store: &RecordStore,
+        cx: &App,
+    ) -> AnyElement {
         let author: SharedString = store
             .user(message.author)
             .map(|user| {
@@ -543,48 +892,146 @@ impl Conversation {
             .unwrap_or_default()
             .into();
         let sent = i18n::date_time(self.io.local_time(message.timestamp.timestamp_millis()));
+        let reply_line = message.reply_to.map(|original| {
+            if store.message(original).is_none()
+                && store.linked_message(original).is_none()
+                && !store.missing(Missing::Message(original))
+            {
+                self.ask_for(original, cx);
+            }
+            replies::line(message, original, community, store, &self.on_jump, cx)
+        });
         let theme = cx.theme();
-        h_flex()
+        v_flex()
             .w_full()
-            .items_start()
-            .gap_3()
             .px_4()
             .pt_3()
             .pb_0p5()
+            .gap_0p5()
+            .children(reply_line)
             .child(
-                div()
-                    .flex_none()
-                    .size(AVATAR)
-                    .mt_0p5()
-                    .rounded_full()
-                    .bg(theme.secondary)
-                    .text_color(theme.secondary_foreground)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_sm()
-                    .child(initial),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .gap_3()
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .items_baseline()
-                            .child(div().text_sm().font_semibold().child(author))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(sent),
-                            ),
+                        div()
+                            .flex_none()
+                            .size(AVATAR)
+                            .mt_0p5()
+                            .rounded_full()
+                            .bg(theme.secondary)
+                            .text_color(theme.secondary_foreground)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_sm()
+                            .child(initial),
                     )
-                    .child(body),
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_baseline()
+                                    .child(div().text_sm().font_semibold().child(author))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child(sent),
+                                    ),
+                            )
+                            .child(body),
+                    ),
             )
             .into_any_element()
     }
+
+    /// The editor a message's body gives way to while it is rewritten: Enter saves, Shift+Enter
+    /// starts a new line, and Escape leaves it as it was.
+    fn editor(&self, editing: &Editing, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let (cancel, save, escape) = (self.this.clone(), self.this.clone(), self.this.clone());
+        v_flex()
+            .w_full()
+            .mt_1()
+            .gap_1()
+            .on_action(move |_: &Escape, _, cx| {
+                let _ = escape.update(cx, |conversation, cx| conversation.stop_editing(cx));
+            })
+            .child(Textarea::new(&editing.input).aria_label(tr::edit_message_label()))
+            .children(editing.error.clone().map(|error| {
+                div()
+                    .id("edit-failed")
+                    .role(Role::Alert)
+                    .text_sm()
+                    .text_color(theme.danger)
+                    .child(error)
+            }))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(div().flex_1().child(tr::editing_hint()))
+                    .child(
+                        Button::new("edit-cancel")
+                            .ghost()
+                            .xsmall()
+                            .label(tr::cancel())
+                            .on_click(move |_, _, cx| {
+                                let _ = cancel
+                                    .update(cx, |conversation, cx| conversation.stop_editing(cx));
+                            }),
+                    )
+                    .child(
+                        Button::new("edit-save")
+                            .ghost()
+                            .xsmall()
+                            .label(tr::save())
+                            .disabled(editing.saving)
+                            .on_click(move |_, window, cx| {
+                                let _ = save.update(cx, |conversation, cx| {
+                                    conversation.save_edit(window, cx)
+                                });
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+/// A message being rewritten in place of its body.
+struct Editing {
+    message: MessageId,
+    input: Entity<TextareaState>,
+    saving: bool,
+    /// Why the last save failed, shown until the next try.
+    error: Option<String>,
+    _events: Subscription,
+}
+
+/// The link to share for a message (`messageUrl` in `links.ts`): its route in the app, on the
+/// deployment's address.
+fn message_url(
+    base_url: &str,
+    community: Option<CommunityId>,
+    channel: ChannelId,
+    message: MessageId,
+) -> Option<String> {
+    let channel_path = match community {
+        Some(community) => format!("/communities/{}/channels/{}", community.0, channel.0),
+        None => format!("/dms/{}", channel.0),
+    };
+    let url = url::Url::parse(base_url)
+        .ok()?
+        .join(&format!("{channel_path}/messages/{}", message.0))
+        .ok()?;
+    Some(url.to_string())
 }
 
 /// The accent line under the last message read, with "New Messages" at its centre.
@@ -636,11 +1083,55 @@ impl Render for Conversation {
         })
         .flex_1()
         .size_full();
+        let reply_bar = self.reply.map(|reply| {
+            let store = self.sync.store();
+            let (on_tag, on_cancel) = (self.this.clone(), self.this.clone());
+            replies::Bar {
+                reply,
+                community: store
+                    .channel(self.channel)
+                    .and_then(|channel| channel.community),
+                store: &store,
+                may_tag: store
+                    .channel_access(self.channel)
+                    .contains(Permissions::MENTION_MEMBERS),
+                on_tag: Rc::new(move |tag, _, cx| {
+                    let _ = on_tag.update(cx, |conversation, cx| {
+                        if let Some(reply) = conversation.reply.as_mut() {
+                            reply.tag = tag;
+                            cx.notify();
+                        }
+                    });
+                }),
+                on_cancel: Rc::new(move |_, cx| {
+                    let _ = on_cancel.update(cx, |conversation, cx| {
+                        conversation.reply = None;
+                        cx.notify();
+                    });
+                }),
+            }
+            .draw(cx)
+        });
         v_flex()
             .flex_1()
             .size_full()
             .min_h_0()
-            .child(messages)
+            .child(
+                div()
+                    .id("messages")
+                    .flex_1()
+                    .size_full()
+                    .min_h_0()
+                    // A row's actions show while the pointer is over it, or while a menu they
+                    // opened is open; leaving the list puts them away.
+                    .on_hover(cx.listener(|conversation, hovered: &bool, _, cx| {
+                        if !*hovered && conversation.pointer.over().is_some() {
+                            conversation.pointer = Pointer::default();
+                            cx.notify();
+                        }
+                    }))
+                    .child(messages),
+            )
             .children(self.failure.clone().map(|failure| {
                 div()
                     .px_4()
@@ -650,15 +1141,27 @@ impl Render for Conversation {
                     .child(failure)
             }))
             .child(
-                div().p_3().child(
-                    Textarea::new(&self.composer).aria_label(tr::message_placeholder(
-                        self.sync
-                            .store()
-                            .channel(self.channel)
-                            .map(|channel| channel.name.clone())
-                            .unwrap_or_default(),
-                    )),
-                ),
+                v_flex()
+                    .p_3()
+                    .gap_1()
+                    // Escape in the box stops replying, as the bar's X does.
+                    .on_action(cx.listener(|conversation, _: &Escape, _, cx| {
+                        if conversation.reply.take().is_some() {
+                            cx.notify();
+                        } else {
+                            cx.propagate();
+                        }
+                    }))
+                    .children(reply_bar)
+                    .child(
+                        Textarea::new(&self.composer).aria_label(tr::message_placeholder(
+                            self.sync
+                                .store()
+                                .channel(self.channel)
+                                .map(|channel| channel.name.clone())
+                                .unwrap_or_default(),
+                        )),
+                    ),
             )
     }
 }

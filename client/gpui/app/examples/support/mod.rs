@@ -48,7 +48,8 @@ pub fn register(io: &Io, origin: &str) -> String {
     name
 }
 
-fn signed_in(io: &Io, origin: &str, name: &str) -> Client {
+/// A client signed in as `name`, for the reads that check what the deployment holds.
+pub fn signed_in(io: &Io, origin: &str, name: &str) -> Client {
     let client = client(io, origin);
     match block_on(client.login(name, PASSWORD)).expect("signing in") {
         LoginOutcome::SignedIn(_) => client,
@@ -151,6 +152,21 @@ pub fn read_position(io: &Io, origin: &str, name: &str, channel: ChannelId) -> M
     block_on(signed_in(io, origin, name).call(operations::get_read_state(&channel)))
         .expect("reading the read position")
         .last_read
+}
+
+/// The newest messages of `channel`, newest first, as the deployment holds them for `reader`.
+pub fn newest_messages(
+    reader: &Client,
+    channel: ChannelId,
+    count: i32,
+) -> Vec<aspen_wire::message_enum::Message> {
+    let query = operations::ListChannelMessagesQuery {
+        limit: Some(count),
+        ..Default::default()
+    };
+    block_on(reader.call(operations::list_channel_messages(&channel, &query)))
+        .expect("reading the newest messages")
+        .data
 }
 
 /// The welcome the signed-out screens show the deployment at `origin`, as its profile reads now.
