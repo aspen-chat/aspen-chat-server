@@ -23,6 +23,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "accesskit_android"
+version = "0.7.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e27dedd5e1932e1f52fedcde681bc2ae4213df53bad5b295103aa36b1d0ffb6"
+dependencies = [
+ "accesskit 0.24.1",
+ "accesskit_consumer 0.38.0",
+ "jni 0.21.1",
+ "log",
+]
+
+[[package]]
 name = "accesskit_atspi_common"
 version = "0.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3534,6 +3546,8 @@ dependencies = [
 name = "gpui_platform_android"
 version = "0.3.0-pled.2"
 dependencies = [
+ "accesskit 0.24.1",
+ "accesskit_android",
  "android-activity",
  "android_logger",
  "anyhow",

@@ -51,6 +51,9 @@
 //! }
 //! ```
 
+// Aspen fork: TalkBack.
+#[cfg(target_os = "android")]
+mod a11y;
 #[cfg(target_os = "android")]
 mod callback_slot;
 #[cfg(target_os = "android")]

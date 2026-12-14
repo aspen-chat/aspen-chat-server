@@ -37,6 +37,15 @@ doctest = false
 version = "0.6.1"
 features = ["game-activity"]
 
+# Aspen fork: TalkBack, through AccessKit's Android adapter (`src/a11y.rs`). Its prebuilt
+# `dev.accesskit.android.Delegate` class is loaded from the library, so the APK needs no Java of it.
+[target.'cfg(target_os = "android")'.dependencies.accesskit]
+version = "0.24"
+
+[target.'cfg(target_os = "android")'.dependencies.accesskit_android]
+version = "0.7.5"
+features = ["embedded-dex"]
+
 [target.'cfg(target_os = "android")'.dependencies.android_logger]
 version = "0.15"
 

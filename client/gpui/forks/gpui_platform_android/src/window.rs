@@ -25,8 +25,15 @@ use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use raw_window_handle as rwh;
 
 use crate::{
-    callback_slot::CallbackSlot, display, ime::ImeBridge, insets, keys, platform::appearance_of,
-    raw_window::RawWindow, touch::TouchTracker,
+    a11y::Accessibility, // Aspen fork
+    callback_slot::CallbackSlot,
+    display,
+    ime::ImeBridge,
+    insets,
+    keys,
+    platform::appearance_of,
+    raw_window::RawWindow,
+    touch::TouchTracker,
 };
 
 pub(crate) struct WindowShared {
@@ -45,6 +52,7 @@ pub(crate) struct WindowShared {
     touches: RefCell<TouchTracker>,
     input_handler: CallbackSlot<PlatformInputHandler>,
     ime: ImeBridge,
+    a11y: Accessibility, // Aspen fork
     frame_wanted: Cell<bool>,
     force_next_frame: Cell<bool>,
     request_frame: CallbackSlot<Box<dyn FnMut(RequestFrameOptions)>>,
@@ -97,6 +105,7 @@ impl WindowShared {
             last_touch: Cell::new(Point::default()),
             touches: RefCell::default(),
             input_handler: CallbackSlot::default(),
+            a11y: Accessibility::default(), // Aspen fork
             frame_wanted: Cell::new(true),
             force_next_frame: Cell::new(false),
             request_frame: CallbackSlot::default(),
@@ -565,6 +574,16 @@ impl PlatformWindow for AndroidWindow {
 
     fn hide_soft_keyboard(&self) {
         self.shared.app.hide_soft_input(false);
+    }
+
+    // Aspen fork: see `crate::a11y`.
+    fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
+        self.shared.a11y.init(&self.shared.app, callbacks);
+    }
+
+    // Aspen fork: see `crate::a11y`.
+    fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
+        self.shared.a11y.update(tree_update);
     }
 
     fn text_input_state_changed(&self, change: TextInputStateChange) {
