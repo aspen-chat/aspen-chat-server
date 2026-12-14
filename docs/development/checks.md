@@ -8,11 +8,13 @@ The scripts that check built servers end to end, against deployments they start 
 | [`smoke_servers.py`](#smoke-test)                  | Both servers start, sign someone in, draw a preview, and hold a call                                               |
 | [`check_permissions.py`](#access-and-held-state)   | Changes to access reach everything already open                                                                    |
 | [`check_nats_memory.py`](#nats-memory)             | The NATS streams are sized to their settings and NATS's memory                                                     |
+| [`check_nats_cluster.py`](#a-nats-cluster)         | Events keep their order and replay while each server of a NATS cluster is replaced                                 |
 | [`check_mana.py`](#channel-mana)                   | Channel mana, end to end                                                                                           |
 | [`check_calls.py`](#calls-in-browsers)             | Calls between real browsers                                                                                        |
 | [`check_mobile_call.py`](#the-mobile-call-engine)  | The mobile call engine on a simulator, an emulator, or a phone                                                     |
 | [`dev_push.py`, `bench_push.py`](#push)            | Pushes as `spec/push.md` says, and their fan-out                                                                   |
 | [`check_ul.py`, `check_ul_export.py`](#ultra-lite) | An Ultra Lite package as an operator runs it, and leaving it                                                       |
+| [`check_migrations.py`](#migrations)               | Every migration's down undoes its up                                                                               |
 | `dev_federation.py check`                          | Federation between two deployments ([Building and running](building-and-running.md#two-deployments-that-federate)) |
 
 ## The stack the checks run
@@ -28,6 +30,11 @@ against Ultra Lite instead (`stack.UlStack`): `aspen-ul` from `--bin`, run with 
 keeping its files in its data directory, and needing no service. A check of what only one kind of
 deployment has says so and checks nothing there (the permissions check's Valkey losing presence
 keys, the smoke check's `estimate-capacity`).
+
+A stack is the check's alone and gone when it ends, unless it is detached: then it keeps its files
+in a directory it is given, runs its processes in sessions of their own with each one's pid recorded
+there, and is left running, for a later program to find and stop. `dev_federation.py`'s deployments
+are detached stacks.
 
 ### Before any check
 
@@ -92,6 +99,22 @@ scripts/check_nats_memory.py --bin target/debug
 It runs a deployment whose NATS has a memory limit and a monitoring port, sets sizes from the
 dashboard and the terminal, asks for one NATS has no room for, and restarts NATS with another limit
 and no streams.
+
+## A NATS cluster
+
+Check that a deployment on a JetStream cluster of three servers, as `deploy/aws` runs it, keeps its
+events through a rolling update:
+
+```
+scripts/check_nats_cluster.py --bin target/debug
+```
+
+It runs the three NATS servers in containers on a Docker network of their own, gives both servers
+all three addresses and `[nats] replicas = 3`, and checks that both streams and every bucket are
+kept on all three. Then, with an event stream open, it replaces each server in turn with an empty
+one, posting messages before, while it is down, and once it has caught up, and checks that the open
+stream received every message once, in order, with rising sequences, and that a connection resuming
+from before the last replacement is replayed exactly what the open one received since.
 
 ## Channel mana
 
@@ -174,6 +197,25 @@ from a release build (`up --alpha-bin target/release`) for figures worth compari
 `scripts/push_relay_stand_in.py` stands in for the relay itself, for an app on a simulator or
 emulator, which registers with it and is pushed to through it: the iOS UI tests' wrapper runs
 against it ([the iOS app](../../client/docs/architecture/ios-app.md)).
+
+## Migrations
+
+`scripts/check_migrations.py` needs an empty database, which it leaves migrated, and the
+`aspen-migrate` binary built (`--migrate` names another):
+
+```
+cargo build -p aspen-migrate
+docker compose exec -T database createdb -U postgres migrations_check
+DATABASE_URL=postgres://postgres:aspen_test@127.0.0.1:5432/migrations_check \
+  scripts/check_migrations.py \
+  --pg-dump 'docker compose exec -T database pg_dump -U postgres migrations_check'
+```
+
+It applies the migrations one at a time, dumping the schema before each, then reverts them one at a
+time from the last, checking that each down leaves the schema as it was before that migration's up,
+and then applies them all again. A down that fails, or leaves something behind, fails it with the
+difference; extensions, which a down keeps, and the order of a table's columns are not compared.
+`--pg-dump` must be a `pg_dump` at least as new as the server, which the database's container has.
 
 ## Ultra Lite
 

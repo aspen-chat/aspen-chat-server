@@ -17,7 +17,7 @@ locals {
   # file holds the database's and NATS's passwords, so nothing but the servers may read it; each
   # voice server reads its own file alone.
   execution_secrets = merge(
-    { server = ["aspen-toml"], nats = ["nats-conf"], restore = ["database-password"] },
+    { server = ["aspen-toml"], nats = [for node in local.nats_nodes : "nats-conf-${node}"], restore = ["database-password"] },
     { for name in keys(var.voice_servers) : "voice-${name}" => ["voice-${name}"] },
   )
 

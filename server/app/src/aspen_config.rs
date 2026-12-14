@@ -39,7 +39,10 @@ pub struct AspenConfig {
     /// `serverBusy`, so a pool that runs dry refuses work rather than holding it forever.
     #[serde(default = "default_database_pool_wait_seconds")]
     pub database_pool_wait_seconds: u64,
-    pub nats_url: String,
+    /// NATS's address, or a cluster's servers' addresses, any of which the server connects to
+    /// first; it learns the rest of a cluster from the one it reaches.
+    #[serde(deserialize_with = "aspen_config_values::list")]
+    pub nats_url: Vec<String>,
     /// The token NATS was started with, when it signs everyone in by one token. Exactly one of
     /// this and `[nats_user]` is given (`AspenConfig::nats_options`).
     #[serde(default)]
@@ -628,15 +631,24 @@ pub struct NatsUser {
 }
 
 /// `[nats]`: how NATS is reached besides its address and credentials.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Deserialize, SmartDefault)]
+#[serde(deny_unknown_fields, default)]
 pub struct NatsConfig {
     pub tls: Option<TlsFiles>,
     /// The NATS server's monitoring port (`http://nats:8222`), where the server says how much
     /// memory its streams may reserve (`app::nats_memory`). Left out, the streams are sized
-    /// without knowing, unless NATS limits this deployment's account.
+    /// without knowing, unless NATS limits this deployment's account. In a cluster, any one
+    /// server's, each having the same `max_memory_store`.
     pub monitor_url: Option<String>,
+    /// How many of a NATS cluster's servers keep each stream and bucket the API servers make
+    /// (`aspen_bus::Nats::replicated`): 1 for a NATS of one server, and the cluster's size, at
+    /// most `MAX_NATS_REPLICAS`, for a cluster, so that a stream outlives any one server.
+    #[default = 1]
+    pub replicas: usize,
 }
+
+/// The most servers JetStream keeps a stream on.
+pub const MAX_NATS_REPLICAS: usize = 5;
 
 /// `[valkey]`: how Valkey is reached besides its address.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -715,7 +727,13 @@ impl std::fmt::Debug for AspenConfig {
             .field("database_url", &RedactedUrl(database_url))
             .field("database_pool_size", database_pool_size)
             .field("database_pool_wait_seconds", database_pool_wait_seconds)
-            .field("nats_url", &RedactedUrl(nats_url))
+            .field(
+                "nats_url",
+                &nats_url
+                    .iter()
+                    .map(|url| RedactedUrl(url))
+                    .collect::<Vec<_>>(),
+            )
             .field(
                 "nats_auth_token",
                 &nats_auth_token.as_ref().map(|_| Redacted),
@@ -777,8 +795,9 @@ impl AspenConfig {
         if let Some(bus) = PROCESS_BUS.get() {
             return Ok(bus.clone());
         }
-        Ok(aspen_bus::Bus::Nats(aspen_bus::Nats::new(
+        Ok(aspen_bus::Bus::Nats(aspen_bus::Nats::replicated(
             self.connect_nats().await?,
+            self.nats.replicas,
         )))
     }
 
@@ -787,6 +806,29 @@ impl AspenConfig {
     }
 
     fn check_nats(&self) -> Result<(), config::ConfigError> {
+        if self.nats_url.is_empty() {
+            return Err(config::ConfigError::Message(
+                "nats_url names no NATS server; give NATS's address, or its cluster's servers'"
+                    .to_string(),
+            ));
+        }
+        if let Some(url) = self
+            .nats_url
+            .iter()
+            .find(|url| url.parse::<async_nats::ServerAddr>().is_err())
+        {
+            return Err(config::ConfigError::Message(format!(
+                "nats_url: {:?} is not a NATS address; give one as nats://host:4222",
+                RedactedUrl(url)
+            )));
+        }
+        if !(1..=MAX_NATS_REPLICAS).contains(&self.nats.replicas) {
+            return Err(config::ConfigError::Message(format!(
+                "[nats] replicas: {} is not between 1 and {MAX_NATS_REPLICAS}; give 1 for a NATS \
+                 of one server, or the cluster's size",
+                self.nats.replicas
+            )));
+        }
         if let Some(tls) = &self.nats.tls {
             tls.identity("nats.tls")
                 .map_err(config::ConfigError::Message)?;
@@ -1856,8 +1898,6 @@ mod tests {
             value(compose, "AWS_SECRET_ACCESS_KEY="),
             value("scripts/stack.py", "S3_ACCESS_KEY ="),
             value("scripts/stack.py", "S3_SECRET_KEY ="),
-            value("scripts/dev_federation.py", "S3_ACCESS_KEY ="),
-            value("scripts/dev_federation.py", "S3_SECRET_KEY ="),
         ] {
             assert!(DEVELOPMENT_S3_KEYS.contains(&&*key), "{key}");
         }
@@ -2019,9 +2059,13 @@ mod tests {
                     r#""postgres://aspen:a-database-password@db.internal:5432/aspen""#,
                 ),
                 ("valkey_url", r#""redis://valkey.internal:6379""#),
-                ("nats_url", r#""nats://nats.internal:4222""#),
+                (
+                    "nats_url",
+                    r#"["nats://nats-1.internal:4222", "nats://nats-2.internal:4222"]"#,
+                ),
                 ("nats_password", r#""a-nats-password""#),
-                ("nats_monitor_url", r#""http://nats.internal:8222""#),
+                ("nats_monitor_url", r#""http://nats-1.internal:8222""#),
+                ("nats_replicas", "3"),
                 ("trusted_proxies", r#"["10.0.0.0/24", "10.0.1.0/24"]"#),
                 ("s3_endpoint", r#""https://s3.eu-west-1.amazonaws.com""#),
                 ("media_url", r#""https://media.chat.example.org""#),

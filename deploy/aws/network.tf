@@ -91,8 +91,11 @@ locals {
     # may reach.
     server-to-nats-monitor = ["server", "nats", 8222]
     voice-to-nats          = ["voice", "nats", 4222]
-    server-to-database     = ["server", "database", 5432]
-    server-to-valkey       = ["server", "valkey", 6379]
+    # The cluster's routes between its servers, and the health check's question to the others.
+    nats-to-nats-routes  = ["nats", "nats", 6222]
+    nats-to-nats-monitor = ["nats", "nats", 8222]
+    server-to-database   = ["server", "database", 5432]
+    server-to-valkey     = ["server", "valkey", 6379]
   }
 
   # Protocol and ports open to everyone, over IPv4 and IPv6.

@@ -10,6 +10,9 @@ running beside it:
 - `UlStack`, Aspen Ultra Lite: aspen-ul with a data directory of its own, its PostgreSQL the
   installation `scripts/package_ul.py --postgres-only` builds. It needs no service.
 
+A `Stack` may be detached, outliving the program that starts it, as `scripts/dev_federation.py`'s
+are: see `Deployment`.
+
     parser.add_argument("--bin", ...)
     stack.add_arguments(parser)  # --ul and --ul-postgres
     with stack.deployment(args, "smoke", SMOKE_PORTS) as deployment:
@@ -27,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import ssl
 import struct
@@ -84,6 +88,8 @@ class Ports:
     transfer: int
     relay_min: int
     relay_max: int
+    # A Valkey of the stack's own, which a `Stack` runs on this port; without it, `VALKEY_URL`'s.
+    valkey: int | None = None
 
 
 def compose(*args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -108,9 +114,9 @@ def wait_for(what: str, probe, seconds: float) -> None:
     raise Failed(f"{what} did not happen within {seconds:.0f} s{f' ({last})' if last else ''}")
 
 
-def http_status(url: str) -> int:
+def http_status(url: str, tls: ssl.SSLContext | None = None) -> int:
     try:
-        with urllib.request.urlopen(url, timeout=5) as response:
+        with urllib.request.urlopen(url, timeout=5, context=tls) as response:
             return response.status
     except urllib.error.HTTPError as error:
         return error.code
@@ -145,6 +151,7 @@ def valkey_integer(*command: str) -> int:
     if not reply.startswith(b":"):
         raise Failed(f"Valkey answered {' '.join(command)} with {reply!r}, not an integer")
     return int(reply[1:].strip())
+
 
 def clean_env() -> dict[str, str]:
     """This environment without ASPEN_ variables, which would override the configs written."""
@@ -329,26 +336,43 @@ class Deployment:
     """A deployment named `name` on `ports`, running from the binaries in `bins`, with `settings`
     added to its aspen.toml: what every check talks to, whichever way it runs (`Stack`, the
     servers and services of a full deployment; `UlStack`, aspen-ul). `deployment` makes the one
-    a check's arguments ask for."""
+    a check's arguments ask for.
+
+    Used as a context manager, it starts on entering and is gone on leaving: its processes
+    stopped, and everything it made removed. A detached deployment instead outlives the program
+    that starts it: `start` starts what of it is not running, and leaves it running; its files
+    are kept in the directory it is given; and each of its processes runs in a session of its
+    own, its pid recorded there under the process's name, so that a later program finds it
+    (`running`) and `stop` stops it."""
 
     # Whether this is aspen-ul, for the few checks of what only one kind of deployment has.
     ul = False
 
     def __init__(self, bins: Path, name: str, ports: Ports, settings: str = "",
-                 public_host: str = "127.0.0.1", web_client: Path | None = None):
+                 public_host: str = "127.0.0.1", web_client: Path | None = None,
+                 detached: Path | None = None):
         """`public_host` is `public_url`'s host: `localhost` offers passkeys, at that domain,
         which an address does not. `web_client` is the directory served as the web client, a
-        stand-in when none is given."""
+        stand-in when none is given. `detached` is the directory a detached deployment keeps
+        its files in, made if missing."""
         self.bins = bins
         self.name = name
         self.ports = ports
         self.settings = settings
         self.public_host = public_host
         self.web_client = web_client
-        self.work = Path(tempfile.mkdtemp(prefix=f"aspen-{name}-"))
+        self.detached = detached is not None
+        if detached is not None:
+            detached.mkdir(parents=True, exist_ok=True)
+            self.work = detached
+        else:
+            self.work = Path(tempfile.mkdtemp(prefix=f"aspen-{name}-"))
+        # The processes this program started, which a deployment that is not detached stops.
         self.processes: list[tuple[subprocess.Popen, Path]] = []
         self.voice_id = ""
         self.devices = device_credential.Devices()
+        # Whom a request over TLS trusts: the system's authorities unless a kind says otherwise.
+        self.tls: ssl.SSLContext | None = None
 
     def __enter__(self) -> "Deployment":
         try:
@@ -367,6 +391,8 @@ class Deployment:
                 # kernel's OOM killer, neither of which the process gets to log.
                 state = "still running" if ended is None else f"exited with {ended}"
                 print(f"----- {log.name} ({state}) -----\n{log.read_text()[-4000:]}", flush=True)
+        if self.detached:
+            return
         for process, _ in self.processes:
             process.terminate()
             try:
@@ -376,6 +402,12 @@ class Deployment:
         self._stop()
         shutil.rmtree(self.work, ignore_errors=True)
 
+    def start(self) -> None:
+        """Starts a detached deployment, or what of it is not running."""
+        if not self.detached:
+            raise Failed("only a detached deployment is started outside a `with` block")
+        self._start()
+
     def _start(self) -> None:
         raise NotImplementedError
 
@@ -383,20 +415,84 @@ class Deployment:
         """Removes what the deployment keeps outside its work directory."""
         raise NotImplementedError
 
-    def _spawn(self, args: list[str], log_name: str) -> subprocess.Popen:
-        log = open(self.work / log_name, "w")
-        process = subprocess.Popen(args, cwd=self.work, env=clean_env(), stdout=log, stderr=subprocess.STDOUT)
-        self.processes.append((process, self.work / log_name))
+    def _spawn(self, args: list[str], name: str, log_name: str | None = None,
+               env: dict[str, str] | None = None) -> subprocess.Popen:
+        """Starts the process called `name`, logging to `log_name` (`<name>.log` when not given),
+        with `env` laid over this environment less its ASPEN_ variables. A detached deployment's
+        runs in a session of its own, appends to its log, and is recorded (`running`)."""
+        log_path = self.work / (log_name or f"{name}.log")
+        log = open(log_path, "a" if self.detached else "w")
+        process = subprocess.Popen(args, cwd=self.work, env={**clean_env(), **(env or {})}, stdout=log,
+                                   stderr=subprocess.STDOUT, start_new_session=self.detached)
+        self.processes.append((process, log_path))
+        if self.detached:
+            self._pid_file(name).write_text(f"{process.pid}\n{args[0]}\n")
         return process
 
-    def _wait_serving(self, what: str, url: str, process: subprocess.Popen, seconds: float) -> None:
-        """Waits for `url` to answer 204, failing at once should `process` end first."""
+    def _pid_file(self, name: str) -> Path:
+        return self.work / f"{name}.pid"
+
+    def running(self, name: str) -> int | None:
+        """The pid of a detached deployment's process called `name`, while it runs. A recorded
+        pid outlives its process (a crash, a reboot) and may by then be another's, so it counts
+        only while its process runs the program it was started with, in the deployment's
+        directory; where there is no `/proc` to ask, a live process with that pid is taken for
+        it."""
+        try:
+            pid_text, program = self._pid_file(name).read_text().splitlines()
+            pid = int(pid_text)
+            os.kill(pid, 0)
+            if not Path("/proc/self").exists():
+                return pid
+            process = Path("/proc") / str(pid)
+            if os.fsdecode((process / "cmdline").read_bytes().split(b"\0")[0]) != program:
+                return None
+            if not self.work.samefile(process / "cwd"):
+                return None
+            return pid
+        except (OSError, ValueError):
+            return None
+
+    def running_program(self, name: str) -> Path | None:
+        """The program a detached deployment's process called `name` runs, while it runs."""
+        if self.running(name) is None:
+            return None
+        return Path(self._pid_file(name).read_text().splitlines()[1])
+
+    def stop_process(self, name: str) -> None:
+        """Stops a detached deployment's process called `name`, if it runs, whichever program
+        started it."""
+        pid = self.running(name)
+        if pid is not None:
+            os.kill(pid, signal.SIGTERM)
+            started = next((process for process, _ in self.processes if process.pid == pid), None)
+            if started is not None:
+                try:
+                    started.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    started.kill()
+                    started.wait()
+            else:
+                deadline = time.monotonic() + 10
+                while self.running(name) is not None:
+                    if time.monotonic() > deadline:
+                        os.kill(pid, signal.SIGKILL)
+                        break
+                    time.sleep(0.1)
+        self._pid_file(name).unlink(missing_ok=True)
+
+    def _wait_serving(self, what: str, url: str, process: subprocess.Popen | None, seconds: float,
+                      name: str | None = None) -> None:
+        """Waits for `url` to answer 204, failing at once should `process` end first, or, for a
+        detached deployment's process found again rather than started, the one called `name`."""
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
-            if process.poll() is not None:
+            if process is not None and process.poll() is not None:
                 raise Failed(f"{what} exited with {process.returncode} before it served")
+            if process is None and name is not None and self.running(name) is None:
+                raise Failed(f"{what} is not running")
             try:
-                if http_status(url) == 204:
+                if http_status(url, self.tls) == 204:
                     return
             except OSError:
                 pass
@@ -428,7 +524,7 @@ class Deployment:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, method=method, data=data, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=15) as response:
+            with urllib.request.urlopen(req, timeout=15, context=self.tls) as response:
                 return response.status, response.read().decode()
         except urllib.error.HTTPError as error:
             return error.code, error.read().decode()
@@ -467,37 +563,71 @@ class Deployment:
 
 class Stack(Deployment):
     """A full deployment: a database of its own in docker-compose.yaml's PostgreSQL, a NATS of
-    its own, and the chat server and the voice server, keeping its files in `media`."""
+    its own (and a Valkey, when `ports` name one), and the chat server and, unless `voice` is
+    off, the voice server, keeping its files in `media`.
+
+    A detached stack's database is `aspen_<name>`, kept between runs, and its NATS and Valkey
+    are containers named after it, which `stop` removes."""
 
     def __init__(self, bins: Path, name: str, ports: Ports, settings: str = "",
                  public_host: str = "127.0.0.1", web_client: Path | None = None,
-                 media: str = "s3", voice_url: str | None = None):
+                 media: str = "s3", voice_url: str | None = None, detached: Path | None = None,
+                 voice: bool = True, tls: tuple[Path, Path] | None = None,
+                 listen: tuple[str, ...] = ("127.0.0.1",)):
         """`media` is where files are kept: `s3`, the SeaweedFS of docker-compose.yaml, or
         `directory`, a directory of the stack's own that the chat server serves at
         `media.localhost` on its port (`[media.directory]`). `voice_url` is the voice server's
         address as clients are told it (a `TlsFront`'s, for a device elsewhere), its own loopback
-        port when none is given; the server itself listens on loopback either way."""
+        port when none is given; the server itself listens on loopback either way. `tls` is the
+        certificate and key the chat server serves HTTPS with, for `public_host`, issued by the
+        development authority (`dev_ca.issue`), which requests to it then trust; without it, it
+        serves plain HTTP. `listen` is the addresses it listens on."""
         if media not in ("s3", "directory"):
             raise Failed(f"no media store {media!r}: s3 or directory")
-        super().__init__(bins, name, ports, settings, public_host, web_client)
+        super().__init__(bins, name, ports, settings, public_host, web_client, detached)
         self.media = media
+        self.voice = voice
         self.voice_url = voice_url or f"http://127.0.0.1:{ports.voice}"
-        self.database = f"aspen_{name}_{os.getpid()}"
+        self.certificate = tls
+        self.listen = listen
+        if tls is not None:
+            self.tls = ssl.create_default_context(cafile=str(dev_ca.CA))
+        # A stack that is not detached is this program's alone.
+        own = "" if self.detached else f"_{os.getpid()}"
+        self.database = f"aspen_{name}{own}"
         self.database_url = f"postgres://postgres:aspen_test@127.0.0.1:5432/{self.database}"
-        self.nats = f"aspen-{name}-{os.getpid()}-nats"
+        self.nats = f"aspen-{name}{own.replace('_', '-')}-nats"
+        self.valkey = f"aspen-{name}{own.replace('_', '-')}-valkey"
+        self.valkey_url = VALKEY_URL if ports.valkey is None else f"redis://127.0.0.1:{ports.valkey}"
 
     def _stop(self) -> None:
-        subprocess.run(["docker", "rm", "-f", self.nats], capture_output=True)
-        psql(f"DROP DATABASE IF EXISTS {self.database} WITH (FORCE)")
+        self.stop(drop=True)
+
+    def stop(self, drop: bool = False) -> None:
+        """Stops the stack's servers and removes its NATS and Valkey, and with `drop` its
+        database too."""
+        for name in ("api", "voice"):
+            if self.detached:
+                self.stop_process(name)
+        subprocess.run(["docker", "rm", "-f", self.nats, self.valkey], capture_output=True)
+        if drop:
+            psql(f"DROP DATABASE IF EXISTS {self.database} WITH (FORCE)")
+
+    @property
+    def base(self) -> str:
+        if self.certificate is not None:
+            return f"https://{self.public_host}:{self.ports.api}"
+        return f"http://127.0.0.1:{self.ports.api}"
 
     def _write_configs(self) -> None:
         p = self.ports
+        scheme = "http" if self.certificate is None else "https"
         (self.work / "aspen.toml").write_text(
-            f'public_url = "http://{self.public_host}:{p.api}"\n'
+            f'public_url = "{scheme}://{self.public_host}:{p.api}"\n'
             f'database_url = "{self.database_url}"\n'
-            f'nats_url = "nats://127.0.0.1:{p.nats}"\n'
+            f"nats_url = {json.dumps(self.nats_urls())}\n"
             'nats_auth_token = "aspen_test"\n'
-            f'valkey_url = "{VALKEY_URL}"\n'
+            f'valkey_url = "{self.valkey_url}"\n'
             f"{self.settings}"
             f"{media_settings(self.media, self.work, p.api)}"
             "[media.previews]\n"
@@ -511,7 +641,7 @@ class Stack(Deployment):
         if self.voice_id:
             (self.work / "voice_server.toml").write_text(
                 f'id = "{self.voice_id}"\n'
-                f'nats_url = "nats://127.0.0.1:{p.nats}"\n'
+                f"nats_url = {json.dumps(self.nats_urls())}\n"
                 'nats_auth_token = "aspen_test"\n'
                 f'listen_addr = "127.0.0.1:{p.voice}"\n'
                 "media_threads = 2\n"
@@ -526,25 +656,48 @@ class Stack(Deployment):
                 f'listen_addr = "127.0.0.1:{p.voice_metrics}"\n'
             )
 
+    def nats_urls(self) -> list[str]:
+        """The addresses both servers are given for NATS."""
+        return [f"nats://127.0.0.1:{self.ports.nats}"]
+
     def nats_arguments(self) -> list[str]:
         """What `docker run` takes after the container's name and its client port: the image and
         how NATS is started, after any options of the container's own."""
         return [IMAGES["nats"], "--jetstream", "--auth", "aspen_test"]
 
     def start_nats(self) -> None:
-        subprocess.run(
-            ["docker", "run", "-d", "--rm", "--name", self.nats, "-p", f"127.0.0.1:{self.ports.nats}:4222",
-             *self.nats_arguments()],
-            check=True, capture_output=True,
-        )
+        self._run_container(self.nats, self.ports.nats, 4222, self.nats_arguments())
         wait_for("NATS", lambda: socket.create_connection(("127.0.0.1", self.ports.nats), timeout=1).close() is None, 30)
 
+    def _run_container(self, name: str, port: int, inside: int, arguments: list[str]) -> None:
+        """Runs a service's container, publishing `inside` on `port`; a detached stack's goes on
+        running from an earlier start."""
+        if self.detached:
+            state = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", name],
+                                   capture_output=True, text=True)
+            if state.returncode == 0 and state.stdout.strip() == "true":
+                return
+            # Stopped without being removed, as a restart of Docker leaves it.
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+        subprocess.run(
+            ["docker", "run", "-d", "--rm", "--name", name, "-p", f"127.0.0.1:{port}:{inside}", *arguments],
+            check=True, capture_output=True,
+        )
+
     def _start(self) -> None:
-        for binary in ["aspen-chat-server", "voice_server", "aspen-migrate"]:
+        servers = ["aspen-chat-server", "aspen-migrate"] + (["voice_server"] if self.voice else [])
+        for binary in servers:
             if not (self.bins / binary).exists():
                 raise Failed(f"{self.bins / binary} does not exist")
-        psql(f"CREATE DATABASE {self.database}")
+        # A running server stays the build it was started from, which `stop` ends.
+        program = self.running_program("api") if self.detached else None
+        if program is not None and program != self.bins / "aspen-chat-server":
+            raise Failed(f"{self.name} is running {program}, not the build in {self.bins}: stop it first")
+        if not self.detached or psql(f"SELECT 1 FROM pg_database WHERE datname = '{self.database}'") != "1":
+            psql(f"CREATE DATABASE {self.database}")
         self.start_nats()
+        if self.ports.valkey is not None:
+            self._run_container(self.valkey, self.ports.valkey, 6379, [IMAGES["valkey"]])
         self._write_configs()
         migrated = subprocess.run(
             [str(self.bins / "aspen-migrate"), "up", "--database-url", self.database_url],
@@ -552,22 +705,45 @@ class Stack(Deployment):
         )
         if migrated.returncode != 0:
             raise Failed(f"migrations failed: {migrated.stderr[-1000:]}")
-        added = self.command("voice-servers", "add", self.name, "--url", self.voice_url, "--capacity", "50")
-        # The id is taken from what `add` prints, as an operator takes it.
-        given = re.search(r'^\s*id = "([0-9a-f-]+)"$', added, re.MULTILINE)
-        if not given:
-            raise Failed(f"`voice-servers add` printed no id: {added}")
-        api = self._spawn(
-            [str(self.bins / "aspen-chat-server"), "--no-https", "--port", str(self.ports.api), "--listen-addr", "127.0.0.1"],
-            "api.log",
-        )
-        self._wait_serving("the chat server", f"{self.base}/api/v1/health", api, 60)
-        self.voice_id = given.group(1)
-        if self.sql(f"SELECT id FROM voice_server WHERE name = '{self.name}'") != self.voice_id:
-            raise Failed(f"`voice-servers add` printed {self.voice_id}, not the id it registered")
-        self._write_configs()
-        voice = self._spawn([str(self.bins / "voice_server")], "voice.log")
-        self._wait_serving("the voice server", f"http://127.0.0.1:{self.ports.voice}/health", voice, 60)
+        given = None
+        if self.voice:
+            self.voice_id = self.sql(f"SELECT id FROM voice_server WHERE name = '{self.name}'")
+            if not self.voice_id:
+                added = self.command("voice-servers", "add", self.name, "--url", self.voice_url, "--capacity", "50")
+                # The id is taken from what `add` prints, as an operator takes it.
+                given = re.search(r'^\s*id = "([0-9a-f-]+)"$', added, re.MULTILINE)
+                if not given:
+                    raise Failed(f"`voice-servers add` printed no id: {added}")
+        self.start_api()
+        if given is not None:
+            self.voice_id = given.group(1)
+            if self.sql(f"SELECT id FROM voice_server WHERE name = '{self.name}'") != self.voice_id:
+                raise Failed(f"`voice-servers add` printed {self.voice_id}, not the id it registered")
+        if self.voice:
+            self._write_configs()
+            if self.detached and self.running("voice") is not None:
+                return
+            voice = self._spawn([str(self.bins / "voice_server")], "voice")
+            self._wait_serving("the voice server", f"http://127.0.0.1:{self.ports.voice}/health", voice, 60)
+
+    def start_api(self, env: dict[str, str] | None = None) -> None:
+        """Starts the chat server, with `env` laid over its environment, unless a detached
+        stack's is running already, and waits for it to serve."""
+        api = None
+        if not (self.detached and self.running("api") is not None):
+            tls = [] if self.certificate is None else ["--cert", str(self.certificate[0]), "--key", str(self.certificate[1])]
+            api = self._spawn(
+                [str(self.bins / "aspen-chat-server"), *(tls or ["--no-https"]), "--port", str(self.ports.api),
+                 *(argument for address in self.listen for argument in ("--listen-addr", address))],
+                "api", env=env,
+            )
+        self._wait_serving("the chat server", f"{self.base}/api/v1/health", api, 60, "api")
+
+    def restart_api(self, env: dict[str, str] | None = None) -> None:
+        """Stops a detached stack's chat server and starts it again, with `env` laid over its
+        environment."""
+        self.stop_process("api")
+        self.start_api(env)
 
     def restart_voice(self) -> subprocess.Popen:
         """Stops the voice server and starts it again as it was, logging to `voice-again.log`."""
@@ -575,7 +751,7 @@ class Stack(Deployment):
             if log.name == "voice.log" and process.poll() is None:
                 process.terminate()
                 process.wait(timeout=30)
-        return self._spawn([str(self.bins / "voice_server")], "voice-again.log")
+        return self._spawn([str(self.bins / "voice_server")], "voice", "voice-again.log")
 
     @property
     def voice_socket(self) -> str:
@@ -646,7 +822,7 @@ class UlStack(Deployment):
             f"{under_server(self.settings)}"
             f"{media}"
         )
-        served = self._spawn([*self._command_line(), "serve"], "ul.log")
+        served = self._spawn([*self._command_line(), "serve"], "ul")
         # Its first start makes the database and runs every migration, which a debug build takes
         # a while over.
         self._wait_serving("aspen-ul", f"{self.base}/api/v1/health", served, 180)
@@ -661,7 +837,7 @@ class UlStack(Deployment):
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=60)
-        served = self._spawn([*self._command_line(), "serve"], log_name)
+        served = self._spawn([*self._command_line(), "serve"], "ul", log_name)
         self._wait_serving("aspen-ul", f"{self.base}/api/v1/health", served, 120)
         self.voice_id = self.sql("SELECT id FROM voice_server WHERE name = 'aspen-ul'")
 
@@ -753,6 +929,7 @@ class Reached:
     request = Deployment.request
     api = Deployment.api
     status = Deployment.status
+    tls = None
 
     def __init__(self, base: str):
         self._base = base

@@ -36,6 +36,12 @@ The connection string is resolved from `--database-url`, then `DATABASE_URL`, th
 cd server/schema && diesel print-schema > src/schema.rs
 ```
 
+CI checks `schema.rs` against what the Diesel CLI makes of its migrated database, with the release
+its `rust-test` job installs
+(`cargo install diesel_cli --version <that release> --no-default-features --features postgres`), so
+print it with that one. CI also checks that every migration's down undoes its up
+([Checks](checks.md#migrations)).
+
 `cargo run -p aspen-migrate -- new <slug>` scaffolds a migration;
 [Adding an entity](adding-an-entity.md) walks through it.
 
@@ -95,8 +101,9 @@ scripts/dev_federation.py up      # then: check, down [--drop]
 
 It issues certificates from the development authority (`scripts/dev_ca.py`) for `alpha.localhost`
 and `beta.localhost` (names under `localhost` resolve to loopback without configuration), and starts
-the debug builds as `alpha.localhost:8443` and `beta.localhost:8444` over real TLS, each with a
-database, NATS, and Valkey of its own and gates given with `settings set`, each trusting the
+the debug builds as `alpha.localhost:8443` and `beta.localhost:8444` over real TLS, each a detached
+`stack.Stack` (the deployment the checks run, left running and found again by the pids it records)
+with a database, NATS, and Valkey of its own and gates given with `settings set`, each trusting the
 authority for calls to the other through `[federation.development]`, and each serving the built web
 client, or a stand-in when there is none (`scripts/web_client.py`). `check` drives federation
 between them through the API and the terminal. Everything else it makes is under

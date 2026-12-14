@@ -4,18 +4,19 @@ Where the API server finds PostgreSQL, NATS, and Valkey.
 
 ## The services
 
-| Setting                        | Default             |                                                                                                                                                                        |
-| ------------------------------ | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `database_url`                 | required            | PostgreSQL. See [`database_url`](#database_url).                                                                                                                       |
-| `database_pool_size`           | two per logical CPU | The most PostgreSQL connections this server holds at once. See [Sizing the pool](#sizing-the-pool).                                                                    |
-| `database_pool_wait_seconds`   | `10`                | How long a request or background task waits for a pool connection before it is refused with `serverBusy`.                                                              |
-| `nats_url`                     | required            | NATS with JetStream, as `host:4222`, or `tls://host:4222` over TLS. The server warns at startup when NATS on another machine is reached without TLS.                   |
-| `nats_auth_token`              |                     | The token NATS was started with, when NATS takes one token from everyone.                                                                                              |
-| `[nats_user] user`, `password` |                     | The API servers' NATS user, when NATS has users. Give exactly one of this and `nats_auth_token`.                                                                       |
-| `[nats.tls]`                   |                     | TLS settings for NATS. See [TLS to the services](#tls-to-the-services). Given, TLS is required whatever `nats_url` names.                                              |
-| `[nats] monitor_url`           |                     | The NATS server's monitoring port, as `http://host:8222`. See [NATS memory](#nats-memory).                                                                             |
-| `valkey_url`                   | required            | Valkey, as `redis://host:6379`, or `rediss://host:6380` over TLS. The server refuses to start with a password in a `redis://` address unless the host is this machine. |
-| `[valkey.tls]`                 |                     | TLS settings for Valkey. See [TLS to the services](#tls-to-the-services). Needs a `rediss://` `valkey_url`.                                                            |
+| Setting                        | Default             |                                                                                                                                                                                                                            |
+| ------------------------------ | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `database_url`                 | required            | PostgreSQL. See [`database_url`](#database_url).                                                                                                                                                                           |
+| `database_pool_size`           | two per logical CPU | The most PostgreSQL connections this server holds at once. See [Sizing the pool](#sizing-the-pool).                                                                                                                        |
+| `database_pool_wait_seconds`   | `10`                | How long a request or background task waits for a pool connection before it is refused with `serverBusy`.                                                                                                                  |
+| `nats_url`                     | required            | NATS with JetStream, as `host:4222`, or `tls://host:4222` over TLS; a cluster's servers as a list. See [A NATS cluster](#a-nats-cluster). The server warns at startup when NATS on another machine is reached without TLS. |
+| `nats_auth_token`              |                     | The token NATS was started with, when NATS takes one token from everyone.                                                                                                                                                  |
+| `[nats_user] user`, `password` |                     | The API servers' NATS user, when NATS has users. Give exactly one of this and `nats_auth_token`.                                                                                                                           |
+| `[nats.tls]`                   |                     | TLS settings for NATS. See [TLS to the services](#tls-to-the-services). Given, TLS is required whatever `nats_url` names.                                                                                                  |
+| `[nats] monitor_url`           |                     | The NATS server's monitoring port, as `http://host:8222`. See [NATS memory](#nats-memory).                                                                                                                                 |
+| `[nats] replicas`              | `1`                 | How many of a NATS cluster's servers keep each stream, at most 5. See [A NATS cluster](#a-nats-cluster).                                                                                                                   |
+| `valkey_url`                   | required            | Valkey, as `redis://host:6379`, or `rediss://host:6380` over TLS. The server refuses to start with a password in a `redis://` address unless the host is this machine.                                                     |
+| `[valkey.tls]`                 |                     | TLS settings for Valkey. See [TLS to the services](#tls-to-the-services). Needs a `rediss://` `valkey_url`.                                                                                                                |
 
 ### `database_url`
 
@@ -78,6 +79,28 @@ jetstream {
 - In a NATS cluster, name the monitoring port of one server; the limit read is that server's.
 
 The sizes themselves are [deployment settings](deployment-settings.md#nats-memory).
+
+### A NATS cluster
+
+A JetStream cluster keeps Aspen's streams through the loss or replacement of a server. Name every
+server in `nats_url`, in both servers' files, and give the streams a replica on each:
+
+```toml
+nats_url = ["nats://nats-1.internal:4222", "nats://nats-2.internal:4222", "nats://nats-3.internal:4222"]
+
+[nats]
+replicas = 3
+```
+
+- A server connects to whichever it reaches first and learns the rest of the cluster from it.
+- With `replicas` at the cluster's size, every server keeps every stream, in memory. A server that
+  comes back empty copies the streams from the others, and the cluster goes on while more than half
+  its servers are up. Each server reserves each stream's whole size from its own `max_memory_store`.
+- Replace servers one at a time, each once the server before it is current again: its `/healthz` on
+  the monitoring port answers `200`. Replacing a second before the first has caught up loses the
+  streams' last minute of events, and connected apps reload.
+- A change to `replicas` reaches the two streams when the API servers next start. The buckets Aspen
+  keeps in NATS are only ever raised to it, never lowered.
 
 ### TLS to the services
 

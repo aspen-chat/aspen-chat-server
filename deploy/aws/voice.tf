@@ -210,5 +210,5 @@ resource "aws_ecs_service" "voice" {
   }
 
   # A voice server stops at startup when its id is not registered, which the release does.
-  depends_on = [aws_lb_listener_rule.voice, aws_ecs_service.nats, aws_eip_association.voice, terraform_data.release]
+  depends_on = [aws_lb_listener_rule.voice, module.nats_3, aws_eip_association.voice, terraform_data.release]
 }

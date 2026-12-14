@@ -24,12 +24,17 @@ resource "aws_elasticache_replication_group" "this" {
   replication_group_id = var.name
   description          = "Aspen ${var.name}: rate limits, sign-ins in progress, mailed codes"
 
-  engine               = "valkey"
-  engine_version       = "8.0"
-  node_type            = var.valkey_node_type
-  num_cache_clusters   = 1
-  parameter_group_name = aws_elasticache_parameter_group.this.name
-  port                 = 6379
+  engine         = "valkey"
+  engine_version = "8.0"
+  node_type      = var.valkey_node_type
+  # A replica in another zone, which ElastiCache promotes when the primary fails; the primary's
+  # name, which the servers connect to, follows it. Its writes are copied without waiting, so
+  # the last of them may be lost with the primary: what Valkey holds may vanish anyway.
+  num_cache_clusters         = 2
+  automatic_failover_enabled = true
+  multi_az_enabled           = true
+  parameter_group_name       = aws_elasticache_parameter_group.this.name
+  port                       = 6379
 
   subnet_group_name  = aws_elasticache_subnet_group.this.name
   security_group_ids = [local.sg["valkey"]]

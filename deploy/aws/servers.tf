@@ -191,7 +191,7 @@ resource "aws_ecs_service" "api" {
     container_port   = 8080
   }
 
-  depends_on = [aws_lb_listener.https, aws_ecs_service.nats, terraform_data.release, aws_ecs_account_setting_default.dual_stack]
+  depends_on = [aws_lb_listener.https, module.nats_3, terraform_data.release, aws_ecs_account_setting_default.dual_stack]
 }
 
 resource "aws_ecs_service" "worker" {
@@ -207,5 +207,5 @@ resource "aws_ecs_service" "worker" {
     assign_public_ip = true
   }
 
-  depends_on = [aws_ecs_service.nats, terraform_data.release, aws_ecs_account_setting_default.dual_stack]
+  depends_on = [module.nats_3, terraform_data.release, aws_ecs_account_setting_default.dual_stack]
 }

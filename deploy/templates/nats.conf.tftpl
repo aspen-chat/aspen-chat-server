@@ -1,3 +1,4 @@
+server_name: ${server_name}
 listen: ${listen}
 http: ${monitor}
 ${tls}
@@ -11,4 +12,11 @@ authorization {
   users = [
     { user: "aspen", password: ${server_password} }
 ${voice_users}  ]
+}
+
+cluster {
+  name: ${cluster_name}
+  listen: ${cluster_listen}
+  routes: ${routes}
+  authorization { user: "route", password: ${route_password} }
 }

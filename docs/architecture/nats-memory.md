@@ -33,6 +33,9 @@ So a size is a reservation, and it has to fit.
   An `https` address is read with `[nats.tls]`'s authorities and certificate.
 - **The two streams**, for what they have reserved now.
 
+In a cluster, each stream is kept on `[nats] replicas` of the servers, and each of those reserves
+its whole size from its own limit.
+
 What is available to the two streams is the limit less what every other stream has reserved. With
 both limits known it is the lesser of what each leaves. With neither it is unknown.
 

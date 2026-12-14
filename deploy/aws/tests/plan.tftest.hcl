@@ -169,6 +169,32 @@ run "release" {
   }
 
   assert {
+    condition = (
+      aws_elasticache_replication_group.this.num_cache_clusters == 2
+      && aws_elasticache_replication_group.this.automatic_failover_enabled
+      && aws_elasticache_replication_group.this.multi_az_enabled
+    )
+    error_message = "Valkey keeps a replica in another zone, promoted when the primary fails."
+  }
+
+  assert {
+    condition = (
+      module.nats_1.service.deployment_minimum_healthy_percent == 0
+      && module.nats_2.service.deployment_maximum_percent == 100
+      && module.nats_3.service.wait_for_steady_state
+    )
+    error_message = "Each NATS server is replaced in place, and an apply waits for it before the next."
+  }
+
+  assert {
+    # By the rules' roles: the mock provider gives every security group one id.
+    condition = toset([
+      for rule in local.internal_rules : rule[2] if rule[0] == "nats" && rule[1] == "nats"
+    ]) == toset([6222, 8222])
+    error_message = "The NATS servers reach each other's routes and monitoring ports, and nothing else of each other."
+  }
+
+  assert {
     condition     = module.media.public_prefixes == ["attachments", "attachment-previews", "icons", "link-preview-images"]
     error_message = "The read path serves the four prefixes clients read (docs/operators/installing/storage-read-path.md)."
   }
@@ -289,13 +315,35 @@ run "configuration_files" {
   }
 
   assert {
+    condition = alltrue(flatten([
+      for node, conf in local.nats_conf : [
+        for name, id in random_uuid.voice :
+        strcontains(nonsensitive(conf), "{ user: \"${name}\", password: ")
+        && strcontains(nonsensitive(conf), "\"aspen.voice.command.${id.result}\"")
+        && strcontains(nonsensitive(conf), "\"_INBOX_voice.${id.result}.>\"")
+      ]
+    ]))
+    error_message = "nats.conf: ${nonsensitive(local.nats_conf["nats-1"])}"
+  }
+
+  assert {
     condition = alltrue([
-      for name, id in random_uuid.voice :
-      strcontains(nonsensitive(local.nats_conf), "{ user: \"${name}\", password: ")
-      && strcontains(nonsensitive(local.nats_conf), "\"aspen.voice.command.${id.result}\"")
-      && strcontains(nonsensitive(local.nats_conf), "\"_INBOX_voice.${id.result}.>\"")
+      for node, conf in local.nats_conf :
+      strcontains(nonsensitive(conf), "server_name: \"${node}\"")
+      && strcontains(nonsensitive(conf), "@nats-1.aspen.internal:6222\",")
+      && strcontains(nonsensitive(conf), "@nats-2.aspen.internal:6222\",")
+      && strcontains(nonsensitive(conf), "@nats-3.aspen.internal:6222\"]")
     ])
-    error_message = "nats.conf: ${nonsensitive(local.nats_conf)}"
+    error_message = "Each NATS server is named for itself and routes to all three: ${nonsensitive(local.nats_conf["nats-2"])}"
+  }
+
+  assert {
+    condition = (
+      strcontains(nonsensitive(local.aspen_toml), "nats_url = [\"nats://nats-1.aspen.internal:4222\",\"nats://nats-2.aspen.internal:4222\",\"nats://nats-3.aspen.internal:4222\"]")
+      && strcontains(nonsensitive(local.aspen_toml), "replicas = 3")
+      && alltrue([for name, toml in local.voice_server_toml : strcontains(nonsensitive(toml), "nats-3.aspen.internal:4222")])
+    )
+    error_message = "Both servers are given every NATS server, and the API servers keep each stream on all three."
   }
 
   assert {

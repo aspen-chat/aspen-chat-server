@@ -18,6 +18,11 @@ release (`release`).
   workspace tests on x86-64, against a migrated PostgreSQL, with the fonts SVG previews' text is
   drawn in built once from the client's packages (`svg-fonts`) for them, the smoke checks, and Ultra
   Lite's packages.
+- Before those tests, every migration applied one at a time and reverted one at a time, each down
+  checked to leave the schema as it was before its up (`scripts/check_migrations.py`;
+  [Checks](checks.md#migrations)), and `server/schema/src/schema.rs` compared with what
+  `diesel print-schema` makes of the migrated database, by the Diesel CLI the job pins to the
+  workspace's Diesel release.
 - The debug servers, built once in a job of their own (`servers`), which writes the API, event, and
   signalling schemas the client, Android, Windows, macOS, iOS, and Flatpak jobs wait for, and which
   every job that runs those servers unpacks (`.github/actions/debug-servers`) rather than building
@@ -27,10 +32,11 @@ release (`release`).
 - The baseline build script on x86-64 for both architectures, and `scripts/smoke_servers.py` against
   both builds, the ARM one on an arm64 runner, each kept as an artifact
   ([Builds for other machines](builds-for-other-machines.md)).
-- `scripts/check_permissions.py`, `scripts/check_nats_memory.py`, `scripts/check_mana.py`, and
-  `scripts/check_calls.py` run against the debug servers, each on a runner of its own, the first
-  split across three (`--shard`) and building and installing the example plugins, the last calling
-  between Chromium and Firefox through Playwright ([Checks](checks.md)).
+- `scripts/check_permissions.py`, `scripts/check_nats_memory.py` with `scripts/check_mana.py` and
+  `scripts/check_nats_cluster.py`, and `scripts/check_calls.py` run against the debug servers, each
+  on a runner of its own, the first split across three (`--shard`) and building and installing the
+  example plugins, the last calling between Chromium and Firefox through Playwright
+  ([Checks](checks.md)).
 - `scripts/dev_federation.py up --start-services`, `check`, and `scripts/dev_push.py` against the
   debug servers.
 - Ultra Lite's debug build run through the permissions and calls checks too (`--ul`), and through
