@@ -1,0 +1,176 @@
+//! Aspen fork: a variable font is shaped, measured, and drawn at the weight asked of it.
+//!
+//! Inclusive Sans, Aspen's text face, is one file with a `wght` axis from 300 to 700 whose
+//! default is 400, and whose bold advances are wider than its regular ones. Intel One Mono, its
+//! code face, has the same axis with 300 as its default, and an `avar` table.
+
+use gpui::{
+    Font, FontId, FontRun, FontWeight, GlyphId, PlatformTextSystem, RenderGlyphParams, font, point,
+    px,
+};
+use gpui_renderer_wgpu::CosmicTextSystem;
+use std::borrow::Cow;
+
+const FAMILY: &str = "Inclusive Sans";
+const FACE: &[u8] = include_bytes!("../../../fonts/inclusivesans/InclusiveSans[wght].ttf");
+const MONO_FAMILY: &str = "Intel One Mono";
+const MONO_FACE: &[u8] = include_bytes!("../../../fonts/intelonemono/IntelOneMono[wght].ttf");
+const TEXT: &str = "Aspen community";
+
+fn text_system() -> CosmicTextSystem {
+    let text_system = CosmicTextSystem::new_without_system_fonts(FAMILY);
+    text_system
+        .add_fonts(vec![Cow::Borrowed(FACE), Cow::Borrowed(MONO_FACE)])
+        .unwrap();
+    text_system
+}
+
+fn at(weight: FontWeight) -> Font {
+    in_family(FAMILY, weight)
+}
+
+fn in_family(family: &'static str, weight: FontWeight) -> Font {
+    Font {
+        weight,
+        ..font(family)
+    }
+}
+
+/// How much ink a drawn glyph puts down.
+fn ink(pixels: &[u8]) -> u32 {
+    pixels.iter().map(|&alpha| u32::from(alpha)).sum()
+}
+
+fn width(text_system: &CosmicTextSystem, font_id: FontId) -> f32 {
+    let line = text_system.layout_line(
+        TEXT,
+        px(16.),
+        &[FontRun {
+            len: TEXT.len(),
+            font_id,
+        }],
+    );
+    for run in &line.runs {
+        assert_eq!(
+            run.font_id, font_id,
+            "part of {TEXT:?} was drawn in another font"
+        );
+    }
+    f32::from(line.width)
+}
+
+/// The glyph's coverage as drawn, its bounds and its pixels.
+fn draw(text_system: &CosmicTextSystem, font_id: FontId, glyph_id: GlyphId) -> (i32, Vec<u8>) {
+    let params = RenderGlyphParams {
+        font_id,
+        glyph_id,
+        font_size: px(32.),
+        subpixel_variant: point(0, 0),
+        scale_factor: 1.,
+        is_emoji: false,
+        subpixel_rendering: false,
+        dilation: 0,
+    };
+    let bounds = text_system.glyph_raster_bounds(&params).unwrap();
+    let (_, pixels) = text_system.rasterize_glyph(&params, bounds).unwrap();
+    (bounds.size.width.0, pixels)
+}
+
+#[test]
+fn bold_is_shaped_measured_and_drawn_bolder_than_regular() {
+    let text_system = text_system();
+    let regular = text_system.font_id(&at(FontWeight::NORMAL)).unwrap();
+    let bold = text_system.font_id(&at(FontWeight::BOLD)).unwrap();
+    assert_ne!(regular, bold);
+    assert_eq!(
+        text_system.font_weight_and_style(regular).unwrap().0,
+        FontWeight::NORMAL
+    );
+    assert_eq!(
+        text_system.font_weight_and_style(bold).unwrap().0,
+        FontWeight::BOLD
+    );
+
+    let (regular_width, bold_width) = (width(&text_system, regular), width(&text_system, bold));
+    assert!(
+        bold_width > regular_width,
+        "bold is {bold_width} wide, regular {regular_width}"
+    );
+
+    let regular_n = text_system.glyph_for_char(regular, 'n').unwrap();
+    let bold_n = text_system.glyph_for_char(bold, 'n').unwrap();
+    assert_eq!(regular_n, bold_n);
+    let regular_advance = text_system.advance(regular, regular_n).unwrap().width;
+    let bold_advance = text_system.advance(bold, bold_n).unwrap().width;
+    assert!(
+        bold_advance > regular_advance,
+        "bold 'n' advances {bold_advance}, regular {regular_advance}"
+    );
+
+    let (regular_ink_width, regular_pixels) = draw(&text_system, regular, regular_n);
+    let (bold_ink_width, bold_pixels) = draw(&text_system, bold, bold_n);
+    assert!(
+        bold_ink_width > regular_ink_width,
+        "bold 'n' is drawn {bold_ink_width} pixels wide, regular {regular_ink_width}"
+    );
+    assert!(ink(&bold_pixels) > ink(&regular_pixels));
+}
+
+#[test]
+fn each_run_of_a_mixed_line_keeps_its_weight() {
+    let text_system = text_system();
+    let regular = text_system.font_id(&at(FontWeight::NORMAL)).unwrap();
+    let bold = text_system.font_id(&at(FontWeight::BOLD)).unwrap();
+    let (name, rest) = ("Aspen", " community");
+    let line = text_system.layout_line(
+        TEXT,
+        px(16.),
+        &[
+            FontRun {
+                len: name.len(),
+                font_id: bold,
+            },
+            FontRun {
+                len: rest.len(),
+                font_id: regular,
+            },
+        ],
+    );
+    let runs: Vec<_> = line.runs.iter().map(|run| run.font_id).collect();
+    assert_eq!(runs, [bold, regular]);
+}
+
+/// A weight past the axis draws the axis's end, the same font as asking for that end.
+#[test]
+fn a_weight_past_the_axis_draws_its_end() {
+    let text_system = text_system();
+    let heaviest = text_system.font_id(&at(FontWeight(1000.))).unwrap();
+    let (end, _) = text_system.font_weight_and_style(heaviest).unwrap();
+    assert!(
+        (FontWeight::BOLD.0..1000.).contains(&end.0),
+        "Inclusive Sans's axis ends at {}, not between bold and 1000",
+        end.0
+    );
+    assert_eq!(text_system.font_id(&at(end)).unwrap(), heaviest);
+}
+
+/// A face whose default is light draws regular text at regular, not at its default.
+#[test]
+fn a_face_whose_default_is_light_draws_regular_at_regular() {
+    let text_system = text_system();
+    let light = text_system
+        .font_id(&in_family(MONO_FAMILY, FontWeight::LIGHT))
+        .unwrap();
+    let regular = text_system
+        .font_id(&in_family(MONO_FAMILY, FontWeight::NORMAL))
+        .unwrap();
+    assert_ne!(light, regular);
+    assert_eq!(
+        text_system.font_weight_and_style(regular).unwrap().0,
+        FontWeight::NORMAL
+    );
+    let glyph = text_system.glyph_for_char(regular, 'n').unwrap();
+    let (_, light_pixels) = draw(&text_system, light, glyph);
+    let (_, regular_pixels) = draw(&text_system, regular, glyph);
+    assert!(ink(&regular_pixels) > ink(&light_pixels));
+}

@@ -11,3 +11,10 @@ publish = false
 # GPUI Kit (Apache-2.0): GPUI 0.3.0, which it pins, and its controls. Its threaded web build stays
 # off: the web build is single-threaded, so it can embed cross-origin frames without COOP and COEP.
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+
+# Forks of dependencies, each listed with what it changes in `forks/README.md`.
+[patch.crates-io]
+# GPUI's cosmic-text text system, which Linux and the web build draw with, made to draw a variable
+# font at the weight asked for: GPUI 0.3.0's draws every weight of a face with a `wght` axis at the
+# face's default.
+gpui_renderer_wgpu = { path = "forks/gpui_renderer_wgpu" }
