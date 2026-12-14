@@ -476,6 +476,14 @@ Current guidance:
 - The scripts that check built servers end to end, and the stack they start, are
   [Checks](docs/development/checks.md); a feature that grants or shows something adds its scenario
   to `scripts/check_permissions.py`.
+- Most test commands should answer "is this trivially broken?" as fast as possible: run the one
+  test, crate, or scenario the change touches first. A long run (the whole workspace, the full
+  `check_permissions` suite, a call check, a cluster) is worth its time only once a small run has
+  shown the change works.
+- Repeat a check (several runs in a row, or a loop hunting for a flaky failure) only after it has
+  passed once on its own. While a single run fails, repeating it only produces more copies of the
+  same failure: read the one you have, find the cause, and test the fix with the smallest run that
+  shows it.
 
 ## Standards and expectations
 
