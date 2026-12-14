@@ -70,13 +70,14 @@ release (`release`).
   client's lockfile copied in (`client/gpui/forks/README.md`). Its API crate is generated from the
   `openapi.yaml` the `servers` job writes; its core is built from the emoji picker's data and its
   tests read the Fontsource packages, both of which `pnpm install --ignore-scripts` lays out in
-  `client/`. GPUI's Linux platform needs fontconfig, FreeType, and xkbcommon with its X11 half,
-  which the job installs with apt. The browser helper links CEF: its build downloads CEF's binary
-  distribution into `CEF_PATH`, which the job caches by the `cef` release
-  `client/gpui/browser/Cargo.toml` pins, and builds CEF's C++ wrapper with CMake and Ninja; apt
-  installs Ninja and the libraries `libcef.so` links, and the job lets unprivileged processes make
-  user namespaces (`kernel.apparmor_restrict_unprivileged_userns=0`), which Ubuntu 24.04 forbids and
-  Chromium's sandbox, under which the helper's tests run, needs.
+  `client/`. GPUI's Linux platform needs fontconfig, FreeType, and xkbcommon with its X11 half, and
+  the app's tests draw emoji in Noto Color Emoji, all of which the job installs with apt. The
+  browser helper links CEF: its build downloads CEF's binary distribution into `CEF_PATH`, which the
+  job caches by the `cef` release `client/gpui/browser/Cargo.toml` pins, and builds CEF's C++
+  wrapper with CMake and Ninja; apt installs Ninja and the libraries `libcef.so` links, and the job
+  lets unprivileged processes make user namespaces
+  (`kernel.apparmor_restrict_unprivileged_userns=0`), which Ubuntu 24.04 forbids and Chromium's
+  sandbox, under which the helper's tests run, needs.
 - The GPUI client's Android APK (`gpui-android`), built by `client/gpui/android/build.py` for
   `x86_64` and `arm64-v8a` without debug information, with the NDK that script names (installed by
   the runner's `sdkmanager`) and cargo-ndk, and kept as an artifact. It is the only build of the

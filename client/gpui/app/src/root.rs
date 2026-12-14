@@ -60,6 +60,7 @@ enum Screen {
 
 impl Root {
     pub fn new(io: Io, profile: Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::fonts::fall_back(window);
         // Laid out in the direction of the language shown, which gpui-kit takes from the
         // system's otherwise.
         match i18n::shown().direction {

@@ -4,7 +4,7 @@
 //! that answer a click.
 
 use crate::custom_emoji::{self, EmojiText, Glyph};
-use crate::fonts::{CODE_FAMILY, TEXT_FAMILY};
+use crate::fonts::{self, CODE_FAMILY, TEXT_FAMILY};
 use aspen_client_core::i18n::{reads_right_to_left, tr};
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::store::RecordStore;
@@ -365,9 +365,9 @@ impl Drawer<'_, '_> {
                     ),
                     Err(_) => Glyph::Unknown,
                 };
-                let len = *self
-                    .room
-                    .get_or_insert_with(|| custom_emoji::room_len(&font(TEXT_FAMILY), self.cx));
+                let len = *self.room.get_or_insert_with(|| {
+                    custom_emoji::room_len(&fonts::face(TEXT_FAMILY), self.cx)
+                });
                 let room = custom_emoji::write_room(&mut line.text, len);
                 line.spoken.push_str(&glyph.spoken());
                 line.glyphs.push((room, glyph));
@@ -426,7 +426,7 @@ impl Drawer<'_, '_> {
         let code = matches!(run.piece, Piece::Code(_));
         let mention = matches!(run.piece, Piece::Mention { .. });
         let emoji = matches!(run.piece, Piece::CustomEmoji { .. });
-        let mut font = font(if code { CODE_FAMILY } else { TEXT_FAMILY });
+        let mut font = fonts::face(if code { CODE_FAMILY } else { TEXT_FAMILY });
         if strong || mention {
             font.weight = FontWeight::SEMIBOLD;
         }

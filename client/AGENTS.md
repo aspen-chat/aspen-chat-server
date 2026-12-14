@@ -434,7 +434,9 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
 
   The web build is linted without its tests, whose dependencies do not build for
   `wasm32-unknown-unknown`, and without `aspen-desktop` and `aspen-browser`, which are native alone.
-  On Linux, GPUI needs fontconfig, FreeType, and xkbcommon's development files (with its X11 half).
+  On Linux, GPUI needs fontconfig, FreeType, and xkbcommon's development files (with its X11 half),
+  and the app's tests need Noto Color Emoji (`fonts-noto-color-emoji`), which its font fallback
+  names.
 
 - **The browser helper** (`gpui/browser`, `aspen-browser`) links CEF, whose binary distribution its
   build downloads (about 300 MB) and whose C++ wrapper it builds with CMake and Ninja. Set

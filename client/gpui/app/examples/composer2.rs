@@ -346,6 +346,7 @@ fn main() {
     let picked = Rc::new(RefCell::new(None));
     let host = cx
         .open_window(size(px(600.), px(560.)), |window, cx| {
+            aspen_gpui::fonts::fall_back(window);
             let host = cx.new(|_| PopoverHost {
                 sync: sync.clone(),
                 community,

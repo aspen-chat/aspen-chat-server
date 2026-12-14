@@ -24,6 +24,10 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     and every other event is named in the match rather than by a wildcard. 0.3.0 drops a click when
     a key is pressed, or repeats, while the button is down.
 
+  And one of Aspen's own: `Window::set_base_text_style`, a text style every element's style is
+  refined over, which reaches what a view's own style cannot, such as the overlays gpui-kit draws
+  beside the view. The client sets its font fallback with it.
+
   Its manifest is the published one with a `[workspace]` table added and the `[[example]]` targets,
   whose sources are not imported, removed, each marked.
 
@@ -62,6 +66,10 @@ cp client/gpui/forks/gpui/src/elements/div.rs <gpui>/crates/gpui/src/elements/
     face) to the font drawn at the glyph's weight (`font_id_for_cosmic_id`);
   - answers `font_weight_and_style` with the weight drawn, which the web build's Canvas fallback
     uses to draw the glyphs it supplies at the same weight.
+
+  It also loads a face without 'm' as a member of a font's fallback chain (`FaceRole`), which
+  upstream drops from the chain along with every family it cannot be the primary font of: Noto Color
+  Emoji, and Arabic or Devanagari faces with no Latin.
 
   Faces without a weight axis are chosen and drawn as before. Its manifest is the published one with
   a `[workspace]` table and a `[[test]]` added, both marked.
