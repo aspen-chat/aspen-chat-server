@@ -169,8 +169,14 @@ impl Composer {
                 cx.notify();
             }
         });
-        // A box that goes lets go of its uploads; dropping it has no `App` to do so with.
-        let release = cx.on_release(|composer, cx| composer.let_go_of_files(cx));
+        // A box that goes keeps its draft at once, its arrived files in it, and then lets go of
+        // its uploads; dropping it has no `App` to do so with.
+        let release = cx.on_release(|composer, cx| {
+            if composer.keep_soon.take().is_some() {
+                composer.keep();
+            }
+            composer.let_go_of_files(cx);
+        });
         let mut composer = Composer {
             this: cx.entity().downgrade(),
             sync,
@@ -800,11 +806,8 @@ impl Render for Composer {
 }
 
 impl Drop for Composer {
-    /// The box going keeps its draft at once, and tells others the caller stopped typing.
+    /// The box going tells others the caller stopped typing.
     fn drop(&mut self) {
-        if self.keep_soon.take().is_some() {
-            self.keep();
-        }
         self.sync.stop_typing(self.channel);
     }
 }

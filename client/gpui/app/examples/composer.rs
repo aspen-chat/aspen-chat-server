@@ -115,7 +115,9 @@ fn main() {
     paste(&mut cx, window, &"a".repeat(MESSAGE_CHARS - 10));
     linger(&mut cx, window, Duration::from_millis(300));
     save(&mut cx, window, &directory, "length-near");
-    paste(&mut cx, window, &"b".repeat(25));
+    // Typed, not pasted: pasted text that would carry the message past the limit is attached as
+    // a file instead (the uploads driver's part).
+    input(&mut cx, window, &"b".repeat(25));
     linger(&mut cx, window, Duration::from_millis(300));
     save(&mut cx, window, &directory, "length-over");
     let disabled = cx
