@@ -1,13 +1,16 @@
 # Snapshots
 
 Some [voice reports](voice-reports.md) can be lost: those sent while NATS is unreachable, those the
-stream loses when NATS restarts, and those dropped. A voice server's snapshot lets the API server
-repair its record.
+stream refuses while it has no leader, those the stream loses when NATS restarts, and those dropped.
+A voice server's snapshot lets the API server repair its record.
 
 ## When a snapshot is sent
 
 - every `SNAPSHOT_INTERVAL_SECONDS` (a minute),
-- whenever the voice server reconnects to NATS.
+- whenever the voice server reconnects to NATS,
+- when the stream takes a report after refusing one since the last it took (as while a NATS cluster
+  elects the stream's leader, having lost the server that led it), so the refused reports are
+  repaired as soon as reports reach the API servers again.
 
 A server's first snapshot waits a full interval after it starts. The calls it held before a restart
 are carried on by their people rejoining (see [Sessions](sessions.md#when-a-room-is-lost)) rather

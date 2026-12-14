@@ -71,6 +71,7 @@ async fn ask(bus: &aspen_bus::Bus, server: VoiceServerId) -> Probed {
                 e @ (aspen_bus::Error::NoSuchStream(_)
                 | aspen_bus::Error::NoRoom(_)
                 | aspen_bus::Error::ConsumerEnded(_)
+                | aspen_bus::Error::Unavailable(_)
                 | aspen_bus::Error::Failed { .. }),
             ) => {
                 warn!(

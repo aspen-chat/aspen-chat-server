@@ -761,3 +761,94 @@ async fn a_command_reaches_a_memory_bus_through_its_socket() {
     assert!(through.watch("k").await.is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A TCP relay to `to` that forwards both ways until `silent` is set, and then forwards
+/// nothing, keeping every connection open: from the client's side, what it asks goes
+/// unanswered without a word, as when the cluster server holding its consumer stops.
+async fn relay(to: String, silent: std::sync::Arc<std::sync::atomic::AtomicBool>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            let server = tokio::net::TcpStream::connect(&to).await.unwrap();
+            let (client_read, client_write) = client.into_split();
+            let (server_read, server_write) = server.into_split();
+            for (mut from, mut onto) in [(client_read, server_write), (server_read, client_write)] {
+                let silent = silent.clone();
+                tokio::spawn(async move {
+                    let mut buffer = vec![0; 64 * 1024];
+                    while let Ok(read) = from.read(&mut buffer).await {
+                        if read == 0 {
+                            break;
+                        }
+                        if !silent.load(Ordering::Relaxed)
+                            && onto.write_all(&buffer[..read]).await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+            }
+        }
+    });
+    format!("nats://{address}")
+}
+
+/// An ordered reading whose consumer goes silent, its pull requests unanswered and its
+/// heartbeats gone while the connection stays up, ends with an error within two heartbeats,
+/// so that its reader opens another rather than waiting on one that will never deliver.
+#[tokio::test]
+async fn an_ordered_reading_whose_consumer_falls_silent_ends() {
+    let Some(direct) = nats().await else {
+        return;
+    };
+    let address: async_nats::ServerAddr = std::env::var("ASPEN_BUS_TEST_NATS")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let silent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let url = relay(
+        format!("{}:{}", address.host(), address.port()),
+        silent.clone(),
+    )
+    .await;
+    let mut options = async_nats::ConnectOptions::new();
+    if let Ok(token) = std::env::var("ASPEN_BUS_TEST_NATS_TOKEN") {
+        options = options.token(token);
+    }
+    let relayed = Bus::Nats(Nats::new(
+        async_nats::connect_with_options(url, options)
+            .await
+            .unwrap(),
+    ));
+    let name = unique("silent");
+    direct
+        .create_or_update_stream(stream(&name, Retention::Limits))
+        .await
+        .unwrap();
+    let first = put(&direct, format!("{name}.a"), "1").await;
+    let (mut reading, _) = relayed
+        .ordered(&name, Start::BySequence(first))
+        .await
+        .unwrap();
+    assert_eq!(next(&mut reading).await.unwrap().sequence, first);
+
+    silent.store(true, Ordering::Relaxed);
+    put(&direct, format!("{name}.a"), "2").await;
+    let started = std::time::Instant::now();
+    let ended = tokio::time::timeout(Duration::from_secs(10), reading.next())
+        .await
+        .expect("the reading ends within ten seconds");
+    assert!(
+        matches!(ended, Some(Err(Error::ConsumerEnded(_)))),
+        "ended with {ended:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "ended after {:?}",
+        started.elapsed()
+    );
+    assert!(reading.next().await.is_none(), "nothing after its error");
+    clean(&direct, &[&name], &[]).await;
+}

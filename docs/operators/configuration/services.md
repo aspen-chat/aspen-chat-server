@@ -96,6 +96,13 @@ replicas = 3
 - With `replicas` at the cluster's size, every server keeps every stream, in memory. A server that
   comes back empty copies the streams from the others, and the cluster goes on while more than half
   its servers are up. Each server reserves each stream's whole size from its own `max_memory_store`.
+- Losing a server costs a moment, not events. Each API server reads events through a consumer on one
+  server; when that server goes, it notices within two seconds and reads on from another, with a
+  warning ("event feed consumer failed, reopening"). A stream whose leader was on that server takes
+  nothing until the others elect a new one, usually within a few seconds: a request that writes
+  meanwhile is refused with [`serverBusy`](../troubleshooting/load.md#serverbusy), having saved
+  nothing, and can be sent again. A voice server's reports refused meanwhile are repaired by a
+  snapshot once the stream takes its reports again.
 - Replace servers one at a time, each once the server before it is current again: its `/healthz` on
   the monitoring port answers `200`. Replacing a second before the first has caught up loses the
   streams' last minute of events, and connected apps reload.

@@ -13,7 +13,9 @@ servers every cluster server's address (`nats_url`) and `[nats] replicas = 3`. T
 - a member's event stream, open throughout, receives every message posted in the order it was
   posted, with rising sequences, while each NATS server in turn stops, comes back with nothing in
   memory, and catches up, as a rolling update replaces them, including messages posted while one
-  is down;
+  is down, and has each step's within `CAUGHT_UP_SECONDS` of its last post, whichever server holds
+  the API server's consumer; a post refused with `serverBusy` while a stream elects its leader is
+  sent again, as an app sends it;
 - a second connection that resumes from before the last restart is replayed exactly the events
   the first received after that point, in the same order;
 - the streams are still on all three servers afterwards.
@@ -50,6 +52,15 @@ REPLICAS = 3
 STREAMS = ["aspen_omni_stream", "aspen_voice_reports", "KV_aspen_settings", "KV_aspen_fleet", "KV_aspen_rate_limits"]
 # Messages posted at each step.
 BATCH = 5
+# How long the open stream may take to receive what was posted after a server came back. A
+# server's reading of the stream notices a lost consumer within two of its heartbeats
+# (`aspen_bus`'s `ORDERED_HEARTBEAT`, a second) and opens another; this leaves room for that and a
+# slow machine, and is far short of the half minute a reading that waits out its pull request
+# takes.
+CAUGHT_UP_SECONDS = 10
+# How long a post may go on being refused while the cluster elects a stream's leader, which takes
+# a few seconds.
+ELECTION_SECONDS = 20
 
 
 def say(message: str) -> None:
@@ -169,6 +180,12 @@ class Reader:
             if frame.get("type") == "event":
                 self.events.append((frame["sequence"], frame["event"]))
 
+    def gather_messages(self, channel: str, count: int, seconds: float) -> None:
+        """Gathers until `count` messages of `channel` have come, or `seconds` pass."""
+        deadline = time.monotonic() + seconds
+        while len(self.messages(channel)) < count and (left := deadline - time.monotonic()) > 0:
+            self.gather(min(left, 0.25))
+
     def messages(self, channel: str) -> list[tuple[int, str]]:
         """The sequence and id of every message created in `channel`, in the order received."""
         return [(sequence, event["id"]) for sequence, event in self.events
@@ -177,10 +194,23 @@ class Reader:
 
 
 def post(stack: Stack, token: str, channel: str, posted: list[str], what: str) -> None:
+    """Posts `BATCH` messages, each sent again, as an app sends it, while it is refused with
+    `serverBusy`: while the cluster elects a new leader for a stream whose leader was lost, NATS
+    takes no events, and a post is refused having kept nothing."""
     for number in range(BATCH):
-        message = stack.api("POST", f"/channels/{channel}/messages",
-                            {"content": f"{what} {number}", "attachments": []}, token=token)
-        posted.append(message["id"])
+        path = f"/channels/{channel}/messages"
+        body = {"content": f"{what} {number}", "attachments": []}
+        deadline = time.monotonic() + ELECTION_SECONDS
+        while True:
+            status, text = stack.request("POST", path, body, token)
+            if status == 503 and json.loads(text).get("code") == "serverBusy" and time.monotonic() < deadline:
+                say(f"a post {what} was refused with serverBusy; sending it again")
+                time.sleep(1)
+                continue
+            if status != 201:
+                raise Failed(f"POST {path}: {status} {text[:300]}")
+            break
+        posted.append(json.loads(text)["id"])
 
 
 def check(stack: ClusterStack) -> None:
@@ -212,6 +242,10 @@ def check(stack: ClusterStack) -> None:
         stack.start_node(index)
         wait_for(f"NATS server {index + 1} to catch up with its cluster", lambda: healthy(index), 90)
         post(stack, token, channel, posted, f"after server {index + 1} came back")
+        reader.gather_messages(channel, len(posted), CAUGHT_UP_SECONDS)
+        expect([id for _, id in reader.messages(channel)] == posted,
+               f"within {CAUGHT_UP_SECONDS} s of the last post, the open stream received every message posted "
+               f"before, while, and after server {index + 1} was down")
     reader.gather(3)
 
     received = reader.messages(channel)

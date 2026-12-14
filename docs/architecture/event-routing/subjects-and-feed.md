@@ -32,6 +32,22 @@ Each API server reads the stream once (`app::event_feed`):
 4. Each connection belongs to one shard. The shard delivers to it the events whose subject's owner
    (`events::subject_owner`) is its user, one of their communities, or a profile it follows.
 
+### Its consumer
+
+The reading is an ephemeral pull consumer of the stream (`aspen_bus`'s `Bus::ordered`), on one NATS
+server, unacknowledged, which delivers each message once in order:
+
+- It asks for up to 1,000 messages or 8 MiB at a time, each request waiting 5 seconds at the
+  consumer, and the consumer sends a heartbeat every second it has nothing to deliver.
+- On a cluster the consumer is on any one of the stream's servers, often not the one the API server
+  is connected to. When that server stops, its requests vanish unanswered; nothing else says so.
+- The reading therefore ends, its last item an error, when two heartbeats go unheard, when a message
+  does not follow the consumer's last (a server that comes back empty makes the consumers it was
+  given again, from their start), or on any other failure. It never skips or repeats a message.
+- The dispatcher logs a warning and opens a new consumer at the sequence after the last event it
+  took, retrying until NATS answers. Events resume within about two seconds of losing the server.
+- A consumer left behind is removed by NATS after 30 seconds without a request.
+
 The dispatcher follows the stream's sequence. A message it cannot make an event of (a subject shape
 or a payload this build does not know, as a newer server beside it may publish) is logged and passed
 over at its place in the sequence. Only a sequence that does not follow the last one seen means
