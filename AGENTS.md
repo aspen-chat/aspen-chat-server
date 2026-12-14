@@ -484,6 +484,10 @@ Current guidance:
   passed once on its own. While a single run fails, repeating it only produces more copies of the
   same failure: read the one you have, find the cause, and test the fix with the smallest run that
   shows it.
+- Watch a long run's output while it runs, not only its exit: send it to a log and follow that log
+  for the lines that decide the outcome (a test failing, a panic, a compile error, a check's
+  failure, a stall). Once one shows the run has already failed, or is not making progress, stop it
+  (SIGINT) and read the failure, rather than waiting for the rest of the run to finish.
 
 ## Standards and expectations
 
