@@ -11,6 +11,7 @@
 //! which gives the bot a new token that only the recipient is shown. An owner who deletes their account leaves their bots working and ownerless,
 //! and a holder of Manage deployment settings may delete those.
 
+use crate::community::{CapExemption, MembershipCap};
 use crate::context::GlobalServerContext;
 use crate::deployment::DeploymentPermission;
 use crate::permissions::{Permissions, require_member};
@@ -37,15 +38,6 @@ pub fn is_bot_token(token: &str) -> bool {
     token.starts_with(TOKEN_PREFIX)
 }
 
-/// Whether `token` is a bot token made before bot tokens were signed, which only a lookup can
-/// tell from a made-up one (`signed_token::BotToken::Unsigned`).
-pub fn is_unsigned_bot_token(state: &GlobalServerContext, token: &str) -> bool {
-    token.strip_prefix(TOKEN_PREFIX).is_some_and(|rest| {
-        crate::signed_token::check_bot_token(&state.token_key, rest)
-            == crate::signed_token::BotToken::Unsigned
-    })
-}
-
 fn new_token(state: &GlobalServerContext) -> String {
     format!(
         "{TOKEN_PREFIX}{}",
@@ -60,17 +52,14 @@ fn digest(token: &str) -> Vec<u8> {
 /// The bot a token signs in, with a caller that has no session behind it: nothing to sign out
 /// of, and no verification to give. `None` for a token no live bot holds, and while the bot is
 /// banned from the deployment, which keeps its tokens for when the ban is lifted. One this
-/// deployment did not sign is refused without a lookup, unless it was made before bot tokens
-/// were signed; one no bot holds is remembered (`signed_token::Rejected`), but not one refused
+/// deployment did not sign is refused without a lookup; one no bot holds is remembered (`signed_token::Rejected`), but not one refused
 /// for its bot's ban, which a bot cannot refresh its way past.
 pub async fn user_for_token(
     state: &GlobalServerContext,
     token: &str,
 ) -> crate::Result<Option<(UserPg, crate::two_factor::Caller)>> {
     let rest = token.strip_prefix(TOKEN_PREFIX).unwrap_or(token);
-    if crate::signed_token::check_bot_token(&state.token_key, rest)
-        == crate::signed_token::BotToken::Refused
-    {
+    if !crate::signed_token::bot_token_checks_out(&state.token_key, rest) {
         return Ok(None);
     }
     let digest = digest(token);
@@ -264,6 +253,7 @@ pub async fn create(
                     .returning(UserPg::as_returning())
                     .get_result(conn.as_mut())
                     .await?;
+                crate::user_ban::admit_sign_in(conn.as_mut(), bot.id).await?;
                 diesel::insert_into(bot_token::table)
                     .values((
                         bot_token::bot.eq(bot.id),
@@ -344,13 +334,15 @@ pub async fn rotate_token(
 }
 
 /// Gives `bot` the token whose digest is `digested`, ending what its old one holds open: its
-/// event streams and calls close (`signInsEnded`).
+/// event streams and calls close (`signInsEnded`). Refused while the bot is shut out of the
+/// deployment (`user_ban::admit_sign_in`).
 async fn replace_token(
     state: &GlobalServerContext,
     conn: &mut AsyncPgConnection,
     bot: UserId,
     digested: &[u8],
 ) -> crate::Result<()> {
+    crate::user_ban::admit_sign_in(conn, bot).await?;
     diesel::insert_into(bot_token::table)
         .values((bot_token::bot.eq(bot), bot_token::digest.eq(digested)))
         .on_conflict(bot_token::bot)
@@ -573,6 +565,15 @@ pub async fn accept_transfer(
                     .for_update()
                     .first(conn.as_mut())
                     .await?;
+                // The bot's row before its owners', the order a ban of a bot with its owner
+                // takes them in (`user_ban::ban_user`), and the order `user_ban::admit_sign_in`
+                // takes them in when the bot is given its token below.
+                user::table
+                    .select(user::id)
+                    .filter(user::id.eq(bot))
+                    .for_update()
+                    .first::<UserId>(conn.as_mut())
+                    .await?;
                 // Both owners' rows are locked, in id order, so an acceptance and a creation
                 // for the same person cannot both fit under the cap.
                 let mut owners = [offer.from_owner, caller];
@@ -764,8 +765,6 @@ pub async fn add_to_community(
                         false,
                     ));
                 }
-                // Before the bot's role, which holds the community's row (`hold_for_count`).
-                crate::community::ensure_room_for_another(state, conn.as_mut(), bot).await?;
                 let permissions = permissions.valid();
                 let mut roles = Vec::new();
                 if !permissions.is_empty() {
@@ -788,9 +787,15 @@ pub async fn add_to_community(
                     .await?;
                     roles.push(role.id);
                 }
-                let mut membership =
-                    crate::community::add_member(state, conn.as_mut(), bot, community, &roles)
-                        .await?;
+                let mut membership = crate::community::add_member(
+                    state,
+                    conn.as_mut(),
+                    bot,
+                    community,
+                    &roles,
+                    MembershipCap::Exempt(CapExemption::Bot),
+                )
+                .await?;
                 crate::default_channel::announce_join(state, conn.as_mut(), bot, community).await?;
                 // The list position is the bot's own business.
                 membership.sort_index = None;

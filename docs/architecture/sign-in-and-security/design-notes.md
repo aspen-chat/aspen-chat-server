@@ -211,13 +211,14 @@ See [Device credentials](device-credentials.md).
 - **Challenges and credentials are stateless.** Every API server checks them with the shared key and
   asks no one, so presenting a credential adds no lookup to a request. Only a challenge's use is
   remembered, until it expires, so that one solution earns one credential.
-- **Networks have a ceiling of their own, everyone a high one.** An address is cheap to change
-  within a network one holds (an IPv6 /48 is 65536 of the /64s an address counts as), so the sign-in
+- **Networks have a ceiling of their own, everyone none.** An address is cheap to change within a
+  network one holds (an IPv6 /48 is 65536 of the /64s an address counts as), so the sign-in
   endpoints and redeeming a credential also count by network, at four addresses' worth. Everyone's
-  redemptions together are limited only to bound the rows kept of used challenges: a limit low
-  enough to matter would let anyone with enough networks spend it, and every new install needs a
-  credential before it can sign in. A difficulty that rises under load would raise the cost of
-  spending it further; the fixed difficulty and the high ceiling are what there is.
+  redemptions together are not limited: every new install needs a credential before it can sign in,
+  so any limit on everyone is one a single party with enough networks can spend, holding every new
+  install out. What redemptions cost is a row each in `used_once` until the challenge expires,
+  bounded by how many networks redeem; a difficulty that rises under load would raise that cost
+  further, and the fixed difficulty is what there is.
 - **The profile needs none.** The sign-in screen shows the deployment's icon and name before
   anything else, so a profile that waited for a credential would keep a new install's welcome blank
   for as long as the puzzle took: seconds on a phone, and several times the average for one puzzle
@@ -243,9 +244,7 @@ See [Device credentials](device-credentials.md).
   up a token takes the database, and signed-in requests are not counted by their address before
   their token is read. A limit on an address's rejected tokens, checked before each lookup, would
   hold back everyone signed in behind that address while one machine there sent made-up tokens. A
-  token's signature tells a made-up one apart with no lookup, so nothing needs that limit. Only bot
-  tokens from before signing keep it, since only a lookup tells them from made-up ones, and a bot
-  cannot refresh to a signed one as an app does.
+  token's signature tells a made-up one apart with no lookup, so nothing needs that limit.
 - **A signed token the database rejected is remembered.** Otherwise one machine could present its
   own ended session over and over, and each time cost a lookup.
 - **Failures are counted, not just attempts.** A crowd mostly knows its passwords and its invites,

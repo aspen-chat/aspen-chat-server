@@ -85,11 +85,8 @@ be.
      its failures as its address's, whoever's token it carries. The session spares it only
      presenting a device credential, which a signed-in app reading `GET /auth/methods` does not
      hold.
-   - A made-up or expired session token, or bot token of the signed kind, is refused by its
-     signature with no lookup (see [Sessions](sessions.md#tokens)).
-   - Only a bot token from before tokens were signed can be told from a made-up one by a lookup
-     alone. For those, the address's `ip_rejected_tokens` is peeked at before the lookup and counted
-     when the token is rejected, so they cannot keep the database busy.
+   - A made-up or expired session token, or a made-up bot token, is refused by its signature with no
+     lookup (see [Sessions](sessions.md#tokens)).
 3. **A valid session counts toward its user's limits** (`user`, `user_per_<param>`) and none of its
    address's.
    - On a route a session is optional for (`Access::Optional`), every address or device limit set
@@ -111,8 +108,8 @@ The failures that count are:
 People at one address mostly get these right, so the address limits can be generous, while a machine
 guessing wrong is soon held.
 
-A suspension of the address limits (`limits suspend`) also skips `device`, `ip_failures` and
-`ip_rejected_tokens`, since they count by the client.
+A suspension of the address limits (`limits suspend`) also skips `device` and `ip_failures`, since
+they count by the client.
 
 ## The client
 
@@ -171,15 +168,15 @@ budget a request without a session spends.
 
 ## Rate limits
 
-| Endpoint                        | Limits                                                                                                                                    |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /auth/device-challenges`  | 2000 an hour per address, 1000 at once; 8000 an hour per network, 4000 at once                                                            |
-| `POST /auth/device-credentials` | 1000 an hour per address, all at once; 4000 an hour per network, 2000 at once; 120000 a minute from everyone, 60000 at once; fails closed |
+| Endpoint                        | Limits                                                                                      |
+| ------------------------------- | ------------------------------------------------------------------------------------------- |
+| `POST /auth/device-challenges`  | 2000 an hour per address, 1000 at once; 8000 an hour per network, 4000 at once              |
+| `POST /auth/device-credentials` | 1000 an hour per address, all at once; 4000 an hour per network, 2000 at once; fails closed |
 
 A network is an IPv4 /24 or an IPv6 /48 (`network`), so hopping between the addresses of one does
-not multiply the address's limit. Everyone's redemptions are limited only to bound what Valkey
-remembers of used challenges (some tens of MiB at the ceiling). Every new install must redeem a
-credential before it can sign in, so a low global limit would let anyone with many networks hold
-every new install out; spending this one takes solving two thousand puzzles a second.
+not multiply the address's limit. Everyone's redemptions together have no limit: every new install
+must redeem a credential before it can sign in, so a limit on everyone would let anyone with enough
+networks spend it and hold every new install out. A used challenge is a row of `used_once` in
+PostgreSQL until the challenge expires.
 
 Why it is built this way: [design notes](design-notes.md#device-credentials).

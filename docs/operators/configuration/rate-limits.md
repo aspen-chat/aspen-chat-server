@@ -46,9 +46,7 @@ them: a limit you give replaces the built-in one whole.
   toward their account (`user_failures`) instead, and where guesses from many addresses together
   must be held, toward everyone's (`global_failures`). Typed sign-in codes use both.
 - **Made-up tokens:** session and bot tokens are signed, so a made-up one is refused without reading
-  the database and counts toward nothing. Bot tokens made before tokens were signed can only be
-  checked by a lookup, so each address may present a limited number of those that no bot holds
-  (`ip_rejected_tokens`). Resetting a bot's token gives it a signed one.
+  the database and counts toward nothing.
 
 A tool that calls the API without a session must present a device credential as the `Aspen-Device`
 header. It earns one with `POST /api/v1/auth/device-challenges` and
@@ -137,4 +135,7 @@ user = { requests = 10, per_seconds = 10, burst = 5 }
 ```
 
 A limit that names an endpoint, or a path parameter, that does not exist stops the server at
-startup, with a message saying which.
+startup, with a message saying which. A limit along a dimension this version does not know (the
+dimensions are listed at the top of `rate_limits.toml`) is ignored, and the server logs a warning
+naming it at startup. `ip_rejected_tokens`, which earlier versions counted, is one: remove it from
+`aspen.toml`.

@@ -501,17 +501,7 @@ async fn admit(
         .map(str::to_owned);
     if let Some(token) = token {
         // A made-up session or bot token is refused by its signature without a lookup
-        // (`app::signed_token`), but a bot token from before tokens were signed can only be
-        // told from one by looking it up, so those are what an address's rejected tokens count:
-        // looked at before the lookup, so a stream of them cannot keep the database busy.
-        let unsigned = aspen_app::bot::is_unsigned_bot_token(state, &token);
-        if unsigned {
-            refuse(
-                limiter
-                    .peek(&state.ephemeral, route, Stage::RejectedTokens, &identity)
-                    .await,
-            )?;
-        }
+        // (`app::signed_token`), so a stream of them cannot keep the database busy.
         match aspen_app::user::user_for_token(state, &token).await {
             Ok(Some(found)) => {
                 identity.user = Some(found.0.id);
@@ -519,11 +509,6 @@ async fn admit(
                 parts.extensions.insert(ResolvedSession(Some(found)));
             }
             Ok(None) => {
-                if unsigned {
-                    let _ = limiter
-                        .check(&state.ephemeral, route, Stage::RejectedTokens, &identity)
-                        .await;
-                }
                 parts.extensions.insert(ResolvedSession(None));
             }
             Err(e) => {

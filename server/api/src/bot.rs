@@ -87,7 +87,7 @@ pub async fn list_bots(
         (status = CREATED, body = BotCreated, headers(("Location" = String, description = "URL of the bot"))),
         (status = BAD_REQUEST, description = "`validation`: a bad name, or the caller owns as many bots as allowed", body = Problem),
         (status = UNAUTHORIZED, body = Problem),
-        (status = FORBIDDEN, description = "`forbidden`: the server allows no new bots, or the caller is a bot", body = Problem),
+        (status = FORBIDDEN, description = "`forbidden`: the server allows no new bots, or the caller is a bot; `deploymentBanned`: the caller was banned from the deployment as the bot was made", body = Problem),
         (status = CONFLICT, description = "`usernameTaken`", body = Problem),
         (status = INTERNAL_SERVER_ERROR, body = Problem),
     )
@@ -118,7 +118,7 @@ pub async fn create_bot(
     responses(
         (status = OK, body = BotToken),
         (status = UNAUTHORIZED, body = Problem),
-        (status = FORBIDDEN, description = "`forbidden`: not the caller's bot; `reauthenticationRequired`: verify again first", body = Problem),
+        (status = FORBIDDEN, description = "`forbidden`: not the caller's bot; `reauthenticationRequired`: verify again first; `deploymentBanned`: the bot, or its owner, is banned from the deployment", body = Problem),
         (status = NOT_FOUND, body = Problem),
         (status = INTERNAL_SERVER_ERROR, body = Problem),
     )
@@ -229,6 +229,7 @@ pub async fn end_bot_transfer(
         (status = OK, body = BotCreated),
         (status = BAD_REQUEST, description = "`validation`: the caller owns as many bots as allowed", body = Problem),
         (status = UNAUTHORIZED, body = Problem),
+        (status = FORBIDDEN, description = "`deploymentBanned`: the caller was banned from the deployment as they accepted", body = Problem),
         (status = NOT_FOUND, description = "No standing offer of this bot to the caller: none was made, or it expired, was withdrawn, or its giver no longer holds the bot", body = Problem),
         (status = INTERNAL_SERVER_ERROR, body = Problem),
     )

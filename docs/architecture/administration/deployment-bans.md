@@ -11,7 +11,7 @@ alike.
 | Stored on        | `user.banned_at`, `ban_reason`, `banned_until` |
 | Ending calls     | `app::voice::kick_everywhere`                  |
 | Closing streams  | `FeedEvent::ends`                              |
-| Refusing sign-in | `app::login::issue_session`                    |
+| Refusing sign-in | `app::user_ban::admit_sign_in`                 |
 
 ## Endpoints
 
@@ -52,8 +52,11 @@ Many accounts can be banned at once, picked by when they were made: see
 
 A ban stands from when it is made until it ends (`user_ban::BANNED_SQL`).
 
-- Every sign-in is refused at `app::login::issue_session` with `deploymentBanned`, with the reason
-  and end in its detail. A password sign-in learns so before any second factor is asked for.
+- Every sign-in is refused with `deploymentBanned`, with the reason and end in its detail. A
+  password sign-in learns so before any second factor is asked for.
+- A session's refresh is refused as an unknown refresh token, so the app signs out, and signing in
+  again tells of the ban.
+- Giving a bot a token (making it, a new token, a handover) is refused while it is shut out.
 - Any token still held resolves to no one.
 - Bot tokens resolve to no one while the bot is banned itself or its owner is
   (`user_ban::shut_out`). The bot keeps its tokens, and they work again once the ban is lifted.
@@ -61,6 +64,21 @@ A ban stands from when it is made until it ends (`user_ban::BANNED_SQL`).
   sessions there, and are told `refused` when they ask after them (see
   [Standing](../federation/standing.md#refusal)).
 - They stay in their communities, so their name and what they posted still show.
+
+## Sign-ins under way when a ban is made
+
+Every path that creates or renews a sign-in (password and second-factor sign-ins, passkeys, identity
+providers, device links, signing in abroad, token refresh, and a bot's token) passes through
+`user_ban::admit_sign_in` inside the transaction that writes it. It locks the user's row `FOR SHARE`
+(and a bot's owner's after it) and reads the ban after the lock. A ban locks the row `FOR UPDATE`
+before revoking sign-ins, so the two take turns:
+
+- A ban that commits first is seen, and the sign-in is refused.
+- A sign-in that holds the row first commits, and the ban, waiting on it, then revokes what it made.
+
+No sign-in made while a ban was being made survives it, which matters once the ban is lifted: a
+sign-in that slipped past would work again then. `admit_sign_in`'s database test interleaves a
+sign-in and a ban on two connections.
 
 ## Logging and the directory
 

@@ -2608,6 +2608,44 @@ def banned_owners_bots(world: World, check: Checks) -> None:
     stack.command("admin", "revoke", world.owner["name"])
 
 
+def deployment_ban_sign_ins(world: World, check: Checks) -> None:
+    say("no sign-in, refresh, or bot token is made while a ban from the deployment stands, nor outlives it")
+    stack = world.stack
+    stack.command("admin", "grant", world.owner["name"])
+    stack.command("admin", "allow", "banUsers")
+    person = world.account("signbanned")
+    second = world.sign_in(person["name"])
+    made = stack.api("POST", "/users/@me/bots", {"name": f"sbbot{world.run}"}, person["token"])
+    bot = made["bot"]["id"]
+    whole = f"/admin/users/{person['id']}/ban"
+    world.as_owner("PUT", whole, {"reason": "checking sign-ins"})
+    refused = stack.request("POST", "/auth/login", {"username": person["name"], "password": PASSWORD})
+    check("signing in is refused with deploymentBanned",
+          refused[0] == 403 and code_of(refused[1]) == "deploymentBanned", refused)
+    check("a refresh is refused as an unknown token",
+          stack.status("POST", "/auth/token-refresh", {"refreshToken": second["refresh"]}) == 401)
+    world.as_owner("DELETE", whole)
+    check("lifting the ban revives no sign-in it ended",
+          stack.status("POST", "/auth/token-refresh", {"refreshToken": second["refresh"]}) == 401
+          and stack.status("GET", "/users/@me", token=person["token"]) == 401)
+    again = world.sign_in(person["name"])
+    check("and a new sign-in is made", stack.status("GET", "/users/@me", token=again["token"]) == 200)
+    bot_ban = f"/admin/users/{bot}/ban"
+    world.as_owner("PUT", bot_ban, {"reason": "checking tokens"})
+    stack.api("POST", "/auth/reauthenticate", {"method": "password", "secret": PASSWORD}, again["token"])
+    rotated = stack.request("POST", f"/bots/{bot}/token", token=again["token"])
+    check("a banned bot is given no new token",
+          rotated[0] == 403 and code_of(rotated[1]) == "deploymentBanned", rotated)
+    check("and keeps the one it had, refused while the ban stands",
+          stack.status("GET", "/users/@me", token=made["token"]) == 401)
+    world.as_owner("DELETE", bot_ban)
+    check("which works again once it is lifted", stack.status("GET", "/users/@me", token=made["token"]) == 200)
+    renewed = stack.request("POST", f"/bots/{bot}/token", token=again["token"])
+    check("and the bot may be given a new one", renewed[0] == 200, renewed)
+    stack.command("admin", "deny", "banUsers")
+    stack.command("admin", "revoke", world.owner["name"])
+
+
 def bot_transfers(world: World, check: Checks) -> None:
     say("a bot changes hands only when its recipient accepts, and its old token ends then")
     stack = world.stack
@@ -4263,31 +4301,86 @@ def new_channel_overrides(world: World, check: Checks) -> None:
 
 
 def bot_deletion_reaches_everyone(world: World, check: Checks) -> None:
-    say("a bot made and deleted, told to its owner's other devices and the communities it was in")
+    say("a bot made and deleted, told to its owner's other devices and to each community it was in, by a job")
     stack, owner = world.stack, world.owner
+    # Made before the owner's stream opens: a connection that joins a community no connection on
+    # its server reads is dropped to resume (docs/architecture/event-routing/subjects-and-feed.md).
+    elsewhere = world.as_owner("POST", "/communities", {"name": f"Bot's other {world.run}"})["id"]
+    neighbour = world.account("dneighbour")
+    invite = world.as_owner("POST", f"/communities/{elsewhere}/invites", {})
+    stack.api("PUT", f"/communities/{elsewhere}/members/@me",
+              {"inviteCode": invite.get("code") or invite.get("id")}, neighbour["token"])
     other = stack.events(owner["token"])
     other.gather(0.5)
     world.stream.gather(0.5)
-    bot = stack.api("POST", "/users/@me/bots", {"name": f"dbot{world.run}"}, owner["token"])["bot"]["id"]
+    made = stack.api("POST", "/users/@me/bots", {"name": f"dbot{world.run}"}, owner["token"])
+    bot, bot_token = made["bot"]["id"], made["token"]
     got = other.gather(1.0)
     check("the owner's other device is told of the new bot", len(of(got, "user", type="create", id=bot)) == 1,
           [(e["serverEvent"], e.get("type")) for e in got])
     check("while a member who shares no community with it yet is not",
           not of(world.stream.gather(0.8), "user", id=bot))
     world.as_owner("PUT", f"/communities/{world.community}/members/{bot}", {})
+    world.as_owner("PUT", f"/communities/{elsewhere}/members/{bot}", {})
+    neighbour_stream = stack.events(neighbour["token"])
+    neighbour_stream.gather(0.5)
     world.stream.gather(0.8)
     check("added to the community, the member reads it", stack.status("GET", f"/users/{bot}", token=world.member["token"]) == 200)
+
+    def in_sample() -> bool:
+        read = stack.api("GET", "/users/@me/communities?include=members", token=neighbour["token"])
+        return any(m["user"] == bot and m["community"] == elsewhere
+                   for m in read["included"].get("userCommunities", []))
+
+    check("and a member of its other community finds it among the members", in_sample())
+    other.gather(0.3)
+    bot_stream = stack.events(bot_token)
+    bot_stream.gather(0.5)
     stack.api("DELETE", f"/bots/{bot}", token=owner["token"])
-    heard = world.stream.gather(1.0)
-    check("deleting it tells the member's open stream the bot is gone, once",
-          len(of(heard, "user", type="delete", id=bot)) == 1, [(e["serverEvent"], e.get("type")) for e in heard])
-    check("besides its membership", bool(of(heard, "userCommunity", type="delete")), [e["serverEvent"] for e in heard])
-    heard = other.gather(1.0)
-    check("and the owner's other device too", bool(of(heard, "user", type="delete", id=bot)),
-          [(e["serverEvent"], e.get("type")) for e in heard])
-    check("whose fresh read of their bots lacks it",
+    check("deleting it refuses its token at once", stack.status("GET", "/users/@me", token=bot_token) == 401)
+    bot_stream.gather(1.0)
+    check("and closes its open stream", bot_stream.closed is not None, bot_stream.closed)
+    heard = other.gather(3.0)
+    check("the owner's other device is told it is gone", bool(of(heard, "user", type="delete", id=bot)),
+          ([(e["serverEvent"], e.get("type")) for e in heard], other.closed))
+    for who, stream in (("the member's open stream", world.stream),
+                        ("and the open stream of a member of its other community", neighbour_stream)):
+        heard = stream.gather(3.0)
+        check(f"{who} is told the bot left and is gone, once",
+              bool(of(heard, "userCommunity", type="delete", user=bot))
+              and len(of(heard, "user", type="delete", id=bot)) == 1,
+              [(e["serverEvent"], e.get("type")) for e in heard])
+    check("whose fresh read of the members lacks it, as the open stream now does", not in_sample())
+    check("and the owner's fresh read of their bots lacks it",
           all(b["id"] != bot for b in stack.api("GET", "/users/@me/bots", token=owner["token"])["data"]))
     other.close()
+    neighbour_stream.close()
+
+
+def bot_profiles_reach_communities(world: World, check: Checks) -> None:
+    say("a bot's profile change reaches every community it is in, in the order it was made, by a job")
+    stack, owner = world.stack, world.owner
+    bot = stack.api("POST", "/users/@me/bots", {"name": f"pbot{world.run}"}, owner["token"])["bot"]["id"]
+    world.as_owner("PUT", f"/communities/{world.community}/members/{bot}", {})
+    elsewhere = world.as_owner("POST", "/communities", {"name": f"Elsewhere {world.run}"})["id"]
+    world.as_owner("PUT", f"/communities/{elsewhere}/members/{bot}", {})
+    neighbour = world.account("neighbour")
+    invite = world.as_owner("POST", f"/communities/{elsewhere}/invites", {})
+    stack.api("PUT", f"/communities/{elsewhere}/members/@me",
+              {"inviteCode": invite.get("code") or invite.get("id")}, neighbour["token"])
+    neighbour_stream = stack.events(neighbour["token"])
+    neighbour_stream.gather(0.5)
+    world.stream.gather(0.5)
+    first, second = f"Bot the first {world.run}", f"Bot the second {world.run}"
+    world.as_owner("PATCH", f"/users/{bot}", {"displayName": first})
+    world.as_owner("PATCH", f"/users/{bot}", {"displayName": second})
+    for who, stream in (("a member", world.stream), ("and a member of its other community", neighbour_stream)):
+        heard = of(stream.gather(3.0), "user", type="update", id=bot)
+        check(f"{who} hears both changes, in the order they were made",
+              [e.get("displayName") for e in heard] == [first, second], heard)
+    check("as a fresh read says",
+          stack.api("GET", f"/users/{bot}", token=neighbour["token"])["displayName"] == second)
+    neighbour_stream.close()
 
 
 def profiles_reach_dm_partners(world: World, check: Checks) -> None:
@@ -4757,12 +4850,12 @@ SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_an
              poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, attachments,
              operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, channel_online, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
              passkeys, security_changes, patches_that_change_nothing,
-             nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, bot_transfers, moderator_ranks, ban_deletions, standing_bans, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
+             nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, deployment_ban_sign_ins, bot_transfers, moderator_ranks, ban_deletions, standing_bans, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
              group_dm_moderators, plugins, profile_annotations, calendar_channels, blackjack_tables, plugin_removal, email, invite_previews,
              deleted_communities, previews, icons, uploads, saved_messages, thread_follows, activity_feed, activity_views,
              marking_unread, join_messages, identity_providers, sent_files, invite_codes, usernames, large_communities,
              pins_of_deleted_messages, own_votes_elsewhere, new_channel_overrides, bot_deletion_reaches_everyone,
-             profiles_reach_dm_partners, scheduled_messages, speculative_sends]
+             profiles_reach_dm_partners, bot_profiles_reach_communities, scheduled_messages, speculative_sends]
 
 
 def shard(text: str) -> tuple[int, int]:

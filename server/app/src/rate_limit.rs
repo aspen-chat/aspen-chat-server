@@ -6,8 +6,7 @@
 //! from one network (`username`), one account's wrong passwords from anywhere
 //! (`username_failures`), one address's failures, such as wrong passwords and codes
 //! (`ip_failures`), one network's (`network_failures`), one signed-in user's failures
-//! (`user_failures`), everyone's failures together (`global_failures`), one address's bot
-//! tokens from before tokens were signed that no bot holds (`ip_rejected_tokens`), or any of
+//! (`user_failures`), everyone's failures together (`global_failures`), or any of
 //! `global`, `user`, and `ip` per value of a path parameter (`per_channel`, `user_per_channel`,
 //! `ip_per_channel`, ...). A request passes only if every rule of its endpoint allows it. An
 //! endpoint's rules are the configured defaults, which apply to every endpoint, plus those of the groups that list
@@ -17,6 +16,9 @@
 //! built-in values. The rules are compiled and checked against the real routes at startup, so a
 //! typo in an endpoint name, a parameter the path lacks, or a per-user limit on an endpoint
 //! nobody signs in to is a configuration error rather than a limit that silently never applies.
+//! A dimension this version does not know is ignored with a warning instead, so that an
+//! `aspen.toml` written for another version, which may name dimensions this one lacks, still
+//! starts the server.
 //!
 //! A request is counted as who it says it is. One with a valid session counts toward its user's
 //! limits and none of its address's, so the many people behind one address (a carrier-grade
@@ -47,10 +49,7 @@
 //!
 //! Rules are checked at several points of a request, depending on what they need to know:
 //! `Stage::Request` (global and path parameter rules) before anything else, then
-//! `Stage::RejectedTokens` looked at ([`RateLimiter::peek`], which counts nothing) before a
-//! presented bot token of the unsigned kind is looked up and counted when it is rejected (other
-//! made-up tokens are refused by their signature, `app::signed_token`), then `Stage::Session`
-//! (user rules) for a valid session or `Stage::Anonymous` (address and device rules) for
+//! `Stage::Session` (user rules) for a valid session or `Stage::Anonymous` (address and device rules) for
 //! anything else, with `Stage::Failures` looked at too and counted by the handler when the
 //! request proves wrong (the user's failures for a valid session, the address's for anything
 //! else, and everyone's either way). `Stage::Username` is checked inside the sign-in handler,
@@ -193,7 +192,6 @@ pub enum Dimension {
     NetworkFailures,
     UserFailures,
     GlobalFailures,
-    IpRejectedTokens,
     Per(String),
     UserPer(String),
     IpPer(String),
@@ -213,7 +211,6 @@ impl Dimension {
             "network_failures" => Dimension::NetworkFailures,
             "user_failures" => Dimension::UserFailures,
             "global_failures" => Dimension::GlobalFailures,
-            "ip_rejected_tokens" => Dimension::IpRejectedTokens,
             _ => {
                 if let Some(param) = name.strip_prefix("user_per_") {
                     Dimension::UserPer(param.to_string())
@@ -240,7 +237,6 @@ impl Dimension {
             Dimension::NetworkFailures => "network_failures".into(),
             Dimension::UserFailures => "user_failures".into(),
             Dimension::GlobalFailures => "global_failures".into(),
-            Dimension::IpRejectedTokens => "ip_rejected_tokens".into(),
             Dimension::Per(param) => format!("per_{param}"),
             Dimension::UserPer(param) => format!("user_per_{param}"),
             Dimension::IpPer(param) => format!("ip_per_{param}"),
@@ -260,7 +256,6 @@ impl Dimension {
             | Dimension::NetworkFailures
             | Dimension::UserFailures
             | Dimension::GlobalFailures => Stage::Failures,
-            Dimension::IpRejectedTokens => Stage::RejectedTokens,
         }
     }
 
@@ -275,7 +270,6 @@ impl Dimension {
                 | Dimension::Device
                 | Dimension::IpFailures
                 | Dimension::NetworkFailures
-                | Dimension::IpRejectedTokens
         )
     }
 
@@ -301,9 +295,6 @@ impl Dimension {
 pub enum Stage {
     /// Everyone's, and per path parameter: before anything else.
     Request,
-    /// Bot tokens of the unsigned kind rejected from the client's address: looked at before a
-    /// presented one is looked up, counted when it proves invalid.
-    RejectedTokens,
     /// The address's and the device's, for a request without a valid session.
     Anonymous,
     /// What the endpoint's handler reports as wrong (`ip_failures` without a valid session,
@@ -420,6 +411,12 @@ impl RateLimiter {
     /// Compiles the configuration against the server's routes. The error names what is wrong.
     pub fn compile(config: &RateLimitConfig, routes: &[Route]) -> Result<Self, String> {
         let addresses = ClientAddresses::new(&config.trusted_proxies, config.ipv6_prefix)?;
+        for setting in unknown_dimensions(config) {
+            tracing::warn!(
+                setting,
+                "ignoring a rate limit along a dimension this version does not know (global, ip, network, device, user, username, username_failures, ip_failures, network_failures, user_failures, global_failures, per_<param>, user_per_<param>, ip_per_<param>)"
+            );
+        }
         if config.bot_multiplier == 0 {
             return Err("rate_limits.bot_multiplier must be at least 1".into());
         }
@@ -493,7 +490,9 @@ impl RateLimiter {
                 }
                 for (dimension, setting) in *limits {
                     let source = format!("groups.{name}");
-                    let parsed = parse_dimension(dimension, &source)?;
+                    let Some(parsed) = Dimension::parse(dimension) else {
+                        continue;
+                    };
                     check_applicable(&parsed, route, device, &origin(dimension, &source))?;
                     if let Some(other) = from_groups.insert(parsed.clone(), name) {
                         return Err(format!(
@@ -508,7 +507,9 @@ impl RateLimiter {
             if let Some(table) = config.endpoints.get(&route.key) {
                 let source = format!("endpoints.{:?}", route.key);
                 for (dimension, setting) in table {
-                    let parsed = parse_dimension(dimension, &source)?;
+                    let Some(parsed) = Dimension::parse(dimension) else {
+                        continue;
+                    };
                     check_applicable(&parsed, route, device, &origin(dimension, &source))?;
                     merged.insert(parsed, limit_of(setting, &source, dimension)?);
                 }
@@ -648,7 +649,7 @@ impl RateLimiter {
                 Ok(wait) => longest = longest.max(wait.unwrap_or_default()),
                 Err(e) => {
                     let refused = matches!(stage, Stage::Username | Stage::UsernameFailures)
-                        || (stage != Stage::RejectedTokens && self.fail_closed.contains(route));
+                        || self.fail_closed.contains(route);
                     self.log_failure(&e);
                     return if refused {
                         Decision::Unavailable
@@ -700,7 +701,7 @@ impl RateLimiter {
         let user = || identity.user.map(|user| user.0.to_string());
         let value = match &rule.dimension {
             Dimension::Global | Dimension::GlobalFailures => "all".to_string(),
-            Dimension::Ip | Dimension::IpFailures | Dimension::IpRejectedTokens => ip()?,
+            Dimension::Ip | Dimension::IpFailures => ip()?,
             Dimension::Network | Dimension::NetworkFailures => {
                 self.addresses.network_key(identity.ip?)
             }
@@ -775,12 +776,25 @@ fn key_part(value: &str) -> String {
     data_encoding::HEXLOWER.encode(&Sha256::digest(value.as_bytes()))
 }
 
-fn parse_dimension(name: &str, source: &str) -> Result<Dimension, String> {
-    Dimension::parse(name).ok_or_else(|| {
-        format!(
-            "rate_limits.{source}: {name:?} is not a dimension (global, ip, network, device, user, username, username_failures, ip_failures, network_failures, user_failures, global_failures, ip_rejected_tokens, per_<param>, user_per_<param>, ip_per_<param>)"
-        )
-    })
+/// The dimensions `config` sets that this version does not know, each as where it is set and
+/// its name, which `RateLimiter::compile` ignores.
+fn unknown_dimensions(config: &RateLimitConfig) -> Vec<String> {
+    let mut unknown = Vec::new();
+    let mut note = |source: String, table: &crate::aspen_config::RuleTable| {
+        for name in table.keys() {
+            if Dimension::parse(name).is_none() {
+                unknown.push(format!("rate_limits.{source}.{name}"));
+            }
+        }
+    };
+    note("default".into(), &config.default);
+    for (name, group) in &config.groups {
+        note(format!("groups.{name}.limits"), &group.limits);
+    }
+    for (endpoint, table) in &config.endpoints {
+        note(format!("endpoints.{endpoint:?}"), table);
+    }
+    unknown
 }
 
 fn limit_of(
@@ -803,7 +817,9 @@ fn defaults_for(
 ) -> Result<HashMap<Dimension, Limit>, String> {
     let mut defaults = HashMap::new();
     for (dimension, setting) in &config.default {
-        let parsed = parse_dimension(dimension, "default")?;
+        let Some(parsed) = Dimension::parse(dimension) else {
+            continue;
+        };
         if let Some(limit) = limit_of(setting, "default", dimension)?
             && applies(&parsed, route, device)
         {
@@ -1113,6 +1129,34 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_dimension_is_ignored() {
+        let mut config = config();
+        let unknown = RuleTable::from([("ip_rejected_tokens".into(), limit(1, 1.0))]);
+        config.default.extend(unknown.clone());
+        config
+            .endpoints
+            .insert("POST /users".into(), unknown.clone());
+        config.groups.insert(
+            "older".into(),
+            RateLimitGroup {
+                endpoints: vec!["POST /users".into()],
+                limits: unknown,
+            },
+        );
+        assert_eq!(unknown_dimensions(&config).len(), 3);
+        let limiter = RateLimiter::compile(&config, &routes()).unwrap();
+        assert_eq!(dimensions(&limiter, "POST /users"), ["ip"]);
+    }
+
+    #[test]
+    fn the_built_in_limits_name_only_known_dimensions() {
+        assert_eq!(
+            unknown_dimensions(&RateLimitConfig::built_in().unwrap()),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
     fn mistakes_are_configuration_errors() {
         let bad = |edit: &dyn Fn(&mut RateLimitConfig)| {
             let mut config = config();
@@ -1179,15 +1223,6 @@ mod tests {
                 );
             })
             .contains("is not a limit")
-        );
-        assert!(
-            bad(&|c| {
-                c.endpoints.insert(
-                    "POST /users".into(),
-                    RuleTable::from([("everyone".into(), limit(1, 1.0))]),
-                );
-            })
-            .contains("is not a dimension")
         );
         assert!(bad(&|c| c.trusted_proxies.push("proxy.local".into())).contains("trusted_proxies"));
         assert!(

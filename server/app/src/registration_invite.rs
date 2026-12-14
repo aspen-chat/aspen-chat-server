@@ -400,7 +400,15 @@ pub async fn join_invited(
     if deleted {
         return Ok(None);
     }
-    crate::community::add_member(state, conn, user, community, &[]).await?;
+    crate::community::add_member(
+        state,
+        conn,
+        user,
+        community,
+        &[],
+        crate::community::MembershipCap::Enforced,
+    )
+    .await?;
     crate::default_channel::announce_join(state, conn, user, community).await?;
     Ok(Some(community))
 }

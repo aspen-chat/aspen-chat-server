@@ -9,7 +9,8 @@ which refuses a banned user with `banned`. Its detail carries the reason they we
 `add_member` holds the community's row for share while it checks for a ban and adds the membership,
 and a ban holds it `FOR NO KEY UPDATE` (`hold_for_count`) before anything else. So a join under way
 when a ban is made finishes first and its membership is ended with the ban, and a join after it
-finds the ban.
+finds the ban. `app::community`'s race tests interleave both orders on two connections, as they do
+posting during a ban (below).
 
 ## Endpoints
 

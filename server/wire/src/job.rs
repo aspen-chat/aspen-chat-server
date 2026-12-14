@@ -162,6 +162,11 @@ pub enum JobKind {
     /// Telling the deployments the emigration gates no longer admit that this deployment's
     /// users there are refused (`app::federation::notices`).
     TellRefused,
+    /// Publishing an event about a bot to its communities, a batch at a time
+    /// (`app::profile_fanout`).
+    AnnounceUser,
+    /// Taking a deleted bot out of its communities, a batch at a time (`app::bot_retirement`).
+    RetireBot,
 }
 
 crate::wire_name_traits!(JobKind);

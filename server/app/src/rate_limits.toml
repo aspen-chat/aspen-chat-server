@@ -38,11 +38,10 @@
 #                      as ip_failures are (endpoints someone may sign in to)
 #   global_failures    everyone's requests that proved wrong, signed in or not, looked at and
 #                      counted as ip_failures are
-#   ip_rejected_tokens one address's bot tokens from before tokens were signed that no bot
-#                      holds: looked at before one is looked up, counted when it is rejected
 #   per_<param>        everyone's, per value of the path parameter, e.g. per_channel
 #   user_per_<param>   one user's, per value of the path parameter, e.g. user_per_channel
 #   ip_per_<param>     one address's, per value of the path parameter
+# A dimension this version does not know is ignored, with a warning in the log.
 # A path parameter's value is counted as its endpoint reads it: an id in any spelling the API
 # accepts (with or without hyphens, braces, `urn:uuid:`, any case) is one value. Valkey holds
 # each value, and each username, only as its SHA-256.
@@ -153,11 +152,6 @@ device = { requests = 600, per_seconds = 60, burst = 200, bucket = "api" }
 # its devices, which many people at one address (a carrier-grade NAT, an event's network) have
 # many of. Signed-in requests count toward their users instead.
 ip = { requests = 6000, per_seconds = 60, burst = 2000, bucket = "api" }
-# Bot tokens from before tokens were signed that one address presented and no bot holds:
-# looked at before each is looked up, so made-up ones cannot keep the database busy. A made-up
-# session token, or a made-up bot token of the signed kind, is refused by its signature with no
-# lookup and counts toward nothing (`app::signed_token`).
-ip_rejected_tokens = { requests = 600, per_seconds = 600, burst = 300 }
 
 # What a stranger can call to get in. Per device, what one person needs; per address, a ceiling
 # that everyone at a large event, or behind one carrier-grade NAT, can sign in under at once;
@@ -565,11 +559,10 @@ ip = { requests = 3000, per_seconds = 60, burst = 1000 }
 # event's crowd arriving together, and a network's (an IPv4 /24, an IPv6 /48) four addresses'
 # worth, so that hopping between the addresses of one network does not multiply them.
 #
-# Each redemption is remembered in Valkey until its challenge expires (five minutes), so
-# everyone's together are limited too, but only to bound that memory (at most about 660000
-# entries, some tens of MiB): every new install must redeem one before it can sign in, so a
-# lower limit would let anyone with enough networks spend it and hold every new install out.
-# Spending this one takes solving two thousand puzzles a second, steadily.
+# Everyone's redemptions together have no limit: every new install must redeem one before it
+# can sign in, so any limit on everyone would let one party with enough networks spend it and
+# hold every new install out. Each redemption leaves a row in PostgreSQL (`app::used_once`)
+# until its challenge expires (five minutes), as many as the networks redeeming allow.
 [rate_limits.endpoints."POST /auth/device-challenges"]
 ip = { requests = 2000, per_seconds = 3600, burst = 1000 }
 network = { requests = 8000, per_seconds = 3600, burst = 4000 }
@@ -577,7 +570,6 @@ network = { requests = 8000, per_seconds = 3600, burst = 4000 }
 [rate_limits.endpoints."POST /auth/device-credentials"]
 ip = { requests = 1000, per_seconds = 3600 }
 network = { requests = 4000, per_seconds = 3600, burst = 2000 }
-global = { requests = 120000, per_seconds = 60, burst = 60000 }
 
 # Load balancers, proxies, and deployment tools ask these from one address, many times a
 # minute, and a limit reached would read as the server being down. Neither costs more for

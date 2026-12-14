@@ -162,14 +162,12 @@ wrong passwords from anywhere, looked at before the password is checked and coun
 wrong one), `ip_failures` (an address's requests whose handler says they proved wrong: a wrong
 password or code, an unknown invite or refresh token), `network_failures` (as `ip_failures`, by
 network), `user_failures` and `global_failures` (a signed-in user's, and everyone's, requests that
-proved wrong, counted as `ip_failures` are), `ip_rejected_tokens` (an address's bot tokens from
-before tokens were signed that no bot holds, looked at before one is looked up; a made-up session or
-bot token of the signed kind is refused by its signature with no lookup, `app::signed_token`), and
-`per_<param>`, `user_per_<param>`, `ip_per_<param>` for any path parameter. A request with a valid
-session counts as its user and never as its address or device, except on an endpoint nobody signs in
-to, where it counts as its address and only skips the device credential; one without counts as its
-address and its device credential, which it must present (`Aspen-Device`) on every endpoint someone
-may call without signing in but those `device_exempt` lists, and earns by solving a puzzle (see
+proved wrong, counted as `ip_failures` are), and `per_<param>`, `user_per_<param>`, `ip_per_<param>`
+for any path parameter. A request with a valid session counts as its user and never as its address
+or device, except on an endpoint nobody signs in to, where it counts as its address and only skips
+the device credential; one without counts as its address and its device credential, which it must
+present (`Aspen-Device`) on every endpoint someone may call without signing in but those
+`device_exempt` lists, and earns by solving a puzzle (see
 [Sign-in and security](sign-in-and-security/index.md)). Many people behind one address are so each
 counted on their own, and the address keeps only a ceiling over them. It gets the `default` limits
 wherever they apply, plus its groups' limits, with its own entry replacing its groups' dimension by

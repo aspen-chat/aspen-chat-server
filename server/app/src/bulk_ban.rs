@@ -904,38 +904,11 @@ mod tests {
 #[cfg(test)]
 mod database_tests {
     use super::*;
-    use crate::events::{ChannelHomes, channel_homes};
+    use crate::events::TestBus;
     use diesel_async::SimpleAsyncConnection;
     use futures_util::StreamExt;
 
-    /// Event publishing onto a bus held in the test, with the event stream made on it.
-    struct TestBus {
-        bus: aspen_bus::Bus,
-        homes: ChannelHomes,
-    }
-
-    impl Publishing for TestBus {
-        fn bus(&self) -> &aspen_bus::Bus {
-            &self.bus
-        }
-
-        fn channel_homes(&self) -> &ChannelHomes {
-            &self.homes
-        }
-    }
-
     impl TestBus {
-        async fn new() -> Self {
-            let bus = aspen_bus::Bus::Memory(aspen_bus::Memory::new(None));
-            bus.create_or_update_stream(crate::event_feed::stream_config(64 << 20))
-                .await
-                .unwrap();
-            Self {
-                bus,
-                homes: channel_homes(),
-            }
-        }
-
         /// The last bulk ban published to `user`.
         async fn last_bulk_ban(&self, user: UserId) -> BulkBan {
             let (mut read, held) = self

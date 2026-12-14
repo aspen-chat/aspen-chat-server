@@ -700,10 +700,11 @@ pub async fn delete_user(
 
 /// Deletes an account inside the caller's transaction: marks it deleted, ends its sign-ins and
 /// takes its credentials and any bot token, hands each community it owned to the member ranked
-/// highest there (`successor`), takes a bot out of its communities, leaves the bots it owned
-/// working but ownerless, queues the notices that tell the other deployments one of this
-/// deployment's own used (`federation::notices`), and says it is gone. What is left to do once
-/// the transaction commits is returned, for `Retired::finish`.
+/// highest there (`successor`), saves the job that takes a bot out of its communities
+/// (`bot_retirement`), leaves the bots it owned working but ownerless, queues the notices that
+/// tell the other deployments one of this deployment's own used (`federation::notices`), and
+/// says it is gone. What is left to do once the transaction commits is returned, for
+/// `Retired::finish`.
 pub async fn retire(
     state: &GlobalServerContext,
     conn: &mut AsyncPgConnection,
@@ -742,9 +743,16 @@ pub async fn retire(
     else {
         return Err(crate::Error::Diesel(diesel::result::Error::NotFound));
     };
-    // Where the deletion is announced is read before a bot leaves its communities, since by
-    // the time it is published the memberships are gone.
-    let communities = crate::events::memberships(conn, id).await?;
+    // A person's deletion is announced in each of their communities, at most the cap on
+    // memberships. A bot's is announced to its own subject now and to each of its communities
+    // as it leaves them, a batch at a time, by a job (`bot_retirement`), since it may be in any
+    // number.
+    let communities = if bot {
+        crate::bot_retirement::enqueue(conn, id).await?;
+        Vec::new()
+    } else {
+        crate::events::memberships(conn, id).await?
+    };
     let mut handovers = Vec::new();
     let owned: Vec<(crate::CommunityId, String)> = schema::community::table
         .select((schema::community::id, schema::community::name))
@@ -760,11 +768,6 @@ pub async fn retire(
         crate::role::set_owner(state, conn, community, next).await?;
         if let Some(next) = next {
             handovers.push((community_name, next));
-        }
-    }
-    if bot {
-        for community in &communities {
-            crate::community::end_membership(state, conn, id, *community).await?;
         }
     }
     crate::login::revoke_all_sessions(state, conn, id).await?;
