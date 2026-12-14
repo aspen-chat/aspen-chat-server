@@ -1,0 +1,176 @@
+{
+  "description": "The age gate's decision, which the TypeScript client (src/api/ageGate.ts) and the GPUI client (aspen_client_core::age_gate) both pass. An install keeps its person's answer under these keys, in web storage for the TypeScript client and in the GPUI client's storage, so either reads what the other kept. Each gate case starts from `stored` (with `storageRefuses`, from a storage that keeps and reads nothing), asks the gate at `now` with the device's `signal`, and expects `gate` and the storage to hold `kept` afterwards. Each answer case starts from `stored`, keeps the person's answer at `now`, and expects `kept`. Instants are written as both clients write them, RFC 3339 in UTC to the millisecond (`toISOString`).",
+  "over18Key": "aspen.over18",
+  "notOver18Key": "aspen.notOver18",
+  "notOver18Ms": 259200000,
+  "now": "2026-12-14T12:00:00.000Z",
+  "gate": [
+    {
+      "name": "an install that has not answered is asked",
+      "signal": "none",
+      "stored": {},
+      "gate": "asking",
+      "kept": {}
+    },
+    {
+      "name": "a kept yes opens",
+      "signal": "none",
+      "stored": { "aspen.over18": "yes" },
+      "gate": "open",
+      "kept": { "aspen.over18": "yes" }
+    },
+    {
+      "name": "a kept over18 other than yes is no answer",
+      "signal": "none",
+      "stored": { "aspen.over18": "true" },
+      "gate": "asking",
+      "kept": { "aspen.over18": "true" }
+    },
+    {
+      "name": "a no a minute short of three days old refuses",
+      "signal": "none",
+      "stored": { "aspen.notOver18": "2026-12-11T12:01:00.000Z" },
+      "gate": "blocked",
+      "kept": { "aspen.notOver18": "2026-12-11T12:01:00.000Z" }
+    },
+    {
+      "name": "a no a millisecond short of three days old refuses",
+      "signal": "none",
+      "stored": { "aspen.notOver18": "2026-12-11T12:00:00.001Z" },
+      "gate": "blocked",
+      "kept": { "aspen.notOver18": "2026-12-11T12:00:00.001Z" }
+    },
+    {
+      "name": "a no exactly three days old is asked again",
+      "signal": "none",
+      "stored": { "aspen.notOver18": "2026-12-11T12:00:00.000Z" },
+      "gate": "asking",
+      "kept": { "aspen.notOver18": "2026-12-11T12:00:00.000Z" }
+    },
+    {
+      "name": "a no past three days is asked again",
+      "signal": "none",
+      "stored": { "aspen.notOver18": "2026-12-11T11:59:00.000Z" },
+      "gate": "asking",
+      "kept": { "aspen.notOver18": "2026-12-11T11:59:00.000Z" }
+    },
+    {
+      "name": "a no within three days outweighs a kept yes",
+      "signal": "none",
+      "stored": { "aspen.over18": "yes", "aspen.notOver18": "2026-12-13T12:00:00.000Z" },
+      "gate": "blocked",
+      "kept": { "aspen.over18": "yes", "aspen.notOver18": "2026-12-13T12:00:00.000Z" }
+    },
+    {
+      "name": "a kept yes opens once a no beside it is past three days",
+      "signal": "none",
+      "stored": { "aspen.over18": "yes", "aspen.notOver18": "2026-12-10T12:00:00.000Z" },
+      "gate": "open",
+      "kept": { "aspen.over18": "yes", "aspen.notOver18": "2026-12-10T12:00:00.000Z" }
+    },
+    {
+      "name": "a no dated after now, as a clock set back leaves it, refuses",
+      "signal": "none",
+      "stored": { "aspen.notOver18": "2027-01-13T12:00:00.000Z" },
+      "gate": "blocked",
+      "kept": { "aspen.notOver18": "2027-01-13T12:00:00.000Z" }
+    },
+    {
+      "name": "a no written without milliseconds is read",
+      "signal": "none",
+      "stored": { "aspen.notOver18": "2026-12-13T12:00:00Z" },
+      "gate": "blocked",
+      "kept": { "aspen.notOver18": "2026-12-13T12:00:00Z" }
+    },
+    {
+      "name": "a no written with an offset is read at its instant",
+      "signal": "none",
+      "stored": { "aspen.notOver18": "2026-12-11T14:01:00.000+02:00" },
+      "gate": "blocked",
+      "kept": { "aspen.notOver18": "2026-12-11T14:01:00.000+02:00" }
+    },
+    {
+      "name": "a no that cannot be read refuses, and is dated now so that it lifts",
+      "signal": "none",
+      "stored": { "aspen.notOver18": "not a date" },
+      "gate": "blocked",
+      "kept": { "aspen.notOver18": "2026-12-14T12:00:00.000Z" }
+    },
+    {
+      "name": "an empty no cannot be read either",
+      "signal": "none",
+      "stored": { "aspen.over18": "yes", "aspen.notOver18": "" },
+      "gate": "blocked",
+      "kept": { "aspen.over18": "yes", "aspen.notOver18": "2026-12-14T12:00:00.000Z" }
+    },
+    {
+      "name": "a device that says minor refuses whatever was answered",
+      "signal": "minor",
+      "stored": { "aspen.over18": "yes" },
+      "gate": "blocked",
+      "kept": { "aspen.over18": "yes" }
+    },
+    {
+      "name": "a device that says minor refuses an install that has not answered",
+      "signal": "minor",
+      "stored": {},
+      "gate": "blocked",
+      "kept": {}
+    },
+    {
+      "name": "a device that says adult opens over a kept no",
+      "signal": "adult",
+      "stored": { "aspen.notOver18": "2026-12-13T12:00:00.000Z" },
+      "gate": "open",
+      "kept": { "aspen.notOver18": "2026-12-13T12:00:00.000Z" }
+    },
+    {
+      "name": "a device that says adult leaves what was answered unread",
+      "signal": "adult",
+      "stored": { "aspen.notOver18": "not a date" },
+      "gate": "open",
+      "kept": { "aspen.notOver18": "not a date" }
+    },
+    {
+      "name": "storage that keeps nothing is asked",
+      "signal": "none",
+      "storageRefuses": true,
+      "stored": {},
+      "gate": "asking",
+      "kept": {}
+    }
+  ],
+  "answers": [
+    {
+      "name": "yes is kept",
+      "stored": {},
+      "over18": true,
+      "kept": { "aspen.over18": "yes" }
+    },
+    {
+      "name": "yes drops a no",
+      "stored": { "aspen.notOver18": "2026-12-10T12:00:00.000Z" },
+      "over18": true,
+      "kept": { "aspen.over18": "yes" }
+    },
+    {
+      "name": "no keeps the instant",
+      "stored": {},
+      "over18": false,
+      "kept": { "aspen.notOver18": "2026-12-14T12:00:00.000Z" }
+    },
+    {
+      "name": "no drops a yes",
+      "stored": { "aspen.over18": "yes" },
+      "over18": false,
+      "kept": { "aspen.notOver18": "2026-12-14T12:00:00.000Z" }
+    },
+    {
+      "name": "storage that keeps nothing keeps no answer",
+      "storageRefuses": true,
+      "stored": {},
+      "over18": false,
+      "kept": {}
+    }
+  ]
+}

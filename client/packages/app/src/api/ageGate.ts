@@ -74,6 +74,29 @@ export function storedAgeAnswer(now: Date): "adult" | "blocked" | null {
   return over18 === "yes" ? "adult" : null;
 }
 
+/**
+ * What the age gate does once the device has answered: its signal first, which leaves what was
+ * answered unread unless it gives none, then the kept answer (`storedAgeAnswer`), and the question
+ * where there is none.
+ */
+export function ageGateAfter(signal: AgeSignal, now: Date): "open" | "asking" | "blocked" {
+  switch (signal) {
+    case "minor":
+      return "blocked";
+    case "adult":
+      return "open";
+    case "none":
+      switch (storedAgeAnswer(now)) {
+        case "adult":
+          return "open";
+        case "blocked":
+          return "blocked";
+        case null:
+          return "asking";
+      }
+  }
+}
+
 /** Keeps the person's answer for this install. */
 export function storeAgeAnswer(over18: boolean, now: Date): void {
   if (over18) {

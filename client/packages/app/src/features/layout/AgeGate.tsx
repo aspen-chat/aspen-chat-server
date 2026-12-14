@@ -1,12 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Dialog, Modal, ModalOverlay } from "react-aria-components";
-import {
-  canAskAge,
-  deviceAgeSignal,
-  storeAgeAnswer,
-  storedAgeAnswer,
-  type AgeSignal,
-} from "@/api/ageGate";
+import { ageGateAfter, canAskAge, deviceAgeSignal, storeAgeAnswer } from "@/api/ageGate";
 import {
   accentButtonClass,
   dialogClass,
@@ -20,25 +14,6 @@ import { useMessages } from "@/i18n/context";
 /** Where the gate stands: still asking the device, open, asking the person, or closed. */
 type Gate = "checking" | "open" | "asking" | "blocked";
 
-/** What the gate does once the device has answered: its signal first, then the kept answer. */
-function gateAfter(signal: AgeSignal): Gate {
-  switch (signal) {
-    case "minor":
-      return "blocked";
-    case "adult":
-      return "open";
-    case "none":
-      switch (storedAgeAnswer(new Date())) {
-        case "adult":
-          return "open";
-        case "blocked":
-          return "blocked";
-        case null:
-          return "asking";
-      }
-  }
-}
-
 /**
  * Aspen is for adults only, and nothing of it shows until this lets it. The mobile apps first
  * ask the device (`deviceAgeSignal`): a range starting below 18 closes the app for this launch,
@@ -50,7 +25,9 @@ function gateAfter(signal: AgeSignal): Gate {
  */
 export function AgeGate({ children }: { children: ReactNode }) {
   const m = useMessages();
-  const [gate, setGate] = useState<Gate>(() => (canAskAge() ? "checking" : gateAfter("none")));
+  const [gate, setGate] = useState<Gate>(() =>
+    canAskAge() ? "checking" : ageGateAfter("none", new Date()),
+  );
   useEffect(() => {
     if (!canAskAge()) {
       return;
@@ -58,7 +35,7 @@ export function AgeGate({ children }: { children: ReactNode }) {
     let current = true;
     void deviceAgeSignal().then((signal) => {
       if (current) {
-        setGate(gateAfter(signal));
+        setGate(ageGateAfter(signal, new Date()));
       }
     });
     return () => {
