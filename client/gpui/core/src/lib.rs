@@ -4,6 +4,7 @@
 
 pub mod age_gate;
 pub mod channel_list;
+pub mod community_settings;
 pub mod composer;
 pub mod emoji;
 pub mod groups;
@@ -11,6 +12,7 @@ pub mod i18n;
 pub mod identity;
 pub mod initials;
 pub mod layout;
+pub mod layout_order;
 pub mod mana;
 pub mod media;
 pub mod message_actions;
