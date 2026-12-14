@@ -10,27 +10,33 @@
   ],
   "properties": {
     "allowWriteIns": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether voters may add answers of their own, one each."
     },
     "anonymous": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether it reports counts only; who voted is then never sent to any client."
     },
     "durationSeconds": {
       "type": "integer",
       "format": "int32",
+      "description": "How long the poll stays open, in seconds, given by the creator. Only the resulting\n`closesAt` is stored and sent.",
       "minimum": 0
     },
     "multipleChoice": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether a voter may choose more than one answer."
     },
     "options": {
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/PollOption"
-      }
+      },
+      "description": "The answers the creator offered, in index order from 0."
     },
     "question": {
-      "type": "string"
+      "type": "string",
+      "description": "The question asked."
     }
   }
 }

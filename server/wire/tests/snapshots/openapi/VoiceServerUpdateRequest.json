@@ -11,7 +11,8 @@
       "description": "Whether an operator lets it take calls. Changing it lifts any suspension."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "What operators call it."
     },
     "url": {
       "type": "string",

@@ -18,3 +18,7 @@ pub mod signal;
 pub mod timing;
 #[cfg(feature = "token")]
 pub mod token;
+
+/// Makes the options a type the voice server or the call engine sends always writes required in
+/// its schema; see `message_gen::sent`.
+pub use message_gen::sent;

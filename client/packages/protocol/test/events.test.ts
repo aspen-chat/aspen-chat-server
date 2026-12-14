@@ -38,6 +38,9 @@ describe("ServerMessage validator", () => {
         resumed: false,
         replayComplete: true,
         catchUpFollows: true,
+        replayedSince: null,
+        serverTime: "2026-10-29T10:00:00Z",
+        webClientBuild: null,
       }),
     ).toBe(true);
     expect(validate({ type: "caughtUp" })).toBe(true);
@@ -45,6 +48,7 @@ describe("ServerMessage validator", () => {
       validate({
         type: "event",
         sequence: 7,
+        eventId: null,
         event: { serverEvent: "react", type: "create", messageId: uuid, emoji: "😁", userId: uuid },
       }),
     ).toBe(true);
@@ -52,10 +56,13 @@ describe("ServerMessage validator", () => {
       validate({
         type: "event",
         sequence: 8,
+        eventId: null,
         event: { serverEvent: "community", type: "update", id: uuid, icon: null },
       }),
     ).toBe(true);
-    expect(validate({ type: "error", code: "unauthorized", detail: "nope" })).toBe(true);
+    expect(
+      validate({ type: "error", code: "unauthorized", detail: "nope", retryAfterSeconds: null }),
+    ).toBe(true);
   });
 
   it("accepts ephemeral frames, which carry no sequence", () => {
@@ -102,6 +109,9 @@ class FakeSocket {
         resumed,
         replayComplete: true,
         catchUpFollows: false,
+        replayedSince: null,
+        serverTime: "2026-10-29T10:00:00Z",
+        webClientBuild: null,
         ...extra,
       }),
     });
@@ -112,6 +122,7 @@ class FakeSocket {
       data: JSON.stringify({
         type: "event",
         sequence,
+        eventId: null,
         event: { serverEvent: "message", type: "delete", id: uuid },
       }),
     });
@@ -275,12 +286,12 @@ describe("EventStream", () => {
     await Promise.resolve();
     const socket = sockets[0];
     socket?.ready(false);
-    const frame = (sequence: number, eventId: string | undefined) =>
+    const frame = (sequence: number, eventId: string | null) =>
       socket?.onmessage?.({
         data: JSON.stringify({
           type: "event",
           sequence,
-          ...(eventId === undefined ? {} : { eventId }),
+          eventId,
           event: {
             serverEvent: "user",
             type: "update",
@@ -292,8 +303,8 @@ describe("EventStream", () => {
     frame(11, "evt-a");
     frame(12, "evt-a");
     frame(13, "evt-b");
-    frame(14, undefined);
-    frame(15, undefined);
+    frame(14, null);
+    frame(15, null);
     expect(log.filter((entry) => entry === "event:user")).toHaveLength(4);
     // every copy still advances the resume position
     expect(stream.lastSequence).toBe(15);

@@ -2,7 +2,8 @@
   "type": "object",
   "properties": {
     "content": {
-      "type": "string"
+      "type": "string",
+      "description": "Its text, in Markdown, counted as Unicode scalar values."
     }
   }
 }

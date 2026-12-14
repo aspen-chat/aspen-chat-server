@@ -25,6 +25,8 @@ pub type ScheduledMessageList = Listed<ScheduledMessage>;
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledMessageCreateRequest {
+    /// The message's text, at most 10000 characters; empty when absent.
+    // `app::message::MAX_CONTENT_CHARS`.
     #[serde(default)]
     pub content: String,
     /// Uploads of the caller's, which stay theirs alone until it is posted: confirmed, or with

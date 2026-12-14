@@ -65,7 +65,8 @@ pub struct ActivityQuery {
     pub unread: Option<bool>,
     /// The `nextCursor` of the page before the one asked for; the first page when absent.
     pub cursor: Option<String>,
-    /// How many to return, at most `app::activity::MAX_PAGE` (50); 25 when absent.
+    /// How many to return, at most 50; 25 when absent.
+    // `app::activity::MAX_PAGE`.
     pub limit: Option<u32>,
     /// Related records to return alongside the messages, comma separated.
     #[serde(default)]

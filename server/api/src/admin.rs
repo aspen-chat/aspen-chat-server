@@ -77,7 +77,9 @@ pub struct AdminAccess {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentPermissionInclusion {
+    /// A permission that includes others.
     pub permission: DeploymentPermission,
+    /// The permissions holding `permission` gives too.
     pub includes: Vec<DeploymentPermission>,
 }
 
@@ -121,6 +123,7 @@ pub struct AdminOverview {
     pub users: i64,
     /// Accounts made in the last seven days.
     pub new_users_this_week: i64,
+    /// The deployment's communities, leaving out deleted ones.
     pub communities: i64,
     /// Whether creating an account takes a registration invite (the deployment setting
     /// `registrationInviteRequired`).
@@ -232,21 +235,28 @@ pub struct CommunityListQuery {
 }
 
 /// A user as the dashboard lists them.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminUserEntry {
+    /// The user's id.
     pub id: UserId,
+    /// Their username.
     pub name: String,
+    /// Their display name; `null` when they have none.
     pub display_name: Option<String>,
+    /// Their profile picture; `null` when they have none.
     pub icon: Option<IconId>,
+    /// When the account was made.
     pub created_at: DateTime<Utc>,
     /// The deployment roles they hold, lowest first.
     pub roles: Vec<DeploymentRoleId>,
     /// The registration invite the account was made with, if one was.
     pub registered_with: Option<String>,
-    /// Whether this is a bot, and who owns it: `null` for a bot whose owner deleted their
-    /// account, which a holder of Manage deployment settings may delete.
+    /// Whether this is a bot.
     pub bot: bool,
+    /// Who owns the bot: `null` for a person, and for a bot whose owner deleted their account,
+    /// which a holder of Manage deployment settings may delete.
     pub bot_owner: Option<UserId>,
     /// For a user of another deployment, that deployment's domain.
     pub home_domain: Option<String>,
@@ -257,9 +267,11 @@ pub struct AdminUserEntry {
 }
 
 /// A ban from the deployment as the dashboard lists it.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminUserBan {
+    /// When the ban was made.
     pub banned_at: DateTime<Utc>,
     /// What they are told when they try to sign in.
     pub reason: Option<String>,
@@ -354,13 +366,19 @@ pub async fn list_users(
 }
 
 /// A community as the dashboard lists it.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminCommunityEntry {
+    /// The community's id.
     pub id: CommunityId,
+    /// Its name.
     pub name: String,
+    /// Its picture; `null` when it has none.
     pub icon: Option<IconId>,
+    /// How many members it has, as last recounted.
     pub members: i64,
+    /// When it was made.
     pub created_at: DateTime<Utc>,
 }
 
@@ -451,7 +469,9 @@ pub enum GrowthUnit {
 pub struct GrowthPoint {
     /// When the step began.
     pub at: DateTime<Utc>,
+    /// The deployment's people at the end of the step, its system account left out.
     pub users: i64,
+    /// The deployment's communities at the end of the step.
     pub communities: i64,
 }
 
@@ -459,6 +479,7 @@ pub struct GrowthPoint {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Growth {
+    /// How long each step of `points` is.
     pub unit: GrowthUnit,
     /// Oldest first; the last step runs to now.
     pub points: Vec<GrowthPoint>,
@@ -514,17 +535,25 @@ pub async fn get_growth(
 }
 
 /// An invite to create an account.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistrationInvite {
+    /// The code a new account gives to register with it.
     pub code: String,
     /// The administrator who made it; `null` for one made from the terminal.
     pub created_by: Option<UserId>,
+    /// When it was made.
     pub created_at: DateTime<Utc>,
+    /// When it stops working; `null` for one that never expires.
     pub expires_at: Option<DateTime<Utc>>,
+    /// How many accounts it may make.
     pub max_uses: i32,
+    /// How many accounts it has made.
     pub uses: i32,
+    /// When an administrator revoked it; `null` while it is not revoked.
     pub revoked_at: Option<DateTime<Utc>>,
+    /// What its maker noted of it, for administrators; `null` for nothing.
     pub note: Option<String>,
     /// Whether it would create an account now: not revoked, expired, or used up.
     pub usable: bool,
@@ -537,7 +566,9 @@ pub struct RegistrationInvite {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InvitedCommunity {
+    /// The community's id.
     pub id: CommunityId,
+    /// The community's name.
     pub name: String,
     /// The code of the community invite they join with.
     pub invite: String,
@@ -732,38 +763,60 @@ pub async fn revoke_registration_invite(
 }
 
 /// An API server's last heartbeat.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiServerHealth {
+    /// Chosen when the server starts, so a restarted server is a new entry.
     pub instance: String,
+    /// The name of the machine or container it runs on.
     pub host: String,
+    /// The version of Aspen it runs.
     pub version: String,
+    /// When it started.
     pub started_at: DateTime<Utc>,
+    /// When it wrote this heartbeat; it writes one every 10 seconds.
+    // `app::fleet::HEARTBEAT_INTERVAL`.
     pub reported_at: DateTime<Utc>,
+    /// Event streams connected to it.
     pub event_streams: i64,
+    /// Requests it answered a minute, since its previous heartbeat.
     pub requests_per_minute: f64,
+    /// Requests a minute among those it answered with a 5xx status, since its previous heartbeat.
     pub server_errors_per_minute: f64,
+    /// Bytes its allocator holds from the system; `null` where it cannot say.
     pub resident_bytes: Option<u64>,
+    /// Database connections its pool holds open.
     pub db_connections: u32,
+    /// Database connections its pool holds open and not in use.
     pub db_connections_idle: u32,
 }
 
 /// A voice server's standing.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceServerHealth {
+    /// The voice server's id.
     pub id: VoiceServerId,
+    /// What operators call it.
     pub name: String,
+    /// The base URL clients open for signalling.
     pub url: String,
+    /// Whether an operator lets it take calls.
     pub enabled: bool,
+    /// The most participants it carries at once.
     pub capacity: i32,
+    /// Participants it carried at its last report.
     pub participants: i32,
+    /// When it last reported its load; `null` until it has reported once.
     pub last_report_at: Option<DateTime<Utc>>,
     /// Reporting recently enough to be offered to new callers.
     pub reporting: bool,
 }
 
 /// The deployment's servers.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Fleet {
@@ -799,9 +852,11 @@ impl From<app::nats_memory::Scope> for NatsMemoryScope {
 
 /// The memory NATS keeps streams in. A stream reserves the most it may hold when it is made,
 /// so `reservedBytes` is what counts against `limitBytes`, whatever the streams hold.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NatsMemory {
+    /// Whose memory these figures count.
     pub scope: NatsMemoryScope,
     /// Bytes every in-memory stream in the scope holds.
     pub used_bytes: u64,
@@ -821,6 +876,7 @@ pub struct NatsMemory {
 }
 
 /// One stream's use of NATS's memory.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NatsStreamMemory {
@@ -828,6 +884,7 @@ pub struct NatsStreamMemory {
     pub bytes: u64,
     /// The most it may hold, past which its oldest messages go.
     pub max_bytes: u64,
+    /// Messages it holds.
     pub messages: u64,
     /// When the oldest message it holds was published.
     pub oldest_at: Option<DateTime<Utc>>,
@@ -1006,6 +1063,7 @@ impl From<app::database_latency::Figures> for LatencyFigures {
 }
 
 /// The database's latency over one step.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DatabaseLatencyPoint {
@@ -1074,8 +1132,8 @@ pub async fn get_database_latency(
 #[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserBanRequest {
-    /// What the banned person is told when they try to sign in; at most
-    /// `app::ban::REASON_MAX_CHARS` characters.
+    /// What the banned person is told when they try to sign in; at most 512 characters.
+    // `app::ban::REASON_MAX_CHARS`.
     #[serde(default)]
     pub reason: Option<String>,
     /// How long the ban lasts, in seconds, at least a minute; absent or `null` until lifted.
@@ -1241,8 +1299,8 @@ pub async fn get_community_reach(
 #[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberBanRequest {
-    /// What each banned person is told when they try to sign in; at most
-    /// `app::ban::REASON_MAX_CHARS` characters.
+    /// What each banned person is told when they try to sign in; at most 512 characters.
+    // `app::ban::REASON_MAX_CHARS`.
     #[serde(default)]
     pub reason: Option<String>,
     /// How long the bans last, in seconds, at least a minute; absent or `null` until lifted.

@@ -1,40 +1,55 @@
 {
   "type": "object",
+  "description": "A message in a channel, thread, or DM.",
   "required": [
     "id",
     "channelId",
     "author",
     "timestamp",
+    "editedAt",
     "linkPreviews",
     "kind",
+    "poll",
+    "thread",
+    "echoOf",
+    "echo",
     "mentions",
+    "callSeconds",
+    "commandBot",
     "linkedMessages",
+    "warning",
     "alteredBy",
+    "card",
     "content",
-    "attachments"
+    "attachments",
+    "replyTo"
   ],
   "properties": {
     "alteredBy": {
       "type": "array",
       "items": {
         "type": "string"
-      }
+      },
+      "description": "The ids of the plugins that rewrote its text as it was posted or last edited, in the\norder they ran, so every client can say it was changed and by what; an edit\nannounces the new set with its `update` event."
     },
     "attachments": {
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/AttachmentId"
-      }
+      },
+      "description": "Its files, uploads of the poster's, in the order shown; none when a create request\nleaves it out. An edit changes no file, though its author or a holder of Manage\nmessages may take one off (`DELETE /messages/{message}/attachments/{attachment}`),\nannounced by the message's `update`."
     },
     "author": {
-      "$ref": "#/components/schemas/UserId"
+      "$ref": "#/components/schemas/UserId",
+      "description": "Who posted it."
     },
     "callSeconds": {
       "type": [
         "integer",
         "null"
       ],
-      "format": "int32"
+      "format": "int32",
+      "description": "For a `call`, how long the DM's call lasted, in seconds; `null` for every other kind,\na `missedCall` included."
     },
     "card": {
       "oneOf": [
@@ -42,12 +57,14 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/Card"
+          "$ref": "#/components/schemas/Card",
+          "description": "For a message of a plugin's account, the card it shows beneath its text: fields and\nbuttons, drawn from the plugin's catalogue; `null` for none. Only the plugin changes\nit, announced by the message's `update` event."
         }
       ]
     },
     "channelId": {
-      "$ref": "#/components/schemas/ChannelId"
+      "$ref": "#/components/schemas/ChannelId",
+      "description": "The channel, thread, or DM it is in."
     },
     "commandBot": {
       "oneOf": [
@@ -55,12 +72,14 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/UserId"
+          "$ref": "#/components/schemas/UserId",
+          "description": "For a `command`, the bot it was sent to; `null` for every other kind, and once the\nbot is gone."
         }
       ]
     },
     "content": {
-      "type": "string"
+      "type": "string",
+      "description": "Its text, in Markdown, counted as Unicode scalar values."
     },
     "echo": {
       "oneOf": [
@@ -68,7 +87,8 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/MessageId"
+          "$ref": "#/components/schemas/MessageId",
+          "description": "For a thread reply, its live `threadEcho` in the parent channel: set when the reply is\nposted with `echoToParent` or echoed later (`PUT /messages/{message}/echo`), and cleared\nwhen the echo is deleted, each later change announced by an `update` event. `null`\nwhile there is none."
         }
       ]
     },
@@ -78,7 +98,8 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/MessageId"
+          "$ref": "#/components/schemas/MessageId",
+          "description": "For a `threadEcho`, the thread reply it shows in the parent channel; the echo has no\ncontent of its own. `null` for every other kind."
         }
       ]
     },
@@ -87,7 +108,8 @@
         "string",
         "null"
       ],
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When its text last changed; `null` until the first edit."
     },
     "growth": {
       "oneOf": [
@@ -95,33 +117,40 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/CommunityGrowth"
+          "$ref": "#/components/schemas/CommunityGrowth",
+          "description": "For a `communityGrew`, what changed as the community became large; `null` for every\nother kind."
         }
       ]
     },
     "id": {
-      "$ref": "#/components/schemas/MessageId"
+      "$ref": "#/components/schemas/MessageId",
+      "description": "The message's id, a UUIDv7, so ids order messages by when they were posted."
     },
     "kind": {
-      "$ref": "#/components/schemas/MessageKind"
+      "$ref": "#/components/schemas/MessageKind",
+      "description": "What kind of message it is: `standard` for anything a client posts; the poll kinds\nare created by `POST /channels/{channel}/polls` and when a poll closes, with `poll`\nnaming their poll."
     },
     "linkPreviews": {
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/LinkPreview"
-      }
+      },
+      "description": "Previews of the links in its text. Empty at creation; a background fetch fills it in\nafterwards and a content edit clears it, each announced by an `update` event carrying\nthe new set."
     },
     "linkedMessages": {
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/MessageId"
-      }
+      },
+      "description": "The messages of this deployment its text links to, in order, which clients show\nbeneath it; what each reader finds at each is read with `include=linked`. An edit\nthat changes the text links afresh, announced by an `update` event carrying the new\nset."
     },
     "mentions": {
-      "$ref": "#/components/schemas/Mentions"
+      "$ref": "#/components/schemas/Mentions",
+      "description": "Who it tags, as far as its author was allowed to; an edit that changes the text tags\nafresh, announced by an `update` event carrying the new set."
     },
     "notifies": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether the message may tell anyone of itself, by its kind alone, so it never\nchanges: a reader's own settings then decide whether it tells them. A record from a\ndeployment of a version without it leaves it out, and its reader judges by the kinds\nit knows."
     },
     "poll": {
       "oneOf": [
@@ -129,7 +158,8 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/PollId"
+          "$ref": "#/components/schemas/PollId",
+          "description": "For a poll kind, the poll it shows; `null` for every other kind."
         }
       ]
     },
@@ -139,7 +169,8 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/MessageId"
+          "$ref": "#/components/schemas/MessageId",
+          "description": "The message this one replies to, which clients show above it: one that was live and\nin the same channel when this was posted, threads being channels of their own; `null`\nfor none. It stays named once that message is deleted; what each reader finds there\nis read with `include=linked`, as for `linkedMessages`."
         }
       ]
     },
@@ -149,13 +180,15 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/ChannelId"
+          "$ref": "#/components/schemas/ChannelId",
+          "description": "The thread this message started, once someone replies to it in a thread; announced\nby an `update` event when the thread is made. `null` until then."
         }
       ]
     },
     "timestamp": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it was posted."
     },
     "warning": {
       "oneOf": [
@@ -163,7 +196,8 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/Warning"
+          "$ref": "#/components/schemas/Warning",
+          "description": "For a `warning`, what it warns about: the person warned, and the message or the\nprofile as the reports found it; `null` for every other kind."
         }
       ]
     }

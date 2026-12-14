@@ -9,19 +9,22 @@
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "What they say of themself on their profile; `null` for nothing, and `null` in a\nchange clears it."
     },
     "displayName": {
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "The name shown in place of the username; `null` until the user sets one, and `null`\nin a change clears it."
     },
     "email": {
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "An email address for the account, needed when the deployment requires one."
     },
     "icon": {
       "oneOf": [
@@ -29,7 +32,8 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/IconId"
+          "$ref": "#/components/schemas/IconId",
+          "description": "The profile picture, an icon uploaded first; `null` for none."
         }
       ]
     },
@@ -37,25 +41,30 @@
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "The registration invite, needed when the deployment requires one to register."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "The username, chosen at registration. Its owner never changes it; the server may,\nwhen a moderator resets it or a foreign user's home renames them, announced by the\nuser's `update`."
     },
     "newsletter": {
       "type": [
         "boolean",
         "null"
-      ]
+      ],
+      "description": "Whether to receive the deployment's newsletter at `email`; off when absent."
     },
     "password": {
-      "type": "string"
+      "type": "string",
+      "description": "The account's password, which must meet the deployment's password requirements."
     },
     "pronouns": {
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "The pronouns shown on their profile; `null` for none, and `null` in a change clears\nthem."
     },
     "status": {
       "oneOf": [
@@ -63,7 +72,8 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/CustomStatus"
+          "$ref": "#/components/schemas/CustomStatus",
+          "description": "What they say they are up to; `null` for nothing, and `null` in a change clears it."
         }
       ]
     }

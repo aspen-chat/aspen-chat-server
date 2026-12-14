@@ -39,8 +39,11 @@ pub struct PushSubscriptionRequest {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PushSubscription {
+    /// The subscription, as `DELETE /users/@me/push-subscriptions/{subscription}` names it.
     pub id: PushSubscriptionId,
+    /// The endpoint pushed to, as the phone gave it.
     pub endpoint: String,
+    /// When the phone subscribed.
     pub created_at: DateTime<Utc>,
 }
 

@@ -7,6 +7,8 @@ const filter: PluginInfo = {
   version: "1.0.0",
   name: "Filter",
   description: "Filters",
+  author: null,
+  homepage: null,
   mode: "optIn",
   dms: false,
   principal: null,

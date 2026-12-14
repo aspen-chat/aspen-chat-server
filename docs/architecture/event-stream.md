@@ -24,8 +24,8 @@ language of those details (see Localization in `AGENTS.md`).
 | 4429 | One more stream than `[limits] max_event_streams_per_user` or `max_event_streams_per_address` allow on that server, or one past its account's rate limits |
 | 1013 | The server is too busy to take it on (`serverBusy`)                                                                                                       |
 
-The `error` frames before 4429 and 1013 carry `retryAfterSeconds`, which the client waits at least,
-spreading every retry over a growing window (see
+The `error` frames before 4429 and 1013 carry `retryAfterSeconds` (`null` on the others), which the
+client waits at least, spreading every retry over a growing window (see
 [Catch-up and connection limits](event-routing/catch-up.md)).
 
 ## What the client sends
@@ -51,7 +51,8 @@ and then `{"type":"event","sequence":N,"event":{…}}` frames.
   `ready` too ([Catch-up](event-routing/catch-up.md)).
 - Each `event` payload is an object tagged with `serverEvent` (the entity) and `type` (`create`,
   `update`, `delete`) with the record's fields at the top level, plus a few custom events such as
-  `voiceSpeaking`. The frame carries `eventId` when the event may reach the client more than once.
+  `voiceSpeaking`. The frame's `eventId` names the event when it may reach the client more than
+  once, and is `null` otherwise.
 - What happens and is never kept, who is typing and changes to the presence of those a connection
   watches, comes as `{"type":"ephemeral","event":{…}}` frames instead, with no sequence, never
   replayed on resuming.

@@ -71,10 +71,15 @@ const MAX_ANSWER_BYTES: usize = jws::MAX_LENGTH + 1024;
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StandingRequest {
+    /// The deployment asking.
     pub iss: Domain,
+    /// The users' home, asked.
     pub aud: Domain,
+    /// When it was signed, in seconds since the Unix epoch.
     pub iat: i64,
+    /// When it stops being accepted, in seconds since the Unix epoch.
     pub exp: i64,
+    /// Its id, which the receiver remembers until it expires so it is used once.
     pub jti: Uuid,
     /// The users asked about, by their ids at home.
     pub users: Vec<Uuid>,
@@ -84,19 +89,27 @@ pub struct StandingRequest {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StandingAnswer {
+    /// The home answering.
     pub iss: Domain,
+    /// The deployment that asked.
     pub aud: Domain,
+    /// When it was signed, in seconds since the Unix epoch.
     pub iat: i64,
+    /// When it stops being accepted, in seconds since the Unix epoch.
     pub exp: i64,
+    /// Its id, which the receiver remembers until it expires so it is used once.
     pub jti: Uuid,
+    /// How each user asked about stands.
     pub users: Vec<UserStanding>,
 }
 
+/// How one user stands at home.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserStanding {
     /// The user's id at home.
     pub sub: Uuid,
+    /// Whether their account is in good standing, gone, or refused to the asking deployment.
     pub standing: Standing,
 }
 

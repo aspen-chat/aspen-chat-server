@@ -16,8 +16,11 @@ use utoipa::ToSchema;
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Icon {
+    /// The icon's id.
     pub id: IconId,
+    /// The picture's media type, as it is stored.
     pub mime_type: String,
+    /// Where the picture is read from, without a session.
     pub download_url: String,
 }
 
@@ -35,9 +38,9 @@ pub fn icon_to_api(state: &GlobalServerContext, row: app::icon::Icon) -> Icon {
 pub struct IconUploadInitRequest {
     /// `image/png`, `image/jpeg`, `image/webp`, or `image/gif`.
     pub mime_type: String,
-    /// The picture's size in bytes, at most 8 MiB (`app::icon::MAX_BYTES`); the upload URL
-    /// accepts exactly this many bytes. Required: a request without it is refused with
-    /// `validation`.
+    /// The picture's size in bytes, at most 8 MiB; the upload URL accepts exactly this many
+    /// bytes. Required: a request without it is refused with `validation`.
+    // `app::icon::MAX_BYTES`.
     #[serde(default)]
     #[schema(required = true, nullable = false, value_type = u64)]
     pub byte_size: Option<u64>,
@@ -48,8 +51,11 @@ pub struct IconUploadInitRequest {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IconUploadHandle {
+    /// The icon's id, which confirming the upload names.
     pub id: IconId,
+    /// Where to `PUT` the picture's bytes: a URL signed for this one upload.
     pub upload_url: String,
+    /// When `uploadUrl` stops accepting the upload.
     pub expires_at: DateTime<Utc>,
     /// The `Content-Type` the upload must be sent with, which the URL is signed for: the
     /// declared `mimeType`. Absent from a deployment that predates it, whose URL is signed for

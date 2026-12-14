@@ -1,18 +1,21 @@
 {
   "type": "object",
-  "description": "A moderator's mute of someone in a community's calls (`app::voice::mutes`): while it\nstands their microphone is paused in every call of the community, joins and rejoins\nincluded, whatever they ask, until a moderator lifts it. Made and lifted through `PUT` and\n`DELETE /communities/{community}/voice-mutes/{user}` (or the participant's `muted`); its\nevents reach holders of Manage calls and the muted person.",
+  "description": "A moderator's mute of someone in a community's calls: while it stands their microphone\nis paused in every call of the community, joins and rejoins included, whatever they ask,\nuntil a moderator lifts it. Made and lifted through `PUT` and\n`DELETE /communities/{community}/voice-mutes/{user}` (or the participant's `muted`); its\nevents reach holders of Manage calls and the muted person.",
   "required": [
     "community",
     "user",
+    "mutedBy",
     "mutedAt"
   ],
   "properties": {
     "community": {
-      "$ref": "#/components/schemas/CommunityId"
+      "$ref": "#/components/schemas/CommunityId",
+      "description": "The community whose calls they are muted in."
     },
     "mutedAt": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When they were muted."
     },
     "mutedBy": {
       "oneOf": [
@@ -20,12 +23,14 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/UserId"
+          "$ref": "#/components/schemas/UserId",
+          "description": "Who muted them; `null` once their account is gone."
         }
       ]
     },
     "user": {
-      "$ref": "#/components/schemas/UserId"
+      "$ref": "#/components/schemas/UserId",
+      "description": "Who is muted."
     }
   }
 }

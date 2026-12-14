@@ -26,6 +26,10 @@ function record(id: string, fileName = "note.txt"): Attachment {
     fileName,
     mimeType: "text/plain",
     downloadUrl: `https://files.test/attachments/${id}`,
+    width: null,
+    height: null,
+    preview: null,
+    description: null,
   };
 }
 

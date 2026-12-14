@@ -19,9 +19,11 @@ use utoipa::ToSchema;
 
 /// The caller's own setting for a channel: muted, dimmed in their lists and never shown there as
 /// unread; or kept unmuted while its category is muted.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelMute {
+    /// The channel the setting is for.
     pub channel: ChannelId,
     /// When the mute ends by itself; `null` for a mute that lasts until it is lifted, and for a
     /// channel kept unmuted.
@@ -48,8 +50,9 @@ fn mutes() -> bool {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelMuteRequest {
-    /// Seconds from now, at most `app::channel_mute::MAX_MUTE_SECONDS` (a year); absent or
-    /// `null` to mute until the caller unmutes it.
+    /// Seconds from now, at most 366 days; absent or `null` to mute until the caller unmutes
+    /// it.
+    // `app::channel_mute::MAX_MUTE_SECONDS`.
     #[serde(default)]
     pub duration_seconds: Option<u32>,
     /// `false` keeps the channel unmuted while its category is muted, for as long as the setting

@@ -118,6 +118,7 @@ const SCHEMA: &str = "application/schema+json";
 const JSON: &str = "application/json";
 
 /// The version of Aspen a server runs and the source it was built from.
+#[aspen_wire::sent]
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AspenVersion {
@@ -134,6 +135,7 @@ pub struct AspenVersion {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MetaFileIndex {
+    /// One entry per document, the index itself excepted.
     entries: Vec<MetaFileEntry>,
 }
 

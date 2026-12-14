@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "One person's reaction to a message with one emoji.",
   "required": [
     "messageId",
     "emoji",
@@ -7,13 +8,16 @@
   ],
   "properties": {
     "emoji": {
-      "type": "string"
+      "type": "string",
+      "description": "The emoji: a Unicode emoji, or a custom emoji as `<:id>`."
     },
     "messageId": {
-      "$ref": "#/components/schemas/MessageId"
+      "$ref": "#/components/schemas/MessageId",
+      "description": "The message reacted to."
     },
     "userId": {
-      "$ref": "#/components/schemas/UserId"
+      "$ref": "#/components/schemas/UserId",
+      "description": "Who reacted."
     }
   }
 }

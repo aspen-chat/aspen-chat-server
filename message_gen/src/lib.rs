@@ -6,6 +6,11 @@ use syn::{
 };
 
 extern crate proc_macro;
+
+mod required;
+
+use required::{Derives, always_written_option, is_option};
+
 /// Based on this enum we are going to generate multiple types, none of which are the input enum.
 ///
 /// Record structs, one per variant. These are the wire representation of an entity and appear in
@@ -40,6 +45,16 @@ pub fn message_enum_source(
             let mut event_variant = variant.clone();
             let new_attrs = not_our_attrs(event_variant.attrs.iter());
             event_variant.attrs = new_attrs.cloned().collect();
+            // `ServerEvent` derives JsonSchema alone.
+            let derives = Derives {
+                utoipa: false,
+                schemars: true,
+            };
+            for field in event_variant.fields.iter_mut() {
+                if always_written_option(&field.attrs, &field.ty, false) {
+                    field.attrs.extend(derives.required_attributes());
+                }
+            }
             event_variants.push(event_variant.into_token_stream());
             continue;
         }
@@ -226,6 +241,7 @@ pub fn message_enum_source(
             .chain(&permanent_fields)
             .chain(&updatable_fields)
             .map(|spec| spec.declare(Surface::Record));
+        let collect_marked = required::collect_marked();
         // Structure definition for use in associations (pub fields so app layer can construct these)
         record_types.push(quote! {
             #(#variant_docs)*
@@ -238,11 +254,13 @@ pub fn message_enum_source(
                 ::schemars::JsonSchema,
             )]
             #[serde(rename_all = "camelCase")]
+            #collect_marked
             pub struct #variant_ident {
                 #(#record_fields,)*
             }
         });
     }
+    let server_event_collect_marked = required::collect_marked();
     quote! {
         #(#record_types)*
 
@@ -291,6 +309,7 @@ pub fn message_enum_source(
                 derive(Hash, ::strum::VariantArray, ::strum::IntoStaticStr, ::strum::EnumString),
                 strum(serialize_all = "camelCase")
             )]
+            #server_event_collect_marked
             pub enum ServerEvent {
                 #(#event_variants),*
             }
@@ -441,9 +460,24 @@ impl FieldSpec {
             Surface::Record => self.record_attrs.as_slice(),
             Surface::CreateRequest => &[],
         };
+        // A record's `Option` field is written `null` or a value, so its schemas require it,
+        // unless `default` says a deployment that predates it leaves it out.
+        let required = if surface == Surface::Record
+            && !defaulted
+            && always_written_option(&[attrs.as_slice(), record_attrs].concat(), ty, false)
+        {
+            Derives {
+                utoipa: true,
+                schemars: true,
+            }
+            .required_attributes()
+        } else {
+            Vec::new()
+        };
         quote! {
             #(#attrs)*
             #(#record_attrs)*
+            #(#required)*
             #default
             pub #ident: #ty
         }
@@ -499,6 +533,28 @@ pub fn merge_patch(
         impl ::aspen_wire::MergePatch for #ident {}
     }
     .into()
+}
+
+/// A type the server sends (a response, a frame, a record held inside one): each `Option` field
+/// it always writes, `null` or a value, is required and nullable in the schemas it derives
+/// (`ToSchema`, `JsonSchema`), as its serde attributes decide. A field `skip_serializing_if` or
+/// `skip` leaves out, or one `default` says a sender may leave out, stays optional, and so does
+/// one whose `schema`/`schemars` attributes already say. Goes above the type's
+/// `#[derive(...)]`, whose helper attributes it adds.
+#[proc_macro_attribute]
+#[proc_macro_error]
+pub fn sent(
+    attr: proc_macro::TokenStream,
+    input: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
+    if let Some(parameter) = proc_macro2::TokenStream::from(attr).into_iter().next() {
+        abort!(parameter.span(), "sent takes no parameters");
+    }
+    let mut item: syn::Item = parse_macro_input!(input);
+    if let Err((span, refusal)) = required::mark_sent(&mut item) {
+        abort!(span, "{}", refusal);
+    }
+    item.into_token_stream().into()
 }
 
 /// One field of an update request: `Option<ty>`, absent when unchanged.
@@ -564,19 +620,6 @@ fn value_of(meta: &ParseNestedMeta, refusal: &str) -> Option<LitStr> {
     match value.parse::<LitStr>() {
         Ok(text) => Some(text),
         Err(_) => abort!(value.span(), "{}", refusal),
-    }
-}
-
-/// Syntactic check for `Option<...>`. The macro only sees tokens, so a type alias hiding an
-/// `Option` will not be detected; the enum in `message_enum.rs` spells `Option` out directly.
-fn is_option(ty: &Type) -> bool {
-    match ty {
-        Type::Path(p) => p
-            .path
-            .segments
-            .last()
-            .is_some_and(|segment| segment.ident == "Option"),
-        _ => false,
     }
 }
 

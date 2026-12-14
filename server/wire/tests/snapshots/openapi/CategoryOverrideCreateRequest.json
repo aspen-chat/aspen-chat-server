@@ -9,13 +9,15 @@
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/Permission"
-      }
+      },
+      "description": "The permissions it allows in the category's channels, whatever the role grants."
     },
     "deny": {
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/Permission"
-      }
+      },
+      "description": "The permissions it denies in the category's channels, whatever the role grants."
     }
   }
 }

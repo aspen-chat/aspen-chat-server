@@ -9,7 +9,7 @@
   "properties": {
     "clientId": {
       "type": "string",
-      "description": "Fixed once the provider is added, as `issuer` is."
+      "description": "The client id the provider gave this deployment. Fixed once the provider is added, as\n`issuer` is."
     },
     "clientSecret": {
       "type": "string",
@@ -28,7 +28,8 @@
       "description": "The issuer URL; `{issuer}/.well-known/openid-configuration` must name it. Fixed once\nthe provider is added: changing it is adding another provider."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "The name its sign-in button shows."
     },
     "skipInvite": {
       "type": "boolean",

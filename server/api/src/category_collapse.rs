@@ -18,6 +18,7 @@ use utoipa::ToSchema;
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CategoryCollapse {
+    /// The category collapsed.
     pub category: CategoryId,
 }
 

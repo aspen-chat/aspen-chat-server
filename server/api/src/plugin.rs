@@ -34,17 +34,21 @@ pub type AdminPluginList = Listed<AdminPlugin>;
 
 /// A plugin as every client knows it: what it is, and its text in the reader's language, from
 /// which clients draw its annotations, `alteredBy`, and settings forms.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginInfo {
     /// A domain its author controls, reversed (`org.example.nocursing`).
     pub id: String,
+    /// Its version, in semver.
     pub version: String,
     /// Its name, in the reader's language.
     pub name: String,
     /// What it does, in the reader's language.
     pub description: String,
+    /// Who wrote it, as its manifest says; `null` when it does not say.
     pub author: Option<String>,
+    /// Where to read about it, as its manifest says; `null` when it does not say.
     pub homepage: Option<String>,
     /// How far it reaches: `everywhere`, or `optIn` for the communities that turn it on.
     pub mode: Mode,
@@ -71,6 +75,7 @@ pub struct PluginChannelType {
     pub plugin_type: String,
     /// The kind's name, in the reader's language.
     pub name: String,
+    /// What clients draw beside a channel of the kind's name.
     pub glyph: aspen_app::plugin::manifest::Glyph,
     /// Where the page that shows a channel of the kind is served, beneath the API's origin.
     pub view: String,
@@ -333,9 +338,11 @@ pub async fn list_user_annotations(
 }
 
 /// An installed plugin as the dashboard shows it.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminPlugin {
+    /// The plugin, as every client knows it.
     pub plugin: PluginInfo,
     /// Whether it runs.
     pub enabled: bool,
@@ -356,6 +363,9 @@ pub struct AdminPlugin {
     pub retention: String,
     /// The bytes of storage it keeps, and the most it may.
     pub storage_bytes: i64,
+    /// The bytes of storage it may keep in each owner's share: each community (with its
+    /// channels), each DM or group DM, each user's own scope, and its own; `null` for a plugin
+    /// that keeps no storage.
     pub storage_quota: Option<u64>,
 }
 
@@ -435,6 +445,7 @@ pub async fn list_admin_plugins(
 pub struct AdminPluginUpdateRequest {
     /// Whether it runs. Turning it on needs every required setting.
     pub enabled: bool,
+    /// How far it reaches: `everywhere`, or `optIn` for the communities that turn it on.
     pub mode: Mode,
     /// Its settings, laid over them (`null` restores a setting's default).
     #[schema(value_type = HashMap<String, serde_json::Value>)]

@@ -1,11 +1,23 @@
 {
   "type": "object",
+  "description": "An account: a person, a bot, a plugin's own account, the deployment's system account, or\nsomeone of another deployment who has signed in here.",
   "required": [
     "id",
     "onlineStatus",
     "bot",
     "system",
+    "botOwner",
     "botPublic",
+    "homeDomain",
+    "homeId",
+    "nameHue",
+    "plugin",
+    "publicEmail",
+    "icon",
+    "displayName",
+    "pronouns",
+    "bio",
+    "status",
     "name"
   ],
   "properties": {
@@ -13,10 +25,12 @@
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "What they say of themself on their profile; `null` for nothing, and `null` in a\nchange clears it."
     },
     "bot": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether this is a bot, which signs in only with a token and is labelled as one\nwherever it is named."
     },
     "botOwner": {
       "oneOf": [
@@ -24,31 +38,36 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/UserId"
+          "$ref": "#/components/schemas/UserId",
+          "description": "Who made the bot and manages it: `null` for a person, and for a bot whose maker\ndeleted their account. Handing the bot on changes it."
         }
       ]
     },
     "botPublic": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether anyone allowed to add bots to a community may add this one; a private bot\nis added only by its owner."
     },
     "displayName": {
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "The name shown in place of the username; `null` until the user sets one, and `null`\nin a change clears it."
     },
     "homeDomain": {
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "For a user of another deployment, that deployment's domain, which clients show beside\ntheir name; `null` for this deployment's own users."
     },
     "homeId": {
       "type": [
         "string",
         "null"
       ],
-      "format": "uuid"
+      "format": "uuid",
+      "description": "Their id at home, which with `homeDomain` names the same person on every deployment,\nas clients need to hold a block across deployments; `null` for this deployment's own."
     },
     "icon": {
       "oneOf": [
@@ -56,43 +75,51 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/IconId"
+          "$ref": "#/components/schemas/IconId",
+          "description": "The profile picture, an icon uploaded first; `null` for none."
         }
       ]
     },
     "id": {
-      "$ref": "#/components/schemas/UserId"
+      "$ref": "#/components/schemas/UserId",
+      "description": "The account's id on this deployment."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "The username, chosen at registration. Its owner never changes it; the server may,\nwhen a moderator resets it or a foreign user's home renames them, announced by the\nuser's `update`."
     },
     "nameHue": {
       "type": [
         "integer",
         "null"
       ],
-      "format": "int32"
+      "format": "int32",
+      "description": "The hue, 0 to 359, of the highest deployment role they hold that has one, which\nclients draw their name in everywhere, over any community role's; `null` without one."
     },
     "onlineStatus": {
-      "$ref": "#/components/schemas/UserOnlineStatus"
+      "$ref": "#/components/schemas/UserOnlineStatus",
+      "description": "Whether they are online, as others are shown it."
     },
     "plugin": {
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "For a plugin's own account, the plugin's id: a bot no person owns, which acts only for\nthe plugin; `null` for every other account."
     },
     "pronouns": {
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "The pronouns shown on their profile; `null` for none, and `null` in a change clears\nthem."
     },
     "publicEmail": {
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "The email address the user shows on their profile: one they verified and chose to\nshow; `null` otherwise."
     },
     "status": {
       "oneOf": [
@@ -100,12 +127,14 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/CustomStatus"
+          "$ref": "#/components/schemas/CustomStatus",
+          "description": "What they say they are up to; `null` for nothing, and `null` in a change clears it."
         }
       ]
     },
     "system": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether this is the deployment's own account, which sends notices from the deployment\nitself and is labelled as the system wherever it is named."
     }
   }
 }

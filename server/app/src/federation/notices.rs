@@ -67,8 +67,11 @@ pub struct Notice {
     pub aud: Domain,
     /// The user's id at home.
     pub sub: Uuid,
+    /// When it was signed, in seconds since the Unix epoch.
     pub iat: i64,
+    /// When it stops being accepted, in seconds since the Unix epoch.
     pub exp: i64,
+    /// Its id, which the receiver remembers until it expires so it is used once.
     pub jti: Uuid,
     #[serde(flatten)]
     pub about: About,
@@ -96,10 +99,13 @@ pub enum About {
 }
 
 /// Someone a notice names, as the telling deployment shows them.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Person {
+    /// Their username on the telling deployment.
     pub name: String,
+    /// Their display name there; `null` for none.
     pub display_name: Option<String>,
 }
 

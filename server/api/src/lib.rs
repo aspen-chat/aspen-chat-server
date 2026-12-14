@@ -646,6 +646,8 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         .nest(API_PREFIX, api_routes())
         .to_openapi();
     rate_limit::document_rate_limits(&mut openapi);
+    // Every limit lands on its property, as `schema::limits`' test holds.
+    let _misses = schema::limits::document_limits(&mut openapi);
     openapi
 }
 

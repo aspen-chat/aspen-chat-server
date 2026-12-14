@@ -24,7 +24,10 @@ function poll(serverNow: number, closesInMs: number): Poll {
     allowWriteIns: false,
     writeIns: [],
     anonymous: true,
-    results: [{ count: 0 }, { count: 0 }],
+    results: [
+      { count: 0, voters: null },
+      { count: 0, voters: null },
+    ],
   };
 }
 

@@ -35,7 +35,10 @@ pub struct BotCreateRequest {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BotCreated {
+    /// The bot's account.
     pub bot: User,
+    /// What the bot signs in with: sent as `Authorization: Bearer <token>` on every request, and as
+    /// the `sessionToken` of the event stream's `identify`.
     pub token: String,
 }
 
@@ -136,11 +139,13 @@ pub async fn rotate_bot_token(
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BotTransfer {
+    /// The bot offered.
     pub bot: User,
     /// Who offers it: its owner.
     pub from: User,
     /// Who it is offered to.
     pub to: User,
+    /// When the offer was made.
     pub created_at: DateTime<Utc>,
     /// When the offer lapses unaccepted.
     pub expires_at: DateTime<Utc>,

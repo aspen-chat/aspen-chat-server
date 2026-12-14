@@ -196,19 +196,25 @@ pub async fn notify(
 }
 
 /// A notice as a phone reads it, in the reader's language.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NoticeRead {
+    /// The notice's id.
     pub id: PluginNoticeId,
     /// The plugin's name.
     pub title: String,
     /// What it says.
     pub body: String,
+    /// The channel it is about.
     pub channel: ChannelId,
+    /// The community `channel` is in; `null` for a DM.
     pub community: Option<CommunityId>,
-    /// For a notice in a thread, the channel the thread is in.
+    /// For a notice in a thread, the channel the thread is in; `null` otherwise.
     pub parent_channel: Option<ChannelId>,
+    /// The message it is about; `null` for none.
     pub message: Option<MessageId>,
+    /// When the plugin sent it.
     pub created_at: DateTime<Utc>,
 }
 

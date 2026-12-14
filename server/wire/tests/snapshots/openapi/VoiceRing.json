@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "Someone a DM's call is ringing: everyone in the DM who was not in the call when it\nstarted, until they join it or decline it, or `until` passes, which every client\nobserves by its own clock, with no event. Its `delete` says they joined or declined; the\nsession's own `delete` ends every ring of it.",
   "required": [
     "session",
     "user",
@@ -9,20 +10,25 @@
   ],
   "properties": {
     "caller": {
-      "$ref": "#/components/schemas/UserId"
+      "$ref": "#/components/schemas/UserId",
+      "description": "Who started the call."
     },
     "channel": {
-      "$ref": "#/components/schemas/ChannelId"
+      "$ref": "#/components/schemas/ChannelId",
+      "description": "The DM the call is in."
     },
     "session": {
-      "$ref": "#/components/schemas/VoiceSessionId"
+      "$ref": "#/components/schemas/VoiceSessionId",
+      "description": "The call ringing."
     },
     "until": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it stops ringing by itself."
     },
     "user": {
-      "$ref": "#/components/schemas/UserId"
+      "$ref": "#/components/schemas/UserId",
+      "description": "Who it rings."
     }
   }
 }

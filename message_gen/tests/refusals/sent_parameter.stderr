@@ -1,0 +1,5 @@
+error: sent takes no parameters
+ --> tests/refusals/sent_parameter.rs:1:21
+  |
+1 | #[message_gen::sent(always)]
+  |                     ^^^^^^

@@ -221,10 +221,13 @@ pub async fn revoke_invite(
 }
 
 /// A usable registration invite, as someone about to register with it sees it.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistrationInvitePreview {
+    /// The invite's code, as registration takes it.
     pub code: String,
+    /// When it stops working; `null` when it does not expire.
     pub expires_at: Option<DateTime<Utc>>,
     /// For a dual invite whose community invite still works, that invite's code: the account
     /// joins its community as it is made, and someone who already has an account joins with

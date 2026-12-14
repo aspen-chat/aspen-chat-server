@@ -4,12 +4,15 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// What a user says they are up to: a short line of text and, optionally, an emoji beside it.
+#[crate::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomStatus {
+    /// The line of text, not blank.
+    // At most `app::user::STATUS_MAX_CHARS`.
     pub text: String,
-    /// A single emoji, or none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// A single emoji; `null` for none, which a request may also leave out.
+    #[serde(default)]
     pub emoji: Option<String>,
 }
 
@@ -41,12 +44,14 @@ pub enum UserOnlineStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserStatusRecord {
+    /// Whose presence it is.
     pub id: crate::UserId,
+    /// Whether they are online, as others are shown it.
     pub online_status: UserOnlineStatus,
 }
 
-/// What a user may choose to show of their presence in place of what their connections say
-/// (`app::presence_override`).
+/// What a user may choose to show of their presence in place of what their connections say.
+// See `app::presence_override`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, ToSchema, schemars::JsonSchema,
 )]

@@ -74,20 +74,26 @@ pub enum SessionEndReason {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct Participant {
+    /// Their user id.
     pub user: Uuid,
     /// Muted by themself or a moderator; the server tells the two apart to no one.
     pub muted: bool,
+    /// Whether they receive no audio.
     pub deafened: bool,
     /// On hold, as the server says: nothing of theirs is sent, nor anything to them.
     pub held: bool,
+    /// Whether they are speaking now.
     pub speaking: bool,
+    /// What they send, each source once its media has arrived at the server.
     pub sources: Vec<SourceInfo>,
 }
 
 /// One of the audio sections the client receives, and whose microphone it carries now.
+#[voice_protocol::sent]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioSlot {
+    /// The slot's number, as the server's `slots` frames name it.
     pub slot: u8,
     /// Whose voice plays from it; `None` while it is silent. Follows the server's `slots`
     /// frames, so a person's volume and mute-for-me are applied to whichever slot they are in.
@@ -101,8 +107,11 @@ pub struct AudioSlot {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteVideo {
+    /// The user id of the participant whose video it is.
     pub user: Uuid,
+    /// Which of their videos: `screen` or `camera`.
     pub source: MediaSource,
+    /// The platform's track it plays from.
     pub track: TrackId,
 }
 
@@ -111,7 +120,9 @@ pub struct RemoteVideo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct ShareAudio {
+    /// The user id of the participant sharing the screen.
     pub user: Uuid,
+    /// The platform's track it plays from.
     pub track: TrackId,
 }
 
@@ -119,7 +130,9 @@ pub struct ShareAudio {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalSource {
+    /// What it is.
     pub source: MediaSource,
+    /// The platform's track sent.
     pub track: TrackId,
     /// Whether its media has arrived at the server (`sending`), which is when the others are
     /// told of it.
@@ -130,9 +143,11 @@ pub struct LocalSource {
 }
 
 /// A request the voice server would not honour.
+#[voice_protocol::sent]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct Refusal {
+    /// Why, in the voice server's words.
     pub detail: String,
     /// How long until the same request would be taken, when it was refused for coming too fast.
     pub retry_after_seconds: Option<u64>,
@@ -142,7 +157,9 @@ pub struct Refusal {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceRefusal {
+    /// The source refused.
     pub source: MediaSource,
+    /// Why.
     pub refusal: Refusal,
 }
 
@@ -150,12 +167,16 @@ pub struct SourceRefusal {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct FileOfferState {
+    /// The offer's id.
     pub id: Uuid,
+    /// The user id of the participant offering it.
     pub from: Uuid,
     /// As the sender named it; the page shows and saves it without format and control
     /// characters (`plainFileName`).
     pub name: String,
+    /// The file's size in bytes, as the sender stated it.
     pub size: u64,
+    /// Whether the sender lets people who accept connect to them directly.
     pub allow_direct: bool,
     /// When the offer can no longer be accepted, in milliseconds since the Unix epoch on this
     /// device's clock, counted from when the server's frame arrived; the page judges it with the
@@ -199,18 +220,26 @@ pub enum EndedBy {
 }
 
 /// A transfer this device is one side of, kept once ended until dismissed.
+#[voice_protocol::sent]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferState {
+    /// The offer the transfer came of.
     pub offer: Uuid,
+    /// The user id of the transfer's other side.
     pub peer: Uuid,
+    /// Which end this device is.
     pub role: TransferRole,
+    /// How the transfer travels, as its receiver chose.
     pub mode: TransferMode,
+    /// The file's name as offered.
     pub name: String,
+    /// The file's size in bytes, as offered.
     pub size: u64,
     /// Bytes sent, or received, so far; moved on at most every `transfers::PROGRESS_INTERVAL`,
     /// and whenever anything else about the transfer changes.
     pub bytes: u64,
+    /// Where it stands.
     pub status: TransferStatus,
     /// The route in use, or last used once ended; `None` before the connection came up.
     pub route: Option<TransferRoute>,
@@ -236,7 +265,9 @@ pub enum FileCommand {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct FileFailure {
+    /// Which command failed.
     pub command: FileCommand,
+    /// The offer it was for.
     pub offer: Uuid,
     /// The file's name as offered, for the page to name it by.
     pub name: String,
@@ -246,6 +277,7 @@ pub struct FileFailure {
 
 /// The call's files as this device sees them: what the web client's `FilesState` carries, and
 /// `failure`, which only an engine has, since only it can fail to open a file.
+#[voice_protocol::sent]
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record,
 )]
@@ -260,15 +292,19 @@ pub struct FilesState {
     /// The megabits a second every relayed transfer on this voice server shares; `None` when it
     /// does not relay.
     pub relay_mbps: Option<u32>,
+    /// A file command of this device's that failed before any transfer came of it; `null` when
+    /// none did, or once the next file command is made or it is cleared.
     pub failure: Option<FileFailure>,
 }
 
 /// The whole snapshot, the root of `call_bridge_schema.json`.
+#[voice_protocol::sent]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct CallState {
     /// Counts up with every snapshot that differs from the one before.
     pub revision: u64,
+    /// Where the call stands.
     pub status: CallStatus,
     /// The channel being joined or in; kept while `Failed`, so the reason can be shown there.
     pub channel: Option<Uuid>,
@@ -279,6 +315,7 @@ pub struct CallState {
     /// In a call, the server's word, except that the user shows silenced the moment they ask
     /// to be; outside one, what they last asked for.
     pub muted: bool,
+    /// Whether the user receives no audio, shown as `muted` is.
     pub deafened: bool,
     /// Whether the call is on hold (`set_held`), as a phone puts it while a phone call has its
     /// audio: the voice server sends none of the user's media and none to them, and their mute
@@ -289,24 +326,32 @@ pub struct CallState {
     pub server_muted: bool,
     /// What the channel lets the user do, from the join offer and then `grantsChanged`.
     pub grants: Grants,
+    /// Everyone else in the call.
     pub participants: Vec<Participant>,
     /// The microphone track the engine holds, sent while the user may speak and is not muted.
     /// Kept across a move between calls and a rejoin; dropped once the user may not speak in
     /// the call joined, which tells the platform to release it.
     pub microphone: Option<TrackId>,
+    /// What this client sends, or has asked to.
     pub sources: Vec<LocalSource>,
     /// How many audio slots the server fills at most (`ready`); `slots` grows towards it.
     pub audio_slots: u8,
     /// The most videos the server gives sections for (`ready`); a `watch` is cut to it.
     pub max_watched_video: u32,
+    /// The audio slots the client receives, and whom each carries.
     pub slots: Vec<AudioSlot>,
     /// The videos the client asked to show, sent as `watch`, the first `max_watched_video` of
     /// them once that is known; the server gives a section for each that exists, as `videos`
     /// and `share_audio` then show.
     pub watching: Vec<WatchedVideo>,
+    /// The videos the client watches and has a section for.
     pub videos: Vec<RemoteVideo>,
+    /// The sound of each shared screen the client watches.
     pub share_audio: Vec<ShareAudio>,
+    /// What failed, while `status` is `failed`; `null` otherwise.
     pub error_kind: Option<ErrorKind>,
+    /// Why it failed, in the words of whoever refused or failed, while `status` is `failed`;
+    /// `null` otherwise.
     pub error: Option<String>,
     /// When the voice server refused a request for coming too fast, how many seconds until it
     /// would take it.
@@ -316,6 +361,7 @@ pub struct CallState {
     pub state_refused: Option<Refusal>,
     /// The voice server refused a source the client asked to send, until the next is asked.
     pub source_refused: Option<SourceRefusal>,
+    /// Why the call ended without the user asking, until they acknowledge it; `null` otherwise.
     pub ended_reason: Option<EndedReason>,
     /// The call's files: offers, this device's transfers, everyone's links, and the relay's
     /// limit (`transfers`).

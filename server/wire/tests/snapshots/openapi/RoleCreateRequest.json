@@ -6,23 +6,27 @@
   ],
   "properties": {
     "hoist": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether holders are shown under this role, apart from other members, in the member\nlist, and come first in the member sample. Everyone's role is never shown apart."
     },
     "hue": {
       "type": [
         "integer",
         "null"
       ],
-      "format": "int32"
+      "format": "int32",
+      "description": "The hue, 0 to 359, that holders' names are drawn in within the community when this is\nthe highest role they hold that has one; clients choose the saturation and lightness so\nthat every hue reads. `null` for none; everyone's role has none."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "Its name, trimmed, from 1 character."
     },
     "permissions": {
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/Permission"
-      }
+      },
+      "description": "The permissions it grants across the community."
     }
   }
 }

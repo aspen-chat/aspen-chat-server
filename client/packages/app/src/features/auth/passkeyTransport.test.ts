@@ -7,6 +7,8 @@ const server = {
   protocol: { version: 1, minimum: 1 },
   software: { name: "aspen", version: "0.1.0" },
   identityProviders: [],
+  federationDomain: null,
+  push: null,
 };
 const withPasskeys = { ...server, passkeys: { rpId: "localhost" } };
 const withoutPasskeys = { ...server, passkeys: null };

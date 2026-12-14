@@ -23,7 +23,9 @@ pub type SavedMessageList = Listed<SavedMessage>;
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedMessage {
+    /// The save, a UUIDv7 of when it was made.
     pub id: SavedMessageId,
+    /// The message saved.
     pub message: MessageId,
 }
 
@@ -63,7 +65,8 @@ pub async fn read_saves(
 pub struct SavedMessagesQuery {
     /// Continue after the page whose `nextCursor` this is.
     pub cursor: Option<String>,
-    /// How many to return, at most `app::saved_message::MAX_PAGE` (100); 50 when absent.
+    /// How many to return, at most 100; 50 when absent.
+    // `app::saved_message::MAX_PAGE`.
     pub limit: Option<u32>,
     /// Related records to return alongside the messages, comma separated.
     #[serde(default)]

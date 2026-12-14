@@ -4,10 +4,21 @@
   "required": [
     "domain",
     "origin",
+    "addedBy",
     "createdAt",
+    "publicKey",
+    "publicKeyFingerprint",
+    "firstContactAt",
+    "lastContactAt",
+    "offeredKey",
+    "offeredKeyFingerprint",
+    "offeredKeyAt",
     "lists",
     "admission",
-    "compatible"
+    "protocol",
+    "software",
+    "compatible",
+    "note"
   ],
   "properties": {
     "addedBy": {
@@ -31,24 +42,28 @@
     },
     "createdAt": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When this deployment came to know it."
     },
     "domain": {
-      "type": "string"
+      "type": "string",
+      "description": "Its domain, which names it."
     },
     "firstContactAt": {
       "type": [
         "string",
         "null"
       ],
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it was first contacted; `null` until then."
     },
     "lastContactAt": {
       "type": [
         "string",
         "null"
       ],
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it was last contacted; `null` until it is first."
     },
     "lists": {
       "type": "array",
@@ -69,23 +84,26 @@
         "string",
         "null"
       ],
-      "description": "A key it presented other than the pinned one, refused until an administrator accepts\nit."
+      "description": "A key it presented other than the pinned one, refused until an administrator accepts\nit; `null` for none."
     },
     "offeredKeyAt": {
       "type": [
         "string",
         "null"
       ],
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it presented the offered key; `null` with no offered key."
     },
     "offeredKeyFingerprint": {
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "The offered key's fingerprint, for people to compare; `null` with no offered key."
     },
     "origin": {
-      "$ref": "#/components/schemas/Origin"
+      "$ref": "#/components/schemas/Origin",
+      "description": "How this deployment came to know it."
     },
     "protocol": {
       "oneOf": [
@@ -109,7 +127,8 @@
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "The pinned key's fingerprint, for people to compare; `null` until it is pinned."
     },
     "software": {
       "oneOf": [
@@ -118,7 +137,7 @@
         },
         {
           "$ref": "#/components/schemas/Software",
-          "description": "The software it said it runs, for people to read."
+          "description": "The software it said it runs, for people to read; `null` before any contact."
         }
       ]
     }

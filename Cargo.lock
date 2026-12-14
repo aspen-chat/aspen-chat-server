@@ -8463,6 +8463,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
  "hmac 0.12.1",
+ "message_gen",
  "schemars 1.2.1",
  "serde",
  "serde_json",

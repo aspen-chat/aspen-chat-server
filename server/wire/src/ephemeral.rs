@@ -17,39 +17,52 @@ pub const TYPING_EXPIRY_SECONDS: u64 = 8;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum EphemeralEvent {
-    /// Someone is typing in a channel (`typing: true`), said again every
-    /// `TYPING_REFRESH_SECONDS` while they go on and shown for `TYPING_EXPIRY_SECONDS` after
-    /// the last time, or has stopped (`typing: false`): sent their message, emptied the box, or
-    /// lost their connection.
+    /// Someone is typing in a channel (`typing: true`), said again every 3 seconds while they
+    /// go on and shown for 8 seconds after the last time, or has stopped (`typing: false`):
+    /// sent their message, emptied the box, or lost their connection.
+    // The seconds are `TYPING_REFRESH_SECONDS` and `TYPING_EXPIRY_SECONDS`.
     #[serde(rename_all = "camelCase")]
     Typing {
+        /// The channel they are typing in.
         channel_id: ChannelId,
+        /// Who is typing.
         user_id: UserId,
+        /// Whether they are typing now.
         typing: bool,
     },
     /// The presence of users the connection watches (`watchPresence`), each as the reader may
     /// learn it, for those whose presence changed or whom a `watchPresence` after the
-    /// connection's first added. Changes are gathered for up to `PRESENCE_WINDOW_MILLIS` and
-    /// told together, and only what differs from what the connection was last told of each.
+    /// connection's first added. Changes are gathered for up to a second and told together,
+    /// and only what differs from what the connection was last told of each.
+    // The second is `PRESENCE_WINDOW_MILLIS`.
     #[serde(rename_all = "camelCase")]
-    Presence { statuses: Vec<UserStatusRecord> },
+    Presence {
+        /// Each user told of, with their presence as the reader may learn it.
+        statuses: Vec<UserStatusRecord>,
+    },
     /// The server took up the connection's latest `watchPresence`: every change to its users
-    /// from now on is told. Sent for each list taken up, the latest sent, at most one per
-    /// `PRESENCE_WINDOW_MILLIS`. A client reads the users of its first list whole once this
+    /// from now on is told. Sent for each list taken up, the latest sent, at most one a
+    /// second. A client reads the users of its first list whole once this
     /// arrives, so a change before it is in the read and one after it is told; a list the
     /// server was too busy to hear is never answered, and the client sends it again.
     PresenceWatching,
-    /// The level of a channel's mana (`app::mana`) while it is below full, told to those
+    /// The level of a channel's mana while it is below full, told to those
     /// viewing the channel (`viewing`) at most twice a second as it is spent, and once when they
     /// start viewing one below full. Between frames it recharges at `recharge` a second from
     /// `level` at `at`, up to `max`, so a client animates it itself. `level` is in thousandths
     /// of mana, and below zero while the channel is in debt.
+    // See `app::mana`.
     #[serde(rename_all = "camelCase")]
     Mana {
+        /// The channel.
         channel_id: ChannelId,
+        /// Its mana at `at`, in thousandths of mana; below zero while the channel is in debt.
         level: i64,
+        /// The most it holds, in whole mana.
         max: u32,
+        /// How much it recharges a second, in whole mana.
         recharge: u32,
+        /// When it stood at `level`, by the server's clock.
         at: chrono::DateTime<chrono::Utc>,
         /// Whether anything waits for the channel's mana, so its priority queue is in force: as
         /// the frame was told, and told again as the queue empties.
@@ -62,11 +75,17 @@ pub enum EphemeralEvent {
     /// most once every two seconds; changes to who may view it are not told, so a client reads
     /// the count again now and then.
     #[serde(rename_all = "camelCase")]
-    ChannelOnline { channel_id: ChannelId, online: u32 },
+    ChannelOnline {
+        /// The channel.
+        channel_id: ChannelId,
+        /// How many who may view it are online, the reader among them.
+        online: u32,
+    },
     /// The deployment's installed plugins changed: one was installed, upgraded, turned on or
-    /// off, reordered, or removed (`app::plugin::registry`). Told once per change to every
+    /// off, reordered, or removed. Told once per change to every
     /// connection of each API server as it takes the change up. The client reads `GET /plugins`
     /// again and drops what it shows of plugins no longer listed.
+    // See `app::plugin::registry`.
     PluginCatalogueChanged,
 }
 

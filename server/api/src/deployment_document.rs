@@ -14,9 +14,11 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// One of the deployment's documents.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PublishedDocument {
+    /// Which document it is.
     pub kind: DocumentKind,
     /// Markdown, as the deployment's administrators wrote it; `null` when the deployment has not
     /// published this document. There is no default.

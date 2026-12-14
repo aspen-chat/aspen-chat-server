@@ -6,7 +6,8 @@
   "properties": {
     "sortIndex": {
       "type": "integer",
-      "format": "int32"
+      "format": "int32",
+      "description": "Where it sits among the channel's pins, lower first; each new pin goes after every one\nalready there."
     }
   }
 }

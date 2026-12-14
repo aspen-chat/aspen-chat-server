@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "A pinned message.",
   "required": [
     "messageId",
     "timestamp",
@@ -7,15 +8,18 @@
   ],
   "properties": {
     "messageId": {
-      "$ref": "#/components/schemas/MessageId"
+      "$ref": "#/components/schemas/MessageId",
+      "description": "The message pinned."
     },
     "sortIndex": {
       "type": "integer",
-      "format": "int32"
+      "format": "int32",
+      "description": "Where it sits among the channel's pins, lower first; each new pin goes after every one\nalready there."
     },
     "timestamp": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it was pinned."
     }
   }
 }

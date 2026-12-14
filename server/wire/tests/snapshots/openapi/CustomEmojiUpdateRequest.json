@@ -2,7 +2,8 @@
   "type": "object",
   "properties": {
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "What the UI calls it, unique within the community ignoring case: from 2 characters of\nany script, without whitespace or colons."
     }
   }
 }

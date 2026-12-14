@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "Someone in a call. `muted`, `deafened`, and `held` follow the voice server's reports.",
   "required": [
     "session",
     "user",
@@ -11,29 +12,37 @@
   ],
   "properties": {
     "channel": {
-      "$ref": "#/components/schemas/ChannelId"
+      "$ref": "#/components/schemas/ChannelId",
+      "description": "The channel or DM the call is in."
     },
     "deafened": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether they hear nothing of the call, by their choice."
     },
     "held": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether their call is on hold: a phone call has their device, and nothing of theirs\nreaches the call, nor anything of the call them. `muted` and `deafened` are their own\nchoices and stand beside it."
     },
     "joinedAt": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When they joined."
     },
     "muted": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether their microphone is paused, by their choice or a moderator's mute."
     },
     "session": {
-      "$ref": "#/components/schemas/VoiceSessionId"
+      "$ref": "#/components/schemas/VoiceSessionId",
+      "description": "The call."
     },
     "sharingScreen": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether they are sharing a screen, window, or game into the call."
     },
     "user": {
-      "$ref": "#/components/schemas/UserId"
+      "$ref": "#/components/schemas/UserId",
+      "description": "Who is in it."
     }
   }
 }

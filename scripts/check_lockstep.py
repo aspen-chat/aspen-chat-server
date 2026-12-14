@@ -34,6 +34,9 @@ name it does not know is refused.
   workspace locks.
 - `limits-enforced`: every field of the limits `GET /deployment` serves (`aspen_wire::limits`) is
   read by the code that enforces it, so none is served to clients and enforced as something else.
+- `sent`: every type that derives `Serialize` and a schema (`ToSchema`, `JsonSchema`) and holds an
+  `Option` carries `#[sent]`, which makes the options it always writes required in its schemas,
+  or is listed in `NOT_SENT` with its reason.
 
 It reads files alone and needs PyYAML (`python3-yaml`) for the YAML it reads. Formats with no
 parser in Python (Mermaid, HCL, Rust, Caddy, Xcode's project file, `.strings`) are read by patterns
@@ -909,6 +912,79 @@ def limits_enforced() -> None:
     finish(findings)
 
 
+# --- sent -------------------------------------------------------------------------------------
+
+
+class NotSent:
+    """Why a type that derives `Serialize` and a schema is not one the server sends."""
+
+    REQUEST = "a request body, serialized only to be kept as it came; its options are optional"
+    READ_FROM_OTHERS = "written by another program, whose omissions the schema allows"
+    STORED = "kept in the server's own storage, never sent"
+
+
+# Types exempt from `#[sent]`, by file and name, with their reasons.
+NOT_SENT: dict[tuple[str, str], str] = {}
+
+# A `#[derive(...)]`, the attributes and comments around it, and the item it is on.
+DERIVED_ITEM = re.compile(
+    r"((?:[ \t]*(?:#\[[^\n]*(?:\n(?![ \t]*(?:pub|#\[|//))[^\n]*)*\]|//[^\n]*)\n)*)"
+    r"[ \t]*(?:pub(?:\([^)]*\))?\s+)?(struct|enum)\s+(\w+)[^{;(]*\{"
+)
+SENT_ATTRIBUTE = re.compile(r"#\[(?:(?:aspen_wire|message_gen|voice_protocol|crate)::)?sent\]")
+
+
+def item_body(text: str, opening: int) -> str:
+    """The text between the brace at `opening` and the one that closes it."""
+    depth = 0
+    for index in range(opening, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[opening:index]
+    raise Unreadable(f"an item's braces never close: {text[opening:opening + 80]!r}")
+
+
+def sent() -> None:
+    """utoipa and schemars take every `Option` field to be optional, so a type the server sends
+    says "absent or a value" of what it always writes as `null` or a value, unless `#[sent]`
+    decides from its serde attributes which it always writes. A response that forgot it would
+    read as fine everywhere but in its clients' types."""
+    findings, listed = [], set()
+    for source in rust_sources():
+        relative = str(source.relative_to(REPO))
+        text = "\n".join(outside_tests(read(source)))
+        for match in DERIVED_ITEM.finditer(text):
+            attributes, name = match.group(1), match.group(3)
+            derives = " ".join(re.findall(r"#\[derive\(([^\]]*)\)\]", attributes, re.S))
+            if not re.search(r"(?<!De)\bSerialize\b", derives.replace("Deserialize", "")):
+                continue
+            if not re.search(r"\b(?:ToSchema|JsonSchema)\b", derives):
+                continue
+            if "Option<" not in item_body(text, match.end() - 1):
+                continue
+            key = (relative, name)
+            if key in NOT_SENT:
+                listed.add(key)
+                if SENT_ATTRIBUTE.search(attributes):
+                    findings.append(f"{relative}: {name} carries `#[sent]` and is listed in `NOT_SENT`; take it out of one")
+            elif not SENT_ATTRIBUTE.search(attributes):
+                findings.append(
+                    f"{relative}: {name} derives `Serialize` and a schema and holds an `Option` but has no "
+                    "`#[sent]`: put `#[aspen_wire::sent]` above its `#[derive(...)]`, or list it in `NOT_SENT` with "
+                    "its reason"
+                )
+    findings += [
+        f"{path}: {name} is listed in `NOT_SENT` but no longer derives `Serialize` and a schema with an "
+        "`Option` there; take it out"
+        for (path, name) in NOT_SENT
+        if (path, name) not in listed
+    ]
+    finish(findings)
+
+
 RULES: dict[str, Callable[[], None]] = {
     "postgres-minimum": postgres_minimum,
     "postgres-extensions": postgres_extensions_rule,
@@ -924,6 +1000,7 @@ RULES: dict[str, Callable[[], None]] = {
     "unknown-fields": unknown_fields,
     "diesel-cli": diesel_cli,
     "limits-enforced": limits_enforced,
+    "sent": sent,
 }
 
 

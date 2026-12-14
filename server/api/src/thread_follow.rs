@@ -22,10 +22,11 @@ pub type ThreadFollowList = Listed<ThreadFollow>;
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadFollow {
+    /// The thread followed.
     pub thread: ChannelId,
-    /// When the caller last followed it, by hand or by taking part. Past
-    /// `app::thread_follow::MAX_THREAD_FOLLOWS` follows, those followed least recently are let
-    /// go.
+    /// When the caller last followed it, by hand or by taking part. Past 1000 follows, those
+    /// followed least recently are let go.
+    // `app::thread_follow::MAX_THREAD_FOLLOWS`.
     pub followed_at: DateTime<Utc>,
 }
 

@@ -35,6 +35,7 @@ pub struct SecuritySettings {
     pub two_factor_required: bool,
     /// An authenticator app is set up.
     pub totp: bool,
+    /// The account's passkeys.
     pub passkeys: Vec<Passkey>,
     /// The WebAuthn user handle every passkey of the account holds, in base64url, which the
     /// Signals API names the account by (`PublicKeyCredential.signalAllAcceptedCredentials`
@@ -137,12 +138,12 @@ pub struct TotpConfirmation {
 }
 
 /// The effect of adding a second factor.
+#[aspen_wire::sent]
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FactorAdded {
-    /// Present when this factor turned two-factor sign-in on; every other session was signed
-    /// out at the same time. Shown once.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The recovery codes, when this factor turned two-factor sign-in on, shown this once; every
+    /// other session was signed out at the same time. `null` otherwise.
     pub recovery_codes: Option<Vec<String>>,
 }
 

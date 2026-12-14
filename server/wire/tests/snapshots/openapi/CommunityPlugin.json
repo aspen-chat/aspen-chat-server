@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "A community's use of a plugin: whether it turned it on, and its settings there without\ntheir secrets, which only holders of Manage plugins receive.",
   "required": [
     "community",
     "plugin",
@@ -9,20 +10,26 @@
   ],
   "properties": {
     "community": {
-      "$ref": "#/components/schemas/CommunityId"
+      "$ref": "#/components/schemas/CommunityId",
+      "description": "The community."
     },
     "enabled": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether the community turned it on."
     },
     "plugin": {
-      "type": "string"
+      "type": "string",
+      "description": "The plugin's id."
     },
     "secretsSet": {
       "type": "array",
       "items": {
         "type": "string"
-      }
+      },
+      "description": "The names of the secret settings that are set, whose values are never read back."
     },
-    "settings": {}
+    "settings": {
+      "description": "Its settings in the community, as its manifest declares them, secrets left out."
+    }
   }
 }

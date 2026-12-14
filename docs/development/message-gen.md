@@ -33,10 +33,21 @@ entity and its fields. From this single definition, the macro generates:
 The Diesel impls of the ids and of the types the records hold are `aspen_wire`'s `database` feature,
 which `app` turns on, so a reader outside the server builds without Diesel.
 
-A variant's `///` docs describe its record in the schemas. A field's `///` docs, and any other
-attribute on it that is not `message_gen`'s, go on the field wherever it appears (the record, both
-requests, and the `Update` event), so they must read right on each; the `//` comments in the enum
-are for its readers alone.
+A variant's `///` docs describe its record in the schemas (a `custom_event`'s, its event). A field's
+`///` docs, and any other attribute on it that is not `message_gen`'s, go on the field wherever it
+appears (the record, both requests, and the `Update` event), so they must read right on each. They
+are what client authors read of the field in `openapi.yaml` and `event_schema.json`, so they say
+what it is to someone who never sees the server: its meaning, unit, limits, and what `null` means.
+Pointers into the server's code (`app::report`, a constant's name) go in a `//` comment beneath
+them, which is for the enum's readers alone. A test fails on any property of the published schemas
+without a description (`every_schema_property_is_described`, in `api::schema`), and the input limits
+are schema keywords written from the constants themselves (`api::schema::limits`).
+
+A record's `Option` field is required and nullable in its schemas: the record always carries it,
+`null` or a value. It is optional only where its absence means something: `default` (a deployment
+that predates it leaves it out) or a `skip_serializing_if` among its `record(...)` attributes. An
+update request's and an `Update` event's fields stay optional, since absent there means unchanged. A
+`custom_event`'s `Option` fields are required the same way.
 
 ## Field annotations
 
@@ -78,10 +89,10 @@ are for its readers alone.
   creation: it is in the record, the update request, and the `Update` event, not the create request
   (`ReportCategory.hidden`). It takes no other kind's annotation, nor `default = "create"`.
 - `#[message_gen(record(...))]` — The attributes inside go on the record's field alone, not on the
-  requests or events (`Attachment.description`'s `serde(skip_serializing_if = …)`, which would
-  change what a request means). A field the record alone holds (`server_authoritative` without
-  `"mutable"`) may carry such attributes directly; `record(...)` is for a field that is also in a
-  request or an event. A `secret` field refuses it.
+  requests or events (a `serde(skip_serializing_if = …)`, which would change what a request means).
+  A field the record alone holds (`server_authoritative` without `"mutable"`) may carry such
+  attributes directly; `record(...)` is for a field that is also in a request or an event. A
+  `secret` field refuses it.
 
 ## Entity-level annotations
 
@@ -130,6 +141,18 @@ A field of type `T` becomes an `Option<T>`, absent or a value, whose schema take
 is `Some(None)`. The struct reads camelCase and derives `Deserialize`, `ToSchema`, `Default` (a
 patch that changes nothing), and `Clone`; a field's other attributes stay on it. Both it and every
 generated update request implement `aspen_wire::MergePatch`.
+
+## Types the server sends, written by hand
+
+`#[sent]` (`aspen_wire::sent`) gives a hand-written type the server sends (a response, a frame, a
+record held inside one) the records' rule for `Option` fields: each one it always writes is required
+and nullable in the schemas it derives, `ToSchema` and `JsonSchema` alike, as its serde attributes
+decide. A field `skip_serializing_if` or `skip` leaves out, or one `default` says a sender may leave
+out, stays optional, and so does one whose `schema` or `schemars` attributes already say. It goes
+above the type's `#[derive(...)]`. `scripts/check_lockstep.py sent` fails on a type that derives
+`Serialize` and a schema but neither carries `#[sent]` nor is listed there with its reason, so a new
+response cannot leave it out by accident. A response does not leave a field out to save bytes:
+absence always means something.
 
 ## When a body is not generated
 

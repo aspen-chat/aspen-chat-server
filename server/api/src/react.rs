@@ -33,13 +33,16 @@ pub type FrequentEmojiList = Listed<FrequentEmoji>;
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReactionSummary {
+    /// The message reacted to.
     pub message_id: MessageId,
+    /// The emoji: a Unicode emoji in its fully qualified form, or a custom emoji's reference, `<:` and its id and `>`.
     pub emoji: String,
     /// How many people reacted with it.
     pub count: u32,
     /// Whether the caller is one of them.
     pub me: bool,
-    /// The first of them to react, earliest first, at most `app::react::SUMMARY_USERS` (four).
+    /// The first of them to react, earliest first, at most four.
+    // `app::react::SUMMARY_USERS`.
     pub users: Vec<UserId>,
 }
 

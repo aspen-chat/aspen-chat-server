@@ -2273,7 +2273,7 @@ export class RecordStore {
       for (const [id, kept] of this.#warned) {
         this.#touch(`warned:${id}`);
         this.#letGoOfAttachments(kept.message.attachments);
-        this.#letGoOfAttachments(kept.removedAttachments ?? []);
+        this.#letGoOfAttachments(kept.removedAttachments);
       }
       this.#warned.clear();
       for (const messageId of this.#reactions.keys()) {
@@ -2367,7 +2367,13 @@ export class RecordStore {
         this.#touch(`link:${link.id}`);
       }
       for (const kept of included.warnedMessages ?? []) {
-        this.#warned.set(kept.message.id, kept);
+        // A deployment from before `removedAttachments` was always written leaves it out when
+        // none were removed.
+        const older: Partial<Pick<KeptMessage, "removedAttachments">> = kept;
+        this.#warned.set(kept.message.id, {
+          ...kept,
+          removedAttachments: older.removedAttachments ?? [],
+        });
         this.#touch(`warned:${kept.message.id}`);
       }
       for (const category of included.categories ?? []) {
@@ -3773,7 +3779,7 @@ export class RecordStore {
     }
     for (const kept of this.#warned.values()) {
       name(kept.message.attachments);
-      name(kept.removedAttachments ?? []);
+      name(kept.removedAttachments);
     }
     for (const id of this.#letGo) {
       if (

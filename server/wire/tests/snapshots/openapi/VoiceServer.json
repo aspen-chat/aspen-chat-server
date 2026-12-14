@@ -3,7 +3,9 @@
   "description": "A voice server as operators see it.",
   "required": [
     "id",
+    "suspendedUntil",
     "participants",
+    "lastReportAt",
     "natsUser",
     "name",
     "url",
@@ -21,15 +23,20 @@
       "description": "Whether an operator lets it take calls. Changing it lifts any suspension."
     },
     "id": {
-      "$ref": "#/components/schemas/VoiceServerId"
+      "$ref": "#/components/schemas/VoiceServerId",
+      "description": "The voice server's id, which its `voice_server.toml` names too."
     },
     "lastReportAt": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "format": "date-time",
-      "description": "When the server last reported its load; absent until it has reported once."
+      "description": "When the server last reported its load; `null` until it has reported once."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "What operators call it."
     },
     "natsUser": {
       "type": "string",
@@ -41,9 +48,12 @@
       "description": "Participants the server carried at its last report."
     },
     "suspendedUntil": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "format": "date-time",
-      "description": "Until when it takes no new calls because enough distinct people failed to reach it;\nabsent when it is not suspended. It takes calls again on its own after that."
+      "description": "Until when it takes no new calls because enough distinct people failed to reach it;\n`null` when it is not suspended. It takes calls again on its own after that."
     },
     "url": {
       "type": "string",

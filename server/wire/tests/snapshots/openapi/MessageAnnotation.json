@@ -1,12 +1,15 @@
 {
   "type": "object",
+  "description": "What a plugin says about a message: one of each kind per plugin and message, published\nin the message's channel, so whoever may read the message sees it and nobody else does.\nClients draw it from the plugin's catalogue (`GET /plugins`).",
   "required": [
     "id",
     "message",
     "plugin",
     "kind",
     "severity",
-    "label"
+    "label",
+    "detail",
+    "link"
   ],
   "properties": {
     "detail": {
@@ -15,33 +18,41 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/PluginText"
+          "$ref": "#/components/schemas/PluginText",
+          "description": "Its longer text, drawn from the plugin's catalogue; `null` for none."
         }
       ]
     },
     "id": {
-      "$ref": "#/components/schemas/AnnotationId"
+      "$ref": "#/components/schemas/AnnotationId",
+      "description": "The annotation's id."
     },
     "kind": {
-      "type": "string"
+      "type": "string",
+      "description": "Which of the plugin's kinds of annotation it is."
     },
     "label": {
-      "$ref": "#/components/schemas/PluginText"
+      "$ref": "#/components/schemas/PluginText",
+      "description": "Its short text, drawn from the plugin's catalogue."
     },
     "link": {
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "A link it offers; `null` for none."
     },
     "message": {
-      "$ref": "#/components/schemas/MessageId"
+      "$ref": "#/components/schemas/MessageId",
+      "description": "The message it is about."
     },
     "plugin": {
-      "type": "string"
+      "type": "string",
+      "description": "The plugin that made it."
     },
     "severity": {
-      "$ref": "#/components/schemas/Severity"
+      "$ref": "#/components/schemas/Severity",
+      "description": "How much it matters, which decides how it is drawn."
     }
   }
 }

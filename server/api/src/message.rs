@@ -96,7 +96,11 @@ pub type MessageRead = Sideloaded<Message>;
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageWindowRead {
+    /// The window's messages: newest first for `before` and the default window, oldest first for
+    /// `after` and `around`.
     pub data: Vec<Message>,
+    /// The records `include` asked for, by record type; a key is present exactly when it was asked
+    /// for.
     pub included: Included,
     /// Whether the channel holds messages older than these. Always true of an `after` read,
     /// which reads nothing older than its anchor.
@@ -461,10 +465,14 @@ pub struct MessageSearchQuery {
 const DEFAULT_SEARCH_RESULTS: u32 = 25;
 
 /// One page of a search, and how far back it read.
+#[aspen_wire::sent]
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageSearchPage {
+    /// The matches found, newest first.
     pub data: Vec<Message>,
+    /// The records `include` asked for, by record type; a key is present exactly when it was asked
+    /// for.
     pub included: Included,
     /// How far back the search read: every match newer than this, and older than `before`, is
     /// in `data`. Ask for the next page with `before` set to it. Null when nothing is left to

@@ -4,8 +4,12 @@
   "required": [
     "id",
     "html",
+    "author",
     "createdAt",
     "updatedAt",
+    "sentAt",
+    "sentBy",
+    "queuedAt",
     "recipients",
     "subject",
     "body"
@@ -17,24 +21,27 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/UserId"
+          "$ref": "#/components/schemas/UserId",
+          "description": "Who wrote it; `null` once their account is gone."
         }
       ]
     },
     "body": {
       "type": "string",
-      "description": "Markdown, up to 100000 characters."
+      "description": "The mail's text, in Markdown."
     },
     "createdAt": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it was written."
     },
     "html": {
       "type": "string",
       "description": "The body as the mail shows it."
     },
     "id": {
-      "$ref": "#/components/schemas/NewsletterPostId"
+      "$ref": "#/components/schemas/NewsletterPostId",
+      "description": "The post's id."
     },
     "queuedAt": {
       "type": [
@@ -63,17 +70,19 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/UserId"
+          "$ref": "#/components/schemas/UserId",
+          "description": "Who sent it; `null` while it is a draft, and once their account is gone."
         }
       ]
     },
     "subject": {
       "type": "string",
-      "description": "Up to 200 characters."
+      "description": "The mail's subject."
     },
     "updatedAt": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it was last changed."
     }
   }
 }

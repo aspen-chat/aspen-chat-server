@@ -51,18 +51,22 @@ pub enum MessageKind {
     /// started it, its `author`. It has no content of its own.
     MissedCall,
     /// A bot command its `author` invoked, as it was sent (`/name` and its arguments), to the
-    /// bot `commandBot` names (see `app::bot_command`).
+    /// bot `commandBot` names.
+    // See `app::bot_command`.
     Command,
     /// A moderator's warning to the person `warning` names, sent for the deployment's
     /// moderators by the system account in its DM with them: the reviewer's words as
-    /// `content`, about what `warning` holds (see `app::report`).
+    /// `content`, about what `warning` holds.
+    // See `app::report`.
     Warning,
     /// The system message announcing that its `author` joined the community, posted in its
-    /// default channel (see `app::default_channel`). It has no content of its own.
+    /// default channel. It has no content of its own.
+    // See `app::default_channel`.
     MemberJoined,
     /// The system message announcing that the community has become large, posted in its
-    /// default channel by the system account and tagging everyone (see `app::large_community`).
-    /// It has no content of its own; its `growth` says what changed.
+    /// default channel by the system account and tagging everyone. It has no content of its
+    /// own; its `growth` says what changed.
+    // See `app::large_community`.
     CommunityGrew,
 }
 

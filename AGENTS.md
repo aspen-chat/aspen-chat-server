@@ -192,7 +192,10 @@ need no session, and how rate limits count.
   owes a second factor or a verified address may reach take `EnrollingSessionUser`.
 - **Documentation:** every handler has a `#[utoipa::path]` with a `tag` (`api::TAG_*`), explicit
   `params`, and one `responses` entry per status it can return, each error with `body = Problem`.
-  The generated clients' error handling is only as good as these.
+  The generated clients' error handling is only as good as these. Every schema property has a
+  description for API readers (`every_schema_property_is_described`), and a field the server always
+  writes is required and nullable, never left out to save bytes (`#[aspen_wire::sent]`; see The REST
+  API's Absence means something).
 - **Rate limits** cover every endpoint (`app::rate_limit`, `api::rate_limit`, built-ins in
   `server/app/src/rate_limits.toml`), and `429` is documented on every operation for you. An
   endpoint that writes, fans out, fetches from elsewhere, or can be used to guess something gets

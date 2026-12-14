@@ -195,6 +195,7 @@ pub async fn delete_channel(
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ManaSender {
+    /// The sender.
     pub user: aspen_app::UserId,
     /// The mana they spent there in the past hour, in whole mana.
     pub mana: u64,

@@ -14,12 +14,15 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 /// A background job as the preview lists it: never what it was given.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobEntry {
+    /// The job's id.
     pub id: uuid::Uuid,
     /// What it does, by its kind's name.
     pub kind: String,
+    /// How urgent it is, which decides when it runs among others waiting.
     pub class: JobClass,
     /// When it was due, which its age counts from.
     pub due: DateTime<Utc>,
@@ -29,8 +32,9 @@ pub struct JobEntry {
     pub attempts: u32,
     /// Whether it runs on a schedule.
     pub recurring: bool,
-    /// When it was given up, and why; `null` unless it was.
+    /// When it was given up; `null` unless it was.
     pub failed_at: Option<DateTime<Utc>>,
+    /// Why it was given up; `null` unless it was.
     pub error: Option<String>,
 }
 
@@ -54,7 +58,9 @@ impl From<app::jobs::Listed> for JobEntry {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobClassCount {
+    /// The class counted.
     pub class: JobClass,
+    /// How many of its jobs wait, stopping at 1000.
     pub count: u32,
 }
 
@@ -63,11 +69,17 @@ pub struct JobClassCount {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobsOverview {
+    /// The jobs running now.
     pub running: Vec<JobEntry>,
+    /// Jobs waiting to run, by class and then age.
     pub waiting: Vec<JobEntry>,
+    /// The latest jobs given up.
     pub failed: Vec<JobEntry>,
+    /// How many jobs run now, stopping at 1000.
     pub running_count: u32,
+    /// How many jobs wait, by class.
     pub waiting_counts: Vec<JobClassCount>,
+    /// How many jobs were given up, stopping at 1000.
     pub failed_count: u32,
 }
 

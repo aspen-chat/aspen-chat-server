@@ -39,26 +39,31 @@ pub struct VoiceParticipantModerationRequest {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceServerCandidate {
+    /// The voice server, as `POST /voice-servers/{server}/failures` names it.
     pub id: VoiceServerId,
+    /// The name its operator registered it under.
     pub name: String,
+    /// Its base URL; `http` only for a voice server on the deployment's own machine when the deployment itself is not served over HTTPS.
     pub url: String,
 }
 
 /// What a client needs to join a channel's call. The client measures its latency to each
 /// candidate, tries them nearest first, and reports a server that fails to start the session.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceJoinOffer {
+    /// The channel whose call this joins.
     pub channel_id: ChannelId,
     /// The call already in progress on the channel, if any; then `candidates` holds only its
-    /// server, since a call stays where it started.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
+    /// server, since a call stays where it started. `null` when there is none.
     pub session: Option<VoiceSession>,
-    /// At most ten servers, in no particular order.
+    /// In no particular order; at most ten unless the deployment's operator set another limit.
+    // `[voice] candidate_limit` in `aspen.toml`.
     pub candidates: Vec<VoiceServerCandidate>,
     /// Presented to the voice server; good for every candidate until `expiresAt`.
     pub token: String,
+    /// When `token` stops being accepted.
     pub expires_at: DateTime<Utc>,
     /// Whether the caller may send their microphone in this call (Speak). Without it they
     /// join to listen; the voice server refuses a microphone producer.
@@ -93,12 +98,13 @@ pub struct VoiceJoinQuery {
 }
 
 /// The call on a channel, if any, and who is in it.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceChannelState {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
+    /// The call in progress; `null` when there is none.
     pub session: Option<VoiceSession>,
+    /// Who is in the call; empty when there is none.
     pub participants: Vec<VoiceParticipant>,
 }
 

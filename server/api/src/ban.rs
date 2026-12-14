@@ -24,8 +24,8 @@ pub type CommunityBanPage = Page<CommunityBan>;
 #[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommunityBanRequest {
-    /// What the banned person is told when they try to come back; at most
-    /// `app::ban::REASON_MAX_CHARS` characters.
+    /// What the banned person is told when they try to come back; at most 512 characters.
+    // `app::ban::REASON_MAX_CHARS`.
     #[serde(default)]
     pub reason: Option<String>,
     /// How long the ban lasts, in seconds, at least a minute; absent or `null` until lifted.
@@ -42,6 +42,7 @@ pub struct CommunityBanRequest {
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommunityBanOutcome {
+    /// The ban made.
     pub ban: CommunityBan,
     /// How many of the person's messages the ban deleted.
     pub deleted_messages: u32,

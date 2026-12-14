@@ -154,6 +154,23 @@ Every handler carries a `#[utoipa::path]` with a `tag` (the `api::TAG_*` constan
 error status with `body = Problem`. The generated client's typed error handling is only as good as
 these declarations.
 
+Every property of every schema, in the OpenAPI document and the JSON Schemas, has a description
+written for the people who call the API (`///`); pointers into the server's code go in `//` comments
+beside it, and `api::schema`'s `every_schema_property_is_described` fails on a property without one
+or a description that names server code. A request's limits are schema keywords (`maxLength`,
+`maxItems`, and their minimums), set from the constants the server enforces by
+`api::schema::limits`.
+
+## Absence means something
+
+A response never leaves a field out to save bytes. A field the server always writes, `null` or a
+value, is required and nullable in the schemas, so a client's types read `T | null`; a field may be
+absent only where absence says something: a sideload not asked for, a Problem's member RFC 9457
+makes optional, an update event's unchanged field, or a field a deployment that predates it leaves
+out (`#[message_gen(default)]`). `message_gen` marks its records' fields so, and a hand-written type
+the server sends takes `#[aspen_wire::sent]`, which decides the same from its serde attributes;
+`scripts/check_lockstep.py sent` fails on one without it.
+
 ## Rate limits
 
 Rate limits apply to every endpoint (`app::rate_limit`, `api::rate_limit`). Each endpoint's limits

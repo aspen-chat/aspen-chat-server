@@ -302,7 +302,6 @@ function statusOf(status: EngineCallState["status"]): VoiceCallStatus {
 function errorKindOf(kind: EngineCallState["errorKind"]): VoiceCallState["errorKind"] {
   switch (kind) {
     case null:
-    case undefined:
       return null;
     case "offer":
     case "server":
@@ -318,8 +317,6 @@ function errorKindOf(kind: EngineCallState["errorKind"]): VoiceCallState["errorK
 
 function endedReasonOf(reason: EngineCallState["endedReason"]): VoiceCallState["endedReason"] {
   switch (reason) {
-    case undefined:
-      return null;
     case null:
     case "kicked":
     case "accessLost":
@@ -350,7 +347,6 @@ function transferStatusOf(status: EngineTransfer["status"]): TransferStatus {
 function routeOf(route: EngineTransfer["route"]): TransferRoute | null {
   switch (route) {
     case null:
-    case undefined:
       return null;
     case "direct":
     case "relayed":
@@ -363,7 +359,6 @@ function routeOf(route: EngineTransfer["route"]): TransferRoute | null {
 function endedByOf(endedBy: EngineTransfer["endedBy"]): TransferState["endedBy"] {
   switch (endedBy) {
     case null:
-    case undefined:
       return null;
     case "self":
     case "peer":
@@ -374,7 +369,7 @@ function endedByOf(endedBy: EngineTransfer["endedBy"]): TransferState["endedBy"]
 }
 
 function failureOf(failure: EngineCallState["files"]["failure"]): FileFailure | null {
-  if (failure === null || failure === undefined) {
+  if (failure === null) {
     return null;
   }
   switch (failure.command) {

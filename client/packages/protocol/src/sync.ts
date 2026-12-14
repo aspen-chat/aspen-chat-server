@@ -1533,7 +1533,7 @@ export class AspenSync {
     const { channelId, content, attachments, echoToParent, replyTo, tagReplied, kind, target } =
       entry.message;
     if (kind === "edit" || kind === "echo") {
-      if (target !== undefined && target !== null) {
+      if (target !== null) {
         await (kind === "edit" ? this.editMessage(target, content) : this.echoReply(target));
       }
       this.store.forgetHeldMessage(heldId);
@@ -2027,6 +2027,7 @@ export class AspenSync {
         community: community.id,
         user: me,
         sortIndex: this.store.communities().length,
+        nickname: null,
         // The membership's own event, which follows, names the roles the creator was given.
         roles: [],
       });

@@ -74,12 +74,13 @@ pub async fn attachment_for_review(
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentUploadInitRequest {
-    /// At most 255 characters (`app::attachment::MAX_FILE_NAME_CHARS`).
+    /// The file's name, at most 255 characters.
+    // `app::attachment::MAX_FILE_NAME_CHARS`.
     pub file_name: String,
-    /// What the file is, as the uploader's system names it; any type, at most 255 bytes
-    /// (`app::attachment::MAX_MIME_TYPE_BYTES`) of printable ASCII with no commas or quotes.
-    /// Kept on the record and shown by apps; the file is uploaded and served as `contentType`
-    /// on the handle.
+    /// What the file is, as the uploader's system names it; any type, at most 255 bytes of
+    /// printable ASCII with no commas or quotes. Kept on the record and shown by apps; the file
+    /// is uploaded and served as `contentType` on the handle.
+    // `app::attachment::MAX_MIME_TYPE_BYTES`.
     pub mime_type: String,
     /// The file's size in bytes, at most the deployment's `[media] max_attachment_bytes`; the
     /// upload URL accepts exactly this many bytes. Required: a request without it is refused
@@ -87,15 +88,17 @@ pub struct AttachmentUploadInitRequest {
     #[serde(default)]
     #[schema(required = true, nullable = false, value_type = u64)]
     pub byte_size: Option<u64>,
-    /// A picture's size in pixels, both or neither, each at most
-    /// `app::attachment::MAX_PICTURE_SIDE`; a client that measures pictures before sending them
-    /// gives it, so readers can make room for the picture before it loads.
+    /// A picture's width in pixels, at most 100000, given with `height` or not at all; a client
+    /// that measures pictures before sending them gives it, so readers can make room for the
+    /// picture before it loads.
+    // `app::attachment::MAX_PICTURE_SIDE`.
     #[serde(default)]
     pub width: Option<u32>,
+    /// A picture's height in pixels, as `width` is.
     #[serde(default)]
     pub height: Option<u32>,
-    /// What the picture or video shows, at most `app::attachment::DESCRIPTION_MAX_CHARS`
-    /// characters; blank is none.
+    /// What the picture or video shows, at most 1500 characters; blank is none.
+    // `app::attachment::DESCRIPTION_MAX_CHARS`.
     #[serde(default)]
     pub description: Option<String>,
     /// Whether readers' apps hide it until revealed; false when absent.
@@ -108,14 +111,17 @@ pub struct AttachmentUploadInitRequest {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentUploadHandle {
+    /// The attachment's id, which confirming the upload and a message's `attachments` name.
     pub id: AttachmentId,
+    /// Where to `PUT` the file's bytes: a URL signed for this one upload.
     pub upload_url: String,
+    /// When `uploadUrl` stops accepting the upload.
     pub expires_at: DateTime<Utc>,
     /// The `Content-Type` the upload must be sent with, which the URL is signed for: the
     /// declared `mimeType` without its parameters (but a plain text's `charset`) for a kind apps
-    /// show in place (`app::attachment::INLINE_TYPES`), otherwise `application/octet-stream`,
-    /// for a file to be saved. Absent from a deployment
-    /// that predates it, whose URL is signed for the declared `mimeType`.
+    /// show in place, otherwise `application/octet-stream`, for a file to be saved. Absent from
+    /// a deployment that predates it, whose URL is signed for the declared `mimeType`.
+    // The kinds shown in place are `app::attachment::INLINE_TYPES`.
     #[schema(required = false)]
     pub content_type: String,
 }

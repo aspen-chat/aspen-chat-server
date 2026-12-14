@@ -3,7 +3,9 @@
   "description": "A report category as offered: a built-in one by its name in the reader's language, or\nthe deployment's own by the name it was given.",
   "required": [
     "id",
+    "builtin",
     "name",
+    "description",
     "hidden"
   ],
   "properties": {
@@ -23,18 +25,19 @@
         "string",
         "null"
       ],
-      "description": "What it covers, shown beneath its name; at most\n`app::report::CATEGORY_DESCRIPTION_MAX_CHARS` characters, and `null` for none. Only a\ncategory of the deployment's own is described."
+      "description": "What it covers, shown beneath its name; `null` for none. Only a category of the\ndeployment's own is described."
     },
     "hidden": {
       "type": "boolean",
       "description": "Whether it is no longer offered; reports made with it keep it. Other is always\noffered."
     },
     "id": {
-      "$ref": "#/components/schemas/ReportCategoryId"
+      "$ref": "#/components/schemas/ReportCategoryId",
+      "description": "The category's id."
     },
     "name": {
       "type": "string",
-      "description": "1 to `app::report::CATEGORY_NAME_MAX_CHARS` characters, in any language. Only a\ncategory of the deployment's own is renamed."
+      "description": "Its name, from 1 character, in any language. Only a category of the deployment's own\nis renamed."
     }
   }
 }

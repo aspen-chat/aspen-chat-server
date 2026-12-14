@@ -240,7 +240,9 @@ impl Default for Protocol {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Software {
+    /// The software's name.
     pub name: String,
+    /// Its version, as it writes it.
     pub version: String,
 }
 
@@ -348,7 +350,9 @@ pub struct Admission {
     pub users_emigration: bool,
     /// Its users may use this deployment.
     pub users_immigration: bool,
+    /// This deployment's bots may act there.
     pub bots_emigration: bool,
+    /// Its bots may act on this deployment.
     pub bots_immigration: bool,
 }
 

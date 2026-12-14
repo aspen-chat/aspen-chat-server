@@ -101,49 +101,63 @@ pub enum ClientMessage {
         resume_after: Option<u64>,
     },
     /// The user is using the app: send it while they interact with it (pointer, keyboard,
-    /// touch, the window gaining focus), at most once every `ACTIVITY_INTERVAL` seconds, and not
-    /// while they don't. A connected user shows as away once `[presence] away_after_seconds` pass
-    /// without one from any of their devices. Frames closer together than that are ignored.
+    /// touch, the window gaining focus), at most once every 60 seconds, and not while they
+    /// don't. A connected user shows as away once `[presence] away_after_seconds` pass without
+    /// one from any of their devices. Frames closer together than that are ignored.
+    // The 60 seconds are `ACTIVITY_INTERVAL`.
     Activity,
     /// The user is in front of the app on this connection: it is shown and focused, and they
-    /// used it just now. Send it as they use it, at most every `ATTENDING_REFRESH_SECONDS` (15)
-    /// while they go on, and on every `ready` while they are. The connection counts as attended
-    /// for `ATTENDED_FOR_SECONDS` (60) after the last, and while any of a user's connections is,
-    /// no phone of theirs is woken, since what they are using tells them. Closer frames are
-    /// ignored. Nothing answers it.
+    /// used it just now. Send it as they use it, at most every 15 seconds while they go on, and
+    /// on every `ready` while they are. The connection counts as attended for 60 seconds after
+    /// the last, and while any of a user's connections is, no phone of theirs is woken, since
+    /// what they are using tells them. Closer frames are ignored. Nothing answers it.
+    // The seconds are `app::attention::ATTENDING_REFRESH` and `ATTENDED_FOR`.
     Attending,
     /// The user stopped being in front of the app on this connection: it went to the background
     /// or lost focus. A connection that closes says so on its own. Nothing answers it.
     StoppedAttending,
-    /// The user is typing in a channel: send it when they start, again every
-    /// `TYPING_REFRESH_SECONDS` (3) while they go on, and not while they don't. Those who may
-    /// view the channel are told by `ephemeral` frames, and show it for
-    /// `TYPING_EXPIRY_SECONDS` (8) after the last. Taken only where the user may send messages;
-    /// closer frames for one channel, and frames for more than a few channels at once, are
-    /// ignored. Nothing answers it.
+    /// The user is typing in a channel: send it when they start, again every 3 seconds while
+    /// they go on, and not while they don't. Those who may view the channel are told by
+    /// `ephemeral` frames, and show it for 8 seconds after the last. Taken only where the user
+    /// may send messages; closer frames for one channel, and frames for more than a few
+    /// channels at once, are ignored. Nothing answers it.
+    // The seconds are `TYPING_REFRESH_SECONDS` and `TYPING_EXPIRY_SECONDS`.
     #[serde(rename_all = "camelCase")]
-    Typing { channel_id: ChannelId },
+    Typing {
+        /// The channel they are typing in.
+        channel_id: ChannelId,
+    },
     /// The user stopped typing in a channel: they sent the message, emptied the box, or left
     /// it. A connection that closes says so on its own for every channel it was typing in.
     #[serde(rename_all = "camelCase")]
-    StoppedTyping { channel_id: ChannelId },
+    StoppedTyping {
+        /// The channel they stopped typing in.
+        channel_id: ChannelId,
+    },
     /// The channels the client has open where it shows who is typing, a channel's mana, or how
     /// many are online in it, at most eight: it hears typing, mana, and `channelOnline` for
     /// these alone, so send it on every `ready` and whenever they change, an empty list when
     /// none is open. Each replaces the last. Nothing answers it directly.
     #[serde(rename_all = "camelCase")]
-    Viewing { channel_ids: Vec<ChannelId> },
-    /// The users whose presence the client shows, at most `MAX_WATCHED_PRESENCE` (500), the
-    /// most wanted first: it is told by `ephemeral` `presence` frames of each change to them,
-    /// gathered for up to `PRESENCE_WINDOW_MILLIS`. Send it on every `ready` and whenever they
+    Viewing {
+        /// The channels open, at most eight; an empty list when none is.
+        channel_ids: Vec<ChannelId>,
+    },
+    /// The users whose presence the client shows, at most 500, the most wanted first: it is
+    /// told by `ephemeral` `presence` frames of each change to them, gathered for up to a
+    /// second. Send it on every `ready` and whenever they
     /// change. Each replaces the last, and the server takes up at most one per window, saying
     /// so with an `ephemeral` `presenceWatching` frame. The users of a connection's first are
     /// told only of changes: read them whole with `GET /users/statuses` once `presenceWatching`
     /// answers it, so that whatever changes after the read is told. Users a later one adds are
     /// told as they are now, then of each change. A list the server was too busy to hear is
     /// never answered: send it again.
+    // The 500 is `MAX_WATCHED_PRESENCE`, the second `PRESENCE_WINDOW_MILLIS`.
     #[serde(rename_all = "camelCase")]
-    WatchPresence { user_ids: Vec<UserId> },
+    WatchPresence {
+        /// The users, the most wanted first, at most 500; a longer list is cut to its first 500.
+        user_ids: Vec<UserId>,
+    },
 }
 
 /// The least time between two `activity` frames that count; clients send them at most this
@@ -182,9 +196,10 @@ pub enum EventStreamErrorCode {
     /// The client's network address already holds as many event streams on this server as it
     /// may before they identify (`[limits] max_event_streams_per_address`). Close code 4429.
     TooManyStreamsFromAddress,
-    /// The server is taking on no more streams for now (`app::stream_admission`): so many
-    /// connect at once that it serves those already connected first. Close code 1013. The client
-    /// tries again no sooner than `retryAfterSeconds`, spreading its return over as long again.
+    /// The server is taking on no more streams for now: so many connect at once that it serves
+    /// those already connected first. Close code 1013. The client tries again no sooner than
+    /// `retryAfterSeconds`, spreading its return over as long again.
+    // See `app::stream_admission`.
     ServerBusy,
     /// The account opened streams faster than the event stream's limits per user allow
     /// (`[rate_limits]`). Close code 4429. The client tries again no sooner than
@@ -233,6 +248,7 @@ impl EventStreamErrorCode {
 }
 
 /// Frames the server sends.
+#[aspen_wire::sent]
 #[derive(Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ServerMessage<'a> {
@@ -240,6 +256,7 @@ pub enum ServerMessage<'a> {
     /// events.
     #[serde(rename_all = "camelCase")]
     Ready {
+        /// The signed-in user the stream is for.
         user_id: UserId,
         /// `true` when `resumeAfter` was honoured and every event since it will be replayed.
         /// `false` on a first connection, or when the requested position has already left the
@@ -264,28 +281,28 @@ pub enum ServerMessage<'a> {
         catch_up_follows: bool,
         /// The build of the web client this server serves, as that build names itself. A web
         /// client this deployment served that is of another build is out of date, and reloads:
-        /// the files it would load later may be gone. Absent when the web client names none. A
+        /// the files it would load later may be gone. `null` when the web client names none. A
         /// client served from elsewhere (the desktop and mobile apps, or a web client signed in
         /// here from another deployment) has nothing to compare it with.
-        #[serde(skip_serializing_if = "Option::is_none")]
         web_client_build: Option<String>,
         /// This API server's clock as the frame is written. A client keeps the difference
         /// from its own clock at receipt, and judges by it every time this deployment stamped
         /// (a ring's `until`, a token's expiry, `replayedSince`), so a device whose clock is
-        /// wrong does not misjudge them. A client whose `ready` lacks it takes the two clocks
-        /// to agree.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        server_time: Option<chrono::DateTime<chrono::Utc>>,
+        /// wrong does not misjudge them.
+        server_time: chrono::DateTime<chrono::Utc>,
     },
     /// One server event. `sequence` increases monotonically within a connection and is what
     /// the client hands back as `resumeAfter`.
     #[serde(rename_all = "camelCase")]
     Event {
+        /// The event's position in the stream, increasing within a connection; hand back the
+        /// last one processed as `resumeAfter`.
         sequence: u64,
         /// The same for every copy of an event: an event about a user goes to each community
-        /// they share with the reader, and this is how the reader keeps one.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// they share with the reader, and this is how the reader keeps one. `null` for an
+        /// event published without one, which is told apart from others by `sequence` alone.
         event_id: Option<&'a str>,
+        /// The event.
         #[schemars(with = "ServerEvent")]
         event: &'a RawValue,
     },
@@ -295,6 +312,7 @@ pub enum ServerMessage<'a> {
     /// Something that happens and is never kept: no sequence, never replayed on resuming, and
     /// lost with the connection. A client that loses its connection forgets what these told it.
     Ephemeral {
+        /// What happened.
         #[schemars(with = "EphemeralEvent")]
         event: &'a RawValue,
     },
@@ -302,12 +320,12 @@ pub enum ServerMessage<'a> {
     /// authentication failure. Never sent for an orderly shutdown.
     #[serde(rename_all = "camelCase")]
     Error {
+        /// Why the connection closes, which the close code sent with it also says.
         code: EventStreamErrorCode,
         /// Localized explanation suitable for display.
         detail: Cow<'a, str>,
         /// For `serverBusy` and `rateLimited`, the least number of seconds to wait before
-        /// connecting again.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// connecting again; `null` for every other code.
         retry_after_seconds: Option<u64>,
     },
 }
@@ -317,7 +335,9 @@ pub enum ServerMessage<'a> {
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 pub struct EventStreamProtocol {
+    /// Every frame a client may send.
     pub client: ClientMessage,
+    /// Every frame the server sends.
     pub server: ServerMessage<'static>,
 }
 
@@ -515,7 +535,7 @@ async fn handle_socket_conn(
         replayed_since: subscription.replayed_since,
         catch_up_follows: true,
         web_client_build: crate::web_client::build(&state.config).await,
-        server_time: Some(chrono::Utc::now()),
+        server_time: chrono::Utc::now(),
     };
     if let Err(e) = send_json(&mut socket, &ready).await {
         log_send_error(&e);
@@ -1070,7 +1090,11 @@ mod tests {
             event_id: None,
             event: &event,
         };
-        assert!(!serde_json::to_string(&frame).unwrap().contains("eventId"));
+        assert!(
+            serde_json::to_string(&frame)
+                .unwrap()
+                .contains(r#""eventId":null"#)
+        );
     }
 
     #[test]
@@ -1106,6 +1130,9 @@ mod tests {
     #[test]
     fn ready_says_what_the_replay_vouches_for_and_caught_up_ends_it() {
         let user = aspen_app::UserId::new();
+        let since = chrono::DateTime::parse_from_rfc3339("2026-10-29T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
         let ready = ServerMessage::Ready {
             user_id: user,
             resumed: false,
@@ -1113,18 +1140,15 @@ mod tests {
             replayed_since: None,
             catch_up_follows: true,
             web_client_build: None,
-            server_time: None,
+            server_time: since,
         };
         assert_eq!(
             serde_json::to_string(&ready).unwrap(),
             format!(
-                r#"{{"type":"ready","userId":"{}","resumed":false,"replayComplete":true,"replayedSince":null,"catchUpFollows":true}}"#,
+                r#"{{"type":"ready","userId":"{}","resumed":false,"replayComplete":true,"replayedSince":null,"catchUpFollows":true,"webClientBuild":null,"serverTime":"2026-10-29T12:00:00Z"}}"#,
                 user.0
             )
         );
-        let since = chrono::DateTime::parse_from_rfc3339("2026-10-29T12:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
         let short = ServerMessage::Ready {
             user_id: user,
             resumed: false,
@@ -1132,7 +1156,7 @@ mod tests {
             replayed_since: Some(since),
             catch_up_follows: true,
             web_client_build: None,
-            server_time: Some(since + chrono::Duration::milliseconds(61_250)),
+            server_time: since + chrono::Duration::milliseconds(61_250),
         };
         let json: serde_json::Value = serde_json::to_value(&short).unwrap();
         assert_eq!(json["replayComplete"], false);
