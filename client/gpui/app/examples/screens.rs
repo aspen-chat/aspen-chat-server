@@ -8,11 +8,15 @@
 mod support;
 
 use aspen_client_core::i18n::tr;
-use aspen_client_io::Io;
+use aspen_client_core::net::{MemoryStorage, Storage, VaultBackend, VaultRead};
+use aspen_client_io::{Io, Profile};
 use aspen_gpui::Root;
+use futures::future::LocalBoxFuture;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -38,13 +42,40 @@ fn main() {
         gpui_kit::init(cx);
         aspen_gpui::fonts::install(cx).unwrap();
     });
-    let window = cx
-        .open_window(size(px(1100.), px(720.)), |window, cx| {
-            let root = cx.new(|cx| Root::new(io.clone(), window, cx));
-            cx.new(|cx| base::Root::new(root, window, cx))
-        })
-        .unwrap()
-        .into();
+    // Nothing is kept past the drive: no keyring, no files. A second window over the same
+    // storage and vault stands for the app opened again.
+    let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::default());
+    let kept = Rc::new(Kept::default());
+    let refusing = |cx: &mut HeadlessAppContext| {
+        let profile = Profile {
+            storage: Rc::new(MemoryStorage::default()),
+            vault: Some(Rc::new(Refusing)),
+            page_origin: None,
+        };
+        open(cx, &io, profile)
+    };
+    let window = refusing(&mut cx);
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::saved_sign_ins::continue_without_saving())
+            .is_some()
+    });
+    save(&mut cx, window, &directory, "saved-sign-ins-unavailable");
+    click_label(
+        &mut cx,
+        window,
+        &tr::saved_sign_ins::continue_without_saving(),
+    );
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::sign_in()).is_some()
+    });
+
+    let profile = Profile {
+        storage: storage.clone(),
+        vault: Some(kept.clone()),
+        page_origin: None,
+    };
+    let window = open(&mut cx, &io, profile);
     settle(&mut cx, window, |_| true);
     save(&mut cx, window, &directory, "sign-in");
 
@@ -59,15 +90,69 @@ fn main() {
     });
     save(&mut cx, window, &directory, "home");
 
-    cx.update_window(window, |_, window, cx| {
-        let sign_out = window.find_by_label(&tr::sign_out());
-        click(window, &sign_out, cx);
-    })
-    .unwrap();
+    let profile = Profile {
+        storage: storage.clone(),
+        vault: Some(kept.clone()),
+        page_origin: None,
+    };
+    let window = open(&mut cx, &io, profile);
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::sign_out()).is_some()
+    });
+    save(&mut cx, window, &directory, "reopened");
+
+    click_label(&mut cx, window, &tr::sign_out());
     settle(&mut cx, window, |window| {
         window.try_find_by_label(&tr::sign_in()).is_some()
     });
     save(&mut cx, window, &directory, "signed-out");
+}
+
+/// Opens a window of the app over `profile`.
+fn open(cx: &mut HeadlessAppContext, io: &Io, profile: Profile) -> AnyWindowHandle {
+    cx.open_window(size(px(1100.), px(720.)), |window, cx| {
+        let root = cx.new(|cx| Root::new(io.clone(), profile, window, cx));
+        cx.new(|cx| base::Root::new(root, window, cx))
+    })
+    .unwrap()
+    .into()
+}
+
+/// Saved sign-ins kept in memory, read by every window opened over it.
+#[derive(Default)]
+struct Kept(RefCell<Option<String>>);
+
+impl VaultBackend for Kept {
+    fn read(&self) -> LocalBoxFuture<'static, VaultRead> {
+        let read = VaultRead::Ok(self.0.borrow().clone());
+        Box::pin(async move { read })
+    }
+
+    fn write(&self, contents: String) -> LocalBoxFuture<'static, bool> {
+        *self.0.borrow_mut() = Some(contents);
+        Box::pin(async { true })
+    }
+}
+
+/// A device with no secure storage.
+struct Refusing;
+
+impl VaultBackend for Refusing {
+    fn read(&self) -> LocalBoxFuture<'static, VaultRead> {
+        Box::pin(async { VaultRead::Unavailable })
+    }
+
+    fn write(&self, _: String) -> LocalBoxFuture<'static, bool> {
+        Box::pin(async { false })
+    }
+}
+
+fn click_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    cx.update_window(window, |_, window, cx| {
+        let element = window.find_by_label(label);
+        click(window, &element, cx);
+    })
+    .unwrap();
 }
 
 /// Focuses the input labelled `label` and types `text` into it.

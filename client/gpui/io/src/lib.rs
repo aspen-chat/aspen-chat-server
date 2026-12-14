@@ -7,6 +7,8 @@
 mod native;
 #[cfg(not(target_family = "wasm"))]
 pub use native::Io;
+#[cfg(not(target_family = "wasm"))]
+pub mod native_profile;
 #[cfg(target_family = "wasm")]
 mod web;
 #[cfg(target_family = "wasm")]
@@ -15,3 +17,15 @@ pub use web::Io;
 /// The most of an answer's body that is read; past it the request fails. Nothing the API answers
 /// comes near it, so only a broken or hostile server is cut off.
 const MAX_ANSWER_BYTES: usize = 32 << 20;
+
+/// What the app keeps between runs, as this platform keeps it.
+pub struct Profile {
+    /// What is no secret: the server last signed in to, device credentials.
+    pub storage: std::rc::Rc<dyn aspen_client_core::net::Storage>,
+    /// Where saved sign-ins are kept encrypted by the system, opened before any client is made.
+    /// `None` in a browser tab, which has no key of the system's and keeps them in `storage`.
+    pub vault: Option<std::rc::Rc<dyn aspen_client_core::net::VaultBackend>>,
+    /// The origin of the page the app runs in, in a browser tab: the one deployment it signs in
+    /// to, since its code is that deployment's.
+    pub page_origin: Option<String>,
+}

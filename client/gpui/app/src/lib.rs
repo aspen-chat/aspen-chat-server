@@ -5,6 +5,7 @@ mod failure;
 pub mod fonts;
 mod home;
 mod root;
+mod saved;
 mod sign_in;
 
 pub use root::Root;

@@ -1,0 +1,144 @@
+use super::device::DeviceCredentialStore;
+use super::session::{Session, SessionStore};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+/// What an install keeps that is no secret, by key, as web storage keeps it for the TypeScript
+/// client and under the same keys: the server last signed in to, device credentials, the list of
+/// accounts. A failure to keep something is logged by the store and costs only the remembering.
+pub trait Storage {
+    fn get(&self, key: &str) -> Option<String>;
+    fn set(&self, key: &str, value: &str);
+    fn remove(&self, key: &str);
+}
+
+/// A [`Storage`] that keeps nothing past this run.
+#[derive(Default)]
+pub struct MemoryStorage(RefCell<BTreeMap<String, String>>);
+
+impl Storage for MemoryStorage {
+    fn get(&self, key: &str) -> Option<String> {
+        self.0.borrow().get(key).cloned()
+    }
+
+    fn set(&self, key: &str, value: &str) {
+        self.0.borrow_mut().insert(key.to_owned(), value.to_owned());
+    }
+
+    fn remove(&self, key: &str) {
+        self.0.borrow_mut().remove(key);
+    }
+}
+
+/// The key the server an install last signed in to is remembered under. The TypeScript client's
+/// `SERVER_URL_KEY`.
+pub const SERVER_URL_KEY: &str = "aspen.serverUrl";
+
+/// The device credential of the deployment at `host` (its URL's host and port), in a
+/// [`Storage`], under the key the TypeScript client keeps it by.
+pub struct StorageDeviceCredentialStore {
+    storage: Rc<dyn Storage>,
+    key: String,
+}
+
+impl StorageDeviceCredentialStore {
+    pub fn new(storage: Rc<dyn Storage>, base_url: &url::Url) -> Self {
+        let host = match base_url.port() {
+            Some(port) => format!("{}:{port}", base_url.host_str().unwrap_or_default()),
+            None => base_url.host_str().unwrap_or_default().to_owned(),
+        };
+        StorageDeviceCredentialStore {
+            storage,
+            key: format!("aspen.device.{host}"),
+        }
+    }
+}
+
+impl DeviceCredentialStore for StorageDeviceCredentialStore {
+    fn load(&self) -> Option<String> {
+        self.storage.get(&self.key)
+    }
+
+    fn save(&self, credential: &str) {
+        self.storage.set(&self.key, credential);
+    }
+}
+
+/// A session kept in a [`Storage`] as JSON under `key`, where nothing encrypts it: a browser
+/// tab's, which has no key of the system's. The TypeScript client's `WebStorageSessionStore`, so
+/// either reads what the other kept on the same origin. What is kept that is not a session reads
+/// as none.
+pub struct StorageSessionStore {
+    storage: Rc<dyn Storage>,
+    key: String,
+}
+
+impl StorageSessionStore {
+    pub fn new(storage: Rc<dyn Storage>, key: &str) -> Self {
+        StorageSessionStore {
+            storage,
+            key: key.to_owned(),
+        }
+    }
+}
+
+impl SessionStore for StorageSessionStore {
+    fn load(&self) -> Option<Session> {
+        serde_json::from_str(&self.storage.get(&self.key)?).ok()
+    }
+
+    fn save(&self, session: &Session) {
+        let json = serde_json::to_string(session).expect("a session serializes");
+        self.storage.set(&self.key, &json);
+    }
+
+    fn clear(&self) {
+        self.storage.remove(&self.key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_round_trips_and_what_is_not_one_reads_as_none() {
+        let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::default());
+        let store = StorageSessionStore::new(storage.clone(), "aspen.session");
+        assert_eq!(store.load(), None);
+        let session: Session = serde_json::from_value(serde_json::json!({
+            "userId": "0190f0a0-0000-7000-8000-000000000001",
+            "refreshToken": "r",
+            "sessionToken": "s",
+            "sessionTokenExpires": "2030-01-01T00:00:00Z",
+        }))
+        .unwrap();
+        store.save(&session);
+        assert_eq!(store.load(), Some(session));
+        storage.set("aspen.session", "{not json");
+        assert_eq!(store.load(), None);
+        storage.set("aspen.session", r#"{"userId":"u"}"#);
+        assert_eq!(store.load(), None);
+        store.clear();
+        assert_eq!(storage.get("aspen.session"), None);
+    }
+
+    #[test]
+    fn a_device_credential_is_kept_by_host_and_port_as_the_typescript_client_keeps_it() {
+        let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::default());
+        for (url, key) in [
+            ("https://chat.example.org/", "aspen.device.chat.example.org"),
+            (
+                "https://chat.example.org:443/",
+                "aspen.device.chat.example.org",
+            ),
+            ("http://127.0.0.1:18640/", "aspen.device.127.0.0.1:18640"),
+            ("http://[::1]:8000/", "aspen.device.[::1]:8000"),
+        ] {
+            let store = StorageDeviceCredentialStore::new(storage.clone(), &url.parse().unwrap());
+            store.save("credential");
+            assert_eq!(storage.get(key).as_deref(), Some("credential"), "{url}");
+        }
+    }
+}

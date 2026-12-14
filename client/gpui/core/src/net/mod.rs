@@ -12,7 +12,9 @@ mod clock;
 mod device;
 mod problem;
 mod session;
+mod storage;
 pub mod stream;
+mod vault;
 
 pub use client::{
     Client, ClientOptions, LoginOutcome, RATE_LIMIT_RETRY_MAX, SessionListener, Subscription,
@@ -26,6 +28,10 @@ pub use device::{
 };
 pub use problem::{Code, Error, Problem};
 pub use session::{MemorySessionStore, Session, SessionStore};
+pub use storage::{
+    MemoryStorage, SERVER_URL_KEY, Storage, StorageDeviceCredentialStore, StorageSessionStore,
+};
+pub use vault::{SESSION_KEY, SessionVault, Spawn, VaultBackend, VaultOpening, VaultRead};
 
 pub use aspen_client_api::Method;
 use futures::future::LocalBoxFuture;

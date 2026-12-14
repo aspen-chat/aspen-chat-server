@@ -31,6 +31,57 @@ impl Io {
     pub fn solver(&self) -> Rc<dyn aspen_client_core::net::PuzzleSolver> {
         Rc::new(aspen_client_core::net::SlicedSolver(Rc::new(self.clone())))
     }
+
+    /// The page's `localStorage`, which keeps sessions too, and the page's origin.
+    pub fn profile(&self) -> Result<crate::Profile, String> {
+        let window = window()?;
+        let origin = window.location().origin().map_err(said)?;
+        let storage = match window.local_storage() {
+            Ok(Some(storage)) => Some(storage),
+            Ok(None) => None,
+            Err(error) => {
+                log::error!("localStorage: {}", said(error));
+                None
+            }
+        };
+        let storage: Rc<dyn aspen_client_core::net::Storage> = match storage {
+            Some(storage) => Rc::new(LocalStorage(storage)),
+            None => {
+                log::error!("this page has no localStorage; nothing is remembered past it");
+                Rc::new(aspen_client_core::net::MemoryStorage::default())
+            }
+        };
+        Ok(crate::Profile {
+            storage,
+            vault: None,
+            page_origin: Some(origin),
+        })
+    }
+}
+
+/// The page's `localStorage`. A refusal to keep something (storage full, blocked) is logged and
+/// costs only the remembering.
+struct LocalStorage(web_sys::Storage);
+
+impl aspen_client_core::net::Storage for LocalStorage {
+    fn get(&self, key: &str) -> Option<String> {
+        self.0.get_item(key).unwrap_or_else(|error| {
+            log::error!("localStorage {key}: {}", said(error));
+            None
+        })
+    }
+
+    fn set(&self, key: &str, value: &str) {
+        if let Err(error) = self.0.set_item(key, value) {
+            log::error!("localStorage {key}: {}", said(error));
+        }
+    }
+
+    fn remove(&self, key: &str) {
+        if let Err(error) = self.0.remove_item(key) {
+            log::error!("localStorage {key}: {}", said(error));
+        }
+    }
 }
 
 fn window() -> Result<web_sys::Window, String> {

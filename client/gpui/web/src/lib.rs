@@ -18,6 +18,13 @@ mod start {
                 return;
             }
         };
+        let profile = match io.profile() {
+            Ok(profile) => profile,
+            Err(error) => {
+                log::error!("{error}");
+                return;
+            }
+        };
         gpui_kit::platform::single_threaded_web()
             .with_assets(gpui_kit::assets::Assets::default())
             .run(move |cx| {
@@ -27,7 +34,7 @@ mod start {
                     return;
                 }
                 gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
-                    cx.new(|cx| aspen_gpui::Root::new(io, window, cx))
+                    cx.new(|cx| aspen_gpui::Root::new(io, profile, window, cx))
                 })
                 .detach_and_log_err(cx);
             });

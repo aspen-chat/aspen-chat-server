@@ -69,6 +69,33 @@ impl Io {
     }
 }
 
+impl Io {
+    /// The app's data directory, its storage, and its saved sign-ins under the system's keyring.
+    pub fn profile(&self) -> Result<crate::Profile, String> {
+        use crate::native_profile::{FileStorage, FileVault, SystemKeyring, data_dir};
+        let dir = data_dir()?;
+        Ok(crate::Profile {
+            storage: std::rc::Rc::new(FileStorage::open(&dir)),
+            vault: Some(std::rc::Rc::new(FileVault::new(
+                self.clone(),
+                &dir,
+                SystemKeyring::new(),
+            ))),
+            page_origin: None,
+        })
+    }
+
+    /// Runs `work` on the runtime's threads for blocking work (the keyring, files); the future
+    /// answers once it has, or `None` if it panicked.
+    pub(crate) fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> impl Future<Output = Option<T>> + 'static {
+        let task = self.runtime.spawn_blocking(work);
+        async move { task.await.ok() }
+    }
+}
+
 struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
 
 impl<T> Drop for AbortOnDrop<T> {

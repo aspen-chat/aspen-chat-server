@@ -12,6 +12,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let profile = match io.profile() {
+        Ok(profile) => profile,
+        Err(error) => {
+            log::error!("{error}");
+            std::process::exit(1);
+        }
+    };
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
@@ -26,7 +33,7 @@ fn main() {
                 ..Default::default()
             };
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| aspen_gpui::Root::new(io, window, cx))
+                cx.new(|cx| aspen_gpui::Root::new(io, profile, window, cx))
             })
             .detach_and_log_err(cx);
             cx.activate(true);

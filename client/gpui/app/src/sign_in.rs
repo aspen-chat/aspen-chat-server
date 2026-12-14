@@ -1,21 +1,14 @@
 use crate::failure::failure_text;
+use crate::saved::{LOOPBACK_PLAIN_TEXT, Saved};
 use aspen_client_api::{SecondFactorMethod, TypedSecondFactor};
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{
-    Client, ClientOptions, LoginOutcome, MemoryDeviceCredentialStore, MemorySessionStore,
-    ServerAddressError, normalize_server_url,
-};
-use aspen_client_io::Io;
+use aspen_client_core::net::{Client, LoginOutcome, ServerAddressError, normalize_server_url};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
 use gpui_kit::*;
-use std::rc::Rc;
-
-/// Whether plain `http:` may reach this machine's own addresses: in a development build alone,
-/// whose server runs there.
-const LOOPBACK_PLAIN_TEXT: bool = cfg!(debug_assertions);
 
 /// Told once the session is stored.
 pub struct SignedIn(pub Client);
@@ -23,7 +16,7 @@ pub struct SignedIn(pub Client);
 /// Signing in to a deployment with a username and password, then a second factor when the
 /// account has two-factor sign-in on. The TypeScript client's `ServerForm` and `LoginForm`.
 pub struct SignIn {
-    io: Io,
+    saved: Saved,
     server: Entity<InputState>,
     username: Entity<InputState>,
     password: Entity<InputState>,
@@ -49,8 +42,15 @@ enum Step {
 impl EventEmitter<SignedIn> for SignIn {}
 
 impl SignIn {
-    pub fn new(io: Io, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let server = cx.new(|cx| InputState::new(window, cx).placeholder(tr::server_placeholder()));
+    /// Starts on the server the app starts on, which in a browser tab is the page's and is not
+    /// shown, since there is none to choose.
+    pub fn new(saved: Saved, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let starting = saved.starting_server().unwrap_or_default();
+        let server = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr::server_placeholder())
+                .default_value(starting.clone())
+        });
         let username = cx.new(|cx| InputState::new(window, cx));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let code = cx.new(|cx| InputState::new(window, cx));
@@ -64,9 +64,14 @@ impl SignIn {
                 })
             })
             .collect();
-        server.update(cx, |server, cx| server.focus(window, cx));
+        let first = if saved.server_is_fixed() || !starting.is_empty() {
+            &username
+        } else {
+            &server
+        };
+        first.update(cx, |first, cx| first.focus(window, cx));
         SignIn {
-            io,
+            saved,
             server,
             username,
             password,
@@ -120,17 +125,7 @@ impl SignIn {
                 return;
             }
         };
-        let client = Client::new(ClientOptions {
-            base_url: origin,
-            loopback_plain_text: LOOPBACK_PLAIN_TEXT,
-            transport: Rc::new(self.io.clone()),
-            runtime: Rc::new(self.io.clone()),
-            sessions: Box::new(MemorySessionStore::default()),
-            devices: Box::new(MemoryDeviceCredentialStore::default()),
-            clock: None,
-            solver: self.io.solver(),
-        })
-        .expect("a normalized address is one the client takes");
+        let client = self.saved.client(origin);
         let username = self.username.read(cx).value().to_string();
         let password = self.password.read(cx).value().to_string();
         self.run(cx, async move {
@@ -154,7 +149,10 @@ impl SignIn {
             let _ = this.update(cx, |this, cx| {
                 this.pending = false;
                 match outcome {
-                    Ok(LoginOutcome::SignedIn(_)) => cx.emit(SignedIn(client)),
+                    Ok(LoginOutcome::SignedIn(_)) => {
+                        this.saved.remember_server(client.base_url());
+                        cx.emit(SignedIn(client))
+                    }
                     Ok(LoginOutcome::SecondFactorRequired { ticket, methods }) => {
                         let method = if methods.contains(&SecondFactorMethod::Totp) {
                             TypedSecondFactor::Totp
@@ -210,7 +208,9 @@ impl Render for SignIn {
             Step::Password => v_flex()
                 .gap_4()
                 .child(div().text_2xl().child(tr::login_heading()))
-                .child(field(tr::server_label(), &self.server))
+                .when(!self.saved.server_is_fixed(), |form| {
+                    form.child(field(tr::server_label(), &self.server))
+                })
                 .child(field(tr::username_label(), &self.username))
                 .child(field(tr::password_label(), &self.password))
                 .child(
