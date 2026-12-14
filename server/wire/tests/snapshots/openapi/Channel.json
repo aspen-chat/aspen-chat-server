@@ -9,9 +9,9 @@
     "lastReplyAt",
     "recipients",
     "parentCategory",
-    "community",
     "name",
     "sortIndex",
+    "community",
     "ty",
     "pluginType"
   ],

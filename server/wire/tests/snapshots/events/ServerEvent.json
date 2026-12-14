@@ -2079,14 +2079,6 @@
         {
           "type": "object",
           "properties": {
-            "community": {
-              "description": "The community it is in; `null` for a DM.",
-              "type": [
-                "string",
-                "null"
-              ],
-              "format": "uuid"
-            },
             "id": {
               "description": "The channel's id.",
               "type": "string",

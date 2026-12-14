@@ -1,17 +1,6 @@
 {
   "type": "object",
   "properties": {
-    "community": {
-      "oneOf": [
-        {
-          "type": "null"
-        },
-        {
-          "$ref": "#/components/schemas/CommunityId",
-          "description": "The community it is in; `null` for a DM."
-        }
-      ]
-    },
     "manaMax": {
       "type": [
         "integer",
