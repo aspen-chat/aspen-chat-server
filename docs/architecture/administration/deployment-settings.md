@@ -35,11 +35,11 @@ The profile is a display name and an icon.
 held once in `aspen_wire::limits::LIMITS`, which the server enforces through the constants each
 module reads from it (`scripts/check_lockstep.py limits-enforced` fails on a field nothing reads),
 which `openapi.yaml`'s request schemas carry as keywords (`maxLength` and the like, set by
-`api::schema::limits`), and which clients hold their forms and uploads to rather than keeping copies, since each deployment
-may run another version. The client reads them with the profile (`AspenClient.limits`), and again
-whenever its sync reads its state whole. They are fixed by the server's build, so they change only
-when a deployment is upgraded; until a client reads them again, the server refuses what the new ones
-refuse, as it would anything past a limit.
+`api::schema::limits`), and which clients hold their forms and uploads to rather than keeping
+copies, since each deployment may run another version. The client reads them with the profile
+(`AspenClient.limits`), and again whenever its sync reads its state whole. They are fixed by the
+server's build, so they change only when a deployment is upgraded; until a client reads them again,
+the server refuses what the new ones refuse, as it would anything past a limit.
 
 ## Endpoints
 
