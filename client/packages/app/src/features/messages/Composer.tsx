@@ -585,8 +585,8 @@ function MessageBox({ channelId, placeholder, echoTarget, startsThreadOf }: Comp
 
   /**
    * Whether `text` written in place of `replaced` characters would take the message past the
-   * deployment's `messageChars`, and so is to be attached as a file instead, so it can still be sent
-   * whole. Where the caller may not attach files, or the message carries all it may, it is
+   * deployment's `messageChars`, and so is to be attached as a file instead, so it can still be
+   * sent whole. Where the caller may not attach files, or the message carries all it may, it is
    * written in and the length note says it is too long.
    */
   function attachesAsFile(text: string, replaced: string): boolean {

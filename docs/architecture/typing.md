@@ -46,7 +46,8 @@ A client also says which channels it has open for typing, with a `viewing` frame
 {"type":"viewing","channelIds":[…]}
 ```
 
-- It names at most `event_feed::MAX_VIEWING` (eight) channels.
+- It names at most `event_feed::MAX_VIEWING` (eight) channels, which `GET /deployment` gives clients
+  as `limits.viewingChannels`; a longer list is cut to its first eight.
 - The client sends one on every `ready`, and whenever the channels showing typing change.
 - Each replaces the last. The connection's shard keeps the set (`Subscription::viewing`).
 - A connection takes at most one a second (`event_stream::VIEWING_EVERY`). One sent sooner waits

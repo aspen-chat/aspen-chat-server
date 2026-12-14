@@ -2,7 +2,8 @@
 //! constant its module names after it (`app::message::MAX_CONTENT_CHARS` is
 //! `LIMITS.message_chars`), and `GET /deployment` serves them all as its `limits`, which clients
 //! read per deployment rather than keep copies of. A limit added to what a request may carry is a
-//! field here, read where it is enforced.
+//! field here, read where it is enforced; `scripts/check_lockstep.py limits-enforced` fails on a
+//! field nothing reads.
 //!
 //! Characters are Unicode scalar values. Limits on totals a record accumulates (roles in a
 //! community, pins in a channel) and the clamps on how much one read returns are not here: a
@@ -47,6 +48,10 @@ pub struct Limits {
     pub attachment_description_chars: u32,
     /// The longest name of a file, in characters.
     pub attachment_file_name_chars: u32,
+    /// The longest media type a file may be declared as, in bytes.
+    pub attachment_media_type_bytes: u32,
+    /// The largest side a picture's stated size may give, in pixels.
+    pub attachment_picture_side: u32,
     /// How soon a message may be scheduled to be sent, at the least, in seconds from now.
     pub scheduled_min_ahead_seconds: u32,
     /// How far ahead a message may be scheduled to be sent, at the most, in seconds from now.
@@ -100,6 +105,8 @@ pub struct Limits {
     /// The longest a chosen presence (away, do not disturb, invisible) that ends may last, in
     /// seconds.
     pub presence_override_max_seconds: u32,
+    /// The longest push endpoint a device may subscribe with, in bytes.
+    pub push_endpoint_bytes: u32,
 
     /// The longest explanation a report may give, in characters.
     pub report_explanation_chars: u32,
@@ -130,6 +137,8 @@ pub struct Limits {
     pub federation_note_chars: u32,
     /// The longest name of an identity provider, in characters.
     pub identity_provider_name_chars: u32,
+    /// The longest issuer, client id, or client secret of an identity provider, in characters.
+    pub identity_provider_setting_chars: u32,
     /// The longest search of the dashboard's directories, in characters.
     pub directory_search_chars: u32,
     /// The smallest an in-memory NATS stream may be set to, in MiB.
@@ -160,6 +169,9 @@ pub struct Limits {
     /// The most users one event stream connection may watch the presence of; a longer list is
     /// cut to this many, the first kept.
     pub watched_presence: u32,
+    /// The most channels one event stream connection may say it has open (`viewing`); a longer
+    /// list is cut to this many, the first kept.
+    pub viewing_channels: u32,
 }
 
 /// This deployment's limits.
@@ -182,6 +194,9 @@ pub const LIMITS: Limits = Limits {
     message_attachments: 50,
     attachment_description_chars: 1500,
     attachment_file_name_chars: 255,
+    // A media type is ASCII, and RFC 6838 allows 127 characters for each half.
+    attachment_media_type_bytes: 255,
+    attachment_picture_side: 100_000,
     scheduled_min_ahead_seconds: 60,
     scheduled_max_ahead_seconds: 730 * DAY_SECONDS,
     search_text_chars: 200,
@@ -210,6 +225,7 @@ pub const LIMITS: Limits = Limits {
     dm_recipients: 10,
     mute_max_seconds: 366 * DAY_SECONDS,
     presence_override_max_seconds: 30 * DAY_SECONDS,
+    push_endpoint_bytes: 2048,
 
     report_explanation_chars: 1000,
     report_warning_chars: 2000,
@@ -226,6 +242,8 @@ pub const LIMITS: Limits = Limits {
     registration_invite_note_chars: 200,
     federation_note_chars: 200,
     identity_provider_name_chars: 64,
+    // As the `identity_provider` table's checks hold them.
+    identity_provider_setting_chars: 1024,
     directory_search_chars: 100,
     nats_stream_min_mib: 16,
 
@@ -241,6 +259,7 @@ pub const LIMITS: Limits = Limits {
     statuses_per_read: 100,
     read_positions_per_request: 100,
     watched_presence: 500,
+    viewing_channels: 8,
 };
 
 const DAY_SECONDS: u32 = 24 * 60 * 60;

@@ -81,8 +81,8 @@ const MAX_BADGED: usize = 100;
 /// (`badge_of`). A change no push follows (a role taken away, a channel hidden from them) shows
 /// on their phone within it.
 const BADGE_KEPT: Duration = Duration::from_secs(300);
-/// The longest endpoint URL taken.
-const MAX_ENDPOINT_CHARS: usize = 2048;
+/// The longest endpoint URL taken, in bytes.
+const MAX_ENDPOINT_BYTES: usize = aspen_wire::limits::LIMITS.push_endpoint_bytes as usize;
 /// The most phones one account has woken. Subscribing another lets go of the oldest beyond it,
 /// and of any whose sign-in has expired, so a message tagging someone costs a bounded number
 /// of pushes however often they sign in.
@@ -168,12 +168,12 @@ pub async fn subscribe(
     let endpoint = reqwest::Url::parse(&new.endpoint).ok().filter(|url| {
         url.scheme() == "https"
             && url.host_str().is_some()
-            && new.endpoint.len() <= MAX_ENDPOINT_CHARS
+            && new.endpoint.len() <= MAX_ENDPOINT_BYTES
     });
     let Some(endpoint) = endpoint else {
         return Err(crate::Error::Validation(t!(
             "pushEndpoint",
-            max = MAX_ENDPOINT_CHARS
+            max = MAX_ENDPOINT_BYTES
         )));
     };
     if reaches_inside(state, &endpoint) {

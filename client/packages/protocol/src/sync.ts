@@ -322,9 +322,6 @@ function moreByPageLength(read: number, asked: number): boolean {
   return read >= asked;
 }
 
-/** The most channels the server sends typing for on one connection (`viewing`). */
-const MAX_VIEWING = 8;
-
 /** The longest delay `setTimeout` keeps; a longer one fires at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 /**
@@ -3221,8 +3218,9 @@ export class AspenSync {
   /**
    * Reads again what the server leaves blocked users out of: every read state, and the
    * reactions of each held message window, in as many reads as cover it: a window may hold
-   * more than one read returns (`Limits.messagesPerRead`), so it is read in runs of that many. Only the messages a read returned take its reactions, since
-   * `setReactions` reads a message without a summary as having none.
+   * more than one read returns (`Limits.messagesPerRead`), so it is read in runs of that many.
+   * Only the messages a read returned take its reactions, since `setReactions` reads a message
+   * without a summary as having none.
    */
   async #refreshBlockedCounts(): Promise<void> {
     const generation = this.#generation;
@@ -4811,7 +4809,7 @@ export class AspenSync {
   /**
    * Shows who is typing in a channel, its mana while it is busy, and changes to how many are
    * online in it, while the returned function is not yet called: the server sends them only
-   * for channels the app says it shows (`viewing`), at most `MAX_VIEWING`.
+   * for channels the app says it shows (`viewing`), at most `Limits.viewingChannels`.
    */
   watchTyping(channelId: string): () => void {
     this.#viewing.set(channelId, (this.#viewing.get(channelId) ?? 0) + 1);
@@ -4829,7 +4827,14 @@ export class AspenSync {
 
   /** Tells the server which channels are shown, the latest first when there are too many. */
   #tellViewing(): void {
-    this.#stream.sendViewing(Array.from(this.#viewing.keys()).reverse().slice(0, MAX_VIEWING));
+    // As with watching (`#tellWatching`), the stream opens only after a bootstrap read them.
+    const limits = this.#client.knownLimits;
+    if (limits === null) {
+      return;
+    }
+    this.#stream.sendViewing(
+      Array.from(this.#viewing.keys()).reverse().slice(0, limits.viewingChannels),
+    );
   }
 
   /**

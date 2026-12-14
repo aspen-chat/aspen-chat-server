@@ -269,7 +269,8 @@ in turn, from the start of the line.
 The stream tells of others only in channels the app says it shows typing for:
 
 1. `useTypers` registers its channel with `AspenSync.watchTyping` while it is used.
-2. Sync sends the open set as a `viewing` frame on every change and every `ready`.
+2. Sync sends the open set as a `viewing` frame on every change and every `ready`, the latest opened
+   first and at most the deployment's `viewingChannels` (`Limits`).
 
 What it tells is kept in `RecordStore.typers` (topic `typing:<channelId>`):
 

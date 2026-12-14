@@ -30,6 +30,8 @@ name it does not know is refused.
   `message_gen`, which reads it into every merge patch it builds.
 - `unknown-fields`: nothing but the configuration files the servers and `aspen-bench` read
   refuses fields it does not know (`deny_unknown_fields`): no request does.
+- `limits-enforced`: every field of the limits `GET /deployment` serves (`aspen_wire::limits`) is
+  read by the code that enforces it, so none is served to clients and enforced as something else.
 
 It reads files alone and needs PyYAML (`python3-yaml`) for the YAML it reads. Formats with no
 parser in Python (Mermaid, HCL, Rust, Caddy, Xcode's project file, `.strings`) are read by patterns
@@ -830,6 +832,40 @@ def unknown_fields() -> None:
     finish(findings)
 
 
+# --- limits-enforced --------------------------------------------------------------------------
+
+LIMITS_SOURCE = REPO / "server" / "wire" / "src" / "limits.rs"
+LIMITS_STRUCT = re.compile(r"^pub struct Limits \{\n(.*?)^\}$", re.MULTILINE | re.DOTALL)
+LIMITS_FIELD = re.compile(r"^    pub (\w+): u32,$")
+
+
+def limits_enforced() -> None:
+    """Clients hold their forms to the limits a deployment serves, and the server holds requests to
+    the constants its modules name; each such constant reads its field of `LIMITS`, so a field no
+    code reads is one the server enforces through a number of its own, or not at all."""
+    struct = LIMITS_STRUCT.search(read(LIMITS_SOURCE))
+    if struct is None:
+        raise Unreadable(f"{named(LIMITS_SOURCE)} no longer defines `pub struct Limits {{ … }}`")
+    fields = []
+    for line in struct.group(1).splitlines():
+        stripped = line.strip()
+        if stripped == "" or stripped.startswith("///"):
+            continue
+        field = LIMITS_FIELD.fullmatch(line)
+        if field is None:
+            raise Unreadable(f"{named(LIMITS_SOURCE)}: cannot read `{stripped}` as a field of `Limits`")
+        fields.append(field.group(1))
+    read_lines = [line for source in rust_sources() if source != LIMITS_SOURCE
+                  for line in outside_tests(read(source))]
+    findings = [
+        f"{named(LIMITS_SOURCE)}: `LIMITS.{field}` is served to clients but read nowhere: make the constant "
+        "that enforces it read the field, or take the field out"
+        for field in fields
+        if not any(re.search(rf"\bLIMITS\.{field}\b", line) for line in read_lines)
+    ]
+    finish(findings)
+
+
 RULES: dict[str, Callable[[], None]] = {
     "postgres-minimum": postgres_minimum,
     "postgres-extensions": postgres_extensions_rule,
@@ -843,6 +879,7 @@ RULES: dict[str, Callable[[], None]] = {
     "media-prefixes": media_prefixes,
     "merge-patches": merge_patches,
     "unknown-fields": unknown_fields,
+    "limits-enforced": limits_enforced,
 }
 
 

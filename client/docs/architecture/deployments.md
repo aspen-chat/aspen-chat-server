@@ -113,8 +113,8 @@ answers it as `limits` (`Limits`), and the client keeps no copy of its own.
 - `AspenClient` keeps the limits its last read of the profile gave (`knownLimits`), and `limits()`
   reads the profile when it has none. `AspenSync` reads the profile with every bootstrap, so a
   deployment upgraded while the app was away is held to its new limits from its next one.
-- The sync's own requests read them there: `markManyRead`, the presence reads and watch list, and
-  the reads around a message.
+- The sync's own requests and frames read them there: `markManyRead`, the presence reads and watch
+  list, the reads around a message, and the channels it says it views.
 - Forms read them with `useLimits` (`features/auth/deploymentProfile.ts`): the profile the component
   read, or else the client's. Until they are known, a form holds back nothing the server would
   refuse (a field has no `maxLength`, a hint naming a bound is not shown), and whatever needs a

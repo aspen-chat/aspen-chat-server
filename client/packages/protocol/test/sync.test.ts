@@ -114,6 +114,7 @@ const limits = {
   statusesPerRead: 100,
   readPositionsPerRequest: 100,
   watchedPresence: 500,
+  viewingChannels: 8,
 };
 /** The most a read `around` a message returns on each side of it. */
 const AROUND_RADIUS_MAX = limits.messagesPerRead / 2;

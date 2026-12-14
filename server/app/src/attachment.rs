@@ -98,7 +98,7 @@ pub mod evidence;
 pub mod preview;
 
 /// The largest side, in pixels, a picture's stated size may have.
-pub const MAX_PICTURE_SIDE: u32 = 100_000;
+pub const MAX_PICTURE_SIDE: u32 = aspen_wire::limits::LIMITS.attachment_picture_side;
 
 /// A picture's size as an uploader states it: both sides or neither, each from one pixel to
 /// `MAX_PICTURE_SIDE`.
@@ -153,9 +153,9 @@ pub fn description(raw: Option<String>) -> crate::Result<Option<String>> {
 pub const MAX_FILE_NAME_CHARS: usize =
     aspen_wire::limits::LIMITS.attachment_file_name_chars as usize;
 
-/// The longest type a file may be declared as, in bytes; a media type is ASCII (RFC 6838
-/// allows 127 characters for each half).
-pub const MAX_MIME_TYPE_BYTES: usize = 255;
+/// The longest type a file may be declared as, in bytes.
+pub const MAX_MIME_TYPE_BYTES: usize =
+    aspen_wire::limits::LIMITS.attachment_media_type_bytes as usize;
 
 /// The kinds of file served as what they are, for apps and browsers to show in place: pictures,
 /// video, and sound in the formats browsers play, plain text, and PDF, none of which runs script

@@ -357,7 +357,7 @@ pub struct Subscription {
 }
 
 /// The most channels one connection may say it has open.
-pub const MAX_VIEWING: usize = 8;
+pub const MAX_VIEWING: usize = aspen_wire::limits::LIMITS.viewing_channels as usize;
 
 impl Subscription {
     /// The channels the connection's client has open (at most [`MAX_VIEWING`]), which alone it
