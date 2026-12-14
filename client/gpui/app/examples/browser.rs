@@ -6,6 +6,8 @@
 //! The helper is `ASPEN_BROWSER`, or the one cargo built beside this example's directory. Linux
 //! only, since it finds the helper's process in `/proc`.
 
+#[path = "support/pages.rs"]
+mod pages;
 #[path = "support/mod.rs"]
 #[allow(
     dead_code,
@@ -17,9 +19,7 @@ use aspen_client_core::i18n::tr;
 use aspen_gpui::embed::{self, BrowserView};
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use support::drive::{linger, save, settle};
 
@@ -67,21 +67,8 @@ fn main() {
             .expect("the directory to save screens in"),
     );
     std::fs::create_dir_all(&directory).unwrap();
-    let helper = std::env::var_os("ASPEN_BROWSER").map_or_else(
-        || {
-            let examples = std::env::current_exe().unwrap();
-            examples
-                .parent()
-                .and_then(Path::parent)
-                .unwrap()
-                .join("aspen-browser")
-        },
-        PathBuf::from,
-    );
-    assert!(helper.is_file(), "{} is not built", helper.display());
-    // SAFETY: no other thread of this process has started yet.
-    unsafe { std::env::set_var("ASPEN_BROWSER", &helper) };
-    let page = serve(PAGE);
+    pages::use_built_helper();
+    let page = pages::serve(PAGE);
 
     let mut cx = support::drive::app();
     let (window, harness) = open(&mut cx, &page);
@@ -267,28 +254,4 @@ fn helper_running() -> bool {
         };
         field("Name:") == Some("aspen-browser") && field("PPid:") == Some(us.as_str())
     })
-}
-
-/// Serves `page` at every path of an origin of its own on a loopback address, and returns its
-/// address.
-fn serve(page: &'static str) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}/page", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { continue };
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
-                line.clear();
-            }
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
-                 Connection: close\r\n\r\n{page}",
-                page.len()
-            );
-        }
-    });
-    address
 }
