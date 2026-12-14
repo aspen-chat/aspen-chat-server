@@ -2,9 +2,9 @@
 //! they are drawn. The TypeScript client makes the same ones in `MessageItem.tsx` and
 //! `messageKinds.ts`.
 
+use aspen_wire::UserId;
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
-use aspen_wire::UserId;
 use aspen_wire::permissions::Permissions;
 
 /// What a message's kind lets a reader do with it, whoever they are and whatever they may do.
@@ -181,7 +181,10 @@ mod tests {
         let reading = reader(Permissions::empty(), false);
         assert!(!MessageActions::of(&message(OTHER, "memberJoined"), reading, false).report);
         assert!(!MessageActions::of(&message(OTHER, "standard"), reading, true).report);
-        let signed_out = Reader { me: None, ..reading };
+        let signed_out = Reader {
+            me: None,
+            ..reading
+        };
         assert!(!MessageActions::of(&message(OTHER, "standard"), signed_out, false).report);
     }
 

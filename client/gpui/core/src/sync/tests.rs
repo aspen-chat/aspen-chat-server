@@ -5,7 +5,7 @@ use crate::net::{
     ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, Request, Response, Session,
     SessionStore,
 };
-use crate::store::HeldPlace;
+use crate::store::{HeldPlace, Missing};
 use crate::testing::{
     Connection, Script, Scripted, ScriptedTransport, Solved, TestRuntime, json, path, problem,
     record, record_json,
@@ -1086,4 +1086,137 @@ fn stopping_ends_the_timers_and_tells_the_views() {
     h.run();
     assert!(!h.runtime.waiting().contains(&expiry));
     assert_eq!(h.heard.statuses.borrow().last(), Some(&Status::Stopped));
+}
+
+fn message_path() -> String {
+    format!("/api/v1/messages/{MESSAGE}")
+}
+
+/// A deployment whose one message is `MESSAGE`, with one plugin's note on it.
+fn one_message(request: &Request) -> Option<Response> {
+    if path(request) == "/api/v1/plugins" {
+        return Some(json(
+            200,
+            json!({ "data": [record_json("plugin", json!({}))] }),
+        ));
+    }
+    (path(request) == message_path() && request.method == crate::net::Method::Get).then(|| {
+        json(
+            200,
+            json!({
+                "data": message_record(MESSAGE, "2027-01-15T07:00:00Z"),
+                "included": { "messageAnnotations": [record_json("messageAnnotation", json!({}))] },
+            }),
+        )
+    })
+}
+
+#[test]
+fn a_message_read_alone_is_kept_with_what_plugins_say_of_it_and_read_once() {
+    let mut h = live(one_message, vec![]);
+    assert!(h.pool.run_until(h.sync.load_message(message_id())).is_ok());
+    assert!(h.sync.store().message(message_id()).is_some());
+    assert_eq!(h.sync.store().annotations(message_id()).len(), 1);
+    assert!(h.pool.run_until(h.sync.load_message(message_id())).is_ok());
+    assert_eq!(h.asked(&message_path()), 1);
+}
+
+#[test]
+fn a_message_gone_or_refused_is_marked_missing_and_a_failure_is_not() {
+    for (status, code, missing) in [
+        (404, "notFound", true),
+        (403, "forbidden", true),
+        (500, "internal", false),
+    ] {
+        let mut h = live(
+            move |request| (path(request) == message_path()).then(|| problem(status, code)),
+            vec![],
+        );
+        assert!(h.pool.run_until(h.sync.load_message(message_id())).is_err());
+        assert_eq!(
+            h.sync.store().missing(Missing::Message(message_id())),
+            missing,
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn an_edit_held_for_mana_is_shown_held_and_one_made_waits_for_its_event() {
+    let mut h = live(
+        |request| {
+            (path(request) == message_path() && request.method == crate::net::Method::Patch)
+                .then(|| json(202, record_json("heldMessage", json!({}))))
+        },
+        vec![],
+    );
+    let edited = h
+        .pool
+        .run_until(h.sync.edit_message(message_id(), "rewritten".into()));
+    assert!(matches!(edited, Ok(Edited::Held(_))));
+    let held = HeldPlace::Channel(channel_id());
+    assert_eq!(h.sync.store().held_messages(held).len(), 1);
+    assert_eq!(
+        body(&h.requests(&message_path())[0]),
+        json!({ "content": "rewritten" })
+    );
+
+    let mut h = live(
+        |request| {
+            if path(request) != message_path() {
+                return one_message(request);
+            }
+            Some(match request.method {
+                crate::net::Method::Patch => json(
+                    200,
+                    record_json(
+                        "message",
+                        json!({ "id": MESSAGE, "channelId": CHANNEL, "content": "rewritten" }),
+                    ),
+                ),
+                _ => one_message(request).unwrap(),
+            })
+        },
+        vec![],
+    );
+    assert!(h.pool.run_until(h.sync.load_message(message_id())).is_ok());
+    let edited = h
+        .pool
+        .run_until(h.sync.edit_message(message_id(), "rewritten".into()));
+    assert!(matches!(edited, Ok(Edited::Edited(_))));
+    let content = h
+        .sync
+        .store()
+        .message(message_id())
+        .unwrap()
+        .content
+        .clone();
+    assert_ne!(
+        content, "rewritten",
+        "the update event changes what is held"
+    );
+}
+
+#[test]
+fn a_message_deleted_leaves_the_store_at_once() {
+    let mut h = live(
+        |request| {
+            if path(request) == message_path() && request.method == crate::net::Method::Delete {
+                return Some(Response {
+                    status: 204,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                });
+            }
+            one_message(request)
+        },
+        vec![],
+    );
+    assert!(h.pool.run_until(h.sync.load_message(message_id())).is_ok());
+    assert!(
+        h.pool
+            .run_until(h.sync.delete_message(message_id()))
+            .is_ok()
+    );
+    assert!(h.sync.store().message(message_id()).is_none());
 }
