@@ -579,14 +579,19 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/client/gpui/target
         run: |
           cp Cargo.lock forks/gpui_renderer_wgpu/
-          (cd forks/gpui_renderer_wgpu && cargo test --test variable_weight)
+          (cd forks/gpui_renderer_wgpu && cargo test --test variable_weight --test colr)
           cp Cargo.lock forks/markdown/
           (cd forks/markdown && cargo test)
+          cp Cargo.lock forks/gpui_platform_android/
+          (cd forks/gpui_platform_android && cargo test)
+          cp Cargo.lock forks/accesskit_android/
+          (cd forks/accesskit_android && cargo test)
 
   # The GPUI client's Android app (`client/gpui/android`), built by `build.py` for both ABIs it
   # ships: the native library by cargo-ndk, then the APK by Gradle. The `gpui-client` job builds
-  # `aspen-android` for Linux alone, where it is empty, so this is the only build of the Android
-  # platform fork. Its API crate is generated from the `openapi.yaml` the servers job writes.
+  # `aspen-android` for Linux alone, where it is empty, and runs the platform fork's host tests, so
+  # this is the only build of that fork for Android. Its API crate is generated from the
+  # `openapi.yaml` the servers job writes.
   gpui-android:
     name: GPUI client — the Android APK
     needs: servers

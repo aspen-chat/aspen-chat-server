@@ -74,7 +74,7 @@ release (`release`).
 - The GPUI client's Android APK (`gpui-android`), built by `client/gpui/android/build.py` for
   `x86_64` and `arm64-v8a` without debug information, with the NDK that script names (installed by
   the runner's `sdkmanager`) and cargo-ndk, and kept as an artifact. It is the only build of the
-  Android platform fork, since `aspen-android` is empty on Linux.
+  Android platform fork for Android, since `aspen-android` is empty on Linux.
 - Google's WebRTC built from source for Android on `ubuntu-24.04` and for iOS on `macos-26` by
   `scripts/webrtc_build.py` at the milestone it pins, in a job per platform (`webrtc-android`,
   `webrtc-ios`) that the Android and iOS jobs wait for, the archive and the framework fetched from

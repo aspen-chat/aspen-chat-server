@@ -103,7 +103,6 @@ fn android_verifier() -> Result<(), String> {
     .map_err(|error: jni::errors::Error| format!("could not set up TLS: {error}"))
 }
 
-
 impl Io {
     /// The app's data directory, its storage, and its saved sign-ins under the system's keyring.
     #[cfg(not(target_os = "android"))]
