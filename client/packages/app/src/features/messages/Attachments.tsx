@@ -17,7 +17,7 @@ import { useAttachments, useStore } from "@/api/hooks";
 import { Tooltip } from "@/features/layout/Tooltip";
 import { TOUCH_ONLY, useMediaQuery } from "@/features/layout/useMediaQuery";
 import { AttachmentMenu } from "@/features/messages/AttachmentMenu";
-import { feelPress } from "@/features/messages/haptics";
+import { tookLongPress } from "@/features/messages/longPress";
 import { ImageGallery } from "@/features/messages/ImageGallery";
 import {
   inlinePreview,
@@ -442,7 +442,7 @@ function InlineImage({
             pressing.current = setTimeout(() => {
               pressing.current = null;
               pressedLong.current = true;
-              feelPress();
+              tookLongPress();
               setMenu(true);
             }, LONG_PRESS_MS);
           }
@@ -865,7 +865,7 @@ function FileItem({
     threshold: LONG_PRESS_MS,
     accessibilityDescription: m.attachmentMenu.longPress,
     onLongPress: () => {
-      feelPress();
+      tookLongPress();
       setMenu(true);
     },
   });

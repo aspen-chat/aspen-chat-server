@@ -21,7 +21,7 @@ import { useDmTitle } from "@/features/dms/useDmTitle";
 import { copyText } from "@/features/layout/clipboard";
 import { LoadingLabel, Skeleton } from "@/features/layout/Skeleton";
 import { toast } from "@/features/layout/toast";
-import { feelPress } from "@/features/messages/haptics";
+import { tookLongPress } from "@/features/messages/longPress";
 import { selfLinkRoute, type SelfLinkTarget, type SelfRoute } from "@/features/messages/selfLinks";
 import { PersonName } from "@/features/users/PersonName";
 import { useMessages } from "@/i18n/context";
@@ -98,7 +98,7 @@ export function SelfLink({ target, href }: { target: SelfLinkTarget; href: strin
           event.stopPropagation();
           pressing.current = setTimeout(() => {
             pressedLong.current = true;
-            feelPress();
+            tookLongPress();
             openMenu();
           }, LONG_PRESS_MS);
         }}

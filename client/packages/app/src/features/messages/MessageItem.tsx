@@ -65,7 +65,7 @@ import { WarningBody } from "@/features/messages/WarningBody";
 import { ReportModal } from "@/features/reports/ReportDialog";
 import { useAspenClient } from "@/api/context";
 import { useMessages } from "@/i18n/context";
-import { feelPress } from "@/features/messages/haptics";
+import { tookLongPress } from "@/features/messages/longPress";
 import { MessageActionSheet } from "@/features/messages/MessageActionSheet";
 import { MessageActions, actionClass, type MessageSheet } from "@/features/messages/MessageActions";
 import { MessageContextMenu } from "@/features/messages/MessageContextMenu";
@@ -253,7 +253,7 @@ export const MessageItem = memo(function MessageItem({
     accessibilityDescription: m.longPressForActions,
     onLongPressStart: readQuickReactions,
     onLongPress: () => {
-      feelPress();
+      tookLongPress();
       setPressed(true);
       setSheet("actions");
     },
