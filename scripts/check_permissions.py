@@ -735,7 +735,9 @@ def calls(world: World, check: Checks) -> None:
             e.get("serverEvent") == "voiceParticipant" and e.get("type") == "update"
             and e.get("user") == world.member["id"] and e.get("held") is held for e in seen)), 15)
         check("a client open throughout is told", heard, seen)
-        check("as a fresh read says", recorded_held() is held, recorded_held())
+        # The event is published before its transaction commits, so a read made as it is heard
+        # may still see the state before it; the read agrees once the commit lands.
+        check("as a fresh read says", soon(lambda: recorded_held() is held, 5), recorded_held())
     watching.close()
     callers = world.role("Call moderators", ["manageCalls"])
     world.give(callers)
