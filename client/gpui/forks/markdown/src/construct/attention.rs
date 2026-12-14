@@ -245,13 +245,15 @@ fn get_sequences(tokenizer: &mut Tokenizer) -> Vec<Sequence> {
                 let after = classify_opt(after_char);
                 let open = after == CharacterKind::Other
                     || (after == CharacterKind::Punctuation && before != CharacterKind::Other)
-                    // For regular attention markers (not strikethrough), the
-                    // other attention markers can be used around them
-                    || (marker != b'~' && matches!(after_char, Some('*' | '_')))
+                    // For regular attention markers (not strikethrough),
+                    // strikethrough markers can be used around them.
+                    // Aspen fork: `*` and `_` beside each other flank as
+                    // CommonMark says, as in micromark-core-commonmark 2.0.4,
+                    // rather than each opening and closing beside the other.
                     || (marker != b'~' && tokenizer.parse_state.options.constructs.gfm_strikethrough && matches!(after_char, Some('~')));
                 let close = before == CharacterKind::Other
                     || (before == CharacterKind::Punctuation && after != CharacterKind::Other)
-                    || (marker != b'~' && matches!(before_char, Some('*' | '_')))
+                    // Aspen fork: as for `open`.
                     || (marker != b'~'
                         && tokenizer.parse_state.options.constructs.gfm_strikethrough
                         && matches!(before_char, Some('~')));

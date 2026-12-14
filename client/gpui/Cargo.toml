@@ -18,3 +18,7 @@ gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre
 # font at the weight asked for: GPUI 0.3.0's draws every weight of a face with a `wght` axis at the
 # face's default.
 gpui_renderer_wgpu = { path = "forks/gpui_renderer_wgpu" }
+# markdown-rs made to read `*` and `_` written against each other as CommonMark's flanking rules and
+# micromark do: 1.0.0 lets each open and close beside the other, so `x*_a_*y` nests where the
+# TypeScript client's reading does not (`aspen_client_markup`'s vectors hold the two together).
+markdown = { path = "forks/markdown" }

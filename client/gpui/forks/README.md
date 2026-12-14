@@ -53,3 +53,35 @@ cp -r client/gpui/forks/gpui_renderer_wgpu/{src,tests} <gpui>/crates/gpui_render
 ln -s "$PWD/client/gpui/fonts" <gpui>/fonts
 (cd <gpui> && cargo test -p gpui_renderer_wgpu --all-features)
 ```
+
+## `markdown`
+
+- **Upstream:** [wooorm/markdown-rs](https://github.com/wooorm/markdown-rs), version 1.0.0 as
+  published on crates.io (the `1.0.0` tag, commit `1506572f`). MIT, `license`.
+- **Imported in:** the commit "GPUI client: import markdown 1.0.0 to fork": the published manifest,
+  sources, and license, without cargo's `Cargo.toml.orig` and `.cargo_vcs_info.json`, its
+  `Cargo.lock`, or the README.
+- **What differs:** `*` and `_` written against each other open and close as CommonMark's flanking
+  rules say. Upstream's `construct::attention::get_sequences` lets either marker open whenever the
+  other follows it and close whenever the other precedes it, so `x*_a_*y` nests two emphases where
+  CommonMark and micromark-core-commonmark 2.0.4 (which `remark-parse` uses) read `x*`, an emphasis,
+  and `*y`. The fork drops those two arms; `~` keeps its exception, as micromark gives it. This is
+  what `aspen_client_markup` needs to read a message as the TypeScript client does, and its vectors
+  (`spec/markup/trees.json`) hold the two together. Its manifest is the published one with a
+  `[workspace]` table and a `[[test]]` added and the dev-dependencies removed (upstream's tests and
+  benches, which used them, are not published), each marked.
+- **Upstream's own fix:** none yet. Drop this fork when a release of markdown-rs reads these as
+  micromark does: run `tests/attention_flanking.rs` against it, and
+  `cargo test -p aspen_client_markup` with the `[patch.crates-io]` entry removed.
+
+### Running its tests
+
+`tests/attention_flanking.rs` holds the change, each answer as micromark with
+micromark-extension-gfm writes it; upstream 1.0.0 fails three of its five tests. The published unit
+tests in `src/` run too. Like `gpui_renderer_wgpu`, it is a workspace of its own:
+
+```sh
+cd client/gpui/forks/markdown
+cp ../../Cargo.lock .   # ignored
+cargo test
+```

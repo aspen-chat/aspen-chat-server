@@ -129,44 +129,11 @@ fn report(failures: Vec<String>, total: usize) {
     );
 }
 
-/// Why markdown-rs reads a case of `trees.json` otherwise than micromark does.
-#[derive(Debug)]
-enum Divergence {
-    /// markdown-rs 1.0.0 lets a `*` or `_` beside the other marker open or close whatever
-    /// flanks it (`construct::attention::get_sequences`), as micromark once did;
-    /// `micromark-core-commonmark` 2.0.4 counts only `~` so, as CommonMark's flanking rules
-    /// require.
-    AttentionMarkersFlank,
-}
-
-/// The cases of `trees.json` this crate is known to read otherwise than the TypeScript client,
-/// each held to still failing, so one that starts agreeing leaves the list.
-const DIVERGES: &[(&str, Divergence)] = &[
-    (
-        "an asterisk after a letter against an underscore",
-        Divergence::AttentionMarkersFlank,
-    ),
-    (
-        "an underscore opening against an asterisk",
-        Divergence::AttentionMarkersFlank,
-    ),
-    (
-        "underscores inside words against asterisks",
-        Divergence::AttentionMarkersFlank,
-    ),
-];
-
 #[test]
 fn trees_are_drawn_as_the_vectors_say() {
     let file = spec("markup/trees.json");
     let cases = vectors(&file);
     let mut failures = Vec::new();
-    for (name, _) in DIVERGES {
-        assert!(
-            cases.iter().any(|case| string(&case["name"]) == *name),
-            "{name} is listed as diverging but is not a case"
-        );
-    }
     for case in cases {
         let content = string(&case["content"]);
         let tree: Value = markdown_tree(content)
@@ -174,19 +141,12 @@ fn trees_are_drawn_as_the_vectors_say() {
             .iter()
             .map(normalized)
             .collect();
-        let name = string(&case["name"]);
-        if let Some((_, why)) = DIVERGES.iter().find(|(listed, _)| *listed == name) {
-            if tree == case["tree"] {
-                failures.push(format!(
-                    "{name}: listed as diverging ({why:?}) but now agrees; take it off the list"
-                ));
-            }
-            continue;
-        }
         if tree != case["tree"] {
             failures.push(format!(
-                "{name}: {content:?}\n  expected {}\n  got      {}",
-                case["tree"], tree
+                "{}: {content:?}\n  expected {}\n  got      {}",
+                string(&case["name"]),
+                case["tree"],
+                tree
             ));
         }
     }
