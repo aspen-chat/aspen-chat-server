@@ -32,7 +32,7 @@ fn main() {
 
     let mut cx = HeadlessAppContext::with_platform(
         Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("Noto Sans")),
-        Arc::new(gpui_kit::assets::Assets),
+        Arc::new(aspen_gpui::icons::Assets::default()),
         || {
             gpui_kit::platform::current_headless_renderer()
                 .map(|renderer| renderer.map(|renderer| renderer as _))

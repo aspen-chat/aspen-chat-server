@@ -29,6 +29,7 @@ outputs by hand. It needs `rsvg-convert` and ImageMagick's `magick`.
 Icons come from `@phosphor-icons/react` (MIT, imported by their `…Icon` names, tree-shaken). One
 Phosphor lacks is drawn from Phosphor's own geometry, in all six weights, into `src/icons/` as a
 Phosphor icon on its `IconBase`, by a script that first checks its drawing of the original against
-Phosphor's: `HeadphonesSlashIcon` (a deafened call), by `scripts/headphones_slash.py`. Emoji
+Phosphor's: `HeadphonesSlashIcon` (a deafened call), by `scripts/headphones_slash.py`, which also
+writes it as SVG files for the GPUI client (`gpui/icons/drawn/`), laid out as Phosphor's own. Emoji
 reactions use `emoji-picker-react` with native glyphs, loaded lazily by
 `src/features/messages/Reactions.tsx`; it fetches nothing.

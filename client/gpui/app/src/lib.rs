@@ -5,6 +5,7 @@ mod conversation;
 mod failure;
 pub mod fonts;
 mod home;
+pub mod icons;
 mod markdown;
 mod reactions;
 mod root;

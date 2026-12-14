@@ -20,6 +20,7 @@ uuid = "1.16.0"
 
 [build-dependencies]
 cssparser = "0.36"
+serde_json = "1"
 
 [dev-dependencies]
 aspen_client_api = { path = "../api" }

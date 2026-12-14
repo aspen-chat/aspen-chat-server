@@ -3,7 +3,8 @@
 
 Phosphor has no slashed headphones, so the app draws its own from Phosphor's geometry and writes it
 as a Phosphor icon (`packages/app/src/icons/HeadphonesSlashIcon.tsx`, on Phosphor's `IconBase`), so
-it takes `size`, `weight`, `color`, `mirrored`, and `IconContext` like any other.
+it takes `size`, `weight`, `color`, `mirrored`, and `IconContext` like any other. It writes the same
+drawing as SVG files laid out as Phosphor's own for the GPUI client (`gpui/icons/drawn/`).
 
 Phosphor's Headphones are strokes around fixed centrelines, the weight being the stroke's width: a
 band of radius 96 about the middle of the 256-unit grid, and two ear cups 48 by 72 with corners of
@@ -37,6 +38,8 @@ import pathops
 CLIENT = Path(__file__).resolve().parent.parent
 APP = CLIENT / "packages" / "app"
 OUTPUT = APP / "src" / "icons" / "HeadphonesSlashIcon.tsx"
+SVG_OUTPUT = CLIENT / "gpui" / "icons" / "drawn"
+SVG_NAME = "headphones-slash"
 
 WEIGHTS = ("bold", "duotone", "fill", "light", "regular", "thin")
 HALF_WIDTH = {"thin": 4, "light": 6, "regular": 8, "bold": 12, "fill": 8, "duotone": 8}
@@ -472,14 +475,17 @@ console.log(JSON.stringify(Object.fromEntries(weights.map((weight) =>
     }
 
 
-def svg_document(paths) -> str:
-    inner = "".join(
+def path_elements(paths) -> str:
+    return "".join(
         f'<path d="{d}"' + (f' opacity="{opacity}"' if opacity else "") + "/>"
         for d, opacity in paths
     )
+
+
+def svg_document(paths) -> str:
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">'
-        f'<rect width="256" height="256" fill="white"/>{inner}</svg>'
+        f'<rect width="256" height="256" fill="white"/>{path_elements(paths)}</svg>'
     )
 
 
@@ -555,11 +561,26 @@ HeadphonesSlashIcon.displayName = "HeadphonesSlashIcon";
 """
 
 
+def svg_files() -> dict[Path, str]:
+    """Each weight as an SVG file, named and laid out as phosphor-icons/core lays out its own."""
+    files = {}
+    for weight in WEIGHTS:
+        inner = path_elements(drawing(weight, headphones_slash(weight)))
+        name = SVG_NAME if weight == "regular" else f"{SVG_NAME}-{weight}"
+        files[SVG_OUTPUT / weight / f"{name}.svg"] = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor">'
+            f"{inner}</svg>"
+        )
+    return files
+
+
 def main() -> None:
     check_reconstruction()
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text(component())
-    print(f"wrote {OUTPUT.relative_to(CLIENT)}")
+    outputs = {OUTPUT: component(), **svg_files()}
+    for path, text in outputs.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        print(f"wrote {path.relative_to(CLIENT)}")
 
 
 if __name__ == "__main__":

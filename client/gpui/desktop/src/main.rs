@@ -20,7 +20,7 @@ fn main() {
         }
     };
     application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(aspen_gpui::icons::Assets::default())
         .run(move |cx| {
             gpui_kit::init(cx);
             if let Err(error) = aspen_gpui::fonts::install(cx) {

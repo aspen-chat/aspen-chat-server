@@ -26,7 +26,7 @@ mod start {
             }
         };
         gpui_kit::platform::single_threaded_web()
-            .with_assets(gpui_kit::assets::Assets::default())
+            .with_assets(aspen_gpui::icons::Assets::default())
             .run(move |cx| {
                 gpui_kit::init(cx);
                 if let Err(error) = aspen_gpui::fonts::install(cx) {
