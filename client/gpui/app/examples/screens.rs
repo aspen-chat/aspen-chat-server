@@ -27,6 +27,8 @@ fn main() {
     std::fs::create_dir_all(&directory).unwrap();
     let io = Io::new().unwrap();
     let name = support::register(&io, &origin);
+    let other = support::register(&io, &origin);
+    support::seed_community(&io, &origin, &name, &other);
 
     let mut cx = HeadlessAppContext::with_platform(
         Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("Noto Sans")),
@@ -86,9 +88,32 @@ fn main() {
     cx.update_window(window, |_, window, cx| window.press("enter", cx))
         .unwrap();
     settle(&mut cx, window, |window| {
-        window.try_find_by_label(&tr::sign_out()).is_some()
+        window
+            .try_find_by_label(&tr::message_placeholder("general"))
+            .is_some()
     });
+    linger(&mut cx, window, Duration::from_secs(2));
     save(&mut cx, window, &directory, "home");
+
+    type_into(
+        &mut cx,
+        window,
+        &tr::message_placeholder("general"),
+        "Sent from the GPUI client",
+    );
+    cx.update_window(window, |_, window, cx| window.press("enter", cx))
+        .unwrap();
+    linger(&mut cx, window, Duration::from_secs(2));
+    save(&mut cx, window, &directory, "sent");
+
+    click_label(&mut cx, window, "random");
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::message_placeholder("random"))
+            .is_some()
+    });
+    linger(&mut cx, window, Duration::from_secs(1));
+    save(&mut cx, window, &directory, "empty-channel");
 
     let profile = Profile {
         storage: storage.clone(),
@@ -198,6 +223,12 @@ fn settle(
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Runs the app, real time passing, for `duration`: for what arrives with no sign to wait on.
+fn linger(cx: &mut HeadlessAppContext, window: AnyWindowHandle, duration: Duration) {
+    let started = Instant::now();
+    settle(cx, window, |_| started.elapsed() >= duration);
 }
 
 fn save(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path, name: &str) {

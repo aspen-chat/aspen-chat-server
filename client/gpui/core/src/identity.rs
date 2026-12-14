@@ -22,3 +22,33 @@ pub fn identity_of(
     }
     format!("{domain}/{}", id.0)
 }
+
+/// What a person is called where no nickname of theirs applies: the display name they chose,
+/// unless it is blank, and their username otherwise. The TypeScript client's `displayNameOf`.
+pub fn shown_name(user: &aspen_wire::message_enum::User) -> &str {
+    match user.display_name.as_deref().map(str::trim) {
+        Some(display) if !display.is_empty() => display,
+        _ => &user.name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::record;
+    use serde_json::json;
+
+    #[test]
+    fn a_blank_display_name_shows_the_username() {
+        let named = |display: Option<&str>| -> String {
+            shown_name(&record(
+                "user",
+                json!({ "name": "ana", "displayName": display }),
+            ))
+            .to_owned()
+        };
+        assert_eq!(named(Some("  Ana B  ")), "Ana B");
+        assert_eq!(named(Some("   ")), "ana");
+        assert_eq!(named(None), "ana");
+    }
+}

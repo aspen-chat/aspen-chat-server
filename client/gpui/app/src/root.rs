@@ -115,7 +115,9 @@ impl Root {
             self.profile.page_origin.clone(),
         );
         self.screen = match saved.starting_server() {
-            Some(server) if saved.has_session() => Self::home(saved.client(server), window, cx),
+            Some(server) if saved.has_session() => {
+                Self::home(self.io.clone(), saved.client(server), window, cx)
+            }
             _ => Self::sign_in(&saved, window, cx),
         };
         self.saved = Some(saved);
@@ -125,7 +127,7 @@ impl Root {
         let sign_in = cx.new(|cx| SignIn::new(saved.clone(), window, cx));
         let signed_in =
             cx.subscribe_in(&sign_in, window, |root, _, SignedIn(client), window, cx| {
-                root.screen = Self::home(client.clone(), window, cx);
+                root.screen = Self::home(root.io.clone(), client.clone(), window, cx);
                 cx.notify();
             });
         Screen::SignIn {
@@ -134,7 +136,7 @@ impl Root {
         }
     }
 
-    fn home(client: Client, window: &mut Window, cx: &mut Context<Self>) -> Screen {
+    fn home(io: Io, client: Client, window: &mut Window, cx: &mut Context<Self>) -> Screen {
         let (ended, mut ends) = mpsc::unbounded();
         let session = client.subscribe(Rc::new(move |session| {
             if session.is_none() {
@@ -151,7 +153,7 @@ impl Root {
             }
         });
         Screen::Home {
-            home: cx.new(|cx| Home::new(client, window, cx)),
+            home: cx.new(|cx| Home::new(io, client, window, cx)),
             _session: session,
             _ended: ended,
         }

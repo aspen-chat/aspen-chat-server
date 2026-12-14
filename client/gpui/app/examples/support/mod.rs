@@ -1,19 +1,22 @@
-//! What the examples share: an account on a running deployment to sign in with.
+//! What the examples share: accounts on a running deployment to sign in with, and a community
+//! with some history to show.
 
-use aspen_client_api::{UserCreateRequest, operations};
+use aspen_client_api::operations;
 use aspen_client_core::net::{
-    Client, ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, ThreadSolver,
+    Client, ClientOptions, LoginOutcome, MemoryDeviceCredentialStore, MemorySessionStore,
+    ThreadSolver,
 };
 use aspen_client_io::Io;
+use futures::executor::block_on;
+use serde_json::json;
 use std::rc::Rc;
 
 /// Every account the examples register signs in with this.
 pub const PASSWORD: &str = "correct horse battery staple";
 
-/// Registers an account with a fresh name on the deployment at `origin` and returns its name.
-/// The deployment must allow registration without an invite.
-pub fn register(io: &Io, origin: &str) -> String {
-    let client = Client::new(ClientOptions {
+/// A client of the deployment at `origin`, keeping its session in memory.
+fn client(io: &Io, origin: &str) -> Client {
+    Client::new(ClientOptions {
         base_url: origin.into(),
         loopback_plain_text: true,
         transport: Rc::new(io.clone()),
@@ -23,13 +26,89 @@ pub fn register(io: &Io, origin: &str) -> String {
         clock: None,
         solver: Rc::new(ThreadSolver),
     })
-    .unwrap();
+    .unwrap()
+}
+
+/// A request as JSON names its fields, so an example lists only those it sets.
+fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+/// Registers an account with a fresh name on the deployment at `origin` and returns its name.
+/// The deployment must allow registration without an invite.
+pub fn register(io: &Io, origin: &str) -> String {
     let name = format!("gpui{}", fastrand::u32(..));
-    let request: UserCreateRequest =
-        serde_json::from_value(serde_json::json!({ "name": name, "password": PASSWORD })).unwrap();
-    futures::executor::block_on(
-        client.call(operations::create_user(&Default::default(), &request)),
-    )
+    block_on(client(io, origin).call(operations::create_user(
+        &Default::default(),
+        &request(json!({ "name": name, "password": PASSWORD })),
+    )))
     .expect("registering");
+    name
+}
+
+fn signed_in(io: &Io, origin: &str, name: &str) -> Client {
+    let client = client(io, origin);
+    match block_on(client.login(name, PASSWORD)).expect("signing in") {
+        LoginOutcome::SignedIn(_) => client,
+        LoginOutcome::SecondFactorRequired { .. } => panic!("{name} has a second factor"),
+    }
+}
+
+/// Makes a community owned by `owner`, which `other` joins, whose first text channel holds
+/// their conversation: runs of messages by each in turn, among them long ones, several lines,
+/// and right-to-left and CJK text. Returns the community's name.
+pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> String {
+    let owner = signed_in(io, origin, owner);
+    let other = signed_in(io, origin, other);
+    let name = format!("Screens {}", fastrand::u16(..));
+    let community = block_on(owner.call(operations::create_community(&request(
+        json!({ "name": name }),
+    ))))
+    .expect("making the community");
+    let community = community.id;
+    let channels = block_on(owner.call(operations::list_community_channels(&community)))
+        .expect("listing its channels");
+    let channel = match channels.data.first() {
+        Some(channel) => channel.id,
+        None => {
+            block_on(owner.call(operations::create_channel(&request(json!({
+                "community": community, "name": "general", "sortIndex": 0, "ty": "text",
+            })))))
+            .expect("making a channel")
+            .id
+        }
+    };
+    block_on(owner.call(operations::create_channel(&request(json!({
+        "community": community, "name": "random", "sortIndex": 1, "ty": "text",
+    })))))
+    .expect("making a second channel");
+    let invite = block_on(owner.call(operations::create_invite(&community, &request(json!({})))))
+        .expect("inviting");
+    block_on(other.call(operations::join_community(
+        &community,
+        &request(json!({ "inviteCode": invite.code })),
+    )))
+    .expect("joining");
+    let lines = [
+        "Morning! Is everyone around for the release check?",
+        "I am. The build finished overnight.",
+        "Here is what changed since last week:\n- the sign-in screen\n- the palettes\n- the sync",
+        "A long one, to see how a message wraps when it runs past the width of the window: \
+         the quick brown fox jumps over the lazy dog, again and again, until the line has no \
+         choice but to break and carry on beneath itself.",
+        "مرحبا بكم في القناة",
+        "你好，世界。今天的会议在三点。",
+        "Sounds good 👍",
+    ];
+    for n in 0..60 {
+        // Runs of three by one person, then three by the other.
+        let author = if (n / 3) % 2 == 0 { &owner } else { &other };
+        let content = format!("{} ({n})", lines[n % lines.len()]);
+        block_on(author.call(operations::create_message(
+            &channel,
+            &request(json!({ "content": content })),
+        )))
+        .expect("posting");
+    }
     name
 }

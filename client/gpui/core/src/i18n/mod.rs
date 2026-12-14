@@ -504,5 +504,11 @@ pub fn number(value: impl IntoNumber) -> String {
     current().number(value.into_number())
 }
 
+/// Whether `text` reads right to left, as an HTML element with `dir="auto"` decides: by its
+/// first strong character, and left to right when it has none.
+pub fn reads_right_to_left(text: &str) -> bool {
+    unicode_bidi::get_base_direction(text) == unicode_bidi::Direction::Rtl
+}
+
 #[cfg(test)]
 mod tests;

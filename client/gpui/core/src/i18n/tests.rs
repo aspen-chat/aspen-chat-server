@@ -185,3 +185,12 @@ fn generated_accessors_read_the_shown_catalogue() {
         assert_eq!(accented_text, accented(&english_text));
     }
 }
+
+#[test]
+fn text_reads_the_way_its_first_strong_character_does() {
+    assert!(reads_right_to_left("مرحبا بكم (53)"));
+    assert!(reads_right_to_left("(53) שלום"));
+    assert!(!reads_right_to_left("Hello مرحبا"));
+    assert!(!reads_right_to_left("你好"));
+    assert!(!reads_right_to_left("(53) 👍"));
+}

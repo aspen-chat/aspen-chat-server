@@ -531,6 +531,7 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
+ "unicode-bidi",
  "url",
  "uuid",
 ]
@@ -571,6 +572,7 @@ dependencies = [
  "aspen_client_api",
  "aspen_client_core",
  "aspen_client_io",
+ "aspen_wire",
  "cssparser",
  "fastrand",
  "futures",
@@ -578,6 +580,7 @@ dependencies = [
  "gpui_renderer_wgpu",
  "image",
  "log",
+ "serde",
  "serde_json",
  "ttf-parser",
  "url",
