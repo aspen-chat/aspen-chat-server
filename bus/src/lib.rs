@@ -49,6 +49,12 @@ pub enum Error {
     /// itself was reached.
     #[error("no one answered on {0}")]
     NoAnswer(String),
+    /// A stream did not take a message just now: no stream answered for its subject (as while a
+    /// NATS cluster elects a new leader for it, having lost the server that led it), its
+    /// acknowledgement did not come in time, or the connection was lost on the way. The
+    /// message may or may not be kept; a later try may succeed.
+    #[error("the message bus did not take it just now: {0}")]
+    Unavailable(#[source] BoxError),
     /// Anything else, with what was being done.
     #[error("message bus error while {doing}: {source}")]
     Failed {

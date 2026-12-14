@@ -169,6 +169,7 @@ async fn read(
                 e @ (aspen_bus::Error::NoSuchStream(_)
                 | aspen_bus::Error::NoRoom(_)
                 | aspen_bus::Error::NoAnswer(_)
+                | aspen_bus::Error::Unavailable(_)
                 | aspen_bus::Error::Failed { .. }),
             ) => tracing::debug!(
                 lane = name,
@@ -300,6 +301,7 @@ pub(super) async fn forget_server(state: &impl Publishing, server: VoiceServerId
                 e @ (aspen_bus::Error::NoRoom(_)
                 | aspen_bus::Error::ConsumerEnded(_)
                 | aspen_bus::Error::NoAnswer(_)
+                | aspen_bus::Error::Unavailable(_)
                 | aspen_bus::Error::Failed { .. }),
             ) => {
                 warn!(

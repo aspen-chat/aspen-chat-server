@@ -27,6 +27,7 @@ pub mod ban;
 pub mod benchmark;
 pub mod block;
 pub mod bot;
+pub use aspen_bus as bus;
 pub mod bot_command;
 pub mod bot_retirement;
 pub mod bulk_ban;

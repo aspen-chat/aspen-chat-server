@@ -87,6 +87,7 @@ aspen-chat-server settings set --upload-quota-gib N
 | More sign-ins than `[auth] password_hashing_threads` can check within `password_hashing_wait_seconds`.                                               | It comes with sign-ins.                             |
 | Every database connection stayed taken for `database_pool_wait_seconds`.                                                                             | The server logs "no database connection came free". |
 | On sign-in, password reset, registration, and invite endpoints: Valkey cannot be reached to count their rate limits, or is full and refusing writes. | The server logs "rate limits unavailable".          |
+| On a request that writes: NATS did not take its event, as while a cluster elects a stream's leader after losing a server, or did not answer in time. | The server logs "NATS did not take an event".       |
 
 **What to do:** brief bursts are expected (after an outage, everyone signs in again). If it lasts:
 
@@ -98,6 +99,9 @@ aspen-chat-server settings set --upload-quota-gib N
   `database_pool_size` within what PostgreSQL's `max_connections` allows, or add API servers.
   Statements rising too mean the database itself is slow: look at PostgreSQL's load, its disk, and
   the network to it.
+- **NATS:** a cluster that lost a server answers again once a leader is elected. If it lasts, check
+  that more than half the cluster's servers are up and current (`/healthz` on each monitoring port),
+  and that the API servers reach them.
 - **Valkey:** bring it back, or raise its `maxmemory` when `INFO memory` shows it full. Those
   endpoints are refused until it answers (`[rate_limits] fail_closed`).
 

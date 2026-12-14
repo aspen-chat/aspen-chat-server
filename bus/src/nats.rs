@@ -33,6 +33,22 @@ fn boxed<E: std::error::Error + Send + Sync + 'static>(error: E) -> BoxError {
     Box::new(error)
 }
 
+fn publish_failure(doing: &'static str) -> impl FnOnce(jetstream::context::PublishError) -> Error {
+    use jetstream::context::PublishErrorKind;
+    move |e| match e.kind() {
+        // NATS answers "no responders" where no stream takes the subject, and as well while
+        // the stream that takes it has no leader, which it cannot tell apart.
+        PublishErrorKind::StreamNotFound
+        | PublishErrorKind::TimedOut
+        | PublishErrorKind::BrokenPipe => Error::Unavailable(boxed(e)),
+        PublishErrorKind::WrongLastMessageId
+        | PublishErrorKind::WrongLastSequence
+        | PublishErrorKind::MaxAckPending
+        | PublishErrorKind::MaxPayloadExceeded
+        | PublishErrorKind::Other => failed(doing)(boxed(e)),
+    }
+}
+
 /// What an ordered reading asks for at a time: enough to catch up quickly, bounded so that a
 /// server catching up a busy stream holds no more than this of it at once.
 const ORDERED_BATCH: i64 = 1000;
@@ -135,11 +151,11 @@ impl Nats {
             .jetstream
             .publish_with_headers(subject, header_map(&headers), payload)
             .await
-            .map_err(|e| failed("publishing to a stream")(boxed(e)))?;
+            .map_err(publish_failure("publishing to a stream"))?;
         Ok(PublishAck(Box::pin(async move {
             ack.await
                 .map(|ack| ack.sequence)
-                .map_err(|e| failed("waiting for a stream's acknowledgement")(boxed(e)))
+                .map_err(publish_failure("waiting for a stream's acknowledgement"))
         })))
     }
 

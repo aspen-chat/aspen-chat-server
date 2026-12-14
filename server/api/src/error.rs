@@ -546,6 +546,12 @@ impl From<app::Error> for ApiError {
             app::Error::Busy => {
                 Self::new(ProblemCode::ServerBusy).with_retry_after(BUSY_RETRY_AFTER)
             }
+            // Nothing the request wrote was kept: its transaction rolls back without the
+            // stream's acknowledgement.
+            app::Error::Bus(e @ app::bus::Error::Unavailable(_)) => {
+                tracing::warn!(error = e.to_string(), "NATS did not take an event");
+                Self::new(ProblemCode::ServerBusy).with_retry_after(BUSY_RETRY_AFTER)
+            }
             app::Error::Deadpool(
                 diesel_async::pooled_connection::deadpool::PoolError::Timeout(_),
             ) => {
@@ -643,6 +649,22 @@ mod tests {
         // Any other unique violation is still a conflict, never `usernameTaken`.
         let problem = crate::user::username_taken(unique_violation(Some("user_email_pkey")));
         assert_eq!(problem.problem.code, ProblemCode::Conflict);
+    }
+
+    /// A stream that did not take an event (a NATS cluster electing its leader) is a moment's
+    /// refusal, answered `serverBusy` with when to try again; any other failure of the bus is
+    /// `internal`.
+    #[test]
+    fn a_stream_that_did_not_take_an_event_is_server_busy() {
+        let unavailable = ApiError::from(app::Error::Bus(app::bus::Error::Unavailable(
+            "no responders".into(),
+        )));
+        assert_eq!(unavailable.problem.code, ProblemCode::ServerBusy);
+        assert_eq!(unavailable.retry_after, Some(BUSY_RETRY_AFTER));
+        let failed = ApiError::from(app::Error::Bus(app::bus::Error::NoSuchStream(
+            "events".into(),
+        )));
+        assert_eq!(failed.problem.code, ProblemCode::Internal);
     }
 
     /// The operator guide's troubleshooting index (`docs/operators/troubleshooting/index.md`) is
