@@ -15,7 +15,7 @@ use gpui_kit::*;
 /// The least height of a pane's head bar, its rule included (`pane-head-height`): the taller of
 /// its title's 1.5rem line and its 1.75rem icon buttons, in 0.75rem of padding above and below,
 /// over a 1px rule.
-fn head_height(window: &Window) -> Pixels {
+pub(super) fn head_height(window: &Window) -> Pixels {
     window.rem_size() * 3.25 + px(1.)
 }
 

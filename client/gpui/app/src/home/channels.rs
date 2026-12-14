@@ -39,11 +39,11 @@ use gpui_kit::*;
 
 #[derive(Default)]
 pub(super) struct ListState {
-    rows: Rows,
+    pub(super) rows: Rows,
     /// Where a channel held over the list would land.
     drop_at: Option<ChannelDrop>,
     /// The row or heading whose menu is open from its options button.
-    menu_open: Option<String>,
+    pub(super) menu_open: Option<String>,
 }
 
 /// Where a channel held over the list would land: in a group, by one of its channels or, held
@@ -271,9 +271,9 @@ impl Home {
     }
 
     /// A channel's menu. Mark unread, from its newest message by someone else, is offered on a
-    /// text channel or one a plugin shows that is read to its end, since marking one already
+    /// text channel, a DM, or one a plugin shows that is read to its end, since marking one already
     /// unread would read the rest; Copy link copies the link to share for it.
-    fn channel_menu(
+    pub(super) fn channel_menu(
         &self,
         channel: ChannelId,
         name: &str,
@@ -281,10 +281,16 @@ impl Home {
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let sync = self.sync.clone();
         let label = tr::mute::options(name);
-        let community = self.community;
+        let community = self
+            .sync
+            .store()
+            .channel(channel)
+            .and_then(|held| held.community);
         move |popup, _, _| {
-            let markable = matches!(ty, ChannelType::Text | ChannelType::Plugin)
-                && sync.store().read_to_its_end(channel);
+            let markable = matches!(
+                ty,
+                ChannelType::Text | ChannelType::Plugin | ChannelType::Dm | ChannelType::GroupDm
+            ) && sync.store().read_to_its_end(channel);
             let link = channel_url(
                 sync.client().base_url(),
                 community
@@ -426,7 +432,7 @@ impl Home {
     /// The button that opens a row's or a heading's menu, for the keyboard, where there is no
     /// right click. It shows while the pointer is over what it belongs to, while it or that has
     /// the keyboard's focus, and while its menu is open.
-    fn options_button(
+    pub(super) fn options_button(
         &self,
         id: String,
         name: &str,
@@ -692,7 +698,7 @@ impl Home {
         )
     }
 
-    fn mute_text(&self, mute: &MuteInForce) -> String {
+    pub(super) fn mute_text(&self, mute: &MuteInForce) -> String {
         let io = self.io.clone();
         mute_text(mute, |at| io.local_time(at))
     }

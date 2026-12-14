@@ -81,7 +81,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let entries: Vec<&HeldEntry> = store
-            .held_messages(HeldPlace::Channel(self.channel))
+            .held_messages(self.held_place())
             .into_iter()
             .filter(|entry| entry.failure.is_some() || !held_in_place(&entry.message))
             .collect();

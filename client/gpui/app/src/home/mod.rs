@@ -1,30 +1,36 @@
 //! A signed-in deployment: the caller's communities down the side (`rail`), the channels of the
 //! one chosen (`channels`) in a pane the reader sizes (`pane`), and the channel open beside them.
+//! The rail's first entry shows the caller's DMs in place of a community's channels (`dms`).
+//! A thread opened from the conversation shows in a panel beside it ([`ThreadPanel`]), until it
+//! is closed or another channel opens.
 
 mod channels;
+mod dms;
 mod header;
 mod marks;
 mod pane;
 mod rail;
 mod rows;
 
-use crate::conversation::Conversation;
+use crate::conversation::{Conversation, OpenThread};
 use crate::failure::failure_text;
 use crate::foot::foot_height;
 use crate::media::{Arrived, Media};
 use crate::theme::ActiveTokens as _;
+use crate::threads::{CloseThread, ThreadPanel};
 use aspen_client_core::channel_list::landing_channel;
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::net::{Client, Spawn, Storage};
+use aspen_client_core::notify_rules::is_dm;
 use aspen_client_core::preferences::CHANNEL_LIST;
 use aspen_client_core::store::{RecordStore, Topic};
 use aspen_client_core::sync::{PresenceWatch, Status, Sync, SyncListener};
 use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Message;
-use aspen_wire::{ChannelId, CommunityId};
+use aspen_wire::{ChannelId, CommunityId, MessageId};
 use channels::ListState;
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -67,13 +73,24 @@ pub struct Home {
     /// The community shown; `None` before the bootstrap names any, or when the caller belongs
     /// to none.
     community: Option<CommunityId>,
-    /// The channel open: its header shows, and a text channel's conversation beneath it.
+    /// Whether the DMs are shown in place of `community`'s channels.
+    dms: bool,
+    /// The channel open: its header shows, and a text channel's or a DM's conversation beneath
+    /// it.
     channel: Option<ChannelId>,
     conversation: Option<Entity<Conversation>>,
+    /// The thread open beside the conversation, and what it and the conversation ask.
+    thread: Option<Entity<ThreadPanel>>,
+    _conversation_events: Option<Subscription>,
+    _thread_events: Option<Subscription>,
     /// Keeps the open channel's online count current.
     presence: Option<PresenceWatch>,
     rail: RailState,
+    /// The rail's DMs entry.
+    dms_focus: FocusHandle,
     list: ListState,
+    /// Reading the page of DMs after those listed.
+    older_dms: Option<Task<()>>,
     /// The channel list's width.
     pane: Pane,
     signing_out: Option<Task<()>>,
@@ -126,11 +143,17 @@ impl Home {
             io,
             drafts: Drafts::new(storage),
             community: None,
+            dms: false,
             channel: None,
             conversation: None,
+            thread: None,
+            _conversation_events: None,
+            _thread_events: None,
             presence: None,
             rail: RailState::default(),
+            dms_focus: cx.focus_handle(),
             list: ListState::default(),
+            older_dms: None,
             pane: Pane::new(CHANNEL_LIST, cx),
             signing_out: None,
             _notes: notes,
@@ -150,11 +173,15 @@ impl Home {
         if let Some(conversation) = &self.conversation {
             conversation.update(cx, |conversation, cx| conversation.changed(&topics, cx));
         }
+        if let Some(thread) = &self.thread {
+            thread.update(cx, |thread, cx| thread.changed(&topics, window, cx));
+        }
         cx.notify();
     }
 
     /// Keeps what is shown among what the caller holds: the first community when the one shown
-    /// is gone or none was chosen, and where it lands when the open channel is gone from it.
+    /// is gone or none was chosen, and where it lands when the open channel is gone from it. Among
+    /// the DMs, a DM gone (a group left) leaves none open.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (community, channel) = {
             let store = self.sync.store();
@@ -162,12 +189,17 @@ impl Home {
                 .community
                 .filter(|id| store.is_member(*id))
                 .or_else(|| store.communities().first().map(|community| community.id));
-            let open = self.channel.filter(|channel| {
-                store
-                    .channel(*channel)
-                    .is_some_and(|held| held.community.is_some() && held.community == community)
-            });
-            let channel = open.or_else(|| community.and_then(|c| landing(&store, c)));
+            let channel = if self.dms {
+                self.channel
+                    .filter(|channel| store.channel(*channel).is_some_and(is_dm))
+            } else {
+                let open = self.channel.filter(|channel| {
+                    store
+                        .channel(*channel)
+                        .is_some_and(|held| held.community.is_some() && held.community == community)
+                });
+                open.or_else(|| community.and_then(|c| landing(&store, c)))
+            };
             (community, channel)
         };
         self.community = community;
@@ -180,36 +212,86 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.community == Some(community) {
+        if self.community == Some(community) && !self.dms {
             return;
         }
+        self.dms = false;
         self.community = Some(community);
         let channel = landing(&self.sync.store(), community);
         self.open(channel, window, cx);
         cx.notify();
     }
 
-    /// Opens `channel`: its header, and beneath it a text channel's conversation. A voice or a
-    /// plugin's channel shows its header alone, as this client has neither calls nor plugins'
-    /// views.
+    /// Opens `channel`: its header, and beneath it a text channel's or a DM's conversation. A
+    /// voice or a plugin's channel shows its header alone, as this client has neither calls nor
+    /// plugins' views.
     fn open(&mut self, channel: Option<ChannelId>, window: &mut Window, cx: &mut Context<Self>) {
         if self.channel == channel {
             return;
         }
         self.channel = channel;
         let text = channel.filter(|channel| {
-            self.sync
-                .store()
-                .channel(*channel)
-                .is_some_and(|held| held.ty == ChannelType::Text)
+            self.sync.store().channel(*channel).is_some_and(|held| {
+                matches!(
+                    held.ty,
+                    ChannelType::Text | ChannelType::Dm | ChannelType::GroupDm
+                )
+            })
         });
         self.conversation = text.map(|channel| {
             let sync = self.sync.clone();
             let (io, drafts) = (self.io.clone(), self.drafts.clone());
             cx.new(|cx| Conversation::new(sync, io, drafts, channel, window, cx))
         });
+        self._conversation_events = self.conversation.as_ref().map(|conversation| {
+            cx.subscribe_in(
+                conversation,
+                window,
+                |home, _, OpenThread(starter), window, cx| home.open_thread(*starter, window, cx),
+            )
+        });
+        self.close_thread(cx);
         self.presence = channel.map(|channel| self.sync.watch_channel_presence(channel));
         cx.notify();
+    }
+
+    /// Opens the thread `starter` starts, or the box that starts one, beside the conversation.
+    fn open_thread(&mut self, starter: MessageId, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(conversation), Some(channel)) = (self.conversation.clone(), self.channel) else {
+            return;
+        };
+        if self
+            .thread
+            .as_ref()
+            .is_some_and(|thread| thread.read(cx).starter() == starter)
+        {
+            return;
+        }
+        let (sync, io, drafts) = (self.sync.clone(), self.io.clone(), self.drafts.clone());
+        let thread = cx.new(|cx| {
+            ThreadPanel::new(
+                sync,
+                io,
+                drafts,
+                &conversation,
+                channel,
+                starter,
+                window,
+                cx,
+            )
+        });
+        self._thread_events = Some(cx.subscribe(&thread, |home, _, _: &CloseThread, cx| {
+            home.close_thread(cx)
+        }));
+        self.thread = Some(thread);
+        cx.notify();
+    }
+
+    fn close_thread(&mut self, cx: &mut Context<Self>) {
+        if self.thread.take().is_some() {
+            self._thread_events = None;
+            cx.notify();
+        }
     }
 
     /// Revokes the session. `Root` leaves this screen when the client reports the session
@@ -349,13 +431,23 @@ impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens();
         let rail = self.rail(window, cx);
-        let sidebar_header = self.sidebar_header(window, cx);
-        let channel_list = self.channel_list(window, cx);
+        let (sidebar_header, channel_list) = if self.dms {
+            (self.dms_header(window, cx), self.dms_list(window, cx))
+        } else {
+            (
+                self.sidebar_header(window, cx),
+                self.channel_list(window, cx),
+            )
+        };
         let footer = self.footer(window, cx);
         let status = self.status_line(cx);
-        let header = self.channel_header(window, cx);
+        let header = match self.channel {
+            Some(channel) if self.dms => self.dm_header(channel, window, cx),
+            _ => self.channel_header(window, cx),
+        };
         let main = match &self.conversation {
             Some(conversation) => conversation.clone().into_any_element(),
+            None if self.dms => self.dms_index(cx),
             None => div().flex_1().into_any_element(),
         };
         let width = self.pane.width(&self.sync);
@@ -403,5 +495,6 @@ impl Render for Home {
                     .children(status)
                     .child(main),
             )
+            .children(self.thread.clone())
     }
 }

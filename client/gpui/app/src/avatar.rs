@@ -1,4 +1,4 @@
-//! Round pictures of communities (`Avatar.tsx`): the icon when there is one, otherwise the
+//! Round pictures of communities and people (`Avatar.tsx`): the icon when there is one, otherwise the
 //! initials of the name. While the icon's record or its picture is on its way a skeleton stands
 //! in, so the initials never flash before a picture replaces them; an icon that is gone, or
 //! whose picture cannot be read or drawn, shows the initials. Pictures are read and kept by the
@@ -20,6 +20,8 @@ use gpui_kit::*;
 pub enum AvatarSize {
     /// The pictures on a closed folder of the rail.
     Xs,
+    /// A person beside their DM in the list.
+    Md,
     /// A community on the rail.
     Lg,
 }
@@ -29,6 +31,7 @@ impl AvatarSize {
     fn measures(self) -> (Pixels, Pixels) {
         match self {
             AvatarSize::Xs => (px(20.), px(8.)),
+            AvatarSize::Md => (px(32.), px(12.)),
             AvatarSize::Lg => (px(48.), px(16.)),
         }
     }

@@ -2,13 +2,15 @@
 //! the corner of the message under the pointer, and the menu a right click or the row's More
 //! button opens. Both offer an action through one handler, so the two never differ in
 //! what it does. The row keeps to what is done often, so that it fits a narrow pane; the menu
-//! offers everything, deleting last, away from the rest.
+//! offers everything, the quick reactions first and deleting last, away from the rest.
 
+use crate::failure::say_failure;
 use crate::icons::Icon;
+use crate::reactions::{open_reactions, pick_reaction, quick_row};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::message_actions::MessageActions;
-use aspen_client_core::sync::Sync;
-use aspen_wire::MessageId;
+use aspen_client_core::sync::{Echoed, Sync};
+use aspen_wire::{CommunityId, MessageId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
@@ -30,6 +32,13 @@ pub struct Target {
     pub text: SharedString,
     /// The link to share for it, which Copy link copies.
     pub link: SharedString,
+    /// The community whose emoji its reactions may be; `None` in a DM.
+    pub community: Option<CommunityId>,
+    /// Whether anyone has reacted to it, so that who did may be shown.
+    pub has_reactions: bool,
+    /// How the parent channel of the thread it is a reply in is named, `#name` or this
+    /// conversation, while its author may still show it there ([`MessageActions::echo`]).
+    pub echo_target: Option<String>,
 }
 
 /// What the view holding the message does: the actions that change what it shows.
@@ -37,6 +46,8 @@ pub struct Target {
 pub enum Chosen {
     Reply,
     Edit,
+    /// Open the message's thread, or start one from it.
+    Thread,
 }
 
 pub type OnChosen = Rc<dyn Fn(MessageId, Chosen, &mut Window, &mut App)>;
@@ -137,10 +148,22 @@ pub fn bar(
         .border_color(theme.border)
         .bg(theme.popover)
         .shadow_sm()
+        .when(target.actions.react, |row| {
+            let (message, community, sync) = (target.message, target.community, sync.clone());
+            row.child(button("react", Icon::Smiley, tr::add_reaction()).on_click(
+                move |_, window, cx| pick_reaction(message, community, &sync, window, cx),
+            ))
+        })
         .when(target.can_reply, |row| {
             row.child(
                 button("reply", Icon::ArrowBendUpLeft, tr::replies::reply())
                     .on_click(chosen(Chosen::Reply)),
+            )
+        })
+        .when(target.actions.thread, |row| {
+            row.child(
+                button("thread", Icon::ChatsCircle, tr::threads::reply_in_thread())
+                    .on_click(chosen(Chosen::Thread)),
             )
         })
         .when(target.actions.edit, |row| {
@@ -181,12 +204,53 @@ pub fn menu(popup: PopupMenu, target: &Target, on_chosen: &OnChosen, sync: &Sync
             .filter(|channel| target.actions.mark_unread && store.keeps_read_position(*channel))
     };
     let marking = sync.clone();
+    let community = target.community;
+    let (quick, picking, viewing, echoing) =
+        (sync.clone(), sync.clone(), sync.clone(), sync.clone());
     popup
+        .when(target.actions.react, |popup| {
+            popup
+                .item(
+                    PopupMenuItem::element(move |_, cx| quick_row(message, community, &quick, cx))
+                        .accessibility_label(tr::quick_reactions()),
+                )
+                .item(
+                    PopupMenuItem::new(tr::add_reaction())
+                        .icon(Icon::Smiley)
+                        .on_click(move |_, window, cx| {
+                            pick_reaction(message, community, &picking, window, cx)
+                        }),
+                )
+                .separator()
+        })
         .when(target.can_reply, |popup| {
             popup.item(
                 PopupMenuItem::new(tr::replies::reply())
                     .icon(Icon::ArrowBendUpLeft)
                     .on_click(chosen(Chosen::Reply)),
+            )
+        })
+        .when(target.actions.thread, |popup| {
+            popup.item(
+                PopupMenuItem::new(tr::threads::reply_in_thread())
+                    .icon(Icon::ChatsCircle)
+                    .on_click(chosen(Chosen::Thread)),
+            )
+        })
+        .when_some(target.echo_target.clone(), |popup, parent| {
+            popup.item(
+                PopupMenuItem::new(tr::threads::echo_to_parent(&parent))
+                    .icon(Icon::ArrowSquareOut)
+                    .on_click(move |_, window, cx| echo(&echoing, message, &parent, window, cx)),
+            )
+        })
+        .when(target.has_reactions, |popup| {
+            popup.item(
+                PopupMenuItem::new(tr::view_reactions())
+                    .icon(Icon::Users)
+                    .on_click(move |_, window, cx| {
+                        open_reactions(message, community, None, &viewing, window, cx)
+                    }),
             )
         })
         .when_some(unread_from, |popup, channel| {
@@ -225,6 +289,24 @@ pub fn menu(popup: PopupMenu, target: &Target, on_chosen: &OnChosen, sync: &Sync
                     .on_click(move |_, window, cx| confirm_delete(message, &sync, window, cx)),
             )
         })
+}
+
+/// Shows the thread reply `message` in its thread's parent channel, `parent` as the reader knows
+/// it, saying where it went or that it could not go.
+fn echo(sync: &Sync, message: MessageId, parent: &str, window: &mut Window, cx: &mut App) {
+    let (sync, parent) = (sync.clone(), parent.to_owned());
+    window
+        .spawn(cx, async move |cx| {
+            let echoed = sync.echo_reply(message).await;
+            let _ = cx.update(|window, cx| match echoed {
+                Ok(Echoed::Echoed(_) | Echoed::Held(_)) => window.push_notification(
+                    Notification::new().message(tr::threads::echoed(&parent)),
+                    cx,
+                ),
+                Err(error) => say_failure(&sync, &error, window, cx),
+            });
+        })
+        .detach();
 }
 
 /// Asks before deleting the message, which cannot be undone (`DeleteMessageDialog.tsx`). The

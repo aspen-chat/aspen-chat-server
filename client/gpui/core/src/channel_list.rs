@@ -4,6 +4,7 @@
 //! `ChannelSidebar.tsx`, `CommunityRail.tsx`, `channelGlyphKind.ts`, `landing.ts`, and
 //! `muteEnd.ts`; `spec/landing_vectors.json` holds the two to the same landing channel.
 
+use crate::dms::dm_title_of;
 use crate::i18n::{self, LocalTime, tr};
 use crate::notify_rules::UnreadPlace;
 use crate::preferences::RailFolder;
@@ -179,16 +180,26 @@ pub struct ChannelRow {
 
 /// The row of `channel` as the store holds it now; `current` when it is the channel open.
 pub fn channel_row(store: &RecordStore, channel: &Channel, current: bool) -> ChannelRow {
-    let unread = store.unread(channel.id);
-    let mute = store.mute(channel.id);
-    let tags = store.mentions(channel.id);
+    named_row(store, channel.id, &channel.name, current)
+}
+
+/// The row of a DM or group DM, called by its people ([`dm_title_of`]).
+pub fn dm_row(store: &RecordStore, channel: &Channel, current: bool) -> ChannelRow {
+    named_row(store, channel.id, &dm_title_of(store, channel), current)
+}
+
+/// The row of the channel `id`, called `name`.
+fn named_row(store: &RecordStore, id: ChannelId, name: &str, current: bool) -> ChannelRow {
+    let unread = store.unread(id);
+    let mute = store.mute(id);
+    let tags = store.mentions(id);
     let muted = mute.is_some();
     let state_name = if muted {
-        tr::muted_label(&channel.name)
+        tr::muted_label(name)
     } else if unread {
-        tr::unread_label(&channel.name)
+        tr::unread_label(name)
     } else {
-        channel.name.clone()
+        name.to_owned()
     };
     ChannelRow {
         marked: unread && !muted && !current,
