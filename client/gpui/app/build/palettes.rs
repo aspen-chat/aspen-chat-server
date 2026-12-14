@@ -368,7 +368,10 @@ fn times(matrix: &Matrix, v: [f64; 3]) -> [f64; 3] {
 
 // The conversions of CSS Color 4's sample code (https://www.w3.org/TR/css-color-4/#color-conversion-code),
 // in f64, which Chromium's mixes match to the last 8-bit step.
-#[allow(clippy::excessive_precision, reason = "the specification's digits, as written")]
+#[allow(
+    clippy::excessive_precision,
+    reason = "the specification's digits, as written"
+)]
 const LINEAR_SRGB_TO_XYZ: Matrix = [
     [
         0.412_390_799_265_959_34,
@@ -386,7 +389,10 @@ const LINEAR_SRGB_TO_XYZ: Matrix = [
         0.950_532_152_249_660_7,
     ],
 ];
-#[allow(clippy::excessive_precision, reason = "the specification's digits, as written")]
+#[allow(
+    clippy::excessive_precision,
+    reason = "the specification's digits, as written"
+)]
 const XYZ_TO_LINEAR_SRGB: Matrix = [
     [
         3.240_969_941_904_522_6,
@@ -404,7 +410,10 @@ const XYZ_TO_LINEAR_SRGB: Matrix = [
         1.056_971_514_242_878_6,
     ],
 ];
-#[allow(clippy::excessive_precision, reason = "the specification's digits, as written")]
+#[allow(
+    clippy::excessive_precision,
+    reason = "the specification's digits, as written"
+)]
 const XYZ_TO_LMS: Matrix = [
     [
         0.819_022_437_996_703,
@@ -422,7 +431,10 @@ const XYZ_TO_LMS: Matrix = [
         0.633_547_828_469_430_9,
     ],
 ];
-#[allow(clippy::excessive_precision, reason = "the specification's digits, as written")]
+#[allow(
+    clippy::excessive_precision,
+    reason = "the specification's digits, as written"
+)]
 const LMS_TO_XYZ: Matrix = [
     [
         1.226_879_875_845_924_3,
@@ -440,7 +452,10 @@ const LMS_TO_XYZ: Matrix = [
         1.586_924_019_836_781_6,
     ],
 ];
-#[allow(clippy::excessive_precision, reason = "the specification's digits, as written")]
+#[allow(
+    clippy::excessive_precision,
+    reason = "the specification's digits, as written"
+)]
 const LMS_TO_OKLAB: Matrix = [
     [
         0.210_454_268_309_314,
@@ -458,7 +473,10 @@ const LMS_TO_OKLAB: Matrix = [
         -0.808_675_754_923_077_4,
     ],
 ];
-#[allow(clippy::excessive_precision, reason = "the specification's digits, as written")]
+#[allow(
+    clippy::excessive_precision,
+    reason = "the specification's digits, as written"
+)]
 const OKLAB_TO_LMS: Matrix = [
     [1.0, 0.396_337_777_376_174_9, 0.215_803_757_309_913_6],
     [1.0, -0.105_561_345_815_658_6, -0.063_854_172_825_813_3],
