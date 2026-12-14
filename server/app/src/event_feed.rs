@@ -2710,9 +2710,12 @@ async fn dispatch(
                 let message = match message {
                     Some(Ok(message)) => message,
                     failure => {
+                        // A reading ends wherever it can no longer vouch for what it would
+                        // deliver next, as when a NATS cluster loses the server holding its
+                        // consumer, and the next starts after the last event taken.
                         match failure {
-                            Some(Err(e)) => error!("event feed consumer failed, reopening: {e}"),
-                            _ => error!("event feed consumer ended, reopening"),
+                            Some(Err(e)) => warn!("event feed consumer failed, reopening: {e}"),
+                            _ => warn!("event feed consumer ended, reopening"),
                         }
                         let start = Start::BySequence(retained.last_sequence.saturating_add(1));
                         (messages, _) = reopen(&bus, start).await;

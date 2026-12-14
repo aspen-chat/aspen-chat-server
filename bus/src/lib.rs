@@ -209,7 +209,10 @@ pub enum Start {
     BySequence(u64),
 }
 
-/// A reading of a stream in order, from where it started, delivering each message once.
+/// A reading of a stream in order, from where it started, delivering each message once. It never
+/// skips or repeats a message: where it can no longer vouch for what it would deliver next (on
+/// NATS, its consumer lost, or silent past its heartbeats), it ends, its last item an error, and
+/// its reader opens another after the last message it read.
 pub struct Ordered(Pin<Box<dyn Stream<Item = Result<StreamMessage>> + Send>>);
 
 impl Stream for Ordered {

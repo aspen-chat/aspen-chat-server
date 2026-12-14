@@ -113,9 +113,11 @@ scripts/check_nats_cluster.py --bin target/debug
 It runs the three NATS servers in containers on a Docker network of their own, gives both servers
 all three addresses and `[nats] replicas = 3`, and checks that both streams and every bucket are
 kept on all three. Then, with an event stream open, it replaces each server in turn with an empty
-one, posting messages before, while it is down, and once it has caught up, and checks that the open
-stream received every message once, in order, with rising sequences, and that a connection resuming
-from before the last replacement is replayed exactly what the open one received since.
+one, posting messages before, while it is down, and once it has caught up. After each replacement
+the open stream must have received every message so far within `CAUGHT_UP_SECONDS` (10), whichever
+server held the API server's consumer. At the end it checks that the open stream received every
+message once, in order, with rising sequences, and that a connection resuming from before the last
+replacement is replayed exactly what the open one received since.
 
 ## Channel mana
 

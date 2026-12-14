@@ -9,6 +9,15 @@ The reasons behind the [event routing](index.md) design.
 - **Each API server reads the stream once, with one ordered consumer.** NATS does work in proportion
   to events times API servers, however many people are connected. See
   [Subjects and the feed](subjects-and-feed.md#the-event-feed).
+- **The reading watches its consumer with a one-second heartbeat and ends on any doubt.** A cluster
+  places the consumer on any of the stream's servers, and one that stops drops the requests waiting
+  there without a word, so only the missing heartbeat tells. `async-nats`'s own ordered consumer
+  waits out two 15-second heartbeats, or its 30-second request, before making another, so with it a
+  lost server would leave every connection without events for up to a minute. Ending the reading
+  instead, and opening the next after the last event taken, keeps one way of recovering (the
+  dispatcher's) for every failure, and it never loses or repeats an event. A dispatcher held up for
+  more than two seconds may end a healthy reading the same way; reopening costs one consumer and
+  loses nothing.
 - **Routing is split over `event_feed_shards` tasks.** The per-reader cost of fanning an event out
   to a big community is spread across cores.
 - **Registration goes through the dispatcher's loop.** Each connection sees each event once, and a

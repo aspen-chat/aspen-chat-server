@@ -34,7 +34,9 @@ So a size is a reservation, and it has to fit.
 - **The two streams**, for what they have reserved now.
 
 In a cluster, each stream is kept on `[nats] replicas` of the servers, and each of those reserves
-its whole size from its own limit.
+its whole size from its own limit. The consumer each API server reads the events with keeps no copy:
+it is on one server, in memory, and holds only its place (see
+[Subjects and the feed](event-routing/subjects-and-feed.md#its-consumer)).
 
 What is available to the two streams is the limit less what every other stream has reserved. With
 both limits known it is the lesser of what each leaves. With neither it is unknown.

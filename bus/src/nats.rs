@@ -51,9 +51,17 @@ fn publish_failure(doing: &'static str) -> impl FnOnce(jetstream::context::Publi
 
 /// What an ordered reading asks for at a time: enough to catch up quickly, bounded so that a
 /// server catching up a busy stream holds no more than this of it at once.
-const ORDERED_BATCH: i64 = 1000;
-const ORDERED_BATCH_BYTES: i64 = 8 * 1024 * 1024;
+const ORDERED_BATCH: usize = 1000;
+const ORDERED_BATCH_BYTES: usize = 8 * 1024 * 1024;
+/// How long each of an ordered reading's pull requests waits at its consumer.
 const ORDERED_EXPIRES: Duration = Duration::from_secs(5);
+/// How often the consumer of an ordered reading says it is there while it has nothing to
+/// deliver. The reading ends when two go by unheard, so a consumer lost without a word (its
+/// cluster server stopped, while this connection is to another) is noticed within twice this.
+const ORDERED_HEARTBEAT: Duration = Duration::from_secs(1);
+/// How long an ordered reading's consumer outlives its last pull request: long enough for the
+/// connection to reach another server of a cluster, after which the reading notices it gone.
+const ORDERED_INACTIVE: Duration = Duration::from_secs(30);
 
 impl Nats {
     /// The bus over `client`, making each stream and bucket on one NATS server.
@@ -216,31 +224,35 @@ impl Nats {
                 consumer::DeliverPolicy::ByStartSequence { start_sequence }
             }
         };
+        // An ephemeral consumer on one server, read without acknowledgements. On a cluster
+        // that server is any of the stream's, often not the one this connection is to; when it
+        // stops, its pull requests vanish without an answer, and only the heartbeat tells.
         let consumer = self
             .stream(stream)
             .await?
-            .create_consumer(consumer::pull::OrderedConfig {
+            .create_consumer(consumer::pull::Config {
                 deliver_policy,
+                ack_policy: consumer::AckPolicy::None,
                 replay_policy: consumer::ReplayPolicy::Instant,
-                max_batch: ORDERED_BATCH,
-                max_bytes: ORDERED_BATCH_BYTES,
-                max_expires: ORDERED_EXPIRES,
+                max_deliver: 1,
+                num_replicas: 1,
+                memory_storage: true,
+                inactive_threshold: ORDERED_INACTIVE,
                 ..Default::default()
             })
             .await
             .map_err(|e| failed("opening an ordered consumer")(boxed(e)))?;
         let pending = consumer.cached_info().num_pending;
         let messages = consumer
+            .stream()
+            .max_messages_per_batch(ORDERED_BATCH)
+            .max_bytes_per_batch(ORDERED_BATCH_BYTES)
+            .expires(ORDERED_EXPIRES)
+            .heartbeat(ORDERED_HEARTBEAT)
             .messages()
             .await
-            .map_err(|e| failed("reading an ordered consumer")(boxed(e)))?
-            .filter_map(|message| async move {
-                match message {
-                    Ok(message) => stream_message(&message),
-                    Err(e) => Some(Err(failed("reading an ordered consumer")(boxed(e)))),
-                }
-            });
-        Ok((Ordered(Box::pin(messages)), pending))
+            .map_err(|e| failed("reading an ordered consumer")(boxed(e)))?;
+        Ok((Ordered(Box::pin(in_order(messages))), pending))
     }
 
     pub(crate) async fn durable(&self, stream: &str, config: DurableConfig) -> Result<Deliveries> {
@@ -280,7 +292,7 @@ impl Nats {
             .filter_map(|delivered| async move {
                 match delivered {
                     Ok(delivered) => match stream_message(&delivered) {
-                        Some(message) => Some(message.map(|message| Delivery {
+                        Some((message, _)) => Some(Ok(Delivery {
                             message,
                             acker: crate::Acker::Nats(Acker(Box::new(delivered))),
                         })),
@@ -421,10 +433,11 @@ fn headers(map: &async_nats::HeaderMap) -> Headers {
     headers
 }
 
-/// A message read from a stream, or `None` for one that came without the metadata that places
-/// it in its stream, which JetStream always gives: it is logged and skipped, and a durable
-/// consumer's is terminated so that it is not delivered again.
-fn stream_message(message: &jetstream::Message) -> Option<Result<StreamMessage>> {
+/// A message read from a stream, with its sequence among those its consumer delivered, or
+/// `None` for one that came without the metadata that places it in its stream, which JetStream
+/// always gives: it is logged and skipped, and a durable consumer's is terminated so that it is
+/// not delivered again.
+fn stream_message(message: &jetstream::Message) -> Option<(StreamMessage, u64)> {
     let info = match message.info() {
         Ok(info) => info,
         Err(e) => {
@@ -432,15 +445,67 @@ fn stream_message(message: &jetstream::Message) -> Option<Result<StreamMessage>>
             return None;
         }
     };
-    Some(Ok(StreamMessage {
-        subject: message.subject.to_string(),
-        headers: message.headers.as_ref().map(headers).unwrap_or_default(),
-        payload: message.payload.clone(),
-        sequence: info.stream_sequence,
-        published: info.published,
-        pending: info.pending,
-        delivered: info.delivered,
-    }))
+    Some((
+        StreamMessage {
+            subject: message.subject.to_string(),
+            headers: message.headers.as_ref().map(headers).unwrap_or_default(),
+            payload: message.payload.clone(),
+            sequence: info.stream_sequence,
+            published: info.published,
+            pending: info.pending,
+            delivered: info.delivered,
+        },
+        info.consumer_sequence,
+    ))
+}
+
+/// A consumer that delivered a message out of its own order: it was made again from its start,
+/// as a cluster server that comes back empty makes the consumers it was given.
+#[derive(Debug, thiserror::Error)]
+#[error("the consumer delivered its message {got} after its message {last}")]
+struct OutOfOrder {
+    last: u64,
+    got: u64,
+}
+
+/// Reads `messages`, an ordered reading's consumer, while each message follows the last it
+/// delivered. A message out of that order, two heartbeats missed, or any other failure is the
+/// reading's last item, an error: what it delivers from then on can no longer be vouched for,
+/// so the reader opens another after the last message it read.
+fn in_order(
+    messages: consumer::pull::Stream,
+) -> impl futures_util::Stream<Item = Result<StreamMessage>> + Send {
+    futures_util::stream::unfold(Some((messages, 0)), |reading| async move {
+        let (mut messages, last) = reading?;
+        loop {
+            let message = match messages.next().await? {
+                Ok(message) => message,
+                Err(e) => return Some((Err(ordered_failure(e)), None)),
+            };
+            let Some((message, got)) = stream_message(&message) else {
+                continue;
+            };
+            if got != last + 1 {
+                let lost = Error::ConsumerEnded(boxed(OutOfOrder { last, got }));
+                return Some((Err(lost), None));
+            }
+            return Some((Ok(message), Some((messages, got))));
+        }
+    })
+}
+
+fn ordered_failure(e: consumer::pull::MessagesError) -> Error {
+    use consumer::pull::MessagesErrorKind;
+    match e.kind() {
+        // The consumer is gone, or silent for longer than its heartbeat allows.
+        MessagesErrorKind::ConsumerDeleted
+        | MessagesErrorKind::MissingHeartbeat
+        | MessagesErrorKind::NoResponders
+        | MessagesErrorKind::PushBasedConsumer => Error::ConsumerEnded(boxed(e)),
+        MessagesErrorKind::Pull | MessagesErrorKind::Other => {
+            failed("reading an ordered consumer")(boxed(e))
+        }
+    }
 }
 
 fn stream_config(config: &StreamConfig, replicas: usize) -> stream::Config {
