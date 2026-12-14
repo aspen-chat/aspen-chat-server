@@ -82,6 +82,19 @@ impl RecordStore {
         });
     }
 
+    /// Installs a poll as a request that changed it answered (closing it), as an `update` event
+    /// naming every field would: in place of the one held, and nothing when none is.
+    pub fn update_poll(&mut self, poll: Poll) {
+        self.batch(|store| {
+            let id = poll.id;
+            store.touch_record(Touched::Poll(id));
+            if store.polls.contains_key(&id) {
+                store.put_poll(poll);
+                store.forget_removed_write_ins(id);
+            }
+        });
+    }
+
     pub(super) fn apply_poll(&mut self, event: PollEvent) {
         let write_ins_changed = matches!(
             &event,

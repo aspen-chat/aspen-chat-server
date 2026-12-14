@@ -900,3 +900,35 @@ fn people_banned_muted_or_making_invites_are_kept_past_the_cap() {
         "with what plugins say of them"
     );
 }
+
+#[test]
+fn a_poll_closed_by_request_replaces_the_one_held_and_drops_votes_on_answers_gone() {
+    let (mut store, _) = store();
+    store.add_message(message(1, 1, json!({"kind": "poll", "poll": poll_id(1)})));
+    let written = json!([{"label": "mine", "writtenBy": user_id(1)}]);
+    let mut open = record_json("poll", json!({"id": poll_id(1), "writeIns": written}));
+    merge(&mut open, json!({"serverEvent": "poll", "type": "create"}));
+    store.apply_event(parse(open));
+    let poll: PollId = parse(json!(poll_id(1)));
+    store.set_my_vote(poll, 2, true);
+    store.set_my_write_in(poll, 2, true);
+    let closed: Poll = record(
+        "poll",
+        json!({"id": poll_id(1), "closedAt": "2026-01-02T00:00:00Z", "writeIns": [null]}),
+    );
+    store.update_poll(closed);
+    assert!(
+        store
+            .poll(poll)
+            .is_some_and(|held| held.closed_at.is_some())
+    );
+    assert!(
+        store.my_votes(poll).is_empty(),
+        "the answer voted for was removed"
+    );
+    assert!(store.my_write_ins(poll).is_empty());
+    // A poll not held is not taken up from a request's answer alone.
+    let other: PollId = parse(json!(poll_id(2)));
+    store.update_poll(record("poll", json!({"id": poll_id(2)})));
+    assert!(store.poll(other).is_none());
+}
