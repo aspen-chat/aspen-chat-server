@@ -75,6 +75,18 @@ fn poll_created(n: usize) -> ServerEvent {
     parse(event)
 }
 
+fn voice_session_id(n: usize) -> String {
+    id("7c7c7c7c-7c7c-77c7-87c7", n)
+}
+
+/// The stream's creation of a voice record (`voiceSession`, `voiceParticipant`, `voiceRing`)
+/// from its template with `fields` laid over it.
+fn voice_created(kind: &str, fields: Value) -> ServerEvent {
+    let mut event = record_json(kind, fields);
+    merge(&mut event, json!({"serverEvent": kind, "type": "create"}));
+    parse(event)
+}
+
 fn link(n: usize, state: &str) -> LinkedMessage {
     parse(json!({"community": COMMUNITY, "id": message_id(n), "state": state}))
 }
@@ -457,6 +469,22 @@ fn a_long_session_holds_no_more_than_a_short_one() {
             if n % 10 == 0 {
                 store.apply_event(ServerEvent::Message(MessageEvent::Delete { id: mid(n) }));
             }
+            let call = json!({"id": voice_session_id(n), "session": voice_session_id(n)});
+            store.apply_event(voice_created("voiceSession", call.clone()));
+            let mut participant = call.clone();
+            merge(&mut participant, json!({"user": user_id(100 + n)}));
+            store.apply_event(voice_created("voiceParticipant", participant));
+            let mut ring = call;
+            merge(&mut ring, json!({"caller": user_id(100 + n)}));
+            store.apply_event(voice_created("voiceRing", ring));
+            store.apply_event(ServerEvent::VoiceSpeaking {
+                channel: cid(1),
+                user: uid(100 + n),
+                speaking: true,
+            });
+            store.apply_event(parse(json!({
+                "serverEvent": "voiceSession", "type": "delete", "id": voice_session_id(n),
+            })));
             // As the owner does after every write, telling the views.
             store.take_changes();
         }
@@ -630,9 +658,18 @@ fn expiring_typing_tells_when_the_next_runs_out() {
 }
 
 #[test]
-fn people_typing_making_polls_or_warned_about_are_kept_past_the_cap() {
+fn people_typing_calling_making_polls_or_warned_about_are_kept_past_the_cap() {
     let (mut store, _) = store();
     store.note_typing(cid(1), uid(10), Some(i64::MAX));
+    store.apply_event(voice_created("voiceSession", json!({})));
+    store.apply_event(voice_created(
+        "voiceParticipant",
+        json!({"user": user_id(14)}),
+    ));
+    store.apply_event(voice_created(
+        "voiceRing",
+        json!({"user": user_id(15), "caller": user_id(16)}),
+    ));
     let mut poll = record_json("poll", json!({"id": poll_id(1), "createdBy": user_id(11)}));
     merge(&mut poll, json!({"serverEvent": "poll", "type": "create"}));
     store.apply_event(parse(poll));
@@ -661,7 +698,30 @@ fn people_typing_making_polls_or_warned_about_are_kept_past_the_cap() {
         store.user(uid(12)).is_some(),
         "a warned message's author stays"
     );
+    assert!(store.user(uid(14)).is_some(), "someone in a call stays");
+    assert!(store.user(uid(15)).is_some(), "someone a call rings stays");
+    assert!(store.user(uid(16)).is_some(), "who rings them stays");
     assert!(store.user(uid(13)).is_none(), "the oldest of the rest goes");
+}
+
+#[test]
+fn a_call_ended_takes_its_rings_and_participants_though_the_call_was_never_held() {
+    let (mut store, _) = store();
+    store.take_changes();
+    let empty = store.held_size();
+    store.apply_event(voice_created(
+        "voiceParticipant",
+        json!({"user": user_id(2)}),
+    ));
+    store.apply_event(voice_created("voiceRing", json!({"user": user_id(1)})));
+    assert_eq!(store.my_rings().len(), 1);
+    store.take_changes();
+    store.apply_event(parse(json!({
+        "serverEvent": "voiceSession", "type": "delete", "id": voice_session_id(1),
+    })));
+    assert!(store.my_rings().is_empty());
+    assert_eq!(store.take_changes(), vec![Topic::Rings]);
+    assert_eq!(store.held_size(), empty);
 }
 
 #[test]
@@ -714,6 +774,9 @@ fn clearing_leaves_what_a_new_store_holds() {
     store.set_user_annotations(uid(2), vec![record("userAnnotation", json!({}))]);
     store.put_community_plugin(record("communityPlugin", json!({})));
     store.set_commands(cid(1), vec![record("botCommands", json!({}))]);
+    store.apply_event(voice_created("voiceSession", json!({})));
+    store.apply_event(voice_created("voiceParticipant", json!({})));
+    store.apply_event(voice_created("voiceRing", json!({})));
     store.clear();
     store.take_changes();
     let fresh = RecordStore::new(Rc::new(|| 0));

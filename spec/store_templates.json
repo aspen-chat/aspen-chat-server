@@ -215,6 +215,29 @@
     "mutedBy": "11111111-1111-7111-8111-000000000002",
     "mutedAt": "2026-01-01T00:00:00Z"
   },
+  "voiceSession": {
+    "id": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+    "voiceServer": "5e7e5e7e-5e7e-75e7-85e7-000000000001",
+    "createdAt": "2026-01-01T00:00:00Z"
+  },
+  "voiceParticipant": {
+    "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+    "user": "11111111-1111-7111-8111-000000000002",
+    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+    "joinedAt": "2026-01-01T00:00:00Z",
+    "muted": false,
+    "deafened": false,
+    "sharingScreen": false,
+    "held": false
+  },
+  "voiceRing": {
+    "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+    "user": "11111111-1111-7111-8111-000000000001",
+    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+    "caller": "11111111-1111-7111-8111-000000000002",
+    "until": "2026-01-01T00:01:00Z"
+  },
   "bulkBan": {
     "id": "8b8b8b8b-8b8b-78b8-88b8-000000000001",
     "community": "cccccccc-cccc-7ccc-8ccc-000000000001",

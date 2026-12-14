@@ -698,6 +698,14 @@ impl RecordStore {
         self.collapsed.contains(&category)
     }
 
+    /// Whether a channel stays in view under its collapsed category: while it is unread and not
+    /// muted, or its call has someone in it. Reads topics `Read(channel)`, `Mute(channel)`, and
+    /// `Voice(channel)`; `unread` covers the first two.
+    pub fn shown_when_collapsed(&self, channel: ChannelId) -> bool {
+        (self.unread(channel) && !self.muted(channel))
+            || !self.channel_voice(channel).participants.is_empty()
+    }
+
     /// Replaces every collapsed category held with `categories`, the complete list a bootstrap
     /// read, so one expanded while the stream was away does not stay folded.
     pub fn replace_collapsed(&mut self, categories: &[CategoryId]) {

@@ -101,6 +101,11 @@ impl RecordStore {
                 self.replace_members(*id, &[]);
             }
         }
+        // Calls are read with the communities: any the bootstrap does not bring is over.
+        let calls = (
+            included.voice_sessions.clone().unwrap_or_default(),
+            included.voice_participants.clone().unwrap_or_default(),
+        );
         self.ingest_included(included, None, true, Some(listed));
 
         let windows: Vec<ChannelId> = self.windows.keys().copied().collect();
@@ -145,8 +150,9 @@ impl RecordStore {
         for community in std::mem::take(&mut self.community_plugins).into_keys() {
             self.touch(Topic::CommunityPlugins(community));
         }
-        // Phase B ports calls and rings, which the bootstrap's own voice sessions and
-        // participants replace.
+        self.forget_voice();
+        let (sessions, participants) = calls;
+        self.install_voice(Some(sessions), Some(participants), None);
     }
 
     /// Holds the records a sideloading read returned under `included`, each but those the stream
@@ -200,10 +206,9 @@ impl RecordStore {
             roles,
             user_communities,
             users,
-            // Phase B ports calls and rings.
-            voice_participants: _,
-            voice_rings: _,
-            voice_sessions: _,
+            voice_participants,
+            voice_rings,
+            voice_sessions,
             warned_messages,
         } = included;
         let communities = communities.unwrap_or_else(|| {
@@ -283,6 +288,7 @@ impl RecordStore {
         if let Some(emoji) = custom_emoji {
             self.replace_custom_emoji(emoji, communities);
         }
+        self.install_voice(voice_sessions, voice_participants, voice_rings);
         if let Some(memberships) = user_communities {
             let mut by_community: IndexMap<CommunityId, Vec<UserId>> = IndexMap::new();
             for membership in memberships {

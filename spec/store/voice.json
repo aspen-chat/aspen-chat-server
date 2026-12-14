@@ -1,0 +1,1420 @@
+{
+  "cases": [
+    {
+      "name": "a call shows who is in it in the order they joined, and who speaks",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": {"session": null, "participants": [], "rings": []}
+          }
+        },
+        {
+          "event": {
+            "$voiceSession": {
+              "id": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "serverEvent": "voiceSession",
+              "type": "create"
+            }
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "session": {
+                "id": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+                "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+              },
+              "participants": [],
+              "rings": []
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceParticipant": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "user": "11111111-1111-7111-8111-000000000002",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "joinedAt": "2026-01-02T00:00:00Z",
+              "serverEvent": "voiceParticipant",
+              "type": "create"
+            }
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "event": {
+            "$voiceParticipant": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "user": "11111111-1111-7111-8111-000000000003",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "joinedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "voiceParticipant",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "participants": [
+                {
+                  "user": "11111111-1111-7111-8111-000000000003",
+                  "speaking": false,
+                  "lastSpokeAt": null
+                },
+                {
+                  "user": "11111111-1111-7111-8111-000000000002",
+                  "speaking": false,
+                  "lastSpokeAt": null
+                }
+              ]
+            }
+          }
+        },
+        {"now": 5000},
+        {
+          "event": {
+            "serverEvent": "voiceSpeaking",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "speaking": true
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "participants": [
+                {"user": "11111111-1111-7111-8111-000000000003"},
+                {
+                  "user": "11111111-1111-7111-8111-000000000002",
+                  "speaking": true,
+                  "lastSpokeAt": 5000
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "voiceSpeaking",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "speaking": true
+          }
+        },
+        {"expectTouched": []},
+        {
+          "event": {
+            "serverEvent": "voiceSpeaking",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000009",
+            "speaking": true
+          }
+        },
+        {"expectTouched": []},
+        {
+          "event": {
+            "serverEvent": "voiceSpeaking",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "speaking": false
+          }
+        },
+        {"expectTouched": []},
+        {"now": 9000},
+        {
+          "event": {
+            "serverEvent": "voiceSpeaking",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "speaking": false
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "participants": [
+                {"user": "11111111-1111-7111-8111-000000000003"},
+                {
+                  "user": "11111111-1111-7111-8111-000000000002",
+                  "speaking": false,
+                  "lastSpokeAt": 5000
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "voiceSessionEnded",
+            "id": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "reason": "empty"
+          }
+        },
+        {"expectTouched": []},
+        {
+          "event": {
+            "serverEvent": "voiceSession",
+            "type": "delete",
+            "id": "7c7c7c7c-7c7c-77c7-87c7-000000000001"
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": {"session": null, "participants": [], "rings": []}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a participant's changes keep the rest of what is known of them",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceSession": {
+              "id": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "serverEvent": "voiceSession",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceParticipant": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "user": "11111111-1111-7111-8111-000000000002",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "joinedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "voiceParticipant",
+              "type": "create"
+            }
+          }
+        },
+        {"now": 5000},
+        {
+          "event": {
+            "serverEvent": "voiceSpeaking",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "speaking": true
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "voiceParticipant",
+            "type": "update",
+            "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "muted": true,
+            "held": true
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "participants": [
+                {
+                  "user": "11111111-1111-7111-8111-000000000002",
+                  "muted": true,
+                  "held": true,
+                  "deafened": false,
+                  "sharingScreen": false,
+                  "speaking": true,
+                  "lastSpokeAt": 5000
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "voiceParticipant",
+            "type": "update",
+            "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "sharingScreen": true,
+            "deafened": true
+          }
+        },
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "participants": [{"muted": true, "held": true, "deafened": true, "sharingScreen": true}]
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceParticipant": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "user": "11111111-1111-7111-8111-000000000002",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "joinedAt": "2026-01-02T00:00:00Z",
+              "serverEvent": "voiceParticipant",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "participants": [
+                {
+                  "joinedAt": "2026-01-02T00:00:00Z",
+                  "muted": false,
+                  "held": false,
+                  "deafened": false,
+                  "sharingScreen": false,
+                  "speaking": true,
+                  "lastSpokeAt": 5000
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "voiceParticipant",
+            "type": "update",
+            "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+            "user": "11111111-1111-7111-8111-000000000003",
+            "muted": true
+          }
+        },
+        {"expectTouched": []},
+        {
+          "event": {
+            "serverEvent": "voiceParticipant",
+            "type": "delete",
+            "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+            "user": "11111111-1111-7111-8111-000000000003"
+          }
+        },
+        {"expectTouched": []},
+        {
+          "event": {
+            "serverEvent": "voiceParticipant",
+            "type": "delete",
+            "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002"
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {"session": {"id": "7c7c7c7c-7c7c-77c7-87c7-000000000001"}, "participants": []}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a DM's call rings those not in it, and the caller's rings are their own",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [],
+            "included": {}
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000005",
+                    "community": null,
+                    "ty": "dm",
+                    "name": "",
+                    "recipients": [
+                      "11111111-1111-7111-8111-000000000001",
+                      "11111111-1111-7111-8111-000000000002",
+                      "11111111-1111-7111-8111-000000000003"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"expect": {"query": "myRings", "is": []}},
+        {
+          "event": {
+            "$voiceSession": {
+              "id": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000005",
+              "serverEvent": "voiceSession",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceRing": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+              "user": "11111111-1111-7111-8111-000000000001",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000005",
+              "caller": "11111111-1111-7111-8111-000000000002",
+              "serverEvent": "voiceRing",
+              "type": "create"
+            }
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000005"}, "rings"]},
+        {
+          "event": {
+            "$voiceRing": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+              "user": "11111111-1111-7111-8111-000000000003",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000005",
+              "caller": "11111111-1111-7111-8111-000000000002",
+              "serverEvent": "voiceRing",
+              "type": "create"
+            }
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000005"}, "rings"]},
+        {
+          "expect": {
+            "query": "myRings",
+            "has": [
+              {
+                "session": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+                "user": "11111111-1111-7111-8111-000000000001",
+                "caller": "11111111-1111-7111-8111-000000000002"
+              }
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000005"],
+            "has": {
+              "rings": [
+                {"user": "11111111-1111-7111-8111-000000000001"},
+                {"user": "11111111-1111-7111-8111-000000000003"}
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "voiceRing",
+            "type": "delete",
+            "session": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+            "user": "11111111-1111-7111-8111-000000000003"
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000005"}, "rings"]},
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000005"],
+            "has": {"rings": [{"user": "11111111-1111-7111-8111-000000000001"}]}
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "voiceRing",
+            "type": "delete",
+            "session": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+            "user": "11111111-1111-7111-8111-000000000003"
+          }
+        },
+        {"expectTouched": []},
+        {
+          "event": {
+            "serverEvent": "voiceSession",
+            "type": "delete",
+            "id": "7c7c7c7c-7c7c-77c7-87c7-000000000002"
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000005"}, "rings"]},
+        {"expect": {"query": "myRings", "is": []}},
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000005"],
+            "is": {"session": null, "participants": [], "rings": []}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a call ended with no rings left tells only its channel",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [],
+            "included": {}
+          }
+        },
+        {
+          "event": {
+            "$voiceSession": {
+              "id": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000005",
+              "serverEvent": "voiceSession",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "voiceSession",
+            "type": "delete",
+            "id": "7c7c7c7c-7c7c-77c7-87c7-000000000002"
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000005"}]}
+      ]
+    },
+    {
+      "name": "a read brings who is in a call, and who it rings, whole for the calls it brings",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceSession": {
+              "id": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "serverEvent": "voiceSession",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceParticipant": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "user": "11111111-1111-7111-8111-000000000002",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "joinedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "voiceParticipant",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceSession": {
+              "id": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+              "serverEvent": "voiceSession",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceParticipant": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+              "user": "11111111-1111-7111-8111-000000000003",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+              "joinedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "voiceParticipant",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceRing": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "user": "11111111-1111-7111-8111-000000000005",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "caller": "11111111-1111-7111-8111-000000000002",
+              "serverEvent": "voiceRing",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "voiceSessions": [
+                {
+                  "$voiceSession": {
+                    "id": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+                    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+                  }
+                }
+              ],
+              "voiceParticipants": [
+                {
+                  "$voiceParticipant": {
+                    "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000004",
+                    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "joinedAt": "2026-01-01T00:00:00Z"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "participants": [{"user": "11111111-1111-7111-8111-000000000004"}],
+              "rings": [{"user": "11111111-1111-7111-8111-000000000005"}]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "has": {"participants": [{"user": "11111111-1111-7111-8111-000000000003"}]}
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "voiceSessions": [
+                {
+                  "$voiceSession": {
+                    "id": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+                    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "participants": [{"user": "11111111-1111-7111-8111-000000000004"}],
+              "rings": [{"user": "11111111-1111-7111-8111-000000000005"}]
+            }
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "voiceSessions": [
+                {
+                  "$voiceSession": {
+                    "id": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+                    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+                  }
+                }
+              ],
+              "voiceRings": [
+                {
+                  "$voiceRing": {
+                    "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "caller": "11111111-1111-7111-8111-000000000002"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"expectTouched": [{"voice": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}, "rings"]},
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "participants": [{"user": "11111111-1111-7111-8111-000000000004"}],
+              "rings": [{"user": "11111111-1111-7111-8111-000000000001"}]
+            }
+          }
+        },
+        {"expect": {"query": "myRings", "has": [{"user": "11111111-1111-7111-8111-000000000001"}]}},
+        {
+          "ingest": {
+            "included": {
+              "voiceParticipants": [
+                {
+                  "$voiceParticipant": {
+                    "session": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+                    "user": "11111111-1111-7111-8111-000000000005",
+                    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "joinedAt": "2026-01-01T00:00:00Z"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "has": {
+              "participants": [
+                {"user": "11111111-1111-7111-8111-000000000003"},
+                {"user": "11111111-1111-7111-8111-000000000005"}
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a bootstrap ends the calls it does not bring, and a channel removed ends its call",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceSession": {
+              "id": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "serverEvent": "voiceSession",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceParticipant": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "user": "11111111-1111-7111-8111-000000000002",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "joinedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "voiceParticipant",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceSession": {
+              "id": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+              "serverEvent": "voiceSession",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceParticipant": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+              "user": "11111111-1111-7111-8111-000000000003",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+              "joinedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "voiceParticipant",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceRing": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+              "user": "11111111-1111-7111-8111-000000000001",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+              "caller": "11111111-1111-7111-8111-000000000002",
+              "serverEvent": "voiceRing",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ],
+              "voiceSessions": [
+                {
+                  "$voiceSession": {
+                    "id": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+                    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"
+                  }
+                }
+              ],
+              "voiceParticipants": [
+                {
+                  "$voiceParticipant": {
+                    "session": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+                    "user": "11111111-1111-7111-8111-000000000004",
+                    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "joinedAt": "2026-01-01T00:00:00Z"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": {"session": null, "participants": [], "rings": []}
+          }
+        },
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "has": {
+              "session": {"id": "7c7c7c7c-7c7c-77c7-87c7-000000000002"},
+              "participants": [{"user": "11111111-1111-7111-8111-000000000004"}],
+              "rings": []
+            }
+          }
+        },
+        {"expect": {"query": "myRings", "is": []}},
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ],
+              "voiceSessions": [
+                {
+                  "$voiceSession": {
+                    "id": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+                    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "has": {"session": {"id": "7c7c7c7c-7c7c-77c7-87c7-000000000002"}, "participants": []}
+          }
+        },
+        {
+          "event": {
+            "$voiceParticipant": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+              "user": "11111111-1111-7111-8111-000000000004",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+              "joinedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "voiceParticipant",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {"serverEvent": "channel", "type": "delete", "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"}
+        },
+        {
+          "expect": {
+            "query": "channelVoice",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "is": {"session": null, "participants": [], "rings": []}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a channel under a collapsed category stays in view while unread or while anyone is in its call",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ],
+              "readStates": [
+                {
+                  "$readState": {
+                    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "lastRead": "01900000-0000-7000-8000-000000000001",
+                    "lastMessage": "01900000-0000-7000-8000-000000000001",
+                    "mentions": 0
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "shownWhenCollapsed",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": false
+          }
+        },
+        {
+          "event": {
+            "$voiceSession": {
+              "id": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "serverEvent": "voiceSession",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "shownWhenCollapsed",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": false
+          }
+        },
+        {
+          "event": {
+            "$voiceParticipant": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "user": "11111111-1111-7111-8111-000000000002",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "joinedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "voiceParticipant",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "shownWhenCollapsed",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": true
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "voiceParticipant",
+            "type": "delete",
+            "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002"
+          }
+        },
+        {
+          "expect": {
+            "query": "shownWhenCollapsed",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": false
+          }
+        },
+        {
+          "event": {
+            "$message": {
+              "id": "01900000-0000-7000-8000-000000000002",
+              "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "author": "11111111-1111-7111-8111-000000000002",
+              "serverEvent": "message",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "shownWhenCollapsed",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": true
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "channelMuteChanged",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "muted": true,
+            "until": null
+          }
+        },
+        {
+          "expect": {
+            "query": "shownWhenCollapsed",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": false
+          }
+        },
+        {
+          "event": {
+            "$voiceParticipant": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000001",
+              "user": "11111111-1111-7111-8111-000000000002",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "joinedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "voiceParticipant",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "shownWhenCollapsed",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "presence is followed for the caller, those in calls, then members, the focused first",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [
+              {"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}},
+              {"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000002"}}
+            ],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000002"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                },
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000002",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000002",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                },
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000002",
+                    "roles": []
+                  }
+                },
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000003",
+                    "roles": []
+                  }
+                },
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000002",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                },
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000002",
+                    "user": "11111111-1111-7111-8111-000000000004",
+                    "roles": []
+                  }
+                },
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000002",
+                    "user": "11111111-1111-7111-8111-000000000005",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceSession": {
+              "id": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+              "serverEvent": "voiceSession",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "$voiceParticipant": {
+              "session": "7c7c7c7c-7c7c-77c7-87c7-000000000002",
+              "user": "11111111-1111-7111-8111-000000000006",
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+              "joinedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "voiceParticipant",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "presenceCandidates",
+            "is": [
+              "11111111-1111-7111-8111-000000000001",
+              "11111111-1111-7111-8111-000000000002",
+              "11111111-1111-7111-8111-000000000003",
+              "11111111-1111-7111-8111-000000000004",
+              "11111111-1111-7111-8111-000000000005",
+              "11111111-1111-7111-8111-000000000006"
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "presenceWatchList",
+            "args": [["cccccccc-cccc-7ccc-8ccc-000000000002"], 100],
+            "is": [
+              "11111111-1111-7111-8111-000000000001",
+              "11111111-1111-7111-8111-000000000006",
+              "11111111-1111-7111-8111-000000000004",
+              "11111111-1111-7111-8111-000000000005",
+              "11111111-1111-7111-8111-000000000002",
+              "11111111-1111-7111-8111-000000000003"
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "presenceWatchList",
+            "args": [[], 100],
+            "is": [
+              "11111111-1111-7111-8111-000000000001",
+              "11111111-1111-7111-8111-000000000006",
+              "11111111-1111-7111-8111-000000000002",
+              "11111111-1111-7111-8111-000000000003",
+              "11111111-1111-7111-8111-000000000004",
+              "11111111-1111-7111-8111-000000000005"
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "presenceWatchList",
+            "args": [["cccccccc-cccc-7ccc-8ccc-000000000002"], 3],
+            "is": [
+              "11111111-1111-7111-8111-000000000001",
+              "11111111-1111-7111-8111-000000000006",
+              "11111111-1111-7111-8111-000000000004"
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "presenceWatchList",
+            "args": [["cccccccc-cccc-7ccc-8ccc-000000000001"], 2],
+            "is": ["11111111-1111-7111-8111-000000000001", "11111111-1111-7111-8111-000000000006"]
+          }
+        }
+      ]
+    }
+  ]
+}

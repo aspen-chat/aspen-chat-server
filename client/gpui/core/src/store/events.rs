@@ -291,11 +291,14 @@ impl RecordStore {
             ServerEvent::BotCommandsChanged { .. } => {
                 // `apply_event` drops every channel's commands, to be read again where shown.
             }
-            // Phase B ports these: calls and rings.
-            ServerEvent::VoiceSession(_)
-            | ServerEvent::VoiceParticipant(_)
-            | ServerEvent::VoiceRing(_)
-            | ServerEvent::VoiceSpeaking { .. } => {}
+            ServerEvent::VoiceSession(event) => self.apply_voice_session(event),
+            ServerEvent::VoiceParticipant(event) => self.apply_voice_participant(event),
+            ServerEvent::VoiceRing(event) => self.apply_voice_ring(event),
+            ServerEvent::VoiceSpeaking {
+                channel,
+                user,
+                speaking,
+            } => self.voice_speaking(channel, user, speaking),
             ServerEvent::VoiceSessionEnded { .. } => {
                 // The reason is for whoever was in the call; the session's own delete follows.
             }

@@ -158,6 +158,7 @@ impl RecordStore {
             self.dm_activity.remove(&id);
             self.touch(Topic::Dms);
         }
+        self.remove_channel_voice(id);
         if let Some(community) = community {
             self.touch(Topic::Channels(community));
         }

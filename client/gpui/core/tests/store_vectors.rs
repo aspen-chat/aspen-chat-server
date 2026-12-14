@@ -644,6 +644,13 @@ fn query(store: &RecordStore, name: &str, given: &[Value]) -> Result<Value, Stri
         }),
         "communityPlugins" => value(store.community_plugins(community()?)),
         "commands" => value(store.commands(channel()?)),
+        "channelVoice" => value(store.channel_voice(channel()?)),
+        "myRings" => value(store.my_rings()),
+        "shownWhenCollapsed" => value(store.shown_when_collapsed(channel()?)),
+        "presenceWatchList" => {
+            value(store.presence_watch_list(&arg::<Vec<CommunityId>>(given, 0)?, arg(given, 1)?))
+        }
+        "presenceCandidates" => value(store.presence_candidates()),
         "heldMessage" => value(store.held_message(arg(given, 0)?)),
         "scheduledMessages" => value(store.scheduled_messages(channel()?)),
         "scheduledMessage" => value(store.scheduled_message(arg(given, 0)?)),

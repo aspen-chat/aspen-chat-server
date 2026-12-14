@@ -387,6 +387,12 @@ impl RecordStore {
                 named.extend(summary.users.iter().copied());
             }
         }
+        for participants in self.voice_participants.values() {
+            named.extend(participants.keys().copied());
+        }
+        for ring in self.voice_rings.values().flat_map(|rings| rings.values()) {
+            named.extend([ring.caller, ring.user]);
+        }
         for typing in self.typing.values() {
             named.extend(typing.keys().copied());
         }

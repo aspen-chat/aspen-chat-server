@@ -340,6 +340,11 @@ function answer(store: RecordStore, query: string, args: Json[]): unknown {
     case "plugin":
     case "communityPlugins":
     case "commands":
+    case "channelVoice":
+    case "myRings":
+    case "shownWhenCollapsed":
+    case "presenceWatchList":
+    case "presenceCandidates":
       return (store[query] as (...args: never[]) => unknown)(...a);
     default:
       throw new Error(`no query ${query}`);

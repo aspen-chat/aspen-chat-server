@@ -33,6 +33,7 @@ mod polls;
 mod reads;
 mod recency;
 mod topic;
+mod voice;
 
 pub use access::{CommunityAccess, DM_MODERATION, DM_PERMISSIONS, DM_READ_ONLY};
 pub use held::{HeldEntry, HeldPlace, held_in_place};
@@ -43,6 +44,7 @@ pub use moderation::{PagedList, further_along};
 pub use polls::Options;
 pub use reads::MuteInForce;
 pub use topic::{Missing, Topic};
+pub use voice::{ChannelVoice, VoiceParticipantState};
 
 use crate::mana::ChannelMana;
 use aspen_client_api::{
@@ -55,11 +57,12 @@ use aspen_wire::held::ScheduledMessage;
 use aspen_wire::message_enum::{
     Attachment, Category, CategoryOverride, Channel, ChannelOverride, Community, CommunityBan,
     CommunityPlugin, CustomEmoji, Invite, Message, Poll, Role, User, UserAnnotation, VoiceMute,
+    VoiceRing, VoiceSession,
 };
 use aspen_wire::notification_setting::NotificationLevel;
 use aspen_wire::{
     AnnotationId, AttachmentId, BulkBanId, CategoryId, ChannelId, CommunityId, CustomEmojiId,
-    HeldMessageId, IconId, MessageId, PollId, RoleId, SavedMessageId, UserId,
+    HeldMessageId, IconId, MessageId, PollId, RoleId, SavedMessageId, UserId, VoiceSessionId,
 };
 use indexmap::{IndexMap, IndexSet};
 use recency::Recency;
@@ -195,6 +198,12 @@ pub struct RecordStore {
     community_plugins: HashMap<CommunityId, IndexMap<String, CommunityPlugin>>,
     /// The commands of the bots that can see each channel, once read.
     commands: HashMap<ChannelId, Vec<BotCommands>>,
+    /// The calls under way that the caller can see, the one held longest first.
+    voice_sessions: IndexMap<VoiceSessionId, VoiceSession>,
+    /// Who is in each call.
+    voice_participants: HashMap<VoiceSessionId, voice::Participants>,
+    /// Who each call rings, by who it rings.
+    voice_rings: HashMap<VoiceSessionId, IndexMap<UserId, VoiceRing>>,
     /// The sample of members the server returns per community, in the order it listed them.
     members: HashMap<CommunityId, IndexSet<UserId>>,
     /// The reverse of `members`, for telling member lists of a change to someone in them.
@@ -356,6 +365,9 @@ impl RecordStore {
             plugins: Vec::new(),
             community_plugins: HashMap::new(),
             commands: HashMap::new(),
+            voice_sessions: IndexMap::new(),
+            voice_participants: HashMap::new(),
+            voice_rings: HashMap::new(),
             members: HashMap::new(),
             member_of: HashMap::new(),
             reactions: HashMap::new(),
@@ -645,6 +657,7 @@ impl RecordStore {
             }
             // Whatever reads them next counts the caller's reactions afresh.
             store.stale_frequent_emoji();
+            store.touch(Topic::Rings);
             let RecordStore {
                 now: _,
                 users,
@@ -674,6 +687,9 @@ impl RecordStore {
                 plugins,
                 community_plugins,
                 commands,
+                voice_sessions,
+                voice_participants,
+                voice_rings,
                 members,
                 member_of,
                 reactions,
@@ -765,6 +781,9 @@ impl RecordStore {
             plugins.clear();
             community_plugins.clear();
             commands.clear();
+            voice_sessions.clear();
+            voice_participants.clear();
+            voice_rings.clear();
             members.clear();
             member_of.clear();
             reactions.clear();
@@ -851,6 +870,9 @@ impl RecordStore {
             plugins,
             community_plugins,
             commands,
+            voice_sessions,
+            voice_participants,
+            voice_rings,
             members,
             member_of,
             reactions,
@@ -948,6 +970,14 @@ impl RecordStore {
             + community_plugins.values().map(IndexMap::len).sum::<usize>()
             + commands.len()
             + commands.values().map(Vec::len).sum::<usize>()
+            + voice_sessions.len()
+            + voice_participants.len()
+            + voice_participants
+                .values()
+                .map(IndexMap::len)
+                .sum::<usize>()
+            + voice_rings.len()
+            + voice_rings.values().map(IndexMap::len).sum::<usize>()
             + members.len()
             + members.values().map(IndexSet::len).sum::<usize>()
             + member_of.len()
