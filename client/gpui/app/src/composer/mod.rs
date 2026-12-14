@@ -8,16 +8,21 @@
 //! the box makes itself (a pick, an emoticon becoming its emoji) are written to `written` first
 //! and then to the input, whose change then finds nothing new. What is written is kept as a
 //! draft per account and channel (`Drafts`), noted on every change and kept a moment later and
-//! when the box goes. Others hear the caller is typing as the text changes, and that they
+//! when the box goes. Words after `@` and `:` complete to tags and emoji in one list
+//! (`completions`). Others hear the caller is typing as the text changes, and that they
 //! stopped once it is empty, sent, or the box goes; a draft the box opens with is not typing.
 //! Sending posts the text as the server reads it (picks as references, an emoticon left at its
 //! end as its emoji), and empties the box once the deployment has the message, posted or held.
 //! Where the caller may not post, the box gives way to a note saying so; the typing line stays.
 
+mod completions;
+mod emoji_completion;
 mod emoticons;
 mod held;
+mod keyboard;
 mod mana;
 mod reply_bar;
+mod scheduling;
 mod tagging;
 mod typing;
 
@@ -34,6 +39,7 @@ use aspen_client_io::Io;
 use aspen_client_markup::reply_preview::encode_custom_emoji;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{ChannelId, CommunityId};
+use emoji_completion::EmojiCompleting;
 use emoticons::Emoticons;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
@@ -82,6 +88,8 @@ pub struct Composer {
     typed: String,
     emoticons: Emoticons,
     tagging: Tagging,
+    emoji_completing: EmojiCompleting,
+    keyboard: Option<keyboard::Keyboard>,
     held: held::Rows,
     mana: mana::Bar,
     keep_soon: Option<Task<()>>,
@@ -166,6 +174,8 @@ impl Composer {
             error: None,
             failures_seen,
             tagging: Tagging::default(),
+            emoji_completing: EmojiCompleting::default(),
+            keyboard: None,
             held: held::Rows::default(),
             mana: mana::Bar::default(),
             keep_soon: None,
@@ -340,15 +350,10 @@ impl Composer {
     /// community's.
     fn encoded(&self, store: &RecordStore) -> String {
         let custom: Vec<(String, String)> = self
-            .community(store)
-            .map(|community| {
-                store
-                    .custom_emoji(community)
-                    .into_iter()
-                    .map(|emoji| (emoji.name.clone(), emoji.id.0.to_string()))
-                    .collect()
-            })
-            .unwrap_or_default();
+            .custom_emoji(store)
+            .into_iter()
+            .map(|emoji| (emoji.name.clone(), emoji.id.0.to_string()))
+            .collect();
         encode_picked(
             &trim_picked(&self.emoticons.outgoing(&self.written)),
             |text| encode_custom_emoji(text, &custom),
@@ -372,6 +377,10 @@ impl Composer {
             .max_length()
             .is_some_and(|max| message_length(&content) > max)
         {
+            return;
+        }
+        if let Some(at) = self.scheduled_for {
+            self.schedule(content, at, window, cx);
             return;
         }
         self.sending = true;
@@ -402,6 +411,7 @@ impl Composer {
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.tagging.reset();
+        self.emoji_completing.reset();
         self.emoticons.clear();
         self.reply = None;
         self.echo = false;
@@ -414,10 +424,14 @@ impl Composer {
         self.sync.stop_typing(self.channel);
     }
 
-    /// Escape in the box closes the completions first, and then stops replying; whether it was
-    /// taken.
-    fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Escape in the box closes the completions first, then puts the emoji keyboard away, and
+    /// then stops replying; whether it was taken.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.dismiss_completions(cx) {
+            return true;
+        }
+        if self.keyboard_open() {
+            self.close_keyboard(window, cx);
             return true;
         }
         if self.reply.take().is_some() {
@@ -508,19 +522,26 @@ impl Composer {
             .into_any_element()
     }
 
-    /// The Send button: a paper plane, pointing the way the text runs.
+    /// The Send button: a paper plane, pointing the way the text runs, or while a time is held,
+    /// Schedule, with a clock.
     fn send_button(&self, can_send: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let right_to_left = i18n::shown().direction == Direction::RightToLeft;
-        let plane = Glyph::new(Icon::PaperPlaneRight).when(right_to_left, |plane| {
-            plane.transform(Transformation::scale(size(-1., 1.)))
-        });
+        let (icon, label) = match self.scheduled_for {
+            None => (
+                Glyph::new(Icon::PaperPlaneRight).when(right_to_left, |plane| {
+                    plane.transform(Transformation::scale(size(-1., 1.)))
+                }),
+                tr::send(),
+            ),
+            Some(_) => (Glyph::new(Icon::Clock), tr::scheduled::schedule()),
+        };
         Button::new("send")
             .primary()
             .size(CONTROL)
             .flex_none()
-            .icon(plane)
-            .accessibility_label(tr::send())
-            .tooltip(tr::send())
+            .icon(icon)
+            .accessibility_label(label.clone())
+            .tooltip(label)
             .disabled(!can_send)
             .on_click(cx.listener(|composer, _, window, cx| composer.send(window, cx)))
     }
@@ -536,7 +557,7 @@ fn failures(store: &RecordStore, channel: ChannelId) -> usize {
 }
 
 impl Render for Composer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sync = self.sync.clone();
         let store = sync.store();
         let typing_line = self.typing_line(&store, cx);
@@ -567,17 +588,23 @@ impl Render for Composer {
             && !self.written.text.trim().is_empty()
             && !matches!(note, LengthNote::Over { .. });
         let reply_bar = self.reply_bar(&store, cx);
+        let schedule_bar = self.schedule_bar(cx);
+        let tools = if crate::layout::medium_window(window) {
+            self.tool_buttons(cx)
+        } else {
+            vec![self.tools_menu()]
+        };
         let held = self.held_rows(&store, cx);
-        let completions = self.completions(&store);
+        let offered = self.offered(&store);
         drop(store);
-        let suggestions = completions
+        let suggestions = offered
             .as_ref()
-            .map(|completions| self.suggestion_list(completions, cx));
-        let announcement = completions
+            .map(|offered| self.suggestion_list(offered, cx));
+        let announcement = offered
             .as_ref()
-            .map(|completions| tr::tagging::suggestions_announcement(completions.shown.len()))
+            .map(completions::Offered::announcement)
             .unwrap_or_default();
-        let open = completions.is_some();
+        let open = offered.is_some();
         let empty = self.written.text.is_empty() && !self.input.read(cx).is_composing();
         let theme = cx.theme();
         let form = v_flex()
@@ -587,6 +614,7 @@ impl Render for Composer {
             .gap_2()
             .children(held)
             .children(reply_bar)
+            .children(schedule_bar)
             .children(self.error.clone().map(|error| {
                 div()
                     .id("composer-failed")
@@ -601,6 +629,7 @@ impl Render for Composer {
                 h_flex()
                     .items_end()
                     .gap_2()
+                    .children(tools)
                     .child(
                         div()
                             .id("message-box")
@@ -631,8 +660,8 @@ impl Render for Composer {
                                     }
                                 },
                             ))
-                            .capture_action(cx.listener(|composer, _: &Escape, _, cx| {
-                                if composer.escape(cx) {
+                            .capture_action(cx.listener(|composer, _: &Escape, window, cx| {
+                                if composer.escape(window, cx) {
                                     cx.stop_propagation();
                                 }
                             }))
@@ -657,7 +686,7 @@ impl Render for Composer {
                             .children(suggestions)
                             .child(
                                 div()
-                                    .id("tagging-status")
+                                    .id("completion-status")
                                     .role(Role::Status)
                                     .absolute()
                                     .size_0()
@@ -688,10 +717,16 @@ impl Render for Composer {
                                 )
                             }),
                     )
+                    .child(self.smiley_button(cx))
                     .child(self.send_button(can_send, cx)),
             )
             .children(Self::length_note(note, cx));
-        v_flex().child(typing_line).child(form).into_any_element()
+        // The keyboard is beside the form, not in it, so Enter in its search reaches no box.
+        v_flex()
+            .child(typing_line)
+            .child(form)
+            .children(self.keyboard_panel(window, cx))
+            .into_any_element()
     }
 }
 

@@ -594,6 +594,7 @@ dependencies = [
  "aspen_client_io",
  "aspen_client_markup",
  "aspen_wire",
+ "chrono",
  "csscolorparser",
  "cssparser",
  "dirs 6.0.0",
