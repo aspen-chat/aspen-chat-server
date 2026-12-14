@@ -36,6 +36,9 @@ resolver = "2"
 [features]
 embedded-dex = []
 
+# Aspen fork: a workspace of its own, as every fork in `client/gpui/forks` is.
+[workspace]
+
 [lib]
 name = "accesskit_android"
 path = "src/lib.rs"

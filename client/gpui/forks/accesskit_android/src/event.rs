@@ -55,6 +55,11 @@ fn send_completed_event(env: &mut JNIEnv, host: &JObject, event: JObject) {
         .unwrap()
         .l()
         .unwrap();
+    // Aspen fork: a host taken out of its window by the time a posted event is raised has no
+    // parent to send it to.
+    if parent.is_null() {
+        return;
+    }
     env.call_method(
         &parent,
         "requestSendAccessibilityEvent",
@@ -344,6 +349,12 @@ impl QueuedEvents {
     /// any locks required by the host view's implementations of Android
     /// framework callbacks.
     pub fn raise(self, env: &mut JNIEnv, host: &JObject) {
+        // Aspen fork: the framework throws when an event is sent while accessibility is off, as it
+        // is once the service that read the tree has gone (a screen reader turned off, or
+        // `uiautomator` done), and the calls below unwrap that, so nothing is sent then.
+        if !is_accessibility_enabled(env, host) {
+            return;
+        }
         for event in self.0 {
             match event {
                 QueuedEvent::Simple {
@@ -417,4 +428,32 @@ impl QueuedEvents {
             }
         }
     }
+}
+
+// Aspen fork: whether the system's accessibility manager is enabled, read on the UI thread, where
+// events are raised and where the manager learns of a service going. A failure to ask counts as
+// disabled, which only withholds events.
+fn is_accessibility_enabled(env: &mut JNIEnv, host: &JObject) -> bool {
+    let enabled = (|| -> jni::errors::Result<bool> {
+        let context = env
+            .call_method(host, "getContext", "()Landroid/content/Context;", &[])?
+            .l()?;
+        let name = env.new_string("accessibility")?;
+        let manager = env
+            .call_method(
+                &context,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[(&name).into()],
+            )?
+            .l()?;
+        if manager.is_null() {
+            return Ok(false);
+        }
+        env.call_method(&manager, "isEnabled", "()Z", &[])?.z()
+    })();
+    enabled.unwrap_or_else(|_| {
+        let _ = env.exception_clear();
+        false
+    })
 }

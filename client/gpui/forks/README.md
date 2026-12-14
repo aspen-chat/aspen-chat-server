@@ -89,8 +89,12 @@ ln -s "$PWD/client/gpui/fonts" <gpui>/fonts
     keyboard alone when a masked field reports a keyboard's edit as bullets of the same shape
     (`ImeState::same_shape`), since sending them back restarts the keyboard's input and loses the
     keys it has not reported yet.
-  - Its manifest has a `[workspace]` table, and dev-dependencies so the queue's and the keyboard
-    arithmetic's tests run on the host.
+  - Its windows give GPUI's accessibility tree to Android (`src/a11y.rs`) through
+    `accesskit_android`'s `InjectingAdapter` on the activity's surface view; upstream keeps the
+    platform traits' defaults, which give it to nothing.
+  - Its manifest has a `[workspace]` table, `accesskit` and `accesskit_android` for the
+    accessibility tree, and dev-dependencies so the queue's and the keyboard arithmetic's tests run
+    on the host.
 - **Upstream's own fix:** none; pgpui does not take changes back, and GPUI has no Android platform.
   Drop this fork if GPUI gains one.
 
@@ -106,6 +110,39 @@ cargo test
 ```
 
 The rest of it builds only for Android, as `client/gpui/android/build.py` builds it.
+
+## `accesskit_android`
+
+- **Upstream:** [AccessKit/accesskit](https://github.com/AccessKit/accesskit), `platforms/android`,
+  version 0.7.5 as published on crates.io (commit `c88605b9`): the Android adapter that
+  `gpui_platform_android` hands GPUI's accessibility tree to. MIT OR Apache-2.0, `LICENSE-MIT` and
+  `LICENSE-APACHE`; the parts derived from the Flutter engine are under `LICENSE.chromium`. The
+  package names these files but does not carry them, so they are the repository root's at the same
+  commit.
+- **Imported in:** the commit "GPUI client: import accesskit_android 0.7.5 to fork": the published
+  manifest, sources, Java delegate and the `classes.dex` built from it, changelog, README, and build
+  script, with the three licence texts.
+- **What differs:** it sends no accessibility event while the system's accessibility manager is
+  disabled (`is_accessibility_enabled`, checked in `QueuedEvents::raise`), and none from a host view
+  that has left its window. The framework throws when an event is sent while accessibility is off,
+  as it is once the service that read the tree has gone (a screen reader turned off, `uiautomator`
+  done), and 0.7.5 unwraps that exception, which aborts the app. Its manifest has a `[workspace]`
+  table, marked.
+- **Upstream's own fix:** AccessKit's adapter skips a host with no parent from 0.9 and checks the
+  manager's `isEnabled` before raising events from 0.10, both on `accesskit` 0.25; GPUI 0.3.0 builds
+  its tree with 0.24. Drop this fork when the client moves to a GPUI release on `accesskit` 0.25 or
+  later, and move to that adapter.
+
+### Running its tests
+
+Upstream publishes no tests for it. It compiles on the host, which `cargo test` checks, and its
+change is checked on a device by turning a screen reader on and then off while the app runs:
+
+```sh
+cd client/gpui/forks/accesskit_android
+cp ../../Cargo.lock .   # ignored
+cargo test
+```
 
 ## `markdown`
 
