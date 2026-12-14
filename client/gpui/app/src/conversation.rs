@@ -1,5 +1,8 @@
 //! One channel's conversation: its loaded window of messages, newest at the bottom, and the
-//! message box beneath (`composer`).
+//! message box beneath (`composer`). A thread's conversation ([`Conversation::thread`]) reads
+//! down from the top, as a short thread beside its channel does. A message that starts a thread
+//! shows the thread's summary under it, and asks the view holding the conversation to open the
+//! thread ([`OpenThread`]) when it or the message's Reply in thread is pressed.
 
 mod unsent;
 
@@ -7,12 +10,14 @@ use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
 use crate::composer::Composer;
 use crate::failure::failure_text;
 use crate::gallery::Gallery;
+use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnRevealCard};
 use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
 use crate::reactions::Chips;
 use crate::replies::{self, OnJump};
+use crate::threads::{summary_link, view_thread_link};
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
 use aspen_client_core::i18n::{self, tr};
@@ -24,6 +29,7 @@ use aspen_client_core::safe_url::message_link_url;
 use aspen_client_core::store::{Missing, RecordStore, Topic};
 use aspen_client_core::sync::UploadKey;
 use aspen_client_core::sync::{Edited, Reply, Sync};
+use aspen_client_core::threads::echo_target;
 use aspen_client_io::Io;
 use aspen_client_markup::links::message_url;
 use aspen_client_markup::{Document, KnownHosts, LinkTarget};
@@ -34,7 +40,10 @@ use aspen_wire::{AttachmentId, ChannelId, CommunityId, HeldMessageId, MessageId}
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::skeleton::Skeleton;
+use gpui_kit::component::{
+    ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, StyledExt, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
@@ -63,6 +72,10 @@ struct ListMetrics {
     /// taller regroups nothing.
     height: f32,
 }
+
+/// Asks the view holding a conversation to open the thread a message starts, or to start one
+/// from it.
+pub struct OpenThread(pub MessageId);
 
 pub struct Conversation {
     this: WeakEntity<Conversation>,
@@ -138,9 +151,33 @@ impl Conversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::build(sync, io, drafts, channel, ListAlignment::Bottom, window, cx)
+    }
+
+    /// A thread's replies, read down from the top, with the box that replies there.
+    pub fn thread(
+        sync: Sync,
+        io: Io,
+        drafts: Drafts,
+        thread: ChannelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(sync, io, drafts, thread, ListAlignment::Top, window, cx)
+    }
+
+    fn build(
+        sync: Sync,
+        io: Io,
+        drafts: Drafts,
+        channel: ChannelId,
+        alignment: ListAlignment,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let composer =
             cx.new(|cx| Composer::new(sync.clone(), io.clone(), drafts, channel, window, cx));
-        let list = ListState::new(0, ListAlignment::Bottom, OVERDRAW);
+        let list = ListState::new(0, alignment, OVERDRAW);
         let weak = cx.entity().downgrade();
         list.set_scroll_handler(move |event, window, cx| {
             let _ = weak.update(cx, |conversation, cx| {
@@ -269,7 +306,7 @@ impl Conversation {
             }
             // A reply's line shows what it answers.
             if let Topic::Message(id) | Topic::Link(id) = topic {
-                for at in self.replies_to(*id) {
+                for at in self.showing(*id) {
                     self.list.remeasure_items(at..at + 1);
                 }
             }
@@ -386,6 +423,7 @@ impl Conversation {
                 self.pointer.bar_gone();
                 self.start_editing(message, window, cx);
             }
+            Chosen::Thread => cx.emit(OpenThread(message)),
         }
         cx.notify();
     }
@@ -520,15 +558,17 @@ impl Conversation {
     }
 
     /// The rows of the replies to `message`.
-    fn replies_to(&self, message: MessageId) -> Vec<usize> {
+    /// The rows that draw something of `message` besides its own: the replies quoting it, and
+    /// its echo, drawn from it.
+    fn showing(&self, message: MessageId) -> Vec<usize> {
         let store = self.sync.store();
         self.ids
             .iter()
             .enumerate()
             .filter(|(_, id)| {
-                store
-                    .message(**id)
-                    .is_some_and(|reply| reply.reply_to == Some(message))
+                store.message(**id).is_some_and(|row| {
+                    row.reply_to == Some(message) || row.echo_of == Some(message)
+                })
             })
             .map(|(at, _)| at)
             .collect()
@@ -988,11 +1028,27 @@ impl Conversation {
     }
 
     fn message_row(&self, at: usize, cx: &App) -> AnyElement {
+        match self.ids.get(at) {
+            Some(id) => self.message_row_of(*id, false, cx),
+            None => div().into_any_element(),
+        }
+    }
+
+    /// `message`, which starts a thread, drawn at the head of the thread's panel as a row of
+    /// this, its channel's, conversation: headed, and without its thread's summary or a way to
+    /// open the thread it heads. `None` while the store lacks it.
+    pub fn starter_row(&self, message: MessageId, cx: &App) -> Option<AnyElement> {
+        self.sync.store().message(message)?;
+        Some(self.message_row_of(message, true, cx))
+    }
+
+    /// The row of message `id`; `starter` when it is drawn as the head of its thread's panel
+    /// ([`Conversation::starter_row`]).
+    fn message_row_of(&self, id: MessageId, starter: bool, cx: &App) -> AnyElement {
         let store = self.sync.store();
-        let Some(message) = self.ids.get(at).and_then(|id| store.message(*id)) else {
+        let Some(message) = store.message(id) else {
             return div().into_any_element();
         };
-        let id = message.id;
         let community = store
             .channel(self.channel)
             .and_then(|channel| channel.community);
@@ -1004,21 +1060,26 @@ impl Conversation {
             .editing
             .as_ref()
             .filter(|editing| editing.message == id);
+        let actions = MessageActions::of(
+            message,
+            Reader {
+                me: store.my_user_id(),
+                permissions,
+                in_thread,
+                threads_offered: !starter,
+            },
+            store
+                .user(message.author)
+                .is_some_and(|author| author.system),
+        );
+        let echo_target = store
+            .channel(self.channel)
+            .and_then(|thread| thread.parent_channel)
+            .filter(|_| actions.echo)
+            .map(|parent| echo_target(&store, parent));
         let target = Target {
             message: id,
-            actions: MessageActions::of(
-                message,
-                Reader {
-                    me: store.my_user_id(),
-                    permissions,
-                    in_thread,
-                    // Threads are not opened from here yet.
-                    threads_offered: false,
-                },
-                store
-                    .user(message.author)
-                    .is_some_and(|author| author.system),
-            ),
+            actions,
             can_reply: permissions.contains(if in_thread {
                 Permissions::SEND_IN_THREADS
             } else {
@@ -1035,13 +1096,22 @@ impl Conversation {
             )
             .unwrap_or_default()
             .into(),
+            community,
+            has_reactions: store
+                .reactions(id)
+                .is_some_and(|reactions| !reactions.is_empty()),
+            echo_target,
         };
         let media = attachments::contents(message, &store, Some(&self.sync), self.loopback);
-        let text = match editing {
-            Some(editing) => Some(self.editor(editing, cx)),
+        let echoed = message
+            .echo_of
+            .filter(|_| message.kind == MessageKind::ThreadEcho);
+        let text = match (editing, echoed) {
+            (Some(editing), _) => Some(self.editor(editing, cx)),
+            (None, Some(reply)) => Some(self.echoed(reply, community, &store, cx)),
             // A message that is only links to pictures shows the pictures alone.
-            None if media.picture_only => None,
-            None => {
+            (None, None) if media.picture_only => None,
+            (None, None) => {
                 let drawing = Drawing {
                     message: id,
                     store: &store,
@@ -1129,8 +1199,21 @@ impl Conversation {
                 }
                 .draw(cx),
             )
+            .children(message.thread.filter(|_| !starter).map(|thread| {
+                let this = self.this.clone();
+                summary_link(
+                    thread,
+                    &store,
+                    &self.sync,
+                    &self.io,
+                    move |_, cx| {
+                        let _ = this.update(cx, |_, cx| cx.emit(OpenThread(id)));
+                    },
+                    cx,
+                )
+            }))
             .into_any_element();
-        let contents = if self.continuing.contains(&id) {
+        let contents = if self.continuing.contains(&id) && !starter {
             div()
                 .pl(BESIDE_COLUMN)
                 .pr_4()
@@ -1176,6 +1259,65 @@ impl Conversation {
             .context_menu(move |popup, _, _| {
                 message_actions::menu(popup, &menu_target, &on_chosen, &sync)
             })
+            .into_any_element()
+    }
+
+    /// An echo's text, which is its thread reply's, drawn from the reply so the reply's edits
+    /// show, then the way to the thread; the reply is read when it is not held, and said deleted
+    /// when it is gone (`EchoedReply`).
+    fn echoed(
+        &self,
+        reply: MessageId,
+        community: Option<CommunityId>,
+        store: &RecordStore,
+        cx: &App,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let Some(held) = store.message(reply) else {
+            if store.missing(Missing::Message(reply)) {
+                return div()
+                    .text_sm()
+                    .italic()
+                    .text_color(theme.muted_foreground)
+                    .child(tr::threads::reply_deleted())
+                    .into_any_element();
+            }
+            self.ask_for(reply, cx);
+            return v_flex()
+                .gap_1p5()
+                .py_0p5()
+                .child(Skeleton::new().h(px(14.)).w(relative(0.75)))
+                .child(Skeleton::new().h(px(12.)).w(px(80.)))
+                .into_any_element();
+        };
+        let drawing = Drawing {
+            message: reply,
+            store,
+            community,
+            hosts: &self.hosts,
+            revealed: &self.revealed,
+            on_click: self.on_click.clone(),
+            sync: &self.sync,
+            loopback: self.loopback,
+        };
+        let this = self.this.clone();
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(div().w_full().text_sm().child(markdown::body(
+                &self.document(held),
+                &drawing,
+                cx,
+            )))
+            .children(view_thread_link(
+                held.channel_id,
+                store,
+                &self.sync,
+                move |starter, _, cx| {
+                    let _ = this.update(cx, |_, cx| cx.emit(OpenThread(starter)));
+                },
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -1264,9 +1406,24 @@ impl Conversation {
                             .min_w_0()
                             .child(
                                 h_flex()
-                                    .gap_2()
+                                    .flex_wrap()
+                                    .gap_x_2()
                                     .items_baseline()
                                     .child(div().text_sm().font_semibold().child(author))
+                                    .when(message.kind == MessageKind::ThreadEcho, |line| {
+                                        line.child(
+                                            h_flex()
+                                                .gap_1()
+                                                .whitespace_nowrap()
+                                                .text_xs()
+                                                .text_color(theme.muted_foreground)
+                                                .child(
+                                                    KitIcon::new(Icon::ArrowBendDownRight)
+                                                        .size(px(12.)),
+                                                )
+                                                .child(tr::threads::replied_in_thread()),
+                                        )
+                                    })
                                     .child(
                                         div()
                                             .text_xs()
@@ -1385,6 +1542,29 @@ fn contents_of<'a>(message: &'a Message, store: &RecordStore, loopback: bool) ->
     }
 }
 
+impl EventEmitter<OpenThread> for Conversation {}
+
+impl Conversation {
+    /// The note a thread with no replies shows where they would be.
+    fn no_replies(&self, cx: &App) -> Option<AnyElement> {
+        let store = self.sync.store();
+        let thread = store.channel(self.channel)?;
+        let empty = thread.parent_channel.is_some()
+            && store
+                .messages(self.channel)
+                .is_some_and(|window| window.ids.is_empty() && !window.has_older);
+        empty.then(|| {
+            div()
+                .px_4()
+                .py_3()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(tr::threads::no_replies())
+                .into_any_element()
+        })
+    }
+}
+
 impl Render for Conversation {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.measure(window) {
@@ -1428,6 +1608,7 @@ impl Render for Conversation {
                             cx.notify();
                         }
                     }))
+                    .children(self.no_replies(cx))
                     .child(messages)
                     .when(self.offers_jump(), |list| list.child(self.jump_pill(cx))),
             )

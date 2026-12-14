@@ -15,6 +15,7 @@
 
 mod actions;
 mod composing;
+mod conversations;
 mod kept;
 mod live;
 mod on_demand;
@@ -25,6 +26,7 @@ mod uploads;
 
 pub use actions::Edited;
 pub use composing::{MEMBER_SEARCH_PAGE, can_send_held_again};
+pub use conversations::{Echoed, REACTORS_PAGE};
 pub use kept::{Load, MessagePage, SAVED_PAGE};
 pub use live::{
     PRESENCE_POLL, PRESENCE_READ_MS, PresenceWatch, TYPING_EXPIRY_MS, TYPING_REFRESH_MS, Viewing,
@@ -211,6 +213,10 @@ struct State {
     latest_loads: HashMap<ChannelId, (u64, Load)>,
     load_ids: u64,
     user_loads: HashMap<UserId, Load>,
+    /// The channels being read on their own (`ensure_channel`).
+    channel_loads: HashSet<ChannelId>,
+    /// The cursors of the pages of DMs being read (`load_more_dms`).
+    dm_page_loading: HashSet<String>,
     icon_loads: HashSet<IconId>,
     /// Read positions to report, the newest per channel, sent together after `READ_REPORT`.
     unreported: HashMap<ChannelId, MessageId>,
@@ -278,6 +284,8 @@ impl Default for State {
             latest_loads: HashMap::new(),
             load_ids: 0,
             user_loads: HashMap::new(),
+            channel_loads: HashSet::new(),
+            dm_page_loading: HashSet::new(),
             icon_loads: HashSet::new(),
             unreported: HashMap::new(),
             read_report: None,
@@ -1076,7 +1084,16 @@ impl Sync {
             }
             _ => None,
         };
+        let block_changed = match &event {
+            ServerEvent::UserBlockChanged { user, blocked } => {
+                self.0.store.borrow().blocked(*user) != *blocked
+            }
+            _ => false,
+        };
         self.write(|store| store.apply_event(event));
+        if block_changed {
+            self.block_changed();
+        }
         for channel in orphaned {
             self.reload_read_state(channel);
         }

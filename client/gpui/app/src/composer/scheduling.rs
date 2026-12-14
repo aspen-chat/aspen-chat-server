@@ -47,8 +47,8 @@ pub struct Tool {
 }
 
 impl Composer {
-    /// The box's tools, in the order they are drawn: attaching a file and making a poll, where
-    /// the caller may, ahead of choosing when the message is sent.
+    /// The box's tools, in the order they are drawn: attaching a file, where the caller may,
+    /// ahead of choosing when the message is sent, except in a thread not made yet.
     pub(super) fn tools(&self) -> Vec<Tool> {
         let attach = self.may_attach(&self.sync.store()).then(|| Tool {
             id: "attach-file",
@@ -56,15 +56,14 @@ impl Composer {
             label: tr::attach_file(),
             run: Rc::new(|composer, window, cx| composer.pick_files(window, cx)),
         });
-        attach
-            .into_iter()
-            .chain([Tool {
-                id: "schedule",
-                icon: Icon::Clock,
-                label: tr::scheduled::open(),
-                run: Rc::new(|composer, window, cx| composer.open_schedule(window, cx)),
-            }])
-            .collect()
+        // A thread's first reply makes the thread, which a scheduled message cannot.
+        let schedule = self.starts_thread_of.is_none().then(|| Tool {
+            id: "schedule",
+            icon: Icon::Clock,
+            label: tr::scheduled::open(),
+            run: Rc::new(|composer, window, cx| composer.open_schedule(window, cx)),
+        });
+        attach.into_iter().chain(schedule).collect()
     }
 
     /// The tools as buttons beside the box, on a wide window.

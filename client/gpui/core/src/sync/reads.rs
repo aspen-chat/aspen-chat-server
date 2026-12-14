@@ -643,16 +643,29 @@ impl Sync {
         attachments: Vec<AttachmentId>,
         reply: Option<Reply>,
     ) -> Result<Sent, Error> {
-        let request = MessageCreateRequest {
+        let request = self.message_request(content, attachments, reply, false);
+        self.post_message(channel, &request).await
+    }
+
+    /// The request that posts `content` with the files `attachments` names, replying as `reply`
+    /// says, and shown in a thread's parent channel too when `echo`; every way a message is
+    /// posted (`send_message`, `send_in_thread`, `reply_in_thread`) asks with one.
+    pub(super) fn message_request(
+        &self,
+        content: String,
+        attachments: Vec<AttachmentId>,
+        reply: Option<Reply>,
+        echo: bool,
+    ) -> MessageCreateRequest {
+        MessageCreateRequest {
             await_uploads: self.awaits_uploads(&attachments),
             content,
             attachments,
             reply_to: reply.map(|reply| reply.to),
             tag_replied: reply.map(|reply| reply.tag),
-            echo_to_parent: None,
+            echo_to_parent: echo.then_some(true),
             may_hold: Some(true),
-        };
-        self.post_message(channel, &request).await
+        }
     }
 
     /// `awaitUploads` for a message naming `attachments`, posted now or scheduled. Files still

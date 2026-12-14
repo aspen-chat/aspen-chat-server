@@ -4,6 +4,7 @@
 mod age_gate;
 mod attachments;
 mod avatar;
+mod blocking;
 mod composer;
 mod conversation;
 mod custom_emoji;
@@ -22,6 +23,7 @@ mod link_cards;
 mod markdown;
 mod media;
 mod message_actions;
+mod people_picker;
 pub mod plugin_channel;
 mod reactions;
 mod replies;
@@ -32,6 +34,7 @@ mod server_form;
 mod sign_in;
 mod signed_out;
 pub mod theme;
+mod threads;
 mod unread;
 mod welcome;
 

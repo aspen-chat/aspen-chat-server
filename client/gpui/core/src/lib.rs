@@ -5,6 +5,7 @@
 pub mod age_gate;
 pub mod channel_list;
 pub mod composer;
+pub mod dms;
 pub mod emoji;
 pub mod groups;
 pub mod i18n;
@@ -19,6 +20,7 @@ pub mod new_messages;
 pub mod notify_rules;
 pub mod plugin_view;
 pub mod preferences;
+pub mod quick_reactions;
 pub mod rail;
 pub mod reorder;
 pub mod safe_url;
@@ -27,3 +29,4 @@ pub mod store;
 pub mod sync;
 #[cfg(test)]
 mod testing;
+pub mod threads;

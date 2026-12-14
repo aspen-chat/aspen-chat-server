@@ -1,19 +1,37 @@
-//! The reaction chips under a message (`ReactionChips` in the TypeScript client's
-//! `Reactions.tsx`): most popular first, at most `VISIBLE_REACTIONS`, then a chip counting the
-//! rest. A chip shows the emoji and how many reacted with it, names who in its tooltip, and adds
-//! or takes back the reader's own reaction when pressed. A custom emoji shows its picture.
+//! Reactions (`Reactions.tsx`, `MessageActionSheet.tsx`'s quick reactions): the chips under a
+//! message, most popular first, at most `VISIBLE_REACTIONS`, then a chip counting the rest, and,
+//! where the reader may react, one that adds a reaction. A chip shows the emoji and how many
+//! reacted with it, names who in its tooltip, and adds or takes back the reader's own reaction
+//! when pressed; a right click on it shows everyone who reacted with it, as the count of the rest
+//! shows everyone who reacted at all ([`open_reactions`]). A custom emoji shows its picture.
+//!
+//! The quick reactions ([`quick_row`]) are the reader's most used emoji topped up with the
+//! defaults, each a toggle of their reaction, then the button that opens the picker.
+//!
+//! [`pick_reaction`] is where the emoji picker plugs in: it is asked to open the picker for a
+//! message and react with what is picked. Until the picker can be opened from any view, what it
+//! opens offers the quick reactions alone.
 
 use crate::custom_emoji::{Glyph, TEXT_BOX};
+use crate::failure::{failure_text, say_failure};
+use crate::icons::Icon;
+use crate::theme::ActiveTokens as _;
 use aspen_client_core::emoji::custom_id_of;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
+use aspen_client_core::quick_reactions::{QUICK_REACTIONS, quick_reactions};
 use aspen_client_core::store::{EmojiReactions, RecordStore};
 use aspen_client_core::sync::Sync;
-use aspen_wire::{CommunityId, MessageId};
-use gpui_kit::component::button::Button;
-use gpui_kit::component::{Disableable as _, Selectable as _, h_flex};
+use aspen_wire::permissions::Permissions;
+use aspen_wire::{CommunityId, CustomEmojiId, MessageId, UserId};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::skeleton::Skeleton;
+use gpui_kit::component::{
+    Disableable as _, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::collections::{HashMap, HashSet};
 
 /// How many emoji show as chips under a message; the rest are counted in a "+N" chip.
 const VISIBLE_REACTIONS: usize = 20;
@@ -38,6 +56,7 @@ impl Chips<'_> {
         if reactions.is_empty() {
             return None;
         }
+        let (message, community, sync) = (self.message, self.community, self.sync.clone());
         // Most popular first; a stable sort keeps equally popular ones in the order first used.
         let mut entries: Vec<(&String, &EmojiReactions)> = reactions.iter().collect();
         entries.sort_by_key(|(_, reactions)| std::cmp::Reverse(reactions.count));
@@ -58,8 +77,7 @@ impl Chips<'_> {
                 .children(chips)
                 .when(hidden > 0, |row| {
                     let more = tr::more_reactions(hidden as u64);
-                    // The list of everyone who reacted is not drawn yet; the chip only counts
-                    // them.
+                    let sync = sync.clone();
                     row.child(
                         Button::new("more-reactions")
                             .outline()
@@ -67,14 +85,31 @@ impl Chips<'_> {
                             .rounded(px(999.))
                             .label(format!("+{hidden}"))
                             .accessibility_label(more.clone())
-                            .tooltip(more),
+                            .tooltip(more)
+                            .on_click(move |_, window, cx| {
+                                open_reactions(message, community, None, &sync, window, cx)
+                            }),
+                    )
+                })
+                .when(self.can_react, |row| {
+                    row.child(
+                        Button::new("add-reaction")
+                            .outline()
+                            .compact()
+                            .rounded(px(999.))
+                            .icon(Icon::Smiley)
+                            .accessibility_label(tr::add_reaction())
+                            .tooltip(tr::add_reaction())
+                            .on_click(move |_, window, cx| {
+                                pick_reaction(message, community, &sync, window, cx)
+                            }),
                     )
                 })
                 .into_any_element(),
         )
     }
 
-    fn chip(&self, at: usize, emoji: &str, reactions: &EmojiReactions, cx: &App) -> Button {
+    fn chip(&self, at: usize, emoji: &str, reactions: &EmojiReactions, cx: &App) -> AnyElement {
         let store = self.store;
         let glyph = custom_id_of(emoji)
             .map(|id| Glyph::of(id, self.community, store, self.sync, self.loopback));
@@ -121,7 +156,8 @@ impl Chips<'_> {
             self.sync.clone(),
             emoji.to_owned(),
         );
-        Button::new(("reaction", at))
+        let (who_sync, who_emoji, community) = (sync.clone(), emoji.clone(), self.community);
+        let chip = Button::new(("reaction", at))
             .outline()
             .compact()
             .rounded(px(999.))
@@ -149,6 +185,515 @@ impl Chips<'_> {
                     }
                 })
                 .detach();
+            });
+        // A right click shows who reacted rather than the message's menu.
+        div()
+            .id(("reaction-chip", at))
+            .child(chip)
+            .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                cx.stop_propagation();
+                open_reactions(
+                    message,
+                    community,
+                    Some(who_emoji.clone()),
+                    &who_sync,
+                    window,
+                    cx,
+                )
             })
+            .into_any_element()
+    }
+}
+
+/// The emoji a reaction is, as drawn at the size a chip takes, and as it is said.
+fn emoji_key(
+    emoji: &str,
+    community: Option<CommunityId>,
+    store: &RecordStore,
+    sync: &Sync,
+    cx: &App,
+) -> (AnyElement, String) {
+    match custom_id_of(emoji) {
+        None => (emoji.to_owned().into_any_element(), emoji.to_owned()),
+        Some(id) => {
+            let glyph = Glyph::of(
+                id,
+                community,
+                store,
+                sync,
+                sync.client().loopback_plain_text(),
+            );
+            let spoken = glyph.spoken();
+            (
+                div()
+                    .flex_none()
+                    .size(rems(TEXT_BOX))
+                    .child(glyph.draw(cx))
+                    .into_any_element(),
+                spoken,
+            )
+        }
+    }
+}
+
+/// Reacts to `message` with `emoji`, or takes the reader's reaction back when `mine`, saying so
+/// when the deployment refuses.
+fn toggle_reaction(
+    sync: &Sync,
+    message: MessageId,
+    emoji: String,
+    mine: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let sync = sync.clone();
+    window
+        .spawn(cx, async move |cx| {
+            let done = if mine {
+                sync.remove_reaction(message, emoji).await
+            } else {
+                sync.add_reaction(message, emoji).await
+            };
+            if let Err(error) = done {
+                let _ = cx.update(|window, cx| say_failure(&sync, &error, window, cx));
+            }
+        })
+        .detach();
+}
+
+/// The quick reactions to `message`, the reader's most used emoji where it is topped up with
+/// the defaults, each a toggle of their reaction; until the reader's most used are read, the room
+/// they will take. `then` runs after one is pressed.
+fn quick_buttons(
+    message: MessageId,
+    community: Option<CommunityId>,
+    sync: &Sync,
+    then: fn(&mut Window, &mut App),
+    cx: &App,
+) -> Vec<AnyElement> {
+    let store = sync.store();
+    let frequent = store.frequent_emoji(community);
+    if frequent.is_none_or(|entry| entry.stale) {
+        // The read runs on its own; the store tells the view holding this when it lands.
+        drop(sync.load_frequent_emoji(community));
+    }
+    let Some(frequent) = frequent else {
+        return (0..QUICK_REACTIONS)
+            .map(|_| {
+                Skeleton::new()
+                    .size(px(28.))
+                    .flex_none()
+                    .rounded_full()
+                    .into_any_element()
+            })
+            .collect();
+    };
+    let usable: HashSet<CustomEmojiId> = community
+        .map(|community| {
+            store
+                .custom_emoji(community)
+                .into_iter()
+                .map(|emoji| emoji.id)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mine = store.reactions(message);
+    quick_reactions(&frequent.emoji, &usable)
+        .into_iter()
+        .enumerate()
+        .map(|(at, emoji)| {
+            let reacted = mine
+                .and_then(|reactions| reactions.get(&emoji))
+                .is_some_and(|reactions| reactions.me);
+            let (shown, spoken) = emoji_key(&emoji, community, &store, sync, cx);
+            let sync = sync.clone();
+            Button::new(("quick-reaction", at))
+                .ghost()
+                .small()
+                .selected(reacted)
+                .child(shown)
+                .accessibility_label(if reacted {
+                    tr::you_reacted_with(&spoken)
+                } else {
+                    tr::react_with(&spoken)
+                })
+                .on_click(move |_, window, cx| {
+                    toggle_reaction(&sync, message, emoji.clone(), reacted, window, cx);
+                    then(window, cx);
+                })
+                .into_any_element()
+        })
+        .collect()
+}
+
+/// The quick reactions to `message`, then the button that opens the picker, as a message's menu
+/// offers them first; the menu closes as one is pressed.
+pub fn quick_row(
+    message: MessageId,
+    community: Option<CommunityId>,
+    sync: &Sync,
+    cx: &App,
+) -> AnyElement {
+    let picking = sync.clone();
+    h_flex()
+        .id("quick-reactions")
+        .role(Role::Group)
+        .aria_label(tr::quick_reactions())
+        .items_center()
+        .gap_0p5()
+        .children(quick_buttons(message, community, sync, |_, _| {}, cx))
+        .child(
+            Button::new("quick-add-reaction")
+                .ghost()
+                .small()
+                .icon(Icon::Smiley)
+                .accessibility_label(tr::add_reaction())
+                .tooltip(tr::add_reaction())
+                .on_click(move |_, window, cx| {
+                    // Opened once the menu it is in has closed.
+                    let picking = picking.clone();
+                    window.defer(cx, move |window, cx| {
+                        pick_reaction(message, community, &picking, window, cx)
+                    })
+                }),
+        )
+        .into_any_element()
+}
+
+/// Opens the emoji picker for `message`, and reacts with what is picked.
+///
+/// The emoji picker plugs in here. What opens meanwhile offers the quick reactions alone.
+pub fn pick_reaction(
+    message: MessageId,
+    community: Option<CommunityId>,
+    sync: &Sync,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let picker = cx.new(|_| QuickPicker {
+        message,
+        community,
+        sync: sync.clone(),
+    });
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog
+            .title(tr::add_reaction())
+            .w(px(320.))
+            .child(picker.clone())
+    });
+}
+
+/// The stand-in for the emoji picker: the quick reactions, closing once one is pressed.
+struct QuickPicker {
+    message: MessageId,
+    community: Option<CommunityId>,
+    sync: Sync,
+}
+
+impl Render for QuickPicker {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .id("reaction-picker")
+            .role(Role::Group)
+            .aria_label(tr::quick_reactions())
+            .justify_center()
+            .gap_1()
+            .children(quick_buttons(
+                self.message,
+                self.community,
+                &self.sync,
+                |window, cx| window.close_dialog(cx),
+                cx,
+            ))
+    }
+}
+
+/// Shows everyone who reacted to `message`: each emoji with its count, most popular first, and
+/// those who reacted with the one chosen, `emoji` or else the most popular, earliest first, read a
+/// page at a time.
+pub fn open_reactions(
+    message: MessageId,
+    community: Option<CommunityId>,
+    emoji: Option<String>,
+    sync: &Sync,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let dialog = cx.new(|_| ReactionsDialog {
+        sync: sync.clone(),
+        message,
+        community,
+        chosen: emoji,
+        lists: HashMap::new(),
+    });
+    window.open_dialog(cx, move |modal, _, _| {
+        modal
+            .title(tr::reactions_heading())
+            .w(px(480.))
+            .child(dialog.clone())
+    });
+}
+
+/// Who reacted with one emoji, as read so far.
+#[derive(Default)]
+struct Reactors {
+    users: Vec<UserId>,
+    /// The cursor of the next page; `None` once the last is read.
+    next: Option<String>,
+    read: bool,
+    loading: Option<Task<()>>,
+    error: Option<String>,
+}
+
+struct ReactionsDialog {
+    sync: Sync,
+    message: MessageId,
+    community: Option<CommunityId>,
+    chosen: Option<String>,
+    lists: HashMap<String, Reactors>,
+}
+
+impl ReactionsDialog {
+    /// The message's reactions, most popular first; a stable sort keeps equally popular ones in
+    /// the order first used.
+    fn entries(&self) -> Vec<(String, i32)> {
+        let store = self.sync.store();
+        let mut entries: Vec<(String, i32)> = store
+            .reactions(self.message)
+            .map(|reactions| {
+                reactions
+                    .iter()
+                    .map(|(emoji, reactions)| (emoji.clone(), reactions.count))
+                    .collect()
+            })
+            .unwrap_or_default();
+        entries.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        entries
+    }
+
+    /// The emoji whose people show: the one chosen while the message has it, else the most
+    /// popular.
+    fn shown_emoji(&self) -> Option<String> {
+        let entries = self.entries();
+        self.chosen
+            .clone()
+            .filter(|chosen| entries.iter().any(|(emoji, _)| emoji == chosen))
+            .or_else(|| entries.first().map(|(emoji, _)| emoji.clone()))
+    }
+
+    fn choose(&mut self, emoji: String, cx: &mut Context<Self>) {
+        let unread = self.lists.get(&emoji).is_none_or(|list| !list.read);
+        self.chosen = Some(emoji.clone());
+        if unread {
+            self.read_more(&emoji, cx);
+        }
+        cx.notify();
+    }
+
+    /// Reads the next page of who reacted with `emoji`.
+    fn read_more(&mut self, emoji: &str, cx: &mut Context<Self>) {
+        let list = self.lists.entry(emoji.to_owned()).or_default();
+        if list.loading.is_some() || (list.read && list.next.is_none()) {
+            return;
+        }
+        list.error = None;
+        let (sync, message, cursor) = (self.sync.clone(), self.message, list.next.clone());
+        let key = emoji.to_owned();
+        list.loading = Some(cx.spawn(async move |dialog, cx| {
+            let page = sync.load_reactors(message, key.clone(), cursor).await;
+            let _ = dialog.update(cx, |dialog, cx| {
+                let base_url = dialog.sync.client().base_url().to_owned();
+                let list = dialog.lists.entry(key).or_default();
+                list.loading = None;
+                match page {
+                    Ok(page) => {
+                        list.read = true;
+                        for user in page.data {
+                            if !list.users.contains(&user.id) {
+                                list.users.push(user.id);
+                            }
+                        }
+                        list.next = page.next_cursor;
+                    }
+                    Err(error) => list.error = Some(failure_text(&error, &base_url)),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Takes `user`'s reaction off, as a holder of Manage messages may.
+    fn remove(&mut self, emoji: String, user: UserId, window: &mut Window, cx: &mut Context<Self>) {
+        let (sync, message) = (self.sync.clone(), self.message);
+        cx.spawn_in(window, async move |dialog, cx| {
+            let removed = sync
+                .remove_users_reaction(message, emoji.clone(), user)
+                .await;
+            let _ = dialog.update_in(cx, |dialog, window, cx| {
+                match removed {
+                    Ok(()) => {
+                        if let Some(list) = dialog.lists.get_mut(&emoji) {
+                            list.users.retain(|held| *held != user);
+                        }
+                    }
+                    Err(error) => say_failure(&dialog.sync, &error, window, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for ReactionsDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = cx.tokens();
+        let entries = self.entries();
+        if entries.is_empty() {
+            return div()
+                .text_sm()
+                .text_color(tokens.ink_muted)
+                .child(tr::no_reactions())
+                .into_any_element();
+        }
+        let shown = self.shown_emoji().unwrap_or_default();
+        // What is shown stays chosen as the counts change beneath it, until its last reaction
+        // goes; then the most popular is shown, read the first time it is drawn.
+        self.chosen = Some(shown.clone());
+        let unread = self
+            .lists
+            .get(&shown)
+            .is_none_or(|list| !list.read && list.loading.is_none() && list.error.is_none());
+        if unread {
+            self.read_more(&shown, cx);
+        }
+        let sync = self.sync.clone();
+        let store = sync.store();
+        let moderate = store.message(self.message).is_some_and(|message| {
+            store
+                .channel_access(message.channel_id)
+                .contains(Permissions::MANAGE_MESSAGES)
+        });
+        let me = store.my_user_id();
+        let tabs: Vec<AnyElement> = entries
+            .iter()
+            .enumerate()
+            .map(|(at, (emoji, count))| {
+                let (drawn, spoken) = emoji_key(emoji, self.community, &store, &sync, cx);
+                let chosen = *emoji == shown;
+                let emoji = emoji.clone();
+                Button::new(("reaction-tab", at))
+                    .ghost()
+                    .selected(chosen)
+                    .w_full()
+                    .accessibility_label(tr::reaction_count(&spoken, *count))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .gap_2()
+                            .child(drawn)
+                            .child(count.to_string()),
+                    )
+                    .on_click(cx.listener(move |dialog, _, _, cx| dialog.choose(emoji.clone(), cx)))
+                    .into_any_element()
+            })
+            .collect();
+        let list = self.lists.get(&shown);
+        let users = list.map(|list| list.users.clone()).unwrap_or_default();
+        let loading = list.is_none_or(|list| list.loading.is_some());
+        let more = list.is_some_and(|list| list.read && list.next.is_some());
+        let error = list.and_then(|list| list.error.clone());
+        let rows: Vec<AnyElement> = users
+            .iter()
+            .enumerate()
+            .map(|(at, user)| {
+                let name = self
+                    .community
+                    .and_then(|community| store.nickname(community, *user))
+                    .map(str::to_owned)
+                    .or_else(|| store.user(*user).map(|held| shown_name(held).to_owned()))
+                    .unwrap_or_else(tr::unknown_user);
+                let removable = moderate && Some(*user) != me;
+                let (emoji, user) = (shown.clone(), *user);
+                h_flex()
+                    .gap_2()
+                    .px_1()
+                    .py_1()
+                    .text_sm()
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .when(removable, |row| {
+                        let label = tr::remove_reactor(&name);
+                        row.child(
+                            Button::new(("remove-reactor", at))
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::X)
+                                .accessibility_label(label.clone())
+                                .tooltip(label)
+                                .on_click(cx.listener(move |dialog, _, window, cx| {
+                                    dialog.remove(emoji.clone(), user, window, cx)
+                                })),
+                        )
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        let read_emoji = shown.clone();
+        drop(store);
+        h_flex()
+            .items_start()
+            .gap_3()
+            .child(
+                v_flex()
+                    .id("reaction-tabs")
+                    .role(Role::List)
+                    .aria_label(tr::reactions_label())
+                    .w(px(112.))
+                    .flex_none()
+                    .max_h(px(384.))
+                    .overflow_y_scroll()
+                    .gap_1()
+                    .children(tabs),
+            )
+            .child(
+                v_flex()
+                    .id("reactors")
+                    .flex_1()
+                    .min_w_0()
+                    .max_h(px(384.))
+                    .overflow_y_scroll()
+                    .gap_1()
+                    .child(
+                        v_flex()
+                            .id("reactor-list")
+                            .role(Role::List)
+                            .aria_label(tr::reacted_with_label(&shown))
+                            .children(rows),
+                    )
+                    .when(loading, |list| {
+                        list.children((0..2).map(|_| Skeleton::new().h(px(24.)).w_full()))
+                    })
+                    .children(error.map(|error| {
+                        div()
+                            .id("reactors-failed")
+                            .role(Role::Alert)
+                            .text_sm()
+                            .text_color(tokens.danger)
+                            .child(error)
+                    }))
+                    .when(more && !loading, |list| {
+                        list.child(
+                            Button::new("reactors-more")
+                                .outline()
+                                .small()
+                                .label(tr::show_more())
+                                .on_click(cx.listener(move |dialog, _, _, cx| {
+                                    dialog.read_more(&read_emoji, cx)
+                                })),
+                        )
+                    }),
+            )
+            .into_any_element()
     }
 }

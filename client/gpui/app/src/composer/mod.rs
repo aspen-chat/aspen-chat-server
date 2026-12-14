@@ -14,9 +14,18 @@
 //! Sending posts the text as the server reads it (picks as references, an emoticon left at its
 //! end as its emoji), with the files in the tray above the box (`attaching`), and empties the box
 //! once the deployment has the message, posted or held. Where the caller may not post, the box
-//! gives way to a note saying so; the typing line stays.
+//! gives way to a note saying so, or in a DM with someone the caller blocked, to a note offering
+//! to unblock them, or in the system account's DM, to a note that its notices are not answered;
+//! the typing line stays.
+//!
+//! In a thread, a checkbox offers to show the reply in the parent channel too. A box made with
+//! [`Composer::new_thread`] writes the first reply of a thread not made yet, which sending makes:
+//! it is kept as a draft of its own (`thread-of:{message}`), tells no one the caller is typing,
+//! since there is nowhere yet for them to be typing in, and holds what the deployment holds of it
+//! under the message ([`HeldPlace::ThreadOf`]).
 
 mod attaching;
+mod closed;
 mod completions;
 mod describe;
 mod emoji_completion;
@@ -35,25 +44,33 @@ use crate::foot::{CONTROL, FORM_PAD_BOTTOM, FORM_PAD_TOP};
 use crate::gallery::Gallery;
 use crate::icons::Icon;
 use crate::media::{Arrived, Media};
+use aspen_client_api::ScheduledMessageCreateRequestContent;
 use aspen_client_core::composer::drafts::{Draft, Drafts};
 use aspen_client_core::composer::picks::{PickedText, encode_picked, trim_picked};
 use aspen_client_core::composer::{LengthNote, message_length};
+use aspen_client_core::dms::dm_title_of;
 use aspen_client_core::i18n::{self, Direction, tr};
 use aspen_client_core::net::Runtime as _;
+use aspen_client_core::notify_rules::is_dm;
 use aspen_client_core::preferences::EMOTICON_EMOJI;
 use aspen_client_core::store::{HeldPlace, RecordStore, Topic};
 use aspen_client_core::sync::{Reply, Sync, UploadKey, Viewing};
+use aspen_client_core::threads::echo_target;
 use aspen_client_io::Io;
 use aspen_client_markup::reply_preview::encode_custom_emoji;
 use aspen_wire::permissions::Permissions;
-use aspen_wire::{ChannelId, CommunityId};
+use aspen_wire::{ChannelId, CommunityId, MessageId};
+use chrono::{DateTime, Utc};
 use emoji_completion::EmojiCompleting;
 use emoticons::Emoticons;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{
     Backspace, Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
 };
-use gpui_kit::component::{ActiveTheme, Disableable as _, Icon as Glyph, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -70,7 +87,12 @@ pub struct Composer {
     sync: Sync,
     io: Io,
     drafts: Drafts,
+    /// Where the box posts: the channel or thread, or, for a thread not made yet, the channel it
+    /// is made in, whose permissions are the thread's.
     channel: ChannelId,
+    /// The message whose thread the box starts with its first reply; `None` for a box that
+    /// posts in `channel` itself.
+    starts_thread_of: Option<MessageId>,
     /// The account the draft is kept for; `None` while the caller's record is not known, when
     /// nothing is kept.
     me: Option<String>,
@@ -81,8 +103,10 @@ pub struct Composer {
     caret: usize,
     /// What the text replies to, shown over the box until it is sent or cancelled.
     reply: Option<Reply>,
-    /// The draft's thread echo and scheduled time, carried while the box does not offer them.
+    /// Whether a reply in a thread is shown in the parent channel too; carried in the draft, and
+    /// offered only in a thread.
     echo: bool,
+    /// The draft's scheduled time, carried while the box does not offer it.
     scheduled_for: Option<i64>,
     /// The files the next message carries, in the order attached.
     files: Vec<attaching::Pending>,
@@ -109,7 +133,8 @@ pub struct Composer {
     held: held::Rows,
     mana: mana::Bar,
     keep_soon: Option<Task<()>>,
-    _typing: Viewing,
+    /// Who else is typing here; `None` in a thread not made yet.
+    _typing: Option<Viewing>,
     _input_events: Subscription,
     _caret: Subscription,
     _arrivals: Subscription,
@@ -125,10 +150,35 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::build(sync, io, drafts, channel, None, window, cx)
+    }
+
+    /// The box writing the first reply of `starter`'s thread, which is made in `channel`.
+    pub fn new_thread(
+        sync: Sync,
+        io: Io,
+        drafts: Drafts,
+        channel: ChannelId,
+        starter: MessageId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(sync, io, drafts, channel, Some(starter), window, cx)
+    }
+
+    fn build(
+        sync: Sync,
+        io: Io,
+        drafts: Drafts,
+        channel: ChannelId,
+        starts_thread_of: Option<MessageId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let me = sync.store().my_user_id().map(|me| me.0.to_string());
         let draft = me
             .as_deref()
-            .and_then(|me| drafts.read(me, &channel.0.to_string()))
+            .and_then(|me| drafts.read(me, &draft_place(channel, starts_thread_of)))
             .unwrap_or_default();
         let text = draft.held.text.clone();
         let input = cx.new(|cx| {
@@ -170,8 +220,10 @@ impl Composer {
             })
             .detach();
         }
-        let failures_seen = failures(&sync.store(), channel);
-        let typing = sync.watch_typing(channel);
+        let failures_seen = failures(&sync.store(), held_place(channel, starts_thread_of));
+        let typing = starts_thread_of
+            .is_none()
+            .then(|| sync.watch_typing(channel));
         let caret = draft.held.text.len();
         Media::install(&io, cx);
         let arrivals = Media::global(cx).arrivals().clone();
@@ -194,6 +246,7 @@ impl Composer {
             io,
             drafts,
             channel,
+            starts_thread_of,
             me,
             input,
             typed: draft.held.text.clone(),
@@ -230,9 +283,9 @@ impl Composer {
     /// Follows what the store changed: a refusal shown goes once the last of this place's held
     /// messages that failed is dealt with.
     pub fn changed(&mut self, topics: &[Topic], cx: &mut Context<Self>) {
-        let place = HeldPlace::Channel(self.channel);
+        let place = self.held_place();
         if topics.contains(&place.topic()) {
-            let failures = failures(&self.sync.store(), self.channel);
+            let failures = failures(&self.sync.store(), place);
             if failures != self.failures_seen {
                 self.failures_seen = failures;
                 if failures == 0 {
@@ -275,21 +328,50 @@ impl Composer {
         }
     }
 
+    /// Whether the box writes in a thread, made or not.
     fn in_thread(&self, store: &RecordStore) -> bool {
-        store
-            .channel(self.channel)
-            .is_some_and(|channel| channel.parent_channel.is_some())
+        self.starts_thread_of.is_some()
+            || store
+                .channel(self.channel)
+                .is_some_and(|channel| channel.parent_channel.is_some())
     }
 
-    /// Whether the caller may post here: send messages, or in a thread, send in threads.
+    /// Whether the caller may post here: send messages, or in a thread, send in threads, and
+    /// to start one, start threads too.
     fn may_post(&self, store: &RecordStore) -> bool {
-        store
-            .channel_access(self.channel)
-            .contains(if self.in_thread(store) {
-                Permissions::SEND_IN_THREADS
-            } else {
-                Permissions::SEND_MESSAGES
-            })
+        let needs = match self.starts_thread_of {
+            Some(_) => Permissions::SEND_IN_THREADS | Permissions::START_THREADS,
+            None if self.in_thread(store) => Permissions::SEND_IN_THREADS,
+            None => Permissions::SEND_MESSAGES,
+        };
+        store.channel_access(self.channel).contains(needs)
+    }
+
+    fn held_place(&self) -> HeldPlace {
+        held_place(self.channel, self.starts_thread_of)
+    }
+
+    /// How the channel the reply also shows in is named, `#name` or this conversation, while the
+    /// box writes in a thread; `None` elsewhere.
+    fn echo_target(&self, store: &RecordStore) -> Option<String> {
+        let parent = match self.starts_thread_of {
+            Some(_) => self.channel,
+            None => store.channel(self.channel)?.parent_channel?,
+        };
+        Some(echo_target(store, parent))
+    }
+
+    /// What the box says while empty: Reply… in a thread, Message and the people in a DM, and
+    /// Message and the channel's name elsewhere.
+    fn placeholder(&self, store: &RecordStore) -> String {
+        if self.in_thread(store) {
+            return tr::threads::placeholder();
+        }
+        match store.channel(self.channel) {
+            Some(channel) if is_dm(channel) => tr::dms::placeholder(dm_title_of(store, channel)),
+            Some(channel) => tr::message_placeholder(&channel.name),
+            None => tr::message_placeholder(""),
+        }
     }
 
     /// The box's edit, taken in: the picks carried to the new text, and an emoticon just ended
@@ -349,7 +431,7 @@ impl Composer {
     /// What follows any change of what is written: others told whether the caller is typing,
     /// completions searched for, and the draft noted.
     fn after_edit(&mut self, cx: &mut Context<Self>) {
-        if self.written.text != self.typed {
+        if self.written.text != self.typed && self.starts_thread_of.is_none() {
             self.typed.clone_from(&self.written.text);
             if self.typed.trim().is_empty() {
                 self.sync.stop_typing(self.channel);
@@ -363,7 +445,7 @@ impl Composer {
     }
 
     fn place(&self) -> String {
-        self.channel.0.to_string()
+        draft_place(self.channel, self.starts_thread_of)
     }
 
     fn draft(&self) -> Draft {
@@ -442,18 +524,21 @@ impl Composer {
             self.send_waiting = true;
             return;
         }
-        // A time held schedules the message, files and all, rather than sending it now.
-        let when = match self.scheduled_for {
-            Some(at) => match self.schedule_request(content.clone(), at, cx) {
-                Some(when) => Some(when),
+        let posting = match (self.starts_thread_of, self.scheduled_for) {
+            // A thread not made yet is offered no time (`tools`), so its box holds none.
+            (Some(starter), _) => Posting::StartThread(starter),
+            // A time held schedules the message, files and all, rather than sending it now.
+            (None, Some(at)) => match self.schedule_request(content.clone(), at, cx) {
+                Some((content, send_at)) => Posting::Scheduled(content, send_at),
                 None => return,
             },
-            None => None,
+            (None, None) if self.in_thread(&self.sync.store()) => Posting::InThread,
+            (None, None) => Posting::InChannel,
         };
         self.sending = true;
         self.error = None;
         cx.notify();
-        let (sync, channel, reply) = (self.sync.clone(), self.channel, self.reply);
+        let (sync, channel, reply, echo) = (self.sync.clone(), self.channel, self.reply, self.echo);
         let named = self.files_named();
         let changes = self.unsaved_file_changes();
         cx.spawn_in(window, async move |composer, cx| {
@@ -483,16 +568,24 @@ impl Composer {
                     break;
                 }
             }
-            let sent = match (sent, when) {
-                (Ok(()), None) => sync
-                    .send_message(channel, content, attachments, reply)
-                    .await
-                    .map(|_| ()),
-                (Ok(()), Some((content, send_at))) => sync
+            let sent = match (sent, posting) {
+                (Err(error), _) => Err(error),
+                (Ok(()), Posting::Scheduled(content, send_at)) => sync
                     .schedule_message(channel, content, attachments, send_at, reply)
                     .await
                     .map(|_| ()),
-                (Err(error), _) => Err(error),
+                (Ok(()), Posting::StartThread(starter)) => sync
+                    .reply_in_thread(starter, content, attachments, echo)
+                    .await
+                    .map(|_| ()),
+                (Ok(()), Posting::InThread) => sync
+                    .send_in_thread(channel, content, attachments, reply, echo)
+                    .await
+                    .map(|_| ()),
+                (Ok(()), Posting::InChannel) => sync
+                    .send_message(channel, content, attachments, reply)
+                    .await
+                    .map(|_| ()),
             };
             let _ = composer.update_in(cx, |composer, window, cx| {
                 composer.sending = false;
@@ -528,7 +621,9 @@ impl Composer {
             self.drafts.write(me, &self.place(), None, self.io.now_ms());
         }
         self.typed.clear();
-        self.sync.stop_typing(self.channel);
+        if self.starts_thread_of.is_none() {
+            self.sync.stop_typing(self.channel);
+        }
     }
 
     /// Escape in the box closes the completions first, then puts the emoji keyboard away, and
@@ -616,8 +711,12 @@ impl Composer {
         )
     }
 
-    /// The line of who else is typing, with the channel's mana lying over its top.
+    /// The line of who else is typing, with the channel's mana lying over its top; nothing in a
+    /// thread not made yet.
     fn typing_line(&mut self, store: &RecordStore, cx: &mut Context<Self>) -> AnyElement {
+        if self.starts_thread_of.is_some() {
+            return div().into_any_element();
+        }
         let community = self.community(store);
         let now = self.io.now_ms();
         let mana = store.mana(self.channel).copied();
@@ -654,10 +753,36 @@ impl Composer {
     }
 }
 
-/// How many of the held messages of `channel`'s box failed.
-fn failures(store: &RecordStore, channel: ChannelId) -> usize {
+/// Where a box's posts wait while the deployment holds them.
+fn held_place(channel: ChannelId, starts_thread_of: Option<MessageId>) -> HeldPlace {
+    match starts_thread_of {
+        Some(starter) => HeldPlace::ThreadOf(starter),
+        None => HeldPlace::Channel(channel),
+    }
+}
+
+/// What a box's draft is kept under: its channel, or the message whose thread it starts.
+fn draft_place(channel: ChannelId, starts_thread_of: Option<MessageId>) -> String {
+    match starts_thread_of {
+        Some(starter) => format!("thread-of:{}", starter.0),
+        None => channel.0.to_string(),
+    }
+}
+
+/// Where sending posts, or when.
+enum Posting {
+    InChannel,
+    InThread,
+    /// The first reply of the thread this message starts, which makes it.
+    StartThread(MessageId),
+    /// Scheduled in the box's channel or thread, its content as the deployment takes it.
+    Scheduled(ScheduledMessageCreateRequestContent, DateTime<Utc>),
+}
+
+/// How many of the held messages of a box's place failed.
+fn failures(store: &RecordStore, place: HeldPlace) -> usize {
     store
-        .held_messages(HeldPlace::Channel(channel))
+        .held_messages(place)
         .iter()
         .filter(|entry| entry.failure.is_some())
         .count()
@@ -678,27 +803,16 @@ impl Render for Composer {
                     .border_color(cx.theme().border)
                     .child(strip)
             });
+            let note = self.closed_note(&store, cx);
             drop(store);
             return v_flex()
                 .child(typing_line)
                 .children(strip)
-                .child(
-                    div()
-                        .px_4()
-                        .py_4()
-                        .border_t_1()
-                        .border_color(cx.theme().border)
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(tr::cannot_send_here()),
-                )
+                .child(note)
                 .into_any_element();
         }
-        let channel_name = store
-            .channel(self.channel)
-            .map(|channel| channel.name.clone())
-            .unwrap_or_default();
-        let placeholder = tr::message_placeholder(&channel_name);
+        let placeholder = self.placeholder(&store);
+        let echo_target = self.echo_target(&store);
         let length = message_length(&self.encoded(&store));
         let note = LengthNote::of(length, self.max_length());
         let can_send = !self.sending
@@ -736,6 +850,17 @@ impl Render for Composer {
             .children(held)
             .children(reply_bar)
             .children(schedule_bar)
+            .children(echo_target.map(|target| {
+                Checkbox::new("echo-to-parent")
+                    .label(tr::threads::echo_to_parent(target))
+                    .checked(self.echo)
+                    .small()
+                    .on_click(cx.listener(|composer, checked: &bool, _, cx| {
+                        composer.echo = *checked;
+                        composer.note_draft(cx);
+                        cx.notify();
+                    }))
+            }))
             .children(self.error.clone().map(|error| {
                 div()
                     .id("composer-failed")
@@ -865,6 +990,11 @@ impl Render for Composer {
 impl Drop for Composer {
     /// The box going tells others the caller stopped typing.
     fn drop(&mut self) {
-        self.sync.stop_typing(self.channel);
+        if self.keep_soon.take().is_some() {
+            self.keep();
+        }
+        if self.starts_thread_of.is_none() {
+            self.sync.stop_typing(self.channel);
+        }
     }
 }

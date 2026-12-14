@@ -205,8 +205,9 @@ impl Home {
                 RailUnit::Folder { folder, entries } => {
                     let members: Vec<Shown> = entries.iter().map(|place| shown(place)).collect();
                     let each: Vec<PlaceMarks> = members.iter().map(|m| m.marks).collect();
-                    let current =
-                        !folder.open && members.iter().any(|m| Some(m.id) == self.community);
+                    let current = !folder.open
+                        && !self.dms
+                        && members.iter().any(|m| Some(m.id) == self.community);
                     let open = folder.open;
                     let color = folder.color;
                     rows.push(Row::Folder {
@@ -415,7 +416,7 @@ impl Home {
         if !cx.has_active_drag() {
             self.rail.drop_at = None;
         }
-        let current = self.community.map(key_of);
+        let current = self.community.filter(|_| !self.dms).map(key_of);
         let stop = self
             .rail
             .rows
@@ -448,6 +449,16 @@ impl Home {
             .bg(tokens.surface_rail)
             .border_e(px(1.), cx)
             .border_color(tokens.line)
+            .child(self.dms_entry(window, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(32.))
+                    .h(px(2.))
+                    .my_1()
+                    .rounded_full()
+                    .bg(tokens.line),
+            )
             .when(loading, |rail| {
                 rail.gap_2().children(
                     (0..3).map(|_| Skeleton::new().size(px(48.)).flex_none().rounded_full()),
@@ -769,7 +780,13 @@ impl Home {
 
 /// The ring around a tile: the accent's, out from it, around the community shown, a drop
 /// target, and the row focused from the keyboard (fainter).
-fn ring(current: bool, focused: bool, drop_on: bool, round: bool, accent: Rgba) -> Option<Div> {
+pub(super) fn ring(
+    current: bool,
+    focused: bool,
+    drop_on: bool,
+    round: bool,
+    accent: Rgba,
+) -> Option<Div> {
     if !(current || focused || drop_on) {
         return None;
     }
@@ -797,7 +814,7 @@ fn ring(current: bool, focused: bool, drop_on: bool, round: bool, accent: Rgba) 
 }
 
 /// The count of a tile's unread tags over its bottom end corner, ringed in the rail's colour.
-fn corner_badge(count: i64, cx: &App) -> Option<Div> {
+pub(super) fn corner_badge(count: i64, cx: &App) -> Option<Div> {
     let badge = mention_badge(count, cx)?;
     Some(
         div()

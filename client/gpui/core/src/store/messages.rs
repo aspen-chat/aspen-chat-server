@@ -233,6 +233,31 @@ impl RecordStore {
         });
     }
 
+    /// Notes that `message` starts `thread`, as its `update` event says once it comes: the
+    /// caller's own first reply, or their opening of the thread, made it. Nothing when the
+    /// message is not held.
+    pub fn note_thread_of(&mut self, message: MessageId, thread: ChannelId) {
+        self.change_message(message, |held| held.thread = Some(thread));
+    }
+
+    /// Notes that the thread reply `reply` is shown in its parent channel as `echo`, as its
+    /// `update` event says once it comes. Nothing when the reply is not held.
+    pub fn note_echo_of(&mut self, reply: MessageId, echo: MessageId) {
+        self.change_message(reply, |held| held.echo = Some(echo));
+    }
+
+    /// Changes a held message as an event would, so a read in flight does not undo it.
+    fn change_message(&mut self, id: MessageId, change: impl FnOnce(&mut Message)) {
+        let Some(mut message) = self.messages.get(&id).cloned() else {
+            return;
+        };
+        change(&mut message);
+        self.batch(|store| {
+            store.touch_record(Touched::Message(id));
+            store.put_message(message);
+        });
+    }
+
     pub(super) fn put_message(&mut self, message: Message) {
         let (id, channel) = (message.id, message.channel_id);
         let unread_tag = Some(message.author) != self.my_user_id

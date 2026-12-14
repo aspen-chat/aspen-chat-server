@@ -61,6 +61,10 @@ impl Composer {
         store: &RecordStore,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // A thread not made yet has nothing scheduled in it, and its box no clock (`tools`).
+        if self.starts_thread_of.is_some() {
+            return None;
+        }
         let scheduled = shown(store, self.channel);
         if scheduled.is_empty() {
             return None;

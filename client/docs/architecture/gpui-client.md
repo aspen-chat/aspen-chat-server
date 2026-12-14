@@ -281,6 +281,35 @@ What differs from the TypeScript client:
 checks that the message names them and that storage holds their bytes, and saves a screen of each
 state.
 
+## DMs, threads, and reactions
+
+- **DMs.** The rail's first entry shows the DMs in place of a community's channels, marked as a
+  community is for what is unread in them. Each row is named as `dmName.ts` names it
+  (`core::dms::dm_title`) and carries the channel's menu, then blocking the other person of a
+  one-to-one DM or leaving a group. "New message" and a group's "Add people" open one people picker
+  (`app::people_picker`), which offers those the caller shares a community with and holds the choice
+  to the deployment's `dm_recipients`. Older DMs are read a page at a time from a button at the
+  list's foot. A DM's message box closes with a note where its other person is blocked (with Unblock
+  beside it) or is the system account.
+- **Threads** open in a panel beside the conversation (`app::threads`), 384 pixels wide: the starter
+  drawn by the parent conversation, then the thread's own conversation and message box. A thread not
+  yet started shows the box alone, and its first reply starts it (`reply_in_thread`); the panel
+  turns into the thread's as that reply's thread is announced. The box is `Composer`, told which
+  message it starts a thread of, so drafts, held messages, and failures are kept per place
+  (`thread-of:{message}` until the thread exists), and files go with a reply as with any message;
+  the first reply's box offers no time to send it at, since a scheduled message cannot start a
+  thread. A reply may be sent to the parent channel too, and a reply already sent echoed from its
+  menu; an echo is drawn from its reply, so the reply's edits show in it. The bell follows and
+  unfollows the thread.
+- **Reactions.** A message's chips add and take back the reader's reaction; a right click on one,
+  "+N", or "View reactions" opens everyone who reacted, a page at a time, where a holder of Manage
+  messages takes another's reaction away. The menu offers the quick reactions first
+  (`core::quick_reactions`, the reader's frequent emoji then `quickReactions.ts`'s defaults).
+  Picking any other emoji goes through `reactions::pick_reaction`, the one place the emoji picker
+  opens from; until the picker is built it offers the quick reactions.
+
+`app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
+
 ## Forks
 
 Four crates are built from copies under `client/gpui/forks/`. Three are put in place of the
