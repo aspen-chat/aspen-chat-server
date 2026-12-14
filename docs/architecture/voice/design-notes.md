@@ -82,6 +82,22 @@ Why the voice pieces are shaped as they are. The how is in the [voice pages](ind
   them by measured latency. ([Choosing a server](server-selection.md))
 - **A server silent for `offer_silence_seconds` is not offered.** It is probably down, and offering
   it would cost clients failed attempts and count against it.
+- **A client's word that it could not reach a server is checked by a probe, not taken.** One client
+  cannot reach a server for many reasons of its own (its network, a firewall), and taking its word
+  would let anyone in a call end it for everyone. A probe over NATS asks the server itself, from
+  where every API server reaches it, and costs a second or two, against the minute a dead server
+  otherwise takes to go silent. Two probes a second apart, rather than one, so a server busy for a
+  moment is not found lost; shared between the checks of one API server, so a call's people
+  rejoining together send one. ([Found lost](sessions.md#found-lost))
+- **A lost server is marked by the report it was lost at (`lost_at_report`), not by a time of its
+  own.** It counts as silent until a later report, and both are the report stream's times, so no API
+  server's clock is compared with another's. A server answering again needs no one to clear it: its
+  next load report, within fifteen seconds, does.
+- **A server that answers but cannot be reached is waited out for `offerSilenceSeconds`, carried in
+  the offer.** By then a server that has gone quiet is silent and the next offer names others; one
+  that is up was the client's trouble. The offer carries the wait so the deployment's setting is the
+  one clients follow, with up to a quarter more at random so a call's people do not all ask in the
+  same instant.
 
 ### Failure reports
 

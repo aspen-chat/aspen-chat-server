@@ -601,7 +601,10 @@ pub struct VoiceConfig {
     pub candidate_limit: usize,
     /// A voice server silent for this long is not offered to anyone joining a call: it is
     /// probably down, and offering it would cost clients failed attempts and count against it.
-    #[default = 60]
+    /// Join offers carry it, and a client that could not reach a server still answering the
+    /// API servers' probe waits this long before asking again; a client assumes the default of
+    /// a deployment whose offers do not carry it.
+    #[default(voice_protocol::timing::CALL_TIMING.default_offer_silence_seconds)]
     pub offer_silence_seconds: u64,
     /// A voice server silent for this long (fifteen minutes by default) has its sessions ended by
     /// the reaper, so a server that died leaves no phantom calls once the first person to try

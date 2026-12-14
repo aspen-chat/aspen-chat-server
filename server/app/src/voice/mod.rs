@@ -9,11 +9,13 @@
 //! and ends when the last one leaves, so the channel can land anywhere the next time.
 
 pub mod mutes;
+mod probe;
 mod reports;
 mod ring;
 mod servers;
 mod sessions;
 
+pub use probe::Probes;
 pub use reports::{spawn_report_listener, stream_config as report_stream_config};
 use ring::clear_spent_rings;
 pub use ring::{decline_ring, read_channels_rings};
@@ -22,6 +24,7 @@ pub use servers::{
     create_server, create_server_in, delete_idle_server, delete_server, join_offer, list_servers,
     list_servers_in, report_failure, update_server, update_server_in,
 };
+pub(crate) use servers::{offer_silence, reported_since};
 use sessions::reap_idle_sessions;
 pub use sessions::{
     RECHECKS_AT_ONCE, Recheck, kick_everywhere, kick_participant, mute_participant, recheck,
@@ -139,6 +142,9 @@ pub struct VoiceServer {
     /// Until when it is left out of join offers because people kept failing to reach it
     /// (`report_failure`); it then takes calls again on its own.
     pub suspended_until: Option<DateTime<Utc>>,
+    /// The `last_report_at` it had when it missed the probes a client's word set off
+    /// (`probe`): it counts as silent (`servers::reporting`) until a later report.
+    pub lost_at_report: Option<DateTime<Utc>>,
 }
 
 impl VoiceServer {

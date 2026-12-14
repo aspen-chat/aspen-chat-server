@@ -17,6 +17,8 @@
  *   - events.ts           `ClientMessage`, `ServerMessage`, `ServerEvent`, and the record types
  *   - event_schema.json   verbatim copy, loaded by the runtime validator in ../src/events.ts
  *   - voiceSignal.ts      `ClientMessage` and `ServerMessage` of the voice signalling protocol
+ *   - callTiming.ts       `CALL_TIMING`, the call engines' waits (`voice_protocol::timing`), which
+ *                         voice_signal_schema.json carries under `x-callTiming`
  *   - callBridge.ts       `CallState` and its parts, as the mobile apps' `NativeCall` reads them
  *
  * Usage: `pnpm codegen [--regen]`. When an input is missing, or `--regen` asks for them afresh so
@@ -285,6 +287,31 @@ async function generateVoiceSignal(): Promise<void> {
     $refOptions: { resolve: { external: false } },
   });
   await writeFile(resolve(outDir, "voiceSignal.ts"), source);
+  await writeFile(resolve(outDir, "callTiming.ts"), callTiming(schema));
+}
+
+/** Where voice_signal_schema.json carries the call engines' waits (`timing::SCHEMA_KEY`). */
+const CALL_TIMING_KEY = "x-callTiming";
+
+/**
+ * `CALL_TIMING` as a module: every wait the schema names, each a finite number, written as the
+ * value it is, so the web client's engine waits as the phones' does.
+ */
+function callTiming(schema: JSONSchema): string {
+  const timing = (schema as Record<string, unknown>)[CALL_TIMING_KEY];
+  if (typeof timing !== "object" || timing === null || Array.isArray(timing)) {
+    throw new Error(`voice_signal_schema.json carries no ${CALL_TIMING_KEY} object`);
+  }
+  const entries = Object.entries(timing as Record<string, unknown>);
+  for (const [name, value] of entries) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw new Error(`${CALL_TIMING_KEY}.${name} is not a number`);
+    }
+  }
+  return `${banner}
+/** The call engines' waits, as \`voice_protocol::timing::CALL_TIMING\` writes them. */
+export const CALL_TIMING = ${JSON.stringify(Object.fromEntries(entries), null, 2)} as const;
+`;
 }
 
 async function generateCallBridge(): Promise<void> {
@@ -331,7 +358,7 @@ async function main(): Promise<void> {
     generateCallBridge(),
   ]);
   console.log(
-    `codegen: wrote openapi.ts, events.ts, event_schema.json, voiceSignal.ts, callBridge.ts to ${outDir}`,
+    `codegen: wrote openapi.ts, events.ts, event_schema.json, voiceSignal.ts, callTiming.ts, callBridge.ts to ${outDir}`,
   );
 }
 

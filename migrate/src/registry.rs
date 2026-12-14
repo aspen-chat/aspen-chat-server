@@ -148,4 +148,5 @@ pub static MIGRATIONS: &[&dyn Migration] = &[
     &migrations::m20261207_033233_bulk_bans::M,
     &migrations::m20261209_021933_view_all_channels_permission::M,
     &migrations::m20261213_201125_composite_federation_keys::M,
+    &migrations::m20261213_230109_voice_server_lost::M,
 ];

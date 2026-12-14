@@ -70,6 +70,11 @@ pub struct JoinOffer {
     /// Whether a moderator's mute of the user stands in the channel's community.
     #[serde(default)]
     pub server_muted: bool,
+    /// How long a rejoin that could not reach a server the API server still found answering
+    /// waits before asking again; absent from a deployment older than the field, which then
+    /// waits `CALL_TIMING.default_offer_silence_seconds`.
+    #[serde(default)]
+    pub offer_silence_seconds: Option<u64>,
 }
 
 /// `POST /voice-servers/{server}/failures`'s answer.
@@ -128,8 +133,18 @@ impl Api {
         }
     }
 
-    pub async fn join_offer(&self, channel: Uuid) -> Result<JoinOffer, ApiError> {
-        self.post(&format!("/channels/{channel}/voice/join")).await
+    /// Asks to join `channel`'s call, naming the server the call could not reach, if any, so
+    /// the API server probes it and, when it does not answer, offers others.
+    pub async fn join_offer(
+        &self,
+        channel: Uuid,
+        unreachable: Option<Uuid>,
+    ) -> Result<JoinOffer, ApiError> {
+        let path = match unreachable {
+            Some(server) => format!("/channels/{channel}/voice/join?unreachable={server}"),
+            None => format!("/channels/{channel}/voice/join"),
+        };
+        self.post(&path).await
     }
 
     /// Reports that `server` failed to take the call.
@@ -375,9 +390,10 @@ mod tests {
             },
             Some("secret"),
         );
-        let offer = api.join_offer(channel).await.unwrap();
+        let offer = api.join_offer(channel, None).await.unwrap();
         assert_eq!(offer.channel_id, channel);
         assert!(!offer.server_muted);
+        assert_eq!(offer.offer_silence_seconds, None);
         assert_eq!(offer.candidates[0].url, "https://a.example.org");
         let requests = http.requests.lock().unwrap();
         assert_eq!(requests[0].method, "POST");
@@ -389,6 +405,15 @@ mod tests {
             requests[0]
                 .headers
                 .contains(&("Authorization".to_string(), "Bearer secret".to_string()))
+        );
+        drop(requests);
+        let server = Uuid::now_v7();
+        api.join_offer(channel, Some(server)).await.unwrap();
+        assert_eq!(
+            http.requests.lock().unwrap()[1].url,
+            format!(
+                "https://chat.example.org/api/v1/channels/{channel}/voice/join?unreachable={server}"
+            )
         );
     }
 
@@ -403,7 +428,7 @@ mod tests {
             },
             Some("secret"),
         );
-        match api.join_offer(Uuid::now_v7()).await {
+        match api.join_offer(Uuid::now_v7(), None).await {
             Err(ApiError::Problem(problem)) => {
                 assert_eq!(problem.code, "blocked");
                 assert_eq!(problem.detail.as_deref(), Some("A block stands."));

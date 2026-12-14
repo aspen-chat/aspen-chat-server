@@ -9,8 +9,8 @@ use std::time::Duration;
 use support::*;
 use uuid::Uuid;
 use voice_client::call::{
-    CONNECT_TIMEOUT, Command, DEAD_SERVER_RETRY, ICE_RECOVERY_LIMIT, ICE_RESTART_INTERVAL,
-    PING_TIMEOUT, READY_TIMEOUT, RESUME_GRACE,
+    CONNECT_TIMEOUT, Command, ICE_RECOVERY_LIMIT, ICE_RESTART_INTERVAL, PING_TIMEOUT,
+    READY_TIMEOUT, RESUME_DELAY_MAX, RESUME_GRACE,
 };
 use voice_client::peer_connection::{ConnectionState, Direction, PeerConnectionKind, TrackId};
 use voice_client::state::{CallState, CallStatus, EndedReason, ErrorKind, SessionEndReason};
@@ -26,6 +26,11 @@ const C: &str = "https://c.example.org";
 
 /// The pause a `World::new(0.5)` takes before a rejoin or a resume retry.
 const PAUSE: Duration = Duration::from_millis(500);
+
+/// What a `World::new(0.5)` waits before asking again after a rejoin could not reach the
+/// server it named, of an offer that does not say `offerSilenceSeconds`: the default, and an
+/// eighth more, half the most jitter.
+const SILENCE: Duration = Duration::from_millis(67_500);
 
 fn mic() -> TrackId {
     World::microphone()
@@ -48,7 +53,7 @@ fn the_timeouts_are_as_documented() {
     assert_eq!(PING_TIMEOUT, Duration::from_secs(3));
     assert_eq!(CONNECT_TIMEOUT, Duration::from_secs(15));
     assert_eq!(voice_client::call::REJOIN_DELAY_MAX, Duration::from_secs(1));
-    assert_eq!(DEAD_SERVER_RETRY, Duration::from_secs(60));
+    assert_eq!(RESUME_DELAY_MAX, Duration::from_secs(1));
     assert_eq!(RESUME_GRACE, Duration::from_secs(20));
     assert_eq!(ICE_RESTART_INTERVAL, Duration::from_secs(4));
     assert_eq!(ICE_RECOVERY_LIMIT, Duration::from_secs(30));
@@ -1368,7 +1373,7 @@ async fn a_rejoin_whose_fresh_offer_fails_fails_the_call() {
     assert_eq!(state.status, CallStatus::Failed);
     assert_eq!(state.error_kind, Some(ErrorKind::Server));
     assert_eq!(state.microphone, None);
-    advance(DEAD_SERVER_RETRY).await;
+    advance(SILENCE).await;
     assert_eq!(
         w.http.offers_asked(),
         2,
@@ -1762,26 +1767,78 @@ async fn a_resume_that_cannot_reach_the_server_is_retried_within_the_grace_then_
     }
     assert!(tries() > 2);
     assert_eq!(w.state().session, Some(w.session));
-    // Past it, the channel is joined again as after a server that went silent, after a pause.
+    // Past it, the channel is joined again after a pause, the offer naming the server the
+    // call could not reach.
     advance(PAUSE).await;
     assert_eq!(w.state().status, CallStatus::Rejoining);
     assert_eq!(w.state().session, None);
     assert!(w.pcs.latest().is_closed());
     assert_eq!(w.http.offers_asked(), 1);
     advance(PAUSE).await;
-    assert_eq!(w.http.offers_asked(), 2);
-    // The offer still names the dead server, which is reported; the rejoin waits for the API
-    // server to find it silent and asks once more.
-    assert_eq!(w.http.failures_reported(), vec![offer.candidates[0].0]);
+    let server = offer.candidates[0].0;
+    assert_eq!(w.http.unreachable_named(), vec![None, Some(server)]);
+    // The API server found it answering and offers it again; it still cannot be reached, so
+    // it is reported, and the rejoin waits out the silence and asks once more, naming it.
+    assert_eq!(w.http.failures_reported(), vec![server]);
     assert_eq!(w.state().status, CallStatus::Rejoining);
     assert_eq!(w.state().microphone, Some(mic()));
-    advance(DEAD_SERVER_RETRY - Duration::from_millis(1)).await;
+    advance(SILENCE - Duration::from_millis(1)).await;
     assert_eq!(w.http.offers_asked(), 2);
     a.set(Behaviour::Scripted);
     advance(Duration::from_millis(1)).await;
-    assert_eq!(w.http.offers_asked(), 3);
+    assert_eq!(
+        w.http.unreachable_named(),
+        vec![None, Some(server), Some(server)]
+    );
     w.admit(&a).await;
     assert_eq!(w.state().status, CallStatus::Connected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rejoin_offered_another_server_after_naming_its_own_joins_it_at_once() {
+    let w = World::new(0.5);
+    let (offer, a) = w.connected(A).await;
+    let b = w.sockets.server(B);
+    // The API server, finding the call's server gone, offers another.
+    w.http.answer_join(Offer::to(w.channel, &[B]).response());
+    a.set(Behaviour::Refuse);
+    a.close();
+    let mut elapsed = Duration::ZERO;
+    while elapsed < RESUME_GRACE {
+        advance(PAUSE).await;
+        elapsed += PAUSE;
+    }
+    assert_eq!(
+        w.http.unreachable_named(),
+        vec![None, Some(offer.candidates[0].0)]
+    );
+    w.admit(&b).await;
+    assert_eq!(w.state().status, CallStatus::Connected);
+    assert_eq!(w.http.offers_asked(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rejoin_waits_the_silence_its_offer_says() {
+    let w = World::new(0.5);
+    let (_, a) = w.connected(A).await;
+    // The API server finds the server answering, and offers it again, saying its silence.
+    let mut said = Offer::to(w.channel, &[A]);
+    said.offer_silence_seconds = Some(8);
+    w.http.answer_join(said.response());
+    a.set(Behaviour::Refuse);
+    a.close();
+    let mut elapsed = Duration::ZERO;
+    while w.http.offers_asked() < 2 {
+        assert!(elapsed < RESUME_GRACE, "rejoined within the grace");
+        advance(Duration::from_millis(1)).await;
+        elapsed += Duration::from_millis(1);
+    }
+    settle().await;
+    // Eight seconds, and an eighth more.
+    advance(Duration::from_millis(8_999)).await;
+    assert_eq!(w.http.offers_asked(), 2);
+    advance(Duration::from_millis(1)).await;
+    assert_eq!(w.http.offers_asked(), 3);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1804,7 +1861,7 @@ async fn a_resume_that_goes_unanswered_is_retried_and_a_second_failure_after_the
         elapsed += PAUSE;
     }
     assert_eq!(w.http.offers_asked(), 2);
-    advance(DEAD_SERVER_RETRY).await;
+    advance(SILENCE).await;
     assert_eq!(w.http.offers_asked(), 3);
     settle().await;
     let state = w.state();

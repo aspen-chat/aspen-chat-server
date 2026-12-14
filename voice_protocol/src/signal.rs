@@ -576,9 +576,34 @@ pub struct VoiceSignalProtocol {
 }
 
 impl VoiceSignalProtocol {
-    /// `voice_signal_schema.json` as the voice server writes it and the API server serves it.
+    /// `voice_signal_schema.json` as the voice server writes it and the API server serves it,
+    /// carrying the call engines' waits (`timing::CALL_TIMING`) under `timing::SCHEMA_KEY`.
     pub fn schema_document() -> serde_json::Result<String> {
-        serde_json::to_string_pretty(&schemars::schema_for!(VoiceSignalProtocol))
+        let mut schema = serde_json::to_value(schemars::schema_for!(VoiceSignalProtocol))?;
+        if let Value::Object(root) = &mut schema {
+            root.insert(
+                crate::timing::SCHEMA_KEY.to_string(),
+                serde_json::to_value(crate::timing::CALL_TIMING)?,
+            );
+        }
+        serde_json::to_string_pretty(&schema)
+    }
+}
+
+#[cfg(test)]
+mod schema_document {
+    use super::VoiceSignalProtocol;
+
+    /// The document carries the call engines' waits, which the web client's are generated from.
+    #[test]
+    fn carries_the_call_timing() {
+        let document: serde_json::Value =
+            serde_json::from_str(&VoiceSignalProtocol::schema_document().unwrap()).unwrap();
+        assert_eq!(
+            document[crate::timing::SCHEMA_KEY],
+            serde_json::to_value(crate::timing::CALL_TIMING).unwrap()
+        );
+        assert_eq!(document[crate::timing::SCHEMA_KEY]["readyTimeoutMs"], 6_000);
     }
 }
 

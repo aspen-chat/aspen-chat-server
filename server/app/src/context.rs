@@ -49,6 +49,8 @@ pub struct GlobalServerContext {
     pub community_online: Arc<
         crate::recent::Recent<crate::CommunityId, Arc<crate::channel_presence::CommunityOnline>>,
     >,
+    /// The probes of voice servers this server has out (`app::voice::probe`).
+    pub voice_probes: Arc<crate::voice::Probes>,
     /// Where each call recently reported speaking in is, its voice server and channel, which
     /// never change (`app::voice::sessions`), so speaking changes are checked without a read.
     pub voice_session_homes: Arc<
@@ -271,6 +273,7 @@ impl GlobalServerContext {
             readiness: Arc::default(),
             rechecks: Arc::new(tokio::sync::Semaphore::new(crate::voice::RECHECKS_AT_ONCE)),
             community_online: Arc::default(),
+            voice_probes: Arc::default(),
             voice_session_homes: Arc::default(),
             connected_members: Arc::default(),
             presence_marked: crate::user_status::presence_marked(),

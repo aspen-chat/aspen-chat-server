@@ -232,7 +232,8 @@ pub struct VoiceServerHealth {
     pub capacity: i32,
     pub participants: i32,
     pub last_report_at: Option<DateTime<Utc>>,
-    /// Reporting within `[voice] offer_silence_seconds`, so offered to new callers.
+    /// Reporting within `[voice] offer_silence_seconds`, and since it was last found lost, so
+    /// offered to new callers.
     pub reporting: bool,
 }
 
@@ -246,14 +247,17 @@ pub async fn read_voice_servers(
         .order(voice_server::name)
         .load(conn.as_mut())
         .await?;
-    let silence = chrono::Duration::seconds(
-        i64::try_from(state.config.voice.offer_silence_seconds).unwrap_or(i64::MAX),
-    );
+    let silence = crate::voice::offer_silence(state);
     let now = Utc::now();
     Ok(rows
         .into_iter()
         .map(|row| VoiceServerHealth {
-            reporting: row.last_report_at.is_some_and(|at| now - at <= silence),
+            reporting: crate::voice::reported_since(
+                row.last_report_at,
+                row.lost_at_report,
+                now,
+                silence,
+            ),
             id: row.id,
             name: row.name,
             url: row.url,
@@ -276,4 +280,5 @@ struct VoiceServerRow {
     capacity: i32,
     reported_participants: i32,
     last_report_at: Option<DateTime<Utc>>,
+    lost_at_report: Option<DateTime<Utc>>,
 }

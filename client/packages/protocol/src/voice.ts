@@ -21,6 +21,7 @@
  */
 
 import { DEFAULT_DEVICE, type DeviceChoice } from "./preferences";
+import { CALL_TIMING } from "./generated/callTiming";
 import type { components } from "./generated/openapi";
 import type {
   ClientMessage,
@@ -62,26 +63,18 @@ type VoiceServerCandidate = components["schemas"]["VoiceServerCandidate"];
 type Offer = Extract<ServerMessage, { type: "offer" }>;
 type Ready = Extract<ServerMessage, { type: "ready" }>;
 
-/** How long the peer connection has to connect once the server has accepted the call. */
-export const CONNECT_TIMEOUT_MS = 15_000;
 /**
- * How often a connection lost mid-call asks for an ICE restart, and how long it may stay lost
- * before the call is rejoined. Eight restarts in half a minute stay within the voice server's
- * limit on `restartIce`.
+ * The call's waits, written once for this engine and the phones' in `voice_protocol::timing`,
+ * which says what each is for, and generated from it (`generated/callTiming.ts`).
  */
-export const ICE_RESTART_INTERVAL_MS = 4_000;
-export const ICE_RECOVERY_LIMIT_MS = 30_000;
-/** How long a candidate has to answer a latency ping. */
-export const PING_TIMEOUT_MS = 3_000;
-/** How long a candidate has to answer `identify` or `resume` with `ready`. */
-export const READY_TIMEOUT_MS = 6_000;
-/**
- * How many times a signalling socket that closed on its own is opened again to resume, before
- * the call is rejoined instead. Each waits a random time of up to `RESUME_DELAY_MAX_MS` more
- * than the one before; all of them end well inside the server's twenty seconds of grace.
- */
-export const RESUME_ATTEMPTS = 3;
-export const RESUME_DELAY_MAX_MS = 1_000;
+export const CONNECT_TIMEOUT_MS = CALL_TIMING.connectTimeoutMs;
+export const ICE_RESTART_INTERVAL_MS = CALL_TIMING.iceRestartIntervalMs;
+export const ICE_RECOVERY_LIMIT_MS = CALL_TIMING.iceRecoveryLimitMs;
+export const PING_TIMEOUT_MS = CALL_TIMING.pingTimeoutMs;
+export const READY_TIMEOUT_MS = CALL_TIMING.readyTimeoutMs;
+export const RESUME_DELAY_MAX_MS = CALL_TIMING.resumeDelayMaxMs;
+export const RESUME_GRACE_MS = CALL_TIMING.resumeGraceSeconds * 1_000;
+export const REJOIN_DELAY_MAX_MS = CALL_TIMING.rejoinDelayMaxMs;
 
 /** The two sounds a participant sends, whose volumes are set apart: their voice, and their stream's. */
 export type AudioSource = "microphone" | "screenAudio";
@@ -108,16 +101,18 @@ const CAMERA_ENCODING: Encoding = { maxBitrate: 4_000_000, maxFramerate: 30 };
 /** A shared screen is allowed up to 25 Mbps at 60 frames a second. */
 const SCREEN_ENCODING: Encoding = { maxBitrate: 25_000_000, maxFramerate: 60 };
 
-/** The most a lost call waits before rejoining. */
-export const REJOIN_DELAY_MAX_MS = 1_000;
 /**
- * How long a call whose signalling socket closed, and whose rejoin could not reach the server
- * the API server still offered, waits before asking for a join offer once more. It mirrors the
- * server's `offer_silence_seconds`: a voice server that has not reported for that long is no
- * longer offered, and a call bound to it is ended when someone next asks to join its channel,
- * so the second offer names a living server.
+ * How long a rejoin that named the server it could not reach, and could not reach what it was
+ * offered either, waits before asking once more: the offer's `offerSilenceSeconds` (the
+ * default, of a deployment older than the field) and up to `offerSilenceJitter` of it more,
+ * `random` being uniform in [0, 1).
  */
-export const DEAD_SERVER_RETRY_MS = 60_000;
+export function offerSilenceWaitMs(offer: VoiceJoinOffer | null, random: number): number {
+  // Typed as always there; a deployment older than the field leaves it out.
+  const said = (offer as Partial<VoiceJoinOffer> | null)?.offerSilenceSeconds;
+  const seconds = said ?? CALL_TIMING.defaultOfferSilenceSeconds;
+  return Math.floor(seconds * 1_000 * (1 + CALL_TIMING.offerSilenceJitter * random));
+}
 
 export type VoiceCallStatus = "idle" | "joining" | "connected" | "rejoining" | "failed";
 
@@ -585,6 +580,12 @@ export class VoiceCall implements Call {
   #signal: Signal | null = null;
   /** The signalling URL of the server the call is on, which a resume opens again. */
   #signalUrl: string | null = null;
+  /** The server the call is on, which a rejoin names when it could not be reached again. */
+  #serverId: string | null = null;
+  /** The join offer last given, whose `offerSilenceSeconds` a rejoin may wait. */
+  #lastOffer: VoiceJoinOffer | null = null;
+  /** The last server an attempt tried that failed in a way of its own. */
+  #failedOn: string | null = null;
   #lastReady: Ready | null = null;
   #connection: CallConnection | null = null;
   /**
@@ -1376,13 +1377,14 @@ export class VoiceCall implements Call {
   }
 
   /**
-   * Rejoins the current channel after a random pause of at most `REJOIN_DELAY_MAX_MS`. With
-   * `serverSilent`, the server went away without a word (its socket closed and would not
-   * resume), so the API server may still offer it, not yet knowing it is gone: a rejoin that
-   * fails to reach the offered servers then waits `DEAD_SERVER_RETRY_MS` and asks for an offer
-   * once more before giving up.
+   * Rejoins the current channel after a random pause of at most `REJOIN_DELAY_MAX_MS`.
+   * `unreachable` is the server the call was on when it could not be reached again (every
+   * resume failed within the grace): the offer names it, so the API server probes it and, when
+   * it does not answer, ends its calls and offers servers that do. When it answers and is
+   * offered again, a rejoin that cannot reach what it was offered waits `offerSilenceWaitMs` and
+   * asks once more, naming the server it last failed on, before giving up.
    */
-  #rejoin({ serverSilent = false }: { serverSilent?: boolean } = {}): void {
+  #rejoin({ unreachable = null }: { unreachable?: string | null } = {}): void {
     const channelId = this.#state.channelId;
     if (channelId === null || this.#state.status === "rejoining") {
       return;
@@ -1394,8 +1396,8 @@ export class VoiceCall implements Call {
       this.#teardown();
       this.#set({ ...IDLE, status: "failed", channelId, ...failure(error) });
     };
-    const attempt = (onFailure: (error: unknown) => void) => {
-      this.#connect(channelId, generation).catch((error: unknown) => {
+    const attempt = (named: string | null, onFailure: (error: unknown) => void) => {
+      this.#connect(channelId, generation, named).catch((error: unknown) => {
         if (generation === this.#generation) {
           onFailure(error);
         }
@@ -1406,37 +1408,44 @@ export class VoiceCall implements Call {
       if (generation !== this.#generation) {
         return;
       }
-      attempt((error) => {
-        if (!serverSilent || !isServerFailure(error)) {
+      attempt(unreachable, (error) => {
+        if (unreachable === null || !isServerFailure(error)) {
           fail(error);
           return;
         }
+        const named = this.#failedOn ?? unreachable;
+        const wait = offerSilenceWaitMs(this.#lastOffer, this.#random());
         this.#teardown({ keepMicrophone: true });
         this.#setTimeout(() => {
           if (generation === this.#generation) {
-            attempt(fail);
+            attempt(named, fail);
           }
-        }, DEAD_SERVER_RETRY_MS);
+        }, wait);
       });
     }, delay);
   }
 
   /**
    * Takes the call's place back after its signalling socket closed on its own: the voice server
-   * keeps it, media flowing, for twenty seconds, and a socket presenting `ready`'s secret takes
-   * it back. The server then restates every connection's offer, and what this client asked for
-   * while it was away (mute, video watched) is asked for again. A server that cannot be
-   * reached again, or refuses the secret, leaves the call to be rejoined.
+   * keeps it, media flowing, for `RESUME_GRACE_MS`, and a socket presenting `ready`'s secret
+   * takes it back. The server then restates every connection's offer, and what this client
+   * asked for while it was away (mute, video watched) is asked for again. A resume that does
+   * not reach the server is tried again after a random pause of up to `RESUME_DELAY_MAX_MS`
+   * while the next could still finish within the grace; past that the call is rejoined, naming
+   * the server as one it could not reach. A server that refuses the secret is there, and the
+   * call is rejoined at once.
    */
   #resume(): void {
     const url = this.#signalUrl;
     const secret = this.#lastReady?.resume;
+    const server = this.#serverId;
     const generation = this.#generation;
     if (url === null || secret === undefined) {
-      this.#rejoin({ serverSilent: true });
+      this.#rejoin({ unreachable: server });
       return;
     }
-    const attempt = (left: number, delayMs: number) => {
+    const deadline = this.#now() + RESUME_GRACE_MS;
+    const attempt = (delayMs: number) => {
       this.#setTimeout(() => {
         if (generation !== this.#generation) {
           return;
@@ -1451,17 +1460,22 @@ export class VoiceCall implements Call {
             if (generation !== this.#generation) {
               return;
             }
-            // A socket that opened and was refused will not take the call back; one that did
-            // not open may be a network still coming back.
-            if (left > 1 && !(error instanceof VoiceRequestRefused) && !this.#refused) {
-              attempt(left - 1, delayMs + Math.floor(this.#random() * RESUME_DELAY_MAX_MS));
+            // A socket that opened and was refused will not take the call back, but its
+            // server is there; one that did not open may be a network still coming back.
+            if (error instanceof VoiceRequestRefused || this.#refused) {
+              this.#rejoin();
+              return;
+            }
+            const pause = Math.floor(this.#random() * RESUME_DELAY_MAX_MS);
+            if (this.#now() + pause + READY_TIMEOUT_MS <= deadline) {
+              attempt(pause);
             } else {
-              this.#rejoin({ serverSilent: true });
+              this.#rejoin({ unreachable: server });
             }
           });
       }, delayMs);
     };
-    attempt(RESUME_ATTEMPTS, 0);
+    attempt(0);
   }
 
   /** Whether the last `identify` or `resume` was answered with a fatal `error`. */
@@ -1511,14 +1525,21 @@ export class VoiceCall implements Call {
       this.#signal = null;
     }
     this.#signalUrl = null;
+    this.#serverId = null;
     this.#lastReady = null;
   }
 
-  async #connect(channelId: string, generation: number): Promise<void> {
-    const offer = await this.#offer(channelId);
+  async #connect(
+    channelId: string,
+    generation: number,
+    unreachable: string | null = null,
+  ): Promise<void> {
+    this.#failedOn = null;
+    const offer = await this.#offer(channelId, unreachable);
     if (generation !== this.#generation) {
       return;
     }
+    this.#lastOffer = offer;
     this.#set({
       canSpeak: offer.speak,
       canShare: offer.shareScreen,
@@ -1582,15 +1603,19 @@ export class VoiceCall implements Call {
         // Whatever the attempt set up (socket, connection) is released before the next
         // candidate builds its own; the microphone is kept for it.
         this.#teardown({ keepMicrophone: true });
+        this.#failedOn = candidate.id;
         await this.#reportFailure(candidate.id);
       }
     }
     throw lastError ?? new VoiceServerError("no voice server could be reached");
   }
 
-  async #offer(channelId: string): Promise<VoiceJoinOffer> {
+  async #offer(channelId: string, unreachable: string | null): Promise<VoiceJoinOffer> {
     const result = await this.#client.api.POST("/api/v1/channels/{channel}/voice/join", {
-      params: { path: { channel: channelId } },
+      params: {
+        path: { channel: channelId },
+        query: unreachable === null ? {} : { unreachable },
+      },
     });
     if (result.data === undefined) {
       throw new ApiProblemError(problemOf(result.error, result.response));
@@ -1664,6 +1689,7 @@ export class VoiceCall implements Call {
     // Nothing waits on it once the join is over; a failure then rejoins (`#negotiationFailed`).
     setupFailed.catch(() => undefined);
     await this.#identify(signallingUrl(candidate), { type: "identify", token }, generation);
+    this.#serverId = candidate.id;
     this.#set({ session: this.#lastReady?.session ?? null, channelId });
     if (this.#state.canSpeak) {
       if (this.#microphone === null) {

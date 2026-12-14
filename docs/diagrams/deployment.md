@@ -84,6 +84,7 @@ flowchart LR
         typer["API servers: typing frames"]
         v_out["Voice servers"]
         cmd_out["API servers: rechecks,<br/>kicks, mutes"]
+        probe_out["API servers: probes of a server<br/>a client could not reach"]
         settings_out["API servers: settings changes,<br/>fleet heartbeats"]
         suspend_out["limits suspend, aspen-bench:<br/>rate limit suspensions"]
         hints_out["API servers: presence hints,<br/>mana levels"]
@@ -96,6 +97,7 @@ flowchart LR
         vrep[["stream aspen_voice_reports<br/>aspen.voice.report.{lane}.{server}<br/>aspen.voice.speaking.{lane}.{server}<br/>in memory, work queue"]]
         tok(["aspen.voice.token-key<br/>token key requests, core NATS"])
         cmd(["aspen.voice.command.{server}<br/>core NATS"])
+        probe(["aspen.voice.probe.{server}<br/>probes, core NATS"])
         kv[("key-value buckets<br/>aspen_settings, aspen_fleet,<br/>aspen_rate_limits")]
         hints(["aspen.presence, aspen.mana<br/>core NATS, never kept"])
         wakes(["aspen.plugins.changed,<br/>aspen.jobs.wake, aspen.email.wake<br/>core NATS"])
@@ -117,6 +119,7 @@ flowchart LR
     typer --> typing
     v_out --> vrep & tok
     cmd_out --> cmd
+    probe_out --> probe
     settings_out & suspend_out --> kv
     hints_out --> hints
     wake_out --> wakes
@@ -126,7 +129,7 @@ flowchart LR
     hints --> relays
     vrep --> rep
     tok --> ans
-    cmd --> v_in
+    cmd & probe --> v_in
     kv --> copies
     wakes --> reloads
 ```

@@ -114,6 +114,7 @@ impl VoiceServer {
                 })
                 .await?;
         }
+        reporter.spawn_probe_answers(config.id).await?;
         let state = signalling::AppState {
             server: config.id,
             token_secret: config.token_secret.as_deref().map(Arc::from),

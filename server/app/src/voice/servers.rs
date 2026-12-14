@@ -1,7 +1,8 @@
 //! The registry of voice servers, the join offers that choose among them, the failure reports
 //! that suspend one, and the reaping of calls on servers that stopped reporting.
 
-use super::sessions::end_session;
+use super::probe::Probed;
+use super::sessions::{end_session, session_on_channel};
 use super::{OptionalNotFound, VoiceServer, VoiceServerChangeset, VoiceSession};
 use crate::channel::ChannelType;
 use crate::context::GlobalServerContext;
@@ -133,6 +134,7 @@ pub async fn create_server_in(
         last_report_at: None,
         reported_participants: 0,
         suspended_until: None,
+        lost_at_report: None,
     };
     diesel::insert_into(voice_server::table)
         .values(&row)
@@ -306,6 +308,9 @@ pub struct JoinOffer {
     /// Whether a moderator's mute of them stands in the channel's community
     /// (`super::mutes`), which the token carries so they join muted.
     pub server_muted: bool,
+    /// `offer_silence_seconds`: how long a client that could not reach a server still found
+    /// answering waits before asking again.
+    pub offer_silence_seconds: u64,
 }
 
 /// Whether a server is offered to a joiner: enabled, not suspended, with room, and heard from
@@ -323,15 +328,31 @@ fn suspended(server: &VoiceServer, now: DateTime<Utc>) -> bool {
     server.suspended_until.is_some_and(|until| until > now)
 }
 
-/// Whether a server has reported within `offer_silence`: one that has not is probably down.
+/// Whether a server has reported within `offer_silence`, and since it was last found lost
+/// (`probe`): one that has not is probably down.
 pub(super) fn reporting(server: &VoiceServer, now: DateTime<Utc>, offer_silence: Duration) -> bool {
-    server
-        .last_report_at
-        .is_some_and(|at| now - at <= offer_silence)
+    reported_since(
+        server.last_report_at,
+        server.lost_at_report,
+        now,
+        offer_silence,
+    )
+}
+
+/// [`reporting`], of a server's `last_report_at` and `lost_at_report`, which are both the
+/// report stream's times.
+pub(crate) fn reported_since(
+    last_report_at: Option<DateTime<Utc>>,
+    lost_at_report: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    offer_silence: Duration,
+) -> bool {
+    last_report_at
+        .is_some_and(|at| now - at <= offer_silence && lost_at_report.is_none_or(|lost| at > lost))
 }
 
 /// How long a server may go without reporting before it counts as down (`offer_silence_seconds`).
-pub(super) fn offer_silence(state: &GlobalServerContext) -> Duration {
+pub(crate) fn offer_silence(state: &GlobalServerContext) -> Duration {
     Duration::seconds(i64::try_from(state.config.voice.offer_silence_seconds).unwrap_or(60))
 }
 
@@ -343,10 +364,15 @@ fn pick_candidates(mut servers: Vec<VoiceServer>, limit: usize) -> Vec<VoiceServ
     servers
 }
 
+/// What a client needs to join `channel_id`'s call. `unreachable` is a server the caller says
+/// it could not reach: the channel's call's, or one it was offered lately. It is probed
+/// (`probe`), and when it does not answer it is found lost, so this offer, like every later
+/// one, ends its call and names other servers.
 pub async fn join_offer(
     state: &GlobalServerContext,
     caller: &crate::two_factor::Caller,
     channel_id: ChannelId,
+    unreachable: Option<VoiceServerId>,
 ) -> crate::Result<JoinOffer> {
     let user = caller.user;
     let mut conn = state.connection_pool.get().await?;
@@ -371,12 +397,20 @@ pub async fn join_offer(
     access.require(Permissions::JOIN_VOICE)?;
     let voice = &state.config.voice;
     let now = Utc::now();
-    let existing: Option<VoiceSession> = voice_session::table
-        .select(VoiceSession::as_select())
-        .filter(voice_session::channel.eq(channel_id))
-        .first(conn.as_mut())
-        .await
-        .optional_not_found()?;
+    let mut existing = session_on_channel(conn.as_mut(), channel_id).await?;
+    if let Some(server) = unreachable {
+        let calls_there = existing
+            .as_ref()
+            .is_some_and(|session| session.voice_server == server);
+        if calls_there || was_offered(state, user, server).await {
+            // The probe takes up to a couple of seconds, which no connection waits through,
+            // and the channel's call may have changed by its end.
+            drop(conn);
+            check_unreachable(state, server).await?;
+            conn = state.connection_pool.get().await?;
+            existing = session_on_channel(conn.as_mut(), channel_id).await?;
+        }
+    }
     let silence = offer_silence(state);
     // A call on a server that has gone silent is not one the joiner can reach. It is ended as
     // lost here, by the first to try joining, rather than left on record (showing its people
@@ -481,7 +515,50 @@ pub async fn join_offer(
         transfer_files,
         camera,
         server_muted,
+        offer_silence_seconds: voice.offer_silence_seconds,
     })
+}
+
+/// Probes `server`, which a client says it could not reach, unless it already counts as
+/// silent. One that does not answer is found lost: its `last_report_at` is kept as
+/// `lost_at_report`, so it counts as silent (`reporting`), is offered to no one, and has its
+/// calls ended, by the next offer for each channel or the reaper, until it reports again. One
+/// that answers, or a probe this server could not send, changes nothing.
+async fn check_unreachable(
+    state: &GlobalServerContext,
+    server: VoiceServerId,
+) -> crate::Result<()> {
+    let row: Option<VoiceServer> = {
+        let mut conn = state.connection_pool.get().await?;
+        voice_server::table
+            .select(VoiceServer::as_select())
+            .filter(voice_server::id.eq(server))
+            .first(conn.as_mut())
+            .await
+            .optional_not_found()?
+    };
+    let Some(row) = row else {
+        return Ok(());
+    };
+    if !reporting(&row, Utc::now(), offer_silence(state)) {
+        return Ok(());
+    }
+    match super::probe::probe(&state.bus, &state.voice_probes, server).await {
+        Probed::Answered | Probed::Unknown => Ok(()),
+        Probed::Unanswered => {
+            warn!(
+                server = server.0.to_string(),
+                "a voice server a client could not reach did not answer its probes; it is offered no more, and its calls end, until it reports again"
+            );
+            let mut conn = state.connection_pool.get().await?;
+            diesel::update(voice_server::table)
+                .filter(voice_server::id.eq(server))
+                .set(voice_server::lost_at_report.eq(voice_server::last_report_at))
+                .execute(conn.as_mut())
+                .await?;
+            Ok(())
+        }
+    }
 }
 
 /// What someone with `access` to a channel may do in its call besides listen and watch, where
@@ -846,9 +923,10 @@ pub async fn report_failure(
     .await
 }
 
-/// Ends every session on a server whose last report is older than `session_silence_seconds`.
-/// A server that never reported is given that long from the session's start instead. A call
-/// someone tries to join sooner is ended by their offer ([`join_offer`]); this catches the rest.
+/// Ends every session on a server whose last report is older than `session_silence_seconds`,
+/// or that was found lost (`check_unreachable`) and has not reported since. A server that never
+/// reported is given that long from the session's start instead. A call someone tries to join
+/// sooner is ended by their offer ([`join_offer`]); this catches the rest.
 pub(super) async fn reap_silent_servers(
     state: &GlobalServerContext,
     limit: i64,
@@ -866,7 +944,8 @@ pub(super) async fn reap_silent_servers(
                 .lt(cutoff)
                 .or(voice_server::last_report_at
                     .is_null()
-                    .and(voice_session::created_at.lt(cutoff))),
+                    .and(voice_session::created_at.lt(cutoff)))
+                .or(voice_server::last_report_at.le(voice_server::lost_at_report)),
         )
         .limit(limit)
         .load(conn.as_mut())
@@ -986,7 +1065,28 @@ mod tests {
             last_report_at: reported,
             reported_participants: load,
             suspended_until: None,
+            lost_at_report: None,
         }
+    }
+
+    /// Found lost at its last report, a server counts as silent however recent that report,
+    /// and reporting again from the next one.
+    #[test]
+    fn a_server_found_lost_is_silent_until_it_reports_again() {
+        let now = Utc::now();
+        let silence = Duration::seconds(60);
+        let reported = now - Duration::seconds(5);
+        let mut lost = server(true, 0, 10, Some(reported));
+        assert!(reporting(&lost, now, silence));
+        lost.lost_at_report = Some(reported);
+        assert!(!reporting(&lost, now, silence));
+        assert!(!accepts_sessions(&lost, now, silence));
+        lost.last_report_at = Some(reported + Duration::milliseconds(1));
+        assert!(reporting(&lost, now, silence));
+        // A later report still too old is silent all the same.
+        lost.last_report_at = Some(now - Duration::seconds(61));
+        lost.lost_at_report = Some(now - Duration::seconds(90));
+        assert!(!reporting(&lost, now, silence));
     }
 
     #[test]
