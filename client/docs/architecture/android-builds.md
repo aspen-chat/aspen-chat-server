@@ -576,14 +576,19 @@ since from Android 14 the system refuses to make a projection for a process with
 the share goes on while the app is not in front; then WebRTC's `ScreenCapturerAndroid` takes the
 projection, through a `SurfaceTextureHelper` on the shared EGL context, at the display's own size
 (no larger than 1920 on a side, `MAX_SIDE`) at 30 frames a second, followed through a turn by
-`changeCaptureFormat` on the configuration change. The engine is given the tracks as the capture
-starts, since a WebRTC video source hands frames on only once a sender wants them, so a first frame
-cannot be the signal; frames follow as the screen changes. The self preview is drawn from the same
-video track (`CallVideo`). The voice server offers H.264 first on the capture connection and VP8
-after it, so a device without a hardware H.264 encoder (the emulator) sends VP8. The projection's
-own stop (the system's notification, another app's projection taking over) ends the share, and so
-does the call ending or the voice server refusing the share, which the plugin follows in the
-snapshots; `stopScreenShare` ends it from the page, the service dropping the kind.
+`changeCaptureFormat` on the configuration change. On Android 13 and 14 the capture also hands its
+virtual display its surface again as it starts (`CallScreen.startMirroring`): there the window
+manager starts mirroring the screen into a projection's display only on a layout pass after the
+projection's session is set, which may already have passed when the session arrives, and none comes
+while the screen's windows hold still, so the share would take no frame and never go live; Android
+15 starts the mirror as the session is set. The engine is given the tracks as the capture starts,
+since a WebRTC video source hands frames on only once a sender wants them, so a first frame cannot
+be the signal; frames follow as the screen changes. The self preview is drawn from the same video
+track (`CallVideo`). The voice server offers H.264 first on the capture connection and VP8 after it,
+so a device without a hardware H.264 encoder (the emulator) sends VP8. The projection's own stop
+(the system's notification, another app's projection taking over) ends the share, and so does the
+call ending or the voice server refusing the share, which the plugin follows in the snapshots;
+`stopScreenShare` ends it from the page, the service dropping the kind.
 
 A WebRTC factory has one audio capture, its audio device module's, for every connection it makes, so
 the share's sound cannot be a second track beside the microphone. `CallScreen` makes a
