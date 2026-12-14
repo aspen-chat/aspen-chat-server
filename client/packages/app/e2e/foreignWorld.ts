@@ -1,5 +1,8 @@
+import type { Schemas } from "@aspen/protocol";
 import type { Page, Route } from "@playwright/test";
+import { LIMITS } from "../../protocol/src/generated/limits";
 import { readyFrame } from "./stubs";
+import { plainMessage } from "./world/fixtures";
 
 /** Another deployment the world's user signs in to from home. */
 export const foreignDomain = "beta.example";
@@ -102,6 +105,15 @@ export async function stubForeignDeployment(page: Page, { listed }: { listed: bo
     if (path === "/auth/methods") {
       return json(route, methods(foreignDomain));
     }
+    if (method === "GET" && path === "/deployment") {
+      const profile: Schemas["DeploymentProfile"] = {
+        displayName: null,
+        icon: null,
+        limits: LIMITS,
+        webClientUrl: origin,
+      };
+      return json(route, profile);
+    }
     if (path === "/users/@me") {
       return json(route, users[0]);
     }
@@ -176,23 +188,13 @@ export async function stubForeignDeployment(page: Page, { listed }: { listed: bo
       // Found wherever it is searched for: newer than anything the home holds.
       return json(route, {
         data: [
-          {
+          plainMessage({
             id: "0290f0a0-0000-7000-9fff-000000000002",
             channelId: foreignChannel,
             author: host,
             timestamp: later(-1),
-            editedAt: null,
-            linkPreviews: [],
-            linkedMessages: [],
-            alteredBy: [],
-            kind: "standard",
-            poll: null,
-            thread: null,
-            echoOf: null,
             content: foreignSearchText,
-            attachments: [],
-            mentions: { users: [], roles: [], everyone: false },
-          },
+          }),
         ],
         included: { users, channels: [channelRecord(foreignChannel, "lobby")], reactions: [] },
       });

@@ -1,3 +1,4 @@
+import type { Schemas } from "@aspen/protocol";
 import { LIMITS } from "../../../protocol/src/generated/limits";
 import { federationWorld } from "./federation";
 import { bob, community, deploymentAdministrator, me, minutesAgo } from "./fixtures";
@@ -139,12 +140,8 @@ export function administration() {
   }
   // How the deployment presents itself, as `GET /deployment` answers and its `PATCH` changes,
   // with the limits a deployment of this build enforces.
-  const profile: {
-    displayName: string | null;
-    icon: null;
-    mana: { maxRecharge: number; max: number; attachmentCost: number };
-    limits: typeof LIMITS;
-  } = {
+  // Where it is (`webClientUrl`) is the page's origin, which the routes add.
+  const profile: Omit<Schemas["DeploymentProfile"], "webClientUrl"> = {
     displayName: "Family Server",
     icon: null,
     mana: { maxRecharge: 200, max: 12000, attachmentCost: 600 },

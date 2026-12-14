@@ -1,4 +1,4 @@
-import type { EphemeralEvent, ServerEvent, ServerMessage } from "@aspen/protocol";
+import type { EphemeralEvent, Schemas, ServerEvent, ServerMessage } from "@aspen/protocol";
 import type { Page } from "@playwright/test";
 import { LIMITS } from "../../protocol/src/generated/limits";
 
@@ -77,7 +77,7 @@ export async function stubAuthMethods(
 
 /**
  * How the server presents itself on the sign-in screen (`GET /deployment`), with the limits a
- * deployment of this build enforces. Registered after `stubAuthMethods`, it replaces the empty
+ * deployment of this build enforces, at the page's own origin. Registered after `stubAuthMethods`, it replaces the empty
  * profile that gives.
  */
 export async function stubDeploymentProfile(
@@ -87,13 +87,18 @@ export async function stubDeploymentProfile(
     icon: { id: string; mimeType: string; downloadUrl: string } | null;
   },
 ): Promise<void> {
-  await page.route("**/api/v1/deployment", (route) =>
-    route.fulfill({
+  await page.route("**/api/v1/deployment", (route) => {
+    const answer: Schemas["DeploymentProfile"] = {
+      ...profile,
+      limits: LIMITS,
+      webClientUrl: new URL(route.request().url()).origin,
+    };
+    return route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ...profile, limits: LIMITS }),
-    }),
-  );
+      body: JSON.stringify(answer),
+    });
+  });
 }
 
 /**
