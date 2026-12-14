@@ -395,18 +395,19 @@ mod tests {
         assert!(!offer.server_muted);
         assert_eq!(offer.offer_silence_seconds, None);
         assert_eq!(offer.candidates[0].url, "https://a.example.org");
-        let requests = http.requests.lock().unwrap();
-        assert_eq!(requests[0].method, "POST");
-        assert_eq!(
-            requests[0].url,
-            format!("https://chat.example.org/api/v1/channels/{channel}/voice/join")
-        );
-        assert!(
-            requests[0]
-                .headers
-                .contains(&("Authorization".to_string(), "Bearer secret".to_string()))
-        );
-        drop(requests);
+        {
+            let requests = http.requests.lock().unwrap();
+            assert_eq!(requests[0].method, "POST");
+            assert_eq!(
+                requests[0].url,
+                format!("https://chat.example.org/api/v1/channels/{channel}/voice/join")
+            );
+            assert!(
+                requests[0]
+                    .headers
+                    .contains(&("Authorization".to_string(), "Bearer secret".to_string()))
+            );
+        }
         let server = Uuid::now_v7();
         api.join_offer(channel, Some(server)).await.unwrap();
         assert_eq!(
