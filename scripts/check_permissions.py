@@ -2053,6 +2053,9 @@ def patches_that_change_nothing(world: World, check: Checks) -> None:
         after = world.as_owner("GET", path)
         after = after.get("data", after)
         check(f"{what} patched is unchanged", after.get(field) == before[field], (before[field], after.get(field)))
+    # The scenarios after this one count the jobs that post scheduled messages.
+    check("the scheduled message is deleted",
+          stack.status("DELETE", paths["a scheduled message"], token=owner) == 204)
     stack.command("admin", "revoke", world.owner["name"])
 
 
