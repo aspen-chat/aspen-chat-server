@@ -41,7 +41,7 @@ use crate::{CategoryId, ChannelId, CommunityId, MessageId, UserId, VoiceSessionI
 use aspen_schema::{
     category, channel, community_user, dm_recipient, invite, message, voice_session,
 };
-use aspen_wire::message_enum::server_event::{ServerEvent, VoiceMuteEvent};
+use aspen_wire::message_enum::server_event::{ServerEvent, ServerEventKind, VoiceMuteEvent};
 use diesel::prelude::*;
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use futures_util::future::try_join_all;
@@ -53,9 +53,10 @@ use uuid::Uuid;
 pub const SUBJECT_ROOT: &str = "aspen.events";
 /// The header every copy of an event carries, the same for all its copies.
 pub const EVENT_ID_HEADER: &str = "Aspen-Event-Id";
-/// The header naming an event's kind, its payload's `serverEvent` tag (`channel`,
-/// `userCommunity`), so a reader parses only the kinds it reads. A reader takes an event
-/// without it, as an older server publishes, by parsing the payload whole (`kind_of`).
+/// The header naming an event's kind, its `ServerEventKind` as its payload's `serverEvent` tag
+/// names it (`channel`, `userCommunity`), so a reader parses only the kinds it reads
+/// (`kind_in`). A reader takes an event without it, as an older server publishes, by parsing
+/// the payload whole (`kind_of`).
 pub const EVENT_HEADER: &str = "Aspen-Event";
 /// The header naming the community channel an event is about or happens in: the channel whose
 /// View channel permission decides who receives it, which for a thread is its parent's.
@@ -1069,18 +1070,31 @@ async fn announce_resync_in(
     }
 }
 
-/// An event's kind, `payload`'s own `serverEvent` tag at its top. Searching the text for a tag
-/// would not do, since an event may carry JSON of someone else's making (a plugin event's
-/// `payload`) with any tag inside it.
-pub fn kind_of(payload: &str) -> Option<String> {
+/// An event's kind, `payload`'s own `serverEvent` tag at its top; `None` for a payload with no
+/// tag or one of a kind this build does not know, as a newer server may publish. Searching the
+/// text for a tag would not do, since an event may carry JSON of someone else's making (a plugin
+/// event's `payload`) with any tag inside it.
+pub fn kind_of(payload: &str) -> Option<ServerEventKind> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Tag {
-        server_event: String,
+    struct Tag<'a> {
+        #[serde(borrow)]
+        server_event: std::borrow::Cow<'a, str>,
     }
     serde_json::from_str::<Tag>(payload)
+        .ok()?
+        .server_event
+        .parse()
         .ok()
-        .map(|tag| tag.server_event)
+}
+
+/// A published event's kind: its `EVENT_HEADER`, or for an event without one, as an older
+/// server publishes, its payload's tag (`kind_of`). `None` for a kind this build does not know.
+pub fn kind_in(header: Option<&str>, payload: &str) -> Option<ServerEventKind> {
+    match header {
+        Some(kind) => kind.parse().ok(),
+        None => kind_of(payload),
+    }
 }
 
 /// Publishes an event to everyone its scope names, and waits for the stream to hold every
@@ -1199,11 +1213,8 @@ async fn send_event(
         );
     }
     let payload = serde_json::to_string(event)?;
-    // Read from the payload as serde wrote it, so the header names the kind exactly as the
-    // `serverEvent` tag does.
-    let kind = kind_of(&payload).ok_or_else(|| {
-        crate::Error::EventRouting("a serialized event carries no serverEvent tag".into())
-    })?;
+    // Named as the `serverEvent` tag, which `ServerEventKind` is held to by aspen_wire's tests.
+    let kind: &'static str = ServerEventKind::from(event).into();
     let payload: bytes::Bytes = payload.into_bytes().into();
     let event_id = Uuid::now_v7().to_string();
     let mut headers = aspen_bus::Headers::new();

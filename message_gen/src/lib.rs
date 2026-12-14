@@ -274,9 +274,23 @@ pub fn message_enum_source(
 
             #(#event_variant_types)*
 
-            #[derive(Debug, Clone, ::serde::Serialize, ::serde::Deserialize, ::schemars::JsonSchema)]
+            #[derive(
+                Debug,
+                Clone,
+                ::serde::Serialize,
+                ::serde::Deserialize,
+                ::schemars::JsonSchema,
+                ::strum::EnumDiscriminants,
+            )]
             #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
             #[serde(tag = "serverEvent")]
+            // Each event's kind, named as its `serverEvent` tag, which a reader can match on
+            // with no wildcard before decoding the event itself.
+            #[strum_discriminants(
+                name(ServerEventKind),
+                derive(Hash, ::strum::VariantArray, ::strum::IntoStaticStr, ::strum::EnumString),
+                strum(serialize_all = "camelCase")
+            )]
             pub enum ServerEvent {
                 #(#event_variants),*
             }

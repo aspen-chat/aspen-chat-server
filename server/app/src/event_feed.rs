@@ -64,7 +64,7 @@
 use crate::context::GlobalServerContext;
 use crate::events::{
     CATEGORY_HEADER, CHANNEL_HEADER, CREATOR_HEADER, EVENT_HEADER, REQUIRES_HEADER, SubjectOwner,
-    kind_of, memberships, subject_owner,
+    kind_in, memberships, subject_owner,
 };
 use crate::mana::live::MANA_SUBJECT;
 use crate::permissions::{Permission, Permissions};
@@ -72,7 +72,9 @@ use crate::typing::{Audience, EphemeralEvent, Relay, TYPING_SUBJECT};
 use crate::visibility::{CommunityModel, ModelChange, member_roles};
 use crate::{ASPEN_NATS_STREAM_NAME, CategoryId, ChannelId, CommunityId, RoleId, UserId};
 use aspen_bus::{Bus, Ordered, Start};
-use aspen_wire::message_enum::server_event::{ChannelEvent, ServerEvent, UserCommunityEvent};
+use aspen_wire::message_enum::server_event::{
+    ChannelEvent, ServerEvent, ServerEventKind, UserCommunityEvent,
+};
 use chrono::{DateTime, Utc};
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use futures_util::StreamExt;
@@ -1850,178 +1852,195 @@ struct Glanced {
     email_unverified: Option<bool>,
 }
 
-/// The kinds of event on a user's own subject (their `serverEvent` tags) that tell the feed
-/// more than their kind, which alone [`Glanced::read`] decodes there.
-const OWN_KINDS: [&str; 6] = [
-    "userCommunity",
-    "channel",
-    "deploymentAccessChanged",
-    "signInsEnded",
-    "accountBanned",
-    "emailAccountChanged",
-];
-
 impl Glanced {
-    /// Reads `payload`, a serialized `ServerEvent` of the kind `kind` (its `EVENT_HEADER`, or
-    /// for an event without one its tag, `kind_of`) published on `owner`'s subject, decoding
-    /// only the kinds that tell the feed more than their kind (`OWN_KINDS`,
-    /// `ModelChange::KINDS`). One this build cannot decode, as a newer server may publish, tells
-    /// it nothing more.
-    fn read(owner: SubjectOwner, kind: Option<&str>, payload: &str) -> Glanced {
+    /// Reads `payload`, a serialized `ServerEvent` of the kind `kind` (`events::kind_in`)
+    /// published on `owner`'s subject. Each kind is decided by name, and only those that tell
+    /// the feed more than their kind are decoded, each as its own entity's events. One this
+    /// build cannot decode, as a newer server may publish, tells it nothing more.
+    fn read(owner: SubjectOwner, kind: Option<ServerEventKind>, payload: &str) -> Glanced {
+        let Some(kind) = kind else {
+            return Glanced::default();
+        };
         match owner {
             SubjectOwner::Community(_) => Glanced {
                 change: ModelChange::read(kind, payload),
-                resync: kind == Some("communityResync"),
+                resync: kind == ServerEventKind::CommunityResync,
                 ..Glanced::default()
             },
-            SubjectOwner::User(user) => {
-                let decoded = kind
-                    .is_some_and(|kind| OWN_KINDS.contains(&kind))
-                    .then(|| serde_json::from_str::<ServerEvent>(payload).ok())
-                    .flatten();
-                Glanced {
-                    resync: kind == Some("userResync"),
-                    ..decoded.map_or_else(Glanced::default, |event| Glanced::own(user, &event))
-                }
-            }
+            SubjectOwner::User(user) => Glanced::own(user, kind, payload).unwrap_or_default(),
             // A resync of a user is announced on their own subject, not their profile's, and
             // nothing a profile subject carries changes what a connection reads.
             SubjectOwner::Profile(_) => Glanced::default(),
         }
     }
 
-    /// What `event`, on `user`'s own subject, tells the feed: a membership of theirs made or
+    /// What an event on `user`'s own subject tells the feed: a membership of theirs made or
     /// ended and the roles they now hold there, a DM of theirs made or whose people changed,
-    /// whether they now moderate the deployment, an end of their sign-ins or a ban, and a change
-    /// to their email account.
-    fn own(user: UserId, event: &ServerEvent) -> Glanced {
-        use crate::channel::ChannelType;
+    /// whether they now moderate the deployment, an end of their sign-ins or a ban, a change to
+    /// their email account, and a resync of them.
+    fn own(user: UserId, kind: ServerEventKind, payload: &str) -> Option<Glanced> {
         use crate::deployment::DeploymentPermission;
+        use ServerEventKind as K;
         let none = Glanced::default();
-        match event {
-            ServerEvent::UserCommunity(UserCommunityEvent::Create(membership))
-                if membership.user == user =>
-            {
+        // A kind with no events of its own type is decoded whole, as the variant it names.
+        let whole = || serde_json::from_str::<ServerEvent>(payload).ok();
+        Some(match kind {
+            K::UserCommunity => Glanced::membership(user, serde_json::from_str(payload).ok()?),
+            K::Channel => Glanced::dm(serde_json::from_str(payload).ok()?),
+            K::DeploymentAccessChanged => {
+                let ServerEvent::DeploymentAccessChanged { permissions } = whole()? else {
+                    return None;
+                };
                 Glanced {
-                    membership: Some((membership.community, true)),
-                    roles: Some((membership.community, membership.roles.clone().into())),
+                    moderator: Some(
+                        permissions.contains(&DeploymentPermission::ModerateCommunities),
+                    ),
                     ..none
                 }
             }
-            ServerEvent::UserCommunity(UserCommunityEvent::Update {
+            K::SignInsEnded => {
+                let ServerEvent::SignInsEnded { ended, kept, at } = whole()? else {
+                    return None;
+                };
+                Glanced {
+                    ends: Some(StreamEnd::SignedOut),
+                    sign_ins: Some(EndedSignIns { ended, kept }),
+                    ends_at: Some(at),
+                    ..none
+                }
+            }
+            K::AccountBanned => {
+                let ServerEvent::AccountBanned { at, .. } = whole()? else {
+                    return None;
+                };
+                Glanced {
+                    ends: Some(StreamEnd::Banned),
+                    ends_at: Some(at),
+                    ..none
+                }
+            }
+            K::EmailAccountChanged => {
+                let ServerEvent::EmailAccountChanged { unverified, .. } = whole()? else {
+                    return None;
+                };
+                Glanced {
+                    email_unverified: Some(unverified),
+                    ..none
+                }
+            }
+            K::UserResync => Glanced {
+                resync: true,
+                ..none
+            },
+            // What tells the feed nothing beyond its kind; a community's resync is on its own
+            // subject.
+            K::CommunityResync
+            | K::User
+            | K::UserPreferencesChanged
+            | K::SecurityChanged
+            | K::ChannelRead
+            | K::ChannelMarkedUnread
+            | K::AttachmentPreviewed
+            | K::AttachmentChanged
+            | K::HeldMessagePosted
+            | K::HeldMessageFailed
+            | K::HeldMessageCancelled
+            | K::HeldMessageChanged
+            | K::ScheduledMessageChanged
+            | K::BulkBanChanged
+            | K::ReportsChanged
+            | K::CategoryCollapseChanged
+            | K::BotCommandsChanged
+            | K::BotCommandInvoked
+            | K::UserBlockChanged
+            | K::ForeignDmJoined
+            | K::ChannelMuteChanged
+            | K::CategoryMuteChanged
+            | K::PresenceOverrideChanged
+            | K::NotificationSettingChanged
+            | K::SavedMessageChanged
+            | K::ThreadFollowChanged
+            | K::PollVotesChanged
+            | K::ForeignDeploymentsChanged
+            | K::Message
+            | K::Poll
+            | K::Pin
+            | K::React
+            | K::Category
+            | K::Community
+            | K::CustomEmoji
+            | K::Role
+            | K::ChannelOverride
+            | K::CategoryOverride
+            | K::VoiceSession
+            | K::VoiceParticipant
+            | K::VoiceRing
+            | K::VoiceSessionEnded
+            | K::VoiceSpeaking
+            | K::CommunityBan
+            | K::VoiceMute
+            | K::MessageAnnotation
+            | K::UserAnnotation
+            | K::CommunityPlugin
+            | K::PluginNotice
+            | K::PluginEvent
+            | K::Invite => none,
+        })
+    }
+
+    /// What a membership event on `user`'s own subject tells the feed: one of theirs made or
+    /// ended, and the roles they now hold there.
+    fn membership(user: UserId, event: UserCommunityEvent) -> Glanced {
+        let none = Glanced::default();
+        match event {
+            UserCommunityEvent::Create(membership) if membership.user == user => Glanced {
+                membership: Some((membership.community, true)),
+                roles: Some((membership.community, membership.roles.into())),
+                ..none
+            },
+            UserCommunityEvent::Update {
                 community,
                 user: member,
                 roles,
                 ..
-            }) if *member == user => Glanced {
-                roles: roles.clone().map(|roles| (*community, roles.into())),
+            } if member == user => Glanced {
+                roles: roles.map(|roles| (community, roles.into())),
                 ..none
             },
-            ServerEvent::UserCommunity(UserCommunityEvent::Delete {
+            UserCommunityEvent::Delete {
                 community,
                 user: member,
-            }) if *member == user => Glanced {
-                membership: Some((*community, false)),
+            } if member == user => Glanced {
+                membership: Some((community, false)),
                 ..none
             },
             // Someone else's membership, as a community's subject carries it.
-            ServerEvent::UserCommunity(
-                UserCommunityEvent::Create(_)
-                | UserCommunityEvent::Update { .. }
-                | UserCommunityEvent::Delete { .. },
-            ) => none,
-            ServerEvent::Channel(ChannelEvent::Create(channel)) => Glanced {
-                dm: matches!(channel.ty, ChannelType::Dm | ChannelType::GroupDm).then(|| {
-                    DmChange {
-                        channel: channel.id,
-                        recipients: channel.recipients.clone(),
-                    }
-                }),
-                ..none
-            },
-            ServerEvent::Channel(ChannelEvent::Update { id, recipients, .. }) => Glanced {
-                dm: recipients.clone().map(|recipients| DmChange {
-                    channel: *id,
-                    recipients,
-                }),
-                ..none
-            },
-            ServerEvent::Channel(ChannelEvent::Delete { .. }) => none,
-            ServerEvent::DeploymentAccessChanged { permissions } => Glanced {
-                moderator: Some(permissions.contains(&DeploymentPermission::ModerateCommunities)),
-                ..none
-            },
-            ServerEvent::SignInsEnded { ended, kept, at } => Glanced {
-                ends: Some(StreamEnd::SignedOut),
-                sign_ins: Some(EndedSignIns {
-                    ended: ended.clone(),
-                    kept: kept.clone(),
-                }),
-                ends_at: Some(*at),
-                ..none
-            },
-            ServerEvent::AccountBanned { at, .. } => Glanced {
-                ends: Some(StreamEnd::Banned),
-                ends_at: Some(*at),
-                ..none
-            },
-            ServerEvent::EmailAccountChanged { unverified, .. } => Glanced {
-                email_unverified: Some(*unverified),
-                ..none
-            },
-            // What tells the feed nothing beyond its kind.
-            ServerEvent::User(_)
-            | ServerEvent::UserPreferencesChanged { .. }
-            | ServerEvent::SecurityChanged { .. }
-            | ServerEvent::ChannelRead { .. }
-            | ServerEvent::ChannelMarkedUnread { .. }
-            | ServerEvent::AttachmentPreviewed { .. }
-            | ServerEvent::AttachmentChanged { .. }
-            | ServerEvent::HeldMessagePosted { .. }
-            | ServerEvent::HeldMessageFailed { .. }
-            | ServerEvent::HeldMessageCancelled { .. }
-            | ServerEvent::HeldMessageChanged { .. }
-            | ServerEvent::ScheduledMessageChanged { .. }
-            | ServerEvent::BulkBanChanged { .. }
-            | ServerEvent::CommunityResync { .. }
-            | ServerEvent::UserResync { .. }
-            | ServerEvent::ReportsChanged { .. }
-            | ServerEvent::CategoryCollapseChanged { .. }
-            | ServerEvent::BotCommandsChanged { .. }
-            | ServerEvent::BotCommandInvoked { .. }
-            | ServerEvent::UserBlockChanged { .. }
-            | ServerEvent::ForeignDmJoined { .. }
-            | ServerEvent::ChannelMuteChanged { .. }
-            | ServerEvent::CategoryMuteChanged { .. }
-            | ServerEvent::PresenceOverrideChanged { .. }
-            | ServerEvent::NotificationSettingChanged { .. }
-            | ServerEvent::SavedMessageChanged { .. }
-            | ServerEvent::ThreadFollowChanged { .. }
-            | ServerEvent::PollVotesChanged { .. }
-            | ServerEvent::ForeignDeploymentsChanged { .. }
-            | ServerEvent::Message(_)
-            | ServerEvent::Poll(_)
-            | ServerEvent::Pin(_)
-            | ServerEvent::React(_)
-            | ServerEvent::Category(_)
-            | ServerEvent::Community(_)
-            | ServerEvent::CustomEmoji(_)
-            | ServerEvent::Role(_)
-            | ServerEvent::ChannelOverride(_)
-            | ServerEvent::CategoryOverride(_)
-            | ServerEvent::VoiceSession(_)
-            | ServerEvent::VoiceParticipant(_)
-            | ServerEvent::VoiceRing(_)
-            | ServerEvent::VoiceSessionEnded { .. }
-            | ServerEvent::VoiceSpeaking { .. }
-            | ServerEvent::CommunityBan(_)
-            | ServerEvent::VoiceMute(_)
-            | ServerEvent::MessageAnnotation(_)
-            | ServerEvent::UserAnnotation(_)
-            | ServerEvent::CommunityPlugin(_)
-            | ServerEvent::PluginNotice { .. }
-            | ServerEvent::PluginEvent { .. }
-            | ServerEvent::Invite(_) => none,
+            UserCommunityEvent::Create(_)
+            | UserCommunityEvent::Update { .. }
+            | UserCommunityEvent::Delete { .. } => none,
+        }
+    }
+
+    /// What a channel event on a user's own subject tells the feed: a DM of theirs made, or
+    /// whose people changed.
+    fn dm(event: ChannelEvent) -> Glanced {
+        use crate::channel::ChannelType;
+        let dm = match event {
+            ChannelEvent::Create(channel) => {
+                matches!(channel.ty, ChannelType::Dm | ChannelType::GroupDm).then_some(DmChange {
+                    channel: channel.id,
+                    recipients: channel.recipients,
+                })
+            }
+            ChannelEvent::Update { id, recipients, .. } => recipients.map(|recipients| DmChange {
+                channel: id,
+                recipients,
+            }),
+            ChannelEvent::Delete { .. } => None,
+        };
+        Glanced {
+            dm,
+            ..Glanced::default()
         }
     }
 }
@@ -2070,10 +2089,7 @@ fn read(message: &aspen_bus::StreamMessage) -> Result<(FeedEvent, u64), Skipped>
         }
     };
     let headers = &message.headers;
-    let kind = match headers.get(EVENT_HEADER) {
-        Some(kind) => Some(kind.to_owned()),
-        None => kind_of(payload.get()),
-    };
+    let kind = kind_in(headers.get(EVENT_HEADER), payload.get());
     let Glanced {
         membership,
         roles,
@@ -2085,7 +2101,7 @@ fn read(message: &aspen_bus::StreamMessage) -> Result<(FeedEvent, u64), Skipped>
         ends_at,
         resync,
         email_unverified,
-    } = Glanced::read(owner, kind.as_deref(), payload.get());
+    } = Glanced::read(owner, kind, payload.get());
     let channel = restricting::<uuid::Uuid>(headers, CHANNEL_HEADER);
     let category = restricting::<uuid::Uuid>(headers, CATEGORY_HEADER);
     let requires = restricting::<Permission>(headers, REQUIRES_HEADER);
@@ -2861,7 +2877,7 @@ mod tests {
     /// named in `EVENT_HEADER` as `publish_event` names it.
     fn glanced(owner: SubjectOwner, event: &ServerEvent) -> Glanced {
         let payload = serde_json::to_string(event).unwrap();
-        Glanced::read(owner, kind_of(&payload).as_deref(), &payload)
+        Glanced::read(owner, Some(ServerEventKind::from(event)), &payload)
     }
 
     #[test]
@@ -4687,7 +4703,10 @@ mod tests {
         };
         let payload = serde_json::to_string(&event).unwrap();
         assert!(payload.contains(r#""serverEvent":"communityResync""#));
-        assert_eq!(kind_of(&payload).as_deref(), Some("pluginEvent"));
+        assert_eq!(
+            crate::events::kind_of(&payload),
+            Some(ServerEventKind::PluginEvent)
+        );
     }
 
     /// Registers a connection of `user`'s reading `communities` with the dispatcher, bringing

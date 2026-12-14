@@ -16,7 +16,9 @@ use crate::events::{EVENT_HEADER, EVENT_ID_HEADER, channel_home};
 use crate::message::Message as MessageRow;
 use crate::{ASPEN_NATS_STREAM_NAME, AttachmentId, ChannelId, CommunityId, MessageId, UserId};
 use aspen_schema::message;
-use aspen_wire::message_enum::server_event::{CommunityPluginEvent, MessageEvent, ServerEvent};
+use aspen_wire::message_enum::server_event::{
+    CommunityPluginEvent, MessageEvent, ServerEvent, ServerEventKind,
+};
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
@@ -93,10 +95,6 @@ async fn consume(state: &GlobalServerContext, plugin: &Arc<LoadedPlugin>) -> any
     Ok(())
 }
 
-/// The kinds of event (their `serverEvent` tags) an observer may tell its plugin of, which
-/// alone it decodes.
-const OBSERVED_KINDS: [&str; 3] = ["message", "botCommandInvoked", "communityPlugin"];
-
 /// What an observer reads of an event to decide whether its plugin is told of it.
 #[derive(Debug)]
 enum Seen {
@@ -124,115 +122,123 @@ enum Seen {
 }
 
 impl Seen {
-    /// Reads `payload`, an event of the kind `kind` (its `EVENT_HEADER`, or for an event
-    /// without one its tag), decoding only `OBSERVED_KINDS`.
-    fn read(kind: Option<&str>, payload: &[u8]) -> Option<Seen> {
-        if !kind.is_some_and(|kind| OBSERVED_KINDS.contains(&kind)) {
-            return None;
+    /// Reads `payload`, an event of the kind `kind` (`events::kind_in`). Each kind is decided by
+    /// name, and only those a plugin may be told of are decoded.
+    fn read(kind: ServerEventKind, payload: &[u8]) -> Option<Seen> {
+        use ServerEventKind as K;
+        match kind {
+            K::Message => Seen::message(serde_json::from_slice(payload).ok()?),
+            K::BotCommandInvoked => {
+                let ServerEvent::BotCommandInvoked {
+                    invocation,
+                    channel,
+                    community,
+                    invoker,
+                    bot,
+                    command,
+                    arguments,
+                } = serde_json::from_slice(payload).ok()?
+                else {
+                    return None;
+                };
+                Some(Seen::CommandInvoked {
+                    invocation,
+                    channel,
+                    community,
+                    invoker,
+                    bot,
+                    command,
+                    arguments: serde_json::to_string(&arguments).ok()?,
+                })
+            }
+            K::CommunityPlugin => {
+                Some(Seen::CommunityPlugin(serde_json::from_slice(payload).ok()?))
+            }
+            // What no plugin is told of.
+            K::User
+            | K::UserPreferencesChanged
+            | K::EmailAccountChanged
+            | K::SecurityChanged
+            | K::ChannelRead
+            | K::ChannelMarkedUnread
+            | K::AttachmentPreviewed
+            | K::AttachmentChanged
+            | K::HeldMessagePosted
+            | K::HeldMessageFailed
+            | K::HeldMessageCancelled
+            | K::HeldMessageChanged
+            | K::ScheduledMessageChanged
+            | K::BulkBanChanged
+            | K::CommunityResync
+            | K::UserResync
+            | K::SignInsEnded
+            | K::DeploymentAccessChanged
+            | K::AccountBanned
+            | K::ReportsChanged
+            | K::CategoryCollapseChanged
+            | K::BotCommandsChanged
+            | K::UserBlockChanged
+            | K::ForeignDmJoined
+            | K::ChannelMuteChanged
+            | K::CategoryMuteChanged
+            | K::PresenceOverrideChanged
+            | K::NotificationSettingChanged
+            | K::SavedMessageChanged
+            | K::ThreadFollowChanged
+            | K::PollVotesChanged
+            | K::ForeignDeploymentsChanged
+            | K::Poll
+            | K::Pin
+            | K::React
+            | K::Channel
+            | K::Category
+            | K::Community
+            | K::CustomEmoji
+            | K::Role
+            | K::ChannelOverride
+            | K::CategoryOverride
+            | K::UserCommunity
+            | K::VoiceSession
+            | K::VoiceParticipant
+            | K::VoiceRing
+            | K::VoiceSessionEnded
+            | K::VoiceSpeaking
+            | K::CommunityBan
+            | K::VoiceMute
+            | K::MessageAnnotation
+            | K::UserAnnotation
+            | K::PluginNotice
+            | K::PluginEvent
+            | K::Invite => None,
         }
-        Seen::of(serde_json::from_slice(payload).ok()?)
     }
 
-    fn of(event: ServerEvent) -> Option<Seen> {
+    fn message(event: MessageEvent) -> Option<Seen> {
         match event {
-            ServerEvent::Message(MessageEvent::Create(message)) => Some(Seen::Message {
+            MessageEvent::Create(message) => Some(Seen::Message {
                 hook: ObserveHook::MessageCreate,
                 id: message.id,
                 edited_at: None,
                 attachments: None,
             }),
-            ServerEvent::Message(MessageEvent::Update {
+            MessageEvent::Update {
                 id,
                 content,
                 attachments,
                 edited_at,
                 ..
-            }) => (content.is_some() || attachments.is_some()).then(|| Seen::Message {
+            } => (content.is_some() || attachments.is_some()).then(|| Seen::Message {
                 hook: ObserveHook::MessageEdit,
                 id,
                 edited_at: edited_at.flatten(),
                 attachments,
             }),
-            ServerEvent::Message(MessageEvent::Delete { id }) => Some(Seen::Message {
+            MessageEvent::Delete { id } => Some(Seen::Message {
                 hook: ObserveHook::MessageDelete,
                 id,
                 edited_at: None,
                 attachments: None,
             }),
-            ServerEvent::BotCommandInvoked {
-                invocation,
-                channel,
-                community,
-                invoker,
-                bot,
-                command,
-                arguments,
-            } => Some(Seen::CommandInvoked {
-                invocation,
-                channel,
-                community,
-                invoker,
-                bot,
-                command,
-                arguments: serde_json::to_string(&arguments).ok()?,
-            }),
-            ServerEvent::CommunityPlugin(event) => Some(Seen::CommunityPlugin(event)),
-            // What no plugin is told of.
-            ServerEvent::User(_)
-            | ServerEvent::UserPreferencesChanged { .. }
-            | ServerEvent::EmailAccountChanged { .. }
-            | ServerEvent::SecurityChanged { .. }
-            | ServerEvent::ChannelRead { .. }
-            | ServerEvent::ChannelMarkedUnread { .. }
-            | ServerEvent::AttachmentPreviewed { .. }
-            | ServerEvent::AttachmentChanged { .. }
-            | ServerEvent::HeldMessagePosted { .. }
-            | ServerEvent::HeldMessageFailed { .. }
-            | ServerEvent::HeldMessageCancelled { .. }
-            | ServerEvent::HeldMessageChanged { .. }
-            | ServerEvent::ScheduledMessageChanged { .. }
-            | ServerEvent::BulkBanChanged { .. }
-            | ServerEvent::CommunityResync { .. }
-            | ServerEvent::UserResync { .. }
-            | ServerEvent::SignInsEnded { .. }
-            | ServerEvent::DeploymentAccessChanged { .. }
-            | ServerEvent::AccountBanned { .. }
-            | ServerEvent::ReportsChanged { .. }
-            | ServerEvent::CategoryCollapseChanged { .. }
-            | ServerEvent::BotCommandsChanged { .. }
-            | ServerEvent::UserBlockChanged { .. }
-            | ServerEvent::ForeignDmJoined { .. }
-            | ServerEvent::ChannelMuteChanged { .. }
-            | ServerEvent::CategoryMuteChanged { .. }
-            | ServerEvent::PresenceOverrideChanged { .. }
-            | ServerEvent::NotificationSettingChanged { .. }
-            | ServerEvent::SavedMessageChanged { .. }
-            | ServerEvent::ThreadFollowChanged { .. }
-            | ServerEvent::PollVotesChanged { .. }
-            | ServerEvent::ForeignDeploymentsChanged { .. }
-            | ServerEvent::Poll(_)
-            | ServerEvent::Pin(_)
-            | ServerEvent::React(_)
-            | ServerEvent::Channel(_)
-            | ServerEvent::Category(_)
-            | ServerEvent::Community(_)
-            | ServerEvent::CustomEmoji(_)
-            | ServerEvent::Role(_)
-            | ServerEvent::ChannelOverride(_)
-            | ServerEvent::CategoryOverride(_)
-            | ServerEvent::UserCommunity(_)
-            | ServerEvent::VoiceSession(_)
-            | ServerEvent::VoiceParticipant(_)
-            | ServerEvent::VoiceRing(_)
-            | ServerEvent::VoiceSessionEnded { .. }
-            | ServerEvent::VoiceSpeaking { .. }
-            | ServerEvent::CommunityBan(_)
-            | ServerEvent::VoiceMute(_)
-            | ServerEvent::MessageAnnotation(_)
-            | ServerEvent::UserAnnotation(_)
-            | ServerEvent::PluginNotice { .. }
-            | ServerEvent::PluginEvent { .. }
-            | ServerEvent::Invite(_) => None,
         }
     }
 }
@@ -378,13 +384,12 @@ async fn handle(
     kind: Option<&str>,
     payload: &[u8],
 ) -> anyhow::Result<()> {
-    let kind = match kind {
-        Some(kind) => Some(kind.to_owned()),
-        None => std::str::from_utf8(payload)
-            .ok()
-            .and_then(crate::events::kind_of),
-    };
-    let Some(seen) = Seen::read(kind.as_deref(), payload) else {
+    // A payload that is not text is no event this build can read.
+    let Some(seen) = std::str::from_utf8(payload)
+        .ok()
+        .and_then(|text| crate::events::kind_in(kind, text))
+        .and_then(|kind| Seen::read(kind, payload))
+    else {
         return Ok(());
     };
     let hooks = &plugin.manifest.hooks.observe;
@@ -627,8 +632,7 @@ mod tests {
     /// names it: a message's id, and what an edit says changed.
     fn seen(event: &ServerEvent) -> (MessageId, Option<DateTime<Utc>>, Option<Vec<AttachmentId>>) {
         let payload = serde_json::to_string(event).unwrap();
-        let kind = crate::events::kind_of(&payload);
-        match Seen::read(kind.as_deref(), payload.as_bytes()) {
+        match Seen::read(ServerEventKind::from(event), payload.as_bytes()) {
             Some(Seen::Message {
                 id,
                 edited_at,
