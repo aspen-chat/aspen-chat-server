@@ -7,6 +7,7 @@ pub mod groups;
 pub mod i18n;
 pub mod identity;
 pub mod mana;
+pub mod message_actions;
 pub mod net;
 pub mod new_messages;
 pub mod notify_rules;

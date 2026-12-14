@@ -1,0 +1,84 @@
+{
+  "description": "What a reply's line shows of the message it answers (client/packages/app/src/features/messages/replyPreview.ts, and the GPUI client's aspen_client_markup::reply_preview), with its tags and custom emoji left as sent. content: the message's text. spoiler: the word each spoiler is shown as. preview: the line.",
+  "maxChars": 200,
+  "vectors": [
+    {
+      "name": "keeps one line of the text",
+      "content": "first line\n\n  second\tline ",
+      "spoiler": "[spoiler]",
+      "preview": "first line second line"
+    },
+    {
+      "name": "never shows what a spoiler hides",
+      "content": "it was ||the butler|| and >!the cook!<",
+      "spoiler": "[spoiler]",
+      "preview": "it was [spoiler] and [spoiler]"
+    },
+    {
+      "name": "a spoiler across lines",
+      "content": "||one\ntwo||",
+      "spoiler": "[spoiler]",
+      "preview": "[spoiler]"
+    },
+    {
+      "name": "a spoiler holds markup and code, and a marker in code is none",
+      "content": "a || `code` **b** || c and `||d||`",
+      "spoiler": "[spoiler]",
+      "preview": "a [spoiler] c and `||d||`"
+    },
+    {
+      "name": "markers nothing pairs, or written with backslashes, hide nothing",
+      "content": "ls | wc || true and \\|\\|c\\|\\|",
+      "spoiler": "[spoiler]",
+      "preview": "ls | wc || true and \\|\\|c\\|\\|"
+    },
+    {
+      "name": "markers pair as the body pairs them",
+      "content": "||||secret|| and || || ||real||",
+      "spoiler": "[spoiler]",
+      "preview": "||[spoiler] and || || [spoiler]"
+    },
+    {
+      "name": "a spoiler across a quote's lines",
+      "content": "> !quoted\n> across!< lines",
+      "spoiler": "[spoiler]",
+      "preview": "[spoiler] lines"
+    },
+    {
+      "name": "cuts after spoilers are hidden, so a cut shows no part of one",
+      "content": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ||secret that the cut falls inside||",
+      "spoiler": "[spoiler]",
+      "preview": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa [sp"
+    },
+    {
+      "name": "a spoiler longer than the line is hidden whole",
+      "content": "||ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|| after",
+      "spoiler": "▮",
+      "preview": "▮ after"
+    },
+    {
+      "name": "leaves out code fences but keeps the code",
+      "content": "look:\n```rust\nfn main() {}\n```",
+      "spoiler": "[spoiler]",
+      "preview": "look: fn main() {}"
+    },
+    {
+      "name": "fences of tildes, indented, between CRLF line ends",
+      "content": "look:\r\n  ~~~\r\ncode\r\n~~~",
+      "spoiler": "[spoiler]",
+      "preview": "look: code"
+    },
+    {
+      "name": "cuts long text by characters, never inside one",
+      "content": "🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲",
+      "spoiler": "",
+      "preview": "🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲🌲"
+    },
+    {
+      "name": "white space as JavaScript reads it",
+      "content": "a　 b﻿",
+      "spoiler": "",
+      "preview": "a b"
+    }
+  ]
+}

@@ -1,8 +1,10 @@
-//! The shared vectors in `spec/markup/` and `spec/spoiler_vectors.json`, which the TypeScript
-//! client runs too (`markupVectors.test.ts`, `maskSpoilers.test.ts`), so the two read every
-//! message alike. Each file's `description` says what its cases hold.
+//! The shared vectors in `spec/markup/`, `spec/spoiler_vectors.json`, and
+//! `spec/reply_preview_vectors.json`, which the TypeScript client runs too
+//! (`markupVectors.test.ts`, `maskSpoilers.test.ts`, `replyPreview.test.ts`), so the two read
+//! every message alike. Each file's `description` says what its cases hold.
 
 use aspen_client_markup::links::{SelfLinkTarget, SelfRoute};
+use aspen_client_markup::reply_preview::{REPLY_PREVIEW_MAX_CHARS, reply_preview};
 use aspen_client_markup::syntax::{Align, Kind, MentionKind, Node};
 use aspen_client_markup::{
     KnownHosts, LinkTarget, link_target, markdown_tree, mask_spoilers, spoilered_links,
@@ -340,6 +342,26 @@ fn spoilers_hide_what_the_vectors_say() {
         if got != expected {
             failures.push(format!(
                 "{}: {content:?}\n  expected {expected}\n  got      {got}",
+                string(&case["name"]),
+            ));
+        }
+    }
+    report(failures, cases.len());
+}
+
+#[test]
+fn reply_lines_are_what_the_vectors_say() {
+    let file = spec("reply_preview_vectors.json");
+    assert_eq!(file["maxChars"], REPLY_PREVIEW_MAX_CHARS);
+    let cases = vectors(&file);
+    let mut failures = Vec::new();
+    for case in cases {
+        let content = string(&case["content"]);
+        let got = reply_preview(content, string(&case["spoiler"]), str::to_owned);
+        let expected = string(&case["preview"]);
+        if got != expected {
+            failures.push(format!(
+                "{}: {content:?}\n  expected {expected:?}\n  got      {got:?}",
                 string(&case["name"]),
             ));
         }

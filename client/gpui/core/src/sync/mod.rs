@@ -10,8 +10,10 @@
 //! The store's phase B (held and scheduled messages, saves, plugins, the chosen presence, typing,
 //! presence and mana) is not read here yet: the store does not hold those records.
 
+mod actions;
 mod reads;
 
+pub use actions::Edited;
 pub use reads::{
     ACCESS_RELOAD_SPREAD, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS, MESSAGE_PAGE_SIZE, READ_REPORT,
     Reply, Sent,
