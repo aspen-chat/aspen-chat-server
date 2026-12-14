@@ -27,12 +27,20 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::*;
 
+/// One page's port in a [`BrowserView`]: the page loaded again has another, and what was asked
+/// over one is answered over it alone ([`BrowserView::reply`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Port(u64);
+
 /// What a page in a [`BrowserView`] tells the app.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EmbedEvent {
-    /// A plugin's view posted `message` over its port (`spec/plugins.md`, Views), as it posted
-    /// it, for the app to check.
-    Message(serde_json::Value),
+    /// A plugin's view posted `message` over `port` (`spec/plugins.md`, Views), as it posted it,
+    /// for the app to check.
+    Message {
+        port: Port,
+        message: serde_json::Value,
+    },
     /// A plugin's view went to another page, so its port is closed and it can no longer act for
     /// the person; the view offers to load it again.
     Left,
@@ -58,13 +66,16 @@ pub fn opens_outside(url: &str) -> bool {
 type Run = dyn Fn(&mut Window, &mut App);
 
 /// The button a [`notice`] offers.
-struct NoticeAction {
+pub(crate) struct NoticeAction {
     label: String,
     run: Box<Run>,
 }
 
 impl NoticeAction {
-    fn new(label: String, run: impl Fn(&mut Window, &mut App) + 'static) -> NoticeAction {
+    pub(crate) fn new(
+        label: String,
+        run: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> NoticeAction {
         NoticeAction {
             label,
             run: Box::new(run),
@@ -73,7 +84,7 @@ impl NoticeAction {
 }
 
 /// What a view shows in place of its page: `text`, and a button doing `action` when there is one.
-fn notice(text: String, action: Option<NoticeAction>, cx: &App) -> AnyElement {
+pub(crate) fn notice(text: String, action: Option<NoticeAction>, cx: &App) -> AnyElement {
     v_flex()
         .size_full()
         .items_center()

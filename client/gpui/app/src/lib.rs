@@ -10,6 +10,7 @@ mod home;
 pub mod icons;
 mod markdown;
 mod message_actions;
+pub mod plugin_channel;
 mod reactions;
 mod replies;
 mod root;

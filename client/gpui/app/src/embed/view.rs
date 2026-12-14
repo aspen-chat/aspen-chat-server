@@ -2,7 +2,7 @@
 //! image, and the pointer, keys, input method, and focus passed back to it.
 
 use super::helper::{Heard, Link};
-use super::{EmbedEvent, NoticeAction, keys, notice};
+use super::{EmbedEvent, NoticeAction, Port, keys, notice};
 use aspen_browser_protocol::{
     Command, Cursor, Event, Ime, Modifiers, Mouse, MouseButton as PageButton, Page, Size, Span,
     ViewId,
@@ -100,13 +100,22 @@ impl BrowserView {
         }
     }
 
-    /// For a plugin's view: posts `message` to the page over its port.
+    /// For a plugin's view: posts `message` to the page over its port, while it has one.
     pub fn post(&self, message: &serde_json::Value) {
         if let State::Showing(view) = self.state {
             self.link.send(Command::Post {
                 view,
                 message: message.to_string(),
             });
+        }
+    }
+
+    /// For a plugin's view: posts `message` over `port`, if that is still the page's port. A
+    /// page shown in the helper has one port, so a page opened again (after it left, or the
+    /// helper ended) is a view of its own, with a port of its own.
+    pub fn reply(&self, port: Port, message: &serde_json::Value) {
+        if self.view().map(Port) == Some(port) {
+            self.post(message);
         }
     }
 
@@ -202,8 +211,11 @@ impl BrowserView {
                 self.state = State::Crashed;
                 cx.notify();
             }
-            Event::Bridge { message, .. } => match serde_json::from_str(&message) {
-                Ok(message) => cx.emit(EmbedEvent::Message(message)),
+            Event::Bridge { view, message } => match serde_json::from_str(&message) {
+                Ok(message) => cx.emit(EmbedEvent::Message {
+                    port: Port(view),
+                    message,
+                }),
                 Err(error) => log::warn!("a view's message is not JSON: {error}"),
             },
             Event::Left { .. } => {
@@ -593,14 +605,14 @@ impl Render for BrowserView {
                 )
             }
             State::Crashed | State::Left => {
-                let text = match (&self.state, &self.left) {
-                    (State::Left, Some(left)) => left.to_string(),
-                    _ => tr::embed::crashed(),
+                let (text, again) = match (&self.state, &self.left) {
+                    (State::Left, Some(left)) => (left.to_string(), tr::plugins::reload_view()),
+                    _ => (tr::embed::crashed(), tr::embed::reload()),
                 };
                 let entity = cx.entity().downgrade();
                 notice(
                     text,
-                    Some(NoticeAction::new(tr::embed::reload(), move |_, cx| {
+                    Some(NoticeAction::new(again, move |_, cx| {
                         let _ = entity.update(cx, |this, cx| this.reload(cx));
                     })),
                     cx,

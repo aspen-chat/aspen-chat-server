@@ -1,7 +1,7 @@
 //! A view where this build has no browser to draw the page with: it says the page cannot be
 //! shown here and offers the system's browser.
 
-use super::{EmbedEvent, NoticeAction, Page, notice};
+use super::{EmbedEvent, NoticeAction, Page, Port, notice};
 use aspen_client_core::i18n::tr;
 use gpui_kit::*;
 
@@ -23,6 +23,8 @@ impl BrowserView {
     }
 
     pub fn post(&self, _message: &serde_json::Value) {}
+
+    pub fn reply(&self, _port: Port, _message: &serde_json::Value) {}
 
     pub fn set_context(&mut self, _context: serde_json::Value) {}
 }

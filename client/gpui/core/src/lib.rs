@@ -13,6 +13,7 @@ pub mod message_actions;
 pub mod net;
 pub mod new_messages;
 pub mod notify_rules;
+pub mod plugin_view;
 pub mod signed_out;
 pub mod store;
 pub mod sync;

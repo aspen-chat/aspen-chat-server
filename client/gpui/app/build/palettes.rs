@@ -644,6 +644,24 @@ pub fn rust(sheet: &Sheet) -> Result<String, String> {
         writeln!(o, "    /// `{token}`\n    pub {field}: Rgba,").unwrap();
     }
     writeln!(o, "}}\n").unwrap();
+    writeln!(o, "impl Tokens {{").unwrap();
+    writeln!(
+        o,
+        "    /// The token `styles.css` names `--color-<name>`; `None` for a name it does not have."
+    )
+    .unwrap();
+    writeln!(
+        o,
+        "    pub fn named(&self, name: &str) -> Option<Rgba> {{\n        match name {{"
+    )
+    .unwrap();
+    for ((token, _), field) in sheet.tokens.iter().zip(&fields) {
+        let name = token
+            .strip_prefix("--color-")
+            .expect("tokens are --color-*");
+        writeln!(o, "            {name:?} => Some(self.{field}),").unwrap();
+    }
+    writeln!(o, "            _ => None,\n        }}\n    }}\n}}\n").unwrap();
 
     writeln!(o, "static TOKENS: [[[Tokens; 2]; 2]; {count}] = [").unwrap();
     for palette in &sheet.palettes {
