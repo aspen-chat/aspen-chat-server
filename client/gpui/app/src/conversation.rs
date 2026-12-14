@@ -5,6 +5,7 @@ use crate::failure::failure_text;
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
 use aspen_client_core::i18n::{self, reads_right_to_left, tr};
 use aspen_client_core::identity::shown_name;
+use aspen_client_core::new_messages::{LineAt, NewMessagesLine, Reading, line_at};
 use aspen_client_core::store::{RecordStore, Topic};
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
@@ -53,7 +54,13 @@ pub struct Conversation {
     /// or not, kept while it stays in the window (`groups::continuations`).
     decided: HashMap<MessageId, bool>,
     continuing: HashSet<MessageId>,
+    line: NewMessagesLine,
+    /// The message the "New Messages" line goes under, as `line` last placed it.
+    line_after: Option<MessageId>,
+    /// Whether what is on screen is to be marked read after the next frame.
+    seen_soon: bool,
     _composer: Subscription,
+    _activation: Subscription,
 }
 
 impl Conversation {
@@ -83,11 +90,24 @@ impl Conversation {
             });
         let list = ListState::new(0, ListAlignment::Bottom, OVERDRAW);
         let weak = cx.entity().downgrade();
-        list.set_scroll_handler(move |event, _, cx| {
-            if event.visible_range.start < OLDER_WITHIN {
-                let _ = weak.update(cx, |conversation, cx| conversation.load_older(cx));
+        list.set_scroll_handler(move |event, window, cx| {
+            let _ = weak.update(cx, |conversation, cx| {
+                if event.visible_range.start < OLDER_WITHIN {
+                    conversation.load_older(cx);
+                }
+                conversation.note_seen_soon(window, cx);
+            });
+        });
+        // Seen when the window is looked at again; what was read is reported when it is left.
+        let activation = cx.observe_window_activation(window, |conversation, window, cx| {
+            if window.is_window_active() {
+                conversation.note_seen_soon(window, cx);
+            } else {
+                conversation.sync.flush_reads();
             }
         });
+        // Opening the channel reads it again though it was marked unread.
+        sync.release_unread_hold(channel);
         let mut conversation = Conversation {
             sync,
             io,
@@ -100,8 +120,13 @@ impl Conversation {
             metrics: None,
             decided: HashMap::new(),
             continuing: HashSet::new(),
+            line: NewMessagesLine::default(),
+            line_after: None,
+            seen_soon: false,
             _composer: subscription,
+            _activation: activation,
         };
+        conversation.follow_line();
         conversation.refresh(cx);
         conversation.load_latest(cx);
         conversation
@@ -129,6 +154,7 @@ impl Conversation {
         if regroup {
             self.regroup();
         }
+        self.follow_line();
         cx.notify();
     }
 
@@ -155,6 +181,95 @@ impl Conversation {
         self.ids = ids;
         self.regroup();
         cx.notify();
+    }
+
+    /// Places the "New Messages" line afresh from the store, remeasuring the rows it leaves and
+    /// joins.
+    fn follow_line(&mut self) {
+        let after = self
+            .line
+            .follow(Reading::of(&self.sync.store(), self.channel));
+        if after == self.line_after {
+            return;
+        }
+        let rows: Vec<usize> = {
+            let store = self.sync.store();
+            let Some(window) = store.messages(self.channel) else {
+                self.line_after = after;
+                return;
+            };
+            [line_at(window, self.line_after), line_at(window, after)]
+                .into_iter()
+                .flatten()
+                .map(|line| match line {
+                    LineAt::Top => 0,
+                    LineAt::Under(at) => at,
+                })
+                .filter(|at| *at < self.ids.len())
+                .collect()
+        };
+        self.line_after = after;
+        for at in rows {
+            self.list.remeasure_items(at..at + 1);
+        }
+    }
+
+    /// Marks what is on screen read once the frame being drawn is laid out: a deferred call
+    /// runs when the effects of the draw are done.
+    fn note_seen_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.seen_soon {
+            self.seen_soon = true;
+            cx.defer_in(window, |conversation, window, _| {
+                conversation.seen_soon = false;
+                conversation.note_seen(window);
+            });
+        }
+    }
+
+    /// Marks the newest message with any part on screen as read, when the reader is looking at
+    /// the window and has not marked the channel unread since opening it. A channel the caller
+    /// keeps no read position in (one they do not belong to) is not marked.
+    fn note_seen(&self, window: &Window) {
+        if !window.is_window_active() {
+            return;
+        }
+        let tracked = {
+            let store = self.sync.store();
+            let tracked = store.read_state(self.channel).is_some()
+                || store
+                    .channel(self.channel)
+                    .is_some_and(|channel| channel.parent_channel.is_some());
+            tracked && !store.unread_held(self.channel)
+        };
+        if !tracked {
+            return;
+        }
+        if let Some(at) = self.newest_on_screen() {
+            self.sync.mark_read(self.channel, self.ids[at]);
+        }
+    }
+
+    /// The index of the newest row with any part on screen, as the list was last laid out.
+    fn newest_on_screen(&self) -> Option<usize> {
+        let count = self.ids.len().min(self.list.item_count());
+        // Pinned to its end, the list shows its last row. GPUI's per-row bounds read every row
+        // as above the view then, since they measure from the logical scroll top, which a list
+        // aligned to its bottom puts past its last row.
+        if self.list.logical_scroll_top().item_ix >= count {
+            return count.checked_sub(1);
+        }
+        // Rows below the view are skipped from the newest up; a row not yet measured ends the
+        // search, since where it lies is unknown.
+        for at in (0..count).rev() {
+            match self.list.item_is_below_viewport(at) {
+                Some(true) => continue,
+                Some(false) => {
+                    return (self.list.item_is_above_viewport(at) == Some(false)).then_some(at);
+                }
+                None => return None,
+            }
+        }
+        None
     }
 
     /// Takes the list's size as it was last laid out, working the groups out afresh under new
@@ -291,6 +406,28 @@ impl Conversation {
     }
 
     fn row(&self, at: usize, cx: &App) -> AnyElement {
+        let message = self.message_row(at, cx);
+        let line = self
+            .sync
+            .store()
+            .messages(self.channel)
+            .and_then(|window| line_at(window, self.line_after));
+        match line {
+            Some(LineAt::Top) if at == 0 => v_flex()
+                .w_full()
+                .child(new_messages_line(cx))
+                .child(message)
+                .into_any_element(),
+            Some(LineAt::Under(under)) if under == at => v_flex()
+                .w_full()
+                .child(message)
+                .child(new_messages_line(cx))
+                .into_any_element(),
+            _ => message,
+        }
+    }
+
+    fn message_row(&self, at: usize, cx: &App) -> AnyElement {
         let store = self.sync.store();
         let Some(message) = self.ids.get(at).and_then(|id| store.message(*id)) else {
             return div().into_any_element();
@@ -372,6 +509,26 @@ impl Conversation {
     }
 }
 
+/// The accent line under the last message read, with "New Messages" at its centre.
+fn new_messages_line(cx: &App) -> impl IntoElement {
+    let accent = cx.theme().primary;
+    let rule = || div().h(px(1.)).flex_1().bg(accent);
+    h_flex()
+        .id("new-messages")
+        .role(Role::Splitter)
+        .aria_label(tr::new_messages())
+        .items_center()
+        .gap_2()
+        .px_4()
+        .py_1()
+        .text_xs()
+        .font_semibold()
+        .text_color(accent)
+        .child(rule())
+        .child(tr::new_messages())
+        .child(rule())
+}
+
 /// What `message` holds, as far as its height goes. Every attachment counts as a file's row,
 /// as the list draws them.
 fn contents_of<'a>(message: &'a Message, store: &RecordStore) -> Contents<'a> {
@@ -391,8 +548,10 @@ impl Render for Conversation {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.measure(window) {
             // Nothing is grouped until the list has been laid out once.
-            cx.on_next_frame(window, |_, _, cx| cx.notify());
+            cx.defer_in(window, |_, _, cx| cx.notify());
         }
+        // What is on screen changes with every change drawn.
+        self.note_seen_soon(window, cx);
         let entity = cx.entity();
         let messages = list(self.list.clone(), move |at, _, cx| {
             entity.read(cx).row(at, cx)
@@ -423,5 +582,14 @@ impl Render for Conversation {
                     )),
                 ),
             )
+    }
+}
+
+impl Drop for Conversation {
+    /// Leaving the channel lets it be read again though it was marked unread, and reports what
+    /// was read in it straight away.
+    fn drop(&mut self) {
+        self.sync.release_unread_hold(self.channel);
+        self.sync.flush_reads();
     }
 }

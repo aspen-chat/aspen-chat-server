@@ -9,11 +9,10 @@ description = "The GPUI client in a browser: the app compiled to WebAssembly and
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-[dependencies]
+# The crate is empty but in a browser: everything it uses is for the web build alone.
+[target.'cfg(target_family = "wasm")'.dependencies]
 aspen_client_io = { path = "../io" }
 aspen_gpui = { path = "../app" }
 gpui-kit.workspace = true
 log = "0.4"
-
-[target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = "0.2"

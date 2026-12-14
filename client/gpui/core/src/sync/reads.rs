@@ -543,6 +543,12 @@ impl Sync {
         }
     }
 
+    /// Lets `channel` be read again though it was marked unread: a view showing it calls this
+    /// on opening it and on leaving it (`RecordStore::release_unread_hold`).
+    pub fn release_unread_hold(&self, channel: ChannelId) {
+        self.write(|store| store.release_unread_hold(channel));
+    }
+
     /// Reports the read positions gathered, now.
     pub fn flush_reads(&self) {
         let reports = {

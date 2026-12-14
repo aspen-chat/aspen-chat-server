@@ -2,11 +2,13 @@
 //! with some history to show.
 
 use aspen_client_api::operations;
+use aspen_client_api::operations::CreateMessageAnswer;
 use aspen_client_core::net::{
     Client, ClientOptions, LoginOutcome, MemoryDeviceCredentialStore, MemorySessionStore,
     ThreadSolver,
 };
 use aspen_client_io::Io;
+use aspen_wire::{ChannelId, MessageId};
 use futures::executor::block_on;
 use serde_json::json;
 use std::rc::Rc;
@@ -54,10 +56,18 @@ fn signed_in(io: &Io, origin: &str, name: &str) -> Client {
     }
 }
 
+/// A community `seed_community` made.
+pub struct Seeded {
+    /// The text channel holding the conversation.
+    pub channel: ChannelId,
+    /// The conversation's last message.
+    pub newest: MessageId,
+}
+
 /// Makes a community owned by `owner`, which `other` joins, whose first text channel holds
 /// their conversation: runs of messages by each in turn, among them long ones, several lines,
-/// and right-to-left and CJK text. Returns the community's name.
-pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> String {
+/// and right-to-left and CJK text.
+pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded {
     let owner = signed_in(io, origin, owner);
     let other = signed_in(io, origin, other);
     let name = format!("Screens {}", fastrand::u16(..));
@@ -100,15 +110,30 @@ pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> String
         "你好，世界。今天的会议在三点。",
         "Sounds good 👍",
     ];
+    let mut newest = None;
     for n in 0..60 {
         // Runs of three by one person, then three by the other.
         let author = if (n / 3) % 2 == 0 { &owner } else { &other };
         let content = format!("{} ({n})", lines[n % lines.len()]);
-        block_on(author.call(operations::create_message(
+        let posted = block_on(author.call(operations::create_message(
             &channel,
             &request(json!({ "content": content })),
         )))
         .expect("posting");
+        match posted {
+            CreateMessageAnswer::Status201(message) => newest = Some(message.id),
+            CreateMessageAnswer::Status202(_) => panic!("message {n} was held"),
+        }
     }
-    name
+    Seeded {
+        channel,
+        newest: newest.expect("a message was posted"),
+    }
+}
+
+/// How far `name` has read `channel`, as the deployment holds it.
+pub fn read_position(io: &Io, origin: &str, name: &str, channel: ChannelId) -> MessageId {
+    block_on(signed_in(io, origin, name).call(operations::get_read_state(&channel)))
+        .expect("reading the read position")
+        .last_read
 }

@@ -28,7 +28,7 @@ fn main() {
     let io = Io::new().unwrap();
     let name = support::register(&io, &origin);
     let other = support::register(&io, &origin);
-    support::seed_community(&io, &origin, &name, &other);
+    let seeded = support::seed_community(&io, &origin, &name, &other);
 
     let mut cx = HeadlessAppContext::with_platform(
         Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("Noto Sans")),
@@ -94,6 +94,15 @@ fn main() {
     });
     linger(&mut cx, window, Duration::from_secs(2));
     save(&mut cx, window, &directory, "home");
+    // The newest message is on screen, so looking at the window reads the channel to it.
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    linger(&mut cx, window, Duration::from_secs(2));
+    assert_eq!(
+        support::read_position(&io, &origin, &name, seeded.channel),
+        seeded.newest,
+        "the channel is read to the newest message on screen"
+    );
 
     type_into(
         &mut cx,

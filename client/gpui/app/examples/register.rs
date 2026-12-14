@@ -4,6 +4,10 @@
 //! `cargo run -p aspen_gpui --example register -- http://127.0.0.1:18640`.
 
 #[path = "support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "the driver of screens checks what is seeded; this one only seeds"
+)]
 mod support;
 
 use aspen_client_io::Io;
