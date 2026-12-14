@@ -177,6 +177,10 @@ struct Shown {
     ordinals: PluralRules,
     english_plurals: PluralRules,
     numbers: icu_decimal::DecimalFormatter,
+    /// A date and a time of day: `Dec 14, 2026, 3:05 PM` in English.
+    date_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMDT>,
+    /// A time of day alone: `3:05 PM` in English.
+    times: icu_datetime::NoCalendarFormatter<icu_datetime::fieldsets::T>,
 }
 
 thread_local! {
@@ -287,7 +291,31 @@ pub fn show(resolved: Resolved) {
             icu_decimal::DecimalFormatter::try_new((&english_locale).into(), Default::default())
         })
         .expect("compiled data has English's number format");
+    let date_times = icu_datetime::DateTimeFormatter::try_new(
+        (&locale).into(),
+        icu_datetime::fieldsets::YMD::medium().with_time_hm(),
+    )
+    .or_else(|_| {
+        icu_datetime::DateTimeFormatter::try_new(
+            (&english_locale).into(),
+            icu_datetime::fieldsets::YMD::medium().with_time_hm(),
+        )
+    })
+    .expect("compiled data has English's date format");
+    let times = icu_datetime::NoCalendarFormatter::try_new(
+        (&locale).into(),
+        icu_datetime::fieldsets::T::hm(),
+    )
+    .or_else(|_| {
+        icu_datetime::NoCalendarFormatter::try_new(
+            (&english_locale).into(),
+            icu_datetime::fieldsets::T::hm(),
+        )
+    })
+    .expect("compiled data has English's time format");
     let shown = Shown {
+        date_times,
+        times,
         plurals: plural_rules(&locale, PluralRuleType::Cardinal),
         ordinals: plural_rules(&locale, PluralRuleType::Ordinal),
         english_plurals: plural_rules(&english_locale, PluralRuleType::Cardinal),
@@ -502,6 +530,65 @@ pub fn parts(key: Key, values: &[(&str, Value)]) -> Vec<Part> {
 /// `value` as a number in the shown locale.
 pub fn number(value: impl IntoNumber) -> String {
     current().number(value.into_number())
+}
+
+/// A moment as the reader's clock shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalTime {
+    /// Milliseconds since the epoch.
+    pub at_ms: i64,
+    /// The reader's offset from UTC at that moment, in seconds, as their device's time zone has
+    /// it then.
+    pub offset_seconds: i32,
+}
+
+impl LocalTime {
+    /// The reader's day, numbered from the epoch's: two moments on the same day where the
+    /// reader is have the same number.
+    pub fn day(self) -> i64 {
+        (self.at_ms.div_euclid(1000) + i64::from(self.offset_seconds)).div_euclid(86_400)
+    }
+
+    fn fields(self) -> Option<(icu_calendar::Date<icu_calendar::Iso>, icu_time::Time)> {
+        use chrono::{Datelike, Timelike};
+        let local = chrono::DateTime::from_timestamp_millis(self.at_ms)?
+            .with_timezone(&chrono::FixedOffset::east_opt(self.offset_seconds)?);
+        let date = icu_calendar::Date::try_new_iso(
+            local.year(),
+            u8::try_from(local.month()).ok()?,
+            u8::try_from(local.day()).ok()?,
+        )
+        .ok()?;
+        let time = icu_time::Time::try_new(
+            u8::try_from(local.hour()).ok()?,
+            u8::try_from(local.minute()).ok()?,
+            u8::try_from(local.second()).ok()?,
+            0,
+        )
+        .ok()?;
+        Some((date, time))
+    }
+}
+
+/// A date and time of day as the shown locale writes them, as the TypeScript client's
+/// `{ dateStyle: "medium", timeStyle: "short" }` does: `Dec 14, 2026, 3:05 PM` in English.
+/// Empty for a moment no calendar holds.
+pub fn date_time(at: LocalTime) -> String {
+    let Some((date, time)) = at.fields() else {
+        return String::new();
+    };
+    current()
+        .date_times
+        .format(&icu_time::DateTime { date, time })
+        .to_string()
+}
+
+/// A time of day as the shown locale writes it, as `{ timeStyle: "short" }` does: `3:05 PM` in
+/// English.
+pub fn time_of_day(at: LocalTime) -> String {
+    at.fields()
+        .map(|(_, time)| current().times.format(&time).to_string())
+        .unwrap_or_default()
 }
 
 /// Whether `text` reads right to left, as an HTML element with `dir="auto"` decides: by its

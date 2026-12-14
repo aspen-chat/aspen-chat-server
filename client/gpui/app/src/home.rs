@@ -44,6 +44,7 @@ impl SyncListener for Notes {
 
 pub struct Home {
     sync: Sync,
+    io: Io,
     /// The community shown; `None` before the bootstrap names any, or when the caller belongs
     /// to none.
     community: Option<CommunityId>,
@@ -56,7 +57,7 @@ impl Home {
     pub fn new(io: Io, client: Client, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let executor = cx.foreground_executor().clone();
         let spawn: Spawn = Rc::new(move |future| executor.spawn(future).detach());
-        let sync = Sync::new(client, Rc::new(io.clone()), Rc::new(io), spawn)
+        let sync = Sync::new(client, Rc::new(io.clone()), Rc::new(io.clone()), spawn)
             .expect("a deployment signed in to has an http or https origin");
         let (sender, mut notes) = mpsc::unbounded();
         sync.listen(Rc::new(Notes(sender)));
@@ -78,6 +79,7 @@ impl Home {
         sync.start();
         Home {
             sync,
+            io,
             community: None,
             conversation: None,
             signing_out: None,
@@ -152,7 +154,8 @@ impl Home {
         }
         self.conversation = channel.map(|channel| {
             let sync = self.sync.clone();
-            cx.new(|cx| Conversation::new(sync, channel, window, cx))
+            let io = self.io.clone();
+            cx.new(|cx| Conversation::new(sync, io, channel, window, cx))
         });
         cx.notify();
     }

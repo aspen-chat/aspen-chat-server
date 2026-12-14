@@ -194,3 +194,34 @@ fn text_reads_the_way_its_first_strong_character_does() {
     assert!(!reads_right_to_left("你好"));
     assert!(!reads_right_to_left("(53) 👍"));
 }
+
+#[test]
+fn times_are_written_as_the_shown_locale_writes_them() {
+    // 2026-12-14T23:05:00Z, read five hours behind UTC.
+    let at = LocalTime {
+        at_ms: 1_797_289_500_000,
+        offset_seconds: -5 * 3600,
+    };
+    show(resolve(ENGLISH, &[]));
+    assert_eq!(date_time(at), "Dec 14, 2026, 6:05\u{202f}PM");
+    assert_eq!(time_of_day(at), "6:05\u{202f}PM");
+    show(resolve("es", &[]));
+    assert_eq!(time_of_day(at), "18:05");
+    show(resolve(ENGLISH, &[]));
+}
+
+#[test]
+fn a_day_is_the_readers_own() {
+    let utc = |at_ms| LocalTime {
+        at_ms,
+        offset_seconds: 0,
+    };
+    // 23:05 UTC is the next day an hour east of it.
+    let at = 1_797_289_500_000;
+    let east = LocalTime {
+        at_ms: at,
+        offset_seconds: 3600,
+    };
+    assert_eq!(east.day(), utc(at).day() + 1);
+    assert_eq!(utc(at).day(), utc(at - 23 * 3_600_000).day());
+}

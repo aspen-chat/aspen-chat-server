@@ -21,6 +21,17 @@ use web_sys::{BinaryType, CloseEvent, MessageEvent, RequestCredentials, RequestI
 pub struct Io;
 
 impl Io {
+    /// A moment as the browser's clock shows it, in the time zone it is set to then.
+    pub fn local_time(&self, at_ms: i64) -> aspen_client_core::i18n::LocalTime {
+        // `getTimezoneOffset` is UTC less local time, in minutes.
+        let behind =
+            js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(at_ms as f64)).get_timezone_offset();
+        aspen_client_core::i18n::LocalTime {
+            at_ms,
+            offset_seconds: (-behind * 60.0) as i32,
+        }
+    }
+
     /// Always succeeds; the signature is the native `Io`'s, whose runtime may fail to start.
     pub fn new() -> Result<Io, String> {
         Ok(Io)

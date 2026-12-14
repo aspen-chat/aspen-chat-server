@@ -26,6 +26,19 @@ pub struct Io {
 }
 
 impl Io {
+    /// A moment as this device's clock shows it, in the time zone it is set to then.
+    pub fn local_time(&self, at_ms: i64) -> aspen_client_core::i18n::LocalTime {
+        use chrono::{Offset, TimeZone};
+        let offset_seconds = chrono::Local
+            .timestamp_millis_opt(at_ms)
+            .single()
+            .map_or(0, |local| local.offset().fix().local_minus_utc());
+        aspen_client_core::i18n::LocalTime {
+            at_ms,
+            offset_seconds,
+        }
+    }
+
     /// What earns this device its credential: a thread of its own, off the UI's.
     pub fn solver(&self) -> std::rc::Rc<dyn aspen_client_core::net::PuzzleSolver> {
         std::rc::Rc::new(aspen_client_core::net::ThreadSolver)

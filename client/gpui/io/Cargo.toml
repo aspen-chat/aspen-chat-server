@@ -13,6 +13,8 @@ log = "0.4"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 base64 = "0.22"
+# The device's time zone, for showing times as its clock does.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chacha20poly1305 = { version = "0.10.1", features = ["std"] }
 directories = "6"
 fastrand = "2"
