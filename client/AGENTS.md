@@ -463,7 +463,9 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   does not own the community, with the owner typing from a session of its own, and checks what the
   deployment holds after each send. `--example composer2 -- <origin> <directory>` drives its emoji
   (colon completion, the emoji keyboard, and the picker in a popover) and scheduling, checking the
-  emoji sent and what the deployment holds scheduled.
+  emoji sent and what the deployment holds scheduled. `--example moderation -- <origin> <directory>`
+  drives managing a community (channels, settings, roles, bans) as its owner, and what a member is
+  and is not offered, reporting a message among it, checking what the deployment holds after each.
 
 ## Verification before handing work back
 

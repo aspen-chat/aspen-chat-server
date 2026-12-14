@@ -24,7 +24,7 @@ pub struct CommunityAccess {
 }
 
 impl CommunityAccess {
-    fn new(owner: bool, roles: Vec<RoleGrant>, moderator: bool) -> Self {
+    pub(crate) fn new(owner: bool, roles: Vec<RoleGrant>, moderator: bool) -> Self {
         let member_held = community_permissions(owner, &roles);
         let held = if moderator {
             member_held | MODERATION

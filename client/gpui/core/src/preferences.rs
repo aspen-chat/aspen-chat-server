@@ -224,6 +224,15 @@ pub const EMOTICON_EMOJI: AccountPreference<bool> = Preference {
     scope: PhantomData,
 };
 
+/// Whether names are drawn in their roles' colours (`NAME_COLORS`). On unless turned off on this
+/// device.
+pub const NAME_COLORS: DevicePreference<bool> = Preference {
+    key: Cow::Borrowed("look.nameColors"),
+    fallback: || true,
+    parse: Value::as_bool,
+    scope: PhantomData,
+};
+
 /// The tints a rail folder may take; `Accent` is the palette's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -592,10 +601,18 @@ mod tests {
                 "fallback": (preference.fallback)(),
             })
         }
+        fn device<T: Serialize>(preference: &DevicePreference<T>) -> Value {
+            json!({
+                "key": preference.key,
+                "scope": "device",
+                "fallback": (preference.fallback)(),
+            })
+        }
         let defined = [
             ("RAIL_ORDER", account(&RAIL_ORDER)),
             ("RAIL_FOLDERS", account(&RAIL_FOLDERS)),
             ("EMOTICON_EMOJI", account(&EMOTICON_EMOJI)),
+            ("NAME_COLORS", device(&NAME_COLORS)),
         ];
         let listed = vectors["preferences"].as_array().unwrap();
         assert_eq!(

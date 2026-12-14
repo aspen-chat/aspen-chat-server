@@ -45,7 +45,7 @@ impl Describe {
         input.update(cx, |input, cx| input.focus(window, cx));
         let watch = cx.subscribe_in(&input, window, |describe, input, event, window, cx| {
             if let InputEvent::Change = event {
-                describe.keep_within(input, window, cx);
+                keep_within(input, describe.max, window, cx);
             }
         });
         if picture.is_some() {
@@ -61,30 +61,31 @@ impl Describe {
         }
     }
 
-    /// Cuts what is written to the deployment's limit, as a field's `maxLength` does.
-    fn keep_within(
-        &self,
-        input: &Entity<TextareaState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(max) = self.max else {
-            return;
-        };
-        let value = input.read(cx).value().to_string();
-        if let Some((cut, _)) = value.char_indices().nth(max) {
-            let kept = value[..cut].to_owned();
-            input.update(cx, |input, cx| {
-                input.set_value(kept, window, cx);
-                input.set_selected_range(cut..cut, cx);
-            });
-        }
-    }
-
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_owned();
         (self.on_save)(text, window, cx);
         window.close_dialog(cx);
+    }
+}
+
+/// Cuts what is written in `input` to `max` characters, as a field's `maxLength` does, for a
+/// textarea, whose edits a validator does not see.
+pub(crate) fn keep_within(
+    input: &Entity<TextareaState>,
+    max: Option<usize>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(max) = max else {
+        return;
+    };
+    let value = input.read(cx).value().to_string();
+    if let Some((cut, _)) = value.char_indices().nth(max) {
+        let kept = value[..cut].to_owned();
+        input.update(cx, |input, cx| {
+            input.set_value(kept, window, cx);
+            input.set_selected_range(cut..cut, cx);
+        });
     }
 }
 

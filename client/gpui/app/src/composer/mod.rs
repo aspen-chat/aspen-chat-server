@@ -27,7 +27,7 @@
 mod attaching;
 mod closed;
 mod completions;
-mod describe;
+pub(crate) mod describe;
 mod emoji_completion;
 mod emoticons;
 mod held;
@@ -720,7 +720,9 @@ impl Composer {
         let community = self.community(store);
         let now = self.io.now_ms();
         let mana = store.mana(self.channel).copied();
-        let mana_bar = self.mana.draw(mana, now, self.channel, &self.sync, cx);
+        let mana_bar = self
+            .mana
+            .draw(mana, now, self.channel, &self.sync, &self.io, cx);
         div()
             .relative()
             .child(typing::line(store, self.channel, community, cx))

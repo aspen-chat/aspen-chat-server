@@ -100,6 +100,8 @@ the other's files or both run the same vectors.
   | `spec/preference_vectors.json`                  | `core/src/preferences.rs`                           | `packages/app/src/features/layout/preferenceVectors.test.ts`                                          |
   | `spec/emoji_completion_vectors.json`            | `markup/tests/vectors.rs`, `core/src/emoji/data.rs` | `packages/app/src/features/emoji/emojiCompletionVectors.test.ts`                                      |
   | `spec/schedule_time_vectors.json`               | `core/src/composer/schedule.rs`                     | `packages/app/src/features/messages/scheduleTimes.test.ts`                                            |
+  | `spec/permission_vectors.json`                  | `core/src/community_settings.rs`                    | `packages/protocol/test/permissions.test.ts`                                                          |
+  | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                           | `packages/app/src/theme/nameColors.test.ts`                                                           |
 
 ## What a message shows besides its text
 
@@ -179,6 +181,41 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
 
 `app/examples/sidebar.rs` drives all of this headlessly against a deployment, checks what each
 change leaves there, and saves a screen of each state.
+
+## Managing and moderating a community
+
+`app/src/manage/` holds what a community's owner and moderators do, and what members report; what
+each control decides is `core`'s (`community_settings`, `report`, `name_colors`), with its tests and
+the vectors above. Every control is offered by what the caller may do (`CommunityAccess`, from the
+permission resolver `spec/permission_vectors.json` holds to the TypeScript client's), and the server
+checks every request itself.
+
+- **Channels and categories.** The channel list's Add new menu, and each channel's and category's
+  menu, make, rename, move, and delete them, and open the access dialog, which sets a channel's or
+  category's overrides from presets or permission by permission, for a role or a member chosen
+  through the member picker (`manage::picker`, over `manage::search`).
+- **Community settings** open from the community's name in the channel list's head, a click or a
+  right click, and from its wrench. The dialog's tabs follow `communityTabsFor`: Overview (the name,
+  leaving, deleting), Roles (each role's name, colour, and permissions), Layout (the order of
+  channels and categories), and Members (finding a member, their roles and nickname, removing and
+  banning them, the bans that stand, and banning by join time).
+- **Bans.** One member is banned from the members list or the mana bar's top senders
+  (`manage::bans::open_ban`), with a ban already standing on them shown above what would replace it;
+  many are banned at once by when they joined (`open_bulk_ban`), previewed first a page at a time
+  and followed until the deployment finishes.
+- **Reports.** A message's menu offers Report message to anyone but its author
+  (`MessageActions.report`); `manage::report::open_report` takes a profile or a nickname too, for
+  the profile card to offer. The categories are read as the dialog opens, in the reader's language.
+- **Warnings** are drawn in place of their message's body (`manage::warning`): what they are about,
+  read with the warning, or read again (`Sync::ensure_warned`) when the warning came by event.
+- **Name colours.** A name takes the colour of its highest role that has one, and a deployment
+  role's everywhere (`name_colors::name_hue_of`); role tags take their role's. The hue is made
+  legible on the scheme drawn (`hue_colors`), and nothing is coloured while the device preference
+  `NAME_COLORS` is off.
+
+`app/examples/moderation.rs` drives these headlessly against a deployment, with a second account
+showing what a member is not offered, checks what each change leaves there, and saves a screen of
+each state.
 
 ## The browser
 

@@ -3,19 +3,26 @@
 //! `MANA_SHOW_BELOW` of its maximum and kept until it is full again, and whenever anything waits
 //! for the mana (`queued`), when the label says the channel's priority queue is in force. Beside
 //! the label, "View top senders" opens who spent most of the channel's mana in the past hour
-//! (`TopSendersDialog`). Between the levels the server tells, it is drawn rising steadily,
+//! (`TopSendersDialog`), where each sender the caller may ban has a Ban button whose ban deletes
+//! their messages from the past hour, which the list counts. Between the levels the server tells, it is drawn rising steadily,
 //! `MANA_FRAME_MS` apart, judged on this device's clock. It lies over the line rather than taking
 //! room of its own, so the conversation never moves when it comes or goes.
 
 use super::Composer;
 use crate::failure::failure_text;
+use crate::manage::bans::open_ban;
 use aspen_client_api::ManaSender;
+use aspen_client_core::community_settings::{BanChoice, DeleteWindow, member_moderation};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::mana::{ChannelMana, MANA_FRAME_MS, MANA_SHOW_BELOW};
 use aspen_client_core::sync::Sync;
-use aspen_wire::ChannelId;
-use gpui_kit::component::{ActiveTheme, StyledExt as _, WindowExt as _, h_flex, v_flex};
+use aspen_client_io::Io;
+use aspen_wire::{ChannelId, CommunityId};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{
+    ActiveTheme, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::Duration;
@@ -40,6 +47,7 @@ impl Bar {
         now: i64,
         channel: ChannelId,
         sync: &Sync,
+        io: &Io,
         cx: &mut Context<Composer>,
     ) -> Option<AnyElement> {
         let drawn = mana.map(|mana| (mana, mana.drawn_at(now), i64::from(mana.max) * 1000));
@@ -77,7 +85,7 @@ impl Bar {
             tr::mana::label()
         };
         let theme = cx.theme();
-        let (sync, opening) = (sync.clone(), channel);
+        let (sync, io, opening) = (sync.clone(), io.clone(), channel);
         // Over the typing line: GPUI places an absolute element against its parent, not against
         // the nearest one positioned, so the layer covers the line for the bar and label to
         // be placed in.
@@ -138,7 +146,7 @@ impl Bar {
                                 .text_color(theme.link)
                                 .hover(|link| link.underline())
                                 .on_click(move |_, window, cx| {
-                                    open_top_senders(sync.clone(), opening, window, cx)
+                                    open_top_senders(sync.clone(), io.clone(), opening, window, cx)
                                 })
                                 .child(tr::mana::top_senders())
                                 .test_support(),
@@ -151,14 +159,14 @@ impl Bar {
 
 /// Opens who spent most of `channel`'s mana in the past hour, the most first, read again every
 /// `SENDERS_REFRESH` while open. It stays open when the bar goes.
-fn open_top_senders(sync: Sync, channel: ChannelId, window: &mut Window, cx: &mut App) {
+fn open_top_senders(sync: Sync, io: Io, channel: ChannelId, window: &mut Window, cx: &mut App) {
     let heading = tr::mana::top_senders_heading(
         sync.store()
             .channel(channel)
             .map(|channel| channel.name.clone())
             .unwrap_or_default(),
     );
-    let senders = cx.new(|cx| TopSenders::new(sync, channel, cx));
+    let senders = cx.new(|cx| TopSenders::new(sync, io, channel, cx));
     window.open_dialog(cx, move |dialog, _, _| {
         dialog.title(heading.clone()).child(senders.clone())
     });
@@ -166,13 +174,19 @@ fn open_top_senders(sync: Sync, channel: ChannelId, window: &mut Window, cx: &mu
 
 struct TopSenders {
     sync: Sync,
+    io: Io,
+    community: Option<CommunityId>,
     senders: Option<Vec<ManaSender>>,
     error: Option<String>,
     _reading: Task<()>,
 }
 
 impl TopSenders {
-    fn new(sync: Sync, channel: ChannelId, cx: &mut Context<Self>) -> Self {
+    fn new(sync: Sync, io: Io, channel: ChannelId, cx: &mut Context<Self>) -> Self {
+        let community = sync
+            .store()
+            .channel(channel)
+            .and_then(|channel| channel.community);
         let reader = sync.clone();
         let reading = cx.spawn(async move |senders, cx| {
             loop {
@@ -200,6 +214,8 @@ impl TopSenders {
         });
         TopSenders {
             sync,
+            io,
+            community,
             senders: None,
             error: None,
             _reading: reading,
@@ -236,6 +252,43 @@ impl Render for TopSenders {
                         .user(sender.user)
                         .map(|user| shown_name(user).to_owned())
                         .unwrap_or_else(tr::mana::unknown_sender);
+                    let ban = self.community.and_then(|community| {
+                        let user = sender.user;
+                        let may_ban = member_moderation(
+                            store.access(community).as_ref(),
+                            store.my_user_id() == Some(user),
+                            store
+                                .community(community)
+                                .is_some_and(|held| held.owner == Some(user)),
+                            store.access_of(community, user).as_ref(),
+                        )
+                        .may_ban;
+                        let (sync, io, name) = (self.sync.clone(), self.io.clone(), name.clone());
+                        may_ban.then(|| {
+                            Button::new(("top-sender-ban", at))
+                                .outline()
+                                .xsmall()
+                                .text_color(theme.danger)
+                                .label(tr::members::ban())
+                                .accessibility_label(tr::members::ban_heading(&name))
+                                .on_click(move |_, window, cx| {
+                                    let choice = BanChoice {
+                                        window: DeleteWindow::Hour,
+                                        ..BanChoice::default()
+                                    };
+                                    open_ban(
+                                        &sync,
+                                        &io,
+                                        community,
+                                        user,
+                                        name.clone(),
+                                        choice,
+                                        window,
+                                        cx,
+                                    )
+                                })
+                        })
+                    });
                     h_flex()
                         .id(("top-sender", at))
                         .role(Role::ListItem)
@@ -261,6 +314,7 @@ impl Render for TopSenders {
                                 .text_color(theme.muted_foreground)
                                 .child(tr::mana::spent(sender.mana)),
                         )
+                        .children(ban)
                 }))
                 .test_support()
                 .into_any_element(),

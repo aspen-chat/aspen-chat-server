@@ -10,11 +10,12 @@ mod header;
 mod marks;
 mod pane;
 mod rail;
-mod rows;
+pub(crate) mod rows;
 
 use crate::conversation::{Conversation, OpenThread};
 use crate::failure::failure_text;
 use crate::foot::foot_height;
+use crate::manage::add::Opened;
 use crate::media::{Arrived, Media};
 use crate::theme::ActiveTokens as _;
 use crate::threads::{CloseThread, ThreadPanel};
@@ -94,6 +95,8 @@ pub struct Home {
     /// The channel list's width.
     pane: Pane,
     signing_out: Option<Task<()>>,
+    /// Opens a channel just made from a dialog of `manage`.
+    opened: Opened,
     _notes: Task<()>,
     /// Redraws the rail as its communities' pictures arrive.
     _arrivals: Subscription,
@@ -138,6 +141,10 @@ impl Home {
         Media::install(&io, cx);
         let arrivals = Media::global(cx).arrivals().clone();
         let arrivals = cx.subscribe(&arrivals, |_, _, _: &Arrived, cx| cx.notify());
+        let home = cx.entity().downgrade();
+        let opened: Opened = Rc::new(move |channel, window, cx| {
+            let _ = home.update(cx, |home, cx| home.open(Some(channel), window, cx));
+        });
         Home {
             sync,
             io,
@@ -156,6 +163,7 @@ impl Home {
             older_dms: None,
             pane: Pane::new(CHANNEL_LIST, cx),
             signing_out: None,
+            opened,
             _notes: notes,
             _arrivals: arrivals,
         }

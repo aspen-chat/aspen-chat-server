@@ -130,6 +130,7 @@ impl RecordStore {
     pub(super) fn put_warned(&mut self, warned: Vec<ReviewedMessage>) {
         for kept in warned {
             let id = kept.message.id;
+            self.missing.shift_remove(&Missing::Warned(id));
             self.warned.insert(id, kept);
             self.touch(Topic::Warned(id));
         }

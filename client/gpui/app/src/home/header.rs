@@ -5,11 +5,15 @@
 
 use super::Home;
 use crate::icons::Icon;
+use crate::manage::settings::open_settings;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::channel_list::{GlyphKind, glyph_kind};
 use aspen_client_core::i18n::tr;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Icon as KitIcon;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Sizable as _, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// The least height of a pane's head bar, its rule included (`pane-head-height`): the taller of
@@ -32,7 +36,19 @@ impl Home {
                     .map(|community| community.name.clone())
             })
             .unwrap_or_default();
-        div()
+        // Someone here only by moderating the server holds no roles in it, not even everyone's.
+        let moderating = self.community.is_some_and(|community| {
+            let store = self.sync.store();
+            let member = store
+                .my_user_id()
+                .and_then(|me| store.member_roles(community, me))
+                .is_some();
+            !member
+                && store
+                    .access(community)
+                    .is_some_and(|access| access.moderator)
+        });
+        let bar = div()
             .flex_row_dir(cx)
             .flex_none()
             .min_h(head_height(window))
@@ -51,10 +67,67 @@ impl Home {
                     .aria_label(name.clone())
                     .min_w_0()
                     .flex_1()
-                    .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(name),
+                    .children(self.community.map(|community| {
+                        // Its name opens its settings, by a click or a right click, as the
+                        // wrench does.
+                        let (sync, io) = (self.sync.clone(), self.io.clone());
+                        let (also, also_io) = (sync.clone(), io.clone());
+                        div()
+                            .id("community-name")
+                            .role(Role::Button)
+                            .aria_label(name.clone())
+                            .aria_description(tr::community_settings::open())
+                            .tab_index(0)
+                            .flex_row_dir(cx)
+                            .items_center()
+                            .gap_1()
+                            .max_w_full()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .hover(|name| name.text_color(tokens.ink_muted))
+                            .focus_visible(|name| name.border_1().border_color(tokens.accent))
+                            .child(div().min_w_0().truncate().child(name.clone()))
+                            .child(
+                                KitIcon::new(Icon::CaretDown)
+                                    .xsmall()
+                                    .flex_none()
+                                    .text_color(tokens.ink_faint),
+                            )
+                            .on_click(move |_, window, cx| {
+                                open_settings(&sync, &io, community, window, cx)
+                            })
+                            .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                                open_settings(&also, &also_io, community, window, cx)
+                            })
+                    })),
             )
+            .children(self.community.map(|community| {
+                let (sync, io) = (self.sync.clone(), self.io.clone());
+                Button::new("community-settings")
+                    .ghost()
+                    .small()
+                    .icon(Icon::Wrench)
+                    .accessibility_label(tr::community_settings::open())
+                    .tooltip(tr::community_settings::open())
+                    .on_click(move |_, window, cx| open_settings(&sync, &io, community, window, cx))
+            }));
+        v_flex()
+            .flex_none()
+            .child(bar)
+            .when(moderating, |header| {
+                header.child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(tokens.line)
+                        .bg(tokens.accent_soft)
+                        .text_xs()
+                        .text_color(tokens.accent_strong)
+                        .child(tr::community_settings::moderator_note()),
+                )
+            })
             .into_any_element()
     }
 

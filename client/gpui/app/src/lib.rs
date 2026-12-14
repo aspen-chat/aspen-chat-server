@@ -20,6 +20,7 @@ mod home;
 pub mod icons;
 mod layout;
 mod link_cards;
+mod manage;
 mod markdown;
 mod media;
 mod message_actions;

@@ -1,0 +1,363 @@
+//! What moderating a community asks of the deployment: its standing bans, a page at a time,
+//! banning and lifting bans, banning by join time, reading the member sample again, reporting to
+//! the deployment's moderators, and the messages warnings are about.
+
+use super::{LIST_PAGE, Sync};
+use crate::community_settings::{BanTerms, BulkBanPreview, BulkBanWindow};
+use crate::net::Error;
+use crate::store::{Missing, PagedList};
+use aspen_client_api::operations::{
+    self as ops, GetMessageQuery, ListCommunityMembersQuery, ReadCommunityBansQuery,
+    ReadCommunityBulkBanCandidatesQuery,
+};
+use aspen_client_api::{
+    BulkBanCandidatePage, BulkBanInclude, CommunityBanRequest, CommunityBanRequestReason,
+    CommunityBulkBanRequest, CommunityBulkBanRequestReason, Included, MessageInclude,
+    MessageReportRequest, MessageReportRequestExplanation, NicknameReportRequest,
+    NicknameReportRequestExplanation, ProblemCode, ProfileReportRequest,
+    ProfileReportRequestExplanation,
+};
+use aspen_wire::bulk_ban::BulkBan;
+use aspen_wire::message_enum::server_event::{CommunityBanEvent, ServerEvent};
+use aspen_wire::message_enum::{CommunityBan, ReportCategory};
+use aspen_wire::report::ProfileAspect;
+use aspen_wire::{BulkBanId, CommunityId, MessageId, ReportCategoryId, UserId};
+use chrono::{DateTime, Utc};
+
+impl Sync {
+    /// Reads the first page of a community's standing bans into the store, for a holder of Ban
+    /// members, or, with `more`, the page after those held, by the cursor the last page gave;
+    /// nothing when it gave none.
+    pub async fn load_bans(&self, community: CommunityId, more: bool) -> Result<(), Error> {
+        let cursor = if more {
+            match self.store().list_cursor(PagedList::Bans(community)) {
+                Some(cursor) => Some(cursor.to_owned()),
+                None => return Ok(()),
+            }
+        } else {
+            None
+        };
+        let query = ReadCommunityBansQuery {
+            cursor,
+            limit: Some(LIST_PAGE),
+        };
+        let page = self
+            .0
+            .client
+            .call(ops::read_community_bans(&community, &query))
+            .await?;
+        self.write(|store| {
+            if more {
+                store.append_bans(community, page.data, page.next_cursor);
+            } else {
+                store.replace_bans(community, page.data, page.next_cursor);
+            }
+        });
+        Ok(())
+    }
+
+    /// Bans someone from a community on `terms`; the answer is applied where its event has not
+    /// come first. Answers how many messages the ban deleted.
+    pub async fn ban_member(
+        &self,
+        community: CommunityId,
+        user: UserId,
+        terms: BanTerms<CommunityBanRequestReason>,
+    ) -> Result<i32, Error> {
+        let request = CommunityBanRequest {
+            reason: terms.reason,
+            duration_seconds: terms.duration_seconds,
+            delete_messages_seconds: terms.delete_messages_seconds,
+        };
+        let outcome = self
+            .0
+            .client
+            .call(ops::ban_community_member(&community, &user, &request))
+            .await?;
+        self.write(|store| {
+            store.apply_event(ServerEvent::CommunityBan(CommunityBanEvent::Create(
+                outcome.ban,
+            )))
+        });
+        Ok(outcome.deleted_messages)
+    }
+
+    /// The ban standing on `user` in a community, for a ban form to show what banning again
+    /// replaces; `None` when none stands.
+    pub async fn standing_ban(
+        &self,
+        community: CommunityId,
+        user: UserId,
+    ) -> Result<Option<CommunityBan>, Error> {
+        match self
+            .0
+            .client
+            .call(ops::read_community_ban(&community, &user))
+            .await
+        {
+            Ok(ban) => Ok(Some(ban)),
+            Err(error) if error.is(ProblemCode::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Lifts a ban; its deletion is applied at once.
+    pub async fn lift_ban(&self, community: CommunityId, user: UserId) -> Result<(), Error> {
+        self.0
+            .client
+            .call(ops::lift_community_ban(&community, &user))
+            .await?;
+        self.write(|store| {
+            store.apply_event(ServerEvent::CommunityBan(CommunityBanEvent::Delete {
+                community,
+                user,
+            }))
+        });
+        Ok(())
+    }
+
+    /// A page of whom a bulk ban's window picks from a community, earliest first: the page
+    /// `cursor` asks for (the `nextCursor` of the page before, read with the same window), or the
+    /// first. Each row says why a ban by the caller would pass over the account, if it would; the
+    /// accounts are stored as they come.
+    pub async fn bulk_ban_candidates(
+        &self,
+        community: CommunityId,
+        from: DateTime<Utc>,
+        until: Option<DateTime<Utc>>,
+        cursor: Option<String>,
+    ) -> Result<BulkBanCandidatePage, Error> {
+        let since = self.0.runtime.now_ms();
+        let query = ReadCommunityBulkBanCandidatesQuery {
+            from,
+            until,
+            cursor,
+            include: Some(vec![BulkBanInclude::Users]),
+        };
+        let mut page = self
+            .0
+            .client
+            .call(ops::read_community_bulk_ban_candidates(&community, &query))
+            .await?;
+        let included = std::mem::take(&mut page.included);
+        self.write(|store| store.ingest(included, Some(since)));
+        Ok(page)
+    }
+
+    /// Whom a bulk ban's window, reaching back from now on the server's clock, picks from a
+    /// community: its pages read in turn until the last, or until they hold as many as one bulk
+    /// ban may name ([`BulkBanPreview::take_page`]).
+    pub async fn bulk_ban_preview(
+        &self,
+        community: CommunityId,
+        window: BulkBanWindow,
+    ) -> Result<BulkBanPreview, Error> {
+        let now = self.0.client.server_now_ms();
+        let mut preview = BulkBanPreview::default();
+        // A clock outside the calendar's range picks no one, rather than everyone since 1970.
+        let Some(from) = DateTime::from_timestamp_millis(now - window.ms()) else {
+            return Ok(preview);
+        };
+        let until = None;
+        let mut cursor = None;
+        loop {
+            let page = self
+                .bulk_ban_candidates(community, from, until, cursor)
+                .await?;
+            let max = usize::try_from(page.max_accounts).unwrap_or(0);
+            if preview.take_page(page.data, max, page.next_cursor.as_deref()) {
+                return Ok(preview);
+            }
+            cursor = page.next_cursor;
+        }
+    }
+
+    /// Bans `users` from a community on `terms`, each as a ban of that one person would, by a
+    /// job on the server. The bulk ban as it begins is stored, and `bulkBanChanged` events carry
+    /// it on from there (`RecordStore::bulk_ban`).
+    pub async fn bulk_ban(
+        &self,
+        community: CommunityId,
+        users: Vec<UserId>,
+        terms: BanTerms<CommunityBulkBanRequestReason>,
+    ) -> Result<BulkBan, Error> {
+        let request = CommunityBulkBanRequest {
+            users,
+            reason: terms.reason,
+            duration_seconds: terms.duration_seconds,
+            delete_messages_seconds: terms.delete_messages_seconds,
+        };
+        let bulk_ban = self
+            .0
+            .client
+            .call(ops::bulk_ban_community_members(&community, &request))
+            .await?;
+        self.write(|store| store.put_bulk_ban(bulk_ban.clone()));
+        Ok(bulk_ban)
+    }
+
+    /// Reads a bulk ban the caller asked for, for a device that has not followed it since it
+    /// began; stored as `bulkBanChanged` would store it.
+    pub async fn load_bulk_ban(&self, id: BulkBanId) -> Result<BulkBan, Error> {
+        let bulk_ban = self.0.client.call(ops::read_bulk_ban(&id)).await?;
+        self.write(|store| store.put_bulk_ban(bulk_ban.clone()));
+        Ok(bulk_ban)
+    }
+
+    /// Reads a community's member sample again, with each member's roles.
+    pub async fn load_member_sample(&self, community: CommunityId) -> Result<(), Error> {
+        let since = self.0.runtime.now_ms();
+        let mut page = self
+            .0
+            .client
+            .call(ops::list_community_members(
+                &community,
+                &ListCommunityMembersQuery::default(),
+            ))
+            .await?;
+        let memberships = page.included.user_communities.take().unwrap_or_default();
+        self.write(|store| {
+            store.batch(|store| {
+                store.ingest(
+                    Included {
+                        users: Some(page.data),
+                        user_communities: Some(memberships),
+                        ..Default::default()
+                    },
+                    Some(since),
+                );
+            })
+        });
+        Ok(())
+    }
+
+    /// The categories a report may be made in, in the order they are offered, named in the
+    /// reader's language.
+    pub async fn report_categories(&self) -> Result<Vec<ReportCategory>, Error> {
+        Ok(self
+            .0
+            .client
+            .call(ops::list_report_categories())
+            .await?
+            .data)
+    }
+
+    /// Reports a message to the deployment's moderators.
+    pub async fn report_message(
+        &self,
+        message: MessageId,
+        category: ReportCategoryId,
+        explanation: Option<MessageReportRequestExplanation>,
+    ) -> Result<(), Error> {
+        let request = MessageReportRequest {
+            category,
+            explanation,
+        };
+        self.0
+            .client
+            .call(ops::report_message(&message, &request))
+            .await?;
+        Ok(())
+    }
+
+    /// Reports someone's profile, naming what is wrong with it.
+    pub async fn report_profile(
+        &self,
+        user: UserId,
+        category: ReportCategoryId,
+        explanation: Option<ProfileReportRequestExplanation>,
+        aspects: Vec<ProfileAspect>,
+    ) -> Result<(), Error> {
+        let request = ProfileReportRequest {
+            aspects,
+            category,
+            explanation,
+        };
+        self.0
+            .client
+            .call(ops::report_profile(&user, &request))
+            .await?;
+        Ok(())
+    }
+
+    /// Reports the nickname a fellow member chose in a community, as it stands.
+    pub async fn report_nickname(
+        &self,
+        community: CommunityId,
+        user: UserId,
+        category: ReportCategoryId,
+        explanation: Option<NicknameReportRequestExplanation>,
+    ) -> Result<(), Error> {
+        let request = NicknameReportRequest {
+            category,
+            explanation,
+        };
+        self.0
+            .client
+            .call(ops::report_nickname(&community, &user, &request))
+            .await?;
+        Ok(())
+    }
+
+    /// Reads `warning` again with the message it is about (`warned`) when the store lacks that
+    /// one, once at a time: a warning that came by event names it by id alone. When the read
+    /// succeeds without it, or the warning is gone, it is marked missing, which a view shows
+    /// as unavailable; any other failure passes, and the next view that needs it asks again.
+    pub fn ensure_warned(&self, warning: MessageId, warned: MessageId) {
+        {
+            let store = self.store();
+            if store.warned_message(warned).is_some() || store.missing(Missing::Warned(warned)) {
+                return;
+            }
+        }
+        if !self.0.state.borrow_mut().warned_loads.insert(warning) {
+            return;
+        }
+        let generation = self.0.state.borrow().generation;
+        let sync = self.clone();
+        self.spawn(async move {
+            let since = sync.0.runtime.now_ms();
+            let query = GetMessageQuery {
+                include: Some(vec![MessageInclude::Authors, MessageInclude::Warnings]),
+            };
+            let read = sync.0.client.call(ops::get_message(&warning, &query)).await;
+            sync.0.state.borrow_mut().warned_loads.remove(&warning);
+            if !sync.current(generation) {
+                return;
+            }
+            match read {
+                Ok(read) => sync.write(|store| {
+                    let Included {
+                        users,
+                        warned_messages,
+                        ..
+                    } = read.included;
+                    let found = warned_messages
+                        .iter()
+                        .flatten()
+                        .any(|kept| kept.message.id == warned);
+                    store.ingest(
+                        Included {
+                            users,
+                            warned_messages,
+                            ..Default::default()
+                        },
+                        Some(since),
+                    );
+                    if !found {
+                        store.mark_missing(Missing::Warned(warned));
+                    }
+                }),
+                Err(error)
+                    if error.is(ProblemCode::NotFound) || error.is(ProblemCode::Forbidden) =>
+                {
+                    sync.write(|store| store.mark_missing(Missing::Warned(warned)))
+                }
+                Err(error) => log::info!(
+                    "reading what warning {} is about failed: {error}",
+                    warning.0
+                ),
+            }
+        });
+    }
+}

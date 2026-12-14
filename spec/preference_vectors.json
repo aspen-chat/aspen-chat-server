@@ -20,6 +20,12 @@
       "key": "composing.emoticonEmoji",
       "scope": "account",
       "fallback": true
+    },
+    {
+      "name": "NAME_COLORS",
+      "key": "look.nameColors",
+      "scope": "device",
+      "fallback": true
     }
   ],
   "panes": [

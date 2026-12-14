@@ -164,7 +164,7 @@ impl Sync {
     /// event of it, so `restore` puts each such record back where the store still holds what the
     /// arrangement wrote: the store then shows the deployment's order, and arranging again finds
     /// the difference to send. Answers the first failure once every patch has settled.
-    async fn patch_each<T, F>(
+    pub(super) async fn patch_each<T, F>(
         &self,
         changed: &[T],
         patch: impl Fn(&T) -> F,
