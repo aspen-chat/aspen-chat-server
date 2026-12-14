@@ -1,0 +1,263 @@
+{
+  "description": "Completing emoji in a message box (client/packages/app/src/features/emoji/useEmojiCompletion.tsx's emojiQueryAt, emojiNames.ts's searchEmojiNames, and emojiData.ts's emojiLanguageFor; the GPUI client's aspen_client_markup::custom_emoji::query_at and aspen_client_core::emoji::data). queryAt: a box's text split at its caret (before, after), and the colon word being typed just before the caret, as the text before its colon (lead) and what follows the colon (query), or null. search: the emoji listed in emoji, each with its names (the last the fullest), and the glyphs searchEmojiNames finds for query, at most limit. language: the reader's language choice and the platform's languages, most preferred first, and the picker data's language their emoji are named in.",
+  "queryAt": [
+    {
+      "name": "after a space",
+      "before": "hello :smi",
+      "after": "",
+      "found": {
+        "lead": "hello ",
+        "query": "smi"
+      }
+    },
+    {
+      "name": "a colon alone at the start",
+      "before": ":",
+      "after": "",
+      "found": {
+        "lead": "",
+        "query": ""
+      }
+    },
+    {
+      "name": "after an opening bracket",
+      "before": "(:par",
+      "after": ")",
+      "found": {
+        "lead": "(",
+        "query": "par"
+      }
+    },
+    {
+      "name": "a colon inside a word begins nothing",
+      "before": "at 10:30",
+      "after": "",
+      "found": null
+    },
+    {
+      "name": "a space after the word ends it",
+      "before": "see :a b",
+      "after": "",
+      "found": null
+    },
+    {
+      "name": "a finished name ends it",
+      "before": ":smile: and",
+      "after": "",
+      "found": null
+    },
+    {
+      "name": "a second colon ends it",
+      "before": ":smile:",
+      "after": "",
+      "found": null
+    },
+    {
+      "name": "the caret inside the word",
+      "before": "hi :thu",
+      "after": "mbs up",
+      "found": {
+        "lead": "hi ",
+        "query": "thu"
+      }
+    },
+    {
+      "name": "thirty-two characters",
+      "before": "x :aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "after": "",
+      "found": {
+        "lead": "x ",
+        "query": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "thirty-three characters",
+      "before": "x :aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "after": "",
+      "found": null
+    },
+    {
+      "name": "after an ideographic space",
+      "before": "a\u3000:ok",
+      "after": "",
+      "found": {
+        "lead": "a\u3000",
+        "query": "ok"
+      }
+    },
+    {
+      "name": "after a next-line character, which is no space to JavaScript",
+      "before": "a\u0085:ok",
+      "after": "",
+      "found": null
+    },
+    {
+      "name": "astral characters",
+      "before": ":😀👍",
+      "after": "",
+      "found": {
+        "lead": "",
+        "query": "😀👍"
+      }
+    }
+  ],
+  "search": {
+    "emoji": [
+      {
+        "glyph": "😀",
+        "names": [
+          "grin",
+          "grinning face"
+        ]
+      },
+      {
+        "glyph": "😁",
+        "names": [
+          "beaming",
+          "beaming face with smiling eyes"
+        ]
+      },
+      {
+        "glyph": "🙂",
+        "names": [
+          "smile",
+          "slightly smiling face"
+        ]
+      },
+      {
+        "glyph": "😺",
+        "names": [
+          "cat",
+          "grinning cat"
+        ]
+      },
+      {
+        "glyph": "🐱",
+        "names": [
+          "cat face",
+          "kitty"
+        ]
+      }
+    ],
+    "cases": [
+      {
+        "name": "names that begin with it",
+        "query": "grin",
+        "limit": 8,
+        "glyphs": [
+          "😀",
+          "😺"
+        ]
+      },
+      {
+        "name": "in any case",
+        "query": "GRIN",
+        "limit": 8,
+        "glyphs": [
+          "😀",
+          "😺"
+        ]
+      },
+      {
+        "name": "beginning first, then holding",
+        "query": "smil",
+        "limit": 8,
+        "glyphs": [
+          "🙂",
+          "😁"
+        ]
+      },
+      {
+        "name": "holding it alone",
+        "query": "face",
+        "limit": 8,
+        "glyphs": [
+          "😀",
+          "😁",
+          "🙂",
+          "🐱"
+        ]
+      },
+      {
+        "name": "stops at the limit",
+        "query": "cat",
+        "limit": 1,
+        "glyphs": [
+          "😺"
+        ]
+      },
+      {
+        "name": "nothing",
+        "query": "xyz",
+        "limit": 8,
+        "glyphs": []
+      }
+    ]
+  },
+  "language": [
+    {
+      "name": "a catalogue chosen",
+      "choice": "es",
+      "platform": [
+        "de-DE"
+      ],
+      "language": "es"
+    },
+    {
+      "name": "automatic, the platform's first",
+      "choice": "automatic",
+      "platform": [
+        "zh-Hant-TW",
+        "en-US"
+      ],
+      "language": "zh-hant"
+    },
+    {
+      "name": "automatic, by language alone",
+      "choice": "automatic",
+      "platform": [
+        "en-US"
+      ],
+      "language": "en"
+    },
+    {
+      "name": "automatic, a region the picker has",
+      "choice": "automatic",
+      "platform": [
+        "en-GB"
+      ],
+      "language": "en-gb"
+    },
+    {
+      "name": "automatic, skipping what the picker lacks",
+      "choice": "automatic",
+      "platform": [
+        "xx",
+        "pt-BR"
+      ],
+      "language": "pt"
+    },
+    {
+      "name": "automatic, with no languages",
+      "choice": "automatic",
+      "platform": [],
+      "language": "en"
+    },
+    {
+      "name": "the accented pseudo-locale",
+      "choice": "en-XA",
+      "platform": [
+        "fr-FR"
+      ],
+      "language": "en"
+    },
+    {
+      "name": "the mirrored pseudo-locale",
+      "choice": "ar-XB",
+      "platform": [
+        "fr-FR"
+      ],
+      "language": "en"
+    }
+  ]
+}

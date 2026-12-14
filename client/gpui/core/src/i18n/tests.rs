@@ -211,6 +211,55 @@ fn times_are_written_as_the_shown_locale_writes_them() {
 }
 
 #[test]
+fn scheduled_times_are_written_with_their_weekday() {
+    let at = LocalTime {
+        at_ms: 1_797_289_500_000,
+        offset_seconds: -5 * 3600,
+    };
+    show(resolve(ENGLISH, &[]));
+    assert_eq!(weekday_date_time(at), "Mon, Dec 14, 2026, 6:05\u{202f}PM");
+}
+
+#[test]
+fn a_date_field_is_laid_out_as_the_locale_writes_a_date() {
+    use DateFieldPiece::{Day, DayPeriod, Hour, Literal, Minute, Month, Year};
+    show(resolve(ENGLISH, &["en-US".to_owned()]));
+    let english = date_field_layout();
+    assert_eq!(
+        english.pieces,
+        vec![
+            Month,
+            Literal("/".to_owned()),
+            Day,
+            Literal("/".to_owned()),
+            Year,
+            Literal(", ".to_owned()),
+            Hour,
+            Literal(":".to_owned()),
+            Minute,
+            Literal("\u{202f}".to_owned()),
+            DayPeriod,
+        ]
+    );
+    assert_eq!(
+        english.day_periods,
+        Some(["AM".to_owned(), "PM".to_owned()])
+    );
+    show(resolve("es", &[]));
+    let spanish = date_field_layout();
+    assert_eq!(spanish.day_periods, None);
+    assert_eq!(spanish.pieces[0], Day);
+    show(resolve(ENGLISH, &[]));
+}
+
+#[test]
+fn emoji_are_named_in_the_language_chosen() {
+    assert_eq!(resolve("es", &[]).emoji.tag(), "es");
+    assert_eq!(resolve(AUTOMATIC, &["ja-JP".to_owned()]).emoji.tag(), "ja");
+    assert_eq!(resolve(ACCENTED, &[]).emoji.tag(), "en");
+}
+
+#[test]
 fn a_day_is_the_readers_own() {
     let utc = |at_ms| LocalTime {
         at_ms,

@@ -68,9 +68,10 @@ release (`release`).
   `aspen-desktop`, without the tests, whose dependencies do not build there), and its tests, then
   each fork's tests from the fork's own directory with the client's lockfile copied in
   (`client/gpui/forks/README.md`). Its API crate is generated from the `openapi.yaml` the `servers`
-  job writes, and its tests read the Fontsource packages `pnpm install --ignore-scripts` lays out in
-  `client/`. GPUI's Linux platform needs fontconfig, FreeType, and xkbcommon with its X11 half,
-  which the job installs with apt.
+  job writes; its core is built from the emoji picker's data and its tests read the Fontsource
+  packages, both of which `pnpm install --ignore-scripts` lays out in `client/`. GPUI's Linux
+  platform needs fontconfig, FreeType, and xkbcommon with its X11 half, which the job installs with
+  apt.
 - Google's WebRTC built from source for Android on `ubuntu-24.04` and for iOS on `macos-26` by
   `scripts/webrtc_build.py` at the milestone it pins, in a job per platform (`webrtc-android`,
   `webrtc-ios`) that the Android and iOS jobs wait for, the archive and the framework fetched from

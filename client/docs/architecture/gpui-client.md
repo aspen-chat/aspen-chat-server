@@ -57,19 +57,27 @@ the other's files or both run the same vectors.
   `icons::tests` read the TypeScript sources and fail when the icons it imports or draws, the ones
   it mirrors in right-to-left text (`Icon::mirrored_in_rtl`), or its Phosphor release differ from
   the manifest.
+- **The emoji.** `core`'s build script reads the language list of the TypeScript client's
+  `emojiData.ts` and, for each, the data file of its picker (`emoji-picker-react`'s
+  `dist/data/emojis-<tag>.json`, which `pnpm install` lays out) that the list loads: every unicode
+  emoji with its category and skin tones, built in once, and each language's category headings and
+  names, deflated and unpacked the first time a reader needs them (`core::emoji::data`). The picker
+  and the colon completion search the same names the TypeScript client's do.
 - **The vectors.** Each file in `spec/` below is run by a test on each side, so neither changes what
   it does without the other:
 
-  | Vectors                                         | The GPUI client                 | The TypeScript client                                                                                 |
-  | ----------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------- |
-  | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`   | `packages/protocol/test/storeVectors.test.ts`                                                         |
-  | `spec/markup/`                                  | `markup/tests/vectors.rs`       | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
-  | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`       | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
-  | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`       | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
-  | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`          | `packages/app/src/api/ageGate.test.ts`                                                                |
-  | `spec/typing_sentence_vectors.json`             | `core/src/composer/typing.rs`   | `packages/app/src/features/messages/typingSentence.test.ts`                                           |
-  | `spec/emoticon_vectors.json`                    | `app/src/composer/emoticons.rs` | `packages/app/src/features/emoji/emoticons.test.ts`                                                   |
-  | `spec/media_vectors.json`                       | `core/src/media/tests.rs`       | `packages/app/src/features/messages/mediaVectors.test.ts`                                             |
+  | Vectors                                         | The GPUI client                                     | The TypeScript client                                                                                 |
+  | ----------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+  | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`                       | `packages/protocol/test/storeVectors.test.ts`                                                         |
+  | `spec/markup/`                                  | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
+  | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
+  | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
+  | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`                              | `packages/app/src/api/ageGate.test.ts`                                                                |
+  | `spec/typing_sentence_vectors.json`             | `core/src/composer/typing.rs`                       | `packages/app/src/features/messages/typingSentence.test.ts`                                           |
+  | `spec/emoticon_vectors.json`                    | `app/src/composer/emoticons.rs`                     | `packages/app/src/features/emoji/emoticons.test.ts`                                                   |
+  | `spec/media_vectors.json`                       | `core/src/media/tests.rs`                           | `packages/app/src/features/messages/mediaVectors.test.ts`                                             |
+  | `spec/emoji_completion_vectors.json`            | `markup/tests/vectors.rs`, `core/src/emoji/data.rs` | `packages/app/src/features/emoji/emojiCompletionVectors.test.ts`                                      |
+  | `spec/schedule_time_vectors.json`               | `core/src/composer/schedule.rs`                     | `packages/app/src/features/messages/scheduleTimes.test.ts`                                            |
 
 ## What a message shows besides its text
 
