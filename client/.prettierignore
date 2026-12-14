@@ -22,3 +22,5 @@ packages/app/attributions/spdx/
 # The forks' own documents, kept as their upstream projects wrote them (`gpui/forks/README.md`).
 gpui/forks/accesskit_android/*.md
 gpui/forks/gpui_platform_android/README.md
+gpui/forks/gpui/README.md
+gpui/forks/gpui/docs/
