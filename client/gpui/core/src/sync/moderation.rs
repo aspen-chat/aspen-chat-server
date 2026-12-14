@@ -1,20 +1,21 @@
 //! What moderating a community asks of the deployment: its standing bans, a page at a time,
-//! banning and lifting bans, banning by join time, reading the member sample again, and
-//! reporting to the deployment's moderators.
+//! banning and lifting bans, banning by join time, reading the member sample again, reporting to
+//! the deployment's moderators, and the messages warnings are about.
 
 use super::{LIST_PAGE, Sync};
 use crate::community_settings::{BanTerms, BulkBanPreview, BulkBanWindow};
 use crate::net::Error;
-use crate::store::PagedList;
+use crate::store::{Missing, PagedList};
 use aspen_client_api::operations::{
-    self as ops, ListCommunityMembersQuery, ReadCommunityBansQuery,
+    self as ops, GetMessageQuery, ListCommunityMembersQuery, ReadCommunityBansQuery,
     ReadCommunityBulkBanCandidatesQuery,
 };
 use aspen_client_api::{
     BulkBanCandidatePage, BulkBanInclude, CommunityBanRequest, CommunityBanRequestReason,
-    CommunityBulkBanRequest, CommunityBulkBanRequestReason, Included, MessageReportRequest,
-    MessageReportRequestExplanation, NicknameReportRequest, NicknameReportRequestExplanation,
-    ProblemCode, ProfileReportRequest, ProfileReportRequestExplanation,
+    CommunityBulkBanRequest, CommunityBulkBanRequestReason, Included, MessageInclude,
+    MessageReportRequest, MessageReportRequestExplanation, NicknameReportRequest,
+    NicknameReportRequestExplanation, ProblemCode, ProfileReportRequest,
+    ProfileReportRequestExplanation,
 };
 use aspen_wire::bulk_ban::BulkBan;
 use aspen_wire::message_enum::server_event::{CommunityBanEvent, ServerEvent};
@@ -296,5 +297,67 @@ impl Sync {
             .call(ops::report_nickname(&community, &user, &request))
             .await?;
         Ok(())
+    }
+
+    /// Reads `warning` again with the message it is about (`warned`) when the store lacks that
+    /// one, once at a time: a warning that came by event names it by id alone. When the read
+    /// succeeds without it, or the warning is gone, it is marked missing, which a view shows
+    /// as unavailable; any other failure passes, and the next view that needs it asks again.
+    pub fn ensure_warned(&self, warning: MessageId, warned: MessageId) {
+        {
+            let store = self.store();
+            if store.warned_message(warned).is_some() || store.missing(Missing::Warned(warned)) {
+                return;
+            }
+        }
+        if !self.0.state.borrow_mut().warned_loads.insert(warning) {
+            return;
+        }
+        let generation = self.0.state.borrow().generation;
+        let sync = self.clone();
+        self.spawn(async move {
+            let since = sync.0.runtime.now_ms();
+            let query = GetMessageQuery {
+                include: Some(vec![MessageInclude::Authors, MessageInclude::Warnings]),
+            };
+            let read = sync.0.client.call(ops::get_message(&warning, &query)).await;
+            sync.0.state.borrow_mut().warned_loads.remove(&warning);
+            if !sync.current(generation) {
+                return;
+            }
+            match read {
+                Ok(read) => sync.write(|store| {
+                    let Included {
+                        users,
+                        warned_messages,
+                        ..
+                    } = read.included;
+                    let found = warned_messages
+                        .iter()
+                        .flatten()
+                        .any(|kept| kept.message.id == warned);
+                    store.ingest(
+                        Included {
+                            users,
+                            warned_messages,
+                            ..Default::default()
+                        },
+                        Some(since),
+                    );
+                    if !found {
+                        store.mark_missing(Missing::Warned(warned));
+                    }
+                }),
+                Err(error)
+                    if error.is(ProblemCode::NotFound) || error.is(ProblemCode::Forbidden) =>
+                {
+                    sync.write(|store| store.mark_missing(Missing::Warned(warned)))
+                }
+                Err(error) => log::info!(
+                    "reading what warning {} is about failed: {error}",
+                    warning.0
+                ),
+            }
+        });
     }
 }

@@ -217,6 +217,21 @@ pub fn menu(popup: PopupMenu, target: &Target, on_chosen: &OnChosen, sync: &Sync
                 .icon(Icon::Link)
                 .on_click(copy(target.link.clone(), tr::reports::copied_link())),
         )
+        .when(target.actions.report, |popup| {
+            let sync = sync.clone();
+            popup.item(
+                PopupMenuItem::new(tr::reports::report_message())
+                    .icon(Icon::Flag)
+                    .on_click(move |_, window, cx| {
+                        crate::manage::report::open_report(
+                            &sync,
+                            crate::manage::report::ReportTarget::Message(message),
+                            window,
+                            cx,
+                        )
+                    }),
+            )
+        })
         .when(target.actions.delete, |popup| {
             popup.separator().item(
                 PopupMenuItem::new(tr::delete_message())

@@ -24,6 +24,7 @@ pub mod plugin_view;
 pub mod preferences;
 pub mod rail;
 pub mod reorder;
+pub mod report;
 pub mod safe_url;
 pub mod signed_out;
 pub mod store;

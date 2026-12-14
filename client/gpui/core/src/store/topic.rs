@@ -154,6 +154,8 @@ pub enum Missing {
     Attachment(AttachmentId),
     Channel(ChannelId),
     Message(MessageId),
+    /// The message a warning is about, which its read did not bring.
+    Warned(MessageId),
 }
 
 impl Missing {
@@ -166,6 +168,7 @@ impl Missing {
             Missing::Attachment(id) => Topic::Attachment(id),
             Missing::Channel(id) => Topic::Channel(id),
             Missing::Message(id) => Topic::Message(id),
+            Missing::Warned(id) => Topic::Warned(id),
         }
     }
 }

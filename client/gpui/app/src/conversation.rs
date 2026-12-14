@@ -280,6 +280,20 @@ impl Conversation {
             {
                 foot = true;
             }
+            // The message a warning is about arrived, or was found gone.
+            if let Topic::Warned(warned) = topic {
+                let store = self.sync.store();
+                for (at, id) in self.ids.iter().enumerate() {
+                    if store.message(*id).is_some_and(|message| {
+                        message
+                            .warning
+                            .as_ref()
+                            .is_some_and(|warning| warning.message == Some(*warned))
+                    }) {
+                        self.list.remeasure_items(at..at + 1);
+                    }
+                }
+            }
             // An attachment's record arrived, or was found gone, for the messages naming it.
             if let Topic::Attachment(attachment) = topic {
                 let store = self.sync.store();
@@ -1052,13 +1066,25 @@ impl Conversation {
                     sync: &self.sync,
                     loopback: self.loopback,
                 };
-                Some(
-                    div()
-                        .w_full()
-                        .text_sm()
-                        .child(markdown::body(&self.document(message), &drawing, cx))
-                        .into_any_element(),
-                )
+                let body = div()
+                    .w_full()
+                    .text_sm()
+                    .child(markdown::body(&self.document(message), &drawing, cx))
+                    .into_any_element();
+                Some(match message.kind {
+                    MessageKind::Warning => {
+                        crate::manage::warning::framed(message, &self.sync, body, cx)
+                    }
+                    MessageKind::Standard
+                    | MessageKind::Poll
+                    | MessageKind::PollClosed
+                    | MessageKind::Command
+                    | MessageKind::ThreadEcho
+                    | MessageKind::Call
+                    | MessageKind::MissedCall
+                    | MessageKind::MemberJoined
+                    | MessageKind::CommunityGrew => body,
+                })
             }
         };
         let column = self.metrics.map_or(f32::MAX, |metrics| metrics.body);
@@ -1266,7 +1292,21 @@ impl Conversation {
                                 h_flex()
                                     .gap_2()
                                     .items_baseline()
-                                    .child(div().text_sm().font_semibold().child(author))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .when_some(
+                                                crate::manage::colors::name_color(
+                                                    &self.sync,
+                                                    message.author,
+                                                    community,
+                                                    cx,
+                                                ),
+                                                |name, color| name.text_color(color),
+                                            )
+                                            .child(author),
+                                    )
                                     .child(
                                         div()
                                             .text_xs()

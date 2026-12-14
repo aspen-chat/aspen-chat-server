@@ -2,10 +2,10 @@
 //! what each change leaves on the deployment and saving a PNG of each state:
 //! `cargo run -p aspen_gpui --example moderation -- http://127.0.0.1:19200 <directory>`.
 //! Registers three accounts, the community's owner and two members who hold no role, shows the
-//! first member's window offers none of the owner's controls, and then has the owner use the
-//! community's settings: renaming it, colouring a role and giving it a permission, giving the
-//! member that role, banning them and lifting the ban, and banning the second member by when they
-//! joined. The deployment must allow registration without an invite. A development build only,
+//! first member's window offers none of the owner's controls and reports the owner's message
+//! from its menu, and then has the owner use the community's settings: renaming it, colouring a
+//! role and giving it a permission, giving the member that role, banning them and lifting the
+//! ban, and banning the second member by when they joined. The deployment must allow registration without an invite. A development build only,
 //! since the address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
@@ -17,7 +17,7 @@ mod support;
 
 use aspen_client_api::ProblemCode;
 use aspen_client_api::operations;
-use aspen_client_api::operations::GetCommunityQuery;
+use aspen_client_api::operations::{CreateMessageAnswer, GetCommunityQuery};
 use aspen_client_api::{CommunityInclude, Included};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
@@ -25,6 +25,7 @@ use aspen_client_io::Io;
 use aspen_wire::message_enum::{Channel, Role as CommunityRole};
 use aspen_wire::notification_setting::NotificationLevel;
 use aspen_wire::permissions::{Permission, Permissions, from_names};
+use aspen_wire::report::BuiltinCategory;
 use aspen_wire::{CategoryId, ChannelId, CommunityId, RoleId, UserId};
 use futures::executor::block_on;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
@@ -33,7 +34,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
-use support::drive::{click, click_label, linger, save, sign_in, type_into};
+use support::drive::{click, click_label, hover_newest, linger, save, sign_in, type_into};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -306,6 +307,7 @@ fn main() {
         .unwrap();
     withheld_from_a_member(&mut cx, guest, &directory);
     settings_withheld_from_a_member(&mut cx, guest, &owner_name, &directory);
+    reporting(&mut cx, guest, &owner, &member, &seeds, &directory);
 
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
@@ -407,6 +409,74 @@ fn settings_withheld_from_a_member(
         ],
     );
     press(cx, window, "escape");
+}
+
+/// The member reports the owner's newest message from its menu, as spam with a word of their
+/// own, and the deployment then refuses the same report again as already made.
+fn reporting(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    member: &Client,
+    seeds: &Seeds,
+    directory: &Path,
+) {
+    let general = channel_named(&held(owner, seeds.community), "general")
+        .expect("general")
+        .id;
+    let message = match block_on(owner.call(operations::create_message(
+        &general,
+        &request(json!({ "content": "Cheap watches, today only" })),
+    )))
+    .expect("posting")
+    {
+        CreateMessageAnswer::Status201(message) => message.id,
+        CreateMessageAnswer::Status202(_) => panic!("the message was held"),
+    };
+    let spam = block_on(member.call(operations::list_report_categories()))
+        .expect("reading the report categories")
+        .data
+        .into_iter()
+        .find(|category| category.builtin == Some(BuiltinCategory::Spam))
+        .expect("the spam category");
+
+    let row = window_row(cx, window, "general");
+    cx.update_window(window, |_, window, cx| click(window, &row, cx))
+        .unwrap();
+    shows(cx, window, &tr::message_placeholder("general"));
+    linger(cx, window, Duration::from_millis(500));
+    hover_newest(cx, window, "general");
+    press_label(cx, window, &tr::more_message_actions());
+    shows(cx, window, &tr::reports::report_message());
+    save(cx, window, directory, "report-menu");
+    click_label(cx, window, &tr::reports::report_message());
+    press_label(cx, window, &tr::reports::category_label());
+    press_label(cx, window, &spam.name);
+    type_into(
+        cx,
+        window,
+        &tr::reports::explanation_label(),
+        "Selling watches",
+    );
+    linger(cx, window, Duration::from_millis(200));
+    save(cx, window, directory, "report");
+    click_label(cx, window, &tr::reports::send());
+    settle(cx, window, "the report sent", |window| {
+        window.try_find_by_label(&tr::reports::send()).is_none()
+    });
+    save(cx, window, directory, "reported");
+
+    let again = block_on(member.call(operations::report_message(
+        &message,
+        &request(json!({ "category": spam.id })),
+    )));
+    match again {
+        Err(error) => assert!(
+            error.is(ProblemCode::AlreadyReported),
+            "a second report was refused otherwise: {error}"
+        ),
+        Ok(_) => panic!("the deployment holds no report of the message"),
+    }
 }
 
 /// Community settings' overview, renaming the community, and its layout.

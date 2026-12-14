@@ -7,11 +7,12 @@
 
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::manage::colors::{drawn, hue_color};
 use crate::manage::{failed, hint};
 use crate::theme::{Look, Scheme};
 use aspen_client_core::community_settings::{PermissionGroup, permission_hint, permission_name};
 use aspen_client_core::i18n::tr;
-use aspen_client_core::name_colors::{Rgb, hue_colors};
+use aspen_client_core::name_colors::hue_colors;
 use aspen_client_core::sync::Sync;
 use aspen_wire::message_enum::Role;
 use aspen_wire::message_enum::request::RoleUpdateRequest;
@@ -46,10 +47,6 @@ impl Draft {
             hoist: role.hoist,
         }
     }
-}
-
-fn color(rgb: Rgb) -> Hsla {
-    gpui_kit::rgb(rgb.packed()).into()
 }
 
 pub struct Roles {
@@ -282,7 +279,7 @@ impl Roles {
                         .size_3()
                         .flex_none()
                         .rounded_full()
-                        .bg(color(hue_colors(i32::from(hue)).light))
+                        .bg(hue_color(hue, cx))
                 });
                 h_flex()
                     .id(SharedString::from(format!("role-{}", id.0)))
@@ -457,7 +454,7 @@ impl Roles {
                                             .border_1()
                                             .border_color(tokens.line)
                                             .bg(tokens.surface_raised)
-                                            .text_color(color(rgb))
+                                            .text_color(drawn(rgb))
                                             .child(sample.clone())
                                     },
                                 ),

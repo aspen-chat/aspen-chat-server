@@ -8,6 +8,7 @@
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::bans::{ban_terms_line, open_ban, open_bulk_ban};
+use crate::manage::colors::{name_color, role_color};
 use crate::manage::search::{MemberSearch, Offered};
 use crate::manage::{failed, hint, labelled};
 use crate::replies::person_name;
@@ -27,6 +28,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -239,13 +241,14 @@ impl Members {
             .iter()
             .filter(|role| !role.everyone && held.contains(&role.id))
             .map(|role| {
+                let colored = role_color(&self.sync, role.hue, cx);
                 div()
                     .px_2()
                     .rounded_full()
                     .border_1()
-                    .border_color(theme.border)
+                    .border_color(colored.unwrap_or(theme.border))
                     .text_xs()
-                    .text_color(theme.muted_foreground)
+                    .text_color(colored.unwrap_or(theme.muted_foreground))
                     .child(role.name.clone())
             });
         let pending = self.pending.contains(&user);
@@ -380,6 +383,10 @@ impl Members {
                                 .min_w_0()
                                 .truncate()
                                 .font_weight(FontWeight::MEDIUM)
+                                .when_some(
+                                    name_color(&self.sync, user, Some(self.community), cx),
+                                    |name, color| name.text_color(color),
+                                )
                                 .child(shown),
                         )
                         .children(owner.then(|| {

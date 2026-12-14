@@ -41,7 +41,7 @@ pub fn avatar(
     icon: Option<IconId>,
     size: AvatarSize,
     sync: &Sync,
-    cx: &mut App,
+    cx: &App,
 ) -> AnyElement {
     let (size, text) = size.measures();
     let tokens = cx.tokens();

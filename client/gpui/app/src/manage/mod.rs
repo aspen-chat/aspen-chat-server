@@ -6,10 +6,13 @@
 pub mod access;
 pub mod add;
 pub mod bans;
+pub mod colors;
 pub mod menus;
 pub mod picker;
+pub mod report;
 pub mod search;
 pub mod settings;
+pub mod warning;
 
 use crate::failure::{failure_text, say_failure};
 use aspen_client_core::net::Error;

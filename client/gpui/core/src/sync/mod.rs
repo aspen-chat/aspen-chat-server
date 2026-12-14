@@ -261,6 +261,8 @@ struct State {
     frequent_emoji_loads: HashMap<Option<CommunityId>, Load>,
     poll_loads: HashSet<PollId>,
     attachment_loads: HashSet<AttachmentId>,
+    /// The warnings whose warned message is being read.
+    warned_loads: HashSet<MessageId>,
 }
 
 impl Default for State {
@@ -311,6 +313,7 @@ impl Default for State {
             frequent_emoji_loads: HashMap::new(),
             poll_loads: HashSet::new(),
             attachment_loads: HashSet::new(),
+            warned_loads: HashSet::new(),
         }
     }
 }

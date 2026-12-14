@@ -18,7 +18,7 @@
 
 mod attaching;
 mod completions;
-mod describe;
+pub(crate) mod describe;
 mod emoji_completion;
 mod emoticons;
 mod held;

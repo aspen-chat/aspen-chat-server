@@ -730,6 +730,7 @@ dependencies = [
  "mime_guess",
  "serde",
  "serde_json",
+ "strum",
  "ttf-parser",
  "url",
  "uuid",
