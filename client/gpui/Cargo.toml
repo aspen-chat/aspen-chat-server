@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["api", "core", "io", "app", "desktop", "web", "markup"]
+members = ["api", "core", "io", "app", "desktop", "web", "android", "markup"]
+# Each fork is a workspace of its own (`forks/README.md`), even where a member names one by path.
+exclude = ["forks"]
 
 [workspace.package]
 edition = "2024"

@@ -9,11 +9,11 @@ use std::{
 };
 
 use android_activity::AndroidAppWaker;
-use gpui::{
-    PlatformDispatcher, Priority, RunnableVariant, profiler,
-    queue::{PriorityQueueReceiver, PriorityQueueSender},
-};
+use gpui::{PlatformDispatcher, Priority, RunnableVariant, profiler};
 use parking_lot::{Condvar, Mutex};
+
+// Aspen fork: the queue is this crate's copy of GPUI's (`crate::queue`), not `gpui::queue`.
+use crate::queue::{PriorityQueueReceiver, PriorityQueueSender};
 
 /// A phone has few big cores; GPUI's background work is light there.
 const MIN_THREADS: usize = 2;

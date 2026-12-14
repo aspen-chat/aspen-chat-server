@@ -20,10 +20,12 @@ use gpui::{
     CursorStyle, DummyKeyboardMapper, ForegroundExecutor, GestureTuning, Keymap, Menu, MenuItem,
     PathPromptOptions, Platform, PlatformDisplay, PlatformGestures, PlatformKeyboardLayout,
     PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, RunnableVariant, ScrollPhysics,
-    Task, ThermalState, WindowAppearance, WindowParams, queue::PriorityQueueReceiver,
+    Task, ThermalState, WindowAppearance, WindowParams,
 };
 use gpui_renderer_wgpu::CosmicTextSystem;
 
+// Aspen fork: the queue is this crate's copy of GPUI's (`crate::queue`), not `gpui::queue`.
+use crate::queue::PriorityQueueReceiver;
 use crate::{
     callback_slot::CallbackSlot,
     clipboard,
@@ -95,8 +97,11 @@ impl AndroidPlatform {
     fn new(app: AndroidApp) -> Self {
         let (dispatcher, main_receiver) = AndroidDispatcher::new(app.create_waker());
         let dispatcher = Arc::new(dispatcher);
+        // Aspen fork: our renderer's constructor also takes the locale, which picks among a
+        // script's faces when falling back (Han in Japanese, Korean, or Chinese).
         let text_system = Arc::new(CosmicTextSystem::new_with_font_dirs(
             SYSTEM_UI_FONT,
+            system_locale(&app),
             &[SYSTEM_FONTS],
         ));
         Self(Rc::new(PlatformState {
@@ -114,6 +119,16 @@ impl AndroidPlatform {
             on_lifecycle: CallbackSlot::default(),
             on_memory_warning: CallbackSlot::default(),
         }))
+    }
+}
+
+// Aspen fork: the activity's locale as a BCP 47 tag (`ja-JP`), English when it names none.
+fn system_locale(app: &AndroidApp) -> String {
+    let config = app.config();
+    match (config.language(), config.country()) {
+        (Some(language), Some(country)) => format!("{language}-{country}"),
+        (Some(language), None) => language,
+        (None, _) => "en-US".to_string(),
     }
 }
 

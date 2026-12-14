@@ -16,16 +16,18 @@ base64 = "0.22"
 # The device's time zone, for showing times as its clock does.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chacha20poly1305 = { version = "0.10.1", features = ["std"] }
-directories = "6"
 fastrand = "2"
 keyring-core = "1.1"
 reqwest = { version = "0.13.2", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "system-proxy"] }
 # The provider reqwest's `rustls` uses, so the event stream trusts what requests do.
 rustls = { version = "0.23.26", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
-rustls-platform-verifier = "0.6.2"
+rustls-platform-verifier = "0.7.1"
 serde_json = "1"
 tokio = { version = "1.44.2", features = ["rt-multi-thread", "time", "net"] }
 tokio-tungstenite = { version = "0.28.0", features = ["rustls-tls-native-roots"] }
+
+[target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
+directories = "6"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-crypto-rust"] }
@@ -38,6 +40,12 @@ apple-native-keyring-store = { version = "1.0.3", features = ["protected"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = "1.1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2.0.0"
+# What hands `rustls-platform-verifier` the app's context: its version of `jni`.
+jni = { version = "0.22.4", default-features = false }
+ndk-context = "0.1"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys = "0.3"

@@ -73,6 +73,11 @@ mod java;
 mod keys;
 #[cfg(target_os = "android")]
 mod platform;
+// Aspen fork: GPUI 0.3.0's priority queue, which it compiles only for desktop and the web. It is
+// kept whole, so what of it only GPUI's other dispatchers use (`spin_send`) goes unused here.
+#[cfg(any(target_os = "android", test))]
+#[allow(dead_code)]
+mod queue;
 #[cfg(target_os = "android")]
 mod raw_window;
 #[cfg(target_os = "android")]
