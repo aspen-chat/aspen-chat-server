@@ -84,7 +84,12 @@ struct Inner {
     earning: RefCell<Option<Shared<LocalBoxFuture<'static, Earning>>>>,
     /// The deployment's limits as its profile last gave them.
     limits: Cell<Option<Limits>>,
+    /// The read of the deployment's profile in flight, shared so that callers at once send one
+    /// request.
+    profile_read: RefCell<Option<ProfileRead>>,
 }
+
+type ProfileRead = Shared<LocalBoxFuture<'static, Result<DeploymentProfile, Error>>>;
 
 /// How earning a device credential ended. `Failed` holds the answer to the step that failed,
 /// which callers are given in place of the refusal that sent them to earn one: it says what went
@@ -138,6 +143,7 @@ impl Client {
             refreshing: RefCell::default(),
             earning: RefCell::default(),
             limits: Cell::default(),
+            profile_read: RefCell::default(),
         })))
     }
 
@@ -248,11 +254,28 @@ impl Client {
     }
 
     /// How the deployment presents itself, with the limits on what its requests may carry,
-    /// which are kept ([`Client::known_limits`]). Needs no session.
+    /// which are kept ([`Client::known_limits`]). Needs no session, nor a device credential, so
+    /// it never waits on a device puzzle. Callers while a read is in flight share it.
     pub async fn deployment_profile(&self) -> Result<DeploymentProfile, Error> {
-        let profile = self.call(operations::get_deployment_profile()).await?;
-        self.0.limits.set(Some(profile.limits));
-        Ok(profile)
+        let existing = self.0.profile_read.borrow().clone();
+        let read = match existing {
+            Some(read) => read,
+            None => {
+                let client = self.clone();
+                let read = async move {
+                    let read = client.call(operations::get_deployment_profile()).await;
+                    client.0.profile_read.borrow_mut().take();
+                    let profile = read?;
+                    client.0.limits.set(Some(profile.limits));
+                    Ok(profile)
+                }
+                .boxed_local()
+                .shared();
+                *self.0.profile_read.borrow_mut() = Some(read.clone());
+                read
+            }
+        };
+        read.await
     }
 
     /// The deployment's limits as its profile last gave them; `None` before any read of it has

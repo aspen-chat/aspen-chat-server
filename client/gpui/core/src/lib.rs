@@ -7,11 +7,13 @@ pub mod emoji;
 pub mod groups;
 pub mod i18n;
 pub mod identity;
+pub mod layout;
 pub mod mana;
 pub mod message_actions;
 pub mod net;
 pub mod new_messages;
 pub mod notify_rules;
+pub mod signed_out;
 pub mod store;
 pub mod sync;
 #[cfg(test)]

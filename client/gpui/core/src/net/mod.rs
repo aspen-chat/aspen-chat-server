@@ -26,7 +26,7 @@ pub use device::{
     DEVICE_HEADER, DeviceCredentialStore, MAX_PUZZLE_BITS, MemoryDeviceCredentialStore,
     PUZZLE_TIME_LIMIT, PuzzleRefusal, PuzzleSolver, RENEWAL_HEADER, SlicedSolver,
 };
-pub use problem::{Code, Error, Problem};
+pub use problem::{Code, Error, Problem, failure_text};
 pub use session::{MemorySessionStore, Session, SessionStore};
 pub use storage::{
     MemoryStorage, SERVER_URL_KEY, Storage, StorageDeviceCredentialStore, StorageSessionStore,
@@ -164,6 +164,18 @@ pub fn normalize_server_url(
         return Err(ServerAddressError::Insecure);
     }
     Ok(url.origin().ascii_serialization())
+}
+
+/// The host and port an address names, as people read it: `chat.example.org:8443`, or the
+/// address itself when it is no URL. The TypeScript client's `new URL(server).host`.
+pub fn host_of(address: &str) -> String {
+    url::Url::parse(address)
+        .ok()
+        .filter(|url| url.has_host())
+        .map_or_else(
+            || address.to_owned(),
+            |url| url[url::Position::BeforeHost..url::Position::AfterPort].to_owned(),
+        )
 }
 
 fn is_loopback(host: url::Host<&str>) -> bool {

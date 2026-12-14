@@ -141,3 +141,20 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// What a failed request to the deployment at `server` says to the person who made it: a refusal
+/// in the deployment's own words, and a deployment that never answered (or whose device puzzle
+/// this client gave up on, or that answered as no Aspen deployment does) as unreachable, named by
+/// its host and port, with what to do. The TypeScript client's `failureText`.
+pub fn failure_text(error: &Error, server: &str) -> String {
+    match error {
+        Error::Problem(problem) => problem.detail.clone().unwrap_or(problem.title.clone()),
+        Error::Unreachable { .. }
+        | Error::PuzzleRefused { .. }
+        | Error::Status(_)
+        | Error::Malformed { .. } => {
+            log::warn!("a request to {server} failed: {error}");
+            crate::i18n::tr::server_unreachable(super::host_of(server))
+        }
+    }
+}

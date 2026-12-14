@@ -382,3 +382,75 @@ fn a_typed_address_becomes_an_origin() {
     assert_eq!(normal("", false), Err(ServerAddressError::Invalid));
     assert_eq!(normal("exa mple", false), Err(ServerAddressError::Invalid));
 }
+
+#[test]
+fn a_failure_says_what_went_wrong_in_the_deployments_words_or_names_its_host() {
+    crate::i18n::show(crate::i18n::resolve("en", &[]));
+    let unreachable = Error::Unreachable {
+        server: "https://chat.example.org:8443".into(),
+        cause: "refused".into(),
+    };
+    assert_eq!(
+        failure_text(&unreachable, "https://chat.example.org:8443"),
+        "chat.example.org:8443 couldn't be reached. Check your connection, then try again."
+    );
+    let puzzle = Error::PuzzleRefused {
+        server: "https://chat.example.org".into(),
+        refusal: PuzzleRefusal::TooHard { bits: 40 },
+    };
+    assert_eq!(
+        failure_text(&puzzle, "https://chat.example.org"),
+        "chat.example.org couldn't be reached. Check your connection, then try again."
+    );
+    let refusal = Problem::read(
+        br#"{"code":"rateLimited","title":"Too many requests","detail":"Slow down, then try again in a minute.","status":429}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        failure_text(&Error::Problem(refusal), "https://chat.example.org"),
+        "Slow down, then try again in a minute."
+    );
+    let untold =
+        Problem::read(br#"{"code":"rateLimited","title":"Too many requests","status":429}"#)
+            .unwrap();
+    assert_eq!(
+        failure_text(&Error::Problem(untold), "https://chat.example.org"),
+        "Too many requests"
+    );
+}
+
+#[test]
+fn callers_at_once_share_one_read_of_the_profile_and_later_ones_read_again() {
+    let h = harness(None, Rc::new(Solved(None)), |_| {
+        json(
+            200,
+            serde_json::json!({
+                "displayName": "Gardeners",
+                "icon": null,
+                "webClientUrl": ORIGIN,
+                "limits": aspen_wire::limits::LIMITS,
+            }),
+        )
+    });
+    let (first, second) = futures::executor::block_on(futures::future::join(
+        h.client.deployment_profile(),
+        h.client.deployment_profile(),
+    ));
+    assert_eq!(first.unwrap().display_name.as_deref(), Some("Gardeners"));
+    assert_eq!(second.unwrap().display_name.as_deref(), Some("Gardeners"));
+    assert_eq!(h.script.paths(), vec!["/api/v1/deployment"]);
+    assert_eq!(h.client.known_limits(), Some(aspen_wire::limits::LIMITS));
+    futures::executor::block_on(h.client.deployment_profile()).unwrap();
+    assert_eq!(h.script.paths().len(), 2);
+}
+
+#[test]
+fn a_host_is_named_with_its_port() {
+    assert_eq!(
+        host_of("https://chat.example.org:8443"),
+        "chat.example.org:8443"
+    );
+    assert_eq!(host_of("https://chat.example.org:443/"), "chat.example.org");
+    assert_eq!(host_of("http://[::1]:8000"), "[::1]:8000");
+    assert_eq!(host_of("not an address"), "not an address");
+}
