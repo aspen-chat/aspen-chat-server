@@ -66,7 +66,7 @@ pub struct Seeded {
 
 /// Makes a community owned by `owner`, which `other` joins, whose first text channel holds
 /// their conversation: runs of messages by each in turn, among them long ones, several lines,
-/// right-to-left and CJK text, and Markdown.
+/// right-to-left and CJK text, and Markdown, the last of them with reactions.
 pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded {
     let owner = signed_in(io, origin, owner);
     let other = signed_in(io, origin, other);
@@ -137,10 +137,13 @@ pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded
             CreateMessageAnswer::Status202(_) => panic!("message {n} was held"),
         }
     }
-    Seeded {
-        channel,
-        newest: newest.expect("a message was posted"),
+    let newest = newest.expect("a message was posted");
+    // Reactions on the last message: one both share, and one only the other gave, for the owner
+    // to add theirs to.
+    for (who, emoji) in [(&owner, "👍"), (&other, "👍"), (&other, "🚀")] {
+        block_on(who.call(operations::add_reaction(&newest, &emoji.to_owned()))).expect("reacting");
     }
+    Seeded { channel, newest }
 }
 
 /// How far `name` has read `channel`, as the deployment holds it.

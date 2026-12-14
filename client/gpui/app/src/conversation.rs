@@ -3,6 +3,7 @@
 
 use crate::failure::failure_text;
 use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
+use crate::reactions::Chips;
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::identity::shown_name;
@@ -13,6 +14,7 @@ use aspen_client_io::Io;
 use aspen_client_markup::{Document, KnownHosts, LinkTarget};
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
+use aspen_wire::permissions::Permissions;
 use aspen_wire::{ChannelId, MessageId};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
@@ -495,11 +497,27 @@ impl Conversation {
             revealed: &self.revealed,
             on_click: self.on_click.clone(),
         };
-        let body = div().w_full().text_sm().min_w_0().child(markdown::body(
-            &self.document(message),
-            &drawing,
-            cx,
-        ));
+        let can_react = store
+            .channel_access(self.channel)
+            .contains(Permissions::ADD_REACTIONS);
+        let body = v_flex()
+            .w_full()
+            .min_w_0()
+            .child(div().w_full().text_sm().child(markdown::body(
+                &self.document(message),
+                &drawing,
+                cx,
+            )))
+            .children(
+                Chips {
+                    message: message.id,
+                    store: &store,
+                    community,
+                    can_react,
+                    sync: &self.sync,
+                }
+                .draw(),
+            );
         if self.continuing.contains(&message.id) {
             return div()
                 .pl(BESIDE_COLUMN)

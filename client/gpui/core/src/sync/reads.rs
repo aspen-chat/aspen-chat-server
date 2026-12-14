@@ -9,6 +9,7 @@ use aspen_client_api::operations::{
 use aspen_client_api::{CommunityInclude, HeldMessage, Included, MessageInclude, ReadStateUpdate};
 use aspen_wire::message_enum::Message;
 use aspen_wire::message_enum::request::MessageCreateRequest;
+use aspen_wire::message_enum::server_event::{ReactEvent, ServerEvent};
 use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use futures::FutureExt;
 use futures::future::{AbortHandle, Abortable, LocalBoxFuture};
@@ -541,6 +542,37 @@ impl Sync {
                 }
             });
         }
+    }
+
+    /// Adds the caller's reaction. The store takes it at once, so the chip answers without
+    /// waiting for the event, which then changes nothing.
+    pub async fn add_reaction(&self, message: MessageId, emoji: String) -> Result<(), Error> {
+        let react = self
+            .0
+            .client
+            .call(ops::add_reaction(&message, &emoji))
+            .await?;
+        self.write(|store| store.apply_event(ServerEvent::React(ReactEvent::Create(react))));
+        Ok(())
+    }
+
+    /// Takes the caller's reaction off, dropping it from the store at once.
+    pub async fn remove_reaction(&self, message: MessageId, emoji: String) -> Result<(), Error> {
+        let me = self.store().my_user_id();
+        self.0
+            .client
+            .call(ops::remove_reaction(&message, &emoji))
+            .await?;
+        if let Some(user_id) = me {
+            self.write(|store| {
+                store.apply_event(ServerEvent::React(ReactEvent::Delete {
+                    message_id: message,
+                    emoji,
+                    user_id,
+                }))
+            });
+        }
+        Ok(())
     }
 
     /// Lets `channel` be read again though it was marked unread: a view showing it calls this

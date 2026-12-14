@@ -6,6 +6,7 @@ mod failure;
 pub mod fonts;
 mod home;
 mod markdown;
+mod reactions;
 mod root;
 mod saved;
 mod sign_in;

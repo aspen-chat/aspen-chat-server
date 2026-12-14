@@ -104,6 +104,14 @@ fn main() {
         "the channel is read to the newest message on screen"
     );
 
+    click_label(&mut cx, window, &tr::react_with("🚀"));
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::you_reacted_with("🚀"))
+            .is_some()
+    });
+    save(&mut cx, window, &directory, "reacted");
+
     type_into(
         &mut cx,
         window,
