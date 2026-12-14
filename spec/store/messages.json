@@ -1906,6 +1906,113 @@
           }
         }
       ]
+    },
+    {
+      "name": "an attachment no longer shown is forgotten with its message",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "ingest": {
+            "included": {"attachments": [{"$attachment": {"id": "abababab-abab-7bab-8bab-000000000001"}}]}
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002",
+                  "attachments": ["abababab-abab-7bab-8bab-000000000001"]
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {"subscribe": {"attachment": "abababab-abab-7bab-8bab-000000000001"}},
+        {"subscribe": {"attachment": "abababab-abab-7bab-8bab-000000000001"}},
+        {"unsubscribe": {"attachment": "abababab-abab-7bab-8bab-000000000001"}},
+        {
+          "event": {"serverEvent": "message", "type": "delete", "id": "01900000-0000-7000-8000-000000000001"}
+        },
+        {
+          "expect": {
+            "query": "attachment",
+            "args": ["abababab-abab-7bab-8bab-000000000001"],
+            "has": {"id": "abababab-abab-7bab-8bab-000000000001"}
+          }
+        },
+        {"subscribe": {"attachment": "abababab-abab-7bab-8bab-000000000002"}},
+        {"unsubscribe": {"attachment": "abababab-abab-7bab-8bab-000000000002"}},
+        {
+          "ingest": {
+            "included": {"attachments": [{"$attachment": {"id": "abababab-abab-7bab-8bab-000000000002"}}]}
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000002",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002",
+                  "attachments": ["abababab-abab-7bab-8bab-000000000002"]
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {
+          "event": {"serverEvent": "message", "type": "delete", "id": "01900000-0000-7000-8000-000000000002"}
+        },
+        {
+          "expect": {"query": "attachment", "args": ["abababab-abab-7bab-8bab-000000000002"], "is": null}
+        }
+      ]
     }
   ]
 }

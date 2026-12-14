@@ -1,6 +1,6 @@
-//! The store's bounds, which take thousands of records to reach: the shared vectors in
-//! `spec/store/` hold every behaviour a few records show, and these what only a long session
-//! does.
+//! The store's bounds, which take thousands of records to reach, and the answers the shared
+//! vectors in `spec/store/` leave out: the vectors hold every other behaviour a few records show,
+//! and these what only a long session does.
 
 use super::*;
 use aspen_client_api::{Included, ReadState};
@@ -176,6 +176,28 @@ fn loose_messages_past_their_cap_go_but_none_shown() {
     assert!(store.message(mid(1)).is_some(), "the shown message stays");
     assert!(store.message(mid(2)).is_none(), "the oldest unshown goes");
     assert!(store.message(mid(LOOSE_MESSAGES_MAX + 50)).is_some());
+}
+
+#[test]
+fn a_username_shared_but_for_case_finds_whoever_wrote_it_so_and_no_one_else() {
+    let (mut store, _) = store();
+    let named = |n: usize, name: &str| {
+        let mut record = user(n);
+        record.name = name.to_owned();
+        record
+    };
+    store.ingest(
+        Included {
+            users: Some(vec![named(2, "Kate"), named(3, "kate"), named(4, "Ana")]),
+            ..Included::default()
+        },
+        None,
+    );
+    let found = |store: &RecordStore, name: &str| store.user_named(name).map(|user| user.id);
+    assert_eq!(found(&store, "Kate"), Some(uid(2)));
+    assert_eq!(found(&store, "kate"), Some(uid(3)));
+    assert_eq!(found(&store, "KATE"), None, "two names match ignoring case");
+    assert_eq!(found(&store, "ANA"), Some(uid(4)));
 }
 
 #[test]
