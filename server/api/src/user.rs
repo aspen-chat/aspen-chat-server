@@ -242,6 +242,7 @@ pub struct ChangePasswordRequest {
     /// it out, and sets its first password with a recently verified session instead.
     #[serde(default)]
     pub old_password: Option<String>,
+    /// The password to set, which must meet the deployment's password requirements.
     pub new_password: String,
 }
 
@@ -319,6 +320,8 @@ pub fn not_your_account(e: app::Error) -> ApiError {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserPreferences {
+    /// The preferences, at most 16 KiB of JSON, keyed as the client chose.
+    // `app::preferences::MAX_PREFERENCES_BYTES`.
     #[schema(value_type = HashMap<String, serde_json::Value>)]
     pub values: serde_json::Map<String, serde_json::Value>,
     /// When they were last written; absent until the user has written any.
@@ -401,7 +404,8 @@ pub const STATUS_QUERY_LIMIT: usize = 100;
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct StatusesQuery {
-    /// Comma-separated user ids, at most `STATUS_QUERY_LIMIT` of them.
+    /// Comma-separated user ids, at most 100 of them.
+    // `STATUS_QUERY_LIMIT`.
     pub ids: String,
 }
 

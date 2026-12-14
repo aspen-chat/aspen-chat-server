@@ -21,9 +21,13 @@ use utoipa::ToSchema;
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationSetting {
+    /// The community the setting is for; `null` when it is a category's or a channel's.
     pub community: Option<CommunityId>,
+    /// The category the setting is for; `null` when it is a community's or a channel's.
     pub category: Option<CategoryId>,
+    /// The channel the setting is for; `null` when it is a community's or a category's.
     pub channel: Option<ChannelId>,
+    /// What the caller wants to be told of there.
     pub level: NotificationLevel,
 }
 
@@ -41,6 +45,7 @@ impl From<app::notification_setting::NotificationSetting> for NotificationSettin
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationSettingRequest {
+    /// What the caller wants to be told of there.
     pub level: NotificationLevel,
 }
 

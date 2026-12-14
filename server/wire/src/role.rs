@@ -17,7 +17,10 @@ use crate::permissions::Permission;
 )]
 #[serde(rename_all = "camelCase")]
 pub struct RoleOverride {
+    /// The role, of the channel's community.
     pub role: RoleId,
+    /// The permissions it allows in the channel, whatever the role grants.
     pub allow: Vec<Permission>,
+    /// The permissions it denies in the channel, whatever the role grants.
     pub deny: Vec<Permission>,
 }

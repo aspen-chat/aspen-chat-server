@@ -27,6 +27,7 @@
       "minimum": 0
     },
     "author": {
+      "description": "Who wrote it, as administrators are shown it; absent for no one named.",
       "type": [
         "string",
         "null"
@@ -60,6 +61,7 @@
       "type": "string"
     },
     "homepage": {
+      "description": "Where to read about it, a URL; absent for none.",
       "type": [
         "string",
         "null"
@@ -189,6 +191,7 @@
           "type": "string"
         },
         "value": {
+          "description": "What the setting holds when it is chosen.",
           "type": "string"
         }
       },
@@ -264,15 +267,9 @@
         "intercept": {
           "description": "The records it decides before they are saved, and what happens when it fails to.",
           "type": "object",
-          "properties": {
-            "message.create": {
-              "$ref": "#/$defs/InterceptPolicy"
-            },
-            "message.edit": {
-              "$ref": "#/$defs/InterceptPolicy"
-            }
+          "additionalProperties": {
+            "$ref": "#/$defs/InterceptPolicy"
           },
-          "additionalProperties": false,
           "default": {}
         },
         "observe": {
@@ -291,6 +288,7 @@
       "type": "object",
       "properties": {
         "failure": {
+          "description": "What becomes of the record when the plugin fails to decide it in time.",
           "$ref": "#/$defs/Failure"
         }
       },
@@ -340,6 +338,7 @@
           "type": "string"
         },
         "descriptions": {
+          "description": "The description in other languages, by BCP 47 tag, as a command's `descriptions` are.",
           "type": "object",
           "additionalProperties": {
             "type": "string"
@@ -643,6 +642,7 @@
           "type": "object",
           "properties": {
             "max": {
+              "description": "The most the value may be; absent for no bound.",
               "type": [
                 "integer",
                 "null"
@@ -650,6 +650,7 @@
               "format": "int64"
             },
             "min": {
+              "description": "The least the value may be; absent for no bound.",
               "type": [
                 "integer",
                 "null"
@@ -670,6 +671,7 @@
           "type": "object",
           "properties": {
             "maxLength": {
+              "description": "The longest the value may be, in characters; absent for 1,000. Never more than\n20,000.",
               "type": [
                 "integer",
                 "null"
@@ -691,6 +693,7 @@
           "type": "object",
           "properties": {
             "maxLength": {
+              "description": "The longest the value may be, in characters; absent for 1,000. Never more than\n20,000.",
               "type": [
                 "integer",
                 "null"
@@ -712,6 +715,7 @@
           "type": "object",
           "properties": {
             "maxItems": {
+              "description": "The most entries the value may have; absent for 100. Never more than 5,000.",
               "type": [
                 "integer",
                 "null"
@@ -733,6 +737,7 @@
           "type": "object",
           "properties": {
             "options": {
+              "description": "The options, in the order offered.",
               "type": "array",
               "items": {
                 "$ref": "#/$defs/ChoiceOption"
@@ -766,6 +771,7 @@
           "type": "object",
           "properties": {
             "maxItems": {
+              "description": "The most entries the value may have; absent for 100. Never more than 5,000.",
               "type": [
                 "integer",
                 "null"
@@ -800,6 +806,7 @@
           "type": "object",
           "properties": {
             "maxItems": {
+              "description": "The most entries the value may have; absent for 100. Never more than 5,000.",
               "type": [
                 "integer",
                 "null"

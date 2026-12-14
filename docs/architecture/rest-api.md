@@ -152,6 +152,13 @@ Every handler carries a `#[utoipa::path]` with a `tag` (the `api::TAG_*` constan
 error status with `body = Problem`. The generated client's typed error handling is only as good as
 these declarations.
 
+Every property of every schema, in the OpenAPI document and the JSON Schemas, has a description
+written for the people who call the API (`///`); pointers into the server's code go in `//` comments
+beside it, and `api::schema`'s `every_schema_property_is_described` fails on a property without one
+or a description that names server code. A request's limits are schema keywords (`maxLength`,
+`maxItems`, and their minimums), set from the constants the server enforces by
+`api::schema::limits`.
+
 ## Absence means something
 
 A response never leaves a field out to save bytes. A field the server always writes, `null` or a

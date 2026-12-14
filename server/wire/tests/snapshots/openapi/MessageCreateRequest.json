@@ -8,28 +8,33 @@
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/AttachmentId"
-      }
+      },
+      "description": "Its files, uploads of the poster's, in the order shown; none when a create request\nleaves it out. An edit changes no file, though its author or a holder of Manage\nmessages may take one off (`DELETE /messages/{message}/attachments/{attachment}`),\nannounced by the message's `update`."
     },
     "awaitUploads": {
       "type": [
         "boolean",
         "null"
-      ]
+      ],
+      "description": "The sending client shows a message not yet sent while its files upload, so\n`attachments` may name uploads of the caller's not yet confirmed: the server then\nholds the message, answering `202 Accepted` with it, and posts it once each has been\nconfirmed. Without it an attachment not yet confirmed is refused."
     },
     "content": {
-      "type": "string"
+      "type": "string",
+      "description": "Its text, in Markdown, counted as Unicode scalar values."
     },
     "echoToParent": {
       "type": [
         "boolean",
         "null"
-      ]
+      ],
+      "description": "On a reply posted to a thread, also show it in the thread's parent channel, as a\n`threadEcho` message there; off when absent."
     },
     "mayHold": {
       "type": [
         "boolean",
         "null"
-      ]
+      ],
+      "description": "The sending client shows a message waiting until it is posted, so the server may hold\nit while one of its attachments' previews is being made, answering `202 Accepted`\nwith the held message; without it the message is posted at once."
     },
     "replyTo": {
       "oneOf": [
@@ -37,7 +42,8 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/MessageId"
+          "$ref": "#/components/schemas/MessageId",
+          "description": "The message this one replies to, which clients show above it: one that was live and\nin the same channel when this was posted, threads being channels of their own; `null`\nfor none. It stays named once that message is deleted; what each reader finds there\nis read with `include=linked`, as for `linkedMessages`."
         }
       ]
     },
@@ -45,7 +51,8 @@
       "type": [
         "boolean",
         "null"
-      ]
+      ],
+      "description": "With `replyTo`, whether this tags the author of the message it replies to, as `<@id>`\nin its text would, with the same permission; true when absent. An edit that tags\nafresh keeps it."
     }
   }
 }

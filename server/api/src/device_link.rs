@@ -142,6 +142,7 @@ pub async fn start_device_link(
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceLinkScan {
+    /// Which side started the link, and so what this device confirms next.
     pub kind: DeviceLinkKind,
     /// For a `request`: the name the device asking to sign in gave itself, to confirm.
     pub device_name: Option<String>,
@@ -400,9 +401,13 @@ pub struct DeviceLinkClaimRequest {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceLinkAccount {
+    /// The account's id.
     pub user_id: UserId,
+    /// Its username.
     pub user_name: String,
+    /// Its display name; `null` when it has none.
     pub display_name: Option<String>,
+    /// Its profile picture; `null` when it has none.
     pub icon: Option<Icon>,
 }
 
@@ -435,6 +440,7 @@ pub enum DeviceLinkClaim {
     Waiting,
     /// Scanned, and waiting for the signed-in device to confirm.
     Scanned {
+        /// The name this device gave itself, which the signed-in device is asked to confirm.
         #[serde(rename = "deviceName")]
         device_name: String,
     },

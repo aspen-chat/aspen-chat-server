@@ -18,16 +18,19 @@
       "description": "The hue, 0 to 359, that holders' names are drawn in everywhere, over any community\nrole's, when this is the highest role they hold that has one; `null` for none."
     },
     "id": {
-      "$ref": "#/components/schemas/DeploymentRoleId"
+      "$ref": "#/components/schemas/DeploymentRoleId",
+      "description": "The role's id."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "Its name, trimmed, from 1 character."
     },
     "permissions": {
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/DeploymentPermission"
-      }
+      },
+      "description": "The permissions it grants across the deployment."
     },
     "position": {
       "type": "integer",

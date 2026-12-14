@@ -2,11 +2,13 @@
   "type": "object",
   "properties": {
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "Its name, trimmed, from 1 character."
     },
     "sortIndex": {
       "type": "integer",
-      "format": "int32"
+      "format": "int32",
+      "description": "Where it sits in the community, lower first."
     }
   }
 }

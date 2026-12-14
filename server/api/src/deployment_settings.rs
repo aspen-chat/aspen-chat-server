@@ -34,13 +34,15 @@ pub struct DeploymentProfile {
     /// from a deployment that predates it, which sends no mail.
     #[schema(required = false)]
     pub email: EmailPolicy,
-    /// Its channels' mana (`app::mana`), which a channel's settings may lower but not exceed.
-    /// Absent from a deployment that predates it, which has none.
+    /// Its channels' mana, which a channel's settings may lower but not exceed. Absent from a
+    /// deployment that predates it, which has none.
+    // See `app::mana`.
     #[schema(required = false)]
     pub mana: ManaPolicy,
 }
 
-/// What a deployment's channels' mana may be (`app::mana`).
+/// What a deployment's channels' mana may be.
+// See `app::mana`.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ManaPolicy {
@@ -52,7 +54,8 @@ pub struct ManaPolicy {
     pub attachment_cost: u32,
 }
 
-/// What a deployment does with email (`app::email`).
+/// What a deployment does with email.
+// See `app::email`.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EmailPolicy {
@@ -251,23 +254,40 @@ impl DeploymentSettings {
 #[merge_patch]
 #[derive(Debug)]
 pub struct DeploymentSettingsUpdateRequest {
+    /// Whether creating an account takes a registration invite.
     pub registration_invite_required: bool,
+    /// Whether every person's account must have a second factor.
     pub require_two_factor: bool,
+    /// Whether people may make bots. Bots already made keep working either way.
     pub bots_enabled: bool,
-    /// At most 2147483647, as are the other counts.
+    /// The most bots one person may own; at most 2147483647, as are the other counts.
     pub bots_max_per_user: u32,
+    /// How many members a community gains before it is large; 0 for none ever to be.
     pub large_community_members: u32,
+    /// The most custom emoji one community may hold.
     pub custom_emoji_limit: u32,
+    /// How many GiB one person may upload in any 24 hours; 0 sets no limit.
     pub upload_quota_gib: u32,
-    /// At least 1. Channels set above it recharge at it.
+    /// The most mana any channel recharges a second, and the rate of a channel that sets none;
+    /// at least 1. Channels set above it recharge at it.
     pub mana_max_recharge: u32,
-    /// At least 1. Channels set above it hold it.
+    /// The most mana a channel holds where it sets none, and the most it may set; at least 1.
+    /// Channels set above it hold it.
     pub mana_max: u32,
+    /// What an attachment costs, in the mana a glyph costs.
     pub mana_attachment_cost: u32,
+    /// How many days the files of deleted messages are kept for reviewing reports, and as long
+    /// after any report case about them closes; 0 keeps them for good.
     pub evidence_retention_days: u32,
+    /// Whether people may offer files to one another in calls.
     pub file_transfers: bool,
+    /// Whether registering takes an email address; refused where this server sends no mail.
     pub email_required: bool,
+    /// Whether an account must verify its email address before using the deployment; refused
+    /// where this server sends no mail.
     pub email_verification_required: bool,
+    /// Whether the deployment has a newsletter its users may subscribe to; refused where this
+    /// server sends no mail.
     pub newsletter_enabled: bool,
     /// At least 16, and no more than NATS has memory for, or the change is refused with
     /// `validation`; `null` for automatic. The stream is that size before this answers, and

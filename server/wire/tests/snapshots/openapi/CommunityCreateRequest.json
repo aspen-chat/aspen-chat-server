@@ -10,7 +10,8 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/ChannelId"
+          "$ref": "#/components/schemas/ChannelId",
+          "description": "The text channel new members are shown first and their join messages are posted in.\nOnly a holder of Manage community changes it, to a text channel of the community they\nmay view; a new community starts with its first text channel, and when it is deleted\nthe server picks another and announces it. `null` while the community has no text\nchannel; a create request may not name one."
         }
       ]
     },
@@ -20,15 +21,18 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/IconId"
+          "$ref": "#/components/schemas/IconId",
+          "description": "Its picture, an icon uploaded first; `null` for none."
         }
       ]
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "Its name, trimmed, from 1 character."
     },
     "suppressJoinMessages": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether to post no message when someone joins."
     }
   }
 }

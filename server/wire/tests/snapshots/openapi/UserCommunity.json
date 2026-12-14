@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "A member of a community.",
   "required": [
     "community",
     "user",
@@ -9,7 +10,8 @@
   ],
   "properties": {
     "community": {
-      "$ref": "#/components/schemas/CommunityId"
+      "$ref": "#/components/schemas/CommunityId",
+      "description": "The community."
     },
     "nickname": {
       "type": [
@@ -22,7 +24,8 @@
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/RoleId"
-      }
+      },
+      "description": "The roles the member holds besides everyone's."
     },
     "sortIndex": {
       "type": [
@@ -33,7 +36,8 @@
       "description": "Where the community sits in the member's own list, lower first; a new membership goes\nat the end. It is the member's alone: `null` in every record and event anyone else\nreceives. It is never cleared: a request that sends `null` is refused."
     },
     "user": {
-      "$ref": "#/components/schemas/UserId"
+      "$ref": "#/components/schemas/UserId",
+      "description": "The member."
     }
   }
 }

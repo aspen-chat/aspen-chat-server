@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "One role's channel permissions allowed or denied in one channel, over what the role\ngrants across the community.",
   "required": [
     "channel",
     "role",
@@ -11,19 +12,23 @@
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/Permission"
-      }
+      },
+      "description": "The permissions it allows in the channel, whatever the role grants."
     },
     "channel": {
-      "$ref": "#/components/schemas/ChannelId"
+      "$ref": "#/components/schemas/ChannelId",
+      "description": "The channel."
     },
     "deny": {
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/Permission"
-      }
+      },
+      "description": "The permissions it denies in the channel, whatever the role grants."
     },
     "role": {
-      "$ref": "#/components/schemas/RoleId"
+      "$ref": "#/components/schemas/RoleId",
+      "description": "The role."
     }
   }
 }

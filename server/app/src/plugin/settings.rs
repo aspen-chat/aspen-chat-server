@@ -59,32 +59,43 @@ pub enum FieldKind {
     Boolean,
     #[serde(rename_all = "camelCase")]
     Integer {
+        /// The least the value may be; absent for no bound.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         min: Option<i64>,
+        /// The most the value may be; absent for no bound.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max: Option<i64>,
     },
     /// One line of text.
     #[serde(rename_all = "camelCase")]
     Text {
+        /// The longest the value may be, in characters; absent for 1,000. Never more than
+        /// 20,000.
+        // `DEFAULT_MAX_LENGTH` and `MAX_LENGTH`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_length: Option<u32>,
     },
     /// Text of several lines.
     #[serde(rename_all = "camelCase")]
     LongText {
+        /// The longest the value may be, in characters; absent for 1,000. Never more than
+        /// 20,000.
+        // `DEFAULT_MAX_LENGTH` and `MAX_LENGTH`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_length: Option<u32>,
     },
     /// Lines of text, one entry each.
     #[serde(rename_all = "camelCase")]
     TextList {
+        /// The most entries the value may have; absent for 100. Never more than 5,000.
+        // `DEFAULT_MAX_ITEMS` and `MAX_ITEMS`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_items: Option<u32>,
     },
     /// One of `options`.
     #[serde(rename_all = "camelCase")]
     Choice {
+        /// The options, in the order offered.
         options: Vec<ChoiceOption>,
     },
     /// One of the community's roles (community settings only).
@@ -92,6 +103,8 @@ pub enum FieldKind {
     /// Some of the community's roles (community settings only).
     #[serde(rename_all = "camelCase")]
     RoleList {
+        /// The most entries the value may have; absent for 100. Never more than 5,000.
+        // `DEFAULT_MAX_ITEMS` and `MAX_ITEMS`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_items: Option<u32>,
     },
@@ -100,6 +113,8 @@ pub enum FieldKind {
     /// Some of the community's channels (community settings only).
     #[serde(rename_all = "camelCase")]
     ChannelList {
+        /// The most entries the value may have; absent for 100. Never more than 5,000.
+        // `DEFAULT_MAX_ITEMS` and `MAX_ITEMS`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_items: Option<u32>,
     },
@@ -109,6 +124,7 @@ pub enum FieldKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChoiceOption {
+    /// What the setting holds when it is chosen.
     pub value: String,
     /// A key of the plugin's messages naming it.
     pub label: String,

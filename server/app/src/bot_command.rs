@@ -46,6 +46,8 @@ pub const MAX_LIST_BYTES: usize = 64 * 1024;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandList {
+    /// The commands, at most 100.
+    // At most `MAX_COMMANDS`.
     pub commands: Vec<Command>,
 }
 
@@ -76,6 +78,7 @@ pub struct Parameter {
     pub name: String,
     /// What to give it, 1 to 100 characters.
     pub description: String,
+    /// The description in other languages, by BCP 47 tag, as a command's `descriptions` are.
     #[serde(default)]
     pub descriptions: BTreeMap<String, String>,
     /// What it must be, which the server checks before the bot hears of it.
@@ -294,7 +297,9 @@ pub async fn read(state: &GlobalServerContext, bot: UserId) -> crate::Result<Com
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BotCommands {
+    /// The bot.
     pub bot: UserId,
+    /// The commands it published.
     pub commands: Vec<Command>,
 }
 
@@ -383,10 +388,16 @@ pub const MAX_ARGUMENT_CHARS: usize = 2000;
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Invocation {
+    /// The bot invoked.
     pub bot: UserId,
+    /// The command's name, as the bot's list gives it, in any case.
     pub name: String,
+    /// The values given, one per parameter in the command's order, each as text; a text value
+    /// at most 2,000 characters.
+    // At most `MAX_ARGUMENT_CHARS`.
     #[serde(default)]
     pub arguments: Vec<String>,
+    /// The files its `attachmentId` arguments name.
     #[serde(default)]
     pub attachments: Vec<AttachmentId>,
 }

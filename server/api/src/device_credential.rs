@@ -27,6 +27,7 @@ pub const RENEWAL_HEADER: HeaderName = HeaderName::from_static("aspen-device-cre
 pub struct DeviceChallenge {
     /// Base64url without padding; decode it to hash it, and send it back as it is.
     pub challenge: String,
+    /// How many leading zero bits the hash of a solution needs.
     pub difficulty: u8,
     /// Its solution is refused after this.
     pub expires_at: DateTime<Utc>,
@@ -35,6 +36,7 @@ pub struct DeviceChallenge {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceCredentialRequest {
+    /// The `challenge` of the puzzle solved, as it was given.
     pub challenge: String,
     /// Below 2^53, so that it survives being a JSON number in every language.
     pub nonce: u64,

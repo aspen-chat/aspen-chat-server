@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "description": "A ban from a community (`app::ban`): the person is removed and refused every way back in\nuntil `until`, or until the ban is lifted. Made and lifted through `PUT` and `DELETE\n/communities/{community}/bans/{user}`; its events reach holders of Ban members.",
+  "description": "A ban from a community: the person is removed and refused every way back in until\n`until`, or until the ban is lifted. Made and lifted through `PUT` and `DELETE\n/communities/{community}/bans/{user}`; its events reach holders of Ban members.",
   "required": [
     "community",
     "user",
@@ -12,7 +12,8 @@
   "properties": {
     "bannedAt": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When the ban was made."
     },
     "bannedBy": {
       "oneOf": [
@@ -20,28 +21,33 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/UserId"
+          "$ref": "#/components/schemas/UserId",
+          "description": "Who made the ban; `null` once their account is gone."
         }
       ]
     },
     "community": {
-      "$ref": "#/components/schemas/CommunityId"
+      "$ref": "#/components/schemas/CommunityId",
+      "description": "The community banned from."
     },
     "reason": {
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "description": "What the banned person is told, if anything; `null` for nothing."
     },
     "until": {
       "type": [
         "string",
         "null"
       ],
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When the ban ends by itself; `null` for one that lasts until it is lifted."
     },
     "user": {
-      "$ref": "#/components/schemas/UserId"
+      "$ref": "#/components/schemas/UserId",
+      "description": "Who is banned."
     }
   }
 }

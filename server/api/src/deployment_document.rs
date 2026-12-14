@@ -18,6 +18,7 @@ use utoipa::ToSchema;
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PublishedDocument {
+    /// Which document it is.
     pub kind: DocumentKind,
     /// Markdown, as the deployment's administrators wrote it; `null` when the deployment has not
     /// published this document. There is no default.

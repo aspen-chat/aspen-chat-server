@@ -20,6 +20,7 @@ use utoipa::ToSchema;
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadState {
+    /// The channel, DM, or thread.
     pub channel: ChannelId,
     /// A position among the channel's message ids, which are ordered by time: every message
     /// after it is unread. It may name a message since deleted, or no message at all when it is
@@ -57,7 +58,8 @@ pub struct ReadStateUpdate {
     #[serde(default)]
     pub unread_from: Option<MessageId>,
     /// `true` marks the channel unread from its newest message by neither the caller nor anyone
-    /// they blocked, among its newest `app::read_state::NEWEST_LOOKED_AT` (100).
+    /// they blocked, among its newest 100.
+    // `app::read_state::NEWEST_LOOKED_AT`.
     #[serde(default)]
     pub unread_newest: bool,
 }
@@ -135,6 +137,7 @@ pub async fn put_read_state(
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadPosition {
+    /// The channel, DM, or thread.
     pub channel: ChannelId,
     /// A message of the channel, deleted or not, that the caller has now seen.
     pub last_read: MessageId,
@@ -144,7 +147,8 @@ pub struct ReadPosition {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadStatesUpdate {
-    /// At most `app::read_state::MAX_MARKED` (100) positions.
+    /// At most 100 positions.
+    // `app::read_state::MAX_MARKED`.
     pub positions: Vec<ReadPosition>,
 }
 

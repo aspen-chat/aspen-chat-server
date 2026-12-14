@@ -49,13 +49,18 @@ pub struct PollWriteIn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OwnWriteIn {
+    /// The poll written in on.
     pub poll: PollId,
+    /// The answer's index among the poll's answers, after its `options`.
     pub option: u32,
 }
 
+/// One of the calling user's own votes: the poll and the index of the answer voted for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PollVote {
+    /// The poll voted on.
     pub poll: PollId,
+    /// The index of the answer voted for: the poll's `options` from 0, then its `writeIns`.
     pub option: u32,
 }

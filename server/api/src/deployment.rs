@@ -245,6 +245,7 @@ pub async fn remove_user_deployment_role(
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModerationEntry {
+    /// The entry's id, a UUIDv7, so ids order entries by when they were made.
     pub id: uuid::Uuid,
     /// The account that did it; `null` for an operator's command from the terminal, which no
     /// account takes, and once the account's record is gone.
@@ -257,10 +258,13 @@ pub struct ModerationEntry {
     /// `removeReaction`, `removeMember`, `renameChannel`, `deleteChannel`, `renameCommunity`,
     /// `deleteCommunity`, or `removeWriteIn`.
     pub action: String,
+    /// The community it was done in; `null` for something outside any community, as a DM.
     pub community: Option<CommunityId>,
+    /// The channel it was done in; `null` for something done to no channel.
     pub channel: Option<ChannelId>,
     /// What else it was done to: a message, a user, an attachment, a reaction.
     pub subject: Option<String>,
+    /// When it was done.
     pub at: DateTime<Utc>,
     /// What the ids above name, as they stand now.
     pub details: app::moderation_log::ModerationDetails,
@@ -333,17 +337,21 @@ pub async fn read_moderation_log(
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FileOfferEntry {
+    /// The offer's id, as its voice server named it, time-ordered.
     pub id: uuid::Uuid,
     /// The call's channel; `null` once it is gone.
     pub channel: Option<ChannelId>,
     /// Who offered it; `null` once their account is gone.
     pub sender: Option<UserId>,
+    /// The file's name, as the sender gave it.
     pub file_name: String,
     /// In bytes, as the sender stated it.
     pub file_size: i64,
     /// Whether the sender let receivers connect to them directly.
     pub allow_direct: bool,
+    /// How long the offer could be accepted, in seconds.
     pub valid_for_seconds: i32,
+    /// When it was offered.
     pub offered_at: DateTime<Utc>,
     /// Everyone who accepted it, in the order they did; someone who accepted again after a
     /// transfer stopped appears again.
@@ -356,10 +364,14 @@ pub struct FileOfferEntry {
 pub struct FileTransferEntry {
     /// `null` once their account is gone.
     pub receiver: Option<UserId>,
+    /// How the file was to travel, as the receiver chose: straight between the two devices where
+    /// it could (`directPreferred`), or only through the voice server's relay (`relayOnly`).
     pub mode: FileTransferMode,
+    /// When the receiver accepted it.
     pub started_at: DateTime<Utc>,
     /// `null` while it is under way, or when its end was never reported.
     pub ended_at: Option<DateTime<Utc>>,
+    /// How it ended; `null` while it is under way, or when its end was never reported.
     pub outcome: Option<FileTransferOutcome>,
     /// Which side ended it.
     pub ended_by: Option<UserId>,

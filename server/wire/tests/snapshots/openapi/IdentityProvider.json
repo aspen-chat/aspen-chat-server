@@ -16,11 +16,12 @@
   "properties": {
     "clientId": {
       "type": "string",
-      "description": "Fixed once the provider is added, as `issuer` is."
+      "description": "The client id the provider gave this deployment. Fixed once the provider is added, as\n`issuer` is."
     },
     "createdAt": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it was added."
     },
     "enabled": {
       "type": "boolean",
@@ -31,7 +32,8 @@
       "description": "Every sign-in there counts as two factors, whatever it reports."
     },
     "id": {
-      "$ref": "#/components/schemas/IdentityProviderId"
+      "$ref": "#/components/schemas/IdentityProviderId",
+      "description": "The provider's id."
     },
     "issuer": {
       "type": "string",
@@ -43,7 +45,8 @@
       "description": "Accounts linked to it, counted up to 1001; show more than 1000 as \"1000+\"."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "The name its sign-in button shows."
     },
     "skipInvite": {
       "type": "boolean",

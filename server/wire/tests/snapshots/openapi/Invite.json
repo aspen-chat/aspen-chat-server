@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "An invite to a community.",
   "required": [
     "code",
     "community",
@@ -9,17 +10,21 @@
   ],
   "properties": {
     "code": {
-      "type": "string"
+      "type": "string",
+      "description": "The invite's code, which joining gives."
     },
     "community": {
-      "$ref": "#/components/schemas/CommunityId"
+      "$ref": "#/components/schemas/CommunityId",
+      "description": "The community it invites to."
     },
     "createdAt": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it was made."
     },
     "createdBy": {
-      "$ref": "#/components/schemas/UserId"
+      "$ref": "#/components/schemas/UserId",
+      "description": "Who made it."
     },
     "expiresAt": {
       "type": [

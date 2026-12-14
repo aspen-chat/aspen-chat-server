@@ -5,7 +5,8 @@
   ],
   "properties": {
     "inviteCode": {
-      "type": "string"
+      "type": "string",
+      "description": "The invite joined with."
     }
   }
 }

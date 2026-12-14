@@ -24,6 +24,7 @@ mod spoilers;
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationText {
+    /// The message it is of.
     pub message: MessageId,
     /// Plain text in the language the request asked for. For a message with text of its own,
     /// that text with each person and role it tags as `@name`, each of its community's emoji

@@ -63,10 +63,14 @@ impl BulkBanCandidatesQuery {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BulkBanCandidatePage {
+    /// The accounts the window picks on this page, earliest joined first.
     pub data: Vec<BulkBanCandidate>,
+    /// The records `include` asked for: the page's accounts as `users`.
     pub included: Included,
+    /// The `cursor` of the page after; `null` on the last.
     pub next_cursor: Option<String>,
-    /// The most accounts one bulk ban may name (`app::bulk_ban::MAX_ACCOUNTS`).
+    /// The most accounts one bulk ban may name.
+    // `app::bulk_ban::MAX_ACCOUNTS`.
     pub max_accounts: u32,
 }
 
@@ -106,8 +110,8 @@ async fn candidate_page(
 pub struct CommunityBulkBanRequest {
     /// The accounts, at most `maxAccounts` of a preview (1000); one named twice is banned once.
     pub users: Vec<UserId>,
-    /// What each banned person is told when they try to come back; at most
-    /// `app::ban::REASON_MAX_CHARS` characters.
+    /// What each banned person is told when they try to come back; at most 512 characters.
+    // `app::ban::REASON_MAX_CHARS`.
     #[serde(default)]
     pub reason: Option<String>,
     /// How long the bans last, in seconds, at least a minute; absent or `null` until lifted.
@@ -211,8 +215,8 @@ pub async fn bulk_ban_community_members(
 pub struct DeploymentBulkBanRequest {
     /// The accounts, at most `maxAccounts` of a preview (1000); one named twice is banned once.
     pub users: Vec<UserId>,
-    /// What each banned person is told when they try to sign in; at most
-    /// `app::ban::REASON_MAX_CHARS` characters.
+    /// What each banned person is told when they try to sign in; at most 512 characters.
+    // `app::ban::REASON_MAX_CHARS`.
     #[serde(default)]
     pub reason: Option<String>,
     /// How long the bans last, in seconds, at least a minute; absent or `null` until lifted.

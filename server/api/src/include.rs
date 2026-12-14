@@ -32,7 +32,7 @@ use crate::read_state::ReadState;
 use serde::Serialize;
 use serde::de::{Deserialize, Deserializer, IntoDeserializer};
 use std::borrow::Cow;
-use utoipa::openapi::schema::{ArrayBuilder, ObjectBuilder, Ref, SchemaType, Type};
+use utoipa::openapi::schema::{ArrayBuilder, ObjectBuilder, Ref, RefBuilder, SchemaType, Type};
 use utoipa::openapi::{RefOr, Schema};
 use utoipa::{PartialSchema, ToSchema};
 
@@ -147,15 +147,19 @@ where
 #[derive(Default, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Included {
+    /// The communities related to the read.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub communities: Option<Vec<Community>>,
+    /// The channels related to the read, threads among them.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub channels: Option<Vec<Channel>>,
+    /// The categories related to the read.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub categories: Option<Vec<Category>>,
+    /// The users related to the read: authors, members, and others its records name.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub users: Option<Vec<User>>,
@@ -178,6 +182,7 @@ pub struct Included {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub warned_messages: Option<Vec<crate::report::ReviewedMessage>>,
+    /// The files the messages of the read carry.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub attachments: Option<Vec<Attachment>>,
@@ -185,6 +190,7 @@ pub struct Included {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub message_annotations: Option<Vec<crate::message_enum::MessageAnnotation>>,
+    /// The polls the messages of the read hold.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub polls: Option<Vec<Poll>>,
@@ -238,6 +244,7 @@ pub struct Included {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub voice_sessions: Option<Vec<VoiceSession>>,
+    /// Who is in each call of `voiceSessions`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub voice_participants: Option<Vec<VoiceParticipant>>,
@@ -246,19 +253,21 @@ pub struct Included {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub voice_rings: Option<Vec<VoiceRing>>,
-    /// The communities' roles, lowest first within each, with their channel and category
-    /// overrides as `channelOverrides` and `categoryOverrides`. Present together whenever
-    /// roles were requested.
     /// The communities' own emoji, present whenever `emoji` was requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub custom_emoji: Option<Vec<CustomEmoji>>,
+    /// The communities' roles, lowest first within each, with their channel and category
+    /// overrides as `channelOverrides` and `categoryOverrides`. Present together whenever
+    /// roles were requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub roles: Option<Vec<Role>>,
+    /// The roles' permission overrides on channels, present with `roles`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub channel_overrides: Option<Vec<ChannelOverride>>,
+    /// The roles' permission overrides on categories, present with `roles`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub category_overrides: Option<Vec<CategoryOverride>>,
@@ -353,9 +362,22 @@ pub struct SideloadedPage<T> {
 // schema inline instead, which would give the generated client an anonymous type for `data`
 // rather than the named record type it uses everywhere else.
 
-fn array_of<T: ToSchema>() -> RefOr<Schema> {
+fn array_of<T: ToSchema>(description: &str) -> RefOr<Schema> {
     ArrayBuilder::new()
         .items(Ref::from_schema_name(T::name()))
+        .description(Some(description))
+        .into()
+}
+
+const LISTED_DATA: &str = "The records read";
+const PAGE_DATA: &str = "This page's records";
+
+fn included_schema() -> RefOr<Schema> {
+    RefBuilder::new()
+        .ref_location_from_schema_name(Included::name())
+        .description(Some(
+            "The records related to `data` that `include` asked for",
+        ))
         .into()
 }
 
@@ -376,7 +398,7 @@ fn record_schemas<T: ToSchema>(schemas: &mut Vec<(String, RefOr<Schema>)>) {
 impl<T: ToSchema> PartialSchema for Listed<T> {
     fn schema() -> RefOr<Schema> {
         ObjectBuilder::new()
-            .property("data", array_of::<T>())
+            .property("data", array_of::<T>(LISTED_DATA))
             .required("data")
             .into()
     }
@@ -395,7 +417,7 @@ impl<T: ToSchema> ToSchema for Listed<T> {
 impl<T: ToSchema> PartialSchema for Page<T> {
     fn schema() -> RefOr<Schema> {
         ObjectBuilder::new()
-            .property("data", array_of::<T>())
+            .property("data", array_of::<T>(PAGE_DATA))
             .required("data")
             .property("nextCursor", next_cursor_schema())
             .required("nextCursor")
@@ -417,7 +439,7 @@ fn envelope_schema(data: impl Into<RefOr<Schema>>) -> RefOr<Schema> {
     ObjectBuilder::new()
         .property("data", data)
         .required("data")
-        .property("included", Ref::from_schema_name(Included::name()))
+        .property("included", included_schema())
         .required("included")
         .into()
 }
@@ -430,7 +452,11 @@ fn envelope_schemas<T: ToSchema>(schemas: &mut Vec<(String, RefOr<Schema>)>) {
 
 impl<T: ToSchema> PartialSchema for Sideloaded<T> {
     fn schema() -> RefOr<Schema> {
-        envelope_schema(Ref::from_schema_name(T::name()))
+        envelope_schema(
+            RefBuilder::new()
+                .ref_location_from_schema_name(T::name())
+                .description(Some("The record read")),
+        )
     }
 }
 
@@ -447,9 +473,9 @@ impl<T: ToSchema> ToSchema for Sideloaded<T> {
 impl<T: ToSchema> PartialSchema for SideloadedPage<T> {
     fn schema() -> RefOr<Schema> {
         ObjectBuilder::new()
-            .property("data", array_of::<T>())
+            .property("data", array_of::<T>(PAGE_DATA))
             .required("data")
-            .property("included", Ref::from_schema_name(Included::name()))
+            .property("included", included_schema())
             .required("included")
             .property("nextCursor", next_cursor_schema())
             .required("nextCursor")
@@ -469,7 +495,7 @@ impl<T: ToSchema> ToSchema for SideloadedPage<T> {
 
 impl<T: ToSchema> PartialSchema for SideloadedList<T> {
     fn schema() -> RefOr<Schema> {
-        envelope_schema(array_of::<T>())
+        envelope_schema(array_of::<T>(LISTED_DATA))
     }
 }
 

@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "A poll, shown in a message of its own.",
   "required": [
     "id",
     "channelId",
@@ -18,55 +19,68 @@
   ],
   "properties": {
     "allowWriteIns": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether voters may add answers of their own, one each."
     },
     "anonymous": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether it reports counts only; who voted is then never sent to any client."
     },
     "channelId": {
-      "$ref": "#/components/schemas/ChannelId"
+      "$ref": "#/components/schemas/ChannelId",
+      "description": "The channel it is in."
     },
     "closedAt": {
       "type": [
         "string",
         "null"
       ],
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it closed, set once `closesAt` has passed; votes are refused from then on. `null`\nwhile it is open."
     },
     "closesAt": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it closes, `durationSeconds` after it was made."
     },
     "createdAt": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it was made."
     },
     "createdBy": {
-      "$ref": "#/components/schemas/UserId"
+      "$ref": "#/components/schemas/UserId",
+      "description": "Who made it."
     },
     "id": {
-      "$ref": "#/components/schemas/PollId"
+      "$ref": "#/components/schemas/PollId",
+      "description": "The poll's id."
     },
     "messageId": {
-      "$ref": "#/components/schemas/MessageId"
+      "$ref": "#/components/schemas/MessageId",
+      "description": "The message of kind `poll` this poll is shown in, created together with it."
     },
     "multipleChoice": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether a voter may choose more than one answer."
     },
     "options": {
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/PollOption"
-      }
+      },
+      "description": "The answers the creator offered, in index order from 0."
     },
     "question": {
-      "type": "string"
+      "type": "string",
+      "description": "The question asked."
     },
     "results": {
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/PollOptionResult"
-      }
+      },
+      "description": "One entry per answer, the creator's then the written-in ones, in index order, updated\nwith every vote."
     },
     "writeIns": {
       "type": "array",
@@ -79,7 +93,8 @@
             "$ref": "#/components/schemas/PollWriteIn"
           }
         ]
-      }
+      },
+      "description": "The answers voters added, in the order they were added, after `options` in the index\nspace votes use: the first is option `options.length`. A removed one stays as `null`,\nkeeping its index, so an answer's index never changes."
     }
   }
 }

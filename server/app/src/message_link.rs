@@ -99,7 +99,9 @@ pub enum LinkedState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedMessage {
+    /// The message linked to.
     pub id: MessageId,
+    /// What the reader finds there.
     pub state: LinkedState,
     /// For an available message in a community, the community, which its route names; `null`
     /// for one in a DM, and for one the reader cannot read.

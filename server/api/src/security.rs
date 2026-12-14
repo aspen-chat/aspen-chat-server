@@ -35,6 +35,7 @@ pub struct SecuritySettings {
     pub two_factor_required: bool,
     /// An authenticator app is set up.
     pub totp: bool,
+    /// The account's passkeys.
     pub passkeys: Vec<Passkey>,
     /// The WebAuthn user handle every passkey of the account holds, in base64url, which the
     /// Signals API names the account by (`PublicKeyCredential.signalAllAcceptedCredentials`

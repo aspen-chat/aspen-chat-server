@@ -22,7 +22,9 @@ use utoipa::{IntoParams, ToSchema};
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserBlock {
+    /// The user blocked.
     pub user: UserId,
+    /// When the caller blocked them.
     pub created_at: DateTime<Utc>,
 }
 

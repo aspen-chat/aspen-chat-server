@@ -39,6 +39,8 @@ pub type NewsletterPostList = Listed<NewsletterPost>;
 pub struct EmailAccount {
     /// `null` while the account has none.
     pub address: Option<String>,
+    /// Whether the address is verified, by the code mailed to it or by an identity provider; false
+    /// while there is none.
     pub verified: bool,
     /// Whether the profile shows the address, once it is verified (`User.publicEmail`).
     pub shown: bool,
@@ -46,8 +48,9 @@ pub struct EmailAccount {
     pub newsletter: bool,
     /// Whether it receives a daily digest of what it has not read.
     pub digest: bool,
-    /// The IANA time zone, and the hour of the day there (0 to 23), the digest is sent at.
+    /// The IANA time zone the digest's hour is in.
     pub digest_time_zone: String,
+    /// The hour of the day in `digestTimeZone`, 0 to 23, the digest is sent at.
     pub digest_hour: u8,
     /// When the next digest is due; `null` while there is none.
     pub digest_next_at: Option<DateTime<Utc>>,
@@ -84,9 +87,11 @@ impl From<Option<email::EmailAccount>> for EmailAccount {
 #[merge_patch]
 #[derive(Debug)]
 pub struct EmailAccountUpdateRequest {
+    /// Whether the profile shows the address, once it is verified.
     pub shown: bool,
     /// Subscribing needs the deployment to have a newsletter.
     pub newsletter: bool,
+    /// Whether to receive a daily digest of what the account has not read.
     pub digest: bool,
     /// An IANA time zone name, such as `Europe/Berlin`.
     pub digest_time_zone: String,
@@ -109,6 +114,8 @@ impl From<EmailAccountUpdateRequest> for email::Preferences {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EmailAddressRequest {
+    /// The address, at most 254 bytes once trimmed.
+    // `app::email::ADDRESS_MAX_LENGTH`.
     pub address: String,
 }
 
@@ -293,6 +300,7 @@ pub async fn verify_email(
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PasswordResetRequest {
+    /// The username of the account whose password is forgotten.
     pub username: String,
 }
 
@@ -319,6 +327,7 @@ pub struct PasswordResetCodeRequest {
 pub struct PasswordResetCompletionRequest {
     /// The eight digits mailed to the address.
     pub code: String,
+    /// The password to set, which must meet the deployment's password requirements.
     pub new_password: String,
 }
 

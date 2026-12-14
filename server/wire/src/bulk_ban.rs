@@ -50,8 +50,12 @@ crate::text_sql_traits!(BulkBanSkip);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BulkBanCandidate {
+    /// Who the window picks.
     pub user: UserId,
+    /// When they joined the community, or, from the dashboard, when their account was made
+    /// here or a foreign user first arrived.
     pub joined_at: DateTime<Utc>,
+    /// Why a ban by the caller would pass over them; `null` when it would ban them.
     pub skip: Option<BulkBanSkip>,
 }
 
@@ -95,11 +99,13 @@ crate::text_sql_traits!(BulkBanStatus);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BulkBan {
+    /// The bulk ban's id, which `GET /bulk-bans/{ban}` takes.
     pub id: BulkBanId,
     /// The community it bans from; `null` for a ban from the deployment.
     pub community: Option<CommunityId>,
     /// How many accounts it names.
     pub total: u32,
+    /// How many it has banned so far.
     pub banned: u32,
     /// Those passed over: the banner, the owner, the system account, anyone banned already or
     /// ranked at or above the banner, an account deleted since, and, once it stops, everyone
@@ -107,5 +113,6 @@ pub struct BulkBan {
     pub skipped: u32,
     /// How many messages the bans are deleting, as each ban's deletion window asked.
     pub deleted_messages: u32,
+    /// Whether it is running, done, stopped, or failed.
     pub status: BulkBanStatus,
 }

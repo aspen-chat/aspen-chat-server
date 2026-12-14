@@ -20,6 +20,7 @@ use utoipa::ToSchema;
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CategoryMute {
+    /// The category muted.
     pub category: CategoryId,
     /// When the mute ends by itself; `null` for a mute that lasts until it is lifted.
     pub until: Option<DateTime<Utc>>,
@@ -38,8 +39,9 @@ impl From<app::category_mute::CategoryMute> for CategoryMute {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CategoryMuteRequest {
-    /// Seconds from now, at most `app::channel_mute::MAX_MUTE_SECONDS` (a year); absent or
-    /// `null` to mute until the caller unmutes it.
+    /// Seconds from now, at most 366 days; absent or `null` to mute until the caller unmutes
+    /// it.
+    // `app::channel_mute::MAX_MUTE_SECONDS`.
     #[serde(default)]
     pub duration_seconds: Option<u32>,
 }

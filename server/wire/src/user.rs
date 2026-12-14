@@ -45,12 +45,14 @@ pub enum UserOnlineStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserStatusRecord {
+    /// Whose presence it is.
     pub id: crate::UserId,
+    /// Whether they are online, as others are shown it.
     pub online_status: UserOnlineStatus,
 }
 
-/// What a user may choose to show of their presence in place of what their connections say
-/// (`app::presence_override`).
+/// What a user may choose to show of their presence in place of what their connections say.
+// See `app::presence_override`.
 #[derive(
     Debug,
     Clone,

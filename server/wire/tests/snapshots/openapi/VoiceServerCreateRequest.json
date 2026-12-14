@@ -12,7 +12,8 @@
       "description": "The most participants the server carries at once."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "What operators call it."
     },
     "url": {
       "type": "string",

@@ -37,8 +37,10 @@ pub struct Manifest {
     pub name: String,
     /// A key of `messages` saying what it does.
     pub description: String,
+    /// Who wrote it, as administrators are shown it; absent for no one named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
+    /// Where to read about it, a URL; absent for none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub homepage: Option<String>,
     /// The language every key is given in, a BCP 47 tag.
@@ -98,8 +100,10 @@ pub struct Hooks {
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 pub enum InterceptHook {
+    /// A message about to be posted.
     #[serde(rename = "message.create")]
     MessageCreate,
+    /// A message about to be edited.
     #[serde(rename = "message.edit")]
     MessageEdit,
 }
@@ -133,6 +137,7 @@ pub enum ObserveHook {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InterceptPolicy {
+    /// What becomes of the record when the plugin fails to decide it in time.
     pub failure: Failure,
 }
 

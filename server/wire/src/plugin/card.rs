@@ -55,22 +55,31 @@ pub struct CardField {
 pub enum CardValue {
     /// Text as it is, not translated.
     Plain {
+        /// The text, at most 1,000 characters.
+        // `app::plugin::card::MAX_PLAIN_CHARS`.
         text: String,
     },
     /// A time, which each client shows in its reader's time zone and language.
     Time {
+        /// The time shown.
         at: DateTime<Utc>,
     },
+    /// A number, which each client writes in its reader's language.
     Count {
+        /// The number shown.
         count: u64,
     },
     /// A person, whom clients name.
     Person {
+        /// The person named.
         user: UserId,
     },
     /// An `https` link, and the text it shows.
     Link {
+        /// Where it leads: an `https` URL of at most 2,000 bytes.
+        // `app::plugin::annotation::MAX_LINK`.
         url: String,
+        /// The text it shows, drawn from the plugin's catalogue.
         text: PluginText,
     },
 }
@@ -79,11 +88,16 @@ pub enum CardValue {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CardButton {
+    /// The plugin's name for the button, which pressing it names
+    /// (`POST /messages/{message}/card/buttons/{button}`).
     pub id: String,
+    /// The text it shows, drawn from the plugin's catalogue.
     pub label: PluginText,
+    /// How it is drawn.
     pub style: ButtonStyle,
 }
 
+/// How a card's button is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ButtonStyle {

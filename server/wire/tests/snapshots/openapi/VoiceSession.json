@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "A channel's call while anyone is in it. Created and ended by the voice server's reports,\nnever by a client request; clients join through `POST /channels/{channel}/voice/join`.",
   "required": [
     "id",
     "channel",
@@ -8,17 +9,21 @@
   ],
   "properties": {
     "channel": {
-      "$ref": "#/components/schemas/ChannelId"
+      "$ref": "#/components/schemas/ChannelId",
+      "description": "The channel or DM the call is in."
     },
     "createdAt": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "When it began."
     },
     "id": {
-      "$ref": "#/components/schemas/VoiceSessionId"
+      "$ref": "#/components/schemas/VoiceSessionId",
+      "description": "The call's id."
     },
     "voiceServer": {
-      "$ref": "#/components/schemas/VoiceServerId"
+      "$ref": "#/components/schemas/VoiceServerId",
+      "description": "The voice server carrying it, where it stays until it ends."
     }
   }
 }

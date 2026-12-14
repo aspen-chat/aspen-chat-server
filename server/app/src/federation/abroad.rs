@@ -50,11 +50,16 @@ pub struct Assertion {
     aud: Domain,
     /// The user's id at home.
     sub: Uuid,
+    /// When it was signed, in seconds since the Unix epoch.
     iat: i64,
+    /// When it stops being taken, in seconds since the Unix epoch: two minutes after `iat`.
+    // `ASSERTION_LIFETIME`.
     exp: i64,
     /// Its id, which the host remembers until it expires so it is used once.
     jti: Uuid,
+    /// How the user signed in at home.
     method: AssertedMethod,
+    /// The user's profile as their home keeps it, which the host copies.
     profile: Profile,
 }
 
@@ -143,9 +148,12 @@ pub struct Profile {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Issued {
+    /// The signed assertion, a JWT, to hand to `audience`.
     pub assertion: String,
+    /// The deployment it is for.
     #[schema(value_type = String)]
     pub audience: Domain,
+    /// When `audience` stops taking it.
     pub expires_at: DateTime<Utc>,
 }
 
@@ -257,8 +265,11 @@ pub async fn issue(
 #[derive(Debug, Serialize, ToSchema, Queryable)]
 #[serde(rename_all = "camelCase")]
 pub struct ForeignDeployment {
+    /// Its domain.
     pub domain: String,
+    /// When the user first signed in there.
     pub first_used_at: DateTime<Utc>,
+    /// When the user last signed in there.
     pub last_used_at: DateTime<Utc>,
 }
 

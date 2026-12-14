@@ -51,12 +51,17 @@ crate::wire_name_traits!(ProfileAspect);
 #[diesel(sql_type = diesel::sql_types::Jsonb)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileSnapshot {
+    /// Their username.
     pub name: String,
+    /// Their display name; `null` for none.
     pub display_name: Option<String>,
-    /// The picture, which is kept while a report names it.
+    /// The picture, which is kept while a report names it; `null` for none.
     pub icon: Option<IconId>,
+    /// What they said they were up to; `null` for nothing.
     pub status: Option<CustomStatus>,
+    /// What they said of themself; `null` for nothing.
     pub bio: Option<String>,
+    /// Their pronouns; `null` for none.
     pub pronouns: Option<String>,
 }
 
@@ -81,9 +86,14 @@ crate::jsonb_sql_traits!(ProfileSnapshot);
 #[diesel(sql_type = diesel::sql_types::Jsonb)]
 #[serde(rename_all = "camelCase")]
 pub struct Warning {
+    /// The person warned.
     pub subject: UserId,
+    /// The message reported; `null` for a warning about a profile or a nickname.
     pub message: Option<MessageId>,
+    /// The profile as the reports found it; `null` for a warning about a message or a
+    /// nickname.
     pub profile: Option<ProfileSnapshot>,
+    /// The parts of `profile` the reports named; empty for a warning about anything else.
     #[serde(default)]
     pub aspects: Vec<ProfileAspect>,
     /// For a warning about a nickname, the nickname as the latest report found it.
@@ -99,8 +109,11 @@ crate::jsonb_sql_traits!(Warning);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NicknameSnapshot {
+    /// The community it was chosen in.
     pub community: CommunityId,
+    /// The community's name when the warning was sent.
     pub community_name: String,
+    /// The nickname.
     pub nickname: String,
 }
 

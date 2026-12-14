@@ -23,7 +23,8 @@
       "description": "Whether an operator lets it take calls. Changing it lifts any suspension."
     },
     "id": {
-      "$ref": "#/components/schemas/VoiceServerId"
+      "$ref": "#/components/schemas/VoiceServerId",
+      "description": "The voice server's id, which its `voice_server.toml` names too."
     },
     "lastReportAt": {
       "type": [
@@ -34,7 +35,8 @@
       "description": "When the server last reported its load; `null` until it has reported once."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "What operators call it."
     },
     "natsUser": {
       "type": "string",

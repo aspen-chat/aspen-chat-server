@@ -30,7 +30,9 @@ pub type VoterPage = Page<User>;
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteInResult {
+    /// The index of the answer the caller's vote went to.
     pub option: u32,
+    /// The poll, with its updated tally.
     pub poll: Poll,
 }
 
@@ -38,6 +40,8 @@ pub struct WriteInResult {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteInRequest {
+    /// The answer's text, trimmed, from 1 to 100 characters.
+    // `app::poll::MAX_OPTION_CHARS`.
     pub label: String,
 }
 

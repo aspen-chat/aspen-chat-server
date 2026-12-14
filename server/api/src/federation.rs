@@ -67,8 +67,12 @@ pub struct FederationOverview {
     /// The fingerprint of the key it signs with (`SHA256:` and base64), for administrators of
     /// other deployments to compare; `null` before the key is made.
     pub key_fingerprint: Option<String>,
+    /// When the key it signs with was made; `null` before the key is made.
     pub key_created_at: Option<DateTime<Utc>>,
+    /// The gates people cross: this deployment's users signing in at others, and others' users
+    /// signing in here.
     pub users: Gates,
+    /// The gates bots cross, as `users` does people.
     pub bots: Gates,
     /// Whether users' two directions read one list.
     pub users_shared_list: bool,
@@ -84,7 +88,9 @@ pub struct FederationOverview {
     /// The document this deployment publishes, as other deployments read it; `null` without a
     /// domain.
     pub document: Option<DeploymentDocument>,
+    /// The Aspen protocol this deployment speaks.
     pub protocol: Protocol,
+    /// The software it runs, for people to read.
     pub software: Software,
 }
 
@@ -141,14 +147,25 @@ async fn overview(state: &GlobalServerContext) -> ApiResult<FederationOverview> 
 #[merge_patch]
 #[derive(Debug)]
 pub struct FederationUpdateRequest {
+    /// Whether this deployment's people may sign in at other deployments, and at which.
     pub users_emigration: Gate,
+    /// Whether people of other deployments may sign in here, and from which.
     pub users_immigration: Gate,
-    /// Both of users' gates must then read the same kind of list.
+    /// Whether users' two directions read one list. Both of users' gates must then read the
+    /// same kind of list.
     pub users_shared_list: bool,
+    /// Whether a person of another deployment arriving here for the first time needs a registration
+    /// invite.
     pub users_immigration_invite_required: bool,
+    /// Whether this deployment's bots may sign in at other deployments, and at which.
     pub bots_emigration: Gate,
+    /// Whether bots of other deployments may sign in here, and from which.
     pub bots_immigration: Gate,
+    /// Whether bots' two directions read one list. Both of bots' gates must then read the same kind
+    /// of list.
     pub bots_shared_list: bool,
+    /// Whether a bot of another deployment arriving here for the first time needs a registration
+    /// invite.
     pub bots_immigration_invite_required: bool,
 }
 
@@ -462,7 +479,9 @@ pub async fn remove_deployment(
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ContactResult {
+    /// What contacting it found of its key.
     pub outcome: ContactOutcome,
+    /// Its entry as it stands after the contact.
     pub deployment: FederatedDeployment,
 }
 

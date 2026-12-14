@@ -36,6 +36,7 @@ use utoipa::ToSchema;
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OfferedIdentityProvider {
+    /// The provider's id, which `POST /auth/identity-provider-flows` names.
     pub id: IdentityProviderId,
     /// What its button says: "Continue with {name}".
     pub name: String,
@@ -75,7 +76,9 @@ impl From<IdentityProviderPurpose> for Purpose {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentityProviderFlowRequest {
+    /// The provider to sign in at.
     pub provider: IdentityProviderId,
+    /// What the flow is for.
     pub purpose: IdentityProviderPurpose,
     /// `BASE64URL(SHA256(codeVerifier))` (RFC 7636 `S256`), where `codeVerifier` is a secret
     /// the client keeps and presents to `claim`.
@@ -95,6 +98,7 @@ pub struct IdentityProviderFlow {
     pub id: String,
     /// Where to send the browser: the provider's sign-in.
     pub authorize_url: String,
+    /// When the flow stops being usable.
     pub expires_at: DateTime<Utc>,
 }
 
@@ -170,10 +174,15 @@ pub struct IdentityProviderClaimRequest {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedIdentity {
+    /// The link's id, which unlinking names.
     pub id: UserIdentityId,
+    /// The provider it is at.
     pub provider: IdentityProviderId,
+    /// The provider's name, as its sign-in button shows it.
     pub provider_name: String,
+    /// When it was linked.
     pub created_at: DateTime<Utc>,
+    /// When it was last used to sign in or verify; `null` until it is first.
     pub last_used_at: Option<DateTime<Utc>>,
 }
 
@@ -194,6 +203,7 @@ impl From<IdentitySummary> for LinkedIdentity {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountOffer {
+    /// The provider's name, as its sign-in button shows it.
     pub provider_name: String,
     /// The provider's username for them, when an account could take it.
     pub suggested_name: Option<String>,
@@ -217,9 +227,15 @@ pub enum IdentityProviderClaim {
     /// with `POST …/account` within five minutes.
     AccountRequired(AccountOffer),
     #[serde(rename_all = "camelCase")]
-    Linked { identity: LinkedIdentity },
+    Linked {
+        /// The identity now linked to the caller's account.
+        identity: LinkedIdentity,
+    },
     #[serde(rename_all = "camelCase")]
-    Reauthenticated { verified_until: DateTime<Utc> },
+    Reauthenticated {
+        /// Until when the session may change security settings without verifying again.
+        verified_until: DateTime<Utc>,
+    },
 }
 
 /// Claims what the provider said, once the browser is back, and gives it effect. A `link` or
@@ -286,12 +302,15 @@ pub async fn claim_flow(
 pub struct IdentityProviderAccountRequest {
     /// The same secret the claim presented.
     pub code_verifier: String,
+    /// The username for the account, chosen by its owner.
     pub name: String,
+    /// A registration invite, when the offer's `inviteRequired` asks for one.
     #[serde(default)]
     pub invite_code: Option<String>,
     /// An address, when the offer's `emailRequired` asks for one.
     #[serde(default)]
     pub email: Option<String>,
+    /// Whether to receive the deployment's newsletter at the account's address; off when absent.
     #[serde(default)]
     pub newsletter: Option<bool>,
 }
@@ -378,6 +397,7 @@ pub async fn unlink_identity(
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentityProviderList {
+    /// Every provider the deployment has, enabled or not.
     pub providers: Vec<IdentityProvider>,
     /// The redirect URI to register at each provider.
     pub redirect_uri: String,

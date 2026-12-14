@@ -309,6 +309,7 @@ impl ProblemCode {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Problem {
+    /// What went wrong, for a client to branch on; unlike `title` and `detail`, never localized.
     pub code: ProblemCode,
     /// Localized one-line summary of the problem class.
     pub title: Cow<'static, str>,

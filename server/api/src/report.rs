@@ -61,8 +61,9 @@ impl From<app::report::ReviewedMessage> for ReviewedMessage {
 pub struct MessageReportRequest {
     /// One of the categories `GET /report-categories` offers.
     pub category: ReportCategoryId,
-    /// What the reporter would add, at most `app::report::EXPLANATION_MAX_CHARS` characters;
-    /// needed with the Other category.
+    /// What the reporter would add, trimmed, at most 1000 characters; needed with the Other
+    /// category.
+    // `app::report::EXPLANATION_MAX_CHARS`.
     #[serde(default)]
     pub explanation: Option<String>,
 }
@@ -71,7 +72,10 @@ pub struct MessageReportRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileReportRequest {
+    /// One of the categories `GET /report-categories` offers.
     pub category: ReportCategoryId,
+    /// What the reporter would add, trimmed, at most 1000 characters; needed with the Other category.
+    // `app::report::EXPLANATION_MAX_CHARS`.
     #[serde(default)]
     pub explanation: Option<String>,
     /// At least one.
@@ -82,7 +86,10 @@ pub struct ProfileReportRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NicknameReportRequest {
+    /// One of the categories `GET /report-categories` offers.
     pub category: ReportCategoryId,
+    /// What the reporter would add, trimmed, at most 1000 characters; needed with the Other category.
+    // `app::report::EXPLANATION_MAX_CHARS`.
     #[serde(default)]
     pub explanation: Option<String>,
 }
@@ -91,7 +98,9 @@ pub struct NicknameReportRequest {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportReceipt {
+    /// The report filed.
     pub id: ReportId,
+    /// When it was filed.
     pub created_at: DateTime<Utc>,
 }
 
@@ -258,6 +267,7 @@ pub async fn report_nickname(
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportCaseList {
+    /// The cases asked for.
     pub cases: Vec<ReportCase>,
     /// The messages the cases are about, deleted ones included.
     pub messages: Vec<ReviewedMessage>,
@@ -269,6 +279,7 @@ pub struct ReportCaseList {
     pub channels: Vec<Channel>,
     /// The communities of those channels, and those the nickname cases are about.
     pub communities: Vec<Community>,
+    /// The attachments of the messages, removed ones included.
     pub attachments: Vec<Attachment>,
     /// Give it back as `cursor` for the next page of the list these cases were read from;
     /// `null` when this page is the last, and when they were read any other way.
@@ -474,13 +485,19 @@ pub struct ReportContextQuery {
 pub struct ReportContext {
     /// The channel, thread, or DM they are in, among `channels`.
     pub channel: ChannelId,
+    /// The messages, oldest first, deleted ones included.
     pub messages: Vec<ReviewedMessage>,
     /// Whether there are older messages than these, and newer.
     pub more_before: bool,
+    /// Whether there are newer messages than these.
     pub more_after: bool,
+    /// The messages' authors.
     pub users: Vec<User>,
+    /// The channel the messages are in, and its parent when it is a thread.
     pub channels: Vec<Channel>,
+    /// The channel's community; empty for a DM.
     pub communities: Vec<Community>,
+    /// The attachments of the messages, removed ones included.
     pub attachments: Vec<Attachment>,
 }
 
@@ -547,8 +564,8 @@ pub async fn get_report_context(
 #[serde(rename_all = "camelCase")]
 pub struct ReportResolutionRequest {
     /// A warning in the reviewer's own words, sent to the subject by the system account for the
-    /// deployment's moderators, at most `app::report::WARNING_MAX_CHARS` characters. Review
-    /// reports allows it.
+    /// deployment's moderators, at most 2000 characters. Review reports allows it.
+    // `app::report::WARNING_MAX_CHARS`.
     #[serde(default)]
     pub warn: Option<String>,
     /// A ban from the deployment, as `PUT /admin/users/{user}/ban` takes it. Takes Ban users.

@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "A category of a community's channels.",
   "required": [
     "id",
     "community",
@@ -8,17 +9,21 @@
   ],
   "properties": {
     "community": {
-      "$ref": "#/components/schemas/CommunityId"
+      "$ref": "#/components/schemas/CommunityId",
+      "description": "The community it is in."
     },
     "id": {
-      "$ref": "#/components/schemas/CategoryId"
+      "$ref": "#/components/schemas/CategoryId",
+      "description": "The category's id."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "Its name, trimmed, from 1 character."
     },
     "sortIndex": {
       "type": "integer",
-      "format": "int32"
+      "format": "int32",
+      "description": "Where it sits in the community, lower first."
     }
   }
 }

@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "A community.",
   "required": [
     "id",
     "owner",
@@ -13,7 +14,8 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/ChannelId"
+          "$ref": "#/components/schemas/ChannelId",
+          "description": "The text channel new members are shown first and their join messages are posted in.\nOnly a holder of Manage community changes it, to a text channel of the community they\nmay view; a new community starts with its first text channel, and when it is deleted\nthe server picks another and announces it. `null` while the community has no text\nchannel; a create request may not name one."
         }
       ]
     },
@@ -23,15 +25,18 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/IconId"
+          "$ref": "#/components/schemas/IconId",
+          "description": "Its picture, an icon uploaded first; `null` for none."
         }
       ]
     },
     "id": {
-      "$ref": "#/components/schemas/CommunityId"
+      "$ref": "#/components/schemas/CommunityId",
+      "description": "The community's id."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "Its name, trimmed, from 1 character."
     },
     "owner": {
       "oneOf": [
@@ -39,15 +44,18 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/UserId"
+          "$ref": "#/components/schemas/UserId",
+          "description": "Who owns it: every permission, and alone may delete it or hand it on. `null` for a\ncommunity from before owners were recorded, until the terminal names one."
         }
       ]
     },
     "small": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether it is small: its channels tell members of every message, not only tags,\nunless they choose otherwise. It stops being small once, when it gains the\ndeployment's threshold of members, announced by its `update`; with the threshold at 0\nno community is small. Absent, from a deployment that predates it, whose channels\ntell of tags."
     },
     "suppressJoinMessages": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether to post no message when someone joins."
     }
   }
 }

@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "description": "A role in a community. Roles rank by `position`; the everyone role, every member's, is\nat 0.",
   "required": [
     "id",
     "community",
@@ -17,41 +18,50 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/UserId"
+          "$ref": "#/components/schemas/UserId",
+          "description": "The bot the role was made for when it was added: it is that bot's alone, cannot be\ngiven to anyone else or deleted, and goes when the bot leaves. `null` for every other\nrole."
         }
       ]
     },
     "community": {
-      "$ref": "#/components/schemas/CommunityId"
+      "$ref": "#/components/schemas/CommunityId",
+      "description": "The community it belongs to."
     },
     "everyone": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether this is the everyone role, which every member holds."
     },
     "hoist": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Whether holders are shown under this role, apart from other members, in the member\nlist, and come first in the member sample. Everyone's role is never shown apart."
     },
     "hue": {
       "type": [
         "integer",
         "null"
       ],
-      "format": "int32"
+      "format": "int32",
+      "description": "The hue, 0 to 359, that holders' names are drawn in within the community when this is\nthe highest role they hold that has one; clients choose the saturation and lightness so\nthat every hue reads. `null` for none; everyone's role has none."
     },
     "id": {
-      "$ref": "#/components/schemas/RoleId"
+      "$ref": "#/components/schemas/RoleId",
+      "description": "The role's id."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "Its name, trimmed, from 1 character."
     },
     "permissions": {
       "type": "array",
       "items": {
         "$ref": "#/components/schemas/Permission"
-      }
+      },
+      "description": "The permissions it grants across the community."
     },
     "position": {
       "type": "integer",
-      "format": "int32"
+      "format": "int32",
+      "description": "Its rank: higher outranks lower, the everyone role at 0."
     }
   }
 }

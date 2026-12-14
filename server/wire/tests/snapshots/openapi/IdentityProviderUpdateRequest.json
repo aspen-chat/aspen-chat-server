@@ -14,7 +14,8 @@
       "description": "Every sign-in there counts as two factors, whatever it reports."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "The name its sign-in button shows."
     },
     "skipInvite": {
       "type": "boolean",

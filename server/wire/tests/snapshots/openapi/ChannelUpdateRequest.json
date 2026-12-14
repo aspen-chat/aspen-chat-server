@@ -7,7 +7,8 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/CommunityId"
+          "$ref": "#/components/schemas/CommunityId",
+          "description": "The community it is in; `null` for a DM."
         }
       ]
     },
@@ -17,6 +18,7 @@
         "null"
       ],
       "format": "int32",
+      "description": "How much mana a community channel holds, at most the deployment's `manaMax`, which\n`null` follows. A thread's is its parent's; a DM's is the deployment's.",
       "minimum": 0
     },
     "manaRecharge": {
@@ -25,10 +27,12 @@
         "null"
       ],
       "format": "int32",
+      "description": "How much mana a community channel recharges a second, at most the deployment's\n`manaMaxRecharge`, which `null` follows. A thread's is its parent's; a DM's is the\ndeployment's.",
       "minimum": 0
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "A community channel's name, trimmed, from 1 character; a thread's or DM's is empty."
     },
     "parentCategory": {
       "oneOf": [
@@ -36,13 +40,15 @@
           "type": "null"
         },
         {
-          "$ref": "#/components/schemas/CategoryId"
+          "$ref": "#/components/schemas/CategoryId",
+          "description": "The category it is listed under; `null` for none."
         }
       ]
     },
     "sortIndex": {
       "type": "integer",
-      "format": "int32"
+      "format": "int32",
+      "description": "Where it sits in its category or community, lower first."
     }
   }
 }

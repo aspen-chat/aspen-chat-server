@@ -172,7 +172,9 @@ pub struct ModerationEntry {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModerationDetails {
+    /// The entry's community; `null` when it names none, or it is no longer found.
     pub community: Option<LoggedCommunity>,
+    /// The entry's channel; `null` when it names none, or it is no longer found.
     pub channel: Option<LoggedChannel>,
     /// The person acted on: a member removed, someone banned from the deployment or let back,
     /// warned, or whose profile was reset, or whoever's reaction was removed.
@@ -190,32 +192,44 @@ pub struct ModerationDetails {
     pub renamed_to: Option<String>,
 }
 
+/// A community a moderation log entry names, as it stands when the log is read.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LoggedCommunity {
+    /// Its name now.
     pub name: String,
+    /// Whether it has been deleted.
     pub deleted: bool,
 }
 
+/// A channel a moderation log entry names, as it stands when the log is read.
 #[aspen_wire::sent]
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LoggedChannel {
+    /// Its name now; empty for a thread or a DM.
     pub name: String,
+    /// What kind of channel it is.
     pub ty: crate::channel::ChannelType,
+    /// Whether it has been deleted.
     pub deleted: bool,
-    /// The channel a thread belongs to.
+    /// The channel a thread belongs to; `null` for any other channel.
     pub parent_channel: Option<ChannelId>,
     /// A DM's people, who name it, since a DM has no name of its own.
     pub recipients: Vec<UserId>,
 }
 
+/// A message a moderation log entry names, as it stands when the log is read.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LoggedMessage {
+    /// The message's id.
     pub id: MessageId,
+    /// The channel it is in.
     pub channel: ChannelId,
+    /// Who posted it.
     pub author: UserId,
+    /// Whether it has been deleted.
     pub deleted: bool,
 }
 

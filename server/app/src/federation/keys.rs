@@ -146,9 +146,13 @@ pub enum Rotation {
 #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Handover {
+    /// The deployment handing over.
     iss: Domain,
+    /// The new key's id.
     key: FederationKeyId,
+    /// The new key's public bytes in unpadded base64url.
     public_key: String,
+    /// When it was signed, in seconds since the Unix epoch.
     iat: i64,
 }
 
@@ -201,17 +205,20 @@ pub async fn rotate_key(
     .await
 }
 
-/// What a deployment publishes at [`super::WELL_KNOWN_PATH`]: its name, its keys, and its
-/// gates.
+/// What a deployment publishes at `/.well-known/aspen`: its name, its keys, and its gates.
+// The path is [`super::WELL_KNOWN_PATH`].
 #[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentDocument {
+    /// The deployment's domain, which names it.
     pub domain: Domain,
     /// Its current key first, then the keys it replaced within the handover window, newest
     /// first.
     pub keys: Vec<DocumentKey>,
+    /// Its gates for people's accounts.
     pub users: Gates,
+    /// Its gates for bots.
     pub bots: Gates,
     /// The protocol it speaks; a document that does not say speaks the first version.
     #[serde(default)]
@@ -221,14 +228,18 @@ pub struct DeploymentDocument {
     pub software: Option<Software>,
 }
 
+/// One of a deployment's signing keys, as its document publishes it.
 #[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentKey {
+    /// The key's id, which the statements it signs name.
     pub id: FederationKeyId,
+    /// What kind of key it is.
     pub algorithm: KeyAlgorithm,
     /// The public key's bytes in unpadded base64url.
     pub public_key: String,
+    /// When it was made.
     pub created_at: DateTime<Utc>,
     /// When it stopped signing; `null` for the current key.
     #[serde(default)]
@@ -259,7 +270,9 @@ pub enum KeyAlgorithm {
 )]
 #[serde(rename_all = "camelCase")]
 pub struct Gates {
+    /// Whether this deployment's accounts may use other deployments, and which.
     pub emigration: Gate,
+    /// Whether other deployments' accounts may use this one, and from which.
     pub immigration: Gate,
 }
 

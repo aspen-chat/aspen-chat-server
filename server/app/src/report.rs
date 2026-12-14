@@ -227,9 +227,12 @@ impl From<&CategoryRow> for ReportCategory {
 #[diesel(sql_type = diesel::sql_types::Jsonb)]
 #[serde(rename_all = "camelCase")]
 pub struct Resolution {
-    /// The warning's words, and the message that carries them.
+    /// The warning's words; `null` when no warning was sent.
     pub warning: Option<String>,
+    /// The message that carries the warning, in the DM between the system account and the
+    /// person warned; `null` when no warning was sent.
     pub warning_message: Option<MessageId>,
+    /// The ban from the deployment given; `null` when none was.
     pub ban: Option<BanGiven>,
     /// Whether the reported message was deleted.
     #[serde(default)]
@@ -249,9 +252,14 @@ crate::jsonb_sql_traits!(Resolution);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BanGiven {
+    /// What the banned person is told; `null` for nothing.
     pub reason: Option<String>,
+    /// How long the ban lasts, in seconds; `null` for one that lasts until it is lifted.
     pub duration_seconds: Option<u32>,
+    /// How far back, in seconds, the person's messages were deleted with the ban; `null` when
+    /// they were left.
     pub delete_messages_seconds: Option<u32>,
+    /// For a bot, whether its owner was banned too.
     #[serde(default)]
     pub with_owner: bool,
 }
@@ -261,15 +269,21 @@ pub struct BanGiven {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
+    /// The report's id.
     pub id: ReportId,
+    /// Who made it.
     pub reporter: UserId,
+    /// The category it was made in.
     pub category: ReportCategoryId,
+    /// What the reporter said of it; `null` when they said nothing.
     pub explanation: Option<String>,
-    /// For a profile report, what it finds objectionable, and the profile as it stood.
+    /// For a profile report, what it finds objectionable; empty for any other.
     pub aspects: Vec<ProfileAspect>,
+    /// For a profile report, the profile as it stood; `null` for any other.
     pub profile: Option<ProfileSnapshot>,
-    /// For a nickname report, the nickname as it stood.
+    /// For a nickname report, the nickname as it stood; `null` for any other.
     pub nickname: Option<String>,
+    /// When it was made.
     pub created_at: DateTime<Utc>,
 }
 
@@ -278,24 +292,32 @@ pub struct Report {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportCase {
+    /// The case's id.
     pub id: ReportCaseId,
+    /// What it is about: a message, a profile, or a nickname.
     pub kind: ReportKind,
+    /// Whether it is open, resolved, or dismissed.
     pub status: ReportStatus,
     /// Whose message or profile it is.
     pub subject: UserId,
-    /// For a message case, the message reported.
+    /// For a message case, the message reported; `null` for any other.
     pub message: Option<MessageId>,
-    /// For a nickname case, the community the nickname was chosen in.
+    /// For a nickname case, the community the nickname was chosen in; `null` for any other.
     pub community: Option<CommunityId>,
-    /// Its latest reports, at most [`SHOWN_REPORTS`], oldest first.
+    /// Its latest reports, at most 50, oldest first.
+    // The 50 is [`SHOWN_REPORTS`].
     pub reports: Vec<Report>,
     /// How many reports it has in all.
     pub report_count: u32,
+    /// When its first report was made.
     pub opened_at: DateTime<Utc>,
+    /// When its latest report was made.
     pub last_reported_at: DateTime<Utc>,
-    /// When it was resolved or dismissed, and by whom.
+    /// When it was resolved or dismissed; `null` while it is open.
     pub closed_at: Option<DateTime<Utc>>,
+    /// Who resolved or dismissed it; `null` while it is open, and once their account is gone.
     pub closed_by: Option<UserId>,
+    /// What resolving it did; `null` unless it is resolved.
     pub resolution: Option<Resolution>,
     /// Whether the reader may act on it: it is not about them, nor about someone whose highest
     /// deployment role is not below theirs.
@@ -394,7 +416,9 @@ impl CasePage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportCounts {
+    /// How many cases are open.
     pub open: i64,
+    /// How many cases are dismissed.
     pub dismissed: i64,
 }
 

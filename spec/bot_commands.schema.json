@@ -5,6 +5,7 @@
   "type": "object",
   "properties": {
     "commands": {
+      "description": "The commands, at most 100.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/Command"
@@ -58,6 +59,7 @@
           "type": "string"
         },
         "descriptions": {
+          "description": "The description in other languages, by BCP 47 tag, as a command's `descriptions` are.",
           "type": "object",
           "additionalProperties": {
             "type": "string"

@@ -22,10 +22,15 @@ entity and its fields. From this single definition, the macro generates:
 - **ServerEvent enum** in `aspen_wire::message_enum::server_event` — with `Create`, `Update`,
   `Delete` variants per entity, used in the WebSocket event stream
 
-A variant's `///` docs describe its record in the schemas. A field's `///` docs, and any other
-attribute on it that is not `message_gen`'s, go on the field wherever it appears (the record, both
-requests, and the `Update` event), so they must read right on each; the `//` comments in the enum
-are for its readers alone.
+A variant's `///` docs describe its record in the schemas (a `custom_event`'s, its event). A field's
+`///` docs, and any other attribute on it that is not `message_gen`'s, go on the field wherever it
+appears (the record, both requests, and the `Update` event), so they must read right on each. They
+are what client authors read of the field in `openapi.yaml` and `event_schema.json`, so they say
+what it is to someone who never sees the server: its meaning, unit, limits, and what `null` means.
+Pointers into the server's code (`app::report`, a constant's name) go in a `//` comment beneath
+them, which is for the enum's readers alone. A test fails on any property of the published schemas
+without a description (`every_schema_property_is_described`, in `api::schema`), and the input limits
+are schema keywords written from the constants themselves (`api::schema::limits`).
 
 A record's `Option` field is required and nullable in its schemas: the record always carries it,
 `null` or a value. It is optional only where its absence means something: `default` (a deployment

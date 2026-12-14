@@ -31,7 +31,9 @@ use utoipa::ToSchema;
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginRequest {
+    /// The account's username.
     pub username: String,
+    /// The account's password.
     pub password: String,
 }
 
@@ -39,11 +41,14 @@ pub struct LoginRequest {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginResponse {
+    /// The account signed in to.
     pub user_id: UserId,
     /// Long-lived token. Store it securely and exchange it for session tokens.
     pub refresh_token: String,
     /// Short-lived token sent as `Authorization: Bearer <sessionToken>`.
     pub session_token: String,
+    /// When `sessionToken` stops working; exchange the refresh token for a new one before then
+    /// (`POST /auth/token-refresh`).
     pub session_token_expires: DateTime<Utc>,
     /// The server requires a second factor this account has not added. Until it adds one
     /// (`POST /users/@me/totp` or a passkey `register` ceremony), every other endpoint answers
@@ -174,7 +179,9 @@ impl TypedSecondFactor {
 pub struct SecondFactorRequest {
     /// From the `secondFactorRequired` challenge.
     pub ticket: String,
+    /// Which kind of code `code` is.
     pub method: TypedSecondFactor,
+    /// The authenticator code or recovery code.
     pub code: String,
 }
 
@@ -215,7 +222,7 @@ pub async fn login_second_factor(
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthMethods {
-    /// Present when the server offers passkeys.
+    /// What the server offers of passkeys; `null` when it offers none.
     pub passkeys: Option<PasskeySupport>,
     /// Every account must have a second factor.
     pub two_factor_required: bool,
@@ -230,7 +237,8 @@ pub struct AuthMethods {
     pub protocol: aspen_app::federation::protocol::Protocol,
     /// The software it runs, for people to read.
     pub software: aspen_app::federation::protocol::Software,
-    /// Present when the deployment wakes phones (`POST /users/@me/push-subscriptions`).
+    /// How the deployment wakes phones (`POST /users/@me/push-subscriptions`); `null` when it
+    /// does not.
     pub push: Option<crate::push::PushSupport>,
     /// The identity providers people may sign in through
     /// (`POST /auth/identity-provider-flows`), by name.
@@ -255,6 +263,7 @@ pub struct PasskeySupport {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AndroidPasskeyApp {
+    /// The app's Android package name.
     pub package_name: String,
     /// The SHA-256 fingerprint of a certificate the app is signed with, as upper-case hex pairs
     /// joined by colons.
@@ -328,6 +337,7 @@ pub enum ReauthenticationMethod {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReauthenticateRequest {
+    /// What `secret` is.
     pub method: ReauthenticationMethod,
     /// The password or code.
     pub secret: String,
@@ -379,13 +389,17 @@ pub async fn reauthenticate(
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Passkey {
+    /// The passkey's id on this deployment.
     pub id: app::PasskeyId,
     /// The WebAuthn credential id, in base64url: what the browser's passkey managers know the
     /// passkey by, which the Signals API names it by
     /// (`PublicKeyCredential.signalAllAcceptedCredentials`).
     pub credential_id: String,
+    /// What its owner calls it.
     pub name: String,
+    /// When it was added.
     pub created_at: DateTime<Utc>,
+    /// When it was last used to sign in or verify; `null` until it is first.
     pub last_used_at: Option<DateTime<Utc>>,
 }
 
@@ -449,6 +463,7 @@ pub struct PasskeyHandoff {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PasskeyCeremonyRequest {
+    /// What the ceremony is for.
     pub purpose: PasskeyPurpose,
     /// `signIn` only: the ticket of a password sign-in waiting for its second factor.
     #[serde(default)]
@@ -468,11 +483,13 @@ pub struct PasskeyCeremony {
     /// its starter: the caller of a ceremony that was not handed off, and the claimer holding
     /// the code verifier and the return code of one that was.
     pub id: String,
+    /// What the ceremony is for.
     pub purpose: PasskeyPurpose,
     /// `{"publicKey": …}` for `navigator.credentials.create` (`register`) or `.get`
     /// (otherwise), with every binary field in base64url.
     #[schema(value_type = HashMap<String, serde_json::Value>)]
     pub options: serde_json::Value,
+    /// When the ceremony stops being usable.
     pub expires_at: DateTime<Utc>,
 }
 
@@ -527,7 +544,9 @@ pub async fn start_passkey_ceremony(
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PasskeyCeremonyDescription {
+    /// What the ceremony is for.
     pub purpose: PasskeyPurpose,
+    /// As `PasskeyCeremony.options`: the options for `navigator.credentials.create` or `.get`.
     #[schema(value_type = HashMap<String, serde_json::Value>)]
     pub options: serde_json::Value,
     /// Where a handed-off ceremony returns to.
@@ -696,6 +715,7 @@ pub async fn claim_passkey_ceremony(
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LogoutRequest {
+    /// The refresh token to revoke, with every session token issued from it.
     pub refresh_token: String,
 }
 
@@ -731,13 +751,16 @@ pub async fn logout(
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenRefreshRequest {
+    /// The refresh token a sign-in gave.
     pub refresh_token: String,
 }
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenRefreshResponse {
+    /// A new short-lived token, sent as `Authorization: Bearer <sessionToken>`.
     pub session_token: String,
+    /// When `sessionToken` stops working.
     pub session_token_expires: DateTime<Utc>,
 }
 

@@ -35,8 +35,11 @@ pub enum ParameterType {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Argument {
+    /// The parameter's name, as the bot's command list gives it.
     pub name: String,
+    /// The parameter's type, which the value was checked against.
     #[serde(rename = "type")]
     pub ty: ParameterType,
+    /// The value given, as text: an id, a domain, an emoji, or the text typed.
     pub value: String,
 }

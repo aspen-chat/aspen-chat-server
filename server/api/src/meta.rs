@@ -135,6 +135,7 @@ pub struct AspenVersion {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MetaFileIndex {
+    /// One entry per document, the index itself excepted.
     entries: Vec<MetaFileEntry>,
 }
 

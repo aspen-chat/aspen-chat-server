@@ -6,10 +6,12 @@
   ],
   "properties": {
     "icon": {
-      "$ref": "#/components/schemas/IconId"
+      "$ref": "#/components/schemas/IconId",
+      "description": "The picture, an icon uploaded first (PNG, JPEG, WebP, or GIF, at most 256 KiB and\n128 by 128)."
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "What the UI calls it, unique within the community ignoring case: from 2 characters of\nany script, without whitespace or colons."
     }
   }
 }

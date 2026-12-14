@@ -31,10 +31,12 @@ pub enum ChannelType {
     Thread,
     /// A conversation between two people, outside any community.
     Dm,
-    /// A conversation among up to `app::dm::MAX_RECIPIENTS` people, outside any community.
+    /// A conversation among up to 10 people, outside any community.
+    // The 10 is app::dm::MAX_RECIPIENTS.
     GroupDm,
     /// A channel of a kind a plugin adds, which `pluginType` names; its contents are the
-    /// plugin's, shown by its view (`app::plugin::channel_type`).
+    /// plugin's, shown by its view.
+    // See app::plugin::channel_type.
     Plugin,
 }
 

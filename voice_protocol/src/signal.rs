@@ -92,14 +92,28 @@ pub enum ConnectionKind {
 )]
 pub enum SectionContent {
     /// The client sends this source on it.
-    Sending { source: MediaSource },
+    Sending {
+        /// The source the client sends.
+        source: MediaSource,
+    },
     /// One of the call's audio slots, which carries whichever microphone `slots` names.
-    AudioSlot { slot: u8 },
+    AudioSlot {
+        /// The slot's number, which `slots` frames name it by, from 0.
+        slot: u8,
+    },
     /// Another participant's video (`screen` or `camera`), or the client's own when it watches a
     /// share it sends from outside the browser.
-    Video { user: Uuid, source: MediaSource },
+    Video {
+        /// The user id of the participant whose video it is.
+        user: Uuid,
+        /// Which of their videos it is: `screen` or `camera`.
+        source: MediaSource,
+    },
     /// The sound of a shared screen the client watches.
-    ShareAudio { user: Uuid },
+    ShareAudio {
+        /// The user id of the participant sharing the screen.
+        user: Uuid,
+    },
 }
 
 /// One media section of an offer.
@@ -108,6 +122,7 @@ pub enum SectionContent {
 pub struct Section {
     /// The section's `a=mid` in the SDP.
     pub mid: String,
+    /// Whether the section carries audio or video.
     pub kind: MediaKind,
     #[serde(flatten)]
     pub content: SectionContent,
@@ -118,7 +133,9 @@ pub struct Section {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SlotAssignment {
+    /// The slot's number, as its section's `audioSlot` names it.
     pub slot: u8,
+    /// The user id of the participant whose microphone it carries; `null` leaves it silent.
     pub user: Option<Uuid>,
 }
 
@@ -126,6 +143,7 @@ pub struct SlotAssignment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceInfo {
+    /// What they send.
     pub source: MediaSource,
     /// Paused at the server: a muted microphone, or anything of a participant on hold.
     pub paused: bool,
@@ -138,9 +156,13 @@ pub struct SourceInfo {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Grants {
+    /// Speak: they may send their microphone.
     pub speak: bool,
+    /// Share screen: they may send a screen, window, or game, and its sound.
     pub share_screen: bool,
+    /// Use camera: they may send their camera.
     pub camera: bool,
+    /// Transfer files: they may offer files to the call.
     pub transfer_files: bool,
 }
 
@@ -159,7 +181,9 @@ impl Grants {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchedVideo {
+    /// The user id of the participant whose video it is.
     pub user: Uuid,
+    /// Which of their videos: `screen` or `camera`.
     pub source: MediaSource,
 }
 
@@ -167,13 +191,18 @@ pub struct WatchedVideo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ParticipantInfo {
+    /// Their user id.
     pub user: Uuid,
+    /// Whether their microphone is paused, by their choice or a moderator's mute.
     pub muted: bool,
+    /// Whether they receive no audio.
     pub deafened: bool,
     /// On hold (`setState`'s `held`): nothing of theirs is sent, nor anything to them.
     #[serde(default)]
     pub held: bool,
+    /// Whether they are speaking now.
     pub speaking: bool,
+    /// What they send, each source once its media has arrived at the server.
     pub sources: Vec<SourceInfo>,
 }
 
@@ -231,8 +260,11 @@ pub enum OfferEnd {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FileOffer {
+    /// The offer's id, as its sender chose it in `offerFile`.
     pub id: Uuid,
+    /// The user id of the participant offering it.
     pub from: Uuid,
+    /// The file's name, trimmed: 1 to 255 printable characters.
     pub name: String,
     /// In bytes, as the sender stated it.
     pub size: u64,
@@ -299,6 +331,7 @@ pub struct IceServer {
 pub enum ClientMessage {
     /// Must be the first frame, or `resume`: the join token from the API server.
     Identify {
+        /// The join token the API server's join offer gave.
         token: String,
     },
     /// In place of `identify`, within `RESUME_GRACE_SECONDS` of the socket closing: takes back
@@ -306,28 +339,38 @@ pub enum ClientMessage {
     /// `ready`, a new secret in it, and each connection's outstanding offer again, or its
     /// sections (`sections`) where none is outstanding.
     Resume {
+        /// The secret the last `ready` gave.
         secret: String,
     },
     /// The answer to the offer of `revision` on `connection`.
     Answer {
+        /// The connection the offer was for.
         connection: ConnectionKind,
+        /// The `revision` of the offer answered.
         revision: u64,
+        /// The answer's SDP.
         sdp: String,
     },
     /// Asks to send `source`: the server offers a section for it, which the client answers with
     /// its track. `external` sends it from the game capture helper's connection.
     Send {
+        /// The source to send.
         source: MediaSource,
+        /// Whether it is sent on the capture connection rather than the call's; false when
+        /// absent.
         #[serde(default)]
         external: bool,
     },
+    /// Stops sending `source`; the others are told by `sources` when it was live.
     StopSending {
+        /// The source to stop sending.
         source: MediaSource,
     },
     /// The video the client shows, replacing what it watched before: the server offers a
     /// section for each (and for a screen's sound), and takes away those no longer named.
     /// The client's own share is named for its preview.
     Watch {
+        /// Every video the client shows, at most `ready`'s `maxWatchedVideo` of them taken.
         video: Vec<WatchedVideo>,
     },
     /// Whose voice, and whose share's sound, the client has silenced (blocked, or set to
@@ -336,20 +379,25 @@ pub enum ClientMessage {
     /// reaches it, not even for a moment as a slot changes hands. Each list is cut to the call's
     /// most participants.
     Silence {
+        /// The user ids of the participants whose voice is silenced; none when absent.
         #[serde(default)]
         voices: Vec<Uuid>,
+        /// The user ids of the participants whose share's sound is silenced; none when absent.
         #[serde(default)]
         shares: Vec<Uuid>,
     },
     /// Stops or resumes one section the client receives, with no renegotiation: video off
     /// screen, someone muted for this client alone.
     SetReceiving {
+        /// The section's `a=mid`, as `sections` names it.
         mid: String,
+        /// Whether the server sends it media.
         receiving: bool,
     },
     /// Asks for an ICE restart, as after a change of network: the next offer carries new ICE
     /// credentials.
     RestartIce {
+        /// The connection to restart.
         connection: ConnectionKind,
     },
     /// Muting pauses the microphone at the server; deafening stops the audio slots and the
@@ -359,42 +407,61 @@ pub enum ClientMessage {
     /// everything the participant sends and stops everything sent to them, video included,
     /// beside their mute and deafen, which stay as they are for when the hold ends.
     SetState {
+        /// Whether the microphone is paused.
         muted: bool,
+        /// Whether the client receives no audio.
         deafened: bool,
+        /// Whether the call is on hold; false when absent.
         #[serde(default)]
         held: bool,
     },
     /// Offers a file to everyone else in the call, under an id the client chose, for
     /// `valid_for_seconds`. Takes the join token's Transfer files grant.
     OfferFile {
+        /// The offer's id, chosen by the client.
         offer: Uuid,
+        /// The file's name: 1 to 255 printable characters once trimmed.
         name: String,
+        /// The file's size in bytes.
         size: u64,
+        /// Whether people who accept may connect to the sender directly; required where the
+        /// server does not relay transfers.
         allow_direct: bool,
+        /// How long the offer may be accepted, in seconds: 10 to 3600.
         valid_for_seconds: u32,
     },
     /// Takes back one of the client's own offers. Transfers it started go on.
     WithdrawFile {
+        /// The offer to withdraw.
         offer: Uuid,
     },
     /// Accepts an offer that still stands, starting a transfer from its sender to the client.
     AcceptFile {
+        /// The offer to accept.
         offer: Uuid,
+        /// How the transfer travels, among those the offer and the server allow.
         mode: TransferMode,
     },
     /// Part of the transfer's peer connection (its offer, answer, or a candidate), for the
     /// other side; the server passes it on unread.
     TransferSignal {
+        /// The offer the transfer came of.
         offer: Uuid,
+        /// The user id of the transfer's other side.
         peer: Uuid,
+        /// The signal, as the peer connection gave it.
         signal: Value,
     },
     /// Ends one transfer, telling the other side why: `completed`, `cancelled`, or `failed`.
     EndTransfer {
+        /// The offer the transfer came of.
         offer: Uuid,
+        /// The user id of the transfer's other side.
         peer: Uuid,
+        /// Why it ended.
         reason: TransferEnd,
     },
+    /// Leaves the call at once, with no grace to `resume` in.
     Leave,
 }
 
@@ -420,8 +487,11 @@ impl ClientMessage {
 pub enum ServerMessage {
     /// The reply to `identify` and to `resume`.
     Ready {
+        /// The call's id, as the API server's `VoiceSession.id`.
         session: Uuid,
+        /// The client's own user id.
         user: Uuid,
+        /// Everyone else in the call.
         participants: Vec<ParticipantInfo>,
         /// The most audio slots the client's offers carry: one from the start, and one more for
         /// each other microphone in the call, up to this, never fewer than before.
@@ -622,7 +692,9 @@ pub enum KickReason {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceSignalProtocol {
+    /// Every frame a client sends.
     pub client_message: ClientMessage,
+    /// Every frame a voice server sends.
     pub server_message: ServerMessage,
 }
 

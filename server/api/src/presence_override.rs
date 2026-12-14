@@ -38,9 +38,11 @@ impl From<Option<ChosenPresence>> for PresenceOverrideState {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PresenceOverrideRequest {
+    /// What to show.
     pub presence_override: PresenceOverride,
-    /// Seconds from now, at most `app::presence_override::MAX_OVERRIDE_SECONDS` (thirty days);
-    /// absent or `null` to keep it until the caller changes it.
+    /// Seconds from now, 1 to thirty days' worth; absent or `null` to keep it until the caller
+    /// changes it.
+    // `app::presence_override::MAX_OVERRIDE_SECONDS`.
     #[serde(default)]
     pub duration_seconds: Option<u32>,
 }

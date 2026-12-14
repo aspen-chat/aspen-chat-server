@@ -9,11 +9,11 @@
         "string",
         "null"
       ],
-      "description": "What it covers, shown beneath its name; at most\n`app::report::CATEGORY_DESCRIPTION_MAX_CHARS` characters, and `null` for none. Only a\ncategory of the deployment's own is described."
+      "description": "What it covers, shown beneath its name; `null` for none. Only a category of the\ndeployment's own is described."
     },
     "name": {
       "type": "string",
-      "description": "1 to `app::report::CATEGORY_NAME_MAX_CHARS` characters, in any language. Only a\ncategory of the deployment's own is renamed."
+      "description": "Its name, from 1 character, in any language. Only a category of the deployment's own\nis renamed."
     }
   }
 }

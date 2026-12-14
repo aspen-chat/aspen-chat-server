@@ -16,6 +16,7 @@
       ]
     },
     {
+      "description": "The user's account preferences were written, by one of their devices; the others fetch\nthem. The values themselves stay out of the stream, which everyone receives.",
       "type": "object",
       "properties": {
         "serverEvent": {
@@ -23,10 +24,12 @@
           "const": "userPreferencesChanged"
         },
         "updatedAt": {
+          "description": "When they were written, which a device compares with the preferences it holds.",
           "type": "string",
           "format": "date-time"
         },
         "user": {
+          "description": "The user whose preferences were written.",
           "type": "string",
           "format": "uuid"
         }
@@ -38,6 +41,7 @@
       ]
     },
     {
+      "description": "The user's email address or what they receive there changed, on one of their devices or\nby verifying it; the others read it again (`GET /users/@me/email`). The address itself\nstays out of the stream.",
       "type": "object",
       "properties": {
         "serverEvent": {
@@ -45,9 +49,11 @@
           "const": "emailAccountChanged"
         },
         "unverified": {
+          "description": "Whether the account now holds an address it has not verified, which closes its\nstreams where the deployment requires verified addresses.",
           "type": "boolean"
         },
         "user": {
+          "description": "The user whose address changed.",
           "type": "string",
           "format": "uuid"
         }
@@ -59,6 +65,7 @@
       ]
     },
     {
+      "description": "Something the user's security settings show changed (`GET /users/{user}/security`): their\nauthenticator app, recovery codes, passkeys and when each was last used, linked identities\nand when each was last used, or password. Their devices showing those settings read them\nagain; what changed stays out of the stream.",
       "type": "object",
       "properties": {
         "serverEvent": {
@@ -66,6 +73,7 @@
           "const": "securityChanged"
         },
         "user": {
+          "description": "The user whose settings changed.",
           "type": "string",
           "format": "uuid"
         }
@@ -76,13 +84,16 @@
       ]
     },
     {
+      "description": "How far the user has read a channel moved forward, on one of their devices or by their\nposting there; the others follow. Only `channelMarkedUnread` ever moves it back.",
       "type": "object",
       "properties": {
         "channel": {
+          "description": "The channel or thread read.",
           "type": "string",
           "format": "uuid"
         },
         "lastRead": {
+          "description": "How far it is read: a position among the channel's message ids, every message at or\nbefore it read.",
           "type": "string",
           "format": "uuid"
         },
@@ -98,13 +109,16 @@
       ]
     },
     {
+      "description": "The user marked a channel or thread unread from a message on, on one of their devices:\nits position moved back to just before that message. It carries the channel's read state\nas it now is (`ReadState`), so their devices take it whole rather than read it again, and\nstop marking the channel read as they show it until it is opened again or they post there.",
       "type": "object",
       "properties": {
         "channel": {
+          "description": "The channel or thread marked unread.",
           "type": "string",
           "format": "uuid"
         },
         "lastMessage": {
+          "description": "The channel's newest message by neither the user nor anyone they blocked, as\n`ReadState.lastMessage`; `null` when there is none.",
           "type": [
             "string",
             "null"
@@ -112,10 +126,12 @@
           "format": "uuid"
         },
         "lastRead": {
+          "description": "How far it is now read, as `ReadState.lastRead`.",
           "type": "string",
           "format": "uuid"
         },
         "mentions": {
+          "description": "How many unread messages tag the user, as `ReadState.mentions`.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
@@ -134,13 +150,16 @@
       ]
     },
     {
+      "description": "An attachment's preview was made: the smaller copy of a picture or video that apps show\ninline in place of the original. Published in the channel of each message holding the\nattachment, naming the message, or to its uploader alone while it is in none, without\none; apps that hold the attachment set its `preview`.",
       "type": "object",
       "properties": {
         "attachment": {
+          "description": "The attachment previewed.",
           "type": "string",
           "format": "uuid"
         },
         "message": {
+          "description": "The message holding it in the channel this was published in; `null` when it was\npublished to its uploader alone, while it is in no message.",
           "type": [
             "string",
             "null"
@@ -148,6 +167,7 @@
           "format": "uuid"
         },
         "preview": {
+          "description": "The preview made, as the attachment's `preview` now holds it.",
           "$ref": "#/$defs/AttachmentPreview"
         },
         "serverEvent": {
@@ -163,19 +183,23 @@
       ]
     },
     {
+      "description": "The author of `message` gave one of its files a new description or spoiler mark by\nediting it; published in the message's channel, and apps that hold the attachment set\nboth. The message's own `update` comes with it.",
       "type": "object",
       "properties": {
         "attachment": {
+          "description": "The attachment changed.",
           "type": "string",
           "format": "uuid"
         },
         "description": {
+          "description": "Its description as it now is; `null` for none.",
           "type": [
             "string",
             "null"
           ]
         },
         "message": {
+          "description": "The message it is in.",
           "type": "string",
           "format": "uuid"
         },
@@ -184,6 +208,7 @@
           "const": "attachmentChanged"
         },
         "spoiler": {
+          "description": "Whether it is now marked a spoiler.",
           "type": "boolean"
         }
       },
@@ -196,17 +221,21 @@
       ]
     },
     {
+      "description": "A message its author sent while a preview of one of its attachments was being made, or\nwhile its channel was too busy, and which was held for it, was posted as `message`; the\nauthor's apps show the message in place of the one they showed waiting.",
       "type": "object",
       "properties": {
         "channel": {
+          "description": "The channel it was posted in.",
           "type": "string",
           "format": "uuid"
         },
         "held": {
+          "description": "The held message, as `HeldMessage.id` named it.",
           "type": "string",
           "format": "uuid"
         },
         "message": {
+          "description": "The message posted. For an edit that waited, the message it changed; for an echo,\nthe echo.",
           "type": "string",
           "format": "uuid"
         },
@@ -223,16 +252,20 @@
       ]
     },
     {
+      "description": "A held message could not be posted after all, and was dropped. The author's apps offer to\nsend it again.",
       "type": "object",
       "properties": {
         "channel": {
+          "description": "The channel it was to be posted in.",
           "type": "string",
           "format": "uuid"
         },
         "detail": {
+          "description": "Why it could not be posted, in the language it was sent in.",
           "type": "string"
         },
         "held": {
+          "description": "The held message dropped.",
           "type": "string",
           "format": "uuid"
         },
@@ -249,13 +282,16 @@
       ]
     },
     {
+      "description": "Its author cancelled a held message before it was posted\n(`DELETE /users/@me/held-messages/{held}`); their apps stop showing it.",
       "type": "object",
       "properties": {
         "channel": {
+          "description": "The channel it was to be posted in.",
           "type": "string",
           "format": "uuid"
         },
         "held": {
+          "description": "The held message cancelled.",
           "type": "string",
           "format": "uuid"
         },
@@ -271,9 +307,11 @@
       ]
     },
     {
+      "description": "What a held message waits for changed, or a message or command was held for its files,\nwhich are still uploading. Told of what was sent before its uploads finished: as it is\nheld, as the last of its files is confirmed, and if it then waits for its channel's mana.",
       "type": "object",
       "properties": {
         "held": {
+          "description": "The held message as it now is, which the author's apps keep in place of what they\nheld of it.",
           "$ref": "#/$defs/HeldMessage"
         },
         "serverEvent": {
@@ -287,9 +325,11 @@
       ]
     },
     {
+      "description": "A message its author scheduled for later was scheduled, given another time, began waiting\nfor its channel's mana, or failed. It leaves by `heldMessagePosted`,\n`heldMessageCancelled`, or `heldMessageFailed`.",
       "type": "object",
       "properties": {
         "scheduled": {
+          "description": "The scheduled message as it now is, which the author's apps keep in place of what\nthey held of it.",
           "$ref": "#/$defs/ScheduledMessage"
         },
         "serverEvent": {
@@ -303,9 +343,11 @@
       ]
     },
     {
+      "description": "A bulk ban the user asked for began, came through another batch, or ended. Each ban it\nmakes is announced as a ban of one person is.",
       "type": "object",
       "properties": {
         "bulkBan": {
+          "description": "The bulk ban as it now is, which the user's apps keep in place of what they held of\nit.",
           "$ref": "#/$defs/BulkBan"
         },
         "serverEvent": {
@@ -319,9 +361,11 @@
       ]
     },
     {
+      "description": "Something announced about the community may not have happened: a request published\nevents about it inside a transaction that was then rolled back. Whoever holds the\ncommunity's state reads it again.",
       "type": "object",
       "properties": {
         "community": {
+          "description": "The community to read again.",
           "type": "string",
           "format": "uuid"
         },
@@ -336,6 +380,7 @@
       ]
     },
     {
+      "description": "Something announced to the user alone (their DMs, their memberships, their settings) may\nnot have happened: a request published events about it inside a transaction that was then\nrolled back. Their clients read everything they hold again.",
       "type": "object",
       "properties": {
         "serverEvent": {
@@ -343,6 +388,7 @@
           "const": "userResync"
         },
         "user": {
+          "description": "The user whose clients read again.",
           "type": "string",
           "format": "uuid"
         }
@@ -353,19 +399,23 @@
       ]
     },
     {
+      "description": "Some of the user's sign-ins ended: signed out, or every other one when they changed their\npassword or second factor, or all of them. Event streams of an ended sign-in receive this\nand close as unauthorized; no other stream receives it.",
       "type": "object",
       "properties": {
         "at": {
+          "description": "When the sign-ins ended: a sign-in begun at or after it is not one of them, and its\nstreams neither receive this nor close.",
           "type": "string",
           "format": "date-time"
         },
         "ended": {
+          "description": "The sign-in that ended; `null` when every sign-in but `kept` did.",
           "type": [
             "string",
             "null"
           ]
         },
         "kept": {
+          "description": "With no `ended`, the one sign-in that did not end; `null` when all of them did.",
           "type": [
             "string",
             "null"
@@ -384,9 +434,11 @@
       ]
     },
     {
+      "description": "What the user may do across the deployment changed: a deployment role of theirs was\ngiven, taken, changed, or deleted.",
       "type": "object",
       "properties": {
         "permissions": {
+          "description": "Every deployment permission the user now holds.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/DeploymentPermission"
@@ -403,13 +455,16 @@
       ]
     },
     {
+      "description": "The user was banned from the deployment: each of their event streams closes after this,\nand they cannot sign in again until `until` passes, or until the ban is lifted.",
       "type": "object",
       "properties": {
         "at": {
+          "description": "When the ban was made: streams of a sign-in begun at or after it, once the ban was\nlifted or ran out, neither receive this nor close.",
           "type": "string",
           "format": "date-time"
         },
         "reason": {
+          "description": "What they are told of why; `null` when nothing is said.",
           "type": [
             "string",
             "null"
@@ -420,6 +475,7 @@
           "const": "accountBanned"
         },
         "until": {
+          "description": "When the ban ends by itself; `null` for one that lasts until it is lifted.",
           "type": [
             "string",
             "null"
@@ -435,13 +491,16 @@
       ]
     },
     {
+      "description": "What awaits review changed: a report was made, or a case was resolved, dismissed, or\nrestored. Sent to each holder of Review reports.",
       "type": "object",
       "properties": {
         "case": {
+          "description": "The case that changed.",
           "type": "string",
           "format": "uuid"
         },
         "open": {
+          "description": "How many cases are open now.",
           "type": "integer",
           "format": "int64"
         },
@@ -457,9 +516,11 @@
       ]
     },
     {
+      "description": "The user collapsed or expanded categories in their channel list, on one of their\ndevices; the others follow.",
       "type": "object",
       "properties": {
         "categories": {
+          "description": "One category, or each of a community's that changed when they collapsed or expanded\nthem all.",
           "type": "array",
           "items": {
             "type": "string",
@@ -467,6 +528,7 @@
           }
         },
         "collapsed": {
+          "description": "Whether they are now collapsed.",
           "type": "boolean"
         },
         "serverEvent": {
@@ -481,9 +543,11 @@
       ]
     },
     {
+      "description": "A bot published a new list of the commands it answers; clients that complete commands\nread it again.",
       "type": "object",
       "properties": {
         "bot": {
+          "description": "The bot whose list changed.",
           "type": "string",
           "format": "uuid"
         },
@@ -498,26 +562,32 @@
       ]
     },
     {
+      "description": "Someone invoked one of the bot's commands, which is published to the bot alone.",
       "type": "object",
       "properties": {
         "arguments": {
+          "description": "The arguments given, each checked against its parameter's type.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Argument"
           }
         },
         "bot": {
+          "description": "The bot invoked, the one receiving this.",
           "type": "string",
           "format": "uuid"
         },
         "channel": {
+          "description": "The channel the command was invoked in.",
           "type": "string",
           "format": "uuid"
         },
         "command": {
+          "description": "The command's name, as the bot's list gives it.",
           "type": "string"
         },
         "community": {
+          "description": "The community `channel` is in; `null` for a DM.",
           "type": [
             "string",
             "null"
@@ -525,10 +595,12 @@
           "format": "uuid"
         },
         "invocation": {
+          "description": "The message that shows the command in `channel`.",
           "type": "string",
           "format": "uuid"
         },
         "invoker": {
+          "description": "Who invoked it.",
           "type": "string",
           "format": "uuid"
         },
@@ -549,9 +621,11 @@
       ]
     },
     {
+      "description": "The user blocked or unblocked someone, on one of their devices; the others follow. The\nblocked user is never told.",
       "type": "object",
       "properties": {
         "blocked": {
+          "description": "Whether they are now blocked.",
           "type": "boolean"
         },
         "serverEvent": {
@@ -559,6 +633,7 @@
           "const": "userBlockChanged"
         },
         "user": {
+          "description": "The user blocked or unblocked.",
           "type": "string",
           "format": "uuid"
         }
@@ -570,22 +645,27 @@
       ]
     },
     {
+      "description": "Another deployment the user signs in to says they are now in a DM there: their devices\nsign in there if they are not, and read it.",
       "type": "object",
       "properties": {
         "byDisplayName": {
+          "description": "Their display name there; `null` when they have none.",
           "type": [
             "string",
             "null"
           ]
         },
         "byName": {
+          "description": "The username there of whoever started the DM or joined the user to it.",
           "type": "string"
         },
         "channel": {
+          "description": "The DM's id on that deployment.",
           "type": "string",
           "format": "uuid"
         },
         "domain": {
+          "description": "The other deployment's domain.",
           "type": "string"
         },
         "serverEvent": {
@@ -602,13 +682,16 @@
       ]
     },
     {
+      "description": "The user muted a channel, kept it unmuted while its category is muted, or removed their\nsetting for it, on one of their devices; the others follow.",
       "type": "object",
       "properties": {
         "channel": {
+          "description": "The channel whose setting changed.",
           "type": "string",
           "format": "uuid"
         },
         "muted": {
+          "description": "`true` for a mute, `false` for a channel kept unmuted, and `null` when the channel has\nno setting of its own and follows its category.",
           "type": [
             "boolean",
             "null"
@@ -619,6 +702,7 @@
           "const": "channelMuteChanged"
         },
         "until": {
+          "description": "When a mute ends by itself; `null` for one that lasts until it is lifted, and with no\nmute.",
           "type": [
             "string",
             "null"
@@ -634,13 +718,16 @@
       ]
     },
     {
+      "description": "The user muted or unmuted a category, on one of their devices; the others follow.",
       "type": "object",
       "properties": {
         "category": {
+          "description": "The category whose setting changed.",
           "type": "string",
           "format": "uuid"
         },
         "muted": {
+          "description": "Whether it is now muted.",
           "type": "boolean"
         },
         "serverEvent": {
@@ -648,6 +735,7 @@
           "const": "categoryMuteChanged"
         },
         "until": {
+          "description": "When the mute ends by itself; `null` for one that lasts until it is lifted, and with\nno mute.",
           "type": [
             "string",
             "null"
@@ -663,9 +751,11 @@
       ]
     },
     {
+      "description": "The user chose what to show of their presence, or stopped, on one of their devices; the\nothers follow.",
       "type": "object",
       "properties": {
         "presenceOverride": {
+          "description": "What they now show; `null` when they stopped.",
           "anyOf": [
             {
               "$ref": "#/$defs/PresenceOverride"
@@ -680,6 +770,7 @@
           "const": "presenceOverrideChanged"
         },
         "until": {
+          "description": "When it ends by itself; `null` for one that lasts until they change it, and with\nnone.",
           "type": [
             "string",
             "null"
@@ -694,9 +785,11 @@
       ]
     },
     {
+      "description": "The user changed what they want to be told of a community, a category, or a channel, on\none of their devices; the others follow. One of `community`, `category`, and `channel` is\nset.",
       "type": "object",
       "properties": {
         "category": {
+          "description": "The category whose setting changed; `null` when it is a community's or a channel's.",
           "type": [
             "string",
             "null"
@@ -704,6 +797,7 @@
           "format": "uuid"
         },
         "channel": {
+          "description": "The channel whose setting changed; `null` when it is a community's or a category's.",
           "type": [
             "string",
             "null"
@@ -711,6 +805,7 @@
           "format": "uuid"
         },
         "community": {
+          "description": "The community whose setting changed; `null` when it is a category's or a channel's.",
           "type": [
             "string",
             "null"
@@ -718,6 +813,7 @@
           "format": "uuid"
         },
         "level": {
+          "description": "The level now set; `null` when the setting was removed.",
           "anyOf": [
             {
               "$ref": "#/$defs/NotificationLevel"
@@ -741,13 +837,16 @@
       ]
     },
     {
+      "description": "The user saved a message for themself or stopped saving it, on one of their devices, or\nthe message was deleted; the others follow.",
       "type": "object",
       "properties": {
         "message": {
+          "description": "The message saved or no longer saved.",
           "type": "string",
           "format": "uuid"
         },
         "saved": {
+          "description": "The save's id while it is saved, `null` once it is not.",
           "type": [
             "string",
             "null"
@@ -766,9 +865,11 @@
       ]
     },
     {
+      "description": "The user began or stopped following a thread, by hand on one of their devices, or by\ntaking part in it; the others follow. A followed thread tells them of every reply.",
       "type": "object",
       "properties": {
         "following": {
+          "description": "Whether they now follow it.",
           "type": "boolean"
         },
         "serverEvent": {
@@ -776,6 +877,7 @@
           "const": "threadFollowChanged"
         },
         "thread": {
+          "description": "The thread.",
           "type": "string",
           "format": "uuid"
         }
@@ -787,9 +889,11 @@
       ]
     },
     {
+      "description": "Which of a poll's answers are the user's changed, on one of their devices, or by a\nwritten-in answer being removed; the others follow. Each list is as the poll's rows hold\nit when this is published.",
       "type": "object",
       "properties": {
         "options": {
+          "description": "The indexes of the answers they have voted for.",
           "type": "array",
           "items": {
             "type": "integer",
@@ -798,6 +902,7 @@
           }
         },
         "poll": {
+          "description": "The poll.",
           "type": "string",
           "format": "uuid"
         },
@@ -806,6 +911,7 @@
           "const": "pollVotesChanged"
         },
         "writeIns": {
+          "description": "The indexes of the answers they wrote in that still stand.",
           "type": "array",
           "items": {
             "type": "integer",
@@ -822,9 +928,11 @@
       ]
     },
     {
+      "description": "The user began using another deployment, signing in there from one of their devices, or\nstopped using it from one; the others sign in there or out.",
       "type": "object",
       "properties": {
         "domain": {
+          "description": "The other deployment's domain.",
           "type": "string"
         },
         "serverEvent": {
@@ -832,6 +940,7 @@
           "const": "foreignDeploymentsChanged"
         },
         "used": {
+          "description": "`true` when they began using it, `false` when they stopped.",
           "type": "boolean"
         }
       },
@@ -1037,17 +1146,21 @@
       ]
     },
     {
+      "description": "Why a call ended, sent just before the session's `delete` event. A client that was in\nthe call uses `reason` to tell its user, in particular that an idle call was ended to\nfree the voice server.",
       "type": "object",
       "properties": {
         "channel": {
+          "description": "The channel or DM it was in.",
           "type": "string",
           "format": "uuid"
         },
         "id": {
+          "description": "The call that ended.",
           "type": "string",
           "format": "uuid"
         },
         "reason": {
+          "description": "Why it ended.",
           "$ref": "#/$defs/VoiceSessionEndReason"
         },
         "serverEvent": {
@@ -1063,9 +1176,11 @@
       ]
     },
     {
+      "description": "Someone in a call started or stopped speaking. Not stored; the client keeps the last\ntime each participant spoke from these.",
       "type": "object",
       "properties": {
         "channel": {
+          "description": "The channel or DM the call is in.",
           "type": "string",
           "format": "uuid"
         },
@@ -1074,9 +1189,11 @@
           "const": "voiceSpeaking"
         },
         "speaking": {
+          "description": "Whether they are speaking now.",
           "type": "boolean"
         },
         "user": {
+          "description": "Who started or stopped speaking.",
           "type": "string",
           "format": "uuid"
         }
@@ -1154,13 +1271,16 @@
       ]
     },
     {
+      "description": "A plugin told the person of something in `channel`, about `message` if given; only they\nreceive it, and their apps show it as a notification.",
       "type": "object",
       "properties": {
         "channel": {
+          "description": "The channel it is about.",
           "type": "string",
           "format": "uuid"
         },
         "community": {
+          "description": "The community `channel` is in; `null` for a DM.",
           "type": [
             "string",
             "null"
@@ -1168,10 +1288,12 @@
           "format": "uuid"
         },
         "id": {
+          "description": "The notice's id.",
           "type": "string",
           "format": "uuid"
         },
         "message": {
+          "description": "The message it is about; `null` for none.",
           "type": [
             "string",
             "null"
@@ -1179,6 +1301,7 @@
           "format": "uuid"
         },
         "parentChannel": {
+          "description": "For a notice in a thread, the channel the thread is in; `null` otherwise.",
           "type": [
             "string",
             "null"
@@ -1186,6 +1309,7 @@
           "format": "uuid"
         },
         "plugin": {
+          "description": "The plugin that sent it.",
           "type": "string"
         },
         "serverEvent": {
@@ -1193,6 +1317,7 @@
           "const": "pluginNotice"
         },
         "text": {
+          "description": "What it says, drawn from the plugin's catalogue.",
           "$ref": "#/$defs/PluginText"
         }
       },
@@ -1208,9 +1333,11 @@
       ]
     },
     {
+      "description": "A plugin's own event, published to whoever may view `channel`, to `community`'s members,\nor with neither to one user. See `spec/plugins.md`.",
       "type": "object",
       "properties": {
         "channel": {
+          "description": "The channel whose viewers receive it; `null` when it is not published to a channel.",
           "type": [
             "string",
             "null"
@@ -1218,6 +1345,7 @@
           "format": "uuid"
         },
         "community": {
+          "description": "The community whose members receive it; `null` when it is not published to a\ncommunity.",
           "type": [
             "string",
             "null"
@@ -1225,10 +1353,14 @@
           "format": "uuid"
         },
         "kind": {
+          "description": "The plugin's name for the kind of event.",
           "type": "string"
         },
-        "payload": true,
+        "payload": {
+          "description": "What the plugin sent, as it sent it."
+        },
         "plugin": {
+          "description": "The plugin that published it.",
           "type": "string"
         },
         "serverEvent": {
@@ -1265,12 +1397,15 @@
       "type": "object",
       "properties": {
         "name": {
+          "description": "The parameter's name, as the bot's command list gives it.",
           "type": "string"
         },
         "type": {
+          "description": "The parameter's type, which the value was checked against.",
           "$ref": "#/$defs/ParameterType"
         },
         "value": {
+          "description": "The value given, as text: an id, a domain, an emoji, or the text typed.",
           "type": "string"
         }
       },
@@ -1281,22 +1416,25 @@
       ]
     },
     "AttachmentPreview": {
-      "description": "A smaller copy of an attachment for showing it inline: a picture fitted within\n`aspen_previews::BOX` and encoded for the web, the same of an SVG drawn at its own size, or\nof a video's poster.",
+      "description": "A smaller copy of an attachment for showing it inline: a picture fitted within the preview\nbox and encoded for the web, the same of an SVG drawn at its own size, or of a video's\nposter.",
       "type": "object",
       "properties": {
         "height": {
+          "description": "Its height in pixels, as it is shown upright.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
         },
         "mimeType": {
+          "description": "The preview's media type, which may differ from the original's.",
           "type": "string"
         },
         "url": {
+          "description": "Where the preview is read from, without a session.",
           "type": "string"
         },
         "width": {
-          "description": "Its size in pixels, as it is shown upright.",
+          "description": "Its width in pixels, as it is shown upright.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
@@ -1314,6 +1452,7 @@
       "type": "object",
       "properties": {
         "banned": {
+          "description": "How many it has banned so far.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
@@ -1333,6 +1472,7 @@
           "minimum": 0
         },
         "id": {
+          "description": "The bulk ban's id, which `GET /bulk-bans/{ban}` takes.",
           "type": "string",
           "format": "uuid"
         },
@@ -1343,6 +1483,7 @@
           "minimum": 0
         },
         "status": {
+          "description": "Whether it is running, done, stopped, or failed.",
           "$ref": "#/$defs/BulkBanStatus"
         },
         "total": {
@@ -1388,6 +1529,7 @@
       ]
     },
     "ButtonStyle": {
+      "description": "How a card's button is drawn.",
       "type": "string",
       "enum": [
         "primary",
@@ -1441,12 +1583,15 @@
       "type": "object",
       "properties": {
         "id": {
+          "description": "The plugin's name for the button, which pressing it names\n(`POST /messages/{message}/card/buttons/{button}`).",
           "type": "string"
         },
         "label": {
+          "description": "The text it shows, drawn from the plugin's catalogue.",
           "$ref": "#/$defs/PluginText"
         },
         "style": {
+          "description": "How it is drawn.",
           "$ref": "#/$defs/ButtonStyle"
         }
       },
@@ -1482,6 +1627,7 @@
           "type": "object",
           "properties": {
             "text": {
+              "description": "The text, at most 1,000 characters.",
               "type": "string"
             },
             "type": {
@@ -1499,6 +1645,7 @@
           "type": "object",
           "properties": {
             "at": {
+              "description": "The time shown.",
               "type": "string",
               "format": "date-time"
             },
@@ -1513,9 +1660,11 @@
           ]
         },
         {
+          "description": "A number, which each client writes in its reader's language.",
           "type": "object",
           "properties": {
             "count": {
+              "description": "The number shown.",
               "type": "integer",
               "format": "uint64",
               "minimum": 0
@@ -1539,6 +1688,7 @@
               "const": "person"
             },
             "user": {
+              "description": "The person named.",
               "type": "string",
               "format": "uuid"
             }
@@ -1553,6 +1703,7 @@
           "type": "object",
           "properties": {
             "text": {
+              "description": "The text it shows, drawn from the plugin's catalogue.",
               "$ref": "#/$defs/PluginText"
             },
             "type": {
@@ -1560,6 +1711,7 @@
               "const": "link"
             },
             "url": {
+              "description": "Where it leads: an `https` URL of at most 2,000 bytes.",
               "type": "string"
             }
           },
@@ -1572,20 +1724,25 @@
       ]
     },
     "Category": {
+      "description": "A category of a community's channels.",
       "type": "object",
       "properties": {
         "community": {
+          "description": "The community it is in.",
           "type": "string",
           "format": "uuid"
         },
         "id": {
+          "description": "The category's id.",
           "type": "string",
           "format": "uuid"
         },
         "name": {
+          "description": "Its name, trimmed, from 1 character.",
           "type": "string"
         },
         "sortIndex": {
+          "description": "Where it sits in the community, lower first.",
           "type": "integer",
           "format": "int32"
         }
@@ -1616,16 +1773,19 @@
           "type": "object",
           "properties": {
             "id": {
+              "description": "The category's id.",
               "type": "string",
               "format": "uuid"
             },
             "name": {
+              "description": "Its name, trimmed, from 1 character.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "sortIndex": {
+              "description": "Where it sits in the community, lower first.",
               "type": [
                 "integer",
                 "null"
@@ -1646,6 +1806,7 @@
           "type": "object",
           "properties": {
             "id": {
+              "description": "The category's id.",
               "type": "string",
               "format": "uuid"
             },
@@ -1662,25 +1823,30 @@
       ]
     },
     "CategoryOverride": {
+      "description": "One role's channel permissions allowed or denied in every channel of a category, over\nwhat the role grants across the community.",
       "type": "object",
       "properties": {
         "allow": {
+          "description": "The permissions it allows in the category's channels, whatever the role grants.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Permission"
           }
         },
         "category": {
+          "description": "The category.",
           "type": "string",
           "format": "uuid"
         },
         "deny": {
+          "description": "The permissions it denies in the category's channels, whatever the role grants.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Permission"
           }
         },
         "role": {
+          "description": "The role.",
           "type": "string",
           "format": "uuid"
         }
@@ -1711,6 +1877,7 @@
           "type": "object",
           "properties": {
             "allow": {
+              "description": "The permissions it allows in the category's channels, whatever the role grants.",
               "type": [
                 "array",
                 "null"
@@ -1720,10 +1887,12 @@
               }
             },
             "category": {
+              "description": "The category.",
               "type": "string",
               "format": "uuid"
             },
             "deny": {
+              "description": "The permissions it denies in the category's channels, whatever the role grants.",
               "type": [
                 "array",
                 "null"
@@ -1733,6 +1902,7 @@
               }
             },
             "role": {
+              "description": "The role.",
               "type": "string",
               "format": "uuid"
             },
@@ -1751,10 +1921,12 @@
           "type": "object",
           "properties": {
             "category": {
+              "description": "The category.",
               "type": "string",
               "format": "uuid"
             },
             "role": {
+              "description": "The role.",
               "type": "string",
               "format": "uuid"
             },
@@ -1772,9 +1944,11 @@
       ]
     },
     "Channel": {
+      "description": "A channel: a community's text or voice channel, a thread, or a DM.",
       "type": "object",
       "properties": {
         "community": {
+          "description": "The community it is in; `null` for a DM.",
           "type": [
             "string",
             "null"
@@ -1782,10 +1956,12 @@
           "format": "uuid"
         },
         "id": {
+          "description": "The channel's id.",
           "type": "string",
           "format": "uuid"
         },
         "lastReplyAt": {
+          "description": "When a thread's latest reply was posted; `null` before its first, and for every other\nchannel.",
           "type": [
             "string",
             "null"
@@ -1793,6 +1969,7 @@
           "format": "date-time"
         },
         "manaMax": {
+          "description": "How much mana a community channel holds, at most the deployment's `manaMax`, which\n`null` follows. A thread's is its parent's; a DM's is the deployment's.",
           "type": [
             "integer",
             "null"
@@ -1802,6 +1979,7 @@
           "minimum": 0
         },
         "manaRecharge": {
+          "description": "How much mana a community channel recharges a second, at most the deployment's\n`manaMaxRecharge`, which `null` follows. A thread's is its parent's; a DM's is the\ndeployment's.",
           "type": [
             "integer",
             "null"
@@ -1811,9 +1989,11 @@
           "minimum": 0
         },
         "name": {
+          "description": "A community channel's name, trimmed, from 1 character; a thread's or DM's is empty.",
           "type": "string"
         },
         "parentCategory": {
+          "description": "The category it is listed under; `null` for none.",
           "type": [
             "string",
             "null"
@@ -1821,6 +2001,7 @@
           "format": "uuid"
         },
         "parentChannel": {
+          "description": "A thread's parent channel; `null` for every other channel.",
           "type": [
             "string",
             "null"
@@ -1828,12 +2009,14 @@
           "format": "uuid"
         },
         "pluginType": {
+          "description": "For a channel of `ty` `plugin`, the kind a plugin adds (`org.example.forums:board`),\nwhich a plugin running in the community must declare; its contents are the plugin's,\nwhich clients show by its view. `null` for every other channel.",
           "type": [
             "string",
             "null"
           ]
         },
         "recipients": {
+          "description": "The people in a DM or group DM; empty for every other channel.",
           "type": "array",
           "items": {
             "type": "string",
@@ -1841,14 +2024,17 @@
           }
         },
         "replyCount": {
+          "description": "How many replies a thread has, for the summary under its starter; 0 for every other\nchannel.",
           "type": "integer",
           "format": "int32"
         },
         "sortIndex": {
+          "description": "Where it sits in its category or community, lower first.",
           "type": "integer",
           "format": "int32"
         },
         "starterMessage": {
+          "description": "The message in its parent channel a thread started; `null` for every other channel.",
           "type": [
             "string",
             "null"
@@ -1856,6 +2042,7 @@
           "format": "uuid"
         },
         "ty": {
+          "description": "What kind of channel it is.",
           "$ref": "#/$defs/ChannelType"
         }
       },
@@ -1893,6 +2080,7 @@
           "type": "object",
           "properties": {
             "community": {
+              "description": "The community it is in; `null` for a DM.",
               "type": [
                 "string",
                 "null"
@@ -1900,10 +2088,12 @@
               "format": "uuid"
             },
             "id": {
+              "description": "The channel's id.",
               "type": "string",
               "format": "uuid"
             },
             "lastReplyAt": {
+              "description": "When a thread's latest reply was posted; `null` before its first, and for every other\nchannel.",
               "type": [
                 "string",
                 "null"
@@ -1911,6 +2101,7 @@
               "format": "date-time"
             },
             "manaMax": {
+              "description": "How much mana a community channel holds, at most the deployment's `manaMax`, which\n`null` follows. A thread's is its parent's; a DM's is the deployment's.",
               "type": [
                 "integer",
                 "null"
@@ -1919,6 +2110,7 @@
               "minimum": 0
             },
             "manaRecharge": {
+              "description": "How much mana a community channel recharges a second, at most the deployment's\n`manaMaxRecharge`, which `null` follows. A thread's is its parent's; a DM's is the\ndeployment's.",
               "type": [
                 "integer",
                 "null"
@@ -1927,12 +2119,14 @@
               "minimum": 0
             },
             "name": {
+              "description": "A community channel's name, trimmed, from 1 character; a thread's or DM's is empty.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "parentCategory": {
+              "description": "The category it is listed under; `null` for none.",
               "type": [
                 "string",
                 "null"
@@ -1940,6 +2134,7 @@
               "format": "uuid"
             },
             "recipients": {
+              "description": "The people in a DM or group DM; empty for every other channel.",
               "type": [
                 "array",
                 "null"
@@ -1950,6 +2145,7 @@
               }
             },
             "replyCount": {
+              "description": "How many replies a thread has, for the summary under its starter; 0 for every other\nchannel.",
               "type": [
                 "integer",
                 "null"
@@ -1957,6 +2153,7 @@
               "format": "int32"
             },
             "sortIndex": {
+              "description": "Where it sits in its category or community, lower first.",
               "type": [
                 "integer",
                 "null"
@@ -1977,6 +2174,7 @@
           "type": "object",
           "properties": {
             "id": {
+              "description": "The channel's id.",
               "type": "string",
               "format": "uuid"
             },
@@ -1993,25 +2191,30 @@
       ]
     },
     "ChannelOverride": {
+      "description": "One role's channel permissions allowed or denied in one channel, over what the role\ngrants across the community.",
       "type": "object",
       "properties": {
         "allow": {
+          "description": "The permissions it allows in the channel, whatever the role grants.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Permission"
           }
         },
         "channel": {
+          "description": "The channel.",
           "type": "string",
           "format": "uuid"
         },
         "deny": {
+          "description": "The permissions it denies in the channel, whatever the role grants.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Permission"
           }
         },
         "role": {
+          "description": "The role.",
           "type": "string",
           "format": "uuid"
         }
@@ -2042,6 +2245,7 @@
           "type": "object",
           "properties": {
             "allow": {
+              "description": "The permissions it allows in the channel, whatever the role grants.",
               "type": [
                 "array",
                 "null"
@@ -2051,10 +2255,12 @@
               }
             },
             "channel": {
+              "description": "The channel.",
               "type": "string",
               "format": "uuid"
             },
             "deny": {
+              "description": "The permissions it denies in the channel, whatever the role grants.",
               "type": [
                 "array",
                 "null"
@@ -2064,6 +2270,7 @@
               }
             },
             "role": {
+              "description": "The role.",
               "type": "string",
               "format": "uuid"
             },
@@ -2082,10 +2289,12 @@
           "type": "object",
           "properties": {
             "channel": {
+              "description": "The channel.",
               "type": "string",
               "format": "uuid"
             },
             "role": {
+              "description": "The role.",
               "type": "string",
               "format": "uuid"
             },
@@ -2122,21 +2331,23 @@
           "const": "dm"
         },
         {
-          "description": "A conversation among up to `app::dm::MAX_RECIPIENTS` people, outside any community.",
+          "description": "A conversation among up to 10 people, outside any community.",
           "type": "string",
           "const": "groupDm"
         },
         {
-          "description": "A channel of a kind a plugin adds, which `pluginType` names; its contents are the\nplugin's, shown by its view (`app::plugin::channel_type`).",
+          "description": "A channel of a kind a plugin adds, which `pluginType` names; its contents are the\nplugin's, shown by its view.",
           "type": "string",
           "const": "plugin"
         }
       ]
     },
     "Community": {
+      "description": "A community.",
       "type": "object",
       "properties": {
         "defaultChannel": {
+          "description": "The text channel new members are shown first and their join messages are posted in.\nOnly a holder of Manage community changes it, to a text channel of the community they\nmay view; a new community starts with its first text channel, and when it is deleted\nthe server picks another and announces it. `null` while the community has no text\nchannel; a create request may not name one.",
           "type": [
             "string",
             "null"
@@ -2145,6 +2356,7 @@
           "default": null
         },
         "icon": {
+          "description": "Its picture, an icon uploaded first; `null` for none.",
           "type": [
             "string",
             "null"
@@ -2152,13 +2364,16 @@
           "format": "uuid"
         },
         "id": {
+          "description": "The community's id.",
           "type": "string",
           "format": "uuid"
         },
         "name": {
+          "description": "Its name, trimmed, from 1 character.",
           "type": "string"
         },
         "owner": {
+          "description": "Who owns it: every permission, and alone may delete it or hand it on. `null` for a\ncommunity from before owners were recorded, until the terminal names one.",
           "type": [
             "string",
             "null"
@@ -2166,10 +2381,12 @@
           "format": "uuid"
         },
         "small": {
+          "description": "Whether it is small: its channels tell members of every message, not only tags,\nunless they choose otherwise. It stops being small once, when it gains the\ndeployment's threshold of members, announced by its `update`; with the threshold at 0\nno community is small. Absent, from a deployment that predates it, whose channels\ntell of tags.",
           "type": "boolean",
           "default": false
         },
         "suppressJoinMessages": {
+          "description": "Whether to post no message when someone joins.",
           "type": "boolean",
           "default": false
         }
@@ -2182,14 +2399,16 @@
       ]
     },
     "CommunityBan": {
-      "description": "A ban from a community (`app::ban`): the person is removed and refused every way back in\nuntil `until`, or until the ban is lifted. Made and lifted through `PUT` and `DELETE\n/communities/{community}/bans/{user}`; its events reach holders of Ban members.",
+      "description": "A ban from a community: the person is removed and refused every way back in until\n`until`, or until the ban is lifted. Made and lifted through `PUT` and `DELETE\n/communities/{community}/bans/{user}`; its events reach holders of Ban members.",
       "type": "object",
       "properties": {
         "bannedAt": {
+          "description": "When the ban was made.",
           "type": "string",
           "format": "date-time"
         },
         "bannedBy": {
+          "description": "Who made the ban; `null` once their account is gone.",
           "type": [
             "string",
             "null"
@@ -2197,16 +2416,19 @@
           "format": "uuid"
         },
         "community": {
+          "description": "The community banned from.",
           "type": "string",
           "format": "uuid"
         },
         "reason": {
+          "description": "What the banned person is told, if anything; `null` for nothing.",
           "type": [
             "string",
             "null"
           ]
         },
         "until": {
+          "description": "When the ban ends by itself; `null` for one that lasts until it is lifted.",
           "type": [
             "string",
             "null"
@@ -2214,6 +2436,7 @@
           "format": "date-time"
         },
         "user": {
+          "description": "Who is banned.",
           "type": "string",
           "format": "uuid"
         }
@@ -2246,6 +2469,7 @@
           "type": "object",
           "properties": {
             "community": {
+              "description": "The community banned from.",
               "type": "string",
               "format": "uuid"
             },
@@ -2254,6 +2478,7 @@
               "const": "delete"
             },
             "user": {
+              "description": "Who is banned.",
               "type": "string",
               "format": "uuid"
             }
@@ -2285,6 +2510,7 @@
           "type": "object",
           "properties": {
             "defaultChannel": {
+              "description": "The text channel new members are shown first and their join messages are posted in.\nOnly a holder of Manage community changes it, to a text channel of the community they\nmay view; a new community starts with its first text channel, and when it is deleted\nthe server picks another and announces it. `null` while the community has no text\nchannel; a create request may not name one.",
               "type": [
                 "string",
                 "null"
@@ -2292,6 +2518,7 @@
               "format": "uuid"
             },
             "icon": {
+              "description": "Its picture, an icon uploaded first; `null` for none.",
               "type": [
                 "string",
                 "null"
@@ -2299,16 +2526,19 @@
               "format": "uuid"
             },
             "id": {
+              "description": "The community's id.",
               "type": "string",
               "format": "uuid"
             },
             "name": {
+              "description": "Its name, trimmed, from 1 character.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "owner": {
+              "description": "Who owns it: every permission, and alone may delete it or hand it on. `null` for a\ncommunity from before owners were recorded, until the terminal names one.",
               "type": [
                 "string",
                 "null"
@@ -2316,12 +2546,14 @@
               "format": "uuid"
             },
             "small": {
+              "description": "Whether it is small: its channels tell members of every message, not only tags,\nunless they choose otherwise. It stops being small once, when it gains the\ndeployment's threshold of members, announced by its `update`; with the threshold at 0\nno community is small. Absent, from a deployment that predates it, whose channels\ntell of tags.",
               "type": [
                 "boolean",
                 "null"
               ]
             },
             "suppressJoinMessages": {
+              "description": "Whether to post no message when someone joins.",
               "type": [
                 "boolean",
                 "null"
@@ -2341,6 +2573,7 @@
           "type": "object",
           "properties": {
             "id": {
+              "description": "The community's id.",
               "type": "string",
               "format": "uuid"
             },
@@ -2377,25 +2610,32 @@
       ]
     },
     "CommunityPlugin": {
+      "description": "A community's use of a plugin: whether it turned it on, and its settings there without\ntheir secrets, which only holders of Manage plugins receive.",
       "type": "object",
       "properties": {
         "community": {
+          "description": "The community.",
           "type": "string",
           "format": "uuid"
         },
         "enabled": {
+          "description": "Whether the community turned it on.",
           "type": "boolean"
         },
         "plugin": {
+          "description": "The plugin's id.",
           "type": "string"
         },
         "secretsSet": {
+          "description": "The names of the secret settings that are set, whose values are never read back.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
-        "settings": true
+        "settings": {
+          "description": "Its settings in the community, as its manifest declares them, secrets left out."
+        }
       },
       "required": [
         "community",
@@ -2424,19 +2664,23 @@
           "type": "object",
           "properties": {
             "community": {
+              "description": "The community.",
               "type": "string",
               "format": "uuid"
             },
             "enabled": {
+              "description": "Whether the community turned it on.",
               "type": [
                 "boolean",
                 "null"
               ]
             },
             "plugin": {
+              "description": "The plugin's id.",
               "type": "string"
             },
             "secretsSet": {
+              "description": "The names of the secret settings that are set, whose values are never read back.",
               "type": [
                 "array",
                 "null"
@@ -2445,7 +2689,9 @@
                 "type": "string"
               }
             },
-            "settings": true,
+            "settings": {
+              "description": "Its settings in the community, as its manifest declares them, secrets left out."
+            },
             "type": {
               "type": "string",
               "const": "update"
@@ -2461,10 +2707,12 @@
           "type": "object",
           "properties": {
             "community": {
+              "description": "The community.",
               "type": "string",
               "format": "uuid"
             },
             "plugin": {
+              "description": "The plugin's id.",
               "type": "string"
             },
             "type": {
@@ -2485,10 +2733,12 @@
       "type": "object",
       "properties": {
         "community": {
+          "description": "The community it belongs to.",
           "type": "string",
           "format": "uuid"
         },
         "createdBy": {
+          "description": "Who added it; `null` once their account is gone.",
           "type": [
             "string",
             "null"
@@ -2496,14 +2746,17 @@
           "format": "uuid"
         },
         "icon": {
+          "description": "The picture, an icon uploaded first (PNG, JPEG, WebP, or GIF, at most 256 KiB and\n128 by 128).",
           "type": "string",
           "format": "uuid"
         },
         "id": {
+          "description": "The emoji's id, which `<:id>` names.",
           "type": "string",
           "format": "uuid"
         },
         "name": {
+          "description": "What the UI calls it, unique within the community ignoring case: from 2 characters of\nany script, without whitespace or colons.",
           "type": "string"
         }
       },
@@ -2534,10 +2787,12 @@
           "type": "object",
           "properties": {
             "id": {
+              "description": "The emoji's id, which `<:id>` names.",
               "type": "string",
               "format": "uuid"
             },
             "name": {
+              "description": "What the UI calls it, unique within the community ignoring case: from 2 characters of\nany script, without whitespace or colons.",
               "type": [
                 "string",
                 "null"
@@ -2557,6 +2812,7 @@
           "type": "object",
           "properties": {
             "id": {
+              "description": "The emoji's id, which `<:id>` names.",
               "type": "string",
               "format": "uuid"
             },
@@ -2647,10 +2903,11 @@
       ]
     },
     "HeldMessage": {
-      "description": "Something its author sent that is held, as their apps show it waiting\n(`app::message::held`): a message or a command sent while its files were still uploading,\nuntil each is confirmed; a message while a preview of one of its attachments is being made;\nor, its channel being busy, a message, command, edit, poll, or echo waiting its turn for the\nchannel's mana (`app::mana`). `heldMessageChanged` carries it when what it waits for changes;\n`heldMessagePosted` names the message it becomes (an edit's, the message it changed);\n`heldMessageFailed` says why it was dropped instead; and `heldMessageCancelled` that its\nauthor cancelled it.",
+      "description": "Something its author sent that is held, as their apps show it waiting: a message or a\ncommand sent while its files were still uploading, until each is confirmed; a message while\na preview of one of its attachments is being made; or, its channel being busy, a message,\ncommand, edit, poll, or echo waiting its turn for the channel's mana. `heldMessageChanged` carries it when what it waits for changes;\n`heldMessagePosted` names the message it becomes (an edit's, the message it changed);\n`heldMessageFailed` says why it was dropped instead; and `heldMessageCancelled` that its\nauthor cancelled it.",
       "type": "object",
       "properties": {
         "attachments": {
+          "description": "Its files, in the order shown.",
           "type": "array",
           "items": {
             "type": "string",
@@ -2672,21 +2929,25 @@
           "type": "string"
         },
         "echoToParent": {
+          "description": "Whether a thread reply is also shown in the thread's parent channel, as `echoToParent`\nasked when it was sent.",
           "type": "boolean"
         },
         "heldAt": {
+          "description": "When it was held.",
           "type": "string",
           "format": "date-time"
         },
         "id": {
+          "description": "The held message's id, which the events about it name.",
           "type": "string",
           "format": "uuid"
         },
         "kind": {
+          "description": "What it is.",
           "$ref": "#/$defs/HeldKind"
         },
         "replyTo": {
-          "description": "The message it replies to, which it is posted replying to.",
+          "description": "The message it replies to, which it is posted replying to; `null` for none.",
           "type": [
             "string",
             "null"
@@ -2699,7 +2960,7 @@
           "default": false
         },
         "target": {
-          "description": "The message an edit changes, or a thread reply an echo copies.",
+          "description": "The message an edit changes, or a thread reply an echo copies; `null` for the other\nkinds.",
           "type": [
             "string",
             "null"
@@ -2707,6 +2968,7 @@
           "format": "uuid"
         },
         "waiting": {
+          "description": "What it waits for now.",
           "$ref": "#/$defs/HeldWaiting"
         }
       },
@@ -2749,20 +3011,25 @@
       ]
     },
     "Invite": {
+      "description": "An invite to a community.",
       "type": "object",
       "properties": {
         "code": {
+          "description": "The invite's code, which joining gives.",
           "type": "string"
         },
         "community": {
+          "description": "The community it invites to.",
           "type": "string",
           "format": "uuid"
         },
         "createdAt": {
+          "description": "When it was made.",
           "type": "string",
           "format": "date-time"
         },
         "createdBy": {
+          "description": "Who made it.",
           "type": "string",
           "format": "uuid"
         },
@@ -2802,6 +3069,7 @@
           "type": "object",
           "properties": {
             "code": {
+              "description": "The invite's code, which joining gives.",
               "type": "string"
             },
             "expiresAt": {
@@ -2826,6 +3094,7 @@
           "type": "object",
           "properties": {
             "code": {
+              "description": "The invite's code, which joining gives.",
               "type": "string"
             },
             "type": {
@@ -2845,12 +3114,14 @@
       "type": "object",
       "properties": {
         "description": {
+          "description": "The page's description, from its Open Graph, Twitter, or `description` tags or its lead\ntext; `null` when it has none.",
           "type": [
             "string",
             "null"
           ]
         },
         "imageHeight": {
+          "description": "The picture's height in pixels, as `imageWidth` is.",
           "type": [
             "integer",
             "null"
@@ -2859,13 +3130,14 @@
           "minimum": 0
         },
         "imageUrl": {
+          "description": "The page's picture, a copy the server keeps, read without a session; `null` when it has\nnone or the picture could not be fetched.",
           "type": [
             "string",
             "null"
           ]
         },
         "imageWidth": {
-          "description": "The picture's size in pixels, both or neither, so readers can make room for it before\nit loads.",
+          "description": "The picture's width in pixels, given with `imageHeight` or not at all, so readers can\nmake room for it before it loads; `null` when not known.",
           "type": [
             "integer",
             "null"
@@ -2874,28 +3146,32 @@
           "minimum": 0
         },
         "siteName": {
+          "description": "The site's name, from its `og:site_name`; `null` when it has none.",
           "type": [
             "string",
             "null"
           ]
         },
         "themeColor": {
+          "description": "The page's `theme-color`, a CSS colour (a hex colour, a colour keyword, or a colour\nfunction of numbers), a dark scheme's first; `null` when it gives none.",
           "type": [
             "string",
             "null"
           ]
         },
         "title": {
+          "description": "The page's title, from its Open Graph or Twitter tags or its `<title>`; `null` when it\nhas none.",
           "type": [
             "string",
             "null"
           ]
         },
         "url": {
+          "description": "The link previewed, as found in the message's text.",
           "type": "string"
         },
         "video": {
-          "description": "Present when the link is a video on a provider the server embeds players from.",
+          "description": "The player to embed when the link is a video on a provider the server embeds players\nfrom; `null` otherwise.",
           "anyOf": [
             {
               "$ref": "#/$defs/VideoEmbed"
@@ -2950,15 +3226,18 @@
       ]
     },
     "Message": {
+      "description": "A message in a channel, thread, or DM.",
       "type": "object",
       "properties": {
         "alteredBy": {
+          "description": "The ids of the plugins that rewrote its text as it was posted or last edited, in the\norder they ran, so every client can say it was changed and by what; an edit\nannounces the new set with its `update` event.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "attachments": {
+          "description": "Its files, uploads of the poster's, in the order shown; none when a create request\nleaves it out. An edit changes no file, though its author or a holder of Manage\nmessages may take one off (`DELETE /messages/{message}/attachments/{attachment}`),\nannounced by the message's `update`.",
           "type": "array",
           "items": {
             "type": "string",
@@ -2966,10 +3245,12 @@
           }
         },
         "author": {
+          "description": "Who posted it.",
           "type": "string",
           "format": "uuid"
         },
         "callSeconds": {
+          "description": "For a `call`, how long the DM's call lasted, in seconds; `null` for every other kind,\na `missedCall` included.",
           "type": [
             "integer",
             "null"
@@ -2977,6 +3258,7 @@
           "format": "int32"
         },
         "card": {
+          "description": "For a message of a plugin's account, the card it shows beneath its text: fields and\nbuttons, drawn from the plugin's catalogue; `null` for none. Only the plugin changes\nit, announced by the message's `update` event.",
           "anyOf": [
             {
               "$ref": "#/$defs/Card"
@@ -2987,10 +3269,12 @@
           ]
         },
         "channelId": {
+          "description": "The channel, thread, or DM it is in.",
           "type": "string",
           "format": "uuid"
         },
         "commandBot": {
+          "description": "For a `command`, the bot it was sent to; `null` for every other kind, and once the\nbot is gone.",
           "type": [
             "string",
             "null"
@@ -2998,9 +3282,11 @@
           "format": "uuid"
         },
         "content": {
+          "description": "Its text, in Markdown, counted as Unicode scalar values.",
           "type": "string"
         },
         "echo": {
+          "description": "For a thread reply, its live `threadEcho` in the parent channel: set when the reply is\nposted with `echoToParent` or echoed later (`PUT /messages/{message}/echo`), and cleared\nwhen the echo is deleted, each later change announced by an `update` event. `null`\nwhile there is none.",
           "type": [
             "string",
             "null"
@@ -3008,6 +3294,7 @@
           "format": "uuid"
         },
         "echoOf": {
+          "description": "For a `threadEcho`, the thread reply it shows in the parent channel; the echo has no\ncontent of its own. `null` for every other kind.",
           "type": [
             "string",
             "null"
@@ -3015,6 +3302,7 @@
           "format": "uuid"
         },
         "editedAt": {
+          "description": "When its text last changed; `null` until the first edit.",
           "type": [
             "string",
             "null"
@@ -3022,6 +3310,7 @@
           "format": "date-time"
         },
         "growth": {
+          "description": "For a `communityGrew`, what changed as the community became large; `null` for every\nother kind.",
           "anyOf": [
             {
               "$ref": "#/$defs/CommunityGrowth"
@@ -3033,19 +3322,23 @@
           "default": null
         },
         "id": {
+          "description": "The message's id, a UUIDv7, so ids order messages by when they were posted.",
           "type": "string",
           "format": "uuid"
         },
         "kind": {
+          "description": "What kind of message it is: `standard` for anything a client posts; the poll kinds\nare created by `POST /channels/{channel}/polls` and when a poll closes, with `poll`\nnaming their poll.",
           "$ref": "#/$defs/MessageKind"
         },
         "linkPreviews": {
+          "description": "Previews of the links in its text. Empty at creation; a background fetch fills it in\nafterwards and a content edit clears it, each announced by an `update` event carrying\nthe new set.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/LinkPreview"
           }
         },
         "linkedMessages": {
+          "description": "The messages of this deployment its text links to, in order, which clients show\nbeneath it; what each reader finds at each is read with `include=linked`. An edit\nthat changes the text links afresh, announced by an `update` event carrying the new\nset.",
           "type": "array",
           "items": {
             "type": "string",
@@ -3053,13 +3346,16 @@
           }
         },
         "mentions": {
+          "description": "Who it tags, as far as its author was allowed to; an edit that changes the text tags\nafresh, announced by an `update` event carrying the new set.",
           "$ref": "#/$defs/Mentions"
         },
         "notifies": {
+          "description": "Whether the message may tell anyone of itself, by its kind alone, so it never\nchanges: a reader's own settings then decide whether it tells them. A record from a\ndeployment of a version without it leaves it out, and its reader judges by the kinds\nit knows.",
           "type": "boolean",
           "default": false
         },
         "poll": {
+          "description": "For a poll kind, the poll it shows; `null` for every other kind.",
           "type": [
             "string",
             "null"
@@ -3067,6 +3363,7 @@
           "format": "uuid"
         },
         "replyTo": {
+          "description": "The message this one replies to, which clients show above it: one that was live and\nin the same channel when this was posted, threads being channels of their own; `null`\nfor none. It stays named once that message is deleted; what each reader finds there\nis read with `include=linked`, as for `linkedMessages`.",
           "type": [
             "string",
             "null"
@@ -3074,6 +3371,7 @@
           "format": "uuid"
         },
         "thread": {
+          "description": "The thread this message started, once someone replies to it in a thread; announced\nby an `update` event when the thread is made. `null` until then.",
           "type": [
             "string",
             "null"
@@ -3081,10 +3379,12 @@
           "format": "uuid"
         },
         "timestamp": {
+          "description": "When it was posted.",
           "type": "string",
           "format": "date-time"
         },
         "warning": {
+          "description": "For a `warning`, what it warns about: the person warned, and the message or the\nprofile as the reports found it; `null` for every other kind.",
           "anyOf": [
             {
               "$ref": "#/$defs/Warning"
@@ -3120,9 +3420,11 @@
       ]
     },
     "MessageAnnotation": {
+      "description": "What a plugin says about a message: one of each kind per plugin and message, published\nin the message's channel, so whoever may read the message sees it and nobody else does.\nClients draw it from the plugin's catalogue (`GET /plugins`).",
       "type": "object",
       "properties": {
         "detail": {
+          "description": "Its longer text, drawn from the plugin's catalogue; `null` for none.",
           "anyOf": [
             {
               "$ref": "#/$defs/PluginText"
@@ -3133,29 +3435,36 @@
           ]
         },
         "id": {
+          "description": "The annotation's id.",
           "type": "string",
           "format": "uuid"
         },
         "kind": {
+          "description": "Which of the plugin's kinds of annotation it is.",
           "type": "string"
         },
         "label": {
+          "description": "Its short text, drawn from the plugin's catalogue.",
           "$ref": "#/$defs/PluginText"
         },
         "link": {
+          "description": "A link it offers; `null` for none.",
           "type": [
             "string",
             "null"
           ]
         },
         "message": {
+          "description": "The message it is about.",
           "type": "string",
           "format": "uuid"
         },
         "plugin": {
+          "description": "The plugin that made it.",
           "type": "string"
         },
         "severity": {
+          "description": "How much it matters, which decides how it is drawn.",
           "$ref": "#/$defs/Severity"
         }
       },
@@ -3189,6 +3498,7 @@
           "type": "object",
           "properties": {
             "detail": {
+              "description": "Its longer text, drawn from the plugin's catalogue; `null` for none.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/PluginText"
@@ -3199,10 +3509,12 @@
               ]
             },
             "id": {
+              "description": "The annotation's id.",
               "type": "string",
               "format": "uuid"
             },
             "label": {
+              "description": "Its short text, drawn from the plugin's catalogue.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/PluginText"
@@ -3213,12 +3525,14 @@
               ]
             },
             "link": {
+              "description": "A link it offers; `null` for none.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "severity": {
+              "description": "How much it matters, which decides how it is drawn.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/Severity"
@@ -3242,6 +3556,7 @@
           "type": "object",
           "properties": {
             "id": {
+              "description": "The annotation's id.",
               "type": "string",
               "format": "uuid"
             },
@@ -3276,6 +3591,7 @@
           "type": "object",
           "properties": {
             "alteredBy": {
+              "description": "The ids of the plugins that rewrote its text as it was posted or last edited, in the\norder they ran, so every client can say it was changed and by what; an edit\nannounces the new set with its `update` event.",
               "type": [
                 "array",
                 "null"
@@ -3285,6 +3601,7 @@
               }
             },
             "attachments": {
+              "description": "Its files, uploads of the poster's, in the order shown; none when a create request\nleaves it out. An edit changes no file, though its author or a holder of Manage\nmessages may take one off (`DELETE /messages/{message}/attachments/{attachment}`),\nannounced by the message's `update`.",
               "type": [
                 "array",
                 "null"
@@ -3295,6 +3612,7 @@
               }
             },
             "card": {
+              "description": "For a message of a plugin's account, the card it shows beneath its text: fields and\nbuttons, drawn from the plugin's catalogue; `null` for none. Only the plugin changes\nit, announced by the message's `update` event.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/Card"
@@ -3305,12 +3623,14 @@
               ]
             },
             "content": {
+              "description": "Its text, in Markdown, counted as Unicode scalar values.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "echo": {
+              "description": "For a thread reply, its live `threadEcho` in the parent channel: set when the reply is\nposted with `echoToParent` or echoed later (`PUT /messages/{message}/echo`), and cleared\nwhen the echo is deleted, each later change announced by an `update` event. `null`\nwhile there is none.",
               "type": [
                 "string",
                 "null"
@@ -3318,6 +3638,7 @@
               "format": "uuid"
             },
             "editedAt": {
+              "description": "When its text last changed; `null` until the first edit.",
               "type": [
                 "string",
                 "null"
@@ -3325,10 +3646,12 @@
               "format": "date-time"
             },
             "id": {
+              "description": "The message's id, a UUIDv7, so ids order messages by when they were posted.",
               "type": "string",
               "format": "uuid"
             },
             "linkPreviews": {
+              "description": "Previews of the links in its text. Empty at creation; a background fetch fills it in\nafterwards and a content edit clears it, each announced by an `update` event carrying\nthe new set.",
               "type": [
                 "array",
                 "null"
@@ -3338,6 +3661,7 @@
               }
             },
             "linkedMessages": {
+              "description": "The messages of this deployment its text links to, in order, which clients show\nbeneath it; what each reader finds at each is read with `include=linked`. An edit\nthat changes the text links afresh, announced by an `update` event carrying the new\nset.",
               "type": [
                 "array",
                 "null"
@@ -3348,6 +3672,7 @@
               }
             },
             "mentions": {
+              "description": "Who it tags, as far as its author was allowed to; an edit that changes the text tags\nafresh, announced by an `update` event carrying the new set.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/Mentions"
@@ -3358,6 +3683,7 @@
               ]
             },
             "thread": {
+              "description": "The thread this message started, once someone replies to it in a thread; announced\nby an `update` event when the thread is made. `null` until then.",
               "type": [
                 "string",
                 "null"
@@ -3378,6 +3704,7 @@
           "type": "object",
           "properties": {
             "id": {
+              "description": "The message's id, a UUIDv7, so ids order messages by when they were posted.",
               "type": "string",
               "format": "uuid"
             },
@@ -3427,22 +3754,22 @@
           "const": "missedCall"
         },
         {
-          "description": "A bot command its `author` invoked, as it was sent (`/name` and its arguments), to the\nbot `commandBot` names (see `app::bot_command`).",
+          "description": "A bot command its `author` invoked, as it was sent (`/name` and its arguments), to the\nbot `commandBot` names.",
           "type": "string",
           "const": "command"
         },
         {
-          "description": "A moderator's warning to the person `warning` names, sent for the deployment's\nmoderators by the system account in its DM with them: the reviewer's words as\n`content`, about what `warning` holds (see `app::report`).",
+          "description": "A moderator's warning to the person `warning` names, sent for the deployment's\nmoderators by the system account in its DM with them: the reviewer's words as\n`content`, about what `warning` holds.",
           "type": "string",
           "const": "warning"
         },
         {
-          "description": "The system message announcing that its `author` joined the community, posted in its\ndefault channel (see `app::default_channel`). It has no content of its own.",
+          "description": "The system message announcing that its `author` joined the community, posted in its\ndefault channel. It has no content of its own.",
           "type": "string",
           "const": "memberJoined"
         },
         {
-          "description": "The system message announcing that the community has become large, posted in its\ndefault channel by the system account and tagging everyone (see `app::large_community`).\nIt has no content of its own; its `growth` says what changed.",
+          "description": "The system message announcing that the community has become large, posted in its\ndefault channel by the system account and tagging everyone. It has no content of its\nown; its `growth` says what changed.",
           "type": "string",
           "const": "communityGrew"
         }
@@ -3453,13 +3780,16 @@
       "type": "object",
       "properties": {
         "community": {
+          "description": "The community it was chosen in.",
           "type": "string",
           "format": "uuid"
         },
         "communityName": {
+          "description": "The community's name when the warning was sent.",
           "type": "string"
         },
         "nickname": {
+          "description": "The nickname.",
           "type": "string"
         }
       },
@@ -3585,17 +3915,21 @@
       ]
     },
     "Pin": {
+      "description": "A pinned message.",
       "type": "object",
       "properties": {
         "messageId": {
+          "description": "The message pinned.",
           "type": "string",
           "format": "uuid"
         },
         "sortIndex": {
+          "description": "Where it sits among the channel's pins, lower first; each new pin goes after every one\nalready there.",
           "type": "integer",
           "format": "int32"
         },
         "timestamp": {
+          "description": "When it was pinned.",
           "type": "string",
           "format": "date-time"
         }
@@ -3625,10 +3959,12 @@
           "type": "object",
           "properties": {
             "messageId": {
+              "description": "The message pinned.",
               "type": "string",
               "format": "uuid"
             },
             "sortIndex": {
+              "description": "Where it sits among the channel's pins, lower first; each new pin goes after every one\nalready there.",
               "type": [
                 "integer",
                 "null"
@@ -3649,6 +3985,7 @@
           "type": "object",
           "properties": {
             "messageId": {
+              "description": "The message pinned.",
               "type": "string",
               "format": "uuid"
             },
@@ -3686,19 +4023,24 @@
       ]
     },
     "Poll": {
+      "description": "A poll, shown in a message of its own.",
       "type": "object",
       "properties": {
         "allowWriteIns": {
+          "description": "Whether voters may add answers of their own, one each.",
           "type": "boolean"
         },
         "anonymous": {
+          "description": "Whether it reports counts only; who voted is then never sent to any client.",
           "type": "boolean"
         },
         "channelId": {
+          "description": "The channel it is in.",
           "type": "string",
           "format": "uuid"
         },
         "closedAt": {
+          "description": "When it closed, set once `closesAt` has passed; votes are refused from then on. `null`\nwhile it is open.",
           "type": [
             "string",
             "null"
@@ -3706,44 +4048,54 @@
           "format": "date-time"
         },
         "closesAt": {
+          "description": "When it closes, `durationSeconds` after it was made.",
           "type": "string",
           "format": "date-time"
         },
         "createdAt": {
+          "description": "When it was made.",
           "type": "string",
           "format": "date-time"
         },
         "createdBy": {
+          "description": "Who made it.",
           "type": "string",
           "format": "uuid"
         },
         "id": {
+          "description": "The poll's id.",
           "type": "string",
           "format": "uuid"
         },
         "messageId": {
+          "description": "The message of kind `poll` this poll is shown in, created together with it.",
           "type": "string",
           "format": "uuid"
         },
         "multipleChoice": {
+          "description": "Whether a voter may choose more than one answer.",
           "type": "boolean"
         },
         "options": {
+          "description": "The answers the creator offered, in index order from 0.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/PollOption"
           }
         },
         "question": {
+          "description": "The question asked.",
           "type": "string"
         },
         "results": {
+          "description": "One entry per answer, the creator's then the written-in ones, in index order, updated\nwith every vote.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/PollOptionResult"
           }
         },
         "writeIns": {
+          "description": "The answers voters added, in the order they were added, after `options` in the index\nspace votes use: the first is option `options.length`. A removed one stays as `null`,\nkeeping its index, so an answer's index never changes.",
           "type": "array",
           "items": {
             "anyOf": [
@@ -3793,6 +4145,7 @@
           "type": "object",
           "properties": {
             "closedAt": {
+              "description": "When it closed, set once `closesAt` has passed; votes are refused from then on. `null`\nwhile it is open.",
               "type": [
                 "string",
                 "null"
@@ -3800,10 +4153,12 @@
               "format": "date-time"
             },
             "id": {
+              "description": "The poll's id.",
               "type": "string",
               "format": "uuid"
             },
             "results": {
+              "description": "One entry per answer, the creator's then the written-in ones, in index order, updated\nwith every vote.",
               "type": [
                 "array",
                 "null"
@@ -3817,6 +4172,7 @@
               "const": "update"
             },
             "writeIns": {
+              "description": "The answers voters added, in the order they were added, after `options` in the index\nspace votes use: the first is option `options.length`. A removed one stays as `null`,\nkeeping its index, so an answer's index never changes.",
               "type": [
                 "array",
                 "null"
@@ -3842,6 +4198,7 @@
           "type": "object",
           "properties": {
             "id": {
+              "description": "The poll's id.",
               "type": "string",
               "format": "uuid"
             },
@@ -3928,7 +4285,7 @@
       ]
     },
     "PresenceOverride": {
-      "description": "What a user may choose to show of their presence in place of what their connections say\n(`app::presence_override`).",
+      "description": "What a user may choose to show of their presence in place of what their connections say.",
       "oneOf": [
         {
           "description": "Offline to everyone else while connected.",
@@ -3964,19 +4321,21 @@
       "type": "object",
       "properties": {
         "bio": {
+          "description": "What they said of themself; `null` for nothing.",
           "type": [
             "string",
             "null"
           ]
         },
         "displayName": {
+          "description": "Their display name; `null` for none.",
           "type": [
             "string",
             "null"
           ]
         },
         "icon": {
-          "description": "The picture, which is kept while a report names it.",
+          "description": "The picture, which is kept while a report names it; `null` for none.",
           "type": [
             "string",
             "null"
@@ -3984,15 +4343,18 @@
           "format": "uuid"
         },
         "name": {
+          "description": "Their username.",
           "type": "string"
         },
         "pronouns": {
+          "description": "Their pronouns; `null` for none.",
           "type": [
             "string",
             "null"
           ]
         },
         "status": {
+          "description": "What they said they were up to; `null` for nothing.",
           "anyOf": [
             {
               "$ref": "#/$defs/CustomStatus"
@@ -4013,16 +4375,20 @@
       ]
     },
     "React": {
+      "description": "One person's reaction to a message with one emoji.",
       "type": "object",
       "properties": {
         "emoji": {
+          "description": "The emoji: a Unicode emoji, or a custom emoji as `<:id>`.",
           "type": "string"
         },
         "messageId": {
+          "description": "The message reacted to.",
           "type": "string",
           "format": "uuid"
         },
         "userId": {
+          "description": "Who reacted.",
           "type": "string",
           "format": "uuid"
         }
@@ -4052,9 +4418,11 @@
           "type": "object",
           "properties": {
             "emoji": {
+              "description": "The emoji: a Unicode emoji, or a custom emoji as `<:id>`.",
               "type": "string"
             },
             "messageId": {
+              "description": "The message reacted to.",
               "type": "string",
               "format": "uuid"
             },
@@ -4063,6 +4431,7 @@
               "const": "delete"
             },
             "userId": {
+              "description": "Who reacted.",
               "type": "string",
               "format": "uuid"
             }
@@ -4077,9 +4446,11 @@
       ]
     },
     "Role": {
+      "description": "A role in a community. Roles rank by `position`; the everyone role, every member's, is\nat 0.",
       "type": "object",
       "properties": {
         "bot": {
+          "description": "The bot the role was made for when it was added: it is that bot's alone, cannot be\ngiven to anyone else or deleted, and goes when the bot leaves. `null` for every other\nrole.",
           "type": [
             "string",
             "null"
@@ -4087,17 +4458,21 @@
           "format": "uuid"
         },
         "community": {
+          "description": "The community it belongs to.",
           "type": "string",
           "format": "uuid"
         },
         "everyone": {
+          "description": "Whether this is the everyone role, which every member holds.",
           "type": "boolean"
         },
         "hoist": {
+          "description": "Whether holders are shown under this role, apart from other members, in the member\nlist, and come first in the member sample. Everyone's role is never shown apart.",
           "type": "boolean",
           "default": false
         },
         "hue": {
+          "description": "The hue, 0 to 359, that holders' names are drawn in within the community when this is\nthe highest role they hold that has one; clients choose the saturation and lightness so\nthat every hue reads. `null` for none; everyone's role has none.",
           "type": [
             "integer",
             "null"
@@ -4107,19 +4482,23 @@
           "minimum": -32768
         },
         "id": {
+          "description": "The role's id.",
           "type": "string",
           "format": "uuid"
         },
         "name": {
+          "description": "Its name, trimmed, from 1 character.",
           "type": "string"
         },
         "permissions": {
+          "description": "The permissions it grants across the community.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Permission"
           }
         },
         "position": {
+          "description": "Its rank: higher outranks lower, the everyone role at 0.",
           "type": "integer",
           "format": "int32"
         }
@@ -4154,12 +4533,14 @@
           "type": "object",
           "properties": {
             "hoist": {
+              "description": "Whether holders are shown under this role, apart from other members, in the member\nlist, and come first in the member sample. Everyone's role is never shown apart.",
               "type": [
                 "boolean",
                 "null"
               ]
             },
             "hue": {
+              "description": "The hue, 0 to 359, that holders' names are drawn in within the community when this is\nthe highest role they hold that has one; clients choose the saturation and lightness so\nthat every hue reads. `null` for none; everyone's role has none.",
               "type": [
                 "integer",
                 "null"
@@ -4169,16 +4550,19 @@
               "minimum": -32768
             },
             "id": {
+              "description": "The role's id.",
               "type": "string",
               "format": "uuid"
             },
             "name": {
+              "description": "Its name, trimmed, from 1 character.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "permissions": {
+              "description": "The permissions it grants across the community.",
               "type": [
                 "array",
                 "null"
@@ -4188,6 +4572,7 @@
               }
             },
             "position": {
+              "description": "Its rank: higher outranks lower, the everyone role at 0.",
               "type": [
                 "integer",
                 "null"
@@ -4208,6 +4593,7 @@
           "type": "object",
           "properties": {
             "id": {
+              "description": "The role's id.",
               "type": "string",
               "format": "uuid"
             },
@@ -4224,10 +4610,11 @@
       ]
     },
     "ScheduledMessage": {
-      "description": "A message its author scheduled for later (`app::message::scheduled`), which only they are\ntold of until it is posted. `scheduledMessageChanged` carries it whenever it changes;\n`heldMessagePosted` names the message it becomes, `heldMessageCancelled` says it was deleted\nbefore then, and `heldMessageFailed` that it was dropped because its author can no longer\nsee where it would go.",
+      "description": "A message its author scheduled for later, which only they are told of until it is\nposted. `scheduledMessageChanged` carries it whenever it changes;\n`heldMessagePosted` names the message it becomes, `heldMessageCancelled` says it was deleted\nbefore then, and `heldMessageFailed` that it was dropped because its author can no longer\nsee where it would go.",
       "type": "object",
       "properties": {
         "attachments": {
+          "description": "Its files, in the order shown.",
           "type": "array",
           "items": {
             "type": "string",
@@ -4240,6 +4627,7 @@
           "format": "uuid"
         },
         "content": {
+          "description": "Its text, in Markdown.",
           "type": "string"
         },
         "failure": {
@@ -4250,11 +4638,12 @@
           ]
         },
         "id": {
+          "description": "The scheduled message's id, which the events about it name.",
           "type": "string",
           "format": "uuid"
         },
         "replyTo": {
-          "description": "The message it replies to, which it is posted replying to.",
+          "description": "The message it replies to, which it is posted replying to; `null` for none.",
           "type": [
             "string",
             "null"
@@ -4267,6 +4656,7 @@
           "format": "date-time"
         },
         "status": {
+          "description": "How it stands.",
           "$ref": "#/$defs/ScheduledStatus"
         },
         "tagReplied": {
@@ -4321,18 +4711,22 @@
       ]
     },
     "User": {
+      "description": "An account: a person, a bot, a plugin's own account, the deployment's system account, or\nsomeone of another deployment who has signed in here.",
       "type": "object",
       "properties": {
         "bio": {
+          "description": "What they say of themself on their profile; `null` for nothing, and `null` in a\nchange clears it.",
           "type": [
             "string",
             "null"
           ]
         },
         "bot": {
+          "description": "Whether this is a bot, which signs in only with a token and is labelled as one\nwherever it is named.",
           "type": "boolean"
         },
         "botOwner": {
+          "description": "Who made the bot and manages it: `null` for a person, and for a bot whose maker\ndeleted their account. Handing the bot on changes it.",
           "type": [
             "string",
             "null"
@@ -4340,21 +4734,25 @@
           "format": "uuid"
         },
         "botPublic": {
+          "description": "Whether anyone allowed to add bots to a community may add this one; a private bot\nis added only by its owner.",
           "type": "boolean"
         },
         "displayName": {
+          "description": "The name shown in place of the username; `null` until the user sets one, and `null`\nin a change clears it.",
           "type": [
             "string",
             "null"
           ]
         },
         "homeDomain": {
+          "description": "For a user of another deployment, that deployment's domain, which clients show beside\ntheir name; `null` for this deployment's own users.",
           "type": [
             "string",
             "null"
           ]
         },
         "homeId": {
+          "description": "Their id at home, which with `homeDomain` names the same person on every deployment,\nas clients need to hold a block across deployments; `null` for this deployment's own.",
           "type": [
             "string",
             "null"
@@ -4362,6 +4760,7 @@
           "format": "uuid"
         },
         "icon": {
+          "description": "The profile picture, an icon uploaded first; `null` for none.",
           "type": [
             "string",
             "null"
@@ -4369,13 +4768,16 @@
           "format": "uuid"
         },
         "id": {
+          "description": "The account's id on this deployment.",
           "type": "string",
           "format": "uuid"
         },
         "name": {
+          "description": "The username, chosen at registration. Its owner never changes it; the server may,\nwhen a moderator resets it or a foreign user's home renames them, announced by the\nuser's `update`.",
           "type": "string"
         },
         "nameHue": {
+          "description": "The hue, 0 to 359, of the highest deployment role they hold that has one, which\nclients draw their name in everywhere, over any community role's; `null` without one.",
           "type": [
             "integer",
             "null"
@@ -4385,27 +4787,32 @@
           "minimum": -32768
         },
         "onlineStatus": {
+          "description": "Whether they are online, as others are shown it.",
           "$ref": "#/$defs/UserOnlineStatus"
         },
         "plugin": {
+          "description": "For a plugin's own account, the plugin's id: a bot no person owns, which acts only for\nthe plugin; `null` for every other account.",
           "type": [
             "string",
             "null"
           ]
         },
         "pronouns": {
+          "description": "The pronouns shown on their profile; `null` for none, and `null` in a change clears\nthem.",
           "type": [
             "string",
             "null"
           ]
         },
         "publicEmail": {
+          "description": "The email address the user shows on their profile: one they verified and chose to\nshow; `null` otherwise.",
           "type": [
             "string",
             "null"
           ]
         },
         "status": {
+          "description": "What they say they are up to; `null` for nothing, and `null` in a change clears it.",
           "anyOf": [
             {
               "$ref": "#/$defs/CustomStatus"
@@ -4416,6 +4823,7 @@
           ]
         },
         "system": {
+          "description": "Whether this is the deployment's own account, which sends notices from the deployment\nitself and is labelled as the system wherever it is named.",
           "type": "boolean"
         }
       },
@@ -4440,9 +4848,11 @@
       ]
     },
     "UserAnnotation": {
+      "description": "What a plugin says about a person, which reaches whoever shares a community with them, as\ntheir profile does.",
       "type": "object",
       "properties": {
         "detail": {
+          "description": "Its longer text, drawn from the plugin's catalogue; `null` for none.",
           "anyOf": [
             {
               "$ref": "#/$defs/PluginText"
@@ -4453,28 +4863,35 @@
           ]
         },
         "id": {
+          "description": "The annotation's id.",
           "type": "string",
           "format": "uuid"
         },
         "kind": {
+          "description": "Which of the plugin's kinds of annotation it is.",
           "type": "string"
         },
         "label": {
+          "description": "Its short text, drawn from the plugin's catalogue.",
           "$ref": "#/$defs/PluginText"
         },
         "link": {
+          "description": "A link it offers; `null` for none.",
           "type": [
             "string",
             "null"
           ]
         },
         "plugin": {
+          "description": "The plugin that made it.",
           "type": "string"
         },
         "severity": {
+          "description": "How much it matters, which decides how it is drawn.",
           "$ref": "#/$defs/Severity"
         },
         "user": {
+          "description": "The person it is about.",
           "type": "string",
           "format": "uuid"
         }
@@ -4509,6 +4926,7 @@
           "type": "object",
           "properties": {
             "detail": {
+              "description": "Its longer text, drawn from the plugin's catalogue; `null` for none.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/PluginText"
@@ -4519,10 +4937,12 @@
               ]
             },
             "id": {
+              "description": "The annotation's id.",
               "type": "string",
               "format": "uuid"
             },
             "label": {
+              "description": "Its short text, drawn from the plugin's catalogue.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/PluginText"
@@ -4533,12 +4953,14 @@
               ]
             },
             "link": {
+              "description": "A link it offers; `null` for none.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "severity": {
+              "description": "How much it matters, which decides how it is drawn.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/Severity"
@@ -4562,6 +4984,7 @@
           "type": "object",
           "properties": {
             "id": {
+              "description": "The annotation's id.",
               "type": "string",
               "format": "uuid"
             },
@@ -4578,9 +5001,11 @@
       ]
     },
     "UserCommunity": {
+      "description": "A member of a community.",
       "type": "object",
       "properties": {
         "community": {
+          "description": "The community.",
           "type": "string",
           "format": "uuid"
         },
@@ -4592,6 +5017,7 @@
           ]
         },
         "roles": {
+          "description": "The roles the member holds besides everyone's.",
           "type": "array",
           "items": {
             "type": "string",
@@ -4607,6 +5033,7 @@
           "format": "int32"
         },
         "user": {
+          "description": "The member.",
           "type": "string",
           "format": "uuid"
         }
@@ -4638,6 +5065,7 @@
           "type": "object",
           "properties": {
             "community": {
+              "description": "The community.",
               "type": "string",
               "format": "uuid"
             },
@@ -4649,6 +5077,7 @@
               ]
             },
             "roles": {
+              "description": "The roles the member holds besides everyone's.",
               "type": [
                 "array",
                 "null"
@@ -4671,6 +5100,7 @@
               "const": "update"
             },
             "user": {
+              "description": "The member.",
               "type": "string",
               "format": "uuid"
             }
@@ -4685,6 +5115,7 @@
           "type": "object",
           "properties": {
             "community": {
+              "description": "The community.",
               "type": "string",
               "format": "uuid"
             },
@@ -4693,6 +5124,7 @@
               "const": "delete"
             },
             "user": {
+              "description": "The member.",
               "type": "string",
               "format": "uuid"
             }
@@ -4724,12 +5156,14 @@
           "type": "object",
           "properties": {
             "bio": {
+              "description": "What they say of themself on their profile; `null` for nothing, and `null` in a\nchange clears it.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "botOwner": {
+              "description": "Who made the bot and manages it: `null` for a person, and for a bot whose maker\ndeleted their account. Handing the bot on changes it.",
               "type": [
                 "string",
                 "null"
@@ -4737,18 +5171,21 @@
               "format": "uuid"
             },
             "botPublic": {
+              "description": "Whether anyone allowed to add bots to a community may add this one; a private bot\nis added only by its owner.",
               "type": [
                 "boolean",
                 "null"
               ]
             },
             "displayName": {
+              "description": "The name shown in place of the username; `null` until the user sets one, and `null`\nin a change clears it.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "icon": {
+              "description": "The profile picture, an icon uploaded first; `null` for none.",
               "type": [
                 "string",
                 "null"
@@ -4756,16 +5193,19 @@
               "format": "uuid"
             },
             "id": {
+              "description": "The account's id on this deployment.",
               "type": "string",
               "format": "uuid"
             },
             "name": {
+              "description": "The username, chosen at registration. Its owner never changes it; the server may,\nwhen a moderator resets it or a foreign user's home renames them, announced by the\nuser's `update`.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "nameHue": {
+              "description": "The hue, 0 to 359, of the highest deployment role they hold that has one, which\nclients draw their name in everywhere, over any community role's; `null` without one.",
               "type": [
                 "integer",
                 "null"
@@ -4775,18 +5215,21 @@
               "minimum": -32768
             },
             "pronouns": {
+              "description": "The pronouns shown on their profile; `null` for none, and `null` in a change clears\nthem.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "publicEmail": {
+              "description": "The email address the user shows on their profile: one they verified and chose to\nshow; `null` otherwise.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "status": {
+              "description": "What they say they are up to; `null` for nothing, and `null` in a change clears it.",
               "anyOf": [
                 {
                   "$ref": "#/$defs/CustomStatus"
@@ -4810,6 +5253,7 @@
           "type": "object",
           "properties": {
             "id": {
+              "description": "The account's id on this deployment.",
               "type": "string",
               "format": "uuid"
             },
@@ -4852,14 +5296,17 @@
       "type": "object",
       "properties": {
         "height": {
+          "description": "The player's height in pixels, as the provider gives it.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
         },
         "src": {
+          "description": "The provider's player page, which clients frame.",
           "type": "string"
         },
         "width": {
+          "description": "The player's width in pixels, as the provider gives it; with `height`, its shape.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
@@ -4872,18 +5319,21 @@
       ]
     },
     "VoiceMute": {
-      "description": "A moderator's mute of someone in a community's calls (`app::voice::mutes`): while it\nstands their microphone is paused in every call of the community, joins and rejoins\nincluded, whatever they ask, until a moderator lifts it. Made and lifted through `PUT` and\n`DELETE /communities/{community}/voice-mutes/{user}` (or the participant's `muted`); its\nevents reach holders of Manage calls and the muted person.",
+      "description": "A moderator's mute of someone in a community's calls: while it stands their microphone\nis paused in every call of the community, joins and rejoins included, whatever they ask,\nuntil a moderator lifts it. Made and lifted through `PUT` and\n`DELETE /communities/{community}/voice-mutes/{user}` (or the participant's `muted`); its\nevents reach holders of Manage calls and the muted person.",
       "type": "object",
       "properties": {
         "community": {
+          "description": "The community whose calls they are muted in.",
           "type": "string",
           "format": "uuid"
         },
         "mutedAt": {
+          "description": "When they were muted.",
           "type": "string",
           "format": "date-time"
         },
         "mutedBy": {
+          "description": "Who muted them; `null` once their account is gone.",
           "type": [
             "string",
             "null"
@@ -4891,6 +5341,7 @@
           "format": "uuid"
         },
         "user": {
+          "description": "Who is muted.",
           "type": "string",
           "format": "uuid"
         }
@@ -4921,6 +5372,7 @@
           "type": "object",
           "properties": {
             "community": {
+              "description": "The community whose calls they are muted in.",
               "type": "string",
               "format": "uuid"
             },
@@ -4929,6 +5381,7 @@
               "const": "delete"
             },
             "user": {
+              "description": "Who is muted.",
               "type": "string",
               "format": "uuid"
             }
@@ -4942,34 +5395,43 @@
       ]
     },
     "VoiceParticipant": {
+      "description": "Someone in a call. `muted`, `deafened`, and `held` follow the voice server's reports.",
       "type": "object",
       "properties": {
         "channel": {
+          "description": "The channel or DM the call is in.",
           "type": "string",
           "format": "uuid"
         },
         "deafened": {
+          "description": "Whether they hear nothing of the call, by their choice.",
           "type": "boolean"
         },
         "held": {
+          "description": "Whether their call is on hold: a phone call has their device, and nothing of theirs\nreaches the call, nor anything of the call them. `muted` and `deafened` are their own\nchoices and stand beside it.",
           "type": "boolean",
           "default": false
         },
         "joinedAt": {
+          "description": "When they joined.",
           "type": "string",
           "format": "date-time"
         },
         "muted": {
+          "description": "Whether their microphone is paused, by their choice or a moderator's mute.",
           "type": "boolean"
         },
         "session": {
+          "description": "The call.",
           "type": "string",
           "format": "uuid"
         },
         "sharingScreen": {
+          "description": "Whether they are sharing a screen, window, or game into the call.",
           "type": "boolean"
         },
         "user": {
+          "description": "Who is in it.",
           "type": "string",
           "format": "uuid"
         }
@@ -5003,28 +5465,33 @@
           "type": "object",
           "properties": {
             "deafened": {
+              "description": "Whether they hear nothing of the call, by their choice.",
               "type": [
                 "boolean",
                 "null"
               ]
             },
             "held": {
+              "description": "Whether their call is on hold: a phone call has their device, and nothing of theirs\nreaches the call, nor anything of the call them. `muted` and `deafened` are their own\nchoices and stand beside it.",
               "type": [
                 "boolean",
                 "null"
               ]
             },
             "muted": {
+              "description": "Whether their microphone is paused, by their choice or a moderator's mute.",
               "type": [
                 "boolean",
                 "null"
               ]
             },
             "session": {
+              "description": "The call.",
               "type": "string",
               "format": "uuid"
             },
             "sharingScreen": {
+              "description": "Whether they are sharing a screen, window, or game into the call.",
               "type": [
                 "boolean",
                 "null"
@@ -5035,6 +5502,7 @@
               "const": "update"
             },
             "user": {
+              "description": "Who is in it.",
               "type": "string",
               "format": "uuid"
             }
@@ -5049,6 +5517,7 @@
           "type": "object",
           "properties": {
             "session": {
+              "description": "The call.",
               "type": "string",
               "format": "uuid"
             },
@@ -5057,6 +5526,7 @@
               "const": "delete"
             },
             "user": {
+              "description": "Who is in it.",
               "type": "string",
               "format": "uuid"
             }
@@ -5070,25 +5540,31 @@
       ]
     },
     "VoiceRing": {
+      "description": "Someone a DM's call is ringing: everyone in the DM who was not in the call when it\nstarted, until they join it or decline it, or `until` passes, which every client\nobserves by its own clock, with no event. Its `delete` says they joined or declined; the\nsession's own `delete` ends every ring of it.",
       "type": "object",
       "properties": {
         "caller": {
+          "description": "Who started the call.",
           "type": "string",
           "format": "uuid"
         },
         "channel": {
+          "description": "The DM the call is in.",
           "type": "string",
           "format": "uuid"
         },
         "session": {
+          "description": "The call ringing.",
           "type": "string",
           "format": "uuid"
         },
         "until": {
+          "description": "When it stops ringing by itself.",
           "type": "string",
           "format": "date-time"
         },
         "user": {
+          "description": "Who it rings.",
           "type": "string",
           "format": "uuid"
         }
@@ -5120,6 +5596,7 @@
           "type": "object",
           "properties": {
             "session": {
+              "description": "The call ringing.",
               "type": "string",
               "format": "uuid"
             },
@@ -5128,6 +5605,7 @@
               "const": "delete"
             },
             "user": {
+              "description": "Who it rings.",
               "type": "string",
               "format": "uuid"
             }
@@ -5141,21 +5619,26 @@
       ]
     },
     "VoiceSession": {
+      "description": "A channel's call while anyone is in it. Created and ended by the voice server's reports,\nnever by a client request; clients join through `POST /channels/{channel}/voice/join`.",
       "type": "object",
       "properties": {
         "channel": {
+          "description": "The channel or DM the call is in.",
           "type": "string",
           "format": "uuid"
         },
         "createdAt": {
+          "description": "When it began.",
           "type": "string",
           "format": "date-time"
         },
         "id": {
+          "description": "The call's id.",
           "type": "string",
           "format": "uuid"
         },
         "voiceServer": {
+          "description": "The voice server carrying it, where it stays until it ends.",
           "type": "string",
           "format": "uuid"
         }
@@ -5211,6 +5694,7 @@
           "type": "object",
           "properties": {
             "id": {
+              "description": "The call's id.",
               "type": "string",
               "format": "uuid"
             },
@@ -5231,6 +5715,7 @@
       "type": "object",
       "properties": {
         "aspects": {
+          "description": "The parts of `profile` the reports named; empty for a warning about anything else.",
           "type": "array",
           "default": [],
           "items": {
@@ -5238,6 +5723,7 @@
           }
         },
         "message": {
+          "description": "The message reported; `null` for a warning about a profile or a nickname.",
           "type": [
             "string",
             "null"
@@ -5257,6 +5743,7 @@
           "default": null
         },
         "profile": {
+          "description": "The profile as the reports found it; `null` for a warning about a message or a\nnickname.",
           "anyOf": [
             {
               "$ref": "#/$defs/ProfileSnapshot"
@@ -5267,6 +5754,7 @@
           ]
         },
         "subject": {
+          "description": "The person warned.",
           "type": "string",
           "format": "uuid"
         }
