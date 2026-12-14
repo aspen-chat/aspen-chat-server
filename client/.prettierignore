@@ -6,6 +6,7 @@ release
 pnpm-lock.yaml
 packages/protocol/src/generated
 packages/desktop/native/capture/target
+gpui/target
 # The OBS Project's release as `fetch:libobs` lays it out, which `check-libobs.mjs` holds to be
 # exactly as published.
 packages/desktop/native/libobs/

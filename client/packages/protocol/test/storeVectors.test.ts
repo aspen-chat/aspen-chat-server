@@ -5,10 +5,13 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CommunityPermissions, RecordStore, type Topic } from "../src";
+import { type CommunityPermissions, RecordStore, type ReadOptions, type Topic } from "../src";
 
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-type JsonObject = { [key: string]: Json };
+type Json = null | boolean | number | string | Json[] | JsonObject;
+// An interface, since a type alias of `Record<string, Json>` would refer to itself.
+interface JsonObject {
+  [key: string]: Json;
+}
 
 interface Case {
   name: string;
@@ -31,7 +34,7 @@ function expand(value: Json): Json {
   if (value !== null && typeof value === "object") {
     const keys = Object.keys(value);
     const only = keys[0];
-    if (keys.length === 1 && only !== undefined && only.startsWith("$")) {
+    if (keys.length === 1 && only?.startsWith("$") === true) {
       const template = templates[only.slice(1)];
       if (template === undefined) {
         throw new Error(`no template ${only.slice(1)}`);
@@ -125,28 +128,33 @@ function topic(value: Json): Topic {
     throw new Error(`no topic ${JSON.stringify(value)}`);
   }
   const [name, id] = entry;
+  if (name === "ban" || name === "voiceMute") {
+    const [community, user] = id as [string, string];
+    return `${name}:${community}:${user}`;
+  }
+  if (name === "frequentEmoji" && id === null) {
+    return "frequentEmoji:";
+  }
+  if (typeof id !== "string") {
+    throw new Error(`no topic ${JSON.stringify(value)}`);
+  }
   switch (name) {
     case "channelOverrides":
     case "categoryOverrides":
-      return `overrides:${String(id)}`;
+      return `overrides:${id}`;
     case "heldThreadOf":
-      return `held:thread-of:${String(id)}`;
+      return `held:thread-of:${id}`;
     case "savedMessage":
-      return `saved:${String(id)}`;
+      return `saved:${id}`;
     case "channelOnline":
-      return `channel-online:${String(id)}`;
+      return `channel-online:${id}`;
     case "frequentEmoji":
-      return `frequentEmoji:${id === null ? "" : String(id)}`;
-    case "ban":
-    case "voiceMute": {
-      const [community, user] = id as string[];
-      return `${name}:${community}:${user}`;
-    }
+      return `frequentEmoji:${id}`;
   }
   if (!BY_ID.has(name)) {
     throw new Error(`no topic ${name}`);
   }
-  return `${name}:${String(id)}`;
+  return `${name}:${id}`;
 }
 
 /** Whether `answer` has what `wanted` gives: of an object only the keys given, at every depth. */
@@ -156,7 +164,7 @@ function holds(answer: unknown, wanted: Json, path: string): string | null {
       return `${path} (length)`;
     }
     for (const [index, item] of wanted.entries()) {
-      const differs = holds(answer[index], item, `${path}[${index}]`);
+      const differs = holds(answer[index], item, `${path}[${String(index)}]`);
       if (differs !== null) {
         return differs;
       }
@@ -186,7 +194,9 @@ const sorted = (values: Iterable<string>): string[] => Array.from(values).sort()
 
 /** What the store answers for `query`, as both runners write it. */
 function answer(store: RecordStore, query: string, args: Json[]): unknown {
-  const a = args as never[];
+  // Each argument is read as whatever the store's method takes; a case that gives the wrong one
+  // fails on the store's answer.
+  const a = args as unknown as [never, never];
   switch (query) {
     case "myUserId":
       return store.myUserId;
@@ -301,12 +311,53 @@ function plain(value: unknown): unknown {
   return value === undefined ? null : (JSON.parse(JSON.stringify(value)) as unknown);
 }
 
+/** The arguments the writes take, each read as whatever the store's method takes. */
+type WriteArgument =
+  | "atLatest"
+  | "blocked"
+  | "categories"
+  | "categoryMutes"
+  | "channel"
+  | "communities"
+  | "community"
+  | "deployment"
+  | "dms"
+  | "domain"
+  | "hasOlder"
+  | "home"
+  | "id"
+  | "identities"
+  | "included"
+  | "kind"
+  | "me"
+  | "memberships"
+  | "message"
+  | "messages"
+  | "mutes"
+  | "nextCursor"
+  | "now"
+  | "open"
+  | "permissions"
+  | "settings"
+  | "sortIndex"
+  | "state"
+  | "summaries"
+  | "thread"
+  | "threads"
+  | "user"
+  | "users";
+
 function write(store: RecordStore, name: string, args: JsonObject): void {
-  const since = { since: (args.since ?? undefined) as number | undefined };
-  const a = args as Record<string, never>;
+  const since: ReadOptions = args.since === undefined ? {} : { since: args.since as number };
+  const a = args as Record<WriteArgument, never>;
   switch (name) {
     case "bootstrap":
-      store.setBootstrap(a.me, a.communities, a.included ?? {}, a.deployment ?? undefined);
+      store.setBootstrap(
+        a.me,
+        a.communities,
+        (args.included ?? {}) as never,
+        (args.deployment ?? undefined) as never,
+      );
       return;
     case "event":
       store.applyEvent(args as never);
@@ -421,10 +472,10 @@ function run(steps: Json[]): void {
     const entries = Object.entries(step as JsonObject);
     const [entry] = entries;
     if (entries.length !== 1 || entry === undefined) {
-      throw new Error(`step ${index}: a step has one key`);
+      throw new Error(`step ${String(index)}: a step has one key`);
     }
     const [kind, args] = entry;
-    const at = `step ${index} (${kind})`;
+    const at = `step ${String(index)} (${kind})`;
     switch (kind) {
       case "now":
         now = args as number;
@@ -432,13 +483,18 @@ function run(steps: Json[]): void {
       case "subscribe": {
         const key = topic(args);
         const ends = subscriptions.get(key) ?? [];
-        ends.push(store.subscribe(key, () => {}));
+        ends.push(store.subscribe(key, () => undefined));
         subscriptions.set(key, ends);
         break;
       }
-      case "unsubscribe":
-        subscriptions.get(topic(args))?.pop()?.();
+      case "unsubscribe": {
+        const end = subscriptions.get(topic(args))?.pop();
+        if (end === undefined) {
+          throw new Error(`${at}: nothing subscribed to unsubscribe`);
+        }
+        end();
         break;
+      }
       case "expect": {
         const e = args as JsonObject;
         const query = e.query as string;
