@@ -15,7 +15,8 @@ use aspen_client_api::operations;
 use aspen_client_api::operations::{
     CreateMessageAnswer, GetMessageQuery, ListBlocksQuery, ListDmsQuery, ListReactorsQuery,
 };
-use aspen_client_core::i18n::tr;
+use aspen_client_core::emoji::data;
+use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::net::Client;
 use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
@@ -472,7 +473,7 @@ fn reactors(reader: &Person, message: MessageId, emoji: &str) -> Vec<UserId> {
     .collect()
 }
 
-/// A chip, the quick reactions of the message's menu, the picker's stand-in, and the list of
+/// A chip, the quick reactions of the message's menu, the emoji picker, and the list of
 /// who reacted, from which the owner takes someone's reaction away.
 fn reactions(
     cx: &mut HeadlessAppContext,
@@ -517,15 +518,20 @@ fn reactions(
         shows(window, &tr::you_reacted_with("😄"))
     });
 
-    // The chip that adds a reaction opens the picker; what is picked is added.
+    // The chip that adds a reaction opens the emoji picker, its search taking the keyboard;
+    // what is picked is added and the picker closes.
     click_where(cx, window, &tr::add_reaction(), |button| {
         within(button, "reactions")
     });
-    settle(cx, window, |window| {
-        shows(window, &tr::react_with("❤\u{fe0f}"))
-    });
-    save(cx, window, directory, "picker-stand-in");
-    click_label(cx, window, &tr::react_with("❤\u{fe0f}"));
+    settle(cx, window, |window| shows(window, &tr::emoji_search()));
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "reaction-picker");
+    let heart = data::name_of("❤\u{fe0f}", i18n::shown().emoji).expect("the heart has a name");
+    type_into(cx, window, &tr::emoji_search(), "red heart");
+    settle(cx, window, |window| shows(window, heart));
+    save(cx, window, directory, "reaction-picker-search");
+    click_label(cx, window, heart);
+    settle(cx, window, |window| !shows(window, &tr::emoji_search()));
     until_held(
         cx,
         window,

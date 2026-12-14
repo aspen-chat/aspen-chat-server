@@ -306,7 +306,9 @@ state.
   messages takes another's reaction away. The menu offers the quick reactions first
   (`core::quick_reactions`, the reader's frequent emoji then `quickReactions.ts`'s defaults).
   Picking any other emoji goes through `reactions::pick_reaction`, the one place the emoji picker
-  opens from; until the picker is built it offers the quick reactions.
+  opens from for a reaction: in a dialog titled Add a reaction, its search taking the keyboard,
+  closing on a pick, where the TypeScript client opens it in a popover by the control. A refusal is
+  said in a toast once the dialog has gone, where the TypeScript client says it in the picker.
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
 

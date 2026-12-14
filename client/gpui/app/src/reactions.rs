@@ -8,11 +8,11 @@
 //! The quick reactions ([`quick_row`]) are the reader's most used emoji topped up with the
 //! defaults, each a toggle of their reaction, then the button that opens the picker.
 //!
-//! [`pick_reaction`] is where the emoji picker plugs in: it is asked to open the picker for a
-//! message and react with what is picked. Until the picker can be opened from any view, what it
-//! opens offers the quick reactions alone.
+//! [`pick_reaction`] opens the emoji picker (`emoji_picker`) for a message, from every control
+//! that adds a reaction, and reacts with what is picked.
 
 use crate::custom_emoji::{Glyph, TEXT_BOX};
+use crate::emoji_picker::{EmojiPicker, POPOVER_HEIGHT, POPOVER_WIDTH, PickedEmoji, Placement};
 use crate::failure::{failure_text, say_failure};
 use crate::icons::Icon;
 use crate::theme::ActiveTokens as _;
@@ -32,6 +32,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 /// How many emoji show as chips under a message; the rest are counted in a "+N" chip.
 const VISIBLE_REACTIONS: usize = 20;
@@ -268,7 +269,6 @@ fn quick_buttons(
     message: MessageId,
     community: Option<CommunityId>,
     sync: &Sync,
-    then: fn(&mut Window, &mut App),
     cx: &App,
 ) -> Vec<AnyElement> {
     let store = sync.store();
@@ -318,8 +318,7 @@ fn quick_buttons(
                     tr::react_with(&spoken)
                 })
                 .on_click(move |_, window, cx| {
-                    toggle_reaction(&sync, message, emoji.clone(), reacted, window, cx);
-                    then(window, cx);
+                    toggle_reaction(&sync, message, emoji.clone(), reacted, window, cx)
                 })
                 .into_any_element()
         })
@@ -341,7 +340,7 @@ pub fn quick_row(
         .aria_label(tr::quick_reactions())
         .items_center()
         .gap_0p5()
-        .children(quick_buttons(message, community, sync, |_, _| {}, cx))
+        .children(quick_buttons(message, community, sync, cx))
         .child(
             Button::new("quick-add-reaction")
                 .ghost()
@@ -360,9 +359,10 @@ pub fn quick_row(
         .into_any_element()
 }
 
-/// Opens the emoji picker for `message`, and reacts with what is picked.
-///
-/// The emoji picker plugs in here. What opens meanwhile offers the quick reactions alone.
+/// Opens the emoji picker for `message` in a dialog, its search taking the keyboard, and
+/// reacts with what is picked, closing on the pick (`ReactionPickerOverlay`). Picking an emoji
+/// the reader already reacted with changes nothing, as on the deployment; a refusal (the cap on a
+/// message's emoji) is said as a toast once the dialog has closed.
 pub fn pick_reaction(
     message: MessageId,
     community: Option<CommunityId>,
@@ -370,42 +370,33 @@ pub fn pick_reaction(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let picker = cx.new(|_| QuickPicker {
-        message,
-        community,
-        sync: sync.clone(),
+    let reacting = sync.clone();
+    let picker = cx.new(|cx| {
+        EmojiPicker::new(
+            sync.clone(),
+            community,
+            Placement::Popover,
+            Rc::new(move |picked: PickedEmoji, window, cx| {
+                window.close_dialog(cx);
+                toggle_reaction(&reacting, message, picked.reference(), false, window, cx);
+            }),
+            Rc::new(|window, cx| window.close_dialog(cx)),
+            window,
+            cx,
+        )
     });
     window.open_dialog(cx, move |dialog, _, _| {
         dialog
             .title(tr::add_reaction())
-            .w(px(320.))
-            .child(picker.clone())
+            .w(POPOVER_WIDTH + px(32.))
+            .child(
+                div()
+                    .id("reaction-picker")
+                    .w(POPOVER_WIDTH)
+                    .h(POPOVER_HEIGHT)
+                    .child(picker.clone()),
+            )
     });
-}
-
-/// The stand-in for the emoji picker: the quick reactions, closing once one is pressed.
-struct QuickPicker {
-    message: MessageId,
-    community: Option<CommunityId>,
-    sync: Sync,
-}
-
-impl Render for QuickPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .id("reaction-picker")
-            .role(Role::Group)
-            .aria_label(tr::quick_reactions())
-            .justify_center()
-            .gap_1()
-            .children(quick_buttons(
-                self.message,
-                self.community,
-                &self.sync,
-                |window, cx| window.close_dialog(cx),
-                cx,
-            ))
-    }
 }
 
 /// Shows everyone who reacted to `message`: each emoji with its count, most popular first, and

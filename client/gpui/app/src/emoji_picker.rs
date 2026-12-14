@@ -6,9 +6,9 @@
 //!
 //! It is shown two ways ([`Placement`]): docked below a message box as its emoji keyboard
 //! (`composer::keyboard`), where it stays for as many picks as are made and leaves its search
-//! unfocused, or in a popover by the control that opened it ([`popover`]), eight emoji wide,
-//! its search taking the keyboard, which closes on a pick, as the TypeScript client's reaction
-//! picker does. Each pick goes to its holder's callback as a [`PickedEmoji`]; Escape anywhere in
+//! unfocused, or in a popover by the control that opened it ([`popover`]) or a dialog
+//! (`reactions::pick_reaction`), eight emoji wide, its search taking the keyboard, which closes
+//! on a pick, as the TypeScript client's reaction picker does. Each pick goes to its holder's callback as a [`PickedEmoji`]; Escape anywhere in
 //! it closes it. The keyboard works from the search field: the arrow keys move through the emoji
 //! (Up from the first row goes back to the text), and Enter picks the one chosen, or none, so
 //! Enter there never reaches a message box.
@@ -36,9 +36,10 @@ const CELL: Pixels = px(40.);
 const GLYPH: Pixels = px(26.);
 /// How many emoji a row holds before the picker has been measured.
 const DEFAULT_COLUMNS: usize = 8;
-/// A popover's picker: eight emoji across with its padding, and `EmojiPicker`'s own height.
-const POPOVER_WIDTH: Pixels = px(352.);
-const POPOVER_HEIGHT: Pixels = px(384.);
+/// A popover's or a dialog's picker: eight emoji across with its padding, and
+/// `EmojiPicker`'s own height.
+pub(crate) const POPOVER_WIDTH: Pixels = px(352.);
+pub(crate) const POPOVER_HEIGHT: Pixels = px(384.);
 
 /// An emoji picked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +70,7 @@ pub type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
 pub enum Placement {
     /// Across a message box's width below it, staying for several picks.
     Docked,
-    /// In a popover, which a pick closes.
+    /// In a popover or a dialog, which a pick closes.
     Popover,
 }
 
