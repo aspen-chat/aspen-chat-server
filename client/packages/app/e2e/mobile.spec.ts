@@ -661,7 +661,7 @@ test.describe("on a phone", () => {
           // Oldest of the window, so that scrolled to the top it has the screen beneath it; the
           // world's older messages are numbered up to 120.
           data: [
-            ...generalMessages.filter((m) => (m.id as string) > messageId(150)),
+            ...generalMessages.filter((m) => m.id > messageId(150)),
             message(150, bob, "Photo", 90, { attachments: [picture.id] }),
           ],
           included: { users },
