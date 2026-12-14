@@ -10,11 +10,13 @@ description = "The GPUI client's views, on aspen_client_core, for every platform
 aspen_client_api = { path = "../api" }
 aspen_client_core = { path = "../core" }
 aspen_client_io = { path = "../io" }
+aspen_client_markup = { path = "../markup" }
 aspen_wire = { path = "../../../server/wire" }
 futures = { version = "0.3", default-features = false, features = ["std"] }
 gpui-kit.workspace = true
 log = "0.4"
 url = "2"
+uuid = "1.16.0"
 
 [build-dependencies]
 cssparser = "0.36"

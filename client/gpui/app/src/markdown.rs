@@ -1,0 +1,404 @@
+//! A message's text drawn from `aspen_client_markup`'s tree, as the TypeScript client's
+//! `Markdown.tsx` and the `.message-body` styles draw it: each line of text one `StyledText`
+//! whose runs carry their own face, colour, and marks, with its links and spoilers as ranges
+//! that answer a click.
+
+use crate::fonts::{CODE_FAMILY, TEXT_FAMILY};
+use aspen_client_core::i18n::reads_right_to_left;
+use aspen_client_core::identity::shown_name;
+use aspen_client_core::store::RecordStore;
+use aspen_client_markup::draw::{Block, Footnote, List, Piece, RichText, Run, Style, Table};
+use aspen_client_markup::syntax::{Align, MentionKind};
+use aspen_client_markup::{Document, KnownHosts, LinkTarget, link_target};
+use aspen_wire::{CommunityId, MessageId, RoleId, UserId};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::collections::HashSet;
+use std::ops::Range;
+use std::rc::Rc;
+
+/// A spoiler of one message, by the place of its line among the message's lines of text and its
+/// place among that line's spoilers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SpoilerKey {
+    pub message: MessageId,
+    pub text: usize,
+    pub spoiler: usize,
+}
+
+/// What a click on a message's text asks of the conversation.
+#[derive(Debug, Clone)]
+pub enum Clicked {
+    Reveal(SpoilerKey),
+    Open(LinkTarget),
+}
+
+/// Answers a click on a message's text.
+pub type OnClick = Rc<dyn Fn(Clicked, &mut Window, &mut App)>;
+
+/// What drawing a message's text needs beyond the text.
+pub struct Drawing<'a> {
+    pub message: MessageId,
+    pub store: &'a RecordStore,
+    /// The community whose roles and nicknames tags are named by; `None` in a DM.
+    pub community: Option<CommunityId>,
+    pub hosts: &'a KnownHosts,
+    pub revealed: &'a HashSet<SpoilerKey>,
+    pub on_click: OnClick,
+}
+
+/// Draws `document`, the text of `drawing.message`.
+pub fn body(document: &Document, drawing: &Drawing, cx: &App) -> AnyElement {
+    let mut drawer = Drawer {
+        drawing,
+        cx,
+        texts: 0,
+    };
+    drawer.blocks(&document.blocks, false).into_any_element()
+}
+
+struct Drawer<'a, 'b> {
+    drawing: &'a Drawing<'b>,
+    cx: &'a App,
+    /// How many lines of text are drawn so far, which names the next one's spoilers.
+    texts: usize,
+}
+
+impl Drawer<'_, '_> {
+    /// Blocks one under another, apart by what a line's height adds to its text (half the text's
+    /// size), or close together in a tight list's item.
+    fn blocks(&mut self, blocks: &[Block], tight: bool) -> Div {
+        let gap = if tight { rems(0.) } else { rems(0.4375) };
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(gap)
+            .children(blocks.iter().map(|block| self.block(block)))
+    }
+
+    fn block(&mut self, block: &Block) -> AnyElement {
+        let theme = self.cx.theme();
+        match block {
+            Block::Paragraph(text) => self.text(text).into_any_element(),
+            Block::Heading { level, text } => {
+                let size = match level {
+                    1 => rems(1.25),
+                    2 => rems(1.125),
+                    _ => rems(0.875),
+                };
+                div()
+                    .text_size(size)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.text(text))
+                    .into_any_element()
+            }
+            Block::Quote(blocks) => {
+                let (line, muted) = (theme.border, theme.muted_foreground);
+                div()
+                    .border_l_3()
+                    .border_color(line)
+                    .pl_3()
+                    .text_color(muted)
+                    .child(self.blocks(blocks, false))
+                    .into_any_element()
+            }
+            Block::List(list) => self.list(list),
+            Block::Code { text, .. } => div()
+                .w_full()
+                .rounded_md()
+                .px_3()
+                .py_2()
+                .bg(theme.muted)
+                .border_1()
+                .border_color(theme.border)
+                .font_family(CODE_FAMILY)
+                .text_size(rems(0.765625))
+                .child(SharedString::from(text.trim_end_matches('\n').to_owned()))
+                .into_any_element(),
+            Block::Table(table) => self.table(table),
+            Block::Rule => div().h(px(1.)).w_full().bg(theme.border).into_any_element(),
+            // What follows a message's text (the edited mark, a time) is not drawn yet, so a
+            // line held for it is empty.
+            Block::AfterText => div().into_any_element(),
+            Block::AfterRow(block) => self.block(block),
+            Block::Footnotes(notes) => self.footnotes(notes),
+        }
+    }
+
+    fn list(&mut self, list: &List) -> AnyElement {
+        v_flex()
+            .min_w_0()
+            .when(!list.tight, |items| items.gap(rems(0.4375)))
+            .children(list.items.iter().enumerate().map(|(at, item)| {
+                let marker: SharedString = match (item.checked, list.start) {
+                    (Some(true), _) => "☑".into(),
+                    (Some(false), _) => "☐".into(),
+                    (None, Some(start)) => format!("{}.", start as usize + at).into(),
+                    (None, None) => "•".into(),
+                };
+                h_flex()
+                    .items_start()
+                    .gap_2()
+                    .child(div().flex_none().min_w(rems(1.)).text_right().child(marker))
+                    .child(self.blocks(&item.blocks, list.tight).flex_1())
+            }))
+            .into_any_element()
+    }
+
+    fn table(&mut self, table: &Table) -> AnyElement {
+        let (line, head) = {
+            let theme = self.cx.theme();
+            (theme.border, theme.muted)
+        };
+        let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0);
+        v_flex()
+            .border_1()
+            .border_color(line)
+            .children(table.rows.iter().enumerate().map(|(row, cells)| {
+                h_flex()
+                    .when(row == 0, |row| {
+                        row.bg(head).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .when(row > 0, |row| row.border_t_1().border_color(line))
+                    .children((0..columns).map(|column| {
+                        let align = table.align.get(column).copied().unwrap_or(Align::None);
+                        let cell = div()
+                            .flex_1()
+                            .min_w_0()
+                            .px_2()
+                            .py_1()
+                            .when(column > 0, |cell| cell.border_l_1().border_color(line))
+                            .when(align == Align::Center, |cell| cell.text_center())
+                            .when(align == Align::Right, |cell| cell.text_right());
+                        match cells.get(column) {
+                            Some(text) => cell.child(self.text(text)),
+                            None => cell,
+                        }
+                    }))
+            }))
+            .into_any_element()
+    }
+
+    fn footnotes(&mut self, notes: &[Footnote]) -> AnyElement {
+        let (line, muted) = {
+            let theme = self.cx.theme();
+            (theme.border, theme.muted_foreground)
+        };
+        v_flex()
+            .pt_2()
+            .border_t_1()
+            .border_color(line)
+            .text_xs()
+            .text_color(muted)
+            .children(notes.iter().enumerate().map(|(at, note)| {
+                h_flex()
+                    .items_start()
+                    .gap_1()
+                    .child(div().flex_none().child(format!("{}.", at + 1)))
+                    .child(self.blocks(&note.blocks, true).flex_1())
+            }))
+            .into_any_element()
+    }
+
+    /// A line of text: its runs set as one piece, set right where it reads right to left, with
+    /// its links and spoilers answering a click.
+    fn text(&mut self, text: &RichText) -> AnyElement {
+        let index = self.texts;
+        self.texts += 1;
+        let drawing = self.drawing;
+        let concealed: Vec<bool> = (0..text.spoilers.len())
+            .map(|spoiler| {
+                !drawing.revealed.contains(&SpoilerKey {
+                    message: drawing.message,
+                    text: index,
+                    spoiler,
+                })
+            })
+            .collect();
+
+        let mut written = String::new();
+        let mut runs = Vec::with_capacity(text.runs.len());
+        // Where each run lies in `written`, by byte.
+        let mut spans: Vec<Range<usize>> = Vec::with_capacity(text.runs.len());
+        for (at, run) in text.runs.iter().enumerate() {
+            let start = written.len();
+            self.write(run, &mut written);
+            let in_link = text.links.iter().any(|link| link.runs.contains(&at));
+            let hidden = text
+                .spoilers
+                .iter()
+                .zip(&concealed)
+                .any(|(spoiler, concealed)| *concealed && spoiler.contains(&at));
+            let in_spoiler = text.spoilers.iter().any(|spoiler| spoiler.contains(&at));
+            spans.push(start..written.len());
+            if written.len() > start {
+                runs.push(self.run_style(run, written.len() - start, in_link, in_spoiler, hidden));
+            }
+        }
+        let range_of = |runs: &Range<usize>| -> Range<usize> {
+            let start = spans.get(runs.start).map_or(0, |span| span.start);
+            let end = runs
+                .end
+                .checked_sub(1)
+                .and_then(|last| spans.get(last))
+                .map_or(start, |span| span.end);
+            start..end
+        };
+        // A concealed spoiler takes the click over a link inside it: revealing comes first.
+        let mut clicks: Vec<(Range<usize>, Clicked)> = Vec::new();
+        for (spoiler, range) in text.spoilers.iter().enumerate() {
+            if concealed[spoiler] {
+                let key = SpoilerKey {
+                    message: drawing.message,
+                    text: index,
+                    spoiler,
+                };
+                clicks.push((range_of(range), Clicked::Reveal(key)));
+            }
+        }
+        for link in &text.links {
+            let range = range_of(&link.runs);
+            if clicks.iter().any(|(taken, _)| overlaps(taken, &range)) {
+                continue;
+            }
+            match link_target(&link.href, drawing.hosts) {
+                LinkTarget::Text => {}
+                target => clicks.push((range, Clicked::Open(target))),
+            }
+        }
+        let right_to_left = reads_right_to_left(&written);
+        let styled = StyledText::new(written).with_runs(runs);
+        let (ranges, actions): (Vec<_>, Vec<_>) = clicks.into_iter().unzip();
+        let on_click = drawing.on_click.clone();
+        let interactive =
+            InteractiveText::new(ElementId::NamedInteger("text".into(), index as u64), styled)
+                .on_click(ranges, move |at, window, cx| {
+                    if let Some(action) = actions.get(at) {
+                        on_click(action.clone(), window, cx);
+                    }
+                });
+        div()
+            .w_full()
+            .when(right_to_left, |line| line.text_right())
+            .child(interactive)
+            .into_any_element()
+    }
+
+    /// Writes what `run` shows into `written`.
+    fn write(&self, run: &Run, written: &mut String) {
+        match &run.piece {
+            Piece::Text(text) | Piece::Code(text) => written.push_str(text),
+            Piece::Break => written.push('\n'),
+            Piece::Mention { kind, id, text } => written.push_str(&self.mention(*kind, id, text)),
+            // A custom emoji's picture is not drawn yet: its reference stands in.
+            Piece::CustomEmoji { text, .. } => written.push_str(text),
+            Piece::FootnoteReference { number } => written.push_str(&superscript(*number)),
+            Piece::AfterText => {}
+        }
+    }
+
+    /// What a tag shows: the name of whom it tags, or what was written where it names no one
+    /// the reader can see (`Mention`).
+    fn mention(&self, kind: MentionKind, id: &str, text: &str) -> String {
+        let store = self.drawing.store;
+        let named = match kind {
+            MentionKind::Everyone => Some("everyone".to_owned()),
+            MentionKind::User => {
+                uuid::Uuid::parse_str(id)
+                    .ok()
+                    .map(UserId::from)
+                    .and_then(|user| {
+                        let nickname = self
+                            .drawing
+                            .community
+                            .and_then(|community| store.nickname(community, user));
+                        nickname
+                            .map(str::to_owned)
+                            .or_else(|| store.user(user).map(|user| shown_name(user).to_owned()))
+                    })
+            }
+            MentionKind::Role => uuid::Uuid::parse_str(id)
+                .ok()
+                .map(RoleId::from)
+                .and_then(|role| store.role(role))
+                .map(|role| role.name.clone()),
+        };
+        named.map_or_else(|| text.to_owned(), |name| format!("@{name}"))
+    }
+
+    fn run_style(
+        &self,
+        run: &Run,
+        len: usize,
+        link: bool,
+        in_spoiler: bool,
+        hidden: bool,
+    ) -> TextRun {
+        let theme = self.cx.theme();
+        let Style {
+            emphasis,
+            strong,
+            strikethrough,
+        } = run.style;
+        let code = matches!(run.piece, Piece::Code(_));
+        let mention = matches!(run.piece, Piece::Mention { .. });
+        let mut font = font(if code { CODE_FAMILY } else { TEXT_FAMILY });
+        if strong || mention {
+            font.weight = FontWeight::SEMIBOLD;
+        }
+        if emphasis {
+            font.style = FontStyle::Italic;
+        }
+        let mut color = theme.foreground;
+        let mut background = None;
+        if code {
+            background = Some(theme.muted);
+        }
+        if mention {
+            color = theme.link;
+            background = Some(theme.selection);
+        }
+        if link {
+            color = theme.link;
+        }
+        if in_spoiler {
+            background = Some(theme.muted);
+        }
+        // A concealed spoiler is a solid block: its text in the colour it is drawn on.
+        if hidden {
+            color = theme.muted_foreground;
+            background = Some(theme.muted_foreground);
+        }
+        TextRun {
+            len,
+            font,
+            color,
+            background_color: background,
+            underline: (link && !hidden).then(|| UnderlineStyle {
+                thickness: px(1.),
+                color: Some(color),
+                wavy: false,
+            }),
+            strikethrough: strikethrough.then(|| StrikethroughStyle {
+                thickness: px(1.),
+                color: Some(color),
+            }),
+        }
+    }
+}
+
+fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+/// `number` in superscript digits, as a footnote reference reads.
+fn superscript(number: usize) -> String {
+    const DIGITS: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+    number
+        .to_string()
+        .chars()
+        .filter_map(|digit| digit.to_digit(10))
+        .map(|digit| DIGITS[digit as usize])
+        .collect()
+}

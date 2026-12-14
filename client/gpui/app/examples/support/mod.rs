@@ -66,7 +66,7 @@ pub struct Seeded {
 
 /// Makes a community owned by `owner`, which `other` joins, whose first text channel holds
 /// their conversation: runs of messages by each in turn, among them long ones, several lines,
-/// and right-to-left and CJK text.
+/// right-to-left and CJK text, and Markdown.
 pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded {
     let owner = signed_in(io, origin, owner);
     let other = signed_in(io, origin, other);
@@ -100,6 +100,12 @@ pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded
     )))
     .expect("joining");
     let lines = [
+        "Markdown: **strong**, *emphasis*, ~~struck~~, `inline code`, a link to \
+         <https://example.com/release>, and a spoiler: ||the build is green||.",
+        "> A quote from the release notes,\n> over two lines.\n\n- one item\n- two items\n\n\
+         1. first\n2. second",
+        "```rust\nfn main() {\n    println!(\"hello\");\n}\n```",
+        "| Check | Result |\n| --- | :---: |\n| clippy | clean |\n| tests | 105 passed |",
         "Morning! Is everyone around for the release check?",
         "I am. The build finished overnight.",
         "Here is what changed since last week:\n- the sign-in screen\n- the palettes\n- the sync",
@@ -114,7 +120,13 @@ pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded
     for n in 0..60 {
         // Runs of three by one person, then three by the other.
         let author = if (n / 3) % 2 == 0 { &owner } else { &other };
-        let content = format!("{} ({n})", lines[n % lines.len()]);
+        let line = lines[n % lines.len()];
+        // Numbered at the end, but for a code block or a table, which the number would break.
+        let content = if line.starts_with(['`', '|']) {
+            line.to_owned()
+        } else {
+            format!("{line} ({n})")
+        };
         let posted = block_on(author.call(operations::create_message(
             &channel,
             &request(json!({ "content": content })),

@@ -2,21 +2,24 @@
 //! composer beneath.
 
 use crate::failure::failure_text;
+use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
-use aspen_client_core::i18n::{self, reads_right_to_left, tr};
+use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::new_messages::{LineAt, NewMessagesLine, Reading, line_at};
 use aspen_client_core::store::{RecordStore, Topic};
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
+use aspen_client_markup::{Document, KnownHosts, LinkTarget};
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::{ChannelId, MessageId};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 /// How many messages above the top of the view a scroll may come within before the page above
 /// is read, so it is usually in place by the time it is scrolled to.
@@ -59,6 +62,13 @@ pub struct Conversation {
     line_after: Option<MessageId>,
     /// Whether what is on screen is to be marked read after the next frame.
     seen_soon: bool,
+    /// The deployment's addresses, which tell its own links from others'.
+    hosts: KnownHosts,
+    /// Each message's text as read, with the content it was read from; kept for the messages
+    /// in the window.
+    documents: RefCell<HashMap<MessageId, (String, Rc<Document>)>>,
+    revealed: HashSet<SpoilerKey>,
+    on_click: OnClick,
     _composer: Subscription,
     _activation: Subscription,
 }
@@ -108,6 +118,14 @@ impl Conversation {
         });
         // Opening the channel reads it again though it was marked unread.
         sync.release_unread_hold(channel);
+        let hosts = KnownHosts {
+            home: home_host(sync.client().base_url()).into_iter().collect(),
+            foreign: Vec::new(),
+        };
+        let weak = cx.entity().downgrade();
+        let on_click: OnClick = Rc::new(move |clicked, _, cx| {
+            let _ = weak.update(cx, |conversation, cx| conversation.clicked(clicked, cx));
+        });
         let mut conversation = Conversation {
             sync,
             io,
@@ -123,6 +141,10 @@ impl Conversation {
             line: NewMessagesLine::default(),
             line_after: None,
             seen_soon: false,
+            hosts,
+            documents: RefCell::default(),
+            revealed: HashSet::new(),
+            on_click,
             _composer: subscription,
             _activation: activation,
         };
@@ -179,8 +201,38 @@ impl Conversation {
             self.list.reset(ids.len());
         }
         self.ids = ids;
+        let held: HashSet<&MessageId> = self.ids.iter().collect();
+        self.documents.get_mut().retain(|id, _| held.contains(id));
+        self.revealed.retain(|key| held.contains(&key.message));
         self.regroup();
         cx.notify();
+    }
+
+    fn clicked(&mut self, clicked: Clicked, cx: &mut Context<Self>) {
+        match clicked {
+            Clicked::Reveal(key) => {
+                self.revealed.insert(key);
+                cx.notify();
+            }
+            Clicked::Open(LinkTarget::External(url)) => cx.open_url(&url),
+            Clicked::Open(target @ (LinkTarget::SelfLink(_) | LinkTarget::Invite { .. })) => {
+                log::info!("opening {target:?} in the app is not done yet");
+            }
+            Clicked::Open(LinkTarget::Text) => {}
+        }
+    }
+
+    /// `message`'s text as read, read again only when its content changed.
+    fn document(&self, message: &Message) -> Rc<Document> {
+        let mut documents = self.documents.borrow_mut();
+        if let Some((content, document)) = documents.get(&message.id)
+            && *content == message.content
+        {
+            return document.clone();
+        }
+        let document = Rc::new(aspen_client_markup::parse(&message.content));
+        documents.insert(message.id, (message.content.clone(), document.clone()));
+        document
     }
 
     /// Places the "New Messages" line afresh from the store, remeasuring the rows it leaves and
@@ -432,12 +484,22 @@ impl Conversation {
         let Some(message) = self.ids.get(at).and_then(|id| store.message(*id)) else {
             return div().into_any_element();
         };
-        let content: SharedString = message.content.clone().into();
-        let body = div()
-            .text_sm()
-            .whitespace_normal()
-            .when(reads_right_to_left(&content), |body| body.text_right())
-            .child(content);
+        let community = store
+            .channel(self.channel)
+            .and_then(|channel| channel.community);
+        let drawing = Drawing {
+            message: message.id,
+            store: &store,
+            community,
+            hosts: &self.hosts,
+            revealed: &self.revealed,
+            on_click: self.on_click.clone(),
+        };
+        let body = div().w_full().text_sm().min_w_0().child(markdown::body(
+            &self.document(message),
+            &drawing,
+            cx,
+        ));
         if self.continuing.contains(&message.id) {
             return div()
                 .pl(BESIDE_COLUMN)
@@ -446,9 +508,6 @@ impl Conversation {
                 .child(body)
                 .into_any_element();
         }
-        let community = store
-            .channel(self.channel)
-            .and_then(|channel| channel.community);
         let author: SharedString = store
             .user(message.author)
             .map(|user| {
@@ -468,6 +527,7 @@ impl Conversation {
         let sent = i18n::date_time(self.io.local_time(message.timestamp.timestamp_millis()));
         let theme = cx.theme();
         h_flex()
+            .w_full()
             .items_start()
             .gap_3()
             .px_4()
@@ -592,4 +652,15 @@ impl Drop for Conversation {
         self.sync.release_unread_hold(self.channel);
         self.sync.flush_reads();
     }
+}
+
+/// The home deployment's address as a link names it: host and port, the port left out where it
+/// is the scheme's own, in lower case (`KnownHosts`).
+fn home_host(base_url: &str) -> Option<String> {
+    let url = url::Url::parse(base_url).ok()?;
+    let host = url.host_str()?.to_lowercase();
+    Some(match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    })
 }
