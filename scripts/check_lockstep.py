@@ -927,7 +927,10 @@ class NotSent:
 
 
 # Types exempt from `#[sent]`, by file and name, with their reasons.
-NOT_SENT: dict[tuple[str, str], str] = {}
+NOT_SENT: dict[tuple[str, str], str] = {
+    # The frames a client sends on the event stream, serialized by the GPUI client.
+    ("server/wire/src/event_stream.rs", "ClientMessage"): NotSent.READ_FROM_OTHERS,
+}
 
 # A `#[derive(...)]`, the attributes and comments around it, and the item it is on.
 DERIVED_ITEM = re.compile(

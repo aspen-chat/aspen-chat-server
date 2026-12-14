@@ -13,7 +13,10 @@ fn main() {
     let vault = FileVault::new(Io::new().unwrap(), &dir, SystemKeyring::new());
     let contents = r#"{"probe":"kept"}"#.to_owned();
     println!("before: {:?}", futures::executor::block_on(vault.read()));
-    println!("kept: {}", futures::executor::block_on(vault.write(contents.clone())));
+    println!(
+        "kept: {}",
+        futures::executor::block_on(vault.write(contents.clone()))
+    );
     let read = futures::executor::block_on(vault.read());
     println!("after: {read:?}");
     assert_eq!(read, VaultRead::Ok(Some(contents)));
