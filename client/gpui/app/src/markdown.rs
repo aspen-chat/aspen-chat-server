@@ -3,14 +3,17 @@
 //! whose runs carry their own face, colour, and marks, with its links and spoilers as ranges
 //! that answer a click.
 
+use crate::custom_emoji::{self, EmojiText, Glyph};
 use crate::fonts::{CODE_FAMILY, TEXT_FAMILY};
-use aspen_client_core::i18n::reads_right_to_left;
+use aspen_client_core::i18n::{reads_right_to_left, tr};
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::store::RecordStore;
+use aspen_client_core::sync::Sync;
 use aspen_client_markup::draw::{Block, Footnote, List, Piece, RichText, Run, Style, Table};
 use aspen_client_markup::syntax::{Align, MentionKind};
 use aspen_client_markup::{Document, KnownHosts, LinkTarget, link_target};
-use aspen_wire::{CommunityId, MessageId, RoleId, UserId};
+use aspen_wire::{CommunityId, CustomEmojiId, MessageId, RoleId, UserId};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -46,6 +49,10 @@ pub struct Drawing<'a> {
     pub hosts: &'a KnownHosts,
     pub revealed: &'a HashSet<SpoilerKey>,
     pub on_click: OnClick,
+    /// Asked for the pictures of custom emoji the store lacks.
+    pub sync: &'a Sync,
+    /// Whether the deployment's files may be read over plain HTTP (`media_url`).
+    pub loopback: bool,
 }
 
 /// Draws `document`, the text of `drawing.message`.
@@ -54,6 +61,7 @@ pub fn body(document: &Document, drawing: &Drawing, cx: &App) -> AnyElement {
         drawing,
         cx,
         texts: 0,
+        room: None,
     };
     drawer.blocks(&document.blocks, false).into_any_element()
 }
@@ -63,6 +71,18 @@ struct Drawer<'a, 'b> {
     cx: &'a App,
     /// How many lines of text are drawn so far, which names the next one's spoilers.
     texts: usize,
+    /// How many spaces a custom emoji's room is, worked out at its first.
+    room: Option<usize>,
+}
+
+/// A line's text as it is set and as it is read out, with its custom emoji.
+#[derive(Default)]
+struct Written {
+    text: String,
+    /// The text with each emoji's `:name:` where its room is.
+    spoken: String,
+    /// Each emoji's room in `text`, with what it shows.
+    glyphs: Vec<(Range<usize>, Glyph)>,
 }
 
 impl Drawer<'_, '_> {
@@ -217,13 +237,16 @@ impl Drawer<'_, '_> {
             })
             .collect();
 
-        let mut written = String::new();
+        let mut line = Written::default();
         let mut runs = Vec::with_capacity(text.runs.len());
+        // Where the concealed spoilers' runs lie in the text, by byte.
+        let mut concealed_rooms: Vec<Range<usize>> = Vec::new();
         // Where each run lies in `written`, by byte.
         let mut spans: Vec<Range<usize>> = Vec::with_capacity(text.runs.len());
         for (at, run) in text.runs.iter().enumerate() {
-            let start = written.len();
-            self.write(run, &mut written);
+            let start = line.text.len();
+            self.write(run, &mut line);
+            let written = &line.text;
             let in_link = text.links.iter().any(|link| link.runs.contains(&at));
             let hidden = text
                 .spoilers
@@ -232,6 +255,9 @@ impl Drawer<'_, '_> {
                 .any(|(spoiler, concealed)| *concealed && spoiler.contains(&at));
             let in_spoiler = text.spoilers.iter().any(|spoiler| spoiler.contains(&at));
             spans.push(start..written.len());
+            if hidden {
+                concealed_rooms.push(start..written.len());
+            }
             if written.len() > start {
                 runs.push(self.run_style(run, written.len() - start, in_link, in_spoiler, hidden));
             }
@@ -267,8 +293,14 @@ impl Drawer<'_, '_> {
                 target => clicks.push((range, Clicked::Open(target))),
             }
         }
+        let Written {
+            text: written,
+            spoken,
+            glyphs,
+        } = line;
         let right_to_left = reads_right_to_left(&written);
         let styled = StyledText::new(written).with_runs(runs);
+        let layout = styled.layout().clone();
         let (ranges, actions): (Vec<_>, Vec<_>) = clicks.into_iter().unzip();
         let on_click = drawing.on_click.clone();
         let interactive =
@@ -278,24 +310,74 @@ impl Drawer<'_, '_> {
                         on_click(action.clone(), window, cx);
                     }
                 });
-        div()
-            .w_full()
-            .when(right_to_left, |line| line.text_right())
-            .child(interactive)
-            .into_any_element()
+        let line = div().w_full().when(right_to_left, |line| line.text_right());
+        if glyphs.is_empty() {
+            return line.child(interactive).into_any_element();
+        }
+        // Each emoji is named on hover, as its picture's title is.
+        let names: Vec<(Range<usize>, String)> = glyphs
+            .iter()
+            .map(|(room, glyph)| {
+                let name = match glyph {
+                    Glyph::Unknown => tr::emoji::unknown(),
+                    Glyph::Blank { name } | Glyph::Picture { name, .. } => name.clone(),
+                };
+                (room.clone(), name)
+            })
+            .collect();
+        let interactive = interactive.tooltip(move |at, window, cx| {
+            let (_, name) = names.iter().find(|(room, _)| room.contains(&at))?;
+            Some(Tooltip::new(name.clone()).build(window, cx))
+        });
+        let drawn = glyphs
+            .into_iter()
+            .filter(|(room, _)| {
+                // An emoji in a concealed spoiler is concealed with it.
+                !concealed_rooms.iter().any(|hidden| overlaps(hidden, room))
+            })
+            .map(|(room, glyph)| (room, glyph.draw(self.cx)))
+            .collect();
+        line.child(EmojiText::new(
+            ElementId::NamedInteger("emoji-text".into(), index as u64),
+            layout,
+            interactive,
+            drawn,
+            spoken,
+        ))
+        .into_any_element()
     }
 
-    /// Writes what `run` shows into `written`.
-    fn write(&self, run: &Run, written: &mut String) {
-        match &run.piece {
-            Piece::Text(text) | Piece::Code(text) => written.push_str(text),
-            Piece::Break => written.push('\n'),
-            Piece::Mention { kind, id, text } => written.push_str(&self.mention(*kind, id, text)),
-            // A custom emoji's picture is not drawn yet: its reference stands in.
-            Piece::CustomEmoji { text, .. } => written.push_str(text),
-            Piece::FootnoteReference { number } => written.push_str(&superscript(*number)),
-            Piece::AfterText => {}
-        }
+    /// Writes what `run` shows into `line`.
+    fn write(&mut self, run: &Run, line: &mut Written) {
+        let shown = match &run.piece {
+            Piece::Text(text) | Piece::Code(text) => text.clone(),
+            Piece::Break => "\n".to_owned(),
+            Piece::Mention { kind, id, text } => self.mention(*kind, id, text),
+            Piece::CustomEmoji { id, .. } => {
+                let drawing = self.drawing;
+                let glyph = match uuid::Uuid::parse_str(id) {
+                    Ok(id) => Glyph::of(
+                        CustomEmojiId::from(id),
+                        drawing.community,
+                        drawing.store,
+                        drawing.sync,
+                        drawing.loopback,
+                    ),
+                    Err(_) => Glyph::Unknown,
+                };
+                let len = *self
+                    .room
+                    .get_or_insert_with(|| custom_emoji::room_len(&font(TEXT_FAMILY), self.cx));
+                let room = custom_emoji::write_room(&mut line.text, len);
+                line.spoken.push_str(&glyph.spoken());
+                line.glyphs.push((room, glyph));
+                return;
+            }
+            Piece::FootnoteReference { number } => superscript(*number),
+            Piece::AfterText => String::new(),
+        };
+        line.text.push_str(&shown);
+        line.spoken.push_str(&shown);
     }
 
     /// What a tag shows: the name of whom it tags, or what was written where it names no one
@@ -343,6 +425,7 @@ impl Drawer<'_, '_> {
         } = run.style;
         let code = matches!(run.piece, Piece::Code(_));
         let mention = matches!(run.piece, Piece::Mention { .. });
+        let emoji = matches!(run.piece, Piece::CustomEmoji { .. });
         let mut font = font(if code { CODE_FAMILY } else { TEXT_FAMILY });
         if strong || mention {
             font.weight = FontWeight::SEMIBOLD;
@@ -375,12 +458,13 @@ impl Drawer<'_, '_> {
             font,
             color,
             background_color: background,
-            underline: (link && !hidden).then(|| UnderlineStyle {
+            // An emoji's room is drawn over by its picture, which no line crosses.
+            underline: (link && !hidden && !emoji).then(|| UnderlineStyle {
                 thickness: px(1.),
                 color: Some(color),
                 wavy: false,
             }),
-            strikethrough: strikethrough.then(|| StrikethroughStyle {
+            strikethrough: (strikethrough && !emoji).then(|| StrikethroughStyle {
                 thickness: px(1.),
                 color: Some(color),
             }),

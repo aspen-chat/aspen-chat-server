@@ -1,0 +1,984 @@
+//! What a message carries besides its text (`MessageMedia` in `Attachments.tsx`): its pictures,
+//! up to [`INLINE_IMAGE_LIMIT`] of them and then a `+N` tile that opens the gallery on the rest,
+//! its videos by their posters, its text and code files by their first lines, and every other
+//! file as a chip; then the pictures its links' previews found. Which is which, and where each
+//! is read from, is `aspen_client_core::media`'s to decide.
+//!
+//! A picture shows the server's smaller copy where there is one and its original where there is
+//! not or the copy fails; one whose size is known keeps exactly its room while it loads, and one
+//! whose size is not keeps a square until it arrives. An attachment its uploader marked a spoiler
+//! is covered until the reader reveals it: a picture or a poster by a blur of itself, anything
+//! else by a plain cover, each keeping its room. A right click on an attachment offers its own
+//! actions before the message's. Playing a video opens it in the system's browser.
+
+use crate::files;
+use crate::icons::{Icon, Weight};
+use crate::media::{Head, Media, Seen, Waits};
+use aspen_client_core::groups;
+use aspen_client_core::i18n::tr;
+use aspen_client_core::media::{
+    self as sorting, Held, INLINE_IMAGE_LIMIT, Picture, Shown, Sorted, TextFile, kept_room,
+    split_inline,
+};
+use aspen_client_core::store::{Missing, RecordStore};
+use aspen_client_core::sync::Sync;
+use aspen_client_io::Io;
+use aspen_wire::AttachmentId;
+use aspen_wire::message_enum::Message;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::skeleton::Skeleton;
+use gpui_kit::component::{ActiveTheme, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::collections::HashSet;
+use std::rc::Rc;
+
+/// The room a picture of unknown size keeps until it arrives (`h-48 w-48`), and the `+N` tile's
+/// side (`h-32 w-32`).
+const GUESSED_SIDE: Rems = rems(12.);
+const MORE_SIDE: Rems = rems(8.);
+
+/// What the view showing a message does when one of its files asks.
+#[derive(Clone)]
+pub enum MediaAction {
+    /// The reader revealed the attachment, a spoiler.
+    Reveal(AttachmentId),
+    /// Opens the gallery on `pictures`, at the one at `at`.
+    View {
+        pictures: Rc<Vec<Picture>>,
+        at: usize,
+    },
+    /// Asks to take the attachment off the message, named as it is shown.
+    Remove {
+        attachment: AttachmentId,
+        name: String,
+    },
+}
+
+pub type OnMedia = Rc<dyn Fn(MediaAction, &mut Window, &mut App)>;
+
+/// Adds the message's own actions to a menu, after the attachment's.
+pub type MessageMenu = Rc<dyn Fn(PopupMenu) -> PopupMenu>;
+
+/// What drawing a message's files needs.
+pub struct MediaDrawing<'a> {
+    pub message: &'a Message,
+    pub io: &'a Io,
+    /// The width the message's column gives its pictures, in logical pixels.
+    pub column: f32,
+    /// The spoilers the reader has revealed while the message is shown.
+    pub revealed: &'a HashSet<AttachmentId>,
+    /// Whether the reader may take attachments off the message: its author, or someone who may
+    /// manage messages here.
+    pub may_remove: bool,
+    pub on_media: OnMedia,
+    pub message_menu: MessageMenu,
+    /// Where the row notes the files it is waiting on, so it is laid out again when they come.
+    pub waits: &'a Waits,
+}
+
+/// How the store holds each of `message`'s attachments, asking for those it lacks.
+fn held<'a>(
+    message: &Message,
+    store: &'a RecordStore,
+    sync: Option<&Sync>,
+) -> Vec<(AttachmentId, Held<'a>)> {
+    message
+        .attachments
+        .iter()
+        .map(|id| {
+            let held = match store.attachment(*id) {
+                Some(record) => Held::Record(record),
+                None if store.missing(Missing::Attachment(*id)) => Held::Missing,
+                None => {
+                    if let Some(sync) = sync {
+                        sync.ensure_attachment(*id);
+                    }
+                    Held::Coming
+                }
+            };
+            (*id, held)
+        })
+        .collect()
+}
+
+/// What a message's files and link previews come to, for drawing and for its height.
+pub struct Contents {
+    pub sorted: Sorted,
+    /// The previews drawn as cards, each with whether it is covered as a spoiler's.
+    pub cards: Vec<(aspen_wire::link_preview::LinkPreview, bool)>,
+    /// Whether the message is nothing but links shown as pictures, so its text is left out.
+    pub picture_only: bool,
+}
+
+/// Sorts `message`'s files and link previews; `sync`, where given, is asked for the records
+/// the store lacks.
+pub fn contents(
+    message: &Message,
+    store: &RecordStore,
+    sync: Option<&Sync>,
+    loopback: bool,
+) -> Contents {
+    let links = sorting::link_pictures(&message.content, &message.link_previews, loopback);
+    Contents {
+        sorted: sorting::sort(&held(message, store, sync), links.pictures, loopback),
+        cards: links.cards,
+        picture_only: links.picture_only,
+    }
+}
+
+/// What `contents` holds, as far as a message's height goes: its pictures at their sizes, and a
+/// file's row for everything else.
+pub fn measured(contents: &Contents) -> (Vec<groups::Picture>, usize) {
+    let (shown, more) = split_inline(&contents.sorted.pictures);
+    let mut pictures: Vec<groups::Picture> = shown
+        .iter()
+        .map(|picture| {
+            let (width, height) = shown_size(picture);
+            groups::Picture {
+                width: width.map(|width| width as f32),
+                height: height.map(|height| height as f32),
+            }
+        })
+        .collect();
+    for video in &contents.sorted.videos {
+        pictures.push(groups::Picture {
+            width: video.preview.as_ref().map(|preview| preview.width as f32),
+            height: video.preview.as_ref().map(|preview| preview.height as f32),
+        });
+    }
+    let Sorted {
+        files,
+        texts,
+        sounds,
+        unavailable,
+        coming,
+        ..
+    } = &contents.sorted;
+    // A text file's lines, or an attachment whose record is on its way, are counted as a
+    // picture of unknown size, about the room either keeps.
+    for _ in texts.iter().map(|_| ()).chain(coming.iter().map(|_| ())) {
+        pictures.push(groups::Picture::default());
+    }
+    let rows = files.len() + sounds.len() + unavailable.len() + usize::from(more > 0);
+    (pictures, rows)
+}
+
+/// The size a picture is drawn inline at before it loads: its copy's, where it shows the copy.
+fn shown_size(picture: &Picture) -> (Option<u32>, Option<u32>) {
+    match &picture.preview {
+        Some(preview) => (Some(preview.width), Some(preview.height)),
+        None => (picture.width, picture.height),
+    }
+}
+
+/// Draws a message's files, or `None` when it has none.
+pub fn draw(drawing: &MediaDrawing, contents: &Contents, cx: &App) -> Option<AnyElement> {
+    let sorted = &contents.sorted;
+    let Sorted {
+        pictures,
+        files,
+        texts,
+        videos,
+        sounds,
+        unavailable,
+        coming,
+    } = sorted;
+    if pictures.is_empty()
+        && files.is_empty()
+        && texts.is_empty()
+        && videos.is_empty()
+        && sounds.is_empty()
+        && unavailable.is_empty()
+        && coming.is_empty()
+    {
+        return None;
+    }
+    let theme = cx.theme();
+    let (shown, more) = split_inline(pictures);
+    let all = Rc::new(pictures.clone());
+    let mut items: Vec<AnyElement> = Vec::new();
+    for id in coming {
+        items.push(
+            div()
+                .id(SharedString::from(format!("coming-{}", id.0)))
+                .role(Role::ListItem)
+                .aria_label(tr::loading())
+                .max_w_full()
+                .child(
+                    Skeleton::new()
+                        .w(rems(16.))
+                        .h(rems(12.))
+                        .max_w_full()
+                        .rounded_md(),
+                )
+                .test_support()
+                .into_any_element(),
+        );
+    }
+    for id in unavailable {
+        items.push(
+            div()
+                .id(SharedString::from(format!("unavailable-{}", id.0)))
+                .role(Role::ListItem)
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .aria_label(tr::attachment_unavailable())
+                .child(tr::attachment_unavailable())
+                .test_support()
+                .into_any_element(),
+        );
+    }
+    for file in files.iter().chain(sounds) {
+        let chip = chip(drawing, file, cx);
+        items.push(item(drawing, file, chip));
+    }
+    for text in texts {
+        let card = text_card(drawing, text, cx);
+        items.push(item(drawing, &text.file, card));
+    }
+    for video in videos {
+        let poster = video_poster(drawing, video, cx);
+        items.push(item(drawing, video, poster));
+    }
+    for (at, picture) in shown.iter().enumerate() {
+        items.push(picture_item(drawing, &all, at, picture, cx));
+    }
+    if more > 0 {
+        let (on_media, all) = (drawing.on_media.clone(), all.clone());
+        items.push(
+            Button::new("more-pictures")
+                .outline()
+                .w(MORE_SIDE)
+                .h(MORE_SIDE)
+                .rounded(px(6.))
+                .accessibility_label(tr::view_all_images(pictures.len() as u64))
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.muted_foreground)
+                        .child(tr::more_images(more as u64)),
+                )
+                .on_click(move |_, window, cx| {
+                    on_media(
+                        MediaAction::View {
+                            pictures: all.clone(),
+                            at: INLINE_IMAGE_LIMIT,
+                        },
+                        window,
+                        cx,
+                    )
+                })
+                .into_any_element(),
+        );
+    }
+    Some(
+        h_flex()
+            .id("attachments")
+            .role(Role::List)
+            .aria_label(tr::attachments_label())
+            .w_full()
+            .min_w_0()
+            .mt_1()
+            .flex_wrap()
+            .items_start()
+            .gap_2()
+            .children(items)
+            .test_support()
+            .into_any_element(),
+    )
+}
+
+/// An attachment as an item of the message's list, offering its own actions on a right click
+/// before the message's.
+fn item(drawing: &MediaDrawing, file: &Shown, contents: AnyElement) -> AnyElement {
+    let menu = FileMenu {
+        url: file.download_url.clone(),
+        name: file.file_name.clone(),
+        attachment: drawing.may_remove.then_some(file.id),
+        io: drawing.io.clone(),
+        on_media: drawing.on_media.clone(),
+        message_menu: drawing.message_menu.clone(),
+    };
+    div()
+        .id(SharedString::from(format!("attachment-{}", file.id.0)))
+        .role(Role::ListItem)
+        .relative()
+        .min_w_0()
+        .max_w_full()
+        .child(contents)
+        .context_menu(move |popup, _, _| menu.menu(popup))
+        .into_any_element()
+}
+
+/// A file's own actions: opening the original, saving it, copying its address, and taking it
+/// off the message.
+struct FileMenu {
+    url: String,
+    name: String,
+    /// The attachment, where the reader may take it off the message.
+    attachment: Option<AttachmentId>,
+    io: Io,
+    on_media: OnMedia,
+    message_menu: MessageMenu,
+}
+
+impl FileMenu {
+    fn menu(&self, popup: PopupMenu) -> PopupMenu {
+        let (open, save, copy) = (self.url.clone(), self.url.clone(), self.url.clone());
+        let (io, name) = (self.io.clone(), self.name.clone());
+        let popup = popup
+            .item(
+                PopupMenuItem::new(tr::context_menu::open_original())
+                    .icon(Icon::ArrowSquareOut)
+                    .on_click(move |_, _, cx| cx.open_url(&open)),
+            )
+            .item(
+                PopupMenuItem::new(tr::context_menu::save_file())
+                    .icon(Icon::DownloadSimple)
+                    .on_click(move |_, window, cx| {
+                        files::save_from(&io, save.clone(), name.clone(), window, cx)
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(tr::context_menu::copy_file_address())
+                    .icon(Icon::Link)
+                    .on_click(move |_, window, cx| files::copy_address(copy.clone(), window, cx)),
+            );
+        let popup = removing(popup, self.attachment, &self.name, &self.on_media);
+        (self.message_menu)(popup.separator())
+    }
+}
+
+/// Adds Remove attachment to a menu, for an attachment the reader may take off its message.
+fn removing(
+    popup: PopupMenu,
+    attachment: Option<AttachmentId>,
+    name: &str,
+    on_media: &OnMedia,
+) -> PopupMenu {
+    let Some(attachment) = attachment else {
+        return popup;
+    };
+    let (on_media, name) = (on_media.clone(), name.to_owned());
+    popup.item(
+        PopupMenuItem::new(tr::context_menu::remove_attachment())
+            .icon(Icon::Trash)
+            .danger()
+            .on_click(move |_, window, cx| {
+                on_media(
+                    MediaAction::Remove {
+                        attachment,
+                        name: name.clone(),
+                    },
+                    window,
+                    cx,
+                )
+            }),
+    )
+}
+
+fn covered(drawing: &MediaDrawing, file: &Shown) -> bool {
+    file.spoiler && !drawing.revealed.contains(&file.id)
+}
+
+/// A file to download, which opening saves; covered as a spoiler's where it is one.
+fn chip(drawing: &MediaDrawing, file: &Shown, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (io, url, name) = (
+        drawing.io.clone(),
+        file.download_url.clone(),
+        file.file_name.clone(),
+    );
+    let chip = Button::new(SharedString::from(format!("file-{}", file.id.0)))
+        .outline()
+        .compact()
+        .icon(Icon::Paperclip)
+        .label(file.file_name.clone())
+        .tooltip(file.file_name.clone())
+        .when_some(file.description.clone(), |chip, description| {
+            chip.accessibility_label(format!("{}, {description}", file.file_name))
+        })
+        .text_color(theme.link)
+        .on_click(move |_, window, cx| {
+            files::save_from(&io, url.clone(), name.clone(), window, cx)
+        });
+    if covered(drawing, file) {
+        return spoiler_cover(
+            drawing,
+            file.id,
+            still_chip(&file.file_name, cx),
+            true,
+            None,
+            cx,
+        );
+    }
+    chip.into_any_element()
+}
+
+/// A chip as it is drawn under a cover: its look and room, and nothing to press or hear.
+fn still_chip(name: &str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .gap_1()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .text_sm()
+        .child(gpui_kit::component::Icon::new(Icon::Paperclip).size_4())
+        .child(name.to_owned())
+        .into_any_element()
+}
+
+/// Something in a message covered until the reader reveals it, keeping its own room: `covered`
+/// is laid out but not drawn, and `blurred`, where given, draws over it a blur of what it shows;
+/// otherwise a plain cover does. `covered` holds nothing with an id, which assistive technology
+/// would hear though it is not drawn, so only the button is heard and pressed.
+/// `compact` draws the button's words without their pill, for a cover as small as a line of text.
+fn spoiler_cover(
+    drawing: &MediaDrawing,
+    attachment: AttachmentId,
+    covered: AnyElement,
+    compact: bool,
+    blurred: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let on_media = drawing.on_media.clone();
+    let ground = match blurred {
+        Some(blurred) => div().absolute().inset_0().child(blurred),
+        None => div().absolute().inset_0().bg(theme.muted),
+    };
+    div()
+        .relative()
+        .overflow_hidden()
+        .rounded_md()
+        .when(compact, |cover| cover.min_w(rems(9.)))
+        // Kept for its room, hidden from the pointer, the keyboard, and assistive technology.
+        .child(div().invisible().child(covered))
+        .child(ground)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Button::new(SharedString::from(format!("reveal-{}", attachment.0)))
+                        .when(!compact, |button| button.rounded(px(999.)))
+                        .when(compact, |button| button.ghost())
+                        .compact()
+                        .icon(Icon::Eye.weight(Weight::Bold))
+                        .label(tr::reveal_spoiler_card())
+                        .on_click(move |_, window, cx| {
+                            on_media(MediaAction::Reveal(attachment), window, cx)
+                        }),
+                ),
+        )
+        .into_any_element()
+}
+
+/// A text or code file's first lines under its chip, as a code block is drawn, ending in
+/// Download to see more where the file holds more (`TextAttachment.tsx`). A few lines of
+/// skeleton stand in until they arrive; a file that cannot be read, or is not text, is its chip
+/// alone. Covered as a spoiler, its lines are read all the same, so revealing moves nothing.
+fn text_card(drawing: &MediaDrawing, text: &TextFile, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let file = &text.file;
+    let media = Media::global(cx);
+    let head = media.text_head(&file.download_url, &file.mime_type, cx);
+    // Under a cover the card is drawn still: nothing in it has an id, so nothing is heard or
+    // pressed, and the cover's own button is all there is.
+    let still = covered(drawing, file);
+    let lines_id = SharedString::from(format!("lines-{}", file.id.0));
+    let lines = match head {
+        Head::Failed => return chip(drawing, file, cx),
+        Head::Reading => {
+            drawing.waits.wait(&file.download_url, drawing.message.id);
+            let skeleton = Skeleton::new().h(rems(6.)).rounded_sm();
+            if still {
+                div().p_2().child(skeleton).into_any_element()
+            } else {
+                div()
+                    .id(lines_id)
+                    .p_2()
+                    .aria_label(tr::loading())
+                    .child(skeleton)
+                    .into_any_element()
+            }
+        }
+        Head::Read(head) => {
+            let shown = SharedString::from(head.text.trim_end_matches('\n').to_owned());
+            let code = |lines: Div| {
+                lines
+                    .px_3()
+                    .py_2()
+                    .font_family(crate::fonts::CODE_FAMILY)
+                    .text_size(rems(0.765625))
+                    .whitespace_nowrap()
+                    .child(shown)
+            };
+            let lines = if still {
+                code(div()).overflow_hidden().into_any_element()
+            } else {
+                code(div())
+                    .id(lines_id)
+                    .role(Role::Label)
+                    .aria_label(tr::text_attachment_label(&file.file_name))
+                    .overflow_x_scroll()
+                    .test_support()
+                    .into_any_element()
+            };
+            let (io, url, name) = (
+                drawing.io.clone(),
+                file.download_url.clone(),
+                file.file_name.clone(),
+            );
+            let more = head.more.then(|| {
+                let row = h_flex()
+                    .justify_center()
+                    .p_1()
+                    .border_t_1()
+                    .border_color(theme.border);
+                if still {
+                    row.child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .text_sm()
+                            .text_color(theme.link)
+                            .child(tr::download_to_see_more()),
+                    )
+                } else {
+                    row.child(
+                        Button::new(SharedString::from(format!("more-{}", file.id.0)))
+                            .ghost()
+                            .compact()
+                            .label(tr::download_to_see_more())
+                            .text_color(theme.link)
+                            .on_click(move |_, window, cx| {
+                                files::save_from(&io, url.clone(), name.clone(), window, cx)
+                            }),
+                    )
+                }
+            });
+            v_flex().child(lines).children(more).into_any_element()
+        }
+    };
+    let head_row = if still {
+        still_chip(&file.file_name, cx)
+    } else {
+        // The chip alone, uncovered: the card's own cover lies over it.
+        let mut uncovered = file.clone();
+        uncovered.spoiler = false;
+        chip(drawing, &uncovered, cx)
+    };
+    let card = v_flex()
+        .w(rems(48.))
+        .max_w_full()
+        .overflow_hidden()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.muted)
+        .child(
+            h_flex()
+                .p_1()
+                .gap_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .child(head_row),
+        )
+        .child(lines)
+        .into_any_element();
+    if still {
+        spoiler_cover(drawing, file.id, card, false, None, cx)
+    } else {
+        card
+    }
+}
+
+/// A video the server took a poster of: the poster at its size with a play control, which opens
+/// the video in the system's browser. Nothing of the video itself is read here.
+fn video_poster(drawing: &MediaDrawing, video: &Shown, cx: &App) -> AnyElement {
+    let Some(poster) = &video.preview else {
+        return chip(drawing, video, cx);
+    };
+    let media = Media::global(cx);
+    let (width, height) = kept_room(poster.width, poster.height, drawing.column);
+    let label = video
+        .description
+        .clone()
+        .unwrap_or_else(|| video.file_name.clone());
+    let seen = media.picture(&poster.src, cx);
+    if matches!(seen, Seen::Reading) {
+        drawing.waits.wait(&poster.src, drawing.message.id);
+    }
+    let theme = cx.theme();
+    let picture = |seen: Seen| match seen {
+        Seen::Ready(image) => img(image)
+            .size_full()
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+        Seen::Reading | Seen::Failed => div().size_full().bg(theme.muted).into_any_element(),
+    };
+    if covered(drawing, video) {
+        let blurred = picture(media.blurred(&poster.src, cx));
+        let room = div().w(px(width)).h(px(height)).into_any_element();
+        return spoiler_cover(drawing, video.id, room, false, Some(blurred), cx);
+    }
+    let url = video.download_url.clone();
+    Button::new(SharedString::from(format!("play-{}", video.id.0)))
+        .text()
+        .w(px(width))
+        .h(px(height))
+        .rounded(px(6.))
+        .accessibility_label(tr::play_video(&label))
+        .child(
+            div()
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .rounded_md()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.muted)
+                .child(picture(seen))
+                .child(play_mark()),
+        )
+        .on_click(move |_, _, cx| cx.open_url(&url))
+        .into_any_element()
+}
+
+/// The round play control drawn over a poster.
+pub fn play_mark() -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(rems(3.5))
+                .rounded_full()
+                .bg(gpui_kit::black().opacity(0.6))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    gpui_kit::component::Icon::new(Icon::Play.weight(Weight::Fill))
+                        .size(rems(1.75))
+                        .text_color(gpui_kit::white()),
+                ),
+        )
+}
+
+/// One of the pictures shown inline: pressing it opens the gallery on it. `at` is its place
+/// among `all`, the message's pictures.
+fn picture_item(
+    drawing: &MediaDrawing,
+    all: &Rc<Vec<Picture>>,
+    at: usize,
+    picture: &Picture,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let media = Media::global(cx);
+    let full = picture.shown();
+    // The copy where there is one and it has not failed, unless the original is already here.
+    let original_here = matches!(media.held(full), Some(Seen::Ready(_)));
+    let preview = picture
+        .preview
+        .as_ref()
+        .filter(|_| !original_here)
+        .filter(|preview| !matches!(media.picture(&preview.src, cx), Seen::Failed));
+    let src = preview.map_or(full, |preview| preview.src.as_str());
+    let size = match preview {
+        Some(preview) => Some((preview.width, preview.height)),
+        None => picture.width.zip(picture.height),
+    };
+    let seen = media.picture(src, cx);
+    if let Seen::Failed = seen {
+        // A link's picture that cannot be loaded shows as the link it came from; an attachment
+        // is said to be unavailable.
+        let failed = match picture.attachment {
+            None => link_text(&picture.name, cx),
+            Some(_) => div()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(tr::attachment_unavailable())
+                .into_any_element(),
+        };
+        return div()
+            .id(SharedString::from(format!("picture-{at}")))
+            .role(Role::ListItem)
+            .child(failed)
+            .test_support()
+            .into_any_element();
+    }
+    if let Seen::Reading = seen {
+        drawing.waits.wait(src, drawing.message.id);
+    }
+    let arrived = match &seen {
+        Seen::Ready(image) => {
+            let size = image.size(0);
+            Some((size.width.0.max(1) as u32, size.height.0.max(1) as u32))
+        }
+        Seen::Reading | Seen::Failed => None,
+    };
+    let room = size
+        .or(arrived)
+        .map(|(width, height)| kept_room(width, height, drawing.column));
+    let sized = |element: Div| match room {
+        Some((width, height)) => element.w(px(width)).h(px(height)),
+        None => element.size(GUESSED_SIDE),
+    };
+    let alt = picture.alt(|name| tr::image_alt(name));
+    let covered = picture.spoiler
+        && picture
+            .attachment
+            .is_some_and(|id| !drawing.revealed.contains(&id));
+    let drawn = match (&seen, covered) {
+        (Seen::Ready(_), true) => match media.blurred(src, cx) {
+            Seen::Ready(blurred) => img(blurred)
+                .size_full()
+                .object_fit(ObjectFit::Fill)
+                .into_any_element(),
+            Seen::Reading | Seen::Failed => div().size_full().bg(theme.muted).into_any_element(),
+        },
+        (Seen::Ready(image), false) => img(image.clone())
+            .size_full()
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+        (Seen::Reading | Seen::Failed, _) => Skeleton::new().size_full().into_any_element(),
+    };
+    let frame = sized(
+        div()
+            .overflow_hidden()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.muted),
+    )
+    .max_w_full()
+    .child(drawn);
+    let shown = if let Some(attachment) = picture.attachment.filter(|_| covered) {
+        let room = sized(div()).into_any_element();
+        spoiler_cover(
+            drawing,
+            attachment,
+            room,
+            false,
+            Some(frame.into_any_element()),
+            cx,
+        )
+    } else {
+        let (on_media, all) = (drawing.on_media.clone(), all.clone());
+        Button::new(SharedString::from(format!("open-picture-{at}")))
+            .text()
+            .rounded(px(6.))
+            .accessibility_label(alt)
+            .child(frame)
+            .on_click(move |_, window, cx| {
+                on_media(
+                    MediaAction::View {
+                        pictures: all.clone(),
+                        at,
+                    },
+                    window,
+                    cx,
+                )
+            })
+            .into_any_element()
+    };
+    let menu = PictureMenu {
+        pictures: all.clone(),
+        at,
+        attachment: picture.attachment.filter(|_| drawing.may_remove),
+        io: drawing.io.clone(),
+        on_media: drawing.on_media.clone(),
+        message_menu: drawing.message_menu.clone(),
+    };
+    div()
+        .id(SharedString::from(format!("picture-{at}")))
+        .role(Role::ListItem)
+        .relative()
+        .min_w_0()
+        .max_w_full()
+        .child(shown)
+        .context_menu(move |popup, _, _| menu.menu(popup))
+        .into_any_element()
+}
+
+/// An address shown as the link it is, opening in the system's browser where it is a web page's.
+fn link_text(address: &str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let target = aspen_client_core::safe_url::web_page_url(address);
+    div()
+        .id(SharedString::from(format!("link-{address}")))
+        .text_sm()
+        .text_color(theme.link)
+        .underline()
+        .cursor_pointer()
+        .child(address.to_owned())
+        .when_some(target, |link, target| {
+            link.on_click(move |_, _, cx| cx.open_url(&target))
+        })
+        .into_any_element()
+}
+
+/// A picture's own actions: viewing it in the gallery, saving its original, copying it, copying
+/// its address, and taking it off the message.
+struct PictureMenu {
+    pictures: Rc<Vec<Picture>>,
+    at: usize,
+    attachment: Option<AttachmentId>,
+    io: Io,
+    on_media: OnMedia,
+    message_menu: MessageMenu,
+}
+
+impl PictureMenu {
+    fn menu(&self, popup: PopupMenu) -> PopupMenu {
+        let Some(picture) = self.pictures.get(self.at) else {
+            return (self.message_menu)(popup);
+        };
+        let (on_view, pictures, at) = (self.on_media.clone(), self.pictures.clone(), self.at);
+        let (io, src, name) = (self.io.clone(), picture.src.clone(), picture.name.clone());
+        let (shown, address) = (picture.shown().to_owned(), picture.src.clone());
+        let popup = popup
+            .item(
+                PopupMenuItem::new(tr::context_menu::view_image())
+                    .icon(Icon::Eye)
+                    .on_click(move |_, window, cx| {
+                        on_view(
+                            MediaAction::View {
+                                pictures: pictures.clone(),
+                                at,
+                            },
+                            window,
+                            cx,
+                        )
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(tr::context_menu::download_image())
+                    .icon(Icon::DownloadSimple)
+                    .on_click(move |_, window, cx| {
+                        files::save_from(&io, src.clone(), name.clone(), window, cx)
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(tr::context_menu::copy_picture())
+                    .icon(Icon::Copy)
+                    .on_click(move |_, window, cx| files::copy_picture(shown.clone(), window, cx)),
+            )
+            .item(
+                PopupMenuItem::new(tr::context_menu::copy_file_address())
+                    .icon(Icon::Link)
+                    .on_click(move |_, window, cx| {
+                        files::copy_address(address.clone(), window, cx)
+                    }),
+            );
+        let popup = removing(popup, self.attachment, &picture.name, &self.on_media);
+        (self.message_menu)(popup.separator())
+    }
+}
+
+/// Asks before taking an attachment off a message for everyone (`MessageItem.tsx`'s
+/// confirmation), and shows the deployment's refusal where it refuses.
+pub fn confirm_remove(
+    message: aspen_wire::MessageId,
+    attachment: AttachmentId,
+    name: String,
+    sync: &Sync,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let confirm = cx.new(|_| RemoveConfirm {
+        sync: sync.clone(),
+        message,
+        attachment,
+        pending: false,
+        error: None,
+    });
+    let heading = tr::remove_sent_attachment_heading(name);
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog.title(heading.clone()).child(confirm.clone())
+    });
+}
+
+struct RemoveConfirm {
+    sync: Sync,
+    message: aspen_wire::MessageId,
+    attachment: AttachmentId,
+    pending: bool,
+    /// Why the last try failed, shown until the next.
+    error: Option<String>,
+}
+
+impl RemoveConfirm {
+    fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending {
+            return;
+        }
+        self.pending = true;
+        self.error = None;
+        cx.notify();
+        let (sync, message, attachment) = (self.sync.clone(), self.message, self.attachment);
+        cx.spawn_in(window, async move |confirm, cx| {
+            let removed = sync.remove_attachment(message, attachment).await;
+            let _ = confirm.update_in(cx, |confirm, window, cx| match removed {
+                Ok(()) => window.close_dialog(cx),
+                Err(error) => {
+                    confirm.pending = false;
+                    confirm.error = Some(crate::failure::failure_text(
+                        &error,
+                        confirm.sync.client().base_url(),
+                    ));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for RemoveConfirm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(tr::remove_sent_attachment_hint()),
+            )
+            .children(self.error.clone().map(|error| {
+                div()
+                    .id("remove-failed")
+                    .role(Role::Alert)
+                    .aria_label(error.clone())
+                    .text_sm()
+                    .text_color(theme.danger)
+                    .child(error)
+                    .test_support()
+            }))
+            .child(
+                h_flex().justify_end().child(
+                    Button::new("remove-attachment")
+                        .danger()
+                        .loading(self.pending)
+                        .label(tr::remove_sent_attachment_action())
+                        .on_click(cx.listener(|confirm, _, window, cx| confirm.remove(window, cx))),
+                ),
+            )
+    }
+}

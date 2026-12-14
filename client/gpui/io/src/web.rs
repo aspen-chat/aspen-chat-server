@@ -183,6 +183,58 @@ async fn read_body(answer: &web_sys::Response) -> Result<Vec<u8>, String> {
     }
 }
 
+impl Io {
+    /// Saves the file at `url` from a deployment's storage under `name`, as the browser saves a
+    /// download: read whole, without credentials, then handed over as a download of its own
+    /// (a link to storage's address would be opened rather than saved, since it is another
+    /// origin's).
+    pub fn save_media(
+        &self,
+        url: String,
+        name: String,
+    ) -> LocalBoxFuture<'static, Result<(), crate::SaveFailure>> {
+        async move { save_media(&url, &name).await }.boxed_local()
+    }
+}
+
+async fn save_media(url: &str, name: &str) -> Result<(), crate::SaveFailure> {
+    use crate::SaveFailure;
+    let unwritten = |value: JsValue| SaveFailure::Unwritten(said(value));
+    let init = RequestInit::new();
+    init.set_method("GET");
+    init.set_mode(RequestMode::Cors);
+    init.set_credentials(RequestCredentials::Omit);
+    let outgoing =
+        web_sys::Request::new_with_str_and_init(url, &init).map_err(|_| SaveFailure::Unreadable)?;
+    let window = window().map_err(SaveFailure::Unwritten)?;
+    let answer: web_sys::Response = JsFuture::from(window.fetch_with_request(&outgoing))
+        .await
+        .map_err(|_| SaveFailure::Unreadable)?
+        .dyn_into()
+        .map_err(unwritten)?;
+    if !answer.ok() {
+        return Err(SaveFailure::Refused(answer.status()));
+    }
+    let blob: web_sys::Blob = JsFuture::from(answer.blob().map_err(unwritten)?)
+        .await
+        .map_err(|_| SaveFailure::Unreadable)?
+        .dyn_into()
+        .map_err(unwritten)?;
+    let address = web_sys::Url::create_object_url_with_blob(&blob).map_err(unwritten)?;
+    let document = window
+        .document()
+        .ok_or_else(|| SaveFailure::Unwritten("this page has no document".into()))?;
+    let anchor: web_sys::HtmlAnchorElement = document
+        .create_element("a")
+        .map_err(unwritten)?
+        .unchecked_into();
+    anchor.set_href(&address);
+    anchor.set_download(name);
+    anchor.click();
+    let _ = web_sys::Url::revoke_object_url(&address);
+    Ok(())
+}
+
 impl MediaReader for Io {
     fn read_media(
         &self,

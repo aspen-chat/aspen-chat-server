@@ -13,10 +13,20 @@ aspen_client_io = { path = "../io" }
 aspen_client_markup = { path = "../markup" }
 aspen_wire = { path = "../../../server/wire" }
 futures = { version = "0.3", default-features = false, features = ["std"] }
+# Reads a link preview's `themeColor`, which may be any CSS colour.
+csscolorparser = "0.9"
 gpui-kit.workspace = true
+# Decodes the pictures messages show; the formats are those GPUI's own images take, whose
+# version this matches so its frames are GPUI's.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
+indexmap = "2"
 log = "0.4"
 url = "2"
 uuid = "1.16.0"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# Where a saved file is offered to go first: the reader's downloads.
+dirs = "6"
 
 [build-dependencies]
 cssparser = "0.36"

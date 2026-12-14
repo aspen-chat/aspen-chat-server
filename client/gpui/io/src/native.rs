@@ -170,6 +170,50 @@ impl Transport for Io {
     }
 }
 
+impl Io {
+    /// Saves the file at `url` from a deployment's storage to `path`, read without credentials
+    /// and written as it arrives, so a file of any size is never held whole. What was written of
+    /// a file that fails partway is removed.
+    pub fn save_media(
+        &self,
+        url: String,
+        path: std::path::PathBuf,
+    ) -> LocalBoxFuture<'static, Result<(), crate::SaveFailure>> {
+        use crate::SaveFailure;
+        use tokio::io::AsyncWriteExt;
+        let http = self.http.clone();
+        let saving = self.run(async move {
+            let mut response = http
+                .get(&url)
+                .send()
+                .await
+                .map_err(|_| SaveFailure::Unreadable)?;
+            if !response.status().is_success() {
+                return Err(SaveFailure::Refused(response.status().as_u16()));
+            }
+            let unwritten = |error: std::io::Error| SaveFailure::Unwritten(error.to_string());
+            let mut file = tokio::fs::File::create(&path).await.map_err(unwritten)?;
+            let written = async {
+                while let Some(chunk) = response
+                    .chunk()
+                    .await
+                    .map_err(|_| SaveFailure::Unreadable)?
+                {
+                    file.write_all(&chunk).await.map_err(unwritten)?;
+                }
+                file.flush().await.map_err(unwritten)
+            }
+            .await;
+            if written.is_err() {
+                drop(file);
+                let _ = tokio::fs::remove_file(&path).await;
+            }
+            written
+        });
+        async move { saving.await.unwrap_or(Err(crate::SaveFailure::Unreadable)) }.boxed_local()
+    }
+}
+
 impl MediaReader for Io {
     fn read_media(
         &self,

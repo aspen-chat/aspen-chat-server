@@ -1,16 +1,22 @@
 //! One channel's conversation: its loaded window of messages, newest at the bottom, and the
 //! composer beneath.
 
+use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
 use crate::failure::failure_text;
+use crate::gallery::Gallery;
+use crate::link_cards::{self, CardDrawing, OnRevealCard};
 use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
+use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
 use crate::reactions::Chips;
 use crate::replies::{self, OnJump};
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::identity::shown_name;
+use aspen_client_core::media::Picture;
 use aspen_client_core::message_actions::{MessageActions, Reader};
 use aspen_client_core::new_messages::{LineAt, NewMessagesLine, Reading, line_at};
+use aspen_client_core::safe_url::message_link_url;
 use aspen_client_core::store::{Missing, RecordStore, Topic};
 use aspen_client_core::sync::{Edited, Reply, Sync};
 use aspen_client_io::Io;
@@ -18,7 +24,7 @@ use aspen_client_markup::{Document, KnownHosts, LinkTarget};
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::permissions::Permissions;
-use aspen_wire::{ChannelId, CommunityId, MessageId};
+use aspen_wire::{AttachmentId, ChannelId, CommunityId, MessageId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::ContextMenuExt as _;
@@ -38,11 +44,15 @@ const OVERDRAW: Pixels = px(800.);
 /// text sets in begins after them.
 const BESIDE_COLUMN: Rems = rems(4.);
 const AVATAR: Rems = rems(2.25);
+/// What a row keeps clear at its end, after the column its body is drawn in.
+const ROW_END: Rems = rems(1.);
 
 /// How the list was measured when its groups were last worked out.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ListMetrics {
     text: TextMetrics,
+    /// The width a message's body is drawn in, which its pictures and cards fit within.
+    body: f32,
     /// From the list's top to the window's foot, past the composer, so a draft growing taller
     /// regroups nothing.
     height: f32,
@@ -89,8 +99,21 @@ pub struct Conversation {
     asked: RefCell<HashSet<MessageId>>,
     on_chosen: OnChosen,
     on_jump: OnJump,
+    /// The files rows are waiting on, each row laid out again as one arrives.
+    waits: Waits,
+    /// The spoilered attachments, and the cards of links in spoilers, revealed in each message
+    /// of the window.
+    revealed_files: HashMap<MessageId, HashSet<AttachmentId>>,
+    revealed_cards: HashMap<MessageId, HashSet<String>>,
+    /// The pictures open over the conversation.
+    gallery: Option<Entity<Gallery>>,
+    /// Whether the deployment's files may be read over plain HTTP (`Client::loopback_plain_text`).
+    loopback: bool,
+    /// The deployment's host, as a player that must name the page framing it is told.
+    hostname: String,
     _composer: Subscription,
     _activation: Subscription,
+    _arrivals: Subscription,
 }
 
 impl Conversation {
@@ -138,6 +161,16 @@ impl Conversation {
         });
         // Opening the channel reads it again though it was marked unread.
         sync.release_unread_hold(channel);
+        Media::install(&io, cx);
+        let arrivals = Media::global(cx).arrivals().clone();
+        let arrivals = cx.subscribe(&arrivals, |conversation, _, Arrived(url), cx| {
+            conversation.arrived(url, cx)
+        });
+        let loopback = sync.client().loopback_plain_text();
+        let hostname = url::Url::parse(sync.client().base_url())
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_default();
         let hosts = KnownHosts {
             home: home_host(sync.client().base_url()).into_iter().collect(),
             foreign: Vec::new(),
@@ -183,8 +216,15 @@ impl Conversation {
             asked: RefCell::default(),
             on_chosen,
             on_jump,
+            waits: Waits::default(),
+            revealed_files: HashMap::new(),
+            revealed_cards: HashMap::new(),
+            gallery: None,
+            loopback,
+            hostname,
             _composer: subscription,
             _activation: activation,
+            _arrivals: arrivals,
         };
         conversation.follow_line();
         conversation.refresh(cx);
@@ -214,6 +254,19 @@ impl Conversation {
             if let Topic::Message(id) | Topic::Link(id) = topic {
                 for at in self.replies_to(*id) {
                     self.list.remeasure_items(at..at + 1);
+                }
+            }
+            // An attachment's record arrived, or was found gone, for the messages naming it.
+            if let Topic::Attachment(attachment) = topic {
+                let store = self.sync.store();
+                for (at, id) in self.ids.iter().enumerate() {
+                    if store
+                        .message(*id)
+                        .is_some_and(|message| message.attachments.contains(attachment))
+                    {
+                        self.list.remeasure_items(at..at + 1);
+                        regroup = true;
+                    }
                 }
             }
         }
@@ -248,6 +301,9 @@ impl Conversation {
         let held: HashSet<&MessageId> = self.ids.iter().collect();
         self.documents.get_mut().retain(|id, _| held.contains(id));
         self.revealed.retain(|key| held.contains(&key.message));
+        self.revealed_files.retain(|id, _| held.contains(id));
+        self.revealed_cards.retain(|id, _| held.contains(id));
+        self.waits.retain(|id| held.contains(id));
         if self
             .editing
             .as_ref()
@@ -266,7 +322,11 @@ impl Conversation {
                 self.revealed.insert(key);
                 cx.notify();
             }
-            Clicked::Open(LinkTarget::External(url)) => cx.open_url(&url),
+            // Only what is safe to hand the system: a web page or an address to write to.
+            Clicked::Open(LinkTarget::External(url)) => match message_link_url(&url) {
+                Some(url) => cx.open_url(&url),
+                None => log::info!("not opening a link that is not a web page or an address"),
+            },
             Clicked::Open(target @ (LinkTarget::SelfLink(_) | LinkTarget::Invite { .. })) => {
                 log::info!("opening {target:?} in the app is not done yet");
             }
@@ -450,6 +510,89 @@ impl Conversation {
         }
     }
 
+    /// Lays out again the rows that were waiting on the file at `url`; any row may draw it, an
+    /// emoji's picture among them, so the list is drawn again whatever waited.
+    fn arrived(&mut self, url: &str, cx: &mut Context<Self>) {
+        for message in self.waits.arrived(url) {
+            self.remeasure(message);
+        }
+        cx.notify();
+    }
+
+    /// Does what one of `message`'s files asked.
+    fn media(
+        &mut self,
+        message: MessageId,
+        action: MediaAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            MediaAction::Reveal(attachment) => {
+                self.revealed_files
+                    .entry(message)
+                    .or_default()
+                    .insert(attachment);
+                cx.notify();
+            }
+            MediaAction::View { pictures, at } => {
+                self.open_gallery(message, pictures, at, window, cx)
+            }
+            MediaAction::Remove { attachment, name } => {
+                attachments::confirm_remove(message, attachment, name, &self.sync, window, cx)
+            }
+        }
+    }
+
+    fn open_gallery(
+        &mut self,
+        message: MessageId,
+        pictures: Rc<Vec<Picture>>,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let revealed = self
+            .revealed_files
+            .get(&message)
+            .cloned()
+            .unwrap_or_default();
+        let (on_close, on_reveal) = (self.this.clone(), self.this.clone());
+        // Focus goes back where it was when the gallery closes.
+        let before = window.focused(cx);
+        let gallery = cx.new(|cx| {
+            Gallery::new(
+                pictures,
+                at,
+                revealed,
+                Rc::new(move |window, cx| {
+                    let _ = on_close.update(cx, |conversation, cx| {
+                        conversation.gallery = None;
+                        cx.notify();
+                    });
+                    if let Some(before) = &before {
+                        window.focus(before, cx);
+                    }
+                }),
+                Rc::new(move |attachment, _, cx| {
+                    let _ = on_reveal.update(cx, |conversation, cx| {
+                        conversation
+                            .revealed_files
+                            .entry(message)
+                            .or_default()
+                            .insert(attachment);
+                        cx.notify();
+                    });
+                }),
+                cx,
+            )
+        });
+        let focus = gallery.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+        self.gallery = Some(gallery);
+        cx.notify();
+    }
+
     /// Reads the message a reply answers when the store lacks it, once.
     fn ask_for(&self, message: MessageId, cx: &App) {
         if !self.asked.borrow_mut().insert(message) {
@@ -574,16 +717,20 @@ impl Conversation {
             return false;
         }
         let rem = window.rem_size();
+        let width = f32::from(bounds.size.width);
         // The `text_sm` messages are set in, and the line height the TypeScript client falls
         // back on; an average character of the sans faces is about half the text's size.
         let font = f32::from(rem) * 0.875;
         let metrics = ListMetrics {
             text: TextMetrics {
-                column: (f32::from(bounds.size.width) - f32::from(BESIDE_COLUMN.to_pixels(rem)))
-                    .max(1.),
+                column: (width - f32::from(BESIDE_COLUMN.to_pixels(rem))).max(1.),
                 line_height: font * 1.5,
                 char_width: font / 2.,
             },
+            body: (width
+                - f32::from(BESIDE_COLUMN.to_pixels(rem))
+                - f32::from(ROW_END.to_pixels(rem)))
+            .max(1.),
             height: f32::from(window.viewport_size().height - bounds.origin.y),
         };
         if self.metrics != Some(metrics) {
@@ -609,7 +756,10 @@ impl Conversation {
                     author: message.author,
                     at: message.timestamp.timestamp_millis(),
                     alone: !matches!(message.kind, MessageKind::Standard | MessageKind::Poll),
-                    height: groups::estimate_height(&contents_of(message, &store), metrics.text),
+                    height: groups::estimate_height(
+                        &contents_of(message, &store, self.loopback),
+                        metrics.text,
+                    ),
                     // A reply's line stands above it, between it and the message before.
                     break_before: message.reply_to.is_some(),
                 })
@@ -743,48 +893,6 @@ impl Conversation {
             .editing
             .as_ref()
             .filter(|editing| editing.message == id);
-        let body = match editing {
-            Some(editing) => self.editor(editing, cx),
-            None => {
-                let drawing = Drawing {
-                    message: id,
-                    store: &store,
-                    community,
-                    hosts: &self.hosts,
-                    revealed: &self.revealed,
-                    on_click: self.on_click.clone(),
-                };
-                v_flex()
-                    .w_full()
-                    .min_w_0()
-                    .child(div().w_full().text_sm().child(markdown::body(
-                        &self.document(message),
-                        &drawing,
-                        cx,
-                    )))
-                    .children(
-                        Chips {
-                            message: id,
-                            store: &store,
-                            community,
-                            can_react: permissions.contains(Permissions::ADD_REACTIONS),
-                            sync: &self.sync,
-                        }
-                        .draw(),
-                    )
-                    .into_any_element()
-            }
-        };
-        let contents = if self.continuing.contains(&id) {
-            div()
-                .pl(BESIDE_COLUMN)
-                .pr_4()
-                .py_0p5()
-                .child(body)
-                .into_any_element()
-        } else {
-            self.headed(message, community, body, &store, cx)
-        };
         let target = Target {
             message: id,
             actions: MessageActions::of(
@@ -809,6 +917,110 @@ impl Conversation {
             link: message_url(self.sync.client().base_url(), community, self.channel, id)
                 .unwrap_or_default()
                 .into(),
+        };
+        let media = attachments::contents(message, &store, Some(&self.sync), self.loopback);
+        let text = match editing {
+            Some(editing) => Some(self.editor(editing, cx)),
+            // A message that is only links to pictures shows the pictures alone.
+            None if media.picture_only => None,
+            None => {
+                let drawing = Drawing {
+                    message: id,
+                    store: &store,
+                    community,
+                    hosts: &self.hosts,
+                    revealed: &self.revealed,
+                    on_click: self.on_click.clone(),
+                    sync: &self.sync,
+                    loopback: self.loopback,
+                };
+                Some(
+                    div()
+                        .w_full()
+                        .text_sm()
+                        .child(markdown::body(&self.document(message), &drawing, cx))
+                        .into_any_element(),
+                )
+            }
+        };
+        let column = self.metrics.map_or(f32::MAX, |metrics| metrics.body);
+        let this = self.this.clone();
+        let on_media: OnMedia = Rc::new(move |action, window, cx| {
+            let _ = this.update(cx, |conversation, cx| {
+                conversation.media(id, action, window, cx)
+            });
+        });
+        let (menu_target, on_chosen, sync) =
+            (target.clone(), self.on_chosen.clone(), self.sync.clone());
+        let message_menu: MessageMenu =
+            Rc::new(move |popup| message_actions::menu(popup, &menu_target, &on_chosen, &sync));
+        let (no_files, no_cards) = (HashSet::new(), HashSet::new());
+        let files = attachments::draw(
+            &MediaDrawing {
+                message,
+                io: &self.io,
+                column,
+                revealed: self.revealed_files.get(&id).unwrap_or(&no_files),
+                may_remove: target.actions.delete,
+                on_media,
+                message_menu,
+                waits: &self.waits,
+            },
+            &media,
+            cx,
+        );
+        let this = self.this.clone();
+        let on_reveal: OnRevealCard = Rc::new(move |url, _, cx| {
+            let _ = this.update(cx, |conversation, cx| {
+                conversation
+                    .revealed_cards
+                    .entry(id)
+                    .or_default()
+                    .insert(url);
+                cx.notify();
+            });
+        });
+        let cards = link_cards::cards(
+            &CardDrawing {
+                message: id,
+                hostname: &self.hostname,
+                column,
+                revealed: self.revealed_cards.get(&id).unwrap_or(&no_cards),
+                on_reveal,
+                waits: &self.waits,
+            },
+            &media.cards,
+            cx,
+        );
+        let body = v_flex()
+            .w_full()
+            .min_w_0()
+            .children(text)
+            .children(files)
+            .when(!cards.is_empty(), |body| {
+                body.child(v_flex().mt_1().gap_1().children(cards))
+            })
+            .children(
+                Chips {
+                    message: id,
+                    store: &store,
+                    community,
+                    can_react: permissions.contains(Permissions::ADD_REACTIONS),
+                    sync: &self.sync,
+                    loopback: self.loopback,
+                }
+                .draw(cx),
+            )
+            .into_any_element();
+        let contents = if self.continuing.contains(&id) {
+            div()
+                .pl(BESIDE_COLUMN)
+                .pr_4()
+                .py_0p5()
+                .child(body)
+                .into_any_element()
+        } else {
+            self.headed(message, community, body, &store, cx)
         };
         drop(store);
         let shows_actions =
@@ -1054,14 +1266,19 @@ fn new_messages_line(cx: &App) -> impl IntoElement {
         .child(rule())
 }
 
-/// What `message` holds, as far as its height goes. Every attachment counts as a file's row,
-/// as the list draws them.
-fn contents_of<'a>(message: &'a Message, store: &RecordStore) -> Contents<'a> {
+/// What `message` holds, as far as its height goes.
+fn contents_of<'a>(message: &'a Message, store: &RecordStore, loopback: bool) -> Contents<'a> {
+    let media = attachments::contents(message, store, None, loopback);
+    let (pictures, files) = attachments::measured(&media);
     Contents {
-        content: &message.content,
-        pictures: Vec::new(),
-        files: message.attachments.len(),
-        cards: message.link_previews.len(),
+        content: if media.picture_only {
+            ""
+        } else {
+            &message.content
+        },
+        pictures,
+        files,
+        cards: media.cards.len(),
         poll: message.poll.is_some(),
         reactions: store.reactions(message.id).is_some(),
         thread: message.thread.is_some(),
@@ -1163,6 +1380,10 @@ impl Render for Conversation {
                         )),
                     ),
             )
+            // The gallery lies over the whole window, drawn after everything else.
+            .children(self.gallery.clone().map(|gallery| {
+                deferred(anchored().position(point(px(0.), px(0.))).child(gallery)).with_priority(1)
+            }))
     }
 }
 
