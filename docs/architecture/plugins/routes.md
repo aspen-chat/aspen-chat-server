@@ -19,10 +19,11 @@ Code: `api::plugin::route`.
 
 An answer is served on the API's origin.
 
-- A content type a browser would render as a document or run as script becomes
-  `application/octet-stream` (`route::renders`). It is judged on the type's essence
-  (`attachment::essence`) and errs towards rendering: an essence that is not a type and a subtype,
-  or that names HTML, XML, CSS, or a script language anywhere, is taken to render.
+- Only the content types `route::SERVED` lists are served as the plugin gave them: JSON, CSV,
+  calendars, raster images, and the audio and video browsers play. Each is judged on its essence
+  (`attachment::essence`), and must be a single type a header carries as one
+  (`attachment::declarable`). Every other type, `text/plain` and `image/svg+xml` among them, and an
+  answer with none, is served as `application/octet-stream`.
 - Every answer carries `Content-Security-Policy: default-src 'none'; sandbox`.
 - Every answer carries `X-Content-Type-Options: nosniff`.
 

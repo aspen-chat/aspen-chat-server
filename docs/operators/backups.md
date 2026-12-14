@@ -28,6 +28,9 @@ The backups also hold:
 
 - sessions and password hashes: a leak means everyone should change their password;
 - people's email addresses;
+- plugins' capability URLs, kept as written: anyone holding a backup can follow one, reading what
+  the plugin shows its person there, until that person changes their password or signs out
+  everywhere else;
 - the mail waiting to be sent, which can hold a password reset code for the few seconds before it
   goes.
 

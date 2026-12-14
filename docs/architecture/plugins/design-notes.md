@@ -66,9 +66,13 @@ of the plugin interface itself.
 
 ## Routes and views
 
-- **Route answers that a browser would render or run become `application/octet-stream`, under a
-  sandboxing CSP.** An answer is served on the API's origin. See
-  [Answer headers](routes.md#answer-headers).
+- **Route answers are served as their own type only from a list of types, and otherwise as
+  `application/octet-stream`, under a sandboxing CSP.** An answer is served on the API's origin, so
+  a type a browser renders as a document would be a page of the deployment's. A list of types known
+  to be safe fails safe: a rendering type nobody thought of is downloaded, not shown, where a list
+  of types known to render would let it through. `text/plain` stays off it, since it would show
+  whatever the plugin wrote as a page of the deployment's origin, and `image/svg+xml`, which can run
+  script. See [Answer headers](routes.md#answer-headers).
 - **A view's CSP sandbox omits `allow-same-origin`.** It gives a page an opaque origin however it is
   opened. See [Serving the view](channel-types-and-views.md#serving-the-view).
 
@@ -88,3 +92,9 @@ of the plugin interface itself.
 - **Every URL of a person's ends when they change or reset their password or sign out everywhere
   else.** One copied by whoever took the account is a credential like a sign-in. See
   [Revoking](capability-urls.md#revoking).
+- **A URL's secret is kept as written, not hashed.** `capability-path` gives the same URL each time,
+  so the plugin can show it again, which a hash would not allow. Hashing would protect only against
+  someone holding the database, who also holds the federation key and can sign as the deployment;
+  the database is secret by necessity, and server keys stay in it, so the backup guide lists the
+  URLs among what a leaked backup gives away. See
+  [Keep its backups secret](../../operators/backups.md#keep-its-backups-secret).

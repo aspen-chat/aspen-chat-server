@@ -1,8 +1,9 @@
 //! Outbound requests for previews: the shared HTTP client, the process-local metadata cache,
-//! and fetching a page's metadata under byte and time limits.
+//! and fetching a page's metadata under byte and time limits, in its turn (`turn`).
 
 use crate::html_meta::{ParsedMetadata, parse_html_metadata};
 use crate::reddit;
+use crate::turn::turns;
 use crate::video::{fetch_video_embed, video_provider_for};
 use aspen_outbound::{self as outbound, PublicResolver};
 use futures_util::stream::StreamExt;
@@ -132,12 +133,15 @@ fn media_type(content_type: &str) -> String {
     media_type.trim().to_ascii_lowercase()
 }
 
-/// Fetch + parse metadata for `url`, going through the process-local cache.
+/// Fetch + parse metadata for `url`, going through the process-local cache, and otherwise
+/// fetching in a turn of its site's (`turn`) by `deadline`, every request it takes (redirects,
+/// an oEmbed endpoint, Reddit's pages) charged to the link's site.
 ///
-/// Returns `None` if the fetch failed or the response wasn't preview-worthy.
-/// The intermediate byte buffer is capped at [`MAX_METADATA_BYTES`] and we
-/// only decode bodies whose `Content-Type` is one of [`PAGE_TYPES`].
-pub async fn fetch_metadata(url: &Url) -> Option<ParsedMetadata> {
+/// Returns `None` if the fetch failed, its turn or its answer did not come by `deadline`, or the
+/// response wasn't preview-worthy. The intermediate byte buffer is capped at
+/// [`MAX_METADATA_BYTES`] and we only decode bodies whose `Content-Type` is one of
+/// [`PAGE_TYPES`].
+pub async fn fetch_metadata(url: &Url, deadline: tokio::time::Instant) -> Option<ParsedMetadata> {
     if !may_fetch(url) {
         debug!(url = url.as_str(), "preview generation: URL refused");
         return None;
@@ -146,10 +150,27 @@ pub async fn fetch_metadata(url: &Url) -> Option<ParsedMetadata> {
     if let Some(cached) = cache_get(&cache_key) {
         return cached;
     }
-    let mut lookup = if reddit::is_reddit(url) {
-        reddit::fetch_metadata(url).await
-    } else {
-        Lookup::lasting(fetch_metadata_uncached(url).await)
+    let Some(_turn) = turns().take(url, deadline).await else {
+        debug!(
+            url = url.as_str(),
+            "link preview skipped: its site's turn did not come in time"
+        );
+        return None;
+    };
+    let fetched = tokio::time::timeout_at(deadline, async {
+        if reddit::is_reddit(url) {
+            reddit::fetch_metadata(url).await
+        } else {
+            Lookup::lasting(fetch_metadata_uncached(url).await)
+        }
+    })
+    .await;
+    let Ok(mut lookup) = fetched else {
+        debug!(
+            url = url.as_str(),
+            "link preview skipped: its page was not fetched in time"
+        );
+        return None;
     };
     lookup.metadata = lookup.metadata.map(ParsedMetadata::bounded);
     if lookup.lasting {

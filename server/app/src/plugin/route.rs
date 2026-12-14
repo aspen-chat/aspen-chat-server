@@ -3,9 +3,10 @@
 //! while answering is made as the caller (`host::Phase::Route`).
 //!
 //! An answer is served from the API's origin, which may be the web client's, so it is never a
-//! page: a content type a browser would render as a document is replaced, and every answer is
-//! sandboxed (`Content-Security-Policy: sandbox`) and never sniffed. A plugin's own pages are
-//! views (phase 3), served from an origin of their own.
+//! page: only the content types of [`SERVED`] are served as given, every other is served as
+//! `application/octet-stream`, and every answer is sandboxed (`Content-Security-Policy: sandbox`)
+//! and never sniffed. A plugin's own pages are views (phase 3), served from an origin of their
+//! own.
 
 use super::PluginPermission;
 use super::host::{self, Instance, Phase, wit};
@@ -60,20 +61,40 @@ pub struct Answer {
     pub body: Vec<u8>,
 }
 
-/// Whether a browser would render `content_type` as a document or run it as script, judged on
-/// its essence ([`attachment::essence`]). It errs towards yes: a type that is not a type and a
-/// subtype, and one naming HTML, XML, CSS, or a script language anywhere in its essence, is
-/// taken to, since a list of whole types would let through every rendering type it missed.
-fn renders(content_type: &str) -> bool {
-    let essence = attachment::essence(content_type);
-    let Some((kind, subtype)) = essence.split_once('/') else {
-        return true;
-    };
-    kind.is_empty()
-        || subtype.is_empty()
-        || ["html", "xml", "css", "javascript", "ecmascript"]
-            .iter()
-            .any(|named| essence.contains(named))
+/// The essences ([`attachment::essence`]) of the content types a route's answer is served as:
+/// data, raster images, and the audio and video browsers play, none of which a browser renders
+/// as a document or runs as script. A type left off is served as `application/octet-stream`, so
+/// a type a browser renders that this list never thought of is never served as one. Not
+/// `text/plain`, which a browser shows as a page of the API's origin saying whatever the plugin
+/// wrote, nor `image/svg+xml`, which is a document that can run script.
+const SERVED: &[&str] = &[
+    "application/json",
+    "text/calendar",
+    "text/csv",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+    "audio/ogg",
+    "audio/mpeg",
+    "audio/webm",
+    "audio/flac",
+    "audio/wav",
+    "video/mp4",
+    "video/webm",
+    "video/ogg",
+];
+
+/// What an answer the plugin gave `content_type` is served as: that type, parameters and all,
+/// when its essence is one of [`SERVED`] and it is a single type a header carries as one
+/// ([`attachment::declarable`]), and otherwise `application/octet-stream`.
+fn served(content_type: Option<String>) -> String {
+    content_type
+        .filter(|given| {
+            attachment::declarable(given) && SERVED.contains(&attachment::essence(given).as_str())
+        })
+        .unwrap_or_else(|| "application/octet-stream".to_string())
 }
 
 /// The prefix of the routes only the host calls: a card's button pressed, a capability URL
@@ -214,13 +235,9 @@ pub async fn answer_host(
         );
         return Err(unavailable());
     }
-    let content_type = response
-        .content_type
-        .filter(|c| !renders(c))
-        .unwrap_or_else(|| "application/octet-stream".to_string());
     Ok(Answer {
         status: response.status,
-        content_type,
+        content_type: served(response.content_type),
         body: response.body,
     })
 }
@@ -262,32 +279,45 @@ mod tests {
     }
 
     #[test]
-    fn documents_and_scripts_are_never_served_as_such() {
+    fn only_the_listed_types_are_served_as_given() {
+        for kind in [
+            "application/json",
+            "text/csv",
+            "text/calendar; charset=utf-8",
+            "application/json; note=html",
+            "IMAGE/PNG",
+            " video/webm ",
+            "audio/ogg; codecs=opus",
+        ] {
+            assert_eq!(served(Some(kind.to_string())), kind);
+        }
         for kind in [
             "text/html",
             "text/html; charset=utf-8",
             "application/xhtml+xml",
             "image/svg+xml",
             "text/javascript",
-            "TEXT/HTML",
-            " text/css ; charset=utf-8",
+            "text/css",
+            "text/plain",
+            "text/plain; charset=utf-8",
+            "application/pdf",
             "application/atom+xml",
+            "application/jsonp",
+            "application/json+html",
             "text",
             "text/",
             "/html",
             "",
+            "application/json, text/html",
+            "text/csv; charset=\"utf-8\"",
+            "application/json\r\nSet-Cookie: a=b",
         ] {
-            assert!(renders(kind), "{kind}");
+            assert_eq!(
+                served(Some(kind.to_string())),
+                "application/octet-stream",
+                "{kind}"
+            );
         }
-        for kind in [
-            "application/json",
-            "text/plain",
-            "image/png",
-            "text/csv",
-            "text/calendar; charset=utf-8",
-            "application/json; note=html",
-        ] {
-            assert!(!renders(kind), "{kind}");
-        }
+        assert_eq!(served(None), "application/octet-stream");
     }
 }

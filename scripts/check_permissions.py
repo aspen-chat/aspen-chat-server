@@ -3201,6 +3201,29 @@ def plugins(world: World, check: Checks) -> None:
     check("nor can they read the note through the message",
           stack.status("GET", f"/messages/{hidden}?include=annotations", token=world.member["token"]) in (403, 404))
 
+    def notes(message: str) -> list[dict]:
+        read = stack.api("GET", f"/messages/{message}?include=annotations", token=world.owner["token"])
+        return [n for n in read.get("included", {}).get("messageAnnotations", []) if n["kind"] == "watched"]
+
+    note = notes(hidden)
+    check("the owner reads its note on the message the member cannot see", len(note) == 1, note)
+    dismiss = f"/plugins/{WORD_FILTER_ID}/routes/messages/{hidden}/annotations/watched"
+    moderators = world.role("Message moderators", ["manageMessages"])
+    world.give(moderators)
+    world.stream.gather(1.0)
+    check("a moderator who cannot see the channel cannot dismiss its note there",
+          stack.status("DELETE", dismiss, token=world.member["token"]) == 404)
+    check("which survives", notes(hidden) == note, notes(hidden))
+    owner_stream = stack.events(world.owner["token"])
+    owner_stream.gather(0.5)
+    check("one who can see the channel dismisses it", stack.status("DELETE", dismiss, token=world.owner["token"]) == 204)
+    got = owner_stream.gather(1.0)
+    owner_stream.close()
+    check("which is gone from the message", notes(hidden) == [])
+    check("and its removal reaches who could read it",
+          bool(of(got, "messageAnnotation", type="delete", id=note[0]["id"])), [e["serverEvent"] for e in got])
+    check("but not the member, who cannot", not of(world.stream.gather(0.5), "messageAnnotation"))
+
     managers = world.role("Plugin managers", ["managePlugins"])
     world.give(managers)
     world.stream.gather(1.0)

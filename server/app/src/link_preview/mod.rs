@@ -42,12 +42,14 @@
 //! message cannot make the server reach a service inside its own network, nor another service
 //! at a public address, its own among them.
 //!
-//! Fetching is bounded on each server: at most [`MAX_FETCHING`] messages' previews at once,
-//! a message waiting at most [`FETCH_WAIT`] for its turn, and at most
-//! [`MAX_FETCHING_PER_AUTHOR`] of one author's messages at once. A message past either goes
-//! without previews rather than waiting longer: previews are a nicety, and a queue that grew
-//! with every message sent would hold their text and the work of fetching for as long as
-//! sending outpaced it.
+//! Fetching is bounded on each server: at most [`MAX_FETCHING_PER_AUTHOR`] of one author's
+//! messages at once, and each page or picture fetched in a turn (`aspen_link_preview::turn`):
+//! one of the server's places, taken once the link's site has budget left of the fetching time
+//! it may spend, so a slow site cannot hold every place. Every link of a message has until
+//! [`MESSAGE_DEADLINE`] after it was sent; a link whose turn or answer has not come by then goes
+//! without a preview, and an author past their limit goes without any. Previews are a nicety,
+//! and a queue that grew with every message sent would hold their text and the work of fetching
+//! for as long as sending outpaced it.
 //! A picture is stored only when it is a PNG, JPEG, WebP, or GIF (`app::icon::IMAGE_TYPES`),
 //! with exactly that type, so nothing stored for a preview runs script when opened from storage;
 //! a page whose picture is of another kind (an SVG) is previewed without one.
@@ -71,6 +73,7 @@ use crate::media_store::MediaStore;
 use crate::{LinkPreviewImageId, MessageId, UserId};
 use aspen_link_preview::fetch::{fetch_metadata, http_client, may_fetch};
 use aspen_link_preview::html_meta::ParsedMetadata;
+use aspen_link_preview::turn::turns;
 use aspen_schema::{message, message_link_preview};
 use aspen_wire::link_preview::{LinkPreview, VideoEmbed};
 use aspen_wire::message_enum::server_event::{MessageEvent, ServerEvent};
@@ -82,7 +85,7 @@ use futures_util::stream::StreamExt;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
-use tokio::sync::Semaphore;
+use tokio::time::Instant;
 use tracing::{debug, info, warn};
 use url::Url;
 
@@ -103,19 +106,13 @@ pub const MAX_LINK_PREVIEWS_PER_MESSAGE: usize = 3;
 /// Maximum number of image bytes we'll read from any single preview image.
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 
-/// The most messages whose previews one server fetches at once. Each holds up to
-/// [`MAX_LINK_PREVIEWS_PER_MESSAGE`] pages of `fetch::MAX_METADATA_BYTES` and pictures of
-/// [`MAX_IMAGE_BYTES`], so this bounds the memory previews take to about a gigabyte.
-const MAX_FETCHING: usize = 64;
-
-/// How long a message waits for one of [`MAX_FETCHING`] places before going without previews.
-const FETCH_WAIT: Duration = Duration::from_secs(30);
+/// How long after it is sent a message's links may take to be previewed, waiting for their
+/// turns and fetching their pages and pictures; a link not previewed by then goes without.
+const MESSAGE_DEADLINE: Duration = Duration::from_secs(15);
 
 /// The most of one author's messages whose previews one server fetches at once; their further
 /// messages go without previews until one is done.
 const MAX_FETCHING_PER_AUTHOR: usize = 2;
-
-static FETCHING: Semaphore = Semaphore::const_new(MAX_FETCHING);
 
 /// How many of each author's messages are having their previews fetched on this server.
 static FETCHING_BY_AUTHOR: LazyLock<Mutex<HashMap<UserId, usize>>> =
@@ -236,7 +233,8 @@ struct NewLinkPreviewRow<'a> {
     image_height: Option<i32>,
 }
 
-/// Download a preview image and push it through the media store.
+/// Download a preview image, in a turn of its own site's by `deadline`, and push it through the
+/// media store.
 ///
 /// Failures are intentionally swallowed (logged at `warn`): the text preview
 /// is still worth showing without a thumbnail, and the cost of aborting the
@@ -245,13 +243,62 @@ struct NewLinkPreviewRow<'a> {
 async fn fetch_and_store_image(
     state: &GlobalServerContext,
     image_url: &str,
+    deadline: Instant,
 ) -> Option<PreviewImage> {
     // A page names its picture, which may be at an address inside a network (`app::outbound`)
     // or another port.
-    if !url::Url::parse(image_url).is_ok_and(|url| may_fetch(&url)) {
+    let Some(url) = Url::parse(image_url).ok().filter(may_fetch) else {
         debug!(url = image_url, "preview image URL refused");
         return None;
+    };
+    let Some(mut turn) = turns().take(&url, deadline).await else {
+        debug!(
+            url = image_url,
+            "preview image skipped: its site's turn did not come in time"
+        );
+        return None;
+    };
+    let Ok(downloaded) = tokio::time::timeout_at(deadline, download_image(image_url)).await else {
+        debug!(
+            url = image_url,
+            "preview image skipped: not fetched in time"
+        );
+        return None;
+    };
+    // Storing it waits on nothing of its site's, but holds its bytes, so it keeps the place.
+    turn.fetched();
+    let (bytes, mime_type) = downloaded?;
+    // Its size, read from its header, lets readers make room for it before it loads. A
+    // picture whose header gives none, or more pixels than an icon may have
+    // (`app::icon::MAX_PIXELS`), which every reader would decode whole, is left out.
+    let Some((width, height)) = crate::icon::size_within(&bytes, crate::icon::MAX_PIXELS) else {
+        info!(
+            url = image_url,
+            "preview image refused: no size, or too many pixels"
+        );
+        return None;
+    };
+    let size = i32::try_from(width).ok().zip(i32::try_from(height).ok());
+    let id = LinkPreviewImageId::new();
+    let key = image_storage_key(id);
+    if let Err(e) = state.media_store.put_bytes(&key, bytes, &mime_type).await {
+        warn!(
+            error = e.to_string(),
+            "failed to upload preview image to media store"
+        );
+        debug!(url = image_url, "the preview image that was not stored");
+        return None;
     }
+    Some(PreviewImage {
+        id,
+        mime_type,
+        size,
+    })
+}
+
+/// A preview picture's bytes and type, when it answers with one a picture may be stored as and
+/// is no larger than [`MAX_IMAGE_BYTES`].
+async fn download_image(image_url: &str) -> Option<(Vec<u8>, String)> {
     let response = match http_client().get(image_url).send().await {
         Ok(r) => r,
         Err(e) => {
@@ -295,32 +342,7 @@ async fn fetch_and_store_image(
     if bytes.is_empty() {
         return None;
     }
-    // Its size, read from its header, lets readers make room for it before it loads. A
-    // picture whose header gives none, or more pixels than an icon may have
-    // (`app::icon::MAX_PIXELS`), which every reader would decode whole, is left out.
-    let Some((width, height)) = crate::icon::size_within(&bytes, crate::icon::MAX_PIXELS) else {
-        info!(
-            url = image_url,
-            "preview image refused: no size, or too many pixels"
-        );
-        return None;
-    };
-    let size = i32::try_from(width).ok().zip(i32::try_from(height).ok());
-    let id = LinkPreviewImageId::new();
-    let key = image_storage_key(id);
-    if let Err(e) = state.media_store.put_bytes(&key, bytes, &mime_type).await {
-        warn!(
-            error = e.to_string(),
-            "failed to upload preview image to media store"
-        );
-        debug!(url = image_url, "the preview image that was not stored");
-        return None;
-    }
-    Some(PreviewImage {
-        id,
-        mime_type,
-        size,
-    })
+    Some((bytes, mime_type))
 }
 
 /// Spawn a background task to materialise previews for a message.
@@ -330,7 +352,7 @@ async fn fetch_and_store_image(
 /// finishes it (atomically) replaces the existing preview rows and publishes
 /// a message `Update` carrying the new `link_previews` so subscribers can
 /// update their rendered messages in place. Past the limits on fetching (see the module docs),
-/// the message goes without previews.
+/// the message goes without some of its previews, or all of them.
 pub fn spawn_preview_fetch(
     state: GlobalServerContext,
     author: UserId,
@@ -352,16 +374,10 @@ pub fn spawn_preview_fetch(
         );
         return;
     };
+    let deadline = Instant::now() + MESSAGE_DEADLINE;
     tokio::spawn(async move {
         let _place = place;
-        let Ok(Ok(_fetching)) = tokio::time::timeout(FETCH_WAIT, FETCHING.acquire()).await else {
-            info!(
-                message_id = message_id.0.to_string(),
-                "link previews skipped: this server is fetching as many as it may"
-            );
-            return;
-        };
-        if let Err(e) = run_preview_fetch(&state, message_id, &content, urls).await {
+        if let Err(e) = run_preview_fetch(&state, message_id, &content, urls, deadline).await {
             warn!(
                 message_id = message_id.0.to_string(),
                 error = e.to_string(),
@@ -371,18 +387,19 @@ pub fn spawn_preview_fetch(
     });
 }
 
-/// Fetches the previews of `urls`, found in `content`, and gives them to the message, if it
-/// still says `content` and is not deleted when they are ready; an edit or a deletion in the
-/// meantime discards them (an edit's own fetch brings the new set).
+/// Fetches the previews of `urls`, found in `content`, by `deadline`, and gives them to the
+/// message, if it still says `content` and is not deleted when they are ready; an edit or a
+/// deletion in the meantime discards them (an edit's own fetch brings the new set).
 async fn run_preview_fetch(
     state: &GlobalServerContext,
     message_id: MessageId,
     content: &str,
     urls: Vec<Url>,
+    deadline: Instant,
 ) -> crate::Result<()> {
     let metadata_results: Vec<(Url, Option<ParsedMetadata>)> =
         futures_util::future::join_all(urls.into_iter().map(|url| async move {
-            let meta = fetch_metadata(&url).await;
+            let meta = fetch_metadata(&url, deadline).await;
             (url, meta)
         }))
         .await;
@@ -392,7 +409,7 @@ async fn run_preview_fetch(
         |(url, metadata)| async move {
             let metadata = metadata?;
             let image = match &metadata.image_url {
-                Some(image_url) => fetch_and_store_image(state, image_url).await,
+                Some(image_url) => fetch_and_store_image(state, image_url, deadline).await,
                 None => None,
             };
             Some(Materialised {

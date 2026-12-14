@@ -26,7 +26,7 @@ Each is built for `wasm32-wasip2` in a workspace of its own.
 
 | Plugin                | Exercises                                                                                                           |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `plugins/word_filter` | Intercepting, observing, and most host calls.                                                                       |
+| `plugins/word_filter` | Intercepting, observing, most host calls, and a route that clears its notes.                                        |
 | `plugins/forum`       | A kind of channel and its view.                                                                                     |
 | `plugins/calendar`    | Timers, notices, cards, and a capability URL.                                                                       |
 | `plugins/blackjack`   | A game whose table and players' chips are written by several servers and its timer at once, through `storage-swap`. |
