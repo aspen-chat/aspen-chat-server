@@ -9,10 +9,15 @@
 //! [`MIRRORED`] (`ar-XB`) sets each word right to left. `spec/pseudo_locale_vectors.json` holds
 //! cases the client's pseudo-locales pass too.
 
+#[cfg(feature = "layer")]
 use axum::extract::Request;
+#[cfg(feature = "layer")]
 use axum::http::HeaderValue;
+#[cfg(feature = "layer")]
 use axum::http::header::{ACCEPT_LANGUAGE, CONTENT_LANGUAGE, VARY};
+#[cfg(feature = "layer")]
 use axum::middleware::Next;
+#[cfg(feature = "layer")]
 use axum::response::Response;
 use std::collections::HashMap;
 use std::future::Future;
@@ -151,6 +156,7 @@ fn negotiate_among(accept_language: &str, available: &[&'static str]) -> &'stati
 
 /// Answers each request in the locale its `Accept-Language` negotiates, saying which in
 /// `Content-Language`.
+#[cfg(feature = "layer")]
 pub async fn layer(request: Request, next: Next) -> Response {
     let locale = request
         .headers()
@@ -235,18 +241,25 @@ pub fn accented(template: &str) -> String {
     for piece in pieces(template) {
         match piece {
             Piece::Placeholder(placeholder) => out.push_str(placeholder),
-            Piece::Text(text) => {
-                for c in text.chars() {
-                    let accented = accent(c);
-                    out.push(accented);
-                    if "aeiouAEIOU".contains(c) {
-                        out.push(accented);
-                    }
-                }
-            }
+            Piece::Text(text) => out.push_str(&accented_text(text)),
         }
     }
     out.push(']');
+    out
+}
+
+/// One run of text as [`accented`] writes it, without the brackets: every ASCII letter
+/// accented and every vowel doubled. A client whose templates are of another syntax (the GPUI
+/// client's ICU MessageFormat) passes each of its text runs through this, and brackets the whole.
+pub fn accented_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 2);
+    for c in text.chars() {
+        let accented = accent(c);
+        out.push(accented);
+        if "aeiouAEIOU".contains(c) {
+            out.push(accented);
+        }
+    }
     out
 }
 
@@ -257,20 +270,26 @@ pub fn mirrored(template: &str) -> String {
     for piece in pieces(template) {
         match piece {
             Piece::Placeholder(placeholder) => out.push_str(placeholder),
-            Piece::Text(text) => {
-                let mut in_word = false;
-                for c in text.chars() {
-                    if c.is_whitespace() == in_word {
-                        out.push(if in_word { '\u{202C}' } else { '\u{202E}' });
-                        in_word = !in_word;
-                    }
-                    out.push(c);
-                }
-                if in_word {
-                    out.push('\u{202C}');
-                }
-            }
+            Piece::Text(text) => out.push_str(&mirrored_text(text)),
         }
+    }
+    out
+}
+
+/// One run of text as [`mirrored`] writes it: every word between a right-to-left override and a
+/// pop of it. A client whose templates are of another syntax passes each text run through this.
+pub fn mirrored_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut in_word = false;
+    for c in text.chars() {
+        if c.is_whitespace() == in_word {
+            out.push(if in_word { '\u{202C}' } else { '\u{202E}' });
+            in_word = !in_word;
+        }
+        out.push(c);
+    }
+    if in_word {
+        out.push('\u{202C}');
     }
     out
 }

@@ -1,0 +1,11 @@
+[toolchain]
+channel = "1.100.0"
+profile = "default"
+# The web build is wasm32-unknown-unknown; the phones' builds are those of the call engine's.
+targets = [
+  "wasm32-unknown-unknown",
+  "aarch64-apple-ios",
+  "aarch64-apple-ios-sim",
+  "aarch64-linux-android",
+  "x86_64-linux-android",
+]

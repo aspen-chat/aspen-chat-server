@@ -1,0 +1,25 @@
+[package]
+name = "aspen_client_core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The GPUI client's core, free of any UI: its view of the server (requests, the event stream, the record store and what keeps it in step), its strings, and the rules it shares with the TypeScript client through spec/."
+
+[dependencies]
+aspen_locale = { path = "../../../server/locale", default-features = false }
+aspen_wire = { path = "../../../server/wire" }
+fixed_decimal = { version = "0.7", features = ["ryu"] }
+icu_decimal = "2"
+icu_locale_core = "2"
+icu_plurals = "2"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+serde_json = "1"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+# Ids a client makes (an upload's, a message's nonce) on the web draw on the browser's crypto.
+uuid = { version = "1.16.0", features = ["js"] }

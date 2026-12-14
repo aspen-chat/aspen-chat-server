@@ -1,0 +1,515 @@
+//! The strings people read, in the language the app shows. The catalogue is the TypeScript
+//! client's (`client/packages/app/src/i18n/locales/`), read as written: English, each translation
+//! of it, and two pseudo-locales made from English at run time, `en-XA` (every letter accented
+//! and every word lengthened, in brackets) and `ar-XB` (every word set right to left), whose text
+//! transforms are the server's (`aspen_locale`), and which `spec/pseudo_locale_vectors.json`
+//! holds to the TypeScript client's. `tr` has a function for each string; `parts` writes one
+//! whose arguments stand for something other than text (a person's chip, a link).
+
+pub mod icu;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use icu::{Element, Parsed, Selector};
+use icu_locale_core::Locale;
+use icu_plurals::{PluralCategory, PluralRuleType, PluralRules, PluralRulesOptions};
+
+include!(concat!(env!("OUT_DIR"), "/catalogue.rs"));
+
+/// A string of the catalogue, by the dotted path of its key in `en.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Key(pub &'static str);
+
+/// What fills one of a template's arguments.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Text(String),
+    Number(f64),
+    /// Something drawn in the argument's place by whoever asked for the [`parts`].
+    Slot,
+}
+
+impl Value {
+    pub fn text(value: impl std::fmt::Display) -> Value {
+        Value::Text(value.to_string())
+    }
+
+    pub fn number(value: impl IntoNumber) -> Value {
+        Value::Number(value.into_number())
+    }
+}
+
+/// A number a template's `plural` or `number` takes. Counts are integers; nothing the
+/// catalogue counts passes 2^53, past which an `f64` loses whole numbers.
+pub trait IntoNumber {
+    fn into_number(self) -> f64;
+}
+
+macro_rules! into_number {
+    ($($t:ty),*) => {$(
+        impl IntoNumber for $t {
+            #[allow(clippy::cast_precision_loss, clippy::cast_lossless)]
+            fn into_number(self) -> f64 {
+                self as f64
+            }
+        }
+    )*};
+}
+into_number!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64);
+
+/// A piece of a written template.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Part {
+    Text(String),
+    /// The argument of this name, given as [`Value::Slot`].
+    Slot(String),
+}
+
+/// The catalogue tags the app has, English first: English, each translation on disk, and the two
+/// pseudo-locales.
+pub fn languages() -> Vec<&'static str> {
+    CATALOGUES
+        .iter()
+        .map(|(tag, _)| *tag)
+        .chain([ACCENTED, MIRRORED])
+        .collect()
+}
+
+/// English with every letter accented and every word lengthened, in brackets.
+pub const ACCENTED: &str = aspen_locale::ACCENTED;
+/// English with every word set right to left.
+pub const MIRRORED: &str = aspen_locale::MIRRORED;
+/// The language choice that follows the platform's languages.
+pub const AUTOMATIC: &str = "automatic";
+const ENGLISH: &str = "en";
+
+/// Languages written right to left, by primary subtag.
+const RIGHT_TO_LEFT: &[&str] = &["ar", "ckb", "dv", "fa", "he", "ps", "sd", "ug", "ur", "yi"];
+
+/// Which way the shown language's text runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    LeftToRight,
+    RightToLeft,
+}
+
+/// What a language choice comes to on this platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    /// The catalogue shown.
+    pub language: &'static str,
+    /// The locale numbers, dates, and plurals are written in: the platform's own variant of the
+    /// catalogue's language when it has one (`en-GB`), so it never mixes two languages.
+    pub locale: String,
+    /// What servers are asked to write in, most preferred first.
+    pub languages: Vec<String>,
+    pub direction: Direction,
+}
+
+fn primary(tag: &str) -> String {
+    tag.split(['-', '_'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+/// The catalogue `choice` names, or for [`AUTOMATIC`] (or any tag the app lacks) the first of
+/// `platform` (the system's languages, most preferred first) that the app has, matched whole and
+/// then by language (`en-GB` shows `en`); English when none is. A pseudo-locale is only ever
+/// matched whole.
+pub fn resolve(choice: &str, platform: &[String]) -> Resolved {
+    let all = languages();
+    let pseudo = |tag: &str| tag == ACCENTED || tag == MIRRORED;
+    let language = all
+        .iter()
+        .copied()
+        .find(|l| *l == choice)
+        .or_else(|| {
+            platform.iter().find_map(|tag| {
+                all.iter()
+                    .copied()
+                    .find(|l| l.eq_ignore_ascii_case(tag))
+                    .or_else(|| {
+                        all.iter()
+                            .copied()
+                            .find(|l| !pseudo(l) && *l == primary(tag))
+                    })
+            })
+        })
+        .unwrap_or(ENGLISH);
+    let locale = if pseudo(language) {
+        language.to_owned()
+    } else {
+        platform
+            .iter()
+            .find(|tag| primary(tag) == language)
+            .map(|tag| tag.replace('_', "-"))
+            .unwrap_or_else(|| language.to_owned())
+    };
+    let languages = if locale == language {
+        vec![language.to_owned()]
+    } else {
+        vec![locale.clone(), language.to_owned()]
+    };
+    let direction = if language == MIRRORED || RIGHT_TO_LEFT.contains(&primary(language).as_str())
+    {
+        Direction::RightToLeft
+    } else {
+        Direction::LeftToRight
+    };
+    Resolved {
+        language,
+        locale,
+        languages,
+        direction,
+    }
+}
+
+/// One language's templates, parsed as first written, and what writes their numbers.
+struct Shown {
+    resolved: Resolved,
+    /// Templates in the shown language, by key; a key it lacks reads in English.
+    own: HashMap<&'static str, String>,
+    english: Rc<HashMap<&'static str, String>>,
+    parsed: RefCell<HashMap<&'static str, Rc<Option<Parsed>>>>,
+    plurals: PluralRules,
+    ordinals: PluralRules,
+    english_plurals: PluralRules,
+    numbers: icu_decimal::DecimalFormatter,
+}
+
+thread_local! {
+    static ENGLISH_TEMPLATES: Rc<HashMap<&'static str, String>> = Rc::new(flatten(CATALOGUES[0].1));
+    static SHOWN: RefCell<Option<Rc<Shown>>> = const { RefCell::new(None) };
+}
+
+fn flatten(json: &str) -> HashMap<&'static str, String> {
+    fn walk(
+        prefix: &mut String,
+        value: &serde_json::Value,
+        into: &mut HashMap<&'static str, String>,
+    ) {
+        match value {
+            serde_json::Value::Object(entries) => {
+                for (key, value) in entries {
+                    let len = prefix.len();
+                    if !prefix.is_empty() {
+                        prefix.push('.');
+                    }
+                    prefix.push_str(key);
+                    walk(prefix, value, into);
+                    prefix.truncate(len);
+                }
+            }
+            serde_json::Value::String(text) if !text.is_empty() => {
+                // Keys are those `en.json` has (`tr`'s), and live as long as the program: a
+                // catalogue holds a few thousand, made once per language shown.
+                into.insert(Box::leak(prefix.clone().into_boxed_str()), text.clone());
+            }
+            _ => {}
+        }
+    }
+    let value: serde_json::Value = serde_json::from_str(json).unwrap_or(serde_json::Value::Null);
+    let mut into = HashMap::new();
+    walk(&mut String::new(), &value, &mut into);
+    into
+}
+
+fn pseudo_template(template: &str, transform: fn(&str) -> String, brackets: bool) -> String {
+    let runs = match icu::parse(template) {
+        Ok(parsed) => parsed.text_runs,
+        Err(_) => vec![(0, template.len())],
+    };
+    let mut out = String::new();
+    let mut written = 0;
+    for (start, end) in runs {
+        out.push_str(&template[written..start]);
+        out.push_str(&transform(&template[start..end]));
+        written = end;
+    }
+    out.push_str(&template[written..]);
+    if brackets { format!("[{out}]") } else { out }
+}
+
+/// `template` as `en-XA` writes it: each run of its text accented, its syntax as written.
+pub fn accented(template: &str) -> String {
+    pseudo_template(template, aspen_locale::accented_text, true)
+}
+
+/// `template` as `ar-XB` writes it: each word of its text set right to left.
+pub fn mirrored(template: &str) -> String {
+    pseudo_template(template, aspen_locale::mirrored_text, false)
+}
+
+fn locale_of(tag: &str) -> Locale {
+    tag.parse()
+        .or_else(|_| primary(tag).parse())
+        .unwrap_or_else(|_| ENGLISH.parse().expect("en is a locale"))
+}
+
+fn plural_rules(locale: &Locale, kind: PluralRuleType) -> PluralRules {
+    let mut options = PluralRulesOptions::default();
+    options.rule_type = Some(kind);
+    PluralRules::try_new(locale.into(), options)
+        .or_else(|_| {
+            PluralRules::try_new(
+                (&ENGLISH.parse::<Locale>().expect("en is a locale")).into(),
+                options,
+            )
+        })
+        .expect("compiled data has English's plural rules")
+}
+
+/// Shows `resolved`'s catalogue from here on; every [`format`] after reads it.
+pub fn show(resolved: Resolved) {
+    let english = ENGLISH_TEMPLATES.with(Rc::clone);
+    let own = match resolved.language {
+        ACCENTED => english
+            .iter()
+            .map(|(k, v)| (*k, accented(v)))
+            .collect(),
+        MIRRORED => english
+            .iter()
+            .map(|(k, v)| (*k, mirrored(v)))
+            .collect(),
+        ENGLISH => HashMap::new(),
+        tag => CATALOGUES
+            .iter()
+            .find(|(t, _)| *t == tag)
+            .map(|(_, json)| flatten(json))
+            .unwrap_or_default(),
+    };
+    // A pseudo-locale writes English's plurals and numbers, as it is English.
+    let plural_tag = if matches!(resolved.language, ACCENTED | MIRRORED) {
+        ENGLISH
+    } else {
+        resolved.locale.as_str()
+    };
+    let locale = locale_of(plural_tag);
+    let english_locale = locale_of(ENGLISH);
+    let numbers = icu_decimal::DecimalFormatter::try_new((&locale).into(), Default::default())
+        .or_else(|_| {
+            icu_decimal::DecimalFormatter::try_new((&english_locale).into(), Default::default())
+        })
+        .expect("compiled data has English's number format");
+    let shown = Shown {
+        plurals: plural_rules(&locale, PluralRuleType::Cardinal),
+        ordinals: plural_rules(&locale, PluralRuleType::Ordinal),
+        english_plurals: plural_rules(&english_locale, PluralRuleType::Cardinal),
+        numbers,
+        resolved,
+        own,
+        english,
+        parsed: RefCell::default(),
+    };
+    SHOWN.with(|cell| *cell.borrow_mut() = Some(Rc::new(shown)));
+}
+
+/// What [`show`] was last given; English until it is called.
+pub fn shown() -> Resolved {
+    current().resolved.clone()
+}
+
+fn current() -> Rc<Shown> {
+    if let Some(shown) = SHOWN.with(|cell| cell.borrow().clone()) {
+        return shown;
+    }
+    show(resolve(ENGLISH, &[]));
+    SHOWN
+        .with(|cell| cell.borrow().clone())
+        .expect("show just set it")
+}
+
+impl Shown {
+    /// The template of `key` and whether it is in the shown language (else English's).
+    fn template(&self, key: Key) -> (Option<&str>, bool) {
+        match self.own.get(key.0) {
+            Some(own) => (Some(own.as_str()), true),
+            None => (self.english.get(key.0).map(String::as_str), false),
+        }
+    }
+
+    fn parsed(&self, key: Key, template: &str) -> Rc<Option<Parsed>> {
+        if let Some(known) = self.parsed.borrow().get(key.0) {
+            return Rc::clone(known);
+        }
+        let parsed = Rc::new(icu::parse(template).ok());
+        if parsed.is_none() {
+            log::error!("Not a valid message template: {template:?} ({})", key.0);
+        }
+        let key: &'static str = self
+            .english
+            .get_key_value(key.0)
+            .map(|(k, _)| *k)
+            .unwrap_or(key.0);
+        self.parsed.borrow_mut().insert(key, Rc::clone(&parsed));
+        parsed
+    }
+
+    fn number(&self, value: f64) -> String {
+        match fixed_decimal::Decimal::try_from_f64(value, fixed_decimal::FloatPrecision::RoundTrip)
+        {
+            Ok(decimal) => self.numbers.format(&decimal).to_string(),
+            Err(_) => value.to_string(),
+        }
+    }
+
+    fn category(&self, value: f64, ordinal: bool, in_own_language: bool) -> PluralCategory {
+        let rules = if ordinal {
+            &self.ordinals
+        } else if in_own_language {
+            &self.plurals
+        } else {
+            &self.english_plurals
+        };
+        match fixed_decimal::Decimal::try_from_f64(value, fixed_decimal::FloatPrecision::RoundTrip)
+        {
+            Ok(decimal) => rules.category_for(&decimal),
+            Err(_) => PluralCategory::Other,
+        }
+    }
+
+    fn write(
+        &self,
+        elements: &[Element],
+        values: &[(&str, Value)],
+        pound: Option<f64>,
+        own: bool,
+        out: &mut Vec<Part>,
+    ) -> Result<(), &'static str> {
+        let push_text = |out: &mut Vec<Part>, text: &str| match out.last_mut() {
+            Some(Part::Text(last)) => last.push_str(text),
+            _ => out.push(Part::Text(text.to_owned())),
+        };
+        let value = |name: &str| values.iter().find(|(n, _)| *n == name).map(|(_, v)| v);
+        for element in elements {
+            match element {
+                Element::Text(text) => push_text(out, text),
+                Element::Pound => match pound {
+                    Some(number) => push_text(out, &self.number(number)),
+                    None => push_text(out, "#"),
+                },
+                Element::Argument(name) => match value(name) {
+                    Some(Value::Text(text)) => push_text(out, text),
+                    Some(Value::Number(number)) => push_text(out, &self.number(*number)),
+                    Some(Value::Slot) => out.push(Part::Slot(name.clone())),
+                    // A placeholder given no value is left as written.
+                    None => push_text(out, &format!("{{{name}}}")),
+                },
+                Element::Number(name) => match value(name) {
+                    Some(Value::Number(number)) => push_text(out, &self.number(*number)),
+                    Some(Value::Text(text)) => push_text(out, text),
+                    Some(Value::Slot) => out.push(Part::Slot(name.clone())),
+                    None => return Err("a number was given no value"),
+                },
+                Element::Plural {
+                    name,
+                    offset,
+                    ordinal,
+                    options,
+                } => {
+                    let Some(Value::Number(number)) = value(name) else {
+                        return Err("a plural was given no number");
+                    };
+                    let exact = options.iter().find(|(selector, _)| {
+                        matches!(selector, Selector::Exact(n) if n == number)
+                    });
+                    let form = exact.or_else(|| {
+                        let category = self.category(number - offset, *ordinal, own);
+                        let name = category_name(category);
+                        options
+                            .iter()
+                            .find(|(s, _)| matches!(s, Selector::Category(c) if c == name))
+                    });
+                    let form = form.or_else(|| {
+                        options
+                            .iter()
+                            .find(|(s, _)| matches!(s, Selector::Category(c) if c == "other"))
+                    });
+                    if let Some((_, form)) = form {
+                        self.write(form, values, Some(number - offset), own, out)?;
+                    }
+                }
+                Element::Select { name, options } => {
+                    let chosen = match value(name) {
+                        Some(Value::Text(text)) => text.as_str(),
+                        _ => "other",
+                    };
+                    let form = options
+                        .iter()
+                        .find(|(k, _)| k == chosen)
+                        .or_else(|| options.iter().find(|(k, _)| k == "other"));
+                    if let Some((_, form)) = form {
+                        self.write(form, values, pound, own, out)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn parts(&self, key: Key, values: &[(&str, Value)]) -> Vec<Part> {
+        let (Some(template), own) = self.template(key) else {
+            log::error!("No string {} in the catalogue", key.0);
+            return vec![Part::Text(key.0.to_owned())];
+        };
+        let parsed = self.parsed(key, template);
+        let Some(parsed) = parsed.as_ref() else {
+            return vec![Part::Text(template.to_owned())];
+        };
+        let mut out = Vec::new();
+        match self.write(&parsed.elements, values, None, own, &mut out) {
+            Ok(()) => out,
+            Err(reason) => {
+                log::error!("Could not format {template:?} ({}): {reason}", key.0);
+                vec![Part::Text(template.to_owned())]
+            }
+        }
+    }
+}
+
+fn category_name(category: PluralCategory) -> &'static str {
+    match category {
+        PluralCategory::Zero => "zero",
+        PluralCategory::One => "one",
+        PluralCategory::Two => "two",
+        PluralCategory::Few => "few",
+        PluralCategory::Many => "many",
+        PluralCategory::Other => "other",
+    }
+}
+
+/// `key`'s template in the shown language with `values` in its arguments and each plural's
+/// form chosen by its number. A placeholder given no value is left as written; a template that
+/// cannot be formatted (a plural given no number, a translation that is not valid MessageFormat)
+/// is shown as written, and the log says why.
+pub fn format(key: Key, values: &[(&str, Value)]) -> String {
+    let mut text = String::new();
+    for part in current().parts(key, values) {
+        match part {
+            Part::Text(t) => text.push_str(&t),
+            Part::Slot(name) => {
+                text.push('{');
+                text.push_str(&name);
+                text.push('}');
+            }
+        }
+    }
+    text
+}
+
+/// `key`'s template written as [`format`] writes it, with each argument given [`Value::Slot`]
+/// left as a [`Part::Slot`] for the caller to draw, so a translation may put it anywhere.
+pub fn parts(key: Key, values: &[(&str, Value)]) -> Vec<Part> {
+    current().parts(key, values)
+}
+
+/// `value` as a number in the shown locale.
+pub fn number(value: impl IntoNumber) -> String {
+    current().number(value.into_number())
+}
+
+#[cfg(test)]
+mod tests;

@@ -172,8 +172,9 @@ pub fn message_enum_source(
                     )
                 });
                 // Every field is optional, so the default is a patch that changes nothing.
+                // Serialize, for a client of the API written in Rust (the GPUI client).
                 request_structs.push(quote! {
-                    #[derive(::serde::Deserialize, ::utoipa::ToSchema, Default, Clone)]
+                    #[derive(::serde::Deserialize, ::serde::Serialize, ::utoipa::ToSchema, Default, Clone)]
                     #request_serde
                     pub struct #update_request_ident {
                         #(#fields,)*
@@ -570,10 +571,12 @@ fn patch_field(
     ident: &Ident,
     ty: &Type,
 ) -> proc_macro2::TokenStream {
+    // Absent when `None`, so a client serializing a patch writes only what it changes, and
+    // `Some(None)` of a nullable field as the `null` that clears it.
     let serde = if is_option(ty) {
-        quote!(#[serde(default, deserialize_with = "::aspen_wire::double_option")])
+        quote!(#[serde(default, deserialize_with = "::aspen_wire::double_option", skip_serializing_if = "Option::is_none")])
     } else {
-        quote!(#[serde(default)] #[schema(nullable = false)])
+        quote!(#[serde(default, skip_serializing_if = "Option::is_none")] #[schema(nullable = false)])
     };
     quote! {
         #(#attrs)*

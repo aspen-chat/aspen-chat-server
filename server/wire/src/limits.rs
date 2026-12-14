@@ -9,12 +9,12 @@
 //! community, pins in a channel) and the clamps on how much one read returns are not here: a
 //! request is never refused for them.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// The limits on what this deployment's requests may carry. A request past one is refused with
 /// `validation`, unless its description says it is cut short instead.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Limits {
     /// The longest username, in characters.

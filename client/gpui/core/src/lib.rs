@@ -1,0 +1,5 @@
+//! The GPUI client's core: everything it knows of Aspen that is not drawing. It depends on no UI
+//! toolkit, so its tests run alone, as the TypeScript client's `packages/protocol` is free of
+//! React. Where the two clients must agree, a vector file in `spec/` holds both to the same cases.
+
+pub mod i18n;

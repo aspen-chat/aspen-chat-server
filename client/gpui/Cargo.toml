@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["api", "core", "app", "desktop"]
+
+[workspace.package]
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+
+[workspace.dependencies]
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }

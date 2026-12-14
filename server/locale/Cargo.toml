@@ -5,8 +5,15 @@ edition = "2024"
 license = "MPL-2.0"
 description = "The API server's catalogue of client-facing text, the language each request is answered in, and the pseudo-locales made from English."
 
+[features]
+default = ["layer"]
+# `layer`, the middleware that answers each request in its negotiated locale. A client of the
+# API (the GPUI client, built for the web too) reads the catalogue and the pseudo-locales
+# without it, and without axum, which does not build for wasm32-unknown-unknown.
+layer = ["dep:axum"]
+
 [dependencies]
-axum = "0.8.4"
+axum = { version = "0.8.4", optional = true }
 rust-i18n = "3.1.5"
 tokio = { version = "1.44.2", features = ["macros", "rt"] }
 

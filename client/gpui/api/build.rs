@@ -1,0 +1,479 @@
+//! Generates the GPUI client's typed view of the REST API from `openapi.yaml`, the document the
+//! server writes (`cargo run -- --gen-openapi-schema`, or `pnpm codegen:regen` in `client/`), as
+//! the TypeScript client's `openapi-fetch` types are generated from it:
+//!
+//! - every component schema becomes a Rust type, except those `aspen_wire` already defines
+//!   (the `message_gen` records and requests, the ids, and every other type of its own), which
+//!   are used as they are, so a record is one type on both sides of the wire;
+//! - every operation becomes a function taking its path parameters, a query struct, and its body,
+//!   and returning a [`Call`] typed by what it answers, so a server change to an endpoint fails
+//!   to compile here.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use heck::{ToSnakeCase, ToUpperCamelCase};
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use serde_json::Value;
+
+fn main() {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let root = manifest.join("../../..");
+    let openapi_path = root.join("openapi.yaml");
+    let wire_src = root.join("server/wire/src");
+    println!("cargo::rerun-if-changed={}", openapi_path.display());
+    println!("cargo::rerun-if-changed={}", wire_src.display());
+    let text = std::fs::read_to_string(&openapi_path).unwrap_or_else(|e| {
+        panic!(
+            "{}: {e}. Write the schemas first: `pnpm codegen:regen` in client/, or \
+             `cargo run -- --gen-openapi-schema` at the repository's root.",
+            openapi_path.display()
+        )
+    });
+    let document: Value = serde_yaml_ng::from_str(&text).expect("openapi.yaml is YAML");
+    let schemas = document["components"]["schemas"]
+        .as_object()
+        .expect("openapi.yaml has components.schemas");
+
+    let wire = wire_types(&wire_src);
+    let mut replaced = BTreeMap::new();
+    for name in schemas.keys() {
+        if let Some(path) = wire.get(name) {
+            replaced.insert(name.clone(), path.clone());
+        }
+    }
+
+    let types = generate_types(schemas, &replaced);
+    let operations = generate_operations(&document, schemas);
+    let replaced_names: Vec<&String> = replaced.keys().collect();
+    let replaced_paths: Vec<syn::Path> = replaced
+        .values()
+        .map(|p| syn::parse_str(p).expect("a wire path parses"))
+        .collect();
+    let file = quote! {
+        #(pub use #replaced_paths;)*
+        /// The component schemas `aspen_wire` defines, used as its own types.
+        pub const FROM_WIRE: &[&str] = &[#(#replaced_names),*];
+        #types
+        /// One function per operation of the API, by its `operationId`.
+        pub mod operations {
+            #[allow(unused_imports)]
+            use super::*;
+            #operations
+        }
+    };
+    let file: syn::File = syn::parse2(file).expect("generated code parses");
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("api.rs");
+    std::fs::write(out, prettyplease::unparse(&file)).unwrap();
+}
+
+/// Every type `aspen_wire` defines, by name, with its path: the records and requests
+/// `message_gen` makes (by its own lists), the ids `id_type!` makes, and each `pub struct`,
+/// `pub enum`, and `pub type` written in its sources.
+fn wire_types(src: &Path) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    let requests: BTreeSet<String> = aspen_wire::message_enum::request::names()
+        .into_iter()
+        .collect();
+    for (name, _) in aspen_wire::message_enum::schemas() {
+        let path = if requests.contains(&name) {
+            format!("aspen_wire::message_enum::request::{name}")
+        } else {
+            format!("aspen_wire::message_enum::{name}")
+        };
+        found.insert(name, path);
+    }
+    scan(src, &["aspen_wire".to_owned()], true, &mut found);
+    found
+}
+
+fn scan(dir: &Path, module: &[String], is_root: bool, found: &mut BTreeMap<String, String>) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            let mut inner = module.to_vec();
+            inner.push(name);
+            scan(&path, &inner, false, found);
+            continue;
+        }
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let stem = path.file_stem().unwrap().to_str().unwrap();
+        let mut file_module = module.to_vec();
+        if !(stem == "mod" || (is_root && stem == "lib")) {
+            file_module.push(stem.to_owned());
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let file = syn::parse_file(&source)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        items(&file.items, &file_module, found);
+    }
+}
+
+fn items(list: &[syn::Item], module: &[String], found: &mut BTreeMap<String, String>) {
+    let public = |vis: &syn::Visibility| matches!(vis, syn::Visibility::Public(_));
+    let note = |found: &mut BTreeMap<String, String>, name: String| {
+        let path = format!("{}::{name}", module.join("::"));
+        found.entry(name).or_insert(path);
+    };
+    for item in list {
+        match item {
+            syn::Item::Struct(s) if public(&s.vis) => note(found, s.ident.to_string()),
+            syn::Item::Enum(e) if public(&e.vis) => note(found, e.ident.to_string()),
+            syn::Item::Type(t) if public(&t.vis) => note(found, t.ident.to_string()),
+            syn::Item::Mod(m) if public(&m.vis) => {
+                if let Some((_, inner)) = &m.content {
+                    let mut path = module.to_vec();
+                    path.push(m.ident.to_string());
+                    items(inner, &path, found);
+                }
+            }
+            syn::Item::Macro(m) => {
+                let name = m.mac.path.segments.last().map(|s| s.ident.to_string());
+                if name.as_deref() == Some("id_type") {
+                    if let Ok(ident) = m.mac.parse_body::<syn::Ident>() {
+                        note(found, ident.to_string());
+                    }
+                } else if name.as_deref() == Some("bitflags") {
+                    // `pub struct Name: u64 { … }` inside `bitflags!`.
+                    let tokens = m.mac.tokens.to_string();
+                    let mut words = tokens.split_whitespace();
+                    while let Some(word) = words.next() {
+                        if word == "struct" {
+                            if let Some(n) = words.next() {
+                                note(found, n.trim_end_matches(':').to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn generate_types(schemas: &serde_json::Map<String, Value>, replaced: &BTreeMap<String, String>) -> TokenStream {
+    let text = serde_json::to_string(schemas)
+        .unwrap()
+        .replace("#/components/schemas/", "#/definitions/");
+    let definitions: Value = serde_json::from_str(&text).unwrap();
+    let root = serde_json::json!({ "definitions": definitions });
+    let root: schemars::schema::RootSchema =
+        serde_json::from_value(root).expect("component schemas read as JSON Schema");
+    let mut settings = typify::TypeSpaceSettings::default();
+    for (name, path) in replaced {
+        settings.with_replacement(name, path, std::iter::empty());
+    }
+    let mut space = typify::TypeSpace::new(&settings);
+    space.add_root_schema(root).expect("typify takes the component schemas");
+    space.to_stream().expect("typify writes the component schemas")
+}
+
+/// The Rust type a parameter's or body's schema names.
+fn type_of(schema: &Value, schemas: &serde_json::Map<String, Value>) -> TokenStream {
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+        let name = reference.trim_start_matches("#/components/schemas/");
+        assert!(schemas.contains_key(name), "{name} is not a component");
+        let ident = format_ident!("{}", type_name(name));
+        return quote!(#ident);
+    }
+    if let Some(one_of) = schema.get("oneOf").and_then(Value::as_array) {
+        // `T | null`, as utoipa writes an optional reference.
+        let non_null: Vec<&Value> = one_of
+            .iter()
+            .filter(|s| s.get("type").and_then(Value::as_str) != Some("null"))
+            .collect();
+        if non_null.len() == 1 {
+            let inner = type_of(non_null[0], schemas);
+            return quote!(::std::option::Option<#inner>);
+        }
+    }
+    let ty = match schema.get("type") {
+        Some(Value::Array(types)) => {
+            let non_null: Vec<&str> = types
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|t| *t != "null")
+                .collect();
+            let mut inner = schema.clone();
+            inner["type"] = Value::String(non_null[0].to_owned());
+            let inner = type_of(&inner, schemas);
+            return quote!(::std::option::Option<#inner>);
+        }
+        Some(Value::String(t)) => t.as_str(),
+        _ => return quote!(::serde_json::Value),
+    };
+    match ty {
+        "string" => match schema.get("format").and_then(Value::as_str) {
+            Some("uuid") => quote!(::uuid::Uuid),
+            Some("date-time") => quote!(::chrono::DateTime<::chrono::Utc>),
+            _ => quote!(::std::string::String),
+        },
+        "integer" => match schema.get("format").and_then(Value::as_str) {
+            Some("int32") => quote!(i32),
+            Some("uint32") => quote!(u32),
+            Some("uint64") => quote!(u64),
+            Some("uint8") => quote!(u8),
+            Some("uint16") => quote!(u16),
+            _ => quote!(i64),
+        },
+        "number" => quote!(f64),
+        "boolean" => quote!(bool),
+        "array" => {
+            let inner = type_of(&schema["items"], schemas);
+            quote!(::std::vec::Vec<#inner>)
+        }
+        _ => quote!(::serde_json::Value),
+    }
+}
+
+/// Typify's name for a component: its own, made a Rust type name where it is not one already
+/// (`Page_User` is `PageUser`).
+fn type_name(name: &str) -> String {
+    if name.chars().all(|c| c.is_ascii_alphanumeric()) {
+        name.to_owned()
+    } else {
+        name.to_upper_camel_case()
+    }
+}
+
+fn generate_operations(document: &Value, schemas: &serde_json::Map<String, Value>) -> TokenStream {
+    let mut out = TokenStream::new();
+    let paths = document["paths"].as_object().expect("openapi.yaml has paths");
+    for (path, item) in paths {
+        for method in ["get", "post", "put", "patch", "delete"] {
+            let Some(operation) = item.get(method) else {
+                continue;
+            };
+            out.extend(operation_fn(path, method, operation, schemas));
+        }
+    }
+    out
+}
+
+fn operation_fn(path: &str, method: &str, operation: &Value, schemas: &serde_json::Map<String, Value>) -> TokenStream {
+    let id = operation["operationId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{method} {path} has no operationId"));
+    let fn_name = format_ident!("{}", id.to_snake_case());
+    let method_ident = format_ident!("{}", method.to_upper_camel_case());
+    let doc = operation
+        .get("summary")
+        .and_then(Value::as_str)
+        .map(|s| format!(" `{} {path}`: {s}", method.to_uppercase()))
+        .unwrap_or_else(|| format!(" `{} {path}`", method.to_uppercase()));
+
+    let parameters = operation
+        .get("parameters")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut path_args = Vec::new();
+    let mut path_fills = Vec::new();
+    let mut query_fields = Vec::new();
+    let mut query_pushes = Vec::new();
+    let mut header_fields = Vec::new();
+    let mut header_pushes = Vec::new();
+    for parameter in &parameters {
+        let name = parameter["name"].as_str().unwrap();
+        let field = rust_field(name);
+        let required = parameter.get("required").and_then(Value::as_bool) == Some(true);
+        let ty = type_of(&parameter["schema"], schemas);
+        let field_doc = parameter
+            .get("description")
+            .and_then(Value::as_str)
+            .map(|d| format!(" {d}"))
+            .unwrap_or_default();
+        match parameter["in"].as_str().unwrap() {
+            "path" => {
+                path_args.push(quote!(#field: &#ty));
+                let placeholder = format!("{{{name}}}");
+                path_fills.push(quote!(
+                    let path = path.replace(#placeholder, &crate::path_segment(#field));
+                ));
+            }
+            "query" => {
+                let is_array = parameter["schema"].get("type").and_then(Value::as_str) == Some("array");
+                let push = if is_array {
+                    // `style: form, explode: false`: one parameter, comma separated.
+                    quote!(if let Some(values) = &self.#field {
+                        query.push((#name, crate::comma_separated(values)));
+                    })
+                } else if required {
+                    quote!(query.push((#name, crate::query_value(&self.#field)));)
+                } else {
+                    quote!(if let Some(value) = &self.#field {
+                        query.push((#name, crate::query_value(value)));
+                    })
+                };
+                query_pushes.push(push);
+                if required && !is_array {
+                    query_fields.push(quote!(#[doc = #field_doc] pub #field: #ty));
+                } else {
+                    query_fields.push(quote!(#[doc = #field_doc] pub #field: ::std::option::Option<#ty>));
+                }
+            }
+            "header" => {
+                header_fields.push(quote!(#[doc = #field_doc] pub #field: ::std::option::Option<::std::string::String>));
+                header_pushes.push(quote!(if let Some(value) = &self.#field {
+                    headers.push((#name, value.clone()));
+                }));
+            }
+            other => panic!("{method} {path}: parameter in {other}"),
+        }
+    }
+
+    let struct_base = id.to_upper_camel_case();
+    let mut definitions = TokenStream::new();
+    let mut args = path_args.clone();
+    let mut query_build = quote!(let query: ::std::vec::Vec<(&'static str, ::std::string::String)> = ::std::vec::Vec::new(););
+    if !query_fields.is_empty() {
+        let query_ident = format_ident!("{struct_base}Query");
+        let query_doc = format!(" The query of `{id}`.");
+        definitions.extend(quote! {
+            #[doc = #query_doc]
+            #[derive(Debug, Clone, Default)]
+            pub struct #query_ident { #(#query_fields),* }
+            impl #query_ident {
+                fn pairs(&self) -> ::std::vec::Vec<(&'static str, ::std::string::String)> {
+                    let mut query = ::std::vec::Vec::new();
+                    #(#query_pushes)*
+                    query
+                }
+            }
+        });
+        args.push(quote!(query: &#query_ident));
+        query_build = quote!(let query = query.pairs(););
+    }
+    let mut header_build = quote!(let headers: ::std::vec::Vec<(&'static str, ::std::string::String)> = ::std::vec::Vec::new(););
+    if !header_fields.is_empty() {
+        let headers_ident = format_ident!("{struct_base}Headers");
+        let headers_doc = format!(" The headers `{id}` takes.");
+        definitions.extend(quote! {
+            #[doc = #headers_doc]
+            #[derive(Debug, Clone, Default)]
+            pub struct #headers_ident { #(#header_fields),* }
+            impl #headers_ident {
+                fn pairs(&self) -> ::std::vec::Vec<(&'static str, ::std::string::String)> {
+                    let mut headers = ::std::vec::Vec::new();
+                    #(#header_pushes)*
+                    headers
+                }
+            }
+        });
+        args.push(quote!(headers: &#headers_ident));
+        header_build = quote!(let headers = headers.pairs(););
+    }
+
+    let mut body_build = quote!(let body = ::std::option::Option::None;);
+    if let Some(body) = operation.get("requestBody") {
+        let schema = &body["content"]["application/json"]["schema"];
+        assert!(!schema.is_null(), "{method} {path}: body is not JSON");
+        let ty = type_of(schema, schemas);
+        args.push(quote!(body: &#ty));
+        body_build = quote!(let body = ::std::option::Option::Some(::serde_json::to_value(body).expect("a request body serializes")););
+    }
+
+    // What a success answers: the JSON of each 2xx that has one.
+    let responses = operation["responses"].as_object().unwrap();
+    let mut answers: Vec<(u16, Option<TokenStream>)> = Vec::new();
+    for (status, response) in responses {
+        let Ok(code) = status.parse::<u16>() else { continue };
+        if !(200..300).contains(&code) {
+            continue;
+        }
+        let schema = response
+            .get("content")
+            .and_then(|c| c.get("application/json"))
+            .map(|c| &c["schema"]);
+        answers.push((code, schema.map(|s| type_of(s, schemas))));
+    }
+    let distinct: BTreeSet<String> = answers
+        .iter()
+        .filter_map(|(_, t)| t.as_ref().map(ToString::to_string))
+        .collect();
+    let (answer, decode) = match distinct.len() {
+        0 => (quote!(()), quote!(|_status, _body| ::std::result::Result::Ok(()))),
+        1 => {
+            let ty = answers.iter().find_map(|(_, t)| t.clone()).unwrap();
+            let empty: Vec<u16> = answers
+                .iter()
+                .filter(|(_, t)| t.is_none())
+                .map(|(c, _)| *c)
+                .collect();
+            assert!(
+                empty.is_empty(),
+                "{method} {path}: answers with and without a body"
+            );
+            (ty, quote!(|_status, body| ::serde_json::from_slice(body)))
+        }
+        _ => {
+            // Several statuses answering different records: an enum, by status.
+            let answer_ident = format_ident!("{struct_base}Answer");
+            let answer_doc = format!(" What `{id}` answers, by status.");
+            let variants: Vec<TokenStream> = answers
+                .iter()
+                .map(|(code, ty)| {
+                    let variant = format_ident!("Status{code}");
+                    match ty {
+                        Some(ty) => quote!(#variant(#ty)),
+                        None => quote!(#variant),
+                    }
+                })
+                .collect();
+            let arms: Vec<TokenStream> = answers
+                .iter()
+                .map(|(code, ty)| {
+                    let variant = format_ident!("Status{code}");
+                    match ty {
+                        Some(_) => quote!(#code => ::serde_json::from_slice(body).map(#answer_ident::#variant)),
+                        None => quote!(#code => ::std::result::Result::Ok(#answer_ident::#variant)),
+                    }
+                })
+                .collect();
+            definitions.extend(quote! {
+                #[doc = #answer_doc]
+                #[derive(Debug, Clone)]
+                pub enum #answer_ident { #(#variants),* }
+            });
+            (
+                quote!(#answer_ident),
+                quote!(|status, body| match status {
+                    #(#arms,)*
+                    _ => ::std::result::Result::Err(<::serde_json::Error as ::serde::de::Error>::custom("a success status the operation does not declare")),
+                }),
+            )
+        }
+    };
+    let path_lit = path.to_owned();
+
+    quote! {
+        #definitions
+        #[doc = #doc]
+        pub fn #fn_name(#(#args),*) -> crate::Call<#answer> {
+            let path = ::std::string::String::from(#path_lit);
+            #(#path_fills)*
+            #query_build
+            #header_build
+            #body_build
+            crate::Call::new(crate::Method::#method_ident, #id, path, query, headers, body, #decode)
+        }
+    }
+}
+
+fn rust_field(name: &str) -> syn::Ident {
+    let snake = name.replace(['[', ']', '-'], "_").to_snake_case();
+    match snake.as_str() {
+        "type" | "match" | "ref" | "move" | "in" | "as" | "fn" | "mod" | "use" | "where"
+        | "loop" => syn::Ident::new_raw(&snake, proc_macro2::Span::call_site()),
+        _ => format_ident!("{snake}"),
+    }
+}

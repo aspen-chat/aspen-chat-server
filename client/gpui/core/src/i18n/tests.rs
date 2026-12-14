@@ -1,0 +1,161 @@
+use super::*;
+
+#[derive(serde::Deserialize)]
+struct Case {
+    input: String,
+    output: String,
+}
+
+#[derive(serde::Deserialize)]
+struct Vectors {
+    accented: Vec<Case>,
+    mirrored: Vec<Case>,
+}
+
+/// The vectors write placeholders as the server does, `%{name}`; the catalogue's are `{name}`.
+fn ours(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("%{") {
+        out.push_str(&rest[..start]);
+        rest = &rest[start + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn pseudo_locales_pass_the_vectors_the_server_and_typescript_client_pass() {
+    let vectors: Vectors =
+        serde_json::from_str(include_str!("../../../../../spec/pseudo_locale_vectors.json"))
+            .unwrap();
+    assert!(!vectors.accented.is_empty() && !vectors.mirrored.is_empty());
+    for case in &vectors.accented {
+        assert_eq!(accented(&ours(&case.input)), ours(&case.output), "{}", case.input);
+    }
+    for case in &vectors.mirrored {
+        assert_eq!(mirrored(&ours(&case.input)), ours(&case.output), "{}", case.input);
+    }
+}
+
+#[test]
+fn pseudo_locales_change_only_text() {
+    assert_eq!(
+        accented("{count, plural, one {# vote} other {# votes}} for {name}"),
+        "[{count, plural, one {# ṽööţéé} other {# ṽööţééš}} ƒööŕ {name}]"
+    );
+    assert_eq!(
+        mirrored("{count, plural, one {# vote} other {# votes}}"),
+        "{count, plural, one {# \u{202e}vote\u{202c}} other {# \u{202e}votes\u{202c}}}"
+    );
+}
+
+#[test]
+fn parses_quoting_as_intl_messageformat_does() {
+    let text = |source: &str| {
+        let parsed = icu::parse(source).unwrap();
+        let mut out = Vec::new();
+        current()
+            .write(&parsed.elements, &[], None, true, &mut out)
+            .unwrap();
+        out
+    };
+    assert_eq!(text("it''s"), vec![Part::Text("it's".into())]);
+    assert_eq!(text("don't"), vec![Part::Text("don't".into())]);
+    assert_eq!(text("'{name}' is literal"), vec![Part::Text("{name} is literal".into())]);
+    assert_eq!(text("<token> stays"), vec![Part::Text("<token> stays".into())]);
+    assert!(icu::parse("{unclosed").is_err());
+    assert!(icu::parse("{n, plural, one {x}}").is_err(), "no other form");
+}
+
+#[test]
+fn formats_plurals_numbers_and_arguments() {
+    show(resolve("en", &[]));
+    let template = "{count, plural, =0 {none} one {# vote} other {# votes}} by {name}";
+    let parsed = icu::parse(template).unwrap();
+    let write = |count: f64| {
+        let mut out = Vec::new();
+        current()
+            .write(
+                &parsed.elements,
+                &[("count", Value::Number(count)), ("name", Value::text("Ada"))],
+                None,
+                true,
+                &mut out,
+            )
+            .unwrap();
+        out
+    };
+    assert_eq!(write(0.0), vec![Part::Text("none by Ada".into())]);
+    assert_eq!(write(1.0), vec![Part::Text("1 vote by Ada".into())]);
+    assert_eq!(write(1234.0), vec![Part::Text("1,234 votes by Ada".into())]);
+    assert_eq!(number(1_234_567), "1,234,567");
+}
+
+#[test]
+fn slots_are_left_for_the_caller() {
+    show(resolve("en", &[]));
+    let parsed = icu::parse("{who} reacted").unwrap();
+    let mut out = Vec::new();
+    current()
+        .write(&parsed.elements, &[("who", Value::Slot)], None, true, &mut out)
+        .unwrap();
+    assert_eq!(
+        out,
+        vec![Part::Slot("who".into()), Part::Text(" reacted".into())]
+    );
+}
+
+#[test]
+fn every_catalogue_string_parses_and_every_translation_keeps_englishs_arguments() {
+    let english = flatten(CATALOGUES[0].1);
+    assert!(english.len() > 1000, "the catalogue is read");
+    for (key, template) in &english {
+        icu::parse(template).unwrap_or_else(|e| panic!("{key}: {e:?}"));
+    }
+    for (tag, json) in &CATALOGUES[1..] {
+        for (key, template) in flatten(json) {
+            let Some(original) = english.get(key) else {
+                panic!("{tag}: {key} is not in English");
+            };
+            let mut ours = Vec::new();
+            icu::arguments(&icu::parse(&template).unwrap().elements, &mut ours);
+            let mut theirs = Vec::new();
+            icu::arguments(&icu::parse(original).unwrap().elements, &mut theirs);
+            ours.sort();
+            theirs.sort();
+            assert_eq!(ours, theirs, "{tag}: {key}");
+        }
+    }
+}
+
+#[test]
+fn resolves_languages_as_the_typescript_client_does() {
+    let platform = |tags: &[&str]| tags.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+    let r = resolve(AUTOMATIC, &platform(&["en-GB", "es"]));
+    assert_eq!((r.language, r.locale.as_str()), ("en", "en-GB"));
+    assert_eq!(r.languages, vec!["en-GB".to_owned(), "en".to_owned()]);
+    let r = resolve(AUTOMATIC, &platform(&["es-MX"]));
+    assert_eq!((r.language, r.locale.as_str()), ("es", "es-MX"));
+    let r = resolve(AUTOMATIC, &platform(&["fr"]));
+    assert_eq!(r.language, "en");
+    let r = resolve(MIRRORED, &platform(&["en-US"]));
+    assert_eq!(
+        (r.language, r.locale.as_str(), r.direction),
+        (MIRRORED, MIRRORED, Direction::RightToLeft)
+    );
+    // A pseudo-locale is only matched whole.
+    let r = resolve(AUTOMATIC, &platform(&["ar"]));
+    assert_eq!(r.language, "en");
+}
+
+#[test]
+fn generated_accessors_read_the_shown_catalogue() {
+    show(resolve(ACCENTED, &[]));
+    let accented_text = format(Key("auth.signIn.title"), &[]);
+    show(resolve("en", &[]));
+    let english_text = format(Key("auth.signIn.title"), &[]);
+    if !english_text.starts_with("auth.") {
+        assert_eq!(accented_text, accented(&english_text));
+    }
+}

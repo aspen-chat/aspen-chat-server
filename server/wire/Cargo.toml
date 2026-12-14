@@ -6,7 +6,7 @@ license = "MPL-2.0"
 description = "What the API server and its clients exchange: the message_gen records, request bodies, and server events, the IDs, and the types the records hold."
 
 [dependencies]
-aspen_locale = { version = "0.1.0", path = "../locale" }
+aspen_locale = { version = "0.1.0", path = "../locale", default-features = false }
 aspen_schema = { version = "0.1.0", path = "../schema", optional = true }
 bitflags = "2.13.2"
 clap = { version = "4.5.37", optional = true }

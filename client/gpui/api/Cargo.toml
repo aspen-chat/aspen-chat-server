@@ -1,0 +1,32 @@
+[package]
+name = "aspen_client_api"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The REST API as the GPUI client calls it, generated from openapi.yaml: aspen_wire's records and requests, the rest of the document's schemas, and a typed function per operation."
+
+[dependencies]
+aspen_wire = { path = "../../../server/wire" }
+chrono = { version = "0.4", features = ["serde"] }
+# `Option` fields that may be absent but not null, as typify writes them (Oxide, Apache-2.0).
+json-serde = "1.1"
+regress = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1.16.0", features = ["serde"] }
+
+[build-dependencies]
+aspen_wire = { path = "../../../server/wire" }
+heck = "0.5"
+prettyplease = "0.2"
+proc-macro2 = "1"
+quote = "1"
+schemars = "0.8"
+serde_json = "1"
+serde_yaml_ng = "0.10"
+syn = { version = "2", features = ["full", "parsing"] }
+typify = "0.11"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+uuid = { version = "1.16.0", features = ["js"] }

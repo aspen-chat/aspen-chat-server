@@ -46,7 +46,7 @@ pub struct PollWriteIn {
 
 /// One of the calling user's own write-ins: the poll and the answer's index. Sent only to the
 /// writer, since an anonymous poll's record does not say who wrote what.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OwnWriteIn {
     /// The poll written in on.
@@ -56,7 +56,7 @@ pub struct OwnWriteIn {
 }
 
 /// One of the calling user's own votes: the poll and the index of the answer voted for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PollVote {
     /// The poll voted on.
