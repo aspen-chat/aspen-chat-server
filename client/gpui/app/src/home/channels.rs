@@ -16,6 +16,7 @@ use super::rows::{RowKey, Rows, row_key};
 use super::{DragGhost, Home, with_menu};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
+use crate::manage::menus::{self, LevelOf};
 use crate::theme::ActiveTokens as _;
 use crate::unread::mark_unread;
 use aspen_client_core::channel_list::{
@@ -280,9 +281,11 @@ impl Home {
         ty: ChannelType,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let sync = self.sync.clone();
+        let io = self.io.clone();
         let label = tr::mute::options(name);
         let community = self.community;
-        move |popup, _, _| {
+        let name = name.to_owned();
+        move |popup, window, cx| {
             let markable = matches!(ty, ChannelType::Text | ChannelType::Plugin)
                 && sync.store().read_to_its_end(channel);
             let link = channel_url(
@@ -304,6 +307,10 @@ impl Home {
                             }),
                     )
                 })
+                .map(|popup| menus::channel_mute(popup, &sync, &io, channel, window, cx))
+                .map(|popup| {
+                    menus::notifications(popup, &sync, LevelOf::Channel(channel), window, cx)
+                })
                 .when_some(link, |popup, link| {
                     popup.item(
                         PopupMenuItem::new(tr::reports::copy_link())
@@ -317,6 +324,7 @@ impl Home {
                             }),
                     )
                 })
+                .map(|popup| menus::channel_management(popup, &sync, channel, &name, ty))
         }
     }
 
@@ -328,9 +336,12 @@ impl Home {
         name: &str,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let sync = self.sync.clone();
+        let io = self.io.clone();
+        let opened = self.opened.clone();
         let label = tr::mute::options(name);
         let community = self.community;
-        move |popup, _, cx| {
+        let name = name.to_owned();
+        move |popup, window, cx| {
             let (collapsed, channels, unread) = {
                 let store = sync.store();
                 let channels: Vec<ChannelId> = community
@@ -420,6 +431,26 @@ impl Home {
                             }),
                     )
                 })
+                .map(|popup| menus::category_mute(popup, &sync, &io, category, window, cx))
+                .when_some(community, |popup, community| {
+                    menus::notifications(
+                        popup,
+                        &sync,
+                        LevelOf::Category(category, community),
+                        window,
+                        cx,
+                    )
+                    .map(|popup| {
+                        menus::category_management(
+                            popup,
+                            &sync,
+                            community,
+                            category,
+                            &name,
+                            opened.clone(),
+                        )
+                    })
+                })
         }
     }
 
@@ -497,6 +528,9 @@ impl Home {
             .py_2()
             .overflow_y_scroll()
             .children(drawn)
+            .children(self.community.and_then(|community| {
+                crate::manage::add::add_button(&self.sync, community, self.opened.clone())
+            }))
             .into_any_element()
     }
 

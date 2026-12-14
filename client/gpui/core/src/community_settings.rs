@@ -3,6 +3,7 @@
 //! category leads with, how permissions are grouped, what a ban form asks for, and whom the
 //! caller may act on. The server checks every request itself; these only decide what to offer.
 
+use crate::i18n::tr;
 use crate::store::CommunityAccess;
 use aspen_wire::RoleId;
 use aspen_wire::message_enum::{Community, Role};
@@ -114,6 +115,97 @@ impl PermissionGroup {
             ],
             PermissionGroup::Voice => &[JoinVoice, Speak, ShareScreen, UseCamera, TransferFiles],
         }
+    }
+
+    /// Its heading.
+    pub fn name(self) -> String {
+        match self {
+            PermissionGroup::Community => tr::permission_groups::community(),
+            PermissionGroup::Members => tr::permission_groups::members(),
+            PermissionGroup::Moderation => tr::permission_groups::moderation(),
+            PermissionGroup::Text => tr::permission_groups::text(),
+            PermissionGroup::Voice => tr::permission_groups::voice(),
+        }
+    }
+}
+
+/// A permission's name, as people read it.
+pub fn permission_name(permission: Permission) -> String {
+    match permission {
+        Permission::ManageCommunity => tr::permission_names::manage_community::name(),
+        Permission::ManageChannels => tr::permission_names::manage_channels::name(),
+        Permission::ManageCategories => tr::permission_names::manage_categories::name(),
+        Permission::CreateInvites => tr::permission_names::create_invites::name(),
+        Permission::ManageInvites => tr::permission_names::manage_invites::name(),
+        Permission::ManageRoles => tr::permission_names::manage_roles::name(),
+        Permission::AssignRoles => tr::permission_names::assign_roles::name(),
+        Permission::RemoveMembers => tr::permission_names::remove_members::name(),
+        Permission::ManageMessages => tr::permission_names::manage_messages::name(),
+        Permission::PinMessages => tr::permission_names::pin_messages::name(),
+        Permission::ManageCalls => tr::permission_names::manage_calls::name(),
+        Permission::AddBots => tr::permission_names::add_bots::name(),
+        Permission::ManageCustomEmoji => tr::permission_names::manage_custom_emoji::name(),
+        Permission::BanMembers => tr::permission_names::ban_members::name(),
+        Permission::ChangeNickname => tr::permission_names::change_nickname::name(),
+        Permission::ManageNicknames => tr::permission_names::manage_nicknames::name(),
+        Permission::ManagePlugins => tr::permission_names::manage_plugins::name(),
+        Permission::ViewAllChannels => tr::permission_names::view_all_channels::name(),
+        Permission::ViewChannel => tr::permission_names::view_channel::name(),
+        Permission::SendMessages => tr::permission_names::send_messages::name(),
+        Permission::AttachFiles => tr::permission_names::attach_files::name(),
+        Permission::AddReactions => tr::permission_names::add_reactions::name(),
+        Permission::StartThreads => tr::permission_names::start_threads::name(),
+        Permission::SendInThreads => tr::permission_names::send_in_threads::name(),
+        Permission::CreatePolls => tr::permission_names::create_polls::name(),
+        Permission::JoinVoice => tr::permission_names::join_voice::name(),
+        Permission::Speak => tr::permission_names::speak::name(),
+        Permission::ShareScreen => tr::permission_names::share_screen::name(),
+        Permission::MentionMembers => tr::permission_names::mention_members::name(),
+        Permission::MentionRoles => tr::permission_names::mention_roles::name(),
+        Permission::MentionEveryone => tr::permission_names::mention_everyone::name(),
+        Permission::TransferFiles => tr::permission_names::transfer_files::name(),
+        Permission::UseCamera => tr::permission_names::use_camera::name(),
+        Permission::BypassChannelMana => tr::permission_names::bypass_channel_mana::name(),
+    }
+}
+
+/// What a permission lets its holder do, in a line.
+pub fn permission_hint(permission: Permission) -> String {
+    match permission {
+        Permission::ManageCommunity => tr::permission_names::manage_community::hint(),
+        Permission::ManageChannels => tr::permission_names::manage_channels::hint(),
+        Permission::ManageCategories => tr::permission_names::manage_categories::hint(),
+        Permission::CreateInvites => tr::permission_names::create_invites::hint(),
+        Permission::ManageInvites => tr::permission_names::manage_invites::hint(),
+        Permission::ManageRoles => tr::permission_names::manage_roles::hint(),
+        Permission::AssignRoles => tr::permission_names::assign_roles::hint(),
+        Permission::RemoveMembers => tr::permission_names::remove_members::hint(),
+        Permission::ManageMessages => tr::permission_names::manage_messages::hint(),
+        Permission::PinMessages => tr::permission_names::pin_messages::hint(),
+        Permission::ManageCalls => tr::permission_names::manage_calls::hint(),
+        Permission::AddBots => tr::permission_names::add_bots::hint(),
+        Permission::ManageCustomEmoji => tr::permission_names::manage_custom_emoji::hint(),
+        Permission::BanMembers => tr::permission_names::ban_members::hint(),
+        Permission::ChangeNickname => tr::permission_names::change_nickname::hint(),
+        Permission::ManageNicknames => tr::permission_names::manage_nicknames::hint(),
+        Permission::ManagePlugins => tr::permission_names::manage_plugins::hint(),
+        Permission::ViewAllChannels => tr::permission_names::view_all_channels::hint(),
+        Permission::ViewChannel => tr::permission_names::view_channel::hint(),
+        Permission::SendMessages => tr::permission_names::send_messages::hint(),
+        Permission::AttachFiles => tr::permission_names::attach_files::hint(),
+        Permission::AddReactions => tr::permission_names::add_reactions::hint(),
+        Permission::StartThreads => tr::permission_names::start_threads::hint(),
+        Permission::SendInThreads => tr::permission_names::send_in_threads::hint(),
+        Permission::CreatePolls => tr::permission_names::create_polls::hint(),
+        Permission::JoinVoice => tr::permission_names::join_voice::hint(),
+        Permission::Speak => tr::permission_names::speak::hint(),
+        Permission::ShareScreen => tr::permission_names::share_screen::hint(),
+        Permission::MentionMembers => tr::permission_names::mention_members::hint(),
+        Permission::MentionRoles => tr::permission_names::mention_roles::hint(),
+        Permission::MentionEveryone => tr::permission_names::mention_everyone::hint(),
+        Permission::TransferFiles => tr::permission_names::transfer_files::hint(),
+        Permission::UseCamera => tr::permission_names::use_camera::hint(),
+        Permission::BypassChannelMana => tr::permission_names::bypass_channel_mana::hint(),
     }
 }
 

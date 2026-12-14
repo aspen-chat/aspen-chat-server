@@ -15,6 +15,7 @@ mod gallery;
 mod home;
 pub mod icons;
 mod link_cards;
+mod manage;
 mod markdown;
 mod media;
 mod message_actions;

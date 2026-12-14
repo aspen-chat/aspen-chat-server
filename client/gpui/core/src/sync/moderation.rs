@@ -119,7 +119,7 @@ impl Sync {
             .client
             .call(ops::read_community_bulk_ban_candidates(&community, &query))
             .await?;
-        let included = std::mem::replace(&mut page.included, Included::default());
+        let included = std::mem::take(&mut page.included);
         self.write(|store| store.ingest(included, Some(since)));
         Ok(page)
     }
