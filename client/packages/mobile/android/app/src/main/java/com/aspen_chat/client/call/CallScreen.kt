@@ -197,8 +197,27 @@ class CallScreen(
             end(CallScreenFailure.FAILED)
             return
         }
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.TIRAMISU..Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startMirroring(capturer, width, height)
+        }
         followTurns()
         onStarted(videoTrack.id(), audioTrack?.id())
+    }
+
+    /**
+     * Makes the window manager start mirroring the screen into the capture's virtual display, which
+     * Android 13 and 14 leave to chance. There the window manager starts a projection's mirror only
+     * on a layout pass (`DisplayContent.updateRecording`) made after the projection's recording
+     * session is set, and the session is set only once the display exists, after the pass its
+     * creation asks for may already have run; nothing else asks for one until a window changes, so a
+     * screen whose windows hold still (the consent dialog already gone, a page that only redraws)
+     * gives the capture no frame at all, and the share never goes live. Android 15 starts the mirror
+     * as the session is set. A change of format to the same size hands the display its surface
+     * again (`VirtualDisplay.setSurface`, Android 12 and later), which asks the window manager for a
+     * pass; `startCapture` has returned, so the session is set by then.
+     */
+    private fun startMirroring(capturer: ScreenCapturerAndroid, width: Int, height: Int) {
+        capturer.changeCaptureFormat(width, height, FPS)
     }
 
     /**
