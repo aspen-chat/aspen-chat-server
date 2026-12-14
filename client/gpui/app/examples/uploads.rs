@@ -23,18 +23,12 @@ use aspen_wire::message_enum::{Attachment, Message};
 use aspen_wire::permissions::Permission;
 use aspen_wire::{AttachmentId, ChannelId};
 use futures::executor::block_on;
-use gpui_kit::test::{TestEventExt as _, TestQueryExt, TestWindowExt};
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
 use std::path::PathBuf;
 use std::time::Duration;
 use support::drive::{click_label, linger, save, settle, sign_in, type_into};
-
-/// Whether the step dropping files straight after typing runs. It fails on GPUI 0.3.0, whose
-/// `Window::dispatch_event` leaves the input modality as a key left it through a file drag, so
-/// nothing is hovered and the drop lands nowhere; the gpui fork's
-/// `PlatformInput::FileDrop(_) => InputModality::Mouse` arm turns it on.
-const DROP_AFTER_TYPING: bool = false;
 
 /// The deployment's default limit on a message's characters (`message_chars`).
 const MESSAGE_CHARS: usize = 10_000;
@@ -80,11 +74,8 @@ fn main() {
             point(composer.center().x, composer.origin.y - px(200.))
         })
         .unwrap();
-    // Stands in for the gpui fork's `PlatformInput::FileDrop(_) => InputModality::Mouse` in
-    // `Window::dispatch_event`: GPUI 0.3.0 hovers nothing while the last input was a key (sign-in
-    // pressed Enter), and a drag's own events leave that as it is. Taken out once the fork is in.
+    // Sign-in pressed Enter last: a drag over the window is hovered all the same.
     cx.update_window(window, |_, window, cx| {
-        window.pointer_move(over, None, cx);
         window.dispatch_event(
             PlatformInput::FileDrop(FileDropEvent::Entered {
                 position: over,
@@ -317,35 +308,28 @@ fn main() {
 
     // Files dragged in straight after typing are attached, the pointer having come no nearer than
     // the drag brings it, and what was typed stays.
-    if DROP_AFTER_TYPING {
-        type_into(&mut cx, window, &general, "Typed first");
-        cx.update_window(window, |_, window, cx| {
-            window.dispatch_event(
-                PlatformInput::FileDrop(FileDropEvent::Entered {
-                    position: over,
-                    paths: ExternalPaths(vec![notes.clone()].into()),
-                }),
-                cx,
-            );
-            window.dispatch_event(
-                PlatformInput::FileDrop(FileDropEvent::Submit { position: over }),
-                cx,
-            );
-        })
-        .unwrap();
-        wait_arrived(&mut cx, window, &["notes.txt"]);
-        assert_eq!(input_value(&mut cx, window, &general), "Typed first");
-        save(&mut cx, window, &directory, "dropped-after-typing");
-        click_label(&mut cx, window, &tr::remove_attachment("notes.txt"));
-        wait_tray_empty(&mut cx, window);
-        press(&mut cx, window, "ctrl-a");
-        press(&mut cx, window, "backspace");
-    } else {
-        println!(
-            "skipped: dropping files straight after typing, which needs the gpui fork's FileDrop \
-             modality (DROP_AFTER_TYPING)"
+    type_into(&mut cx, window, &general, "Typed first");
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_event(
+            PlatformInput::FileDrop(FileDropEvent::Entered {
+                position: over,
+                paths: ExternalPaths(vec![notes.clone()].into()),
+            }),
+            cx,
         );
-    }
+        window.dispatch_event(
+            PlatformInput::FileDrop(FileDropEvent::Submit { position: over }),
+            cx,
+        );
+    })
+    .unwrap();
+    wait_arrived(&mut cx, window, &["notes.txt"]);
+    assert_eq!(input_value(&mut cx, window, &general), "Typed first");
+    save(&mut cx, window, &directory, "dropped-after-typing");
+    click_label(&mut cx, window, &tr::remove_attachment("notes.txt"));
+    wait_tray_empty(&mut cx, window);
+    press(&mut cx, window, "ctrl-a");
+    press(&mut cx, window, "backspace");
 
     // Where the member may not attach files, the button is gone and a paste of a file says why.
     deny_attaching(&owner, seeded.channel);
