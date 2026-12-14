@@ -100,6 +100,42 @@ pub struct Unanswered {
 /// to the UI thread; the web build's uses `fetch`.
 pub trait Transport {
     fn send(&self, request: Request) -> LocalBoxFuture<'static, Result<Response, Unanswered>>;
+
+    /// Sends a file's bytes to storage: a `PUT` of `put.body` to `put.url` as `put.content_type`,
+    /// with no credentials and none of the client's headers, since the URL is signed for this one
+    /// upload. Calls `put.progress` on this thread with how many bytes have gone as they go, and
+    /// answers storage's status. Dropping the future stops the sending.
+    fn put_file(&self, put: FilePut) -> LocalBoxFuture<'static, Result<u16, Unanswered>>;
+}
+
+/// Where a file to upload is read from.
+#[derive(Clone)]
+pub enum FileBody {
+    /// Held in memory: a picture pasted, text attached as a file, a file a browser handed over.
+    Bytes(std::sync::Arc<[u8]>),
+    /// A file on this device's disk, read as it is sent, so a large one is never held whole.
+    #[cfg(not(target_family = "wasm"))]
+    Path(std::path::PathBuf),
+}
+
+impl std::fmt::Debug for FileBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FileBody::Bytes(bytes) => write!(f, "Bytes({} bytes)", bytes.len()),
+            #[cfg(not(target_family = "wasm"))]
+            FileBody::Path(path) => write!(f, "Path({})", path.display()),
+        }
+    }
+}
+
+/// One file's bytes on their way to storage ([`Transport::put_file`]).
+pub struct FilePut {
+    pub url: String,
+    pub content_type: String,
+    pub body: FileBody,
+    /// How many bytes `body` holds, which the URL is signed for exactly.
+    pub byte_size: u64,
+    pub progress: Box<dyn FnMut(u64)>,
 }
 
 /// What reading a file a deployment serves gave: as much of its body as was asked for.

@@ -11,9 +11,12 @@
 //! when the box goes. Others hear the caller is typing as the text changes, and that they
 //! stopped once it is empty, sent, or the box goes; a draft the box opens with is not typing.
 //! Sending posts the text as the server reads it (picks as references, an emoticon left at its
-//! end as its emoji), and empties the box once the deployment has the message, posted or held.
-//! Where the caller may not post, the box gives way to a note saying so; the typing line stays.
+//! end as its emoji), with the files in the tray above the box (`attaching`), and empties the box
+//! once the deployment has the message, posted or held. Where the caller may not post, the box
+//! gives way to a note saying so; the typing line stays.
 
+mod attaching;
+mod describe;
 mod emoticons;
 mod held;
 mod mana;
@@ -23,7 +26,9 @@ mod typing;
 
 use crate::failure::failure_text;
 use crate::foot::{CONTROL, FORM_PAD_BOTTOM, FORM_PAD_TOP};
+use crate::gallery::Gallery;
 use crate::icons::Icon;
+use crate::media::{Arrived, Media};
 use aspen_client_core::composer::drafts::{Draft, Drafts};
 use aspen_client_core::composer::picks::{PickedText, encode_picked, trim_picked};
 use aspen_client_core::composer::{LengthNote, message_length};
@@ -31,7 +36,7 @@ use aspen_client_core::i18n::{self, Direction, tr};
 use aspen_client_core::net::Runtime as _;
 use aspen_client_core::preferences::EMOTICON_EMOJI;
 use aspen_client_core::store::{HeldPlace, RecordStore, Topic};
-use aspen_client_core::sync::{Reply, Sync, Viewing};
+use aspen_client_core::sync::{Reply, Sync, UploadKey, Viewing};
 use aspen_client_io::Io;
 use aspen_client_markup::reply_preview::encode_custom_emoji;
 use aspen_wire::permissions::Permissions;
@@ -72,7 +77,15 @@ pub struct Composer {
     /// The draft's thread echo and scheduled time, carried while the box does not offer them.
     echo: bool,
     scheduled_for: Option<i64>,
+    /// The files the next message carries, in the order attached.
+    files: Vec<attaching::Pending>,
+    next_file: u64,
+    /// The box's pictures open over the window.
+    gallery: Option<Entity<Gallery>>,
     sending: bool,
+    /// Whether sending was asked for while a file's picture was measured, before its upload
+    /// began; it goes once every file has begun.
+    send_waiting: bool,
     /// Why the last send failed, shown until the next, or until the last of this place's held
     /// messages that failed is dealt with.
     error: Option<String>,
@@ -88,6 +101,8 @@ pub struct Composer {
     _typing: Viewing,
     _input_events: Subscription,
     _caret: Subscription,
+    _arrivals: Subscription,
+    _release: Subscription,
 }
 
 impl Composer {
@@ -147,7 +162,22 @@ impl Composer {
         let failures_seen = failures(&sync.store(), channel);
         let typing = sync.watch_typing(channel);
         let caret = draft.held.text.len();
-        Composer {
+        Media::install(&io, cx);
+        let arrivals = Media::global(cx).arrivals().clone();
+        let arrivals = cx.subscribe(&arrivals, |composer, _, Arrived(url), cx| {
+            if composer.shows_picture(url) {
+                cx.notify();
+            }
+        });
+        // A box that goes keeps its draft at once, its arrived files in it, and then lets go of
+        // its uploads; dropping it has no `App` to do so with.
+        let release = cx.on_release(|composer, cx| {
+            if composer.keep_soon.take().is_some() {
+                composer.keep();
+            }
+            composer.let_go_of_files(cx);
+        });
+        let mut composer = Composer {
             this: cx.entity().downgrade(),
             sync,
             io,
@@ -162,7 +192,11 @@ impl Composer {
             reply: draft.reply,
             echo: draft.echo,
             scheduled_for: draft.scheduled_for,
+            files: Vec::new(),
+            next_file: 0,
+            gallery: None,
             sending: false,
+            send_waiting: false,
             error: None,
             failures_seen,
             tagging: Tagging::default(),
@@ -172,7 +206,11 @@ impl Composer {
             _typing: typing,
             _input_events: input_events,
             _caret: caret_watch,
-        }
+            _arrivals: arrivals,
+            _release: release,
+        };
+        composer.files_of_draft(draft.attachments);
+        composer
     }
 
     /// Follows what the store changed: a refusal shown goes once the last of this place's held
@@ -188,6 +226,9 @@ impl Composer {
                 }
             }
             self.held.retain(&self.sync.store(), place);
+        }
+        if topics.contains(&Topic::Uploads) {
+            self.uploads_changed(cx);
         }
         cx.notify();
     }
@@ -309,7 +350,7 @@ impl Composer {
     fn draft(&self) -> Draft {
         Draft {
             held: self.written.clone(),
-            attachments: Vec::new(),
+            attachments: self.arrived_files(),
             echo: self.echo,
             reply: self.reply,
             scheduled_for: self.scheduled_for,
@@ -373,7 +414,7 @@ impl Composer {
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sending || self.written.text.trim().is_empty() {
+        if self.sending || (self.written.text.trim().is_empty() && !self.has_files_to_send()) {
             return;
         }
         let content = self.encoded(&self.sync.store());
@@ -383,17 +424,56 @@ impl Composer {
         {
             return;
         }
+        if self.files_starting() {
+            self.send_waiting = true;
+            return;
+        }
         self.sending = true;
         self.error = None;
         cx.notify();
         let (sync, channel, reply) = (self.sync.clone(), self.channel, self.reply);
+        let named = self.files_named();
+        let changes = self.unsaved_file_changes();
         cx.spawn_in(window, async move |composer, cx| {
-            let sent = sync.send_message(channel, content, reply).await;
+            // Files still on their way go with the message all the same, named by the
+            // attachments the deployment reserved for them: it holds the message until each has
+            // arrived. One that could not be reserved is left out, and shows as failed.
+            let mut attachments = Vec::new();
+            let mut awaiting: Vec<UploadKey> = Vec::new();
+            for file in named {
+                match file {
+                    attaching::Named::Arrived(attachment) => attachments.push(attachment),
+                    attaching::Named::Uploading(upload) => {
+                        if let Some(attachment) = sync.upload_reserved(upload).await {
+                            attachments.push(attachment);
+                            awaiting.push(upload);
+                        }
+                    }
+                }
+            }
+            // Handed over before the message is sent, not once it has been: the box may be gone
+            // by the time the deployment answers, and would let go of the uploads it still held.
+            let _ = composer.update(cx, |composer, _| composer.hand_over(&awaiting));
+            let mut sent = Ok(());
+            for (attachment, change) in changes {
+                if let Err(error) = sync.update_attachment(attachment, change).await {
+                    sent = Err(error);
+                    break;
+                }
+            }
+            let sent = match sent {
+                Ok(()) => sync
+                    .send_message(channel, content, attachments, reply)
+                    .await
+                    .map(|_| ()),
+                Err(error) => Err(error),
+            };
             let _ = composer.update_in(cx, |composer, window, cx| {
                 composer.sending = false;
                 match sent {
-                    Ok(_) => composer.clear(window, cx),
+                    Ok(()) => composer.clear(window, cx),
                     Err(error) => {
+                        composer.take_over(&awaiting, cx);
                         composer.error =
                             Some(failure_text(&error, composer.sync.client().base_url()));
                     }
@@ -415,6 +495,7 @@ impl Composer {
         self.reply = None;
         self.echo = false;
         self.scheduled_for = None;
+        self.clear_files(cx);
         self.keep_soon = None;
         if let Some(me) = self.me.as_deref() {
             self.drafts.write(me, &self.place(), None, self.io.now_ms());
@@ -573,9 +654,10 @@ impl Render for Composer {
         let length = message_length(&self.encoded(&store));
         let note = LengthNote::of(length, self.max_length());
         let can_send = !self.sending
-            && !self.written.text.trim().is_empty()
+            && (!self.written.text.trim().is_empty() || self.has_files_to_send())
             && !matches!(note, LengthNote::Over { .. });
         let reply_bar = self.reply_bar(&store, cx);
+        let attach_button = self.attach_button(&store, cx);
         let held = self.held_rows(&store, cx);
         let completions = self.completions(&store);
         drop(store);
@@ -588,6 +670,8 @@ impl Render for Composer {
             .unwrap_or_default();
         let open = completions.is_some();
         let empty = self.written.text.is_empty() && !self.input.read(cx).is_composing();
+        let tray = self.tray(cx);
+        let paste = self.this.clone();
         let theme = cx.theme();
         let form = v_flex()
             .px_4()
@@ -605,11 +689,14 @@ impl Render for Composer {
                     .child(error)
                     .test_support()
             }))
-            // The tray of files the next message carries goes here, above the box.
+            .children(tray)
             .child(
                 h_flex()
                     .items_end()
                     .gap_2()
+                    // The Attach a file button is an element of its own in the row; a narrow
+                    // screen's menu of the row's controls offers `Composer::pick_files` too.
+                    .children(attach_button)
                     .child(
                         div()
                             .id("message-box")
@@ -677,7 +764,14 @@ impl Render for Composer {
                             .child(
                                 Textarea::new(&self.input)
                                     .min_h(CONTROL)
-                                    .aria_label(placeholder.clone()),
+                                    .aria_label(placeholder.clone())
+                                    .on_paste(move |item, window, cx| {
+                                        paste
+                                            .update(cx, |composer, cx| {
+                                                composer.pasted(item, window, cx)
+                                            })
+                                            .unwrap_or(false)
+                                    }),
                             )
                             .when(empty, |field| {
                                 // The box's own placeholder would run past its end where it is too
@@ -700,16 +794,20 @@ impl Render for Composer {
                     .child(self.send_button(can_send, cx)),
             )
             .children(Self::length_note(note, cx));
-        v_flex().child(typing_line).child(form).into_any_element()
+        v_flex()
+            .child(typing_line)
+            .child(form)
+            // The gallery lies over the whole window, drawn after everything else.
+            .children(self.gallery.clone().map(|gallery| {
+                deferred(anchored().position(point(px(0.), px(0.))).child(gallery)).with_priority(1)
+            }))
+            .into_any_element()
     }
 }
 
 impl Drop for Composer {
-    /// The box going keeps its draft at once, and tells others the caller stopped typing.
+    /// The box going tells others the caller stopped typing.
     fn drop(&mut self) {
-        if self.keep_soon.take().is_some() {
-            self.keep();
-        }
         self.sync.stop_typing(self.channel);
     }
 }

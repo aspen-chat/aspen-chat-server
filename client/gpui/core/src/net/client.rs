@@ -226,6 +226,20 @@ impl Client {
         answer(&call, response)
     }
 
+    /// Sends a file's bytes to the URL storage signed for them ([`Transport::put_file`]),
+    /// answering storage's status. A URL not reached over HTTPS (`securely_reached`) is not
+    /// followed, and goes unanswered.
+    pub async fn put_file(&self, put: super::FilePut) -> Result<u16, super::Unanswered> {
+        let secure = url::Url::parse(&put.url)
+            .is_ok_and(|url| securely_reached(&url, self.0.loopback_plain_text));
+        if !secure {
+            return Err(super::Unanswered {
+                cause: format!("{} is not reached securely", put.url),
+            });
+        }
+        self.0.transport.put_file(put).await
+    }
+
     /// Signs in with a password. An account with two-factor sign-in on is not signed in yet:
     /// the outcome carries the ticket to finish with.
     pub async fn login(&self, username: &str, password: &str) -> Result<LoginOutcome, Error> {

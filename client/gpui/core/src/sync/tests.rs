@@ -1042,9 +1042,10 @@ fn a_message_held_on_sending_is_shown_held() {
         },
         vec![],
     );
-    let sent = h
-        .pool
-        .run_until(h.sync.send_message(channel_id(), "held".into(), None));
+    let sent = h.pool.run_until(
+        h.sync
+            .send_message(channel_id(), "held".into(), Vec::new(), None),
+    );
     assert!(matches!(sent, Ok(Sent::Held(_))));
     let held = h
         .sync
@@ -1903,3 +1904,5 @@ fn a_plugin_s_events_reach_each_listener_until_it_stops_listening() {
     assert_eq!(second.borrow().len(), 1);
     drop(listening);
 }
+
+mod uploads;

@@ -8,7 +8,7 @@ use aspen_client_api::{CommunityInclude, HeldMessage, Included, MessageInclude, 
 use aspen_wire::message_enum::request::MessageCreateRequest;
 use aspen_wire::message_enum::server_event::{ReactEvent, ServerEvent};
 use aspen_wire::message_enum::{Message, User};
-use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
+use aspen_wire::{AttachmentId, ChannelId, CommunityId, MessageId, UserId};
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
 use std::time::Duration;
@@ -634,21 +634,29 @@ impl Sync {
         }
     }
 
-    /// Posts a message. The deployment may hold it rather than post it (`Sent::Held`).
+    /// Posts a message with the files `attachments` names, which may still be uploading. The
+    /// deployment may hold it rather than post it (`Sent::Held`).
     pub async fn send_message(
         &self,
         channel: ChannelId,
         content: String,
+        attachments: Vec<AttachmentId>,
         reply: Option<Reply>,
     ) -> Result<Sent, Error> {
+        // Files still on their way (`uploads`) are waited for: the deployment holds the message
+        // until each has arrived. Only a message that names one says so, which a deployment
+        // that predates waiting does not know.
+        let await_uploads = attachments
+            .iter()
+            .any(|attachment| self.upload_of(*attachment).is_some());
         let request = MessageCreateRequest {
             content,
-            attachments: Vec::new(),
+            attachments,
             reply_to: reply.map(|reply| reply.to),
             tag_replied: reply.map(|reply| reply.tag),
             echo_to_parent: None,
             may_hold: Some(true),
-            await_uploads: None,
+            await_uploads: await_uploads.then_some(true),
         };
         self.post_message(channel, &request).await
     }

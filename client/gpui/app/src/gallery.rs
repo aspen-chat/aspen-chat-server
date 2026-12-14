@@ -330,14 +330,18 @@ impl Render for Gallery {
                                 h_flex()
                                     .gap_2()
                                     .occlude()
-                                    .child(
-                                        control(
-                                            "gallery-open",
-                                            Icon::ArrowSquareOut,
-                                            tr::gallery::open(),
+                                    // A picture on this device, not yet sent, has no address
+                                    // to open elsewhere.
+                                    .when(!Media::is_local(&original), |controls| {
+                                        controls.child(
+                                            control(
+                                                "gallery-open",
+                                                Icon::ArrowSquareOut,
+                                                tr::gallery::open(),
+                                            )
+                                            .on_click(move |_, _, cx| cx.open_url(&original)),
                                         )
-                                        .on_click(move |_, _, cx| cx.open_url(&original)),
-                                    )
+                                    })
                                     .child(
                                         control("gallery-close", Icon::X, tr::gallery::close())
                                             .on_click(cx.listener(|gallery, _, window, cx| {

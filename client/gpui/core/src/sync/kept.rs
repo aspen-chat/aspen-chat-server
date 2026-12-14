@@ -325,6 +325,7 @@ impl Sync {
     /// for. It is let go at once; `heldMessageCancelled` tells the caller's other apps. One the
     /// deployment no longer holds was posted, or dropped, meanwhile, which its own event tells.
     pub async fn cancel_held(&self, held: HeldMessageId) -> Result<(), Error> {
+        self.cancelling(held);
         match self.0.client.call(ops::cancel_held_message(&held)).await {
             Ok(()) => {}
             Err(error) if not_found(&error) => {}
@@ -338,6 +339,7 @@ impl Sync {
     /// `heldMessageCancelled` tells the caller's other apps. One the deployment no longer holds
     /// was posted, or dropped, meanwhile, which its own event tells.
     pub async fn delete_scheduled(&self, scheduled: HeldMessageId) -> Result<(), Error> {
+        self.cancelling(scheduled);
         match self
             .0
             .client

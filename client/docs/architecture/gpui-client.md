@@ -210,6 +210,53 @@ that the TypeScript client also names are not handed over.
 The drivers `--example browser`, `--example player`, and `--example plugin_view` show a test page, a
 provider's player, and the calendar plugin's view headlessly; each says how to run it.
 
+## Attaching files
+
+An upload belongs to the session, not to the message box, as
+[Sending while files upload](sending-while-uploading.md) describes: `core::sync`'s uploads reserve
+an attachment, send its bytes to storage (`io`'s `put_file`, streamed from the file natively and
+from memory on the web), confirm it, and keep a failure with its cause until it is retried or
+discarded. `upload_reserved` and `upload_settled` answer once an upload has its attachment id and
+once its record is here, since the notes a view is given of the store come coalesced and may skip an
+upload's states between two of them.
+
+The box (`app/src/composer/attaching.rs`) holds its files in a tray above itself and owns their
+uploads until it sends them. It decides what the TypeScript `Composer.tsx` decides, ported rather
+than shared:
+
+- Files come from the attach button (the system picker natively, through GPUI's `prompt_for_paths`,
+  and a hidden file input on the web), a paste, and files dropped anywhere on the conversation,
+  under a veil while they are dragged over it. Each is refused where the caller lacks Attach files,
+  and the tray holds at most `limits.messageAttachments`.
+- `core::composer::transferred` names pasted files and decides when the text pasted with them only
+  names them; pasted text that would carry the message past `messageChars` is attached as
+  `message.txt`.
+- A picture is measured from its header before it is reserved, and drawn in the tray, the gallery,
+  and the description dialog from its own bytes, which `app::media` holds under an address of its
+  own (`Media::hold_local`) and decodes as it decodes any other picture.
+- A description or spoiler mark is given as soon as the attachment is reserved, and again before the
+  message is sent. Sending waits only for each file's reservation, then hands the uploads to the
+  session and names them with `awaitUploads`; a refused message takes them back into the box.
+- The draft keeps the files that have arrived; one still uploading when the box goes is discarded.
+- A message sent before its files arrived is drawn under the newest message, faded, until it is
+  posted (`app/src/conversation/unsent.rs`): its files on their way from here with their progress,
+  from another device, or arrived; the first failure, Try again for files whose bytes are held, and
+  Delete, which cancels it and stops its files.
+
+What differs from the TypeScript client:
+
+- **The clipboard.** GPUI reads images and file paths from the clipboard on macOS and Windows; on
+  Linux it reads neither from X11 and no paths from Wayland, and the web build has no clipboard
+  hook, so pasting files there is the browser's to give and it gives none.
+- **Dragged text** is not given to the box: GPUI delivers only dragged files.
+- **The web build** reads a chosen file whole into memory before it uploads it.
+- **Unsent messages** cannot yet be taken back into the box (Edit), are drawn at full strength only
+  at more contrast (GPUI reports no forced colours), and their failures raise no toast.
+
+`app/examples/uploads.rs` drops, pastes, describes, and sends files headlessly against a deployment,
+checks that the message names them and that storage holds their bytes, and saves a screen of each
+state.
+
 ## Forks
 
 Four crates are built from copies under `client/gpui/forks/`. Three are put in place of the
