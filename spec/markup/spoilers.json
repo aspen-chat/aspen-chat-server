@@ -1,0 +1,989 @@
+{
+  "description": "What a message's spoilers hide when it is written out, and which links they hold. Each vector's `content` is a message body; `masked` is the TypeScript client's `maskSpoilers(content, \"[spoiler]\")` (each spoiler written as that word, the rest as written), and `links` is `spoileredLinks(content)` sorted by code unit (every link a spoiler holds, as a WHATWG URL serializes it). The TypeScript client (`client/packages/app/src/features/messages/markupVectors.test.ts`) writes `masked` and `links` from its own answers when run with `ASPEN_WRITE_MARKUP_VECTORS=1`, and checks them otherwise; the GPUI client's `aspen_client_markup` (`client/gpui/markup/tests/vectors.rs`) checks its own against them.",
+  "vectors": [
+    {
+      "name": "a spoiler of strong text beside emphasis",
+      "content": "the killer is ||**the butler**|| _obviously_",
+      "masked": "the killer is [spoiler] _obviously_",
+      "links": []
+    },
+    {
+      "name": "both spellings, nested in strong text and a heading",
+      "content": ">!one!< and **a ||two|| b**\n\n# ||three||",
+      "masked": "[spoiler] and **a [spoiler] b**\n\n# [spoiler]",
+      "links": []
+    },
+    {
+      "name": "two spoilers touching",
+      "content": "||a||||b||",
+      "masked": "[spoiler][spoiler]",
+      "links": []
+    },
+    {
+      "name": "a spoiler holding code and markup",
+      "content": "a || `code` **b** || c",
+      "masked": "a [spoiler] c",
+      "links": []
+    },
+    {
+      "name": "markers in code",
+      "content": "`||a||`\n\n```\n||b||\n```",
+      "masked": "`||a||`\n\n```\n||b||\n```",
+      "links": []
+    },
+    {
+      "name": "plain",
+      "content": "plain",
+      "masked": "plain",
+      "links": []
+    },
+    {
+      "name": "a lone pair of pipes",
+      "content": "a || b",
+      "masked": "a || b",
+      "links": []
+    },
+    {
+      "name": "markers holding white space",
+      "content": "|| || and ||||",
+      "masked": "|| || and ||||",
+      "links": []
+    },
+    {
+      "name": "a quote's own marker",
+      "content": "> !a b",
+      "masked": "> !a b",
+      "links": []
+    },
+    {
+      "name": "an escaped pipe and an entity",
+      "content": "a\\|b &amp; c",
+      "masked": "a\\|b &amp; c",
+      "links": []
+    },
+    {
+      "name": "escaped pipes",
+      "content": "\\|\\|a\\|\\| b",
+      "masked": "\\|\\|a\\|\\| b",
+      "links": []
+    },
+    {
+      "name": "pipes written as references",
+      "content": "&#124;&vert;a|&#x7c; b",
+      "masked": "&#124;&vert;a|&#x7c; b",
+      "links": []
+    },
+    {
+      "name": "reddit markers written as references and escaped",
+      "content": "&gt;!a!&lt; and \\>!b!<",
+      "masked": "&gt;!a!&lt; and \\>!b!<",
+      "links": []
+    },
+    {
+      "name": "an empty body",
+      "content": "",
+      "masked": "",
+      "links": []
+    },
+    {
+      "name": "after markers holding nothing",
+      "content": "||||secret|| and || || ||real||",
+      "masked": "||[spoiler] and || || [spoiler]",
+      "links": []
+    },
+    {
+      "name": "across a quote's lines",
+      "content": "x\n\n> !a\n> b!< c",
+      "masked": "x\n\n[spoiler] c",
+      "links": []
+    },
+    {
+      "name": "in a table cell of escaped pipes",
+      "content": "| a |\n|---|\n| \\|\\|x\\|\\| y |",
+      "masked": "| a |\n|---|\n| [spoiler] y |",
+      "links": []
+    },
+    {
+      "name": "escapes beside a spoiler",
+      "content": "1 \\* 2 ||a|| 3 \\* 4\n\n5 \\* 6",
+      "masked": "1 * 2 [spoiler] 3 * 4\n\n5 \\* 6",
+      "links": []
+    },
+    {
+      "name": "around an address",
+      "content": "see ||https://example.org|| now",
+      "masked": "see [spoiler] now",
+      "links": ["https://example.org/"]
+    },
+    {
+      "name": "inside a named link's text",
+      "content": "[||named||](https://named.example)",
+      "masked": "[[spoiler]](https://named.example)",
+      "links": []
+    },
+    {
+      "name": "inside a definition's title",
+      "content": "[x]: https://x.example \"||s||\"",
+      "masked": "[x]: https://x.example \"[spoiler]\"",
+      "links": []
+    },
+    {
+      "name": "quoted too deeply",
+      "content": ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>||a||",
+      "masked": ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>||a||",
+      "links": []
+    },
+    {
+      "name": "an address in one spoiler and one outside",
+      "content": "see ||https://aspen.example|| and https://open.example",
+      "masked": "see [spoiler] and https://open.example",
+      "links": ["https://aspen.example/"]
+    },
+    {
+      "name": "a bare domain in a reddit spoiler",
+      "content": ">!**twist** at github.io/pages!<",
+      "masked": "[spoiler]",
+      "links": ["https://github.io/pages"]
+    },
+    {
+      "name": "an autolink in a spoiler",
+      "content": "||<https://auto.example/a?b=1>||",
+      "masked": "[spoiler]",
+      "links": ["https://auto.example/a?b=1"]
+    },
+    {
+      "name": "a www address in a spoiler",
+      "content": "||www.example.org/x||",
+      "masked": "[spoiler]",
+      "links": ["https://www.example.org/x"]
+    },
+    {
+      "name": "a lone address",
+      "content": "https://aspen.example",
+      "masked": "https://aspen.example",
+      "links": []
+    },
+    {
+      "name": "a spoiler with no link",
+      "content": "||no link here||",
+      "masked": "[spoiler]",
+      "links": []
+    },
+    {
+      "name": "an address in code",
+      "content": "`||https://code.example||`",
+      "masked": "`||https://code.example||`",
+      "links": []
+    },
+    {
+      "name": "an unclosed spoiler before an address",
+      "content": "a || b https://aspen.example",
+      "masked": "a || b https://aspen.example",
+      "links": []
+    },
+    {
+      "name": "an upper case host in a spoiler",
+      "content": "||https://Aspen.Example/A||",
+      "masked": "[spoiler]",
+      "links": ["https://aspen.example/A"]
+    },
+    {
+      "name": "an address in a spoiler in a list",
+      "content": "- ||https://list.example/a||\n- b",
+      "masked": "- [spoiler]\n- b",
+      "links": ["https://list.example/a"]
+    },
+    {
+      "name": "an address and an email in a spoiler",
+      "content": "||mail a@b.example at https://x.example/?q=1#f||",
+      "masked": "[spoiler]",
+      "links": ["https://x.example/?q=1#f", "mailto:a@b.example"]
+    },
+    {
+      "name": "the same address twice",
+      "content": "||https://twice.example|| ||https://twice.example/||",
+      "masked": "[spoiler] [spoiler]",
+      "links": ["https://twice.example/"]
+    },
+    {
+      "name": "an address with an internationalized host",
+      "content": "||https://bücher.example/straße||",
+      "masked": "[spoiler]",
+      "links": ["https://xn--bcher-kva.example/stra%C3%9Fe"]
+    },
+    {
+      "name": "an indented quote spoiler after text",
+      "content": "a\n\n   >!b!<\n\nc",
+      "masked": "a\n\n   [spoiler]\n\nc",
+      "links": []
+    },
+    {
+      "name": "an indented definition's title",
+      "content": "  [x]: https://x.example \"||s||\"",
+      "masked": "  [x]: https://x.example \"[spoiler]\"",
+      "links": []
+    },
+    {
+      "name": "an indented list",
+      "content": "  - ||a||\n  - b",
+      "masked": "  - [spoiler]\n  - b",
+      "links": []
+    },
+    {
+      "name": "a nested list indented past its parent's content",
+      "content": "- a\n\n   - ||b||",
+      "masked": "- a\n\n   - [spoiler]",
+      "links": []
+    },
+    {
+      "name": "indented pipes of a spoiler that make no table",
+      "content": "  | ||a|| |\n  |---|",
+      "masked": "  | [spoiler] |\n|---|",
+      "links": []
+    },
+    {
+      "name": "an indented table with a spoiler in a cell",
+      "content": "  | \\|\\|a\\|\\| | b |\n  |---|---|\n  | c | \\|\\|d\\|\\| |",
+      "masked": "  | [spoiler] | b |\n  |---|---|\n  | c | [spoiler] |",
+      "links": []
+    },
+    {
+      "name": "indented pipes without edges that make no table",
+      "content": "  ||a|| | b\n  --|--\n  c | ||d||",
+      "masked": "  [spoiler] | b\n--|--\nc | [spoiler]",
+      "links": []
+    },
+    {
+      "name": "an indented table without edge pipes",
+      "content": "  \\|\\|a\\|\\| | b\n  --|--\n  c | \\|\\|d\\|\\|",
+      "masked": "  [spoiler] | b\n  --|--\n  c | [spoiler]",
+      "links": []
+    },
+    {
+      "name": "a footnote holding a spoiler",
+      "content": "[^1]: ||a||\n\nb[^1]",
+      "masked": "[^1]: [spoiler]\n\nb[^1]",
+      "links": []
+    },
+    {
+      "name": "an indented footnote holding a spoiler",
+      "content": " [^1]: ||a||\n\nb[^1]",
+      "masked": " [^1]: [spoiler]\n\nb[^1]",
+      "links": []
+    },
+    {
+      "name": "an indented fence before a spoiler",
+      "content": "  ```\n  ||x||\n  ```\n||y||",
+      "masked": "  ```\n  ||x||\n  ```\n[spoiler]",
+      "links": []
+    },
+    {
+      "name": "an indented heading",
+      "content": "  # ||h||",
+      "masked": "  # [spoiler]",
+      "links": []
+    },
+    {
+      "name": "a paragraph after a blank line of spaces",
+      "content": "  \n  ||a||",
+      "masked": "  \n  [spoiler]",
+      "links": []
+    },
+    {
+      "name": "a heading after a tab in a quote",
+      "content": ">\t# ||h||",
+      "masked": ">\t# [spoiler]",
+      "links": []
+    },
+    {
+      "name": "an indented code block beside a spoiler",
+      "content": "    ||x||\n\n||y||",
+      "masked": "    ||x||\n\n[spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Discord's markers",
+      "content": "the killer is ||the butler|| obviously",
+      "masked": "the killer is [spoiler] obviously",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's markers",
+      "content": ">!hidden!< and >!also hidden!<",
+      "masked": "[spoiler] and [spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's markers in a line",
+      "content": "it was >!the cook!< all along",
+      "masked": "it was [spoiler] all along",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: both spellings",
+      "content": "||one|| and >!two!<",
+      "masked": "[spoiler] and [spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: markup inside a spoiler",
+      "content": "the killer is ||**the butler**|| obviously",
+      "masked": "the killer is [spoiler] obviously",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler across markup",
+      "content": "a ||b **c** d|| e",
+      "masked": "a [spoiler] e",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler inside markup",
+      "content": "**a ||b|| c**",
+      "masked": "**a [spoiler] c**",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: markers on either side of emphasis's edge",
+      "content": "*||a*||",
+      "masked": "*||a*||",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: code inside a spoiler",
+      "content": "a || `code` || b",
+      "masked": "a [spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a marker in a code span",
+      "content": "`||a||` b ||c||",
+      "masked": "`||a||` b [spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a marker in a fenced block",
+      "content": "```\n||a||\n```\n\n||b||",
+      "masked": "```\n||a||\n```\n\n[spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a marker in an indented block",
+      "content": "a\n\n    ||b||",
+      "masked": "a\n\n    ||b||",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler closed in a code span",
+      "content": "||a `b||` c",
+      "masked": "||a `b||` c",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: no opening marker",
+      "content": "a !< b",
+      "masked": "a !< b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: nothing between the markers",
+      "content": "||||",
+      "masked": "||||",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: blank between the markers",
+      "content": "a || || b",
+      "masked": "a || || b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a no-break space between the markers",
+      "content": "|| ||",
+      "masked": "|| ||",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler after markers with nothing between them",
+      "content": "||||secret||",
+      "masked": "||[spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler after markers with only blank text between them",
+      "content": "|| || then ||real||",
+      "masked": "|| || then [spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: three pipes each side",
+      "content": "|||a|||",
+      "masked": "[spoiler]|",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler across lines",
+      "content": "||one\ntwo||",
+      "masked": "[spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler across a hard break",
+      "content": "||one  \ntwo||",
+      "masked": "[spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: nothing but a hard break between the markers",
+      "content": "||\\\n||",
+      "masked": "[spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: markers in two paragraphs",
+      "content": "||one\n\ntwo||",
+      "masked": "||one\n\ntwo||",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: an escaped backslash before the marker",
+      "content": "\\\\||a|| b",
+      "masked": "\\[spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler in a spoiler",
+      "content": "||a **||b||** c||",
+      "masked": "[spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a named link in a spoiler",
+      "content": "||[a](https://x.example)|| b",
+      "masked": "[spoiler] b",
+      "links": ["https://x.example/"]
+    },
+    {
+      "name": "spoiler vector: a picture's text",
+      "content": "![||a||](https://x.example/p.png)",
+      "masked": "![[spoiler]](https://x.example/p.png)",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: an autolink in a spoiler",
+      "content": "||<https://auto.example/a>|| b",
+      "masked": "[spoiler] b",
+      "links": ["https://auto.example/a"]
+    },
+    {
+      "name": "spoiler vector: an email address in a spoiler",
+      "content": "||a@b.example|| c",
+      "masked": "[spoiler] c",
+      "links": ["mailto:a@b.example"]
+    },
+    {
+      "name": "spoiler vector: a heading",
+      "content": "# ||a|| b",
+      "masked": "# [spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a list item across lines",
+      "content": "- ||a\n  b||\n- c",
+      "masked": "- [spoiler]\n- c",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a list item's text around code",
+      "content": "- ||a\n  ```\n  x\n  ```\n  b||",
+      "masked": "- ||a\n  ```\n  x\n  ```\n  b||",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a table cell",
+      "content": "| a | b |\n|---|---|\n| \\|\\|x\\|\\| y | z |",
+      "masked": "| a | b |\n|---|---|\n| [spoiler] y | z |",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: strikethrough",
+      "content": "~~||a||~~ ||~~b~~||",
+      "masked": "~~[spoiler]~~ [spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: inline HTML in a spoiler",
+      "content": "||a <b>c</b>|| d",
+      "masked": "[spoiler] d",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler in a quote",
+      "content": "> a\n> ||b|| c",
+      "masked": "> a\n[spoiler] c",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a quote that is a spoiler",
+      "content": ">!a!< b",
+      "masked": "[spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a quote that is a spoiler, spaced",
+      "content": "  > !a!< b",
+      "masked": "  [spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a quote that is a spoiler across lines",
+      "content": ">!a\n>b!< c",
+      "masked": "[spoiler] c",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a quote in a quote that is a spoiler",
+      "content": "> >!a!< b",
+      "masked": "> [spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a quote that would be a blank spoiler",
+      "content": ">! !<",
+      "masked": ">! !<",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a quote that is a spoiler, then a paragraph of it",
+      "content": ">!a!<\n>\n> b ||c||",
+      "masked": "[spoiler]\n>\n> b [spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's marker opens first",
+      "content": ">!a || b!< c ||",
+      "masked": "[spoiler] c ||",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Discord's marker opens first",
+      "content": "||a >!b|| c!<",
+      "masked": "[spoiler] c!<",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler of another script",
+      "content": "||秘密|| 🌲",
+      "masked": "[spoiler] 🌲",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler across a Windows line break",
+      "content": "||a\r\nb||",
+      "masked": "[spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a tag and an emoji in a spoiler",
+      "content": "||<@0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b> <:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b>|| x",
+      "masked": "[spoiler] x",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: nested as deep as is drawn",
+      "content": "*a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a `||a||` a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a*",
+      "masked": "*a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a `||a||` a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a*",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: nested deeper than is drawn",
+      "content": "*a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a `||a||` a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a*",
+      "masked": "*a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a *a _a `[spoiler]` a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a* a_ a*",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a heading underlined",
+      "content": "||a||\n===",
+      "masked": "[spoiler]\n===",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a marker in a block of HTML",
+      "content": "<div>\n||a||\n</div>\n\n||b||",
+      "masked": "<div>\n||a||\n</div>\n\n[spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a www address in a spoiler",
+      "content": "||www.example.org/x|| y",
+      "masked": "[spoiler] y",
+      "links": ["https://www.example.org/x"]
+    },
+    {
+      "name": "spoiler vector: a list in a list",
+      "content": "1. a\n   - ||b||\n   - c ||d\n     e||",
+      "masked": "1. a\n   - [spoiler]\n   - c [spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a list with blank lines",
+      "content": "- ||a||\n\n- b",
+      "masked": "- [spoiler]\n\n- b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's markers written as character references",
+      "content": "&gt;!a!&lt; b",
+      "masked": "&gt;!a!&lt; b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler closed inside a named link",
+      "content": "||[a||](https://x.example)",
+      "masked": "[spoiler]](https://x.example)",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: code spans of two backticks",
+      "content": "``||a||`` ||b ``c`` d||",
+      "masked": "``||a||`` [spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: markers in an autolink's address",
+      "content": "<https://a.example/||x||>",
+      "masked": "<https://a.example/[spoiler]>",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler across a line ending in a space",
+      "content": "||a \n b||",
+      "masked": "[spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a tab between the markers, then a spoiler",
+      "content": "||\t||a||",
+      "masked": "||\t||a||",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a marker in an HTML comment in a spoiler",
+      "content": "||a <!-- || --> b||",
+      "masked": "[spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a quote's spoiler across a line with no >",
+      "content": "> ||a\nb||",
+      "masked": "> [spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a quote that is a spoiler, then a line with no >",
+      "content": ">!a!<\nb",
+      "masked": "[spoiler]\nb",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: markers in two quotes",
+      "content": "> !a\n\n> b!<",
+      "masked": "> !a\n\n> b!<",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a heading closed",
+      "content": "## ||a|| ##",
+      "masked": "## [spoiler] ##",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a reference link's text",
+      "content": "[||a||][x]\n\n[x]: /u",
+      "masked": "[[spoiler]][x]\n\n[x]: /u",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: underscores for emphasis",
+      "content": "__||a||__ _||b||_",
+      "masked": "__[spoiler]__ _[spoiler]_",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: an email address between spoilers",
+      "content": "||a|| x@y.example ||b||",
+      "masked": "[spoiler] x@y.example [spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a spoiler between angle brackets",
+      "content": "a <b ||c|| d> e",
+      "masked": "a <b [spoiler] d> e",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's markers in an indented block",
+      "content": "    >!a!<",
+      "masked": "    >!a!<",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a quote that is a spoiler in a list item",
+      "content": "- >!a!< b",
+      "masked": "- [spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a quote whose ! is escaped",
+      "content": ">\\!a!<",
+      "masked": ">\\!a!<",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a zero width space between the markers",
+      "content": "||​||",
+      "masked": "[spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a byte order mark between the markers",
+      "content": "||﻿||",
+      "masked": "||﻿||",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a next line character between the markers",
+      "content": "||||",
+      "masked": "[spoiler]",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: several blank pairs before a spoiler",
+      "content": "|| || ||\t|| ||real|| after",
+      "masked": "|| || ||\t|| [spoiler] after",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: several empty pairs before a spoiler",
+      "content": "||||||||a|| b",
+      "masked": "||||||[spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: an odd run of pipes before a spoiler",
+      "content": "|||||a|| b",
+      "masked": "||[spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a run of pipes",
+      "content": "a ||||||||||| b",
+      "masked": "a ||||||||||| b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: blank and empty pairs, then nothing closed",
+      "content": "|| |||| || a",
+      "masked": "|| |||| || a",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's markers with nothing between them, then a spoiler",
+      "content": ">!!<>!a!< b",
+      "masked": ">!!<[spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's markers with only blank text between them, then a spoiler",
+      "content": "x >! !< >!a!< b",
+      "masked": "x >! !< [spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: an opener nothing closes, then the other spelling",
+      "content": "|| >!a!< b",
+      "masked": "|| [spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a blank pair, then the other spelling",
+      "content": "|| || >!a!< b",
+      "masked": "|| || [spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's blank pair, then Discord's spoiler",
+      "content": "x >! !< ||a|| b",
+      "masked": "x >! !< [spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: an opener after a blank pair closed in later text",
+      "content": "|| || ||a **b** c|| d",
+      "masked": "|| || [spoiler] d",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: an opener after an empty pair closed in later text",
+      "content": "||||a **b** c|| d",
+      "masked": "||[spoiler] d",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: an escaped opener with a plain closer",
+      "content": "\\|\\|a|| b",
+      "masked": "\\|\\|a|| b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: an escaped opener, then a plain pair",
+      "content": "\\|\\|a|| b ||c||",
+      "masked": "||a[spoiler]c||",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a plain opener with an escaped closer",
+      "content": "||a\\|\\| b",
+      "masked": "||a\\|\\| b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a plain opener past an escaped closer to a plain one",
+      "content": "||a\\|\\| b|| c",
+      "masked": "[spoiler] c",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: one pipe of the opener escaped",
+      "content": "\\|||a|| b",
+      "masked": "|[spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: one pipe of the closer escaped",
+      "content": "||a|\\| b",
+      "masked": "||a|\\| b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: escaped pipes inside a spoiler",
+      "content": "||a \\|\\| b|| c",
+      "masked": "[spoiler] c",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a pipe written as a character reference beside a plain one",
+      "content": "&#124;|a|| b",
+      "masked": "&#124;|a|| b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's opener escaped",
+      "content": "\\>!a!< b",
+      "masked": "\\>!a!< b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's opener escaped at its !",
+      "content": "x >\\!a!< b",
+      "masked": "x >\\!a!< b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's closer escaped",
+      "content": ">!a\\!< b",
+      "masked": ">!a\\!< b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's closer escaped at its <",
+      "content": "x >!a!\\< b",
+      "masked": "x >!a!\\< b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's ! written as a character reference",
+      "content": "x >&excl;a!< b",
+      "masked": "x >&excl;a!< b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: escaped pipes in emphasis",
+      "content": "*\\|\\|a\\|\\|* b",
+      "masked": "*\\|\\|a\\|\\|* b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: escaped pipes in a heading",
+      "content": "# \\|\\|a\\|\\|",
+      "masked": "# \\|\\|a\\|\\|",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: escaped pipes before a bare address",
+      "content": "\\|\\|a\\|\\| https://example.org/x b@c.example",
+      "masked": "\\|\\|a\\|\\| https://example.org/x b@c.example",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: escaped pipes in a named link's text",
+      "content": "[\\|\\|a\\|\\|](https://x.example)",
+      "masked": "[\\|\\|a\\|\\|](https://x.example)",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: escaped pipes after a backslash line break",
+      "content": "a\\\n\\|\\|b\\|\\|",
+      "masked": "a\\\n\\|\\|b\\|\\|",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a table cell's emphasis",
+      "content": "| a | b |\n|---|---|\n| *\\|\\|x\\|\\|* | z |",
+      "masked": "| a | b |\n|---|---|\n| *[spoiler]* | z |",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a table cell's pipes written as character references",
+      "content": "| a | b |\n|---|---|\n| &#124;&#124;x&#124;&#124; | z |",
+      "masked": "| a | b |\n|---|---|\n| &#124;&#124;x&#124;&#124; | z |",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a table cell's one pipe written as a character reference",
+      "content": "| a | b |\n|---|---|\n| \\|&#124;x\\|\\| | \\|\\|y\\|\\| |",
+      "masked": "| a | b |\n|---|---|\n| \\|&#124;x\\|\\| | [spoiler] |",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: Reddit's markers in a table cell",
+      "content": "| a | b |\n|---|---|\n| >!x!< | \\>\\!y\\!\\< |",
+      "masked": "| a | b |\n|---|---|\n| [spoiler] | \\>\\!y\\!\\< |",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a table header's cell",
+      "content": "| \\|\\|a\\|\\| | b |\n|---|---|\n| c | d |",
+      "masked": "| [spoiler] | b |\n|---|---|\n| c | d |",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: a blank pair before an email address, then a spoiler",
+      "content": "|| || x@y.example ||a|| b",
+      "masked": "|| || x@y.example [spoiler] b",
+      "links": []
+    },
+    {
+      "name": "spoiler vector: an empty pair, then a spoiler holding an email address",
+      "content": "||||x@y.example|| ||a|| b",
+      "masked": "||[spoiler] [spoiler] b",
+      "links": ["mailto:x@y.example"]
+    },
+    {
+      "name": "spoiler vector: an opener closed past an email address",
+      "content": "|| x@y.example || a",
+      "masked": "[spoiler] a",
+      "links": ["mailto:x@y.example"]
+    }
+  ]
+}

@@ -1,0 +1,401 @@
+{
+  "description": "Links in a message's syntax tree and what the TypeScript client's MessageLink (client/packages/app/src/features/messages/Markdown.tsx) makes of each, which the GPUI client's aspen_client_markup::link_target answers alike. hosts: the addresses of the deployments the reader uses (KnownHosts: the home's own, and the others' they sign in to from it). href: a link's address as the tree holds it. target: {\"selfLink\": {\"domain\", \"route\"}} for a route of a deployment the reader uses (parseSelfLink: domain null for the home, route its kind and fields); else {\"invite\": {\"code\", \"domain\"}} for an invite link that names its deployment (namedInvite); else {\"external\": url} for an absolute http, https, or mailto address, as a WHATWG URL writes it (messageLinkUrl); else \"text\", which is shown as its text alone. The targets are the TypeScript client's answers, which its runner (markupVectors.test.ts) writes with ASPEN_WRITE_MARKUP_VECTORS=1 set.",
+  "hosts": {
+    "home": ["chat.example", "localhost:5173"],
+    "foreign": ["other.example", "b.example"]
+  },
+  "vectors": [
+    {
+      "name": "the home itself",
+      "href": "https://chat.example",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "deployment"}
+        }
+      }
+    },
+    {
+      "name": "a community with a slash at the end",
+      "href": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "community", "community": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f"}
+        }
+      }
+    },
+    {
+      "name": "a channel on the page's address",
+      "href": "http://localhost:5173/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/channels/01a0da3e-2ad6-7371-aa93-f00b2c6d541e",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "channel", "community": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f", "channel": "01a0da3e-2ad6-7371-aa93-f00b2c6d541e"}
+        }
+      }
+    },
+    {
+      "name": "a message",
+      "href": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/channels/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/messages/01a0dbf0-e813-7371-9e7c-86ae12110432",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "message", "community": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f", "channel": "01a0da3e-2ad6-7371-aa93-f00b2c6d541e", "message": "01a0dbf0-e813-7371-9e7c-86ae12110432"}
+        }
+      }
+    },
+    {
+      "name": "a thread of a DM",
+      "href": "https://chat.example/dms/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/threads/01a0dbf0-e813-7371-9e7c-86ae12110432",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "thread", "community": null, "channel": "01a0da3e-2ad6-7371-aa93-f00b2c6d541e", "thread": "01a0dbf0-e813-7371-9e7c-86ae12110432"}
+        }
+      }
+    },
+    {
+      "name": "a DM's message",
+      "href": "https://chat.example/dms/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/messages/01a0dbf0-e813-7371-9e7c-86ae12110432",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "message", "community": null, "channel": "01a0da3e-2ad6-7371-aa93-f00b2c6d541e", "message": "01a0dbf0-e813-7371-9e7c-86ae12110432"}
+        }
+      }
+    },
+    {
+      "name": "the DMs",
+      "href": "https://chat.example/dms",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "dms"}
+        }
+      }
+    },
+    {
+      "name": "an invite on the home",
+      "href": "https://chat.example/invite/abc123",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "invite", "code": "abc123"}
+        }
+      }
+    },
+    {
+      "name": "the dashboard",
+      "href": "https://chat.example/admin",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "admin", "tab": null}
+        }
+      }
+    },
+    {
+      "name": "a dashboard tab",
+      "href": "https://chat.example/admin/reports",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "admin", "tab": "reports"}
+        }
+      }
+    },
+    {
+      "name": "a dashboard tab of other characters",
+      "href": "https://chat.example/admin/re-ports",
+      "target": {"external": "https://chat.example/admin/re-ports"}
+    },
+    {
+      "name": "adding a bot",
+      "href": "https://chat.example/bots/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/add?permissions=sendMessages",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "botAdd", "bot": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f", "permissions": "sendMessages"}
+        }
+      }
+    },
+    {
+      "name": "adding a bot with no permissions",
+      "href": "https://chat.example/bots/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/add",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "botAdd", "bot": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f", "permissions": null}
+        }
+      }
+    },
+    {
+      "name": "a registration invite",
+      "href": "https://chat.example/register?invite=XYZ",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "registration", "code": "XYZ"}
+        }
+      }
+    },
+    {
+      "name": "a registration invite of a bad code",
+      "href": "https://chat.example/register?invite=a-b",
+      "target": {"external": "https://chat.example/register?invite=a-b"}
+    },
+    {
+      "name": "the attributions",
+      "href": "https://chat.example/attributions",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "attributions"}
+        }
+      }
+    },
+    {
+      "name": "a sign-in code's page",
+      "href": "https://chat.example/device-link?server=https%3A%2F%2Fchat.example#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "target": {"external": "https://chat.example/device-link?server=https%3A%2F%2Fchat.example#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+    },
+    {
+      "name": "another deployment's community",
+      "href": "https://other.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+      "target": {
+        "selfLink": {
+          "domain": "other.example",
+          "route": {"kind": "community", "community": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f"}
+        }
+      }
+    },
+    {
+      "name": "another deployment's DM under the home",
+      "href": "https://chat.example/at/other.example/dms/01a0da3e-2ad6-7371-aa93-f00b2c6d541e",
+      "target": {
+        "selfLink": {
+          "domain": "other.example",
+          "route": {"kind": "channel", "community": null, "channel": "01a0da3e-2ad6-7371-aa93-f00b2c6d541e"}
+        }
+      }
+    },
+    {
+      "name": "the home under its own /at/",
+      "href": "https://chat.example/at/chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "community", "community": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f"}
+        }
+      }
+    },
+    {
+      "name": "another deployment's own pages",
+      "href": "https://other.example/admin",
+      "target": {"external": "https://other.example/admin"}
+    },
+    {
+      "name": "an invite naming another deployment",
+      "href": "https://chat.example/invite/abc?at=other.example",
+      "target": {
+        "selfLink": {
+          "domain": "other.example",
+          "route": {"kind": "invite", "code": "abc"}
+        }
+      }
+    },
+    {
+      "name": "an invite naming the home",
+      "href": "https://other.example/invite/abc?at=chat.example",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "invite", "code": "abc"}
+        }
+      }
+    },
+    {
+      "name": "an invite naming a deployment not used",
+      "href": "https://chat.example/invite/abc?at=elsewhere.example",
+      "target": {
+        "invite": {"code": "abc", "domain": "elsewhere.example"}
+      }
+    },
+    {
+      "name": "an invite naming one in percent-encoding",
+      "href": "https://chat.example/invite/abc?at=OTHER%2Eexample",
+      "target": {
+        "selfLink": {
+          "domain": "other.example",
+          "route": {"kind": "invite", "code": "abc"}
+        }
+      }
+    },
+    {
+      "name": "a community elsewhere",
+      "href": "https://elsewhere.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+      "target": {"external": "https://elsewhere.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f"}
+    },
+    {
+      "name": "a deployment not used under the home",
+      "href": "https://chat.example/at/elsewhere.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+      "target": {"external": "https://chat.example/at/elsewhere.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f"}
+    },
+    {
+      "name": "the API",
+      "href": "https://chat.example/api/v1/users/@me",
+      "target": {"external": "https://chat.example/api/v1/users/@me"}
+    },
+    {
+      "name": "a community of no id",
+      "href": "https://chat.example/communities/not-an-id",
+      "target": {"external": "https://chat.example/communities/not-an-id"}
+    },
+    {
+      "name": "an upper case id",
+      "href": "https://chat.example/communities/01A0DA3E-2AD1-71C3-9F7A-C8E1C917695F",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "community", "community": "01A0DA3E-2AD1-71C3-9F7A-C8E1C917695F"}
+        }
+      }
+    },
+    {
+      "name": "well-known",
+      "href": "https://chat.example/.well-known/aspen",
+      "target": {"external": "https://chat.example/.well-known/aspen"}
+    },
+    {"name": "ftp to the home", "href": "ftp://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f", "target": "text"},
+    {
+      "name": "mail to the home",
+      "href": "mailto:someone@chat.example",
+      "target": {"external": "mailto:someone@chat.example"}
+    },
+    {"name": "not an address", "href": "not a url", "target": "text"},
+    {
+      "name": "the home in upper case with a port",
+      "href": "HTTP://LOCALHOST:5173/dms",
+      "target": {
+        "selfLink": {
+          "domain": null,
+          "route": {"kind": "dms"}
+        }
+      }
+    },
+    {
+      "name": "an invite elsewhere naming another deployment",
+      "href": "https://a.example/invite/abc123?at=b.example",
+      "target": {
+        "invite": {"code": "abc123", "domain": "b.example"}
+      }
+    },
+    {
+      "name": "another deployment's invite screen",
+      "href": "https://a.example/at/b.example/invite/abc123",
+      "target": {
+        "invite": {"code": "abc123", "domain": "b.example"}
+      }
+    },
+    {
+      "name": "an app link to an invite",
+      "href": "aspen://app/invite/abc123?at=b.example",
+      "target": {
+        "invite": {"code": "abc123", "domain": "b.example"}
+      }
+    },
+    {
+      "name": "an app page's invite in its fragment",
+      "href": "file:///app/index.html#/invite/abc123?at=b.example",
+      "target": {
+        "invite": {"code": "abc123", "domain": "b.example"}
+      }
+    },
+    {
+      "name": "a web page's invite in its fragment",
+      "href": "https://a.example/#/invite/abc123?at=b.example",
+      "target": {
+        "invite": {"code": "abc123", "domain": "b.example"}
+      }
+    },
+    {
+      "name": "another site's invite path",
+      "href": "https://discord.example/invite/abc123",
+      "target": {"external": "https://discord.example/invite/abc123"}
+    },
+    {
+      "name": "an invite naming nothing",
+      "href": "https://a.example/invite/abc123?at=",
+      "target": {"external": "https://a.example/invite/abc123?at="}
+    },
+    {
+      "name": "an invite path in a query",
+      "href": "https://a.example/watch?v=/invite/abc123&at=b.example",
+      "target": {"external": "https://a.example/watch?v=/invite/abc123&at=b.example"}
+    },
+    {"name": "a bare code", "href": "abc123", "target": "text"},
+    {
+      "name": "an invite code too long",
+      "href": "https://a.example/invite/abcdefghijklmnopq?at=b.example",
+      "target": {"external": "https://a.example/invite/abcdefghijklmnopq?at=b.example"}
+    },
+    {
+      "name": "a web page",
+      "href": "https://example.org",
+      "target": {"external": "https://example.org/"}
+    },
+    {
+      "name": "a web page over http",
+      "href": "http://example.org/a b?c=d#e",
+      "target": {"external": "http://example.org/a%20b?c=d#e"}
+    },
+    {
+      "name": "a page with credentials",
+      "href": "https://user:pass@example.org/",
+      "target": {"external": "https://user:pass@example.org/"}
+    },
+    {
+      "name": "a page by IP",
+      "href": "http://127.0.0.1:8080/x",
+      "target": {"external": "http://127.0.0.1:8080/x"}
+    },
+    {
+      "name": "an IDN page",
+      "href": "https://bücher.example/straße",
+      "target": {"external": "https://xn--bcher-kva.example/stra%C3%9Fe"}
+    },
+    {
+      "name": "a mail address",
+      "href": "mailto:a@b.example?subject=hi",
+      "target": {"external": "mailto:a@b.example?subject=hi"}
+    },
+    {"name": "javascript", "href": "javascript:alert(1)", "target": "text"},
+    {"name": "data", "href": "data:text/html,<b>x</b>", "target": "text"},
+    {"name": "a relative address", "href": "/relative", "target": "text"},
+    {"name": "a protocol-relative address", "href": "//proto.example/a", "target": "text"},
+    {"name": "an fragment", "href": "#user-content-fn-1", "target": "text"},
+    {"name": "an ftp address", "href": "ftp://x.example", "target": "text"},
+    {"name": "an empty address", "href": "", "target": "text"},
+    {
+      "name": "an address with white space around it",
+      "href": "  https://example.org/a  ",
+      "target": {"external": "https://example.org/a"}
+    },
+    {
+      "name": "an address with a backslash",
+      "href": "https:\\\\example.org\\a",
+      "target": {"external": "https://example.org/a"}
+    },
+    {
+      "name": "an address of a tab",
+      "href": "https://exa\tmple.org/",
+      "target": {"external": "https://example.org/"}
+    },
+    {
+      "name": "a host with a trailing dot",
+      "href": "https://chat.example./dms",
+      "target": {"external": "https://chat.example./dms"}
+    }
+  ]
+}

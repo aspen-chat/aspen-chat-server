@@ -1,5 +1,6 @@
 import remarkGfm from "remark-gfm";
 import type { PluggableList } from "unified";
+import { remarkAfterText } from "@/features/messages/remarkAfterText";
 import { remarkLimits } from "@/features/messages/markdownLimits";
 import { remarkBareLinks } from "@/features/messages/remarkBareLinks";
 import { remarkMarkerText } from "@/features/messages/markerText";
@@ -30,3 +31,9 @@ export const MESSAGE_REMARK_PLUGINS: PluggableList = [
   remarkCustomEmoji,
   remarkBareLinks,
 ];
+
+/**
+ * What `Markdown` reads a body with: a message's pipeline, then the marks that follow its text
+ * (`remarkAfterText`), which only rendering places.
+ */
+export const MARKDOWN_REMARK_PLUGINS: PluggableList = [...MESSAGE_REMARK_PLUGINS, remarkAfterText];

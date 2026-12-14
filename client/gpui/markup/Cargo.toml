@@ -1,0 +1,16 @@
+[package]
+name = "aspen_client_markup"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "How the GPUI client reads a message's text: the TypeScript client's Markdown pipeline on markdown-rs, held to it through spec/markup/, and the tree the app draws from."
+
+[dependencies]
+# markdown-rs (MIT): micromark's parser in Rust, whose syntax tree is remark's.
+markdown = "=1.0.0"
+regex = "1"
+url = "2"
+
+[dev-dependencies]
+serde_json = "1"

@@ -5,6 +5,15 @@ Message bodies are GitHub-flavoured Markdown, rendered by `src/features/messages
 `message-body` rules in `styles.css`. Only messages are rendered by `Markdown.tsx`; a deployment's
 documents have `DocumentText` (`documents.md`), which shares its link handling and limits.
 
+The GPUI client reads a body as this one does, in `client/gpui/markup/` (`aspen_client_markup`): the
+same plugins in the same order, on markdown-rs rather than micromark. `spec/markup/` holds what the
+two must agree on, the tree `Markdown` draws from each of its texts (`trees.json`), what each link
+leads to (`link_targets.json`), and what `maskSpoilers` and `spoileredLinks` make of each text
+(`spoilers.json`). `markupVectors.test.ts` writes a new case's answers from this client's own
+(`ASPEN_WRITE_MARKUP_VECTORS=1`) and checks them otherwise, and the crate's tests check its answers
+against them. `Markdown` reads with `MARKDOWN_REMARK_PLUGINS` (`remarkPipeline.ts`) so that the test
+reads with exactly the same list.
+
 ## Limits
 
 Parsing and rendering recurse once per level of nesting. The limits are in
@@ -170,6 +179,7 @@ Nothing else in the client decides what a spoiler is.
 - Names (tags, custom emoji) are written after spoilers are found, since a name may hold what would
   read as a marker.
 - The server's notification text and email digest hide the same spoilers
-  (`server/app/src/message/notification/spoilers.rs`). `spec/spoiler_vectors.json` holds texts both
-  read alike: `maskSpoilers.test.ts` and the server's tests each run every one. A change to what
-  makes a spoiler changes all three.
+  (`server/app/src/message/notification/spoilers.rs`). `spec/spoiler_vectors.json` holds texts all
+  read alike: `maskSpoilers.test.ts`, the server's tests, and the GPUI client's
+  (`client/gpui/markup/tests/vectors.rs`) each run every one. A change to what makes a spoiler
+  changes all four.

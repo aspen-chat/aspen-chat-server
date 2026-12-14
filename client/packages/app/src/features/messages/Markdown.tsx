@@ -12,9 +12,8 @@ import { Mention } from "@/features/messages/Mention";
 import { CustomEmojiGlyph } from "@/features/emoji/CustomEmojiGlyph";
 import { ErrorBoundary } from "@/features/layout/ErrorBoundary";
 import { opensTooDeeply, tableRow } from "@/features/messages/markdownLimits";
-import { MESSAGE_REMARK_PLUGINS } from "@/features/messages/remarkPipeline";
+import { MARKDOWN_REMARK_PLUGINS } from "@/features/messages/remarkPipeline";
 import { MentionContext } from "@/features/messages/mentionContext";
-import { remarkAfterText } from "@/features/messages/remarkAfterText";
 import { Spoiler } from "@/features/messages/Spoiler";
 import { messageLinkUrl } from "@/features/layout/safeUrl";
 
@@ -206,7 +205,7 @@ const MarkdownText = memo(function MarkdownText({
       <ErrorBoundary fallback={plain} resetKey={content}>
         <MentionContext.Provider value={{ mentions, communityId }}>
           <ReactMarkdown
-            remarkPlugins={REMARK_PLUGINS}
+            remarkPlugins={MARKDOWN_REMARK_PLUGINS}
             remarkRehypeOptions={REMARK_REHYPE_OPTIONS}
             components={links ? components : linklessComponents}
             skipHtml
@@ -238,12 +237,6 @@ function AfterText() {
     </span>
   );
 }
-
-/**
- * A message's pipeline, then the marks that follow its text (`remarkAfterText`), which only
- * rendering places.
- */
-const REMARK_PLUGINS = [...MESSAGE_REMARK_PLUGINS, remarkAfterText];
 
 /** Table rows keep the cells written (`tableRow`). */
 const REMARK_REHYPE_OPTIONS = { handlers: { tableRow } };

@@ -570,6 +570,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "aspen_client_markup"
+version = "0.1.0"
+dependencies = [
+ "markdown",
+ "regex",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "aspen_gpui"
 version = "0.1.0"
 dependencies = [
