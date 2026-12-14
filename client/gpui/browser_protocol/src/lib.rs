@@ -6,26 +6,16 @@
 //! [`Command::Hello`]. Each page the app shows is a view, named by a [`ViewId`] the app chooses,
 //! which the helper draws off screen and sends as [`Event::Frame`]s.
 //!
-//! The helper puts every page in an iframe of a shell page it serves itself, at [`SHELL_ORIGIN`],
-//! giving the iframe the attributes [`frames`] reads from `spec/embed_frames.json`, which the
-//! TypeScript client gives its own iframes, so a page runs sandboxed alike in both clients.
+//! The helper puts every page in the shell page of `aspen_embed_shell`, which it serves itself,
+//! and passes on what the shell says ([`Event::Bridge`], [`Event::Left`]).
 
+pub use aspen_embed_shell::Page;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
-use std::sync::OnceLock;
 
 /// Raised whenever a message changes shape, so an app and a helper from different builds refuse
 /// each other rather than misreading each other.
 pub const VERSION: u32 = 1;
-
-/// The host the helper serves its shell pages from. Twitch's player wants the embedding page's
-/// hostname as `parent`, and in the desktop client that page is the shell.
-pub const SHELL_HOST: &str = "embed.aspen.invalid";
-
-/// The origin of the shell pages, `https` so that they are a secure context and send a referrer
-/// as the web client's pages do. Nothing is fetched from it: the helper answers every request to
-/// it itself, and only those the shell's own main frame makes. `.invalid` can name no real host.
-pub const SHELL_ORIGIN: &str = "https://embed.aspen.invalid";
 
 /// The most bytes one message may hold: a frame of [`MAX_VIEW_PIXELS`] and what comes with it.
 pub const MAX_MESSAGE_BYTES: usize = MAX_VIEW_PIXELS * 4 + 4096;
@@ -48,12 +38,14 @@ pub enum Command {
         accept_languages: String,
     },
     /// Shows `page` in a new view of `size`, on a background of `background` (`0xAARRGGBB`), drawn
-    /// until the page paints. A view starts hidden and unfocused.
+    /// until the page paints. A view starts hidden and unfocused. For a [`Page::PluginView`],
+    /// `context` (JSON) is what its `hello` says until a [`Command::Context`] replaces it.
     Open {
         view: ViewId,
         page: Page,
         size: Size,
         background: u32,
+        context: Option<String>,
     },
     Resize {
         view: ViewId,
@@ -88,8 +80,7 @@ pub enum Command {
         view: ViewId,
     },
     /// For a [`Page::PluginView`]: what the next `hello` says (`spec/plugins.md`, Views), as JSON.
-    /// The app sends it before the view's first load and again whenever it changes, so `hello`
-    /// says what is current when the page loads.
+    /// The app sends it whenever it changes, so `hello` says what is current when the page loads.
     Context {
         view: ViewId,
         context: String,
@@ -107,17 +98,6 @@ pub enum Command {
     Close {
         view: ViewId,
     },
-}
-
-/// What a view shows.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub enum Page {
-    /// A provider's video player at `src`, framed as the video card frames it ([`frames`]'s
-    /// `player`). `title` names the frame for assistive technology.
-    Player { src: String, title: String },
-    /// A plugin's view of a channel at `src`, framed as the plugin channel frames it ([`frames`]'s
-    /// `pluginView`), with the bridge of `spec/plugins.md`.
-    PluginView { src: String, title: String },
 }
 
 /// A view's size in logical pixels, and how many device pixels make one.
@@ -368,49 +348,6 @@ pub fn read<T: for<'de> Deserialize<'de>>(from: &mut impl Read) -> io::Result<Op
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// The attributes of the iframe a page is put in, as `spec/embed_frames.json` gives them.
-#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct FrameAttributes {
-    pub sandbox: String,
-    /// The permissions policy (`allow`); `None` gives the iframe no `allow` attribute.
-    pub allow: Option<String>,
-    pub referrer_policy: String,
-}
-
-/// The frames of `spec/embed_frames.json`, which the TypeScript client's iframes have too.
-#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Frames {
-    pub player: FrameAttributes,
-    pub plugin_view: FrameAttributes,
-}
-
-/// The frames both clients put pages in, read once from `spec/embed_frames.json`.
-pub fn frames() -> &'static Frames {
-    static FRAMES: OnceLock<Frames> = OnceLock::new();
-    FRAMES.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../../spec/embed_frames.json"))
-            .expect("spec/embed_frames.json is the frames' attributes")
-    })
-}
-
-impl Page {
-    /// The attributes of the iframe this page is put in.
-    pub fn frame(&self) -> &'static FrameAttributes {
-        match self {
-            Page::Player { .. } => &frames().player,
-            Page::PluginView { .. } => &frames().plugin_view,
-        }
-    }
-}
-
-/// The shell's half of a plugin view's bridge (`spec/plugins.md`, Views): it says `hello` to the
-/// frame's first load with a `MessagePort`, passes on what the page posts over that port alone,
-/// and closes the port at any later load. It is written for any embedder: the helper's shell
-/// page runs it, and so can the web build for its own iframes.
-pub const BRIDGE_SCRIPT: &str = include_str!("bridge.js");
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,6 +396,7 @@ mod tests {
                 },
                 size,
                 background: 0xff10_2030,
+                context: None,
             },
             Command::Open {
                 view: 2,
@@ -468,6 +406,7 @@ mod tests {
                 },
                 size,
                 background: 0,
+                context: Some(r#"{"channel":"c"}"#.into()),
             },
             Command::Resize { view: 1, size },
             Command::Visible {
@@ -702,14 +641,5 @@ mod tests {
         )
         .unwrap();
         assert!(bytes.len() <= MAX_MESSAGE_BYTES + 4);
-    }
-
-    #[test]
-    fn the_frames_are_the_spec_s() {
-        let frames = frames();
-        assert!(frames.player.sandbox.contains("allow-same-origin"));
-        assert!(!frames.plugin_view.sandbox.contains("allow-same-origin"));
-        assert_eq!(frames.plugin_view.allow, None);
-        assert_eq!(frames.plugin_view.referrer_policy, "no-referrer");
     }
 }

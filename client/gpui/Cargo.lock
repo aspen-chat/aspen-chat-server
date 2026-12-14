@@ -473,9 +473,9 @@ name = "aspen-browser"
 version = "0.1.0"
 dependencies = [
  "aspen_browser_protocol",
+ "aspen_embed_shell",
  "cef",
  "libc",
- "serde",
  "serde_json",
  "url",
  "windows-sys 0.61.2",
@@ -508,10 +508,10 @@ dependencies = [
 name = "aspen_browser_protocol"
 version = "0.1.0"
 dependencies = [
+ "aspen_embed_shell",
  "postcard",
  "serde",
  "serde_bytes",
- "serde_json",
 ]
 
 [[package]]
@@ -600,6 +600,16 @@ dependencies = [
  "regex",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "aspen_embed_shell"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 // The frame's side of a plugin view's bridge (spec/plugins.md, Views), for any page that puts a
 // plugin's view in an iframe and passes what it hears on to an app elsewhere: the GPUI client's
-// browser helper runs it in its shell page.
+// shell page runs it, whichever browser hosts the shell.
 //
 // `aspenBridge(frame, host)` binds the bridge to `frame` before its `src` is set. When the frame
 // first loads, it says `hello` to the frame's window with `host.context()` (what is current then)

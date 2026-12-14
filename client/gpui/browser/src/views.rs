@@ -9,13 +9,14 @@ use aspen_browser_protocol::{
     Command, Event, Ime, Key, KeyKind, MAX_VIEW_PIXELS, Modifiers, Mouse, MouseButton, Page, Size,
     ViewId,
 };
+use aspen_embed_shell::ToShell;
 use cef::rc::Rc as _;
 use cef::sys::cef_event_flags_t;
 use cef::{
-    Browser, BrowserHost, BrowserSettings, CefString, CompositionUnderline, ImplBrowser,
-    ImplBrowserHost, ImplFrame, ImplTask, KeyEvent, KeyEventType, MouseButtonType, MouseEvent,
-    PaintElementType, Range, RequestContext, RequestContextSettings, Task, ThreadId, WindowInfo,
-    WrapTask,
+    Browser, BrowserHost, BrowserSettings, CefString, CompositionUnderline, ContentSettingTypes,
+    ContentSettingValues, ImplBrowser, ImplBrowserHost, ImplFrame, ImplRequestContext, ImplTask,
+    KeyEvent, KeyEventType, MouseButtonType, MouseEvent, PaintElementType, Range, RequestContext,
+    RequestContextSettings, Task, ThreadId, WindowInfo, WrapTask,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,8 +28,9 @@ use std::sync::{Arc, Mutex};
 pub struct Shared {
     pub view: ViewId,
     pub page: Page,
-    /// What the plugin view's next `hello` says, as JSON, kept current by the app.
-    pub context: Mutex<Option<String>>,
+    /// What the plugin view's next `hello` says, kept current by the app, and written into its
+    /// shell page whenever the page is served.
+    pub context: Mutex<Option<serde_json::Value>>,
 }
 
 struct View {
@@ -152,7 +154,8 @@ fn carry_out(command: Command) {
             page,
             size,
             background,
-        } => open(view, page, size, background),
+            context,
+        } => open(view, page, size, background, context),
         Command::Resize { view, size } => {
             let scaled = STATE.with_borrow_mut(|state| {
                 let view = state.views.get_mut(&view)?;
@@ -205,10 +208,10 @@ fn carry_out(command: Command) {
             if let Some(host) = host(view) {
                 host.set_focus(1);
             }
-            run_in_shell(view, "aspenShell.enter()");
+            run_in_shell(view, &ToShell::Enter);
         }
         Command::Context { view, context } => {
-            let Some(context) = json(&context) else {
+            let Ok(context) = serde_json::from_str::<serde_json::Value>(&context) else {
                 eprintln!("aspen-browser: a view's context is not JSON");
                 return;
             };
@@ -216,13 +219,14 @@ fn carry_out(command: Command) {
                 if let Some(view) = state.views.get(&view)
                     && let Ok(mut held) = view.shared.context.lock()
                 {
-                    *held = Some(context);
+                    *held = Some(context.clone());
                 }
             });
+            run_in_shell(view, &ToShell::Context { context });
         }
-        Command::Post { view, message } => match json(&message) {
-            Some(message) => run_in_shell(view, &format!("aspenShell.post({message})")),
-            None => eprintln!("aspen-browser: a message for a view is not JSON"),
+        Command::Post { view, message } => match serde_json::from_str(&message) {
+            Ok(message) => run_in_shell(view, &ToShell::Post { message }),
+            Err(_) => eprintln!("aspen-browser: a message for a view is not JSON"),
         },
         Command::FrameTaken { view } => {
             let pending = STATE.with_borrow_mut(|state| {
@@ -243,36 +247,38 @@ fn carry_out(command: Command) {
     }
 }
 
-/// `text` written again as JSON, which is also a JavaScript expression, or `None` when it is not
-/// JSON. What is run in a shell is only ever this, so nothing the app passes on can be script.
-fn json(text: &str) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(text)
-        .ok()
-        .map(|value| value.to_string())
-}
-
-/// Runs `script` in `view`'s shell page, the main frame, which only ever holds the shell.
-fn run_in_shell(view: ViewId, script: &str) {
+/// Hands `message` to `view`'s shell page, in the main frame, which only ever holds the shell.
+/// What is run there is only ever a [`ToShell`]'s script, so nothing the app passes on can be
+/// script.
+fn run_in_shell(view: ViewId, message: &ToShell) {
     let frame = STATE.with_borrow(|state| state.views.get(&view)?.browser.as_ref()?.main_frame());
     if let Some(frame) = frame {
         frame.execute_java_script(
-            Some(&CefString::from(script)),
+            Some(&CefString::from(message.script().as_str())),
             Some(&CefString::from(shell::url(view).as_str())),
             0,
         );
     }
 }
 
-fn open(view: ViewId, page: Page, size: Size, background: u32) {
+fn open(view: ViewId, page: Page, size: Size, background: u32, context: Option<String>) {
     let refused = STATE.with_borrow(|state| state.quitting || state.views.contains_key(&view));
     if refused {
         eprintln!("aspen-browser: view {view} cannot be opened");
         return;
     }
+    let context = match context.map(|context| serde_json::from_str(&context)) {
+        None => None,
+        Some(Ok(context)) => Some(context),
+        Some(Err(_)) => {
+            eprintln!("aspen-browser: view {view}'s context is not JSON");
+            None
+        }
+    };
     let shared = Arc::new(Shared {
         view,
         page,
-        context: Mutex::new(None),
+        context: Mutex::new(context),
     });
     let mut context = STATE.with_borrow_mut(|state| {
         state.views.insert(
@@ -291,8 +297,29 @@ fn open(view: ViewId, page: Page, size: Size, background: u32) {
         state
             .context
             .get_or_insert_with(|| {
-                cef::request_context_create_context(Some(&RequestContextSettings::default()), None)
-                    .expect("CEF makes a request context")
+                let context = cef::request_context_create_context(
+                    Some(&RequestContextSettings::default()),
+                    None,
+                )
+                .expect("CEF makes a request context");
+                // Chromium counts the shell, whose answers come from no address, as on the public
+                // internet, and so refuses to load a page from a private or loopback address into
+                // its frame: a plugin's view on a deployment at home or in development. The shell
+                // may reach them; a page in its frame may not unless the frame delegates it (`allow`),
+                // which neither frame does, so a page from the internet still cannot.
+                let shell = CefString::from(aspen_embed_shell::SHELL_ORIGIN);
+                for kind in [
+                    ContentSettingTypes::LOCAL_NETWORK,
+                    ContentSettingTypes::LOOPBACK_NETWORK,
+                ] {
+                    context.set_content_setting(
+                        Some(&shell),
+                        Some(&shell),
+                        kind,
+                        ContentSettingValues::ALLOW,
+                    );
+                }
+                context
             })
             .clone()
     });
@@ -677,15 +704,5 @@ mod tests {
                 false, true, true, true,
             ]
         );
-    }
-
-    #[test]
-    fn only_json_is_run_in_a_shell() {
-        assert_eq!(
-            json(r#"{"a": [1, "</script>"]}"#).as_deref(),
-            Some(r#"{"a":[1,"</script>"]}"#)
-        );
-        assert_eq!(json("alert(1)"), None);
-        assert_eq!(json(r#"{"a": 1}); alert(1"#), None);
     }
 }

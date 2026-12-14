@@ -4,11 +4,11 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "What the desktop client and its browser helper, aspen-browser, say to each other, and the frames both put pages in."
+description = "What the desktop client and its browser helper, aspen-browser, say to each other."
 
 [dependencies]
+aspen_embed_shell = { path = "../embed_shell" }
 # Each message as compact bytes, a frame's pixels among them.
 postcard = { version = "1.1", default-features = false, features = ["use-std"] }
 serde = { version = "1", features = ["derive"] }
 serde_bytes = "0.11"
-serde_json = "1"

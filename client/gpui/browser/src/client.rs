@@ -15,11 +15,11 @@ use cef::{
     ImplLifeSpanHandler, ImplLoadHandler, ImplMediaAccessCallback, ImplMenuModel,
     ImplPermissionHandler, ImplPermissionPromptCallback, ImplRenderHandler, ImplRequest,
     ImplRequestHandler, ImplRunContextMenuCallback, JsdialogCallback, JsdialogHandler,
-    JsdialogType, LifeSpanHandler, LoadHandler, MediaAccessCallback, MenuModel, PaintElementType,
-    PermissionHandler, PermissionPromptCallback, PermissionRequestResult, PopupFeatures,
-    RenderHandler, Request, RequestHandler, ResourceRequestHandler, RunContextMenuCallback,
-    ScreenInfo, TerminationStatus, WindowInfo, WindowOpenDisposition, WrapClient,
-    WrapContextMenuHandler, WrapDialogHandler, WrapDisplayHandler, WrapDownloadHandler,
+    JsdialogType, LifeSpanHandler, LoadHandler, LogSeverity, MediaAccessCallback, MenuModel,
+    PaintElementType, PermissionHandler, PermissionPromptCallback, PermissionRequestResult,
+    PopupFeatures, RenderHandler, Request, RequestHandler, ResourceRequestHandler,
+    RunContextMenuCallback, ScreenInfo, TerminationStatus, WindowInfo, WindowOpenDisposition,
+    WrapClient, WrapContextMenuHandler, WrapDialogHandler, WrapDisplayHandler, WrapDownloadHandler,
     WrapFocusHandler, WrapJsdialogHandler, WrapLifeSpanHandler, WrapLoadHandler,
     WrapPermissionHandler, WrapRenderHandler, WrapRequestHandler,
 };
@@ -300,6 +300,24 @@ cef::wrap_display_handler! {
         ) -> c_int {
             outbox::send(Event::Cursor { view: self.view, cursor: cursor(type_) });
             // The app draws the cursor; there is no window here for CEF to set it on.
+            1
+        }
+
+        fn on_console_message(
+            &self,
+            _browser: Option<&mut Browser>,
+            _level: LogSeverity,
+            message: Option<&CefString>,
+            source: Option<&CefString>,
+            line: c_int,
+        ) -> c_int {
+            // What the shell's own scripts report is the helper's to log; what an embedded page
+            // logs is its own business.
+            let source = source.map(CefString::to_string).unwrap_or_default();
+            if shell::is_shell(&source) {
+                let message = message.map(CefString::to_string).unwrap_or_default();
+                eprintln!("aspen-browser: the shell of view {} says at {line}: {message}", self.view);
+            }
             1
         }
     }

@@ -1,0 +1,14 @@
+[package]
+name = "aspen_embed_shell"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The shell page every host of an embedded page loads (the desktop's browser helper, a phone's web view), the frame it puts the page in, and how the shell and its host speak."
+
+[dependencies]
+# The page's Content-Security-Policy names each of its scripts by hash.
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"

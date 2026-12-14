@@ -1,9 +1,11 @@
 //! Runs the helper as the app does and checks what it draws: a page's frame arrives with the
 //! page's colours, a resize draws at the new size, frames wait for the app to take the last one,
-//! and the helper exits once the app closes its input.
+//! and the helper exits once the app closes its input. A plugin's view says `hello` with the
+//! app's context, its port carries messages both ways, and its leaving is told.
 
 use aspen_browser_protocol::{Command, Event, Page, Size, VERSION, ViewId};
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::net::TcpListener;
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -64,6 +66,18 @@ impl Helper {
         }
     }
 
+    /// The next event of `view` other than a frame or a change of loading or cursor.
+    fn told(&self, view: ViewId) -> Event {
+        loop {
+            match self.events.recv_timeout(PATIENCE) {
+                Ok(Event::Frame { .. } | Event::Loading { .. } | Event::Cursor { .. }) => {}
+                Ok(event) if event_view(&event) == view => return event,
+                Ok(_) => {}
+                Err(error) => panic!("nothing was told: {error}"),
+            }
+        }
+    }
+
     /// Whether any frame arrives within `wait`.
     fn any_frame_within(&self, wait: Duration) -> bool {
         let started = Instant::now();
@@ -78,6 +92,21 @@ impl Helper {
                 Err(RecvTimeoutError::Disconnected) => panic!("the helper ended"),
             }
         }
+    }
+}
+
+fn event_view(event: &Event) -> ViewId {
+    match event {
+        Event::Frame { view, .. }
+        | Event::Cursor { view, .. }
+        | Event::Loading { view, .. }
+        | Event::LoadFailed { view, .. }
+        | Event::Bridge { view, .. }
+        | Event::Left { view }
+        | Event::OpenUrl { view, .. }
+        | Event::FocusOut { view, .. }
+        | Event::Composition { view, .. }
+        | Event::Crashed { view } => *view,
     }
 }
 
@@ -119,6 +148,7 @@ fn a_page_is_drawn_resized_and_closed() {
         page: page("rgb(255,0,0)"),
         size,
         background: 0xff00_00ff,
+        context: None,
     });
     helper.send(Command::Visible {
         view: 1,
@@ -180,4 +210,108 @@ fn a_page_is_drawn_resized_and_closed() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// A plugin's view that answers `hello` with the context it was given, echoes what comes over its
+/// port, and on `leave` goes to another page.
+const PLUGIN_VIEW: &str = "<!doctype html><script>
+addEventListener('message', (hello) => {
+  if (hello.data?.type !== 'hello') return;
+  const port = hello.ports[0];
+  port.onmessage = (event) => {
+    if (event.data.type === 'leave') { location.href = '/gone'; return; }
+    port.postMessage({ type: 'echo', got: event.data });
+  };
+  port.postMessage({ type: 'hello', context: hello.data.context });
+});
+</script>";
+
+/// Serves `page` at every path of an origin of its own on a loopback address, as a deployment in
+/// development serves a plugin's view, and returns that origin. A page at a data address would
+/// not do: it takes the shell's Content-Security-Policy, which runs no script but the shell's own.
+fn serve(page: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                line.clear();
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{page}",
+                page.len()
+            );
+        }
+    });
+    origin
+}
+
+/// What a bridge event of `view` carries, read as JSON.
+fn bridged(event: Event, view: ViewId) -> serde_json::Value {
+    match event {
+        Event::Bridge {
+            view: from,
+            message,
+        } if from == view => serde_json::from_str(&message).expect("the message is JSON"),
+        other => panic!("expected a message over the bridge, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_plugin_view_s_bridge_carries_messages_both_ways_until_it_leaves() {
+    let mut helper = Helper::start();
+    helper.send(Command::Open {
+        view: 3,
+        page: Page::PluginView {
+            src: format!("{}/view", serve(PLUGIN_VIEW)),
+            title: "A plugin's view".into(),
+        },
+        size: Size {
+            width: 100,
+            height: 100,
+            scale: 1.,
+        },
+        background: 0xffff_ffff,
+        context: Some(r#"{"channel":"c1","theme":{"bg":"</script>"}}"#.into()),
+    });
+
+    assert_eq!(
+        bridged(helper.told(3), 3),
+        serde_json::json!({
+            "type": "hello",
+            "context": { "channel": "c1", "theme": { "bg": "</script>" } },
+        })
+    );
+
+    helper.send(Command::Post {
+        view: 3,
+        message: r#"{"aspen":1,"type":"event","n":[1,2]}"#.into(),
+    });
+    assert_eq!(
+        bridged(helper.told(3), 3),
+        serde_json::json!({
+            "type": "echo",
+            "got": { "aspen": 1, "type": "event", "n": [1, 2] },
+        })
+    );
+
+    // A message that is not JSON is never run in the shell.
+    helper.send(Command::Post {
+        view: 3,
+        message: "}) ; aspenShell = null; ({".into(),
+    });
+    helper.send(Command::Post {
+        view: 3,
+        message: r#"{"type":"leave"}"#.into(),
+    });
+    match helper.told(3) {
+        Event::Left { view: 3 } => {}
+        other => panic!("expected the view to leave, got {other:?}"),
+    }
+    helper.send(Command::Close { view: 3 });
 }

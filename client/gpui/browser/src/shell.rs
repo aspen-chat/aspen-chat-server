@@ -1,16 +1,13 @@
-//! The shell page each view's main frame holds, served by the helper itself at
-//! [`SHELL_ORIGIN`], and what that page asks of the helper.
-//!
-//! The shell is a page holding one iframe, which shows the view's page with the attributes
-//! `aspen_browser_protocol::frames` gives it, as the TypeScript client's iframes have them. For a
-//! plugin's view, its script (`shell.js`, over `BRIDGE_SCRIPT`) is the frame's side of the bridge,
-//! and it reaches the app through requests to the shell's own origin. Those are answered only
-//! for the view's main frame, which only ever holds the shell; a request from the page in the
-//! iframe, or from anything else, to the shell's origin is refused.
+//! The helper as the host of `aspen_embed_shell`'s shell page, which each view's main frame
+//! holds: the helper serves the page at [`SHELL_ORIGIN`] itself, and the page's transport
+//! (`host.js`) reaches the app through requests to that origin. Those are answered only for the
+//! view's main frame, which only ever holds the shell; a request from the page in the iframe, or
+//! from anything else, to the shell's origin is refused.
 
 use crate::outbox;
 use crate::views::Shared;
-use aspen_browser_protocol::{BRIDGE_SCRIPT, Event, Page, SHELL_ORIGIN, ViewId};
+use aspen_browser_protocol::{Event, Page, ViewId};
+use aspen_embed_shell::{FromShell, MAX_FROM_SHELL_BYTES, SHELL_ORIGIN};
 use cef::rc::Rc as _;
 use cef::{
     Browser, Callback, CefString, CefStringMultimap, Frame, ImplFrame, ImplPostData,
@@ -18,15 +15,11 @@ use cef::{
     ImplResponse, Request, ResourceHandler, ResourceReadCallback, ResourceRequestHandler, Response,
     ReturnValue, WrapResourceHandler, WrapResourceRequestHandler,
 };
-use serde::Serialize;
 use std::os::raw::c_int;
 use std::sync::{Arc, Mutex};
 
-/// The shell's script, which makes the iframe and joins a plugin view's bridge to the helper.
-const SHELL_SCRIPT: &str = include_str!("shell.js");
-
-/// The most bytes one message a page posts may hold; the app refuses anything larger anyway.
-const MAX_POSTED: usize = 1 << 20;
+/// The shell's transport to the helper.
+const TRANSPORT: &str = include_str!("host.js");
 
 /// The address of `view`'s shell page.
 pub fn url(view: ViewId) -> String {
@@ -85,44 +78,37 @@ fn answer(shared: &Shared, request: &mut Request) -> Answer {
     let method = CefString::from(&request.method()).to_string();
     let plugin_view = matches!(shared.page, Page::PluginView { .. });
     match (method.as_str(), url.path()) {
-        ("GET", path) if path == format!("/view/{}", shared.view) => Answer::page(&shared.page),
-        ("GET", "/bridge.js") => Answer::script(BRIDGE_SCRIPT),
-        ("GET", "/shell.js") => Answer::script(SHELL_SCRIPT),
-        ("GET", "/context") if plugin_view => {
-            let context = shared
-                .context
-                .lock()
-                .ok()
-                .and_then(|context| context.clone());
-            Answer::json(context.unwrap_or_else(|| "null".into()))
+        ("GET", path) if path == format!("/view/{}", shared.view) => {
+            let context = shared.context.lock().ok().and_then(|held| held.clone());
+            let page = aspen_embed_shell::page(&shared.page, context.as_ref(), TRANSPORT);
+            Answer::new(200, "text/html", page.into_bytes())
         }
-        ("POST", "/bridge") if plugin_view => match posted(request) {
-            Some(message) => {
-                outbox::send(Event::Bridge {
+        ("POST", "/host") if plugin_view => {
+            let event = match posted(request).as_deref().and_then(FromShell::read) {
+                Some(FromShell::Bridge { message }) => Event::Bridge {
                     view: shared.view,
-                    message,
-                });
-                Answer::done()
-            }
-            None => Answer::refused(),
-        },
-        ("POST", "/left") if plugin_view => {
-            outbox::send(Event::Left { view: shared.view });
-            Answer::done()
+                    message: message.to_string(),
+                },
+                Some(FromShell::Left) => Event::Left { view: shared.view },
+                None => return Answer::refused(),
+            };
+            outbox::send(event);
+            Answer::new(204, "text/plain", Vec::new())
         }
         _ => Answer::refused(),
     }
 }
 
-/// The text `request` carries, if it is text and no longer than [`MAX_POSTED`].
+/// The text `request` carries, if it is text and no longer than [`MAX_FROM_SHELL_BYTES`].
 fn posted(request: &mut Request) -> Option<String> {
     let data = request.post_data()?;
-    let mut elements = Vec::new();
+    // CEF fills as many elements as the list already holds.
+    let mut elements = vec![None; data.element_count()];
     data.elements(Some(&mut elements));
     let mut bytes = Vec::new();
     for element in elements.into_iter().flatten() {
         let count = element.bytes_count();
-        if bytes.len() + count > MAX_POSTED {
+        if bytes.len() + count > MAX_FROM_SHELL_BYTES {
             return None;
         }
         let start = bytes.len();
@@ -133,54 +119,16 @@ fn posted(request: &mut Request) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// What the shell page's script reads to make its iframe.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FrameConfig<'a> {
-    kind: &'static str,
-    src: &'a str,
-    title: &'a str,
-    sandbox: &'a str,
-    allow: Option<&'a str>,
-    referrer_policy: &'a str,
-}
-
-/// The shell page for `page`.
-fn shell_page(page: &Page) -> String {
-    let frame = page.frame();
-    let (kind, src, title) = match page {
-        Page::Player { src, title } => ("player", src, title),
-        Page::PluginView { src, title } => ("pluginView", src, title),
-    };
-    let config = FrameConfig {
-        kind,
-        src,
-        title,
-        sandbox: &frame.sandbox,
-        allow: frame.allow.as_deref(),
-        referrer_policy: &frame.referrer_policy,
-    };
-    // JSON in a script element ends at the first `</script>`, which no `<` written as an escape
-    // can begin; JSON has `<` only inside its strings, where the escape means the same.
-    let config = serde_json::to_string(&config)
-        .expect("the frame's config is JSON")
-        .replace('<', "\\u003c");
-    format!(
-        "<!doctype html>\
-         <html><head><meta charset=\"utf-8\">\
-         <style>html,body{{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}}\
-         iframe{{display:block;border:0;width:100%;height:100%}}</style>\
-         <script type=\"application/json\" id=\"aspen-frame\">{config}</script>\
-         <script src=\"/bridge.js\"></script><script src=\"/shell.js\"></script>\
-         </head><body></body></html>"
-    )
-}
+/// The headers of every answer.
+const HEADERS: [(&str, &str); 2] = [
+    ("Cache-Control", "no-store"),
+    ("X-Content-Type-Options", "nosniff"),
+];
 
 /// A whole answer, read out to CEF a piece at a time.
 struct Answer {
     status: c_int,
     mime_type: &'static str,
-    headers: Vec<(&'static str, &'static str)>,
     body: Vec<u8>,
     read: usize,
 }
@@ -190,35 +138,9 @@ impl Answer {
         Answer {
             status,
             mime_type,
-            headers: vec![
-                ("Cache-Control", "no-store"),
-                ("X-Content-Type-Options", "nosniff"),
-            ],
             body,
             read: 0,
         }
-    }
-
-    fn page(page: &Page) -> Answer {
-        let mut answer = Answer::new(200, "text/html", shell_page(page).into_bytes());
-        answer.headers.push((
-            "Content-Security-Policy",
-            "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; \
-             connect-src 'self'; frame-src https: http: data:",
-        ));
-        answer
-    }
-
-    fn script(script: &str) -> Answer {
-        Answer::new(200, "text/javascript", script.as_bytes().to_vec())
-    }
-
-    fn json(json: String) -> Answer {
-        Answer::new(200, "application/json", json.into_bytes())
-    }
-
-    fn done() -> Answer {
-        Answer::new(204, "text/plain", Vec::new())
     }
 
     fn refused() -> Answer {
@@ -258,7 +180,7 @@ cef::wrap_resource_handler! {
                 response.set_mime_type(Some(&CefString::from(answer.mime_type)));
                 response.set_charset(Some(&CefString::from("utf-8")));
                 let mut headers = CefStringMultimap::new();
-                for (name, value) in &answer.headers {
+                for (name, value) in HEADERS {
                     headers.append(name, value);
                 }
                 response.set_header_map(Some(&mut headers));
@@ -311,24 +233,5 @@ mod tests {
         assert!(!is_shell("https://embed.aspen.invalid:8443/"));
         assert!(!is_shell("https://user@example.com/@embed.aspen.invalid/"));
         assert!(!is_shell("not a url"));
-    }
-
-    #[test]
-    fn a_page_cannot_close_the_config_early() {
-        let page = Page::Player {
-            src: "https://example.com/?a=</script><script>alert(1)</script>".into(),
-            title: "</script>".into(),
-        };
-        let html = shell_page(&page);
-        assert_eq!(html.matches("</script>").count(), 3, "{html}");
-        let start = html.find(r#"id="aspen-frame">"#).unwrap() + r#"id="aspen-frame">"#.len();
-        let end = start + html[start..].find("</script>").unwrap();
-        let config: serde_json::Value = serde_json::from_str(&html[start..end]).unwrap();
-        assert_eq!(
-            config["src"],
-            "https://example.com/?a=</script><script>alert(1)</script>"
-        );
-        assert_eq!(config["kind"], "player");
-        assert_eq!(config["sandbox"], page.frame().sandbox.as_str());
     }
 }
