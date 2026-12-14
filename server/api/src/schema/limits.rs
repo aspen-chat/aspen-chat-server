@@ -8,8 +8,13 @@
 //! characters or items are listed; a limit in bytes is said in its field's prose. A
 //! name the server trims is counted after trimming, so the keyword is the bound on what a
 //! client means to send. A test holds that every entry lands on a property of the right kind.
+//!
+//! The document also carries the registry's values whole, under [`VALUES_KEY`] at its root, from
+//! which the web client generates `LIMITS` for whatever must answer as a deployment does (its
+//! browser tests' `GET /deployment`).
 
 use aspen_app::limits::LIMITS;
+use utoipa::openapi::extensions::ExtensionsBuilder;
 use utoipa::openapi::{OpenApi, RefOr, Schema};
 
 /// A limit on one property's value.
@@ -449,11 +454,35 @@ pub(crate) fn document_limits(openapi: &mut OpenApi) -> Vec<String> {
     misses
 }
 
+/// Where the document's root carries the registry's values.
+pub const VALUES_KEY: &str = "x-limits";
+
+/// Writes the registry's values into `openapi`'s root, under [`VALUES_KEY`].
+pub(crate) fn document_limit_values(openapi: &mut OpenApi) {
+    let values = serde_json::to_value(LIMITS).expect("the limits are plain numbers");
+    let extensions = ExtensionsBuilder::new().add(VALUES_KEY, values).build();
+    match openapi.extensions.as_mut() {
+        Some(existing) => existing.merge(extensions),
+        None => openapi.extensions = Some(extensions),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn every_limit_lands_on_a_property_of_its_kind() {
         let mut openapi = crate::openapi();
         assert_eq!(super::document_limits(&mut openapi), Vec::<String>::new());
+    }
+
+    /// The document carries the registry's values as `GET /deployment` answers them.
+    #[test]
+    fn the_document_carries_the_limits() {
+        let document = serde_json::to_value(crate::openapi()).unwrap();
+        assert_eq!(
+            document[super::VALUES_KEY],
+            serde_json::to_value(super::LIMITS).unwrap()
+        );
+        assert!(document[super::VALUES_KEY]["viewingChannels"].is_u64());
     }
 }

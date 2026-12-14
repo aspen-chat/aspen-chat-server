@@ -1,3 +1,4 @@
+import { LIMITS } from "../../../protocol/src/generated/limits";
 import { federationWorld } from "./federation";
 import { bob, community, deploymentAdministrator, me, minutesAgo } from "./fixtures";
 import { reply } from "./reply";
@@ -136,15 +137,18 @@ export function administration() {
     const limit = Number(url.searchParams.get("limit") ?? "15");
     return sorted.slice(offset, offset + limit);
   }
-  // How the deployment presents itself, as `GET /deployment` answers and its `PATCH` changes.
+  // How the deployment presents itself, as `GET /deployment` answers and its `PATCH` changes,
+  // with the limits a deployment of this build enforces.
   const profile: {
     displayName: string | null;
     icon: null;
     mana: { maxRecharge: number; max: number; attachmentCost: number };
+    limits: typeof LIMITS;
   } = {
     displayName: "Family Server",
     icon: null,
     mana: { maxRecharge: 200, max: 12000, attachmentCost: 600 },
+    limits: LIMITS,
   };
   // Its Privacy Policy and Terms of Use, as `/deployment/documents/{document}` reads and writes
   // them; neither published to begin with.

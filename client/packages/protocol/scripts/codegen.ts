@@ -14,6 +14,8 @@
  *
  * Outputs (src/generated/, gitignored):
  *   - openapi.ts          `paths` and `components` types consumed by openapi-fetch
+ *   - limits.ts           `LIMITS`, the registry of request limits (`app::limits::LIMITS`), which
+ *                         openapi.yaml carries under `x-limits`
  *   - events.ts           `ClientMessage`, `ServerMessage`, `ServerEvent`, and the record types
  *   - event_schema.json   verbatim copy, loaded by the runtime validator in ../src/events.ts
  *   - voiceSignal.ts      `ClientMessage` and `ServerMessage` of the voice signalling protocol
@@ -41,6 +43,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { compile, type JSONSchema } from "json-schema-to-typescript";
 import openapiTS, { astToString } from "openapi-typescript";
+import { parse as parseYaml } from "yaml";
 import {
   capture,
   checkoutFingerprint,
@@ -261,6 +264,39 @@ async function generateOpenApi(): Promise<void> {
     rootTypes: false,
   });
   await writeFile(resolve(outDir, "openapi.ts"), banner + astToString(ast));
+  await writeFile(
+    resolve(outDir, "limits.ts"),
+    limits(parseYaml(await readFile(openapiPath, "utf8")) as unknown),
+  );
+}
+
+/** Where openapi.yaml carries the registry of request limits (`schema::limits::VALUES_KEY`). */
+const LIMITS_KEY = "x-limits";
+
+/**
+ * `LIMITS` as a module: every limit the document names, each a whole number, typed as the
+ * `Limits` that `GET /deployment` answers, so whatever stands in for a deployment answers as one.
+ */
+function limits(document: unknown): string {
+  const values =
+    typeof document === "object" && document !== null
+      ? (document as Record<string, unknown>)[LIMITS_KEY]
+      : undefined;
+  if (typeof values !== "object" || values === null || Array.isArray(values)) {
+    throw new Error(`openapi.yaml carries no ${LIMITS_KEY} object`);
+  }
+  const entries = Object.entries(values as Record<string, unknown>);
+  for (const [name, value] of entries) {
+    if (typeof value !== "number" || !Number.isInteger(value)) {
+      throw new Error(`${LIMITS_KEY}.${name} is not a whole number`);
+    }
+  }
+  return `${banner}
+import type { components } from "./openapi";
+
+/** The deployment's request limits, as \`app::limits::LIMITS\` writes them. */
+export const LIMITS = ${JSON.stringify(Object.fromEntries(entries), null, 2)} as const satisfies components["schemas"]["Limits"];
+`;
 }
 
 async function generateEvents(): Promise<void> {
@@ -386,7 +422,7 @@ async function main(): Promise<void> {
     generateCallBridge(),
   ]);
   console.log(
-    `codegen: wrote openapi.ts, events.ts, event_schema.json, voiceSignal.ts, callTiming.ts, callBridge.ts to ${outDir}`,
+    `codegen: wrote openapi.ts, limits.ts, events.ts, event_schema.json, voiceSignal.ts, callTiming.ts, callBridge.ts to ${outDir}`,
   );
 }
 

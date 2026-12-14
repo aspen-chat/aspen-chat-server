@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { LIMITS } from "../../protocol/src/generated/limits";
 
 export const uuid = "0190f0a0-0000-7000-8000-000000000001";
 
@@ -37,8 +38,9 @@ export async function stubAuthMethods(
 }
 
 /**
- * How the server presents itself on the sign-in screen (`GET /deployment`). Registered after
- * `stubAuthMethods`, it replaces the empty profile that gives.
+ * How the server presents itself on the sign-in screen (`GET /deployment`), with the limits a
+ * deployment of this build enforces. Registered after `stubAuthMethods`, it replaces the empty
+ * profile that gives.
  */
 export async function stubDeploymentProfile(
   page: Page,
@@ -48,7 +50,11 @@ export async function stubDeploymentProfile(
   },
 ): Promise<void> {
   await page.route("**/api/v1/deployment", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(profile) }),
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ...profile, limits: LIMITS }),
+    }),
   );
 }
 
