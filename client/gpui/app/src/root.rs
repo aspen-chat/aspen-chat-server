@@ -300,7 +300,7 @@ impl Root {
 }
 
 impl Render for Root {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.screen {
             Screen::AgeChecking { .. } => div().into_any_element(),
             Screen::AgeQuestion => age_gate::question(
@@ -324,8 +324,16 @@ impl Render for Root {
             Screen::SignedOut { signed_out, .. } => signed_out.clone().into_any_element(),
             Screen::Home { home, .. } => home.clone().into_any_element(),
         };
+        // A phone's status and navigation bars, a display cutout, and the soft keyboard cover
+        // these edges (none on a desktop). The background is drawn beneath them and everything
+        // else is kept clear of them, so the message box stays above the keyboard.
+        let insets = window.insets().effective();
         div()
             .size_full()
+            .pt(insets.top)
+            .pr(insets.right)
+            .pb(insets.bottom)
+            .pl(insets.left)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(content)

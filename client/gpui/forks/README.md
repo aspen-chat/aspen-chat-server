@@ -27,31 +27,150 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   Faces without a weight axis are chosen and drawn as before. Its manifest is the published one with
   a `[workspace]` table and a `[[test]]` added, both marked.
 
+- **For Android:** `CosmicTextSystem::new_with_font_dirs`, which `gpui_platform_android` builds its
+  text system with, reads the fonts of the directories it is given (`/system/fonts`, which fontdb
+  does not search on Android) into a font system in the device's locale, so a script's fallback face
+  is chosen as the device's language would (Han in Japanese, Korean, or Chinese). A text system made
+  by it draws a family that none of its fonts has in its system font
+  (`missing_families_use_system_font`), as Android does: none of the families GPUI's fallback stack
+  names is on Android, and GPUI panics when no family in the stack resolves. The other constructors
+  report a missing family as before.
+
+- **COLRv1 colour glyphs:** swash draws `COLR` version 0 layers and bitmap strikes but not version 1
+  paint graphs, so every emoji of a COLRv1-only font (Android's from 13 on, and Google's COLRv1
+  build some Linux distributions install) is drawn blank. `src/colr.rs` paints them: skrifa (through
+  cosmic-text) walks the glyph's paint graph at the face's variation coordinates, and each step is
+  painted into a tiny-skia pixmap: transforms, clips to a glyph outline or a box, solid fills,
+  linear, radial, and sweep gradients with pad, repeat, and reflect, and layers composited with
+  every COLRv1 composite mode. `render_glyph_image` asks it first for an emoji glyph, and a glyph
+  with no COLRv1 paint (a COLRv0 or bitmap one) goes to swash as before. What it does not do:
+  - the foreground colour (palette index `0xFFFF`) is black, since GPUI gives a colour glyph no text
+    colour, and only the first palette is used, so a font's dark palette is never chosen;
+  - a radial gradient whose radius goes negative is cut where it reaches zero, which is exact for
+    pad and changes the period of repeat and reflect;
+  - a glyph without a clip box is drawn within its advance, from the descent to the ascent, and a
+    glyph wider or taller than 2048 pixels is left to swash.
+
+  Its manifest names `tiny-skia`, marked. `tests/colr.rs` draws `tests/colr/aspen-colr-test.ttf`,
+  which `tests/colr/build.py` writes with fontTools, and a COLRv1 and a bitmap emoji font where one
+  is installed (or named by `ASPEN_COLRV1_EMOJI_FONT`).
+
 - **Upstream's own fix:** GPUI's `main` draws variable fonts at the requested weight since
   zed-industries/gpui#313 and #359 (with fallback faces following the weight, which this fork does
-  not do). Drop this fork when the client moves to a GPUI release that has them.
+  not do). It does not draw COLRv1 paint graphs: since zed-industries/gpui#417 it draws such a
+  glyph's outline in the text colour, and zed-industries/gpui#86, open, asks for colour. Drop this
+  fork when the client moves to a GPUI release that has the weights and draws COLRv1 in colour; run
+  `tests/colr.rs` against it first.
 
 ### Running its tests
 
-Aspen's tests of the change are `tests/variable_weight.rs`, which reads the client's bundled fonts.
-The fork is a workspace of its own, so they run from its directory, against the versions the client
-builds:
+Aspen's tests of the changes are `tests/variable_weight.rs`, which reads the client's bundled fonts,
+and `tests/colr.rs`. The fork is a workspace of its own, so they run from its directory, against the
+versions the client builds:
 
 ```sh
 cd client/gpui/forks/gpui_renderer_wgpu
 cp ../../Cargo.lock .   # ignored; cargo adds the fork's dev-dependencies to it
-cargo test --test variable_weight
+cargo test --test variable_weight --test colr
 ```
 
 Upstream's unit tests (`src/`) read fixture fonts from the GPUI repository and do not compile here.
-Run them, with the fork's sources laid over, in a checkout of GPUI at `v0.3.0` with
-`client/gpui/fonts` linked at its root as `fonts`, so `tests/variable_weight.rs` finds its fonts
-there too:
+Run them, with the fork's sources laid over and `tiny-skia` added for `src/colr.rs`, in a checkout
+of GPUI at `v0.3.0` with `client/gpui/fonts` linked at its root as `fonts`, so Aspen's tests find
+their fonts there too:
 
 ```sh
 cp -r client/gpui/forks/gpui_renderer_wgpu/{src,tests} <gpui>/crates/gpui_renderer_wgpu/
 ln -s "$PWD/client/gpui/fonts" <gpui>/fonts
+(cd <gpui> && cargo add -p gpui_renderer_wgpu tiny-skia@0.12 --no-default-features -F std,simd)
 (cd <gpui> && cargo test -p gpui_renderer_wgpu --all-features)
+```
+
+## `gpui_platform_android`
+
+- **Upstream:** [tridtsatx/pgpui](https://github.com/tridtsatx/pgpui),
+  `crates/gpui_platform_android`, published on crates.io as `pgpui-platform-android` version
+  0.3.0-pled.2 (commit `d7d21718`): pgpui's Android platform for GPUI, on `GameActivity`.
+  Apache-2.0, `LICENSE-APACHE`. pgpui is a fork of GPUI 0.3.0 with upstream's commits to `92da6992`;
+  its platform traits are 0.3.0's but for three methods this backend does not depend on.
+- **Imported in:** the commit "GPUI client: import pgpui-platform-android 0.3.0-pled.2 to fork": the
+  published manifest, sources, Kotlin activity (`kotlin/`, which the APK compiles), README, and
+  licence.
+- **What differs:**
+  - It is built on GPUI 0.3.0 and on `gpui_renderer_wgpu` above, not on pgpui's: the manifest names
+    `gpui` and `gpui_renderer_wgpu` at `=0.3.0`, the package is `gpui_platform_android` (the library
+    keeps upstream's name, `gpui_android`), and it is not published. GPUI 0.3.0 compiles its
+    priority queue only for the desktops and the web, so `src/queue.rs` is GPUI 0.3.0's
+    `crates/gpui/src/queue.rs` with its two imports changed, and `rand` is a dependency for it.
+  - Its text system reads `/system/fonts` in the device's locale (`system_locale`), through the
+    renderer's `new_with_font_dirs`.
+  - The soft keyboard (`src/ime.rs`) follows focus from one field to another by the input handler's
+    `FocusId`, since GPUI 0.3.0 reports focus gained and lost only between no field and some field;
+    compares the field with what the keyboard holds after every frame drawn while a field has focus
+    (`ImeBridge::input_handler_set`), since gpui-component reports no edit the app makes (a sent
+    message clearing the box) and the keyboard would go on editing the old text; and leaves the
+    keyboard alone when a masked field reports a keyboard's edit as bullets of the same shape
+    (`ImeState::same_shape`), since sending them back restarts the keyboard's input and loses the
+    keys it has not reported yet.
+  - Back (`src/back.rs`, and `GpuiActivity`'s `OnBackPressedCallback`) reaches the app as GPUI's
+    back gesture: the key, the navigation bar's button, and the predictive back gesture with its
+    progress and cancellation, and Android's own back when no element claims it. Upstream reads only
+    the back key from the native input queue, which an app targeting Android 16 is never sent, so
+    back always finished the activity. An app sets `android:enableOnBackInvokedCallback="true"` so
+    that Android 13 to 15 send back the same way; the native queue's back key counts only before 13.
+  - Its windows give GPUI's accessibility tree to Android (`src/a11y.rs`) through
+    `accesskit_android`'s `InjectingAdapter` on the activity's surface view; upstream keeps the
+    platform traits' defaults, which give it to nothing.
+  - Its manifest has a `[workspace]` table, `accesskit` and `accesskit_android` for the
+    accessibility tree, and dev-dependencies so the queue's and the keyboard arithmetic's tests run
+    on the host.
+- **Upstream's own fix:** none; pgpui does not take changes back, and GPUI has no Android platform.
+  Drop this fork if GPUI gains one.
+
+### Running its tests
+
+Its unit tests (the queue's, and `src/ime_diff_tests.rs`, the keyboard's arithmetic) run on the
+host. Like the other forks, it is a workspace of its own:
+
+```sh
+cd client/gpui/forks/gpui_platform_android
+cp ../../Cargo.lock .   # ignored
+cargo test
+```
+
+The rest of it builds only for Android, as `client/gpui/android/build.py` builds it.
+
+## `accesskit_android`
+
+- **Upstream:** [AccessKit/accesskit](https://github.com/AccessKit/accesskit), `platforms/android`,
+  version 0.7.5 as published on crates.io (commit `c88605b9`): the Android adapter that
+  `gpui_platform_android` hands GPUI's accessibility tree to. MIT OR Apache-2.0, `LICENSE-MIT` and
+  `LICENSE-APACHE`; the parts derived from the Flutter engine are under `LICENSE.chromium`. The
+  package names these files but does not carry them, so they are the repository root's at the same
+  commit.
+- **Imported in:** the commit "GPUI client: import accesskit_android 0.7.5 to fork": the published
+  manifest, sources, Java delegate and the `classes.dex` built from it, changelog, README, and build
+  script, with the three licence texts.
+- **What differs:** it sends no accessibility event while the system's accessibility manager is
+  disabled (`is_accessibility_enabled`, checked in `QueuedEvents::raise`), and none from a host view
+  that has left its window. The framework throws when an event is sent while accessibility is off,
+  as it is once the service that read the tree has gone (a screen reader turned off, `uiautomator`
+  done), and 0.7.5 unwraps that exception, which aborts the app. Its manifest has a `[workspace]`
+  table, marked.
+- **Upstream's own fix:** AccessKit's adapter skips a host with no parent from 0.9 and checks the
+  manager's `isEnabled` before raising events from 0.10, both on `accesskit` 0.25; GPUI 0.3.0 builds
+  its tree with 0.24. Drop this fork when the client moves to a GPUI release on `accesskit` 0.25 or
+  later, and move to that adapter.
+
+### Running its tests
+
+Upstream publishes no tests for it. It compiles on the host, which `cargo test` checks, and its
+change is checked on a device by turning a screen reader on and then off while the app runs:
+
+```sh
+cd client/gpui/forks/accesskit_android
+cp ../../Cargo.lock .   # ignored
+cargo test
 ```
 
 ## `markdown`

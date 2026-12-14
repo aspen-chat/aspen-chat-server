@@ -10,8 +10,12 @@ gpui/target
 # The OBS Project's release as `fetch:libobs` lays it out, which `check-libobs.mjs` holds to be
 # exactly as published.
 packages/desktop/native/libobs/
-# The Android project is Gradle's and Android Studio's to format, and holds their build output.
+# The Android projects are Gradle's and Android Studio's to format, and hold their build output.
 packages/mobile/android/
+gpui/android/project/
 # License texts are kept exactly as their projects publish them.
 packages/app/attributions/texts/
 packages/app/attributions/spdx/
+# The forks' own documents, kept as their upstream projects wrote them (`gpui/forks/README.md`).
+gpui/forks/accesskit_android/*.md
+gpui/forks/gpui_platform_android/README.md
