@@ -139,9 +139,7 @@ impl Composer {
                         div()
                             .flex_none()
                             .size_6()
-                            .child(
-                                Glyph::of(*id, community, &store, &self.sync, loopback).draw(cx),
-                            )
+                            .child(Glyph::of(*id, community, &store, &self.sync, loopback).draw(cx))
                             .into_any_element(),
                         Some(tr::emoji::custom_detail()),
                     ),

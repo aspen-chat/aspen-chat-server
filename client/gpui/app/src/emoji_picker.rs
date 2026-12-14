@@ -4,9 +4,12 @@
 //! DM). It fills the width it is given with as many whole 40-pixel emoji as fit, a heading
 //! above each category, and draws only the rows in view.
 //!
-//! A pick is told as `Picked`, with the emoji as a message or a reaction names it: a glyph in
-//! the skin tone chosen, or a custom emoji's reference (`<:id>`). Escape anywhere in it is told
-//! as `Closed`. The keyboard works from the search field: the arrow keys move through the emoji
+//! It is shown two ways ([`Placement`]): docked below a message box as its emoji keyboard
+//! (`composer::keyboard`), where it stays for as many picks as are made and leaves its search
+//! unfocused, or in a popover by the control that opened it ([`popover`]), eight emoji wide,
+//! its search taking the keyboard, which closes on a pick, as the TypeScript client's reaction
+//! picker does. Each pick goes to its holder's callback as a [`PickedEmoji`]; Escape anywhere in
+//! it closes it. The keyboard works from the search field: the arrow keys move through the emoji
 //! (Up from the first row goes back to the text), and Enter picks the one chosen, or none, so
 //! Enter there never reaches a message box.
 //!
@@ -20,7 +23,8 @@ use aspen_wire::{CommunityId, CustomEmojiId};
 use gpui_kit::component::input::{
     Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveLeft, MoveRight, MoveUp,
 };
-use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::component::popover::{Popover, PopoverState};
+use gpui_kit::component::{ActiveTheme, Selectable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
@@ -32,11 +36,41 @@ const CELL: Pixels = px(40.);
 const GLYPH: Pixels = px(26.);
 /// How many emoji a row holds before the picker has been measured.
 const DEFAULT_COLUMNS: usize = 8;
+/// A popover's picker: eight emoji across with its padding, and `EmojiPicker`'s own height.
+const POPOVER_WIDTH: Pixels = px(352.);
+const POPOVER_HEIGHT: Pixels = px(384.);
 
-/// What the picker tells whoever holds it.
-pub enum PickerEvent {
-    Picked(String),
-    Closed,
+/// An emoji picked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickedEmoji {
+    /// A unicode emoji's glyph, in the skin tone chosen.
+    Unicode(String),
+    Custom(CustomEmojiId),
+}
+
+impl PickedEmoji {
+    /// The emoji as a message's text or a reaction names it: its glyph, or a custom emoji's
+    /// reference (`<:id>`).
+    pub fn reference(&self) -> String {
+        match self {
+            PickedEmoji::Unicode(glyph) => glyph.clone(),
+            PickedEmoji::Custom(id) => format!("<:{}>", id.0),
+        }
+    }
+}
+
+/// What a pick does.
+pub type OnPick = Rc<dyn Fn(PickedEmoji, &mut Window, &mut App)>;
+/// What closing the picker (Escape in it) does.
+pub type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// How the picker is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// Across a message box's width below it, staying for several picks.
+    Docked,
+    /// In a popover, which a pick closes.
+    Popover,
 }
 
 /// The skin tone every picker draws in.
@@ -72,6 +106,8 @@ enum Line {
 
 pub struct EmojiPicker {
     sync: Sync,
+    on_pick: OnPick,
+    on_close: OnClose,
     community: Option<CommunityId>,
     search: Entity<InputState>,
     scroll: UniformListScrollHandle,
@@ -88,16 +124,23 @@ pub struct EmojiPicker {
     _search_events: Subscription,
 }
 
-impl EventEmitter<PickerEvent> for EmojiPicker {}
-
 impl EmojiPicker {
+    /// A picker of `community`'s emoji too (none in a DM), shown as `placement` says, each pick
+    /// handed to `on_pick`.
     pub fn new(
         sync: Sync,
         community: Option<CommunityId>,
+        placement: Placement,
+        on_pick: OnPick,
+        on_close: OnClose,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr::emoji_search()));
+        // In a popover the search takes the keyboard; docked, the box keeps it.
+        if placement == Placement::Popover {
+            search.update(cx, |search, cx| search.focus(window, cx));
+        }
         let search_events = cx.subscribe(&search, |picker, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 picker.active = None;
@@ -107,6 +150,8 @@ impl EmojiPicker {
         });
         EmojiPicker {
             sync,
+            on_pick,
+            on_close,
             community,
             search,
             scroll: UniformListScrollHandle::new(),
@@ -150,7 +195,7 @@ impl EmojiPicker {
                 .collect();
             if !cells.is_empty() {
                 sections.push(Section {
-                    heading: tr::emoji::custom_category(),
+                    heading: capitalized(&tr::emoji::custom_category()),
                     cells,
                 });
             }
@@ -164,7 +209,7 @@ impl EmojiPicker {
                 .collect();
             if !cells.is_empty() {
                 sections.push(Section {
-                    heading: heading.clone(),
+                    heading: capitalized(heading),
                     cells,
                 });
             }
@@ -190,16 +235,19 @@ impl EmojiPicker {
         lines
     }
 
-    /// What a pick of `cell` tells: its glyph in the chosen tone, or a custom emoji's reference.
-    fn picked(cell: Pickable, tone: SkinTone) -> String {
+    /// What a pick of `cell` hands on: its glyph in the chosen tone, or the custom emoji.
+    fn picked(cell: Pickable, tone: SkinTone) -> PickedEmoji {
         match cell {
-            Pickable::Unicode(at) => data::all()[at].in_tone(tone).to_owned(),
-            Pickable::Custom(id) => format!("<:{}>", id.0),
+            Pickable::Unicode(at) => PickedEmoji::Unicode(data::all()[at].in_tone(tone).to_owned()),
+            Pickable::Custom(id) => PickedEmoji::Custom(id),
         }
     }
 
-    fn pick(&mut self, cell: Pickable, cx: &mut Context<Self>) {
-        cx.emit(PickerEvent::Picked(Self::picked(cell, Self::tone(cx))));
+    fn pick(&mut self, cell: Pickable, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = Self::picked(cell, Self::tone(cx));
+        let on_pick = self.on_pick.clone();
+        // Handed on once this update is done, since the holder may let the picker go.
+        window.defer(cx, move |window, cx| on_pick(picked, window, cx));
     }
 
     /// Moves the chosen emoji by `step` along the emoji shown, or by rows with `by_rows`.
@@ -214,9 +262,7 @@ impl EmojiPicker {
         let next = match (self.active, by_rows) {
             (None, _) if step > 0 => Some(0),
             (None, _) => return false,
-            (Some(at), false) => {
-                Some((at as isize + step).clamp(0, count as isize - 1) as usize)
-            }
+            (Some(at), false) => Some((at as isize + step).clamp(0, count as isize - 1) as usize),
             (Some(at), true) => row_step(&lines, &sections, at, step),
         };
         self.active = next;
@@ -229,7 +275,7 @@ impl EmojiPicker {
         true
     }
 
-    fn pick_active(&mut self, cx: &mut Context<Self>) {
+    fn pick_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(at) = self.active else {
             return;
         };
@@ -240,7 +286,7 @@ impl EmojiPicker {
             .flat_map(|section| section.cells.iter())
             .nth(at)
         {
-            self.pick(*cell, cx);
+            self.pick(*cell, window, cx);
         }
     }
 
@@ -258,6 +304,7 @@ impl EmojiPicker {
             Line::Heading(section) => div()
                 .id(("emoji-heading", section))
                 .role(Role::Heading)
+                .aria_label(sections[section].heading.clone())
                 .h(CELL)
                 .px_2()
                 .flex()
@@ -275,54 +322,57 @@ impl EmojiPicker {
                 let tone = Self::tone(cx);
                 let store = self.sync.store();
                 let loopback = self.sync.client().loopback_plain_text();
-                let cells = sections[section].cells[start..end]
-                    .iter()
-                    .enumerate()
-                    .map(|(offset, cell)| {
-                        let place = before[section] + start + offset;
-                        let chosen = self.active == Some(place);
-                        let (label, shown) = match *cell {
-                            Pickable::Unicode(at) => (
-                                names.emoji[at].last().cloned().unwrap_or_default(),
-                                div()
-                                    .text_size(GLYPH)
-                                    .line_height(CELL)
-                                    .child(data::all()[at].in_tone(tone))
-                                    .into_any_element(),
-                            ),
-                            Pickable::Custom(id) => {
-                                let glyph =
-                                    Glyph::of(id, self.community, &store, &self.sync, loopback);
-                                (
-                                    glyph.spoken(),
-                                    div().size(GLYPH).child(glyph.draw(cx)).into_any_element(),
-                                )
-                            }
-                        };
-                        let cell = *cell;
-                        div()
-                            .id(("emoji", place))
-                            .role(Role::ListBoxOption)
-                            .aria_label(label)
-                            .aria_selected(chosen)
-                            .when(chosen, |cell| cell.aria_active_descendant())
-                            .flex_none()
-                            .size(CELL)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .when(chosen, |cell| cell.bg(theme.selection))
-                            .hover(|cell| cell.bg(theme.accent))
-                            // A press picks without taking the keyboard from where it is.
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.prevent_default()
-                            })
-                            .on_click(cx.listener(move |picker, _, _, cx| picker.pick(cell, cx)))
-                            .child(shown)
-                            .test_support()
-                    });
+                let cells =
+                    sections[section].cells[start..end]
+                        .iter()
+                        .enumerate()
+                        .map(|(offset, cell)| {
+                            let place = before[section] + start + offset;
+                            let chosen = self.active == Some(place);
+                            let (label, shown) = match *cell {
+                                Pickable::Unicode(at) => (
+                                    names.emoji[at].last().cloned().unwrap_or_default(),
+                                    div()
+                                        .text_size(GLYPH)
+                                        .line_height(CELL)
+                                        .child(data::all()[at].in_tone(tone))
+                                        .into_any_element(),
+                                ),
+                                Pickable::Custom(id) => {
+                                    let glyph =
+                                        Glyph::of(id, self.community, &store, &self.sync, loopback);
+                                    (
+                                        glyph.spoken(),
+                                        div().size(GLYPH).child(glyph.draw(cx)).into_any_element(),
+                                    )
+                                }
+                            };
+                            let cell = *cell;
+                            div()
+                                .id(("emoji", place))
+                                .role(Role::ListBoxOption)
+                                .aria_label(label)
+                                .aria_selected(chosen)
+                                .when(chosen, |cell| cell.aria_active_descendant())
+                                .flex_none()
+                                .size(CELL)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .when(chosen, |cell| cell.bg(theme.selection))
+                                .hover(|cell| cell.bg(theme.accent))
+                                // A press picks without taking the keyboard from where it is.
+                                .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                    window.prevent_default()
+                                })
+                                .on_click(cx.listener(move |picker, _, window, cx| {
+                                    picker.pick(cell, window, cx)
+                                }))
+                                .child(shown)
+                                .test_support()
+                        });
                 h_flex().h(CELL).children(cells).into_any_element()
             }
         }
@@ -331,16 +381,7 @@ impl EmojiPicker {
     /// The buttons that go to each category, each its first emoji, the chosen one marked.
     fn categories(&self, sections: &[Section], lines: &[Line], cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
-        let top = (self
-            .scroll
-            .0
-            .borrow()
-            .base_handle
-            .offset()
-            .y
-            .abs()
-            / CELL)
-            .floor() as usize;
+        let top = (self.scroll.0.borrow().base_handle.offset().y.abs() / CELL).floor() as usize;
         let showing = match lines.get(top) {
             Some(Line::Heading(section) | Line::Cells { section, .. }) => *section,
             None => 0,
@@ -384,7 +425,9 @@ impl EmojiPicker {
                 .hover(|button| button.bg(theme.accent))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(cx.listener(move |picker, _, _, cx| {
-                    picker.scroll.scroll_to_item(heading_line, ScrollStrategy::Top);
+                    picker
+                        .scroll
+                        .scroll_to_item(heading_line, ScrollStrategy::Top);
                     cx.notify();
                 }))
                 .child(first)
@@ -558,12 +601,13 @@ impl Render for EmojiPicker {
                 }
             }))
             // Enter picks the emoji chosen, if any, and goes no further.
-            .capture_action(cx.listener(|picker, _: &Enter, _, cx| {
-                picker.pick_active(cx);
+            .capture_action(cx.listener(|picker, _: &Enter, window, cx| {
+                picker.pick_active(window, cx);
                 cx.stop_propagation();
             }))
-            .capture_action(cx.listener(|_, _: &Escape, _, cx| {
-                cx.emit(PickerEvent::Closed);
+            .capture_action(cx.listener(|picker, _: &Escape, window, cx| {
+                let on_close = picker.on_close.clone();
+                window.defer(cx, move |window, cx| on_close(window, cx));
                 cx.stop_propagation();
             }))
             .child(
@@ -605,5 +649,95 @@ impl Render for EmojiPicker {
                         .size_full(),
                     ),
             )
+    }
+}
+
+/// The picker in a popover by `trigger`, named `label` for assistive technology, offering
+/// `community`'s emoji too (none in a DM): it opens on a press of the trigger with its search
+/// taking the keyboard, hands a pick to `on_pick` and closes, and closes on Escape or a press
+/// outside it. Each opening is a fresh picker, on every category with no search. Call it in a
+/// view's render, `id` unique among what that view draws.
+pub fn popover(
+    id: impl Into<ElementId>,
+    trigger: impl Selectable + IntoElement + 'static,
+    label: impl Into<SharedString>,
+    sync: Sync,
+    community: Option<CommunityId>,
+    on_pick: OnPick,
+) -> Popover {
+    let label = label.into();
+    Popover::new(id)
+        .anchor(Anchor::BottomRight)
+        .p_0()
+        .trigger(trigger)
+        .content(move |_, window, cx| {
+            let held = window.use_keyed_state("emoji-picker", cx, |_, _| None);
+            let picker = held.read(cx).clone().unwrap_or_else(|| {
+                let state = cx.entity().downgrade();
+                let (sync, on_pick, held_now) = (sync.clone(), on_pick.clone(), held.clone());
+                let close = {
+                    let (state, held) = (state.clone(), held.clone());
+                    move |window: &mut Window, cx: &mut App| {
+                        held.update(cx, |held, _| *held = None);
+                        let _ = state
+                            .update(cx, |state: &mut PopoverState, cx| state.dismiss(window, cx));
+                    }
+                };
+                let close = Rc::new(close);
+                let picker = cx.new(|cx| {
+                    let close_on_pick = close.clone();
+                    EmojiPicker::new(
+                        sync,
+                        community,
+                        Placement::Popover,
+                        Rc::new(move |picked, window, cx| {
+                            on_pick(picked, window, cx);
+                            close_on_pick(window, cx);
+                        }),
+                        close,
+                        window,
+                        cx,
+                    )
+                });
+                held_now.update(cx, |held, _| *held = Some(picker.clone()));
+                picker
+            });
+            div()
+                .id("emoji-popover")
+                .role(Role::Dialog)
+                .aria_label(label.clone())
+                .w(POPOVER_WIDTH)
+                .h(POPOVER_HEIGHT)
+                .child(picker)
+                .test_support()
+        })
+}
+
+/// A heading as the TypeScript client's picker shows it, which sets its data's lowercase
+/// headings in CSS's `text-transform: capitalize`: each word's first letter in capitals.
+fn capitalized(heading: &str) -> String {
+    let mut word_start = true;
+    let mut shown = String::with_capacity(heading.len());
+    for letter in heading.chars() {
+        if word_start && letter.is_alphabetic() {
+            shown.extend(letter.to_uppercase());
+        } else {
+            shown.push(letter);
+        }
+        word_start = letter.is_whitespace();
+    }
+    shown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::capitalized;
+
+    #[test]
+    fn each_word_of_a_heading_is_capitalized() {
+        assert_eq!(capitalized("people & body"), "People & Body");
+        assert_eq!(capitalized("objets"), "Objets");
+        assert_eq!(capitalized("über alles"), "Über Alles");
+        assert_eq!(capitalized("人物与身体"), "人物与身体");
     }
 }

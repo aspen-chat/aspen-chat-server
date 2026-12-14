@@ -121,6 +121,22 @@ What differs from the TypeScript client:
 - **The web build** decodes on the page's one thread, and reads files from a storage that must
   answer the page's origin with CORS.
 
+## The message box's tools
+
+- **The emoji picker** is one component, `app::emoji_picker::EmojiPicker`, shown two ways: docked
+  below the box as the emoji keyboard, which stays open for several picks, or in a popover by a
+  control (`emoji_picker::popover`, as reactions open it), which closes on a pick. Each hands its
+  pick to a callback as a `PickedEmoji`, a Unicode emoji or a custom one by id; `core::emoji::data`
+  names any glyph in any of its tones for assistive technology (`name_of`). The skin tone chosen is
+  kept for the run: the TypeScript client's picker keeps its own in its own storage, not among the
+  preferences either client reads.
+- **The tools beside the box** are one list (`Composer::tools`), drawn as buttons on a medium window
+  and folded into the + menu on a narrow one, as the TypeScript client folds them.
+- **A time typed by hand** is `app::date_field::DateField`, a segment per part in the order and with
+  the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
+  the arrows and typed with digits as a browser's own date field is. Each is named by the field's
+  label alone: neither the catalogue nor ICU4X names a date's parts in the reader's language.
+
 ## The sidebar
 
 `app/src/home/` draws the community rail, the channel list, and the heads of both panes; what they

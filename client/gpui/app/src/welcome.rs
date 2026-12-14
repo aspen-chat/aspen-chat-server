@@ -134,7 +134,7 @@ pub fn icon_size(window: &Window) -> Pixels {
 
 /// `text` as a paragraph that assistive technology reads, which text alone in GPUI is not. The
 /// caller ends it with `test_support`, after its styles, so UI tests find it by its words.
-pub fn said(id: &'static str, text: impl Into<SharedString>) -> Stateful<Div> {
+pub fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
     let text = text.into();
     div()
         .id(id)

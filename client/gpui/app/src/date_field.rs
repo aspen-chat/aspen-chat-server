@@ -229,7 +229,11 @@ impl Segments {
             (Segment::Month | Segment::Day | Segment::Hour, Some(value)) => value.to_string(),
             (Segment::Year, None) => "––––".to_owned(),
             (
-                Segment::Month | Segment::Day | Segment::Hour | Segment::Minute | Segment::DayPeriod,
+                Segment::Month
+                | Segment::Day
+                | Segment::Hour
+                | Segment::Minute
+                | Segment::DayPeriod,
                 None,
             ) => "––".to_owned(),
         }
@@ -281,8 +285,7 @@ impl DateField {
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
-        if keystroke.modifiers.control || keystroke.modifiers.platform || keystroke.modifiers.alt
-        {
+        if keystroke.modifiers.control || keystroke.modifiers.platform || keystroke.modifiers.alt {
             return;
         }
         let forward = match i18n::shown().direction {
@@ -346,54 +349,59 @@ impl Render for DateField {
         let focused = self.focus.is_focused(window);
         let theme = cx.theme();
         let segments = &self.segments;
-        let pieces = segments.layout.pieces.iter().enumerate().map(|(at, piece)| {
-            let Some(segment) = Segment::of(piece) else {
-                let DateFieldPiece::Literal(text) = piece else {
-                    return div().into_any_element();
+        let pieces = segments
+            .layout
+            .pieces
+            .iter()
+            .enumerate()
+            .map(|(at, piece)| {
+                let Some(segment) = Segment::of(piece) else {
+                    let DateFieldPiece::Literal(text) = piece else {
+                        return div().into_any_element();
+                    };
+                    return div()
+                        .text_color(theme.muted_foreground)
+                        .child(text.clone())
+                        .into_any_element();
                 };
-                return div()
-                    .text_color(theme.muted_foreground)
-                    .child(text.clone())
-                    .into_any_element();
-            };
-            let chosen = focused && segment == segments.chosen;
-            let value = segments.values[segment as usize];
-            let (min, max) = segments.range(segment);
-            let shown = segments.shown(segment);
-            div()
-                .id(("date-segment", at))
-                .role(Role::SpinButton)
-                .aria_label(self.label.clone())
-                .when_some(value, |segment, value| {
-                    segment.aria_numeric_value(f64::from(value))
-                })
-                .aria_min_numeric_value(f64::from(min))
-                .aria_max_numeric_value(f64::from(max))
-                .aria_value(shown.clone())
-                .when(chosen, |segment| segment.aria_active_descendant())
-                .px_0p5()
-                .rounded_sm()
-                .when(value.is_none(), |segment| {
-                    segment.text_color(theme.muted_foreground)
-                })
-                .when(chosen, |segment| {
-                    segment
-                        .bg(theme.primary)
-                        .text_color(theme.primary_foreground)
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |field, _, window, cx| {
-                        field.segments.chosen = segment;
-                        field.segments.typed.clear();
-                        window.focus(&field.focus, cx);
-                        cx.notify();
-                    }),
-                )
-                .child(shown)
-                .test_support()
-                .into_any_element()
-        });
+                let chosen = focused && segment == segments.chosen;
+                let value = segments.values[segment as usize];
+                let (min, max) = segments.range(segment);
+                let shown = segments.shown(segment);
+                div()
+                    .id(("date-segment", at))
+                    .role(Role::SpinButton)
+                    .aria_label(self.label.clone())
+                    .when_some(value, |segment, value| {
+                        segment.aria_numeric_value(f64::from(value))
+                    })
+                    .aria_min_numeric_value(f64::from(min))
+                    .aria_max_numeric_value(f64::from(max))
+                    .aria_value(shown.clone())
+                    .when(chosen, |segment| segment.aria_active_descendant())
+                    .px_0p5()
+                    .rounded_sm()
+                    .when(value.is_none(), |segment| {
+                        segment.text_color(theme.muted_foreground)
+                    })
+                    .when(chosen, |segment| {
+                        segment
+                            .bg(theme.primary)
+                            .text_color(theme.primary_foreground)
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |field, _, window, cx| {
+                            field.segments.chosen = segment;
+                            field.segments.typed.clear();
+                            window.focus(&field.focus, cx);
+                            cx.notify();
+                        }),
+                    )
+                    .child(shown)
+                    .test_support()
+                    .into_any_element()
+            });
         div()
             .id("date-field")
             .role(Role::Group)
@@ -486,7 +494,11 @@ mod tests {
         let opened = at(2026, 11, 25, 13, 38);
         let mut segments = Segments::new(twelve_hours(), None, opened);
         typed(&mut segments, "12142026");
-        assert_eq!(segments.value(), None, "no time until every segment is held");
+        assert_eq!(
+            segments.value(),
+            None,
+            "no time until every segment is held"
+        );
         typed(&mut segments, "0605p");
         assert_eq!(segments.value(), Some(at(2026, 12, 14, 18, 5)));
 
@@ -501,7 +513,11 @@ mod tests {
     fn a_digit_that_could_not_be_followed_moves_on_at_once() {
         let mut segments = Segments::new(twelve_hours(), None, at(2026, 11, 25, 13, 38));
         typed(&mut segments, "4");
-        assert_eq!(segments.chosen, Segment::Day, "no month begins 4 and goes on");
+        assert_eq!(
+            segments.chosen,
+            Segment::Day,
+            "no month begins 4 and goes on"
+        );
         typed(&mut segments, "1");
         assert_eq!(segments.chosen, Segment::Day, "a day may begin 1 and go on");
         typed(&mut segments, "9");
@@ -512,7 +528,11 @@ mod tests {
     #[test]
     fn noon_and_midnight_read_as_twelve() {
         let layout = twelve_hours();
-        let segments = Segments::new(layout.clone(), Some(at(2026, 1, 1, 0, 0)), at(2026, 1, 1, 0, 0));
+        let segments = Segments::new(
+            layout.clone(),
+            Some(at(2026, 1, 1, 0, 0)),
+            at(2026, 1, 1, 0, 0),
+        );
         assert_eq!(segments.shown(Segment::Hour), "12");
         assert_eq!(segments.shown(Segment::DayPeriod), "AM");
         assert_eq!(segments.value(), Some(at(2026, 1, 1, 0, 0)));
@@ -540,7 +560,11 @@ mod tests {
 
     #[test]
     fn a_day_past_its_month_reads_as_the_last_and_an_emptied_segment_takes_the_value_away() {
-        let mut segments = Segments::new(twenty_four_hours(), Some(at(2027, 2, 1, 9, 0)), at(2026, 1, 1, 0, 0));
+        let mut segments = Segments::new(
+            twenty_four_hours(),
+            Some(at(2027, 2, 1, 9, 0)),
+            at(2026, 1, 1, 0, 0),
+        );
         segments.values[Segment::Day as usize] = Some(31);
         assert_eq!(segments.value(), Some(at(2027, 2, 28, 9, 0)));
         segments.chosen = Segment::Hour;

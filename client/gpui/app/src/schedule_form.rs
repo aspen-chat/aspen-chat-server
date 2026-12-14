@@ -18,6 +18,7 @@ use aspen_client_core::i18n::{self, LocalTime, tr};
 use aspen_client_core::net::Runtime as _;
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
+use chrono::{DateTime, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{ActiveTheme, Disableable as _, h_flex, v_flex};
@@ -25,8 +26,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
-/// What a submission of `at` (epoch milliseconds) does; it answers why it failed, if it did.
-pub type Submit = Rc<dyn Fn(i64, &mut Window, &mut App) -> Task<Result<(), String>>>;
+/// What a submission of a time does; it answers why it failed, if it did.
+pub type Submit = Rc<dyn Fn(DateTime<Utc>, &mut Window, &mut App) -> Task<Result<(), String>>>;
 
 /// Which time is chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +158,9 @@ impl ScheduleForm {
             cx.notify();
             return;
         }
+        let Some(at) = DateTime::from_timestamp_millis(at) else {
+            return;
+        };
         self.pending = true;
         self.error = None;
         cx.notify();
@@ -224,6 +228,7 @@ impl Render for ScheduleForm {
                 div()
                     .id("schedule-form-error")
                     .role(Role::Alert)
+                    .aria_label(error.clone())
                     .text_sm()
                     .text_color(theme.danger)
                     .child(error)

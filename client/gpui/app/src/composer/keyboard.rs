@@ -7,13 +7,14 @@
 //! no search; the box is per channel, so another channel's has its own, closed.
 
 use super::Composer;
+use crate::emoji_picker::{EmojiPicker, Placement};
 use crate::foot::CONTROL;
-use crate::emoji_picker::{EmojiPicker, PickerEvent};
 use crate::icons::Icon;
 use aspen_client_core::i18n::tr;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme, Icon as Glyph, Selectable as _};
 use gpui_kit::*;
+use std::rc::Rc;
 
 /// The most of the window's height the keyboard takes with a pointer (`POINTER_SHARE`).
 const POINTER_SHARE: f32 = 0.45;
@@ -23,7 +24,6 @@ const POINTER_MAX: Pixels = px(360.);
 /// The keyboard while it is open.
 pub struct Keyboard {
     picker: Entity<EmojiPicker>,
-    _events: Subscription,
 }
 
 impl Composer {
@@ -38,20 +38,26 @@ impl Composer {
         }
         let community = self.community(&self.sync.store());
         let sync = self.sync.clone();
-        let picker = cx.new(|cx| EmojiPicker::new(sync, community, window, cx));
-        let events = cx.subscribe_in(&picker, window, |composer, _, event, window, cx| {
-            match event {
-                PickerEvent::Picked(emoji) => {
-                    composer.insert_emoji(emoji, window, cx);
-                    composer.focus(window, cx);
-                }
-                PickerEvent::Closed => composer.close_keyboard(window, cx),
-            }
+        let (on_pick, on_close) = (self.this.clone(), self.this.clone());
+        let picker = cx.new(|cx| {
+            EmojiPicker::new(
+                sync,
+                community,
+                Placement::Docked,
+                Rc::new(move |picked, window, cx| {
+                    let _ = on_pick.update(cx, |composer, cx| {
+                        composer.insert_emoji(&picked.reference(), window, cx);
+                        composer.focus(window, cx);
+                    });
+                }),
+                Rc::new(move |window, cx| {
+                    let _ = on_close.update(cx, |composer, cx| composer.close_keyboard(window, cx));
+                }),
+                window,
+                cx,
+            )
         });
-        self.keyboard = Some(Keyboard {
-            picker,
-            _events: events,
-        });
+        self.keyboard = Some(Keyboard { picker });
         cx.notify();
     }
 

@@ -4,6 +4,7 @@
 //! the ones the TypeScript client's are. A language's names are unpacked the first time they are
 //! asked for, and kept.
 
+use std::collections::HashMap;
 use std::sync::{LazyLock, OnceLock};
 
 include!(concat!(env!("OUT_DIR"), "/emoji.rs"));
@@ -66,6 +67,30 @@ impl EmojiRecord {
 /// Every emoji, in the picker's order.
 pub fn all() -> &'static [EmojiRecord] {
     EMOJI
+}
+
+static BY_GLYPH: LazyLock<HashMap<&'static str, usize>> = LazyLock::new(|| {
+    let mut by_glyph = HashMap::new();
+    for (at, emoji) in EMOJI.iter().enumerate() {
+        by_glyph.insert(emoji.glyph, at);
+        for tone in emoji.tones.iter().flatten() {
+            by_glyph.insert(*tone, at);
+        }
+    }
+    by_glyph
+});
+
+/// The place in [`all`] of the emoji `glyph` is, in any of its skin tones, as a reaction or a
+/// message names it; `None` for a glyph the picker does not offer.
+pub fn find(glyph: &str) -> Option<usize> {
+    BY_GLYPH.get(glyph).copied()
+}
+
+/// What `glyph` is called in `language`, its fullest name, for assistive technology.
+pub fn name_of(glyph: &str, language: EmojiLanguage) -> Option<&'static str> {
+    names(language).emoji[find(glyph)?]
+        .last()
+        .map(String::as_str)
 }
 
 /// A language the picker names emoji in, by its place in the list `emojiData.ts` loads.
@@ -244,6 +269,14 @@ mod tests {
         let found = search_names(&names.emoji, "grinning", 3);
         assert_eq!(EMOJI[found[0]].glyph, "😀");
         assert_eq!(names.headings[0], "people & body");
+    }
+
+    #[test]
+    fn an_emoji_is_found_and_named_in_any_of_its_tones() {
+        let english = EmojiLanguage::english();
+        assert_eq!(name_of("👋", english), name_of("👋🏽", english));
+        assert!(name_of("👋", english).is_some_and(|name| name.contains("wav")));
+        assert_eq!(find("not an emoji"), None);
     }
 
     #[test]

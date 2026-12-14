@@ -12,10 +12,11 @@
 //! ([`Composer::take_back_scheduled`]) fills the box with its text, picks, reply, and time.
 
 use super::Composer;
-use crate::foot::CONTROL;
 use crate::failure::failure_text;
+use crate::foot::CONTROL;
 use crate::icons::Icon;
 use crate::schedule_form::ScheduleForm;
+use crate::welcome::said;
 use aspen_client_api::ScheduledMessageCreateRequestContent;
 use aspen_client_core::composer::picks::{PickNames, decode_picked};
 use aspen_client_core::composer::schedule::{ScheduleBounds, time_problem};
@@ -86,7 +87,9 @@ impl Composer {
             .icon(Glyph::new(Icon::Plus))
             .accessibility_label(tr::composer_more())
             .tooltip(tr::composer_more())
-            .dropdown_menu(move |popup, _, cx| {
+            // Above the button, where the TypeScript client's menu flips to from the foot of
+            // the window.
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |popup, _, cx| {
                 let Some(composer) = this.upgrade() else {
                     return popup;
                 };
@@ -96,15 +99,11 @@ impl Composer {
                     .into_iter()
                     .fold(popup, |popup, tool| {
                         let (this, run) = (this.clone(), tool.run.clone());
-                        popup.item(
-                            PopupMenuItem::new(tool.label)
-                                .icon(tool.icon)
-                                .on_click(move |_, window, cx| {
-                                    let _ = this.update(cx, |composer, cx| {
-                                        run(composer, window, cx)
-                                    });
-                                }),
-                        )
+                        popup.item(PopupMenuItem::new(tool.label).icon(tool.icon).on_click(
+                            move |_, window, cx| {
+                                let _ = this.update(cx, |composer, cx| run(composer, window, cx));
+                            },
+                        ))
                     })
             })
             .into_any_element()
@@ -124,7 +123,7 @@ impl Composer {
                 tr::scheduled::set_time(),
                 Rc::new(move |at, window, cx| {
                     let _ = this.update(cx, |composer, cx| {
-                        composer.scheduled_for = Some(at);
+                        composer.scheduled_for = Some(at.timestamp_millis());
                         composer.error = None;
                         composer.note_draft(cx);
                         cx.notify();
@@ -174,11 +173,14 @@ impl Composer {
                 .text_color(theme.muted_foreground)
                 .child(Glyph::new(Icon::Clock).small())
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(tr::scheduled::scheduling_for(&self.scheduled_time(at))),
+                    said(
+                        "schedule-bar-time",
+                        tr::scheduled::scheduling_for(self.scheduled_time(at)),
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .test_support(),
                 )
                 .child(
                     Button::new("schedule-cancel")
@@ -295,8 +297,9 @@ impl Composer {
             tag: scheduled.tag_replied,
         });
         let at = scheduled.send_at.timestamp_millis();
-        self.scheduled_for =
-            time_problem(at, self.io.now_ms(), self.schedule_bounds()).is_none().then_some(at);
+        self.scheduled_for = time_problem(at, self.io.now_ms(), self.schedule_bounds())
+            .is_none()
+            .then_some(at);
         self.after_edit(cx);
         self.focus(window, cx);
     }
@@ -320,6 +323,7 @@ impl Composer {
                 .update_in(cx, |composer, window, cx| match taken {
                     Ok((scheduled, _attachments)) => {
                         composer.fill_scheduled(&scheduled, window, cx);
+                        window.close_dialog(cx);
                         Ok(())
                     }
                     Err(error) => Err(failure_text(&error, composer.sync.client().base_url())),

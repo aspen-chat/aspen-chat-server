@@ -22,6 +22,7 @@ mod held;
 mod keyboard;
 mod mana;
 mod reply_bar;
+mod scheduled;
 mod scheduling;
 mod tagging;
 mod typing;
@@ -90,6 +91,8 @@ pub struct Composer {
     tagging: Tagging,
     emoji_completing: EmojiCompleting,
     keyboard: Option<keyboard::Keyboard>,
+    /// The list of what is scheduled here, while it is open, which follows the store.
+    scheduled_list: Option<WeakEntity<scheduled::ScheduledList>>,
     held: held::Rows,
     mana: mana::Bar,
     keep_soon: Option<Task<()>>,
@@ -176,6 +179,7 @@ impl Composer {
             tagging: Tagging::default(),
             emoji_completing: EmojiCompleting::default(),
             keyboard: None,
+            scheduled_list: None,
             held: held::Rows::default(),
             mana: mana::Bar::default(),
             keep_soon: None,
@@ -198,6 +202,11 @@ impl Composer {
                 }
             }
             self.held.retain(&self.sync.store(), place);
+        }
+        if topics.contains(&Topic::Scheduled(self.channel))
+            && let Some(list) = self.scheduled_list.as_ref().and_then(WeakEntity::upgrade)
+        {
+            list.update(cx, |_, cx| cx.notify());
         }
         cx.notify();
     }
@@ -571,9 +580,19 @@ impl Render for Composer {
         let store = sync.store();
         let typing_line = self.typing_line(&store, cx);
         if !self.may_post(&store) {
+            // What was scheduled here while the caller could post is still theirs to delete.
+            let strip = self.scheduled_strip(&store, cx).map(|strip| {
+                div()
+                    .px_4()
+                    .py_3()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(strip)
+            });
             drop(store);
             return v_flex()
                 .child(typing_line)
+                .children(strip)
                 .child(
                     div()
                         .px_4()
@@ -604,6 +623,7 @@ impl Render for Composer {
             vec![self.tools_menu()]
         };
         let held = self.held_rows(&store, cx);
+        let strip = self.scheduled_strip(&store, cx);
         let offered = self.offered(&store);
         drop(store);
         let suggestions = offered
@@ -621,6 +641,7 @@ impl Render for Composer {
             .pt(FORM_PAD_TOP)
             .pb(FORM_PAD_BOTTOM)
             .gap_2()
+            .children(strip)
             .children(held)
             .children(reply_bar)
             .children(schedule_bar)
