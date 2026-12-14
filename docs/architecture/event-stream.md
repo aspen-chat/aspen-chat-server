@@ -52,7 +52,10 @@ and then `{"type":"event","sequence":N,"event":{…}}` frames.
 - Each `event` payload is an object tagged with `serverEvent` (the entity) and `type` (`create`,
   `update`, `delete`) with the record's fields at the top level, plus a few custom events such as
   `voiceSpeaking`. The frame's `eventId` names the event when it may reach the client more than
-  once, and is `null` otherwise.
+  once, and is `null` otherwise; its `widensAccess` names a community when the event lets the reader
+  view or do something there they could not before
+  ([Visibility](event-routing/visibility.md#widening-access)), and is `null` otherwise; the client
+  then asks again for what it was refused.
 - What happens and is never kept, who is typing and changes to the presence of those a connection
   watches, comes as `{"type":"ephemeral","event":{…}}` frames instead, with no sequence, never
   replayed on resuming.

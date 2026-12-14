@@ -79,9 +79,11 @@ app runs.
 - **Messages no window holds are loose**: those arriving in channels with no window at the latest, a
   dropped or replaced window's, and those read one at a time (a link's, a pin's, a saved message's,
   a thread's starter). The `LOOSE_MESSAGES_MAX` newest are kept. Past that the oldest go, with their
-  reactions and annotations, except one something shows (a subscriber to `message:<id>`) and one
-  that is unread and tags the reader, whose edit or deletion `AspenSync` must recognise to put the
-  channel's unread tags right.
+  reactions, annotations, and poll, except one something shows (a subscriber to `message:<id>`).
+- **An unread message that tags the reader is remembered by id and channel** (`unreadTagIn`), not
+  kept whole: its edit or deletion changes its channel's count of unread tags, which `AspenSync`
+  reads again whether or not the message is still held. The `UNREAD_TAGS_MAX` newest are remembered,
+  those read first to go.
 - **A link forgets a message that went.** The link's record said the message could be read; kept
   without the message it would read as a link to one deleted. Whoever shows the link reads it again
   (`loadLinks`).

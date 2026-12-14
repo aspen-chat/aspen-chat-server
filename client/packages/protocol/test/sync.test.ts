@@ -2887,13 +2887,16 @@ describe("AspenSync", () => {
     expect(sync.store.unread(general.id)).toBe(false);
   });
 
-  it("looks up a channel it hears of but lacks, and reads its community again", async () => {
+  it("asks again for what it was refused, and reads the community, when the server says access grew", async () => {
     const hidden: Channel = { ...general, id: id(25), name: "staff" };
+    const linked = id(700);
     let communityReads = 0;
-    const { sync, calls } = makeSync(
+    let channelAnswer = (): Response =>
+      json({ code: "notFound", title: "Not found", status: 404 }, 404);
+    const { sync } = makeSync(
       {
         ...bootstrapResponses(),
-        [`/api/v1/channels/${hidden.id}`]: () => json(hidden),
+        [`/api/v1/channels/${hidden.id}`]: () => channelAnswer(),
         [`/api/v1/communities/${aspen.id}`]: () => {
           communityReads += 1;
           return json({ data: aspen, included: { channels: [general, hidden] } });
@@ -2903,33 +2906,58 @@ describe("AspenSync", () => {
       { random: () => 0 },
     );
     const socket = await goLive(sync);
-    // An override reaches the caller only when they may view its channel, before or after.
-    socket.frame({
-      type: "event",
-      sequence: 1,
-      eventId: null,
-      event: {
-        serverEvent: "channelOverride",
-        type: "create",
-        channel: hidden.id,
-        role: id(40),
-        allow: ["viewChannel"],
-        deny: [],
-      },
-    });
+    sync.ensureChannel(hidden.id);
     await settle();
-    expect(calls.filter((url) => url.pathname === `/api/v1/channels/${hidden.id}`)).toHaveLength(1);
+    expect(sync.store.missing("channel", hidden.id)).toBe(true);
+    sync.store.ingest({
+      linkedMessages: [{ id: linked, state: "unavailable", community: null }],
+    });
+    const override = {
+      serverEvent: "channelOverride",
+      type: "create",
+      channel: hidden.id,
+      role: id(40),
+      allow: ["viewChannel"],
+      deny: [],
+    } satisfies ServerEvent;
+    // An event the server does not say widens the caller's access asks nothing again.
+    socket.frame({ type: "event", sequence: 1, event: override });
+    await settle();
+    expect(communityReads).toBe(0);
+    expect(sync.store.missing("channel", hidden.id)).toBe(true);
+    // One it says does: the refusals are forgotten, so what shows them asks again, and the
+    // community is read again.
+    channelAnswer = () => json(hidden);
+    socket.frame({ type: "event", sequence: 2, widensAccess: aspen.id, event: override });
+    await settle();
     expect(communityReads).toBe(1);
+    expect(sync.store.missing("channel", hidden.id)).toBe(false);
+    expect(sync.store.linkedMessage(linked)).toBeUndefined();
     expect(sync.store.channel(hidden.id)?.name).toBe("staff");
-    // One it holds needs no lookup.
+    // A copy of an event about the caller already handed on still says so, since the copy the
+    // server judged need not be the first.
+    const membership = {
+      serverEvent: "userCommunity",
+      type: "update",
+      user: me.id,
+      community: aspen.id,
+      roles: [id(40)],
+    } satisfies ServerEvent;
+    socket.frame({ type: "event", sequence: 3, eventId: "e", event: membership });
     socket.frame({
       type: "event",
-      sequence: 2,
-      eventId: null,
-      event: { serverEvent: "channel", type: "update", id: general.id, parentCategory: null },
+      sequence: 4,
+      eventId: "e",
+      widensAccess: aspen.id,
+      event: membership,
     });
     await settle();
-    expect(communityReads).toBe(1);
+    expect(communityReads).toBe(2);
+    // A read of the community sent after the widening was heard makes another needless.
+    socket.frame({ type: "event", sequence: 5, widensAccess: aspen.id, event: override });
+    void sync.loadCommunity(aspen.id);
+    await settle();
+    expect(communityReads).toBe(3);
   });
 
   it("reads a community again when told something announced about it did not happen", async () => {
@@ -3468,7 +3496,7 @@ describe("AspenSync following the caller's other devices", () => {
     sync.stop();
   });
 
-  it("reads a community the caller joined elsewhere, and not one it holds", async () => {
+  it("reads a community the caller joined, and not again one read since it heard", async () => {
     const cedar: Community = { id: id(12), name: "Cedar", icon: null, owner: null };
     const lobby: Channel = { ...general, id: id(40), community: cedar.id, name: "lobby" };
     const reads: string[] = [];
@@ -3492,10 +3520,12 @@ describe("AspenSync following the caller's other devices", () => {
       },
     });
     const socket = await goLive(sync);
+    // The server says a join widens the caller's access, which reads the community.
     socket.frame({
       type: "event",
       sequence: 1,
       eventId: null,
+      widensAccess: cedar.id,
       event: {
         serverEvent: "userCommunity",
         type: "create",
@@ -3510,12 +3540,13 @@ describe("AspenSync following the caller's other devices", () => {
     expect(reads).toEqual([cedar.id]);
     expect(sync.store.communities().map((c) => c.name)).toEqual(["Aspen", "Cedar"]);
     expect(sync.store.channels(cedar.id)).toEqual([lobby]);
-    // The membership of a community already held, as the joining device's own copy of the
-    // event is, brings no read.
+    // The joining device's own copy brings no second read: it read the community itself after
+    // hearing of the join.
     socket.frame({
       type: "event",
       sequence: 2,
       eventId: null,
+      widensAccess: aspen.id,
       event: {
         serverEvent: "userCommunity",
         type: "create",
@@ -3526,8 +3557,9 @@ describe("AspenSync following the caller's other devices", () => {
         roles: [],
       },
     });
+    void sync.loadCommunity(aspen.id);
     await settle();
-    expect(reads).toEqual([cedar.id]);
+    expect(reads).toEqual([cedar.id, aspen.id]);
     sync.stop();
   });
 

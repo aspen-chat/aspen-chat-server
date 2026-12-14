@@ -453,6 +453,71 @@ impl CommunityModel {
             .contains(Permissions::VIEW_CHANNEL)
     }
 
+    /// Whether `change`, which took the community from `before` to this model, lets `user`,
+    /// holding `roles` besides everyone's, do or view something they could not: a community
+    /// permission gained, or a channel or category that stood before and was hidden from them
+    /// shown. A channel's creation widens nothing, since its own event brings the channel to
+    /// whoever may view it, and neither does a deletion. A change to a role widens nothing for
+    /// a member who does not hold it, so only its holders cost a pass over the channels.
+    pub fn widens(
+        &self,
+        before: &CommunityModel,
+        change: &ModelChange,
+        user: UserId,
+        roles: &[RoleId],
+    ) -> bool {
+        let shown = |channel: &ChannelId| {
+            before.knows(*channel)
+                && self.knows(*channel)
+                && !before.can_view(user, roles, *channel)
+                && self.can_view(user, roles, *channel)
+        };
+        let shown_category = |category: CategoryId| {
+            !before.can_view_category(user, roles, category)
+                && self.can_view_category(user, roles, category)
+        };
+        let in_category = |model: &CommunityModel, category: CategoryId| {
+            model
+                .categories
+                .iter()
+                .filter(move |(_, of)| **of == Some(category))
+                .map(|(channel, _)| *channel)
+                .collect::<Vec<_>>()
+        };
+        match change {
+            ModelChange::Owner(owner) => *owner == Some(user) && !before.is_owner(user),
+            ModelChange::Role { id, .. } | ModelChange::RoleDeleted(id) => {
+                let applies = |model: &CommunityModel| {
+                    roles.contains(id) || model.roles.get(id).is_some_and(|(_, everyone)| *everyone)
+                };
+                if !applies(before) && !applies(self) {
+                    return false;
+                }
+                let gained = self
+                    .access_of(user, roles)
+                    .permissions
+                    .difference(before.access_of(user, roles).permissions);
+                !gained.is_empty()
+                    || self.categories.keys().any(shown)
+                    || self
+                        .category_overrides
+                        .keys()
+                        .chain(before.category_overrides.keys())
+                        .any(|category| shown_category(*category))
+            }
+            ModelChange::ChannelOverride { channel, .. }
+            | ModelChange::ChannelCategory { channel, .. } => shown(channel),
+            ModelChange::CategoryOverride { category, .. } => {
+                shown_category(*category) || in_category(self, *category).iter().any(shown)
+            }
+            // Its overrides go with it, which may show the channels it held.
+            ModelChange::CategoryDeleted(category) => {
+                in_category(before, *category).iter().any(shown)
+            }
+            ModelChange::ChannelCreated { .. } | ModelChange::ChannelDeleted(_) => false,
+        }
+    }
+
     /// The models of `communities` as the database has them. Five queries however many there
     /// are.
     pub async fn load(
@@ -1116,6 +1181,91 @@ mod tests {
         assert!(model.can_view(member, &[], channel));
         assert!(model.apply(&ModelChange::ChannelDeleted(channel)));
         assert!(!model.apply(&ModelChange::ChannelDeleted(channel)));
+    }
+
+    #[test]
+    fn widening_is_judged_on_the_models_before_and_after() {
+        let everyone = RoleId(id(1));
+        let staff = RoleId(id(2));
+        let channel = ChannelId(id(3));
+        let category = CategoryId(id(4));
+        let member = UserId(id(5));
+        let mut model = CommunityModel::new(CommunityId(id(6)));
+        model.apply(&ModelChange::Role {
+            id: everyone,
+            permissions: Some(Permissions::MEMBER_TEMPLATE),
+            everyone: Some(true),
+        });
+        model.apply(&ModelChange::Role {
+            id: staff,
+            permissions: Some(Permissions::empty()),
+            everyone: Some(false),
+        });
+        let hide = Some((Permissions::empty(), Permissions::VIEW_CHANNEL));
+        let mut widens = |change: ModelChange, roles: &[RoleId]| {
+            let before = model.clone();
+            model.apply(&change);
+            model.widens(&before, &change, member, roles)
+        };
+        // A channel made, and hidden in its category, widens nothing.
+        assert!(!widens(
+            ModelChange::ChannelCreated {
+                channel,
+                category: Some(category),
+            },
+            &[],
+        ));
+        assert!(!widens(
+            ModelChange::CategoryOverride {
+                category,
+                role: everyone,
+                set: hide,
+            },
+            &[],
+        ));
+        // Clearing the category's denial shows it and its channel.
+        assert!(widens(
+            ModelChange::CategoryOverride {
+                category,
+                role: everyone,
+                set: None,
+            },
+            &[],
+        ));
+        assert!(!widens(
+            ModelChange::CategoryOverride {
+                category,
+                role: everyone,
+                set: hide,
+            },
+            &[],
+        ));
+        // Deleting the category takes its denial with it.
+        assert!(widens(ModelChange::CategoryDeleted(category), &[]));
+        // A permission given to a role the member does not hold widens nothing for them, and to
+        // one they hold does; taking it widens nothing.
+        let manage = |permissions| ModelChange::Role {
+            id: staff,
+            permissions: Some(permissions),
+            everyone: None,
+        };
+        assert!(!widens(manage(Permissions::MANAGE_INVITES), &[]));
+        assert!(!widens(manage(Permissions::empty()), &[staff]));
+        assert!(widens(manage(Permissions::MANAGE_INVITES), &[staff]));
+        assert!(!widens(manage(Permissions::empty()), &[staff]));
+        // Deleting a held role that denied them the channel shows it.
+        assert!(!widens(
+            ModelChange::ChannelOverride {
+                channel,
+                role: staff,
+                set: hide,
+            },
+            &[staff],
+        ));
+        assert!(widens(ModelChange::RoleDeleted(staff), &[staff]));
+        // Becoming the owner widens; a deletion never does.
+        assert!(widens(ModelChange::Owner(Some(member)), &[]));
+        assert!(!widens(ModelChange::ChannelDeleted(channel), &[]));
     }
 
     #[test]

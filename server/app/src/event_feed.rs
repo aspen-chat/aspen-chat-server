@@ -162,9 +162,10 @@ pub struct FeedEvent {
     /// as the event is followed, or for one retained before the dispatcher held the model, as
     /// the model is adopted.
     access: OnceLock<Arc<CommunityModel>>,
-    /// For an event that changes who may view the channel or category it names, the model as it
-    /// stood before: those who could view it then receive it too, so they learn they no longer
-    /// can.
+    /// For an event that changes the model, the model as it stood before: when the change is to
+    /// who may view the channel or category it names, those who could view it then receive it
+    /// too, so they learn they no longer can; and whom it shows more to is judged against it
+    /// ([`Delivered::widens`]).
     before: OnceLock<Arc<CommunityModel>>,
     /// When it was published, on this process's clock.
     published: Instant,
@@ -196,20 +197,44 @@ pub struct FeedEvent {
     /// The frame the event is written to sockets as, made by the first connection that writes
     /// it and shared by every other ([`FeedEvent::frame`]).
     frame: OnceLock<bytes::Bytes>,
+    /// The same for the readers it widens the access of ([`Delivered::widens`]), whose frame
+    /// says so.
+    widening_frame: OnceLock<bytes::Bytes>,
 }
 
 impl FeedEvent {
     /// The frame this event is written as, made by `make` the first time it is asked for and
     /// the same for every connection after, so an event read by thousands is serialized once.
+    /// For a reader whose access it widens (`widens`), `make` is given the community it widens
+    /// it in ([`FeedEvent::widens_in`]), and that frame is likewise made once.
     pub fn frame<E>(
         &self,
-        make: impl FnOnce(&Self) -> Result<String, E>,
+        widens: bool,
+        make: impl FnOnce(&Self, Option<CommunityId>) -> Result<String, E>,
     ) -> Result<bytes::Bytes, E> {
-        if let Some(frame) = self.frame.get() {
+        let (cache, community) = if widens {
+            (&self.widening_frame, self.widens_in())
+        } else {
+            (&self.frame, None)
+        };
+        if let Some(frame) = cache.get() {
             return Ok(frame.clone());
         }
-        let made = bytes::Bytes::from(make(self)?);
-        Ok(self.frame.get_or_init(|| made).clone())
+        let made = bytes::Bytes::from(make(self, community)?);
+        Ok(cache.get_or_init(|| made).clone())
+    }
+
+    /// The community in which this event may widen a reader's access: the community whose
+    /// event it is, or on a user's own subject, the one their membership or roles changed in.
+    pub fn widens_in(&self) -> Option<CommunityId> {
+        match self.owner {
+            SubjectOwner::Community(community) => Some(community),
+            SubjectOwner::User(_) => self
+                .membership
+                .map(|(community, _)| community)
+                .or_else(|| self.roles.as_ref().map(|(community, _)| *community)),
+            SubjectOwner::Profile(_) => None,
+        }
     }
 
     /// Whether it came from outside the stream (`app::typing`), with no sequence.
@@ -280,6 +305,7 @@ impl FeedEvent {
             unseen_by: Some(unseen_by),
             place: Some(place),
             frame: OnceLock::new(),
+            widening_frame: OnceLock::new(),
         }
     }
 }
@@ -320,16 +346,26 @@ impl EndedSignIns {
     }
 }
 
+/// One event for one connection.
+pub struct Delivered {
+    pub event: Arc<FeedEvent>,
+    /// Whether it lets the connection's user view or do something in its community
+    /// ([`FeedEvent::widens_in`]) they could not before: joining it, a role given, their
+    /// community permissions grown, or a channel or category shown to them
+    /// (`CommunityModel::widens`). Their client then asks again for what it was refused.
+    pub widens: bool,
+}
+
 /// What a connection receives, in order.
 pub enum Delivery {
     /// What it missed before it registered. Always first, and only once; left out when it
     /// missed nothing.
-    CatchUp(Vec<Arc<FeedEvent>>),
+    CatchUp(Vec<Delivered>),
     /// The catch-up is over and what follows happens live. Always once, right after `CatchUp`
     /// or first when there was none, so the client knows the replay is written.
     CaughtUp,
     /// One event as it happens.
-    Live(Arc<FeedEvent>),
+    Live(Delivered),
     /// One event from outside the stream (`app::typing`), which has no sequence.
     Ephemeral(Arc<FeedEvent>),
     /// One ephemeral event for every connection of this server at once
@@ -970,6 +1006,34 @@ fn may_read(
     })
 }
 
+/// Whether `event`, which reaches `user`, widens their access ([`Delivered::widens`]):
+/// `roles` are those they held in its community before it, and `moderator` whether they
+/// moderate the deployment, and so already view everything. On their own subject, a join or
+/// a role given; on a community's, a change to its model that shows them more, judged on the
+/// models before and after it.
+fn widens(event: &FeedEvent, user: UserId, roles: Option<&Vec<RoleId>>, moderator: bool) -> bool {
+    let none = Vec::new();
+    let roles = roles.unwrap_or(&none);
+    match event.owner {
+        SubjectOwner::User(_) => {
+            matches!(event.membership, Some((_, true)))
+                || event
+                    .roles
+                    .as_ref()
+                    .is_some_and(|(_, now)| now.iter().any(|role| !roles.contains(role)))
+        }
+        SubjectOwner::Community(_) => {
+            let (Some(change), Some(before), Some(after)) =
+                (&event.change, event.before.get(), event.access.get())
+            else {
+                return false;
+            };
+            !moderator && after.widens(before, change, user, roles)
+        }
+        SubjectOwner::Profile(_) => false,
+    }
+}
+
 /// The events the stream retains, by owner: the last `MAX_EVENT_AGE` of them, and at most
 /// `cap` bytes of their text, past which the oldest go early (`event_retained_mib`).
 struct Retained {
@@ -1152,7 +1216,7 @@ impl Retained {
         reading: Reading,
         after: u64,
         models: &HashMap<CommunityId, Arc<CommunityModel>>,
-    ) -> Result<(Vec<Arc<FeedEvent>>, Reading, bool), StreamEnd> {
+    ) -> Result<(Vec<Delivered>, Reading, bool), StreamEnd> {
         catch_up(self, user, sign_in, reading, after, models)
     }
 }
@@ -1252,7 +1316,7 @@ fn catch_up(
     reading: Reading,
     after: u64,
     models: &HashMap<CommunityId, Arc<CommunityModel>>,
-) -> Result<(Vec<Arc<FeedEvent>>, Reading, bool), StreamEnd> {
+) -> Result<(Vec<Delivered>, Reading, bool), StreamEnd> {
     let own = SubjectOwner::User(user);
     let Reading {
         communities: mut reading,
@@ -1334,62 +1398,74 @@ fn catch_up(
         events.extend(window.since(SubjectOwner::Profile(profile), after).cloned());
     }
     events.sort_unstable_by_key(|e| e.sequence);
-    events.retain(|e| match e.owner {
-        SubjectOwner::User(_) => {
-            if e.sequence > floor {
-                apply_membership(&mut reading, &mut roles, e);
-                if let Some((community, _)) = &e.roles {
-                    roles_ahead.remove(community);
+    let mut delivered = Vec::with_capacity(events.len());
+    for e in events {
+        // Judged before a change of the user's own is applied, against what it changes.
+        let widened = |roles: &HashMap<CommunityId, Vec<RoleId>>, moderator: bool| {
+            e.widens_in()
+                .is_some_and(|community| widens(&e, user, roles.get(&community), moderator))
+        };
+        let kept = match e.owner {
+            SubjectOwner::User(_) => {
+                let widened = e.sequence > floor && widened(&roles, moderator);
+                if e.sequence > floor {
+                    apply_membership(&mut reading, &mut roles, &e);
+                    if let Some((community, _)) = &e.roles {
+                        roles_ahead.remove(community);
+                    }
+                    if let Some(now) = e.moderator {
+                        moderator = now;
+                        moderation_ahead = false;
+                    }
+                    if let Some(dm) = &e.dm {
+                        following.apply(user, dm);
+                    }
                 }
-                if let Some(now) = e.moderator {
-                    moderator = now;
-                    moderation_ahead = false;
-                }
-                if let Some(dm) = &e.dm {
-                    following.apply(user, dm);
-                }
+                e.reaches(sign_in).then_some(widened)
             }
-            e.reaches(sign_in)
-        }
-        SubjectOwner::Profile(profile) => following.follows(profile),
-        SubjectOwner::Community(community) => {
-            if !reading.contains(&community) {
-                return false;
-            }
-            if e.sequence <= floor {
-                complete = false;
-                return false;
-            }
-            let judged = |moderator| {
-                may_read(
-                    e,
-                    e.access
-                        .get()
-                        .map(Arc::as_ref)
-                        .or_else(|| models.get(&community).map(Arc::as_ref)),
-                    user,
-                    roles.get(&community),
-                    moderator,
-                )
-            };
-            let as_read = judged(moderator);
-            let as_then = !roles_ahead.contains(&community)
-                && if moderation_ahead {
-                    judged(false)
+            SubjectOwner::Profile(profile) => following.follows(profile).then_some(false),
+            SubjectOwner::Community(community) => {
+                if !reading.contains(&community) {
+                    None
+                } else if e.sequence <= floor {
+                    complete = false;
+                    None
                 } else {
-                    as_read
-                };
-            complete &= as_then || !as_read;
-            as_then
+                    let judged = |moderator| {
+                        may_read(
+                            &e,
+                            e.access
+                                .get()
+                                .map(Arc::as_ref)
+                                .or_else(|| models.get(&community).map(Arc::as_ref)),
+                            user,
+                            roles.get(&community),
+                            moderator,
+                        )
+                    };
+                    let as_read = judged(moderator);
+                    let as_then = !roles_ahead.contains(&community)
+                        && if moderation_ahead {
+                            judged(false)
+                        } else {
+                            as_read
+                        };
+                    complete &= as_then || !as_read;
+                    as_then.then(|| widened(&roles, moderator))
+                }
+            }
+        };
+        if let Some(widens) = kept {
+            delivered.push(Delivered { event: e, widens });
         }
-    });
+    }
     let caught_up = Reading {
         communities: reading,
         roles,
         moderator,
         following,
     };
-    Ok((events, caught_up, complete))
+    Ok((delivered, caught_up, complete))
 }
 
 /// The roles a member holds in a community besides everyone's, sorted and without repeats, so
@@ -1543,6 +1619,10 @@ impl Routes {
         // Readers holding the same roles see the same; each set is decided once, apart from the
         // one who made what the event is about.
         let mut decided: HashMap<(bool, bool, &[RoleId]), bool> = HashMap::new();
+        // Whether it widens each set's access, decided likewise for an event that changes the
+        // model, apart from moderators, whom it never widens, and whoever owns the community
+        // before or after it.
+        let mut widening: HashMap<(bool, Option<UserId>, &[RoleId]), bool> = HashMap::new();
         let mut slow = Vec::new();
         for id in &readers {
             let Some(connection) = self.connections.get(id) else {
@@ -1585,7 +1665,35 @@ impl Routes {
             let delivery = if event.ephemeral {
                 Delivery::Ephemeral(event.clone())
             } else {
-                Delivery::Live(event.clone())
+                let widens = match event.owner {
+                    SubjectOwner::Community(community) if event.change.is_some() => {
+                        let roles = connection.roles.get(&community);
+                        let mut held = roles.cloned().unwrap_or_default();
+                        held.sort_unstable();
+                        let owns = [event.access.get(), event.before.get()]
+                            .into_iter()
+                            .flatten()
+                            .any(|m| m.is_owner(connection.user));
+                        *widening
+                            .entry((connection.moderator, owns.then_some(connection.user), held))
+                            .or_insert_with(|| {
+                                widens(event, connection.user, roles, connection.moderator)
+                            })
+                    }
+                    SubjectOwner::User(_) => event.widens_in().is_some_and(|community| {
+                        widens(
+                            event,
+                            connection.user,
+                            connection.roles.get(&community),
+                            connection.moderator,
+                        )
+                    }),
+                    SubjectOwner::Community(_) | SubjectOwner::Profile(_) => false,
+                };
+                Delivery::Live(Delivered {
+                    event: event.clone(),
+                    widens,
+                })
             };
             match connection.deliveries.try_send(delivery) {
                 Ok(()) => {}
@@ -2165,6 +2273,7 @@ fn read(message: &aspen_bus::StreamMessage) -> Result<(FeedEvent, u64), Skipped>
             unseen_by: None,
             place: None,
             frame: OnceLock::new(),
+            widening_frame: OnceLock::new(),
         },
         message.pending,
     ))
@@ -2433,14 +2542,12 @@ impl Models {
 }
 
 /// Applies `event`'s change to `model` and attaches the model to the event as it then stands,
-/// and, when the change concerns the channel or category the event names, as it stood before.
-/// Events already given models keep them. Answers whether the change changed the model, or
-/// `None` for an event that carries none.
+/// and, for an event that changes it, as it stood before. Events already given models keep
+/// them. Answers whether the change changed the model, or `None` for an event that carries
+/// none.
 fn apply_and_attach(model: &mut Arc<CommunityModel>, event: &FeedEvent) -> Option<bool> {
     let changed = event.change.as_ref().map(|change| {
-        if event.channel.is_some() || event.category.is_some() {
-            let _ = event.before.set(model.clone());
-        }
+        let _ = event.before.set(model.clone());
         Arc::make_mut(model).apply(change)
     });
     let _ = event.access.set(model.clone());
@@ -2450,7 +2557,7 @@ fn apply_and_attach(model: &mut Arc<CommunityModel>, event: &FeedEvent) -> Optio
 /// Attaches `model` to `event` as the model it is judged by, before its change and after it
 /// alike, without applying the change. Events already given models keep them.
 fn attach(model: &Arc<CommunityModel>, event: &FeedEvent) {
-    if event.change.is_some() && (event.channel.is_some() || event.category.is_some()) {
+    if event.change.is_some() {
         let _ = event.before.set(model.clone());
     }
     let _ = event.access.set(model.clone());
@@ -2853,6 +2960,7 @@ mod tests {
             unseen_by: None,
             place: None,
             frame: OnceLock::new(),
+            widening_frame: OnceLock::new(),
         }
     }
 
@@ -2869,8 +2977,24 @@ mod tests {
         Arc::new(e)
     }
 
-    fn sequences(events: &[Arc<FeedEvent>]) -> Vec<u64> {
-        events.iter().map(|e| e.sequence).collect()
+    trait Sequenced {
+        fn sequence(&self) -> u64;
+    }
+
+    impl Sequenced for Arc<FeedEvent> {
+        fn sequence(&self) -> u64 {
+            self.sequence
+        }
+    }
+
+    impl Sequenced for Delivered {
+        fn sequence(&self) -> u64 {
+            self.event.sequence
+        }
+    }
+
+    fn sequences(events: &[impl Sequenced]) -> Vec<u64> {
+        events.iter().map(Sequenced::sequence).collect()
     }
 
     /// What the feed reads of `event` as it is published on `owner`'s subject, with its kind
@@ -3428,7 +3552,9 @@ mod tests {
             receivers
                 .iter_mut()
                 .map(|rx| match rx.try_recv() {
-                    Ok(Delivery::Live(e)) => e.ends() == Some(StreamEnd::SignedOut),
+                    Ok(Delivery::Live(Delivered { event: e, .. })) => {
+                        e.ends() == Some(StreamEnd::SignedOut)
+                    }
                     _ => false,
                 })
                 .collect()
@@ -3876,10 +4002,150 @@ mod tests {
             routes.route(&e);
         }
         let mut sequences = Vec::new();
-        while let Ok(Delivery::Live(e)) = rx.try_recv() {
+        let mut widening = Vec::new();
+        while let Ok(Delivery::Live(Delivered { event: e, widens })) = rx.try_recv() {
             sequences.push(e.sequence);
+            if widens {
+                widening.push(e.sequence);
+            }
         }
         assert_eq!(sequences, vec![1, 7, 10, 11]);
+        // Only the channel shown to them widens their access; a creation brings its channel.
+        assert_eq!(widening, vec![7]);
+    }
+
+    #[test]
+    fn what_widens_a_readers_access_is_said_to_them_alone() {
+        let (member, other) = (UserId::new(), UserId::new());
+        let community = CommunityId::new();
+        let (open, hidden, moderator) = (ChannelId::new(), ChannelId::new(), RoleId::new());
+        let everyone = RoleId::new();
+        let mut models = Models::default();
+        models.models.insert(
+            community,
+            Arc::new(two_channels_with(
+                community, open, hidden, moderator, everyone,
+            )),
+        );
+        let mut routes = Routes::default();
+        let mut receivers = Vec::new();
+        for (id, user) in [(1, member), (2, other)] {
+            let (tx, rx) = mpsc::channel(16);
+            receivers.push(rx);
+            routes.add(
+                id,
+                Connection {
+                    user,
+                    sign_in: SignIn::default(),
+                    communities: HashSet::from([community]),
+                    roles: HashMap::new(),
+                    moderator: false,
+                    following: Following::default(),
+                    deliveries: tx,
+                    viewing: HashSet::new(),
+                },
+            );
+        }
+        let mut followed = |sequence: u64, owner: SubjectOwner, change: Option<ModelChange>| {
+            let mut e = plain(sequence, owner, None);
+            e.change = change;
+            models.follow(&mut e);
+            Arc::new(e)
+        };
+        let all = SubjectOwner::Community(community);
+        let staff = RoleId::new();
+        let mut given = plain(3, SubjectOwner::User(member), None);
+        given.roles = Some((community, vec![moderator]));
+        let mut given_again = plain(4, SubjectOwner::User(member), None);
+        given_again.roles = Some((community, vec![moderator]));
+        let mut taken = plain(5, SubjectOwner::User(member), None);
+        taken.roles = Some((community, vec![]));
+        let joined = plain(9, SubjectOwner::User(member), Some((community, true)));
+        let events = [
+            // A role made, with no permissions, and given permissions nobody holds it for.
+            followed(
+                1,
+                all,
+                Some(ModelChange::Role {
+                    id: staff,
+                    permissions: Some(Permissions::empty()),
+                    everyone: Some(false),
+                }),
+            ),
+            followed(
+                2,
+                all,
+                Some(ModelChange::Role {
+                    id: staff,
+                    permissions: Some(Permissions::MANAGE_INVITES),
+                    everyone: None,
+                }),
+            ),
+            // The member given the role that lets them view the hidden channel, then the same
+            // again, which gives them nothing, then taken.
+            Arc::new(given),
+            Arc::new(given_again),
+            Arc::new(taken),
+            // Everyone's role given a permission, which widens everyone's access...
+            followed(
+                6,
+                all,
+                Some(ModelChange::Role {
+                    id: everyone,
+                    permissions: Some(Permissions::MEMBER_TEMPLATE | Permissions::MANAGE_INVITES),
+                    everyone: None,
+                }),
+            ),
+            // ...and taking it away widens nobody's.
+            followed(
+                7,
+                all,
+                Some(ModelChange::Role {
+                    id: everyone,
+                    permissions: Some(Permissions::MEMBER_TEMPLATE),
+                    everyone: None,
+                }),
+            ),
+            // The other made owner.
+            followed(8, all, Some(ModelChange::Owner(Some(other)))),
+            Arc::new(joined),
+        ];
+        for e in &events {
+            routes.route(e);
+        }
+        let widened = |rx: &mut mpsc::Receiver<Delivery>| {
+            let mut widened = Vec::new();
+            while let Ok(Delivery::Live(Delivered { event, widens })) = rx.try_recv() {
+                if widens {
+                    widened.push(event.sequence);
+                }
+            }
+            widened
+        };
+        assert_eq!(widened(&mut receivers[0]), vec![3, 6, 9]);
+        assert_eq!(widened(&mut receivers[1]), vec![6, 8]);
+        // A catch-up says the same of what it replays: here of what follows the roles' change,
+        // since what came before it is not replayed, and short of the join, before which
+        // nothing of the community would be.
+        let reading = Reading {
+            communities: HashSet::from([community]),
+            roles: HashMap::new(),
+            moderator: false,
+            following: Following::default(),
+        };
+        let mut retained = Retained::default();
+        for e in &events[..events.len() - 1] {
+            retained.push(e.clone());
+        }
+        let (missed, _, _) = retained
+            .catch_up(member, &SignIn::default(), reading, 0, &HashMap::new())
+            .unwrap();
+        let replayed: Vec<u64> = missed
+            .iter()
+            .filter(|d| d.widens)
+            .map(|d| d.event.sequence)
+            .collect();
+        assert_eq!(replayed, vec![3, 6]);
     }
 
     #[test]
@@ -3943,7 +4209,7 @@ mod tests {
             routes.route(e);
         }
         let mut sequences = Vec::new();
-        while let Ok(Delivery::Live(e)) = rx.try_recv() {
+        while let Ok(Delivery::Live(Delivered { event: e, .. })) = rx.try_recv() {
             sequences.push(e.sequence);
         }
         assert_eq!(sequences, vec![1, 2, 4, 5, 7]);
@@ -3988,7 +4254,7 @@ mod tests {
         routes.route(&in_channel(2, community, hidden, &model));
         let received = |rx: &mut mpsc::Receiver<Delivery>| {
             let mut sequences = Vec::new();
-            while let Ok(Delivery::Live(e)) = rx.try_recv() {
+            while let Ok(Delivery::Live(Delivered { event: e, .. })) = rx.try_recv() {
                 sequences.push(e.sequence);
             }
             sequences
@@ -4292,7 +4558,7 @@ mod tests {
 
     fn received(rx: &mut mpsc::Receiver<Delivery>) -> Vec<u64> {
         let mut sequences = Vec::new();
-        while let Ok(Delivery::Live(e)) = rx.try_recv() {
+        while let Ok(Delivery::Live(Delivered { event: e, .. })) = rx.try_recv() {
             sequences.push(e.sequence);
         }
         sequences

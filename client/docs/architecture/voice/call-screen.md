@@ -90,7 +90,11 @@ its call, it holds `VoiceCall.showVideo()`, so the call receives others' screens
 while something shows them (see [media](media.md#receiving)). It shows:
 
 - the shared screens: one large, the others as thumbnails to pick;
-- everyone in the call as tiles;
+- everyone in the call as tiles, up to `CALL_TILES_LIMIT` (24): past it, those whose camera is
+  watched and then the most recent speakers (`tiledParticipants`, `voiceList.ts`), in the call's
+  order so a tile moves only when someone comes or goes, and under them how many more are in the
+  call, as the sidebar says it (`moreParticipants`). A call may hold hundreds, and each tile is a
+  camera's picture and a person's controls;
 - a Join button when the user is not in it;
 - a red Leave Call button at the top left while they are in it or joining. It only leaves: nobody
   can end a call for everyone.
@@ -100,17 +104,19 @@ while something shows them (see [media](media.md#receiving)). It shows:
 ### On a phone
 
 Where one pane fills the screen (`useOnePane`), the call is a grid that pages rather than a list
-that scrolls (`PagedCall`): each shared screen is a page of its own, and the people, and those a
-DM's call is ringing, are pages of up to `TILES_PER_PAGE` tiles (four, two by two; one or two fill
-the page), swiped between with the pages snapping, so nothing is ever half shown and nothing moves
-but between pages. Dots under the pages say which shows, and a screen reader hears the page's
-number. A camera in a cell fills it, cropped to the cell's shape (`ScreenTile`'s `cover`), the name
-and marks drawn over its foot. The layout is for the mobile apps' native video, which is drawn
-behind the page and follows its layout a frame or two behind (`native-calls.md`, Video): a picture
-that pages is still while it is looked at, where one that scrolled under the finger would trail it.
-While Android shows the call as a picture in picture, which shows the whole page small, the stage is
-the one picture the system shows (`PictureInPictureStage`): the focused screen, else the first
-camera of someone else, edge to edge and nothing beside it.
+that scrolls (`PagedCall`): each shared screen is a page of its own, and the people tiled, as on a
+computer, and those a DM's call is ringing, are pages of up to `TILES_PER_PAGE` tiles (four, two by
+two; one or two fill the page), swiped between with the pages snapping, so nothing is ever half
+shown and nothing moves but between pages. Dots under the pages say which shows, and a screen reader
+hears the page's number; how many more are in the call shows under them. Only the page shown and its
+neighbours are drawn; the rest stand empty at their size, so a swipe lands on a page drawn already.
+A camera in a cell fills it, cropped to the cell's shape (`ScreenTile`'s `cover`), the name and
+marks drawn over its foot. The layout is for the mobile apps' native video, which is drawn behind
+the page and follows its layout a frame or two behind (`native-calls.md`, Video): a picture that
+pages is still while it is looked at, where one that scrolled under the finger would trail it. While
+Android shows the call as a picture in picture, which shows the whole page small, the stage is the
+one picture the system shows (`PictureInPictureStage`): the focused screen, else the first camera of
+someone else, edge to edge and nothing beside it.
 
 ## Full screen
 

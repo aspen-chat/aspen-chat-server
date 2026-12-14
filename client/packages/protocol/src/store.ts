@@ -140,6 +140,56 @@ export const KEPT_WINDOWS_MAX = 30;
  * client left running holds every message its communities post.
  */
 export const LOOSE_MESSAGES_MAX = 1000;
+/**
+ * The most people kept. Past it, those put longest ago go, but none something shows (a
+ * subscriber to their topic) or a record held names (`#namedUsers`), with what is kept of them
+ * per community (their roles and nickname there) and what plugins say of them; one shown again
+ * is read again. Without it a long session among busy communities holds everyone who posted
+ * while it ran.
+ */
+export const USERS_KEPT_MAX = 5_000;
+/**
+ * Where a pass letting people go past `USERS_KEPT_MAX` stops, so that the pass, which reads
+ * every record held to find whom they name, comes once per this many people put, not per person.
+ */
+const USERS_KEPT_AFTER_TRIM = 4_500;
+/**
+ * The most of what is kept of people per community (their roles and nicknames there), past
+ * which what is kept of anyone no longer held goes too, though no one was let go: events about
+ * members tell of people the store never held.
+ */
+const MEMBERSHIPS_KEPT_MAX = 20_000;
+/**
+ * The most members a community's sample holds: the server's sample (`MEMBERS_PER_COMMUNITY`,
+ * 100) and those who joined while the session ran, up to this; later joiners are left to the
+ * next read of the sample, as anyone outside it is. Without it a session in a community people
+ * keep joining holds, and keeps (`#namedUsers`), every one of them.
+ */
+export const MEMBERS_SAMPLED_MAX = 1_000;
+/**
+ * The most unread tags of the caller remembered by message and channel (`unreadTagIn`). Past it
+ * those already read go, then the oldest; an edit or deletion of one let go leaves its channel's
+ * count as the server last said it until the channel's read state is next read.
+ */
+export const UNREAD_TAGS_MAX = 5_000;
+/** Where a pass letting unread tags go past `UNREAD_TAGS_MAX` stops, as `USERS_KEPT_AFTER_TRIM`. */
+const UNREAD_TAGS_AFTER_TRIM = 4_500;
+/**
+ * The most threads kept. Past it the oldest go, but none shown, followed, muted, read, holding
+ * a message waiting to be sent, or started from a message held, whose summary shows it; one
+ * opened again is read again. Without it a session holds every thread its communities start.
+ */
+export const THREADS_KEPT_MAX = 1_000;
+/** Where a pass letting threads go past `THREADS_KEPT_MAX` stops, as `USERS_KEPT_AFTER_TRIM`. */
+const THREADS_KEPT_AFTER_TRIM = 900;
+/**
+ * The most kept of each kind of record read one at a time and named by nothing else: refusals
+ * (`markMissing`), what links find, icons, the messages warnings are about, whether one person
+ * is banned or muted in a community, channels removed, and held messages settled. Past it the
+ * oldest go, but none something shows; what is let go is read again when shown, or, for what
+ * guards a read in flight, long outlived the read.
+ */
+export const ONE_AT_A_TIME_KEPT_MAX = 1_000;
 
 const NO_VOICE: ChannelVoice = { session: null, participants: [], rings: [] };
 
@@ -425,6 +475,24 @@ export class RecordStore {
    * window has since taken in is found out when its turn to go comes (`#trimLoose`).
    */
   readonly #loose = new Set<string>();
+  /**
+   * Messages seen that tag the caller and were unread then, by id, with their channel, the
+   * oldest first: an edit or deletion of one while it is still unread changes the channel's
+   * count of unread tags, which `AspenSync` then reads again, whether or not the message is
+   * still held.
+   */
+  readonly #unreadTags = new Map<string, string>();
+  /** The threads held, the one put longest ago first (`#trimThreads`). */
+  readonly #threads = new Set<string>();
+  /**
+   * Whether the batch under way put people past `USERS_KEPT_MAX`, or what is kept of them per
+   * community past `#membershipsTrimAt`; its end lets some go (`#trimPeople`), once all it
+   * installs is in, so nobody it names is let go before what names them arrives.
+   */
+  #peopleOver = false;
+  #membershipsTrimAt = MEMBERSHIPS_KEPT_MAX;
+  /** As `#peopleOver`, for threads past `THREADS_KEPT_MAX` (`#trimThreads`). */
+  #threadsOver = false;
   /** Invites by code, for the communities whose invite lists have been loaded. */
   readonly #invites = new Map<string, Invite>();
   #myUserId: string | null = null;
@@ -437,6 +505,8 @@ export class RecordStore {
   readonly #myOrder = new Map<string, number>();
   /** The caller's DMs in the order the server listed them, most recently active first. */
   #dmOrder: string[] = [];
+  /** The DMs `#dmOrder` holds, for asking whether one is listed without a pass over it. */
+  readonly #dmListed = new Set<string>();
   /**
    * The cursor of the page of DMs after those listed, the last answer's `nextCursor`: `null`
    * once the server has listed every DM.
@@ -539,12 +609,33 @@ export class RecordStore {
     return this.#missing.has(`${kind}:${id}`);
   }
 
+  /**
+   * Forgets every refusal held, each record marked missing and each link found unavailable, so
+   * whatever shows one asks the server again; for when the caller's access may have grown. A
+   * record installed forgets its own mark as it comes.
+   */
+  forgetRefusals(): void {
+    this.#batch(() => {
+      for (const key of this.#missing) {
+        this.#touch(key);
+      }
+      this.#missing.clear();
+      for (const [id, link] of Array.from(this.#links)) {
+        if (link.state === "unavailable") {
+          this.#links.delete(id);
+          this.#touch(`link:${id}`);
+        }
+      }
+    });
+  }
+
   /** Notes that the server knows no such record, which ends any wait for it. */
   markMissing(kind: MissingKind, id: string): void {
     const key = `${kind}:${id}` as const;
     if (!this.#missing.has(key)) {
       this.#batch(() => {
         this.#missing.add(key);
+        this.#trimOldest(this.#missing, ONE_AT_A_TIME_KEPT_MAX, (missing) => missing);
         this.#touch(key);
       });
     }
@@ -906,6 +997,7 @@ export class RecordStore {
     this.#batch(() => {
       this.#banOf.set(`${communityId}:${userId}`, ban);
       this.#touch(`ban:${communityId}:${userId}`);
+      this.#trimOldest(this.#banOf, ONE_AT_A_TIME_KEPT_MAX, (key) => `ban:${key}`);
     });
   }
 
@@ -914,6 +1006,7 @@ export class RecordStore {
     this.#batch(() => {
       this.#voiceMuteOf.set(`${communityId}:${userId}`, muted);
       this.#touch(`voiceMute:${communityId}:${userId}`);
+      this.#trimOldest(this.#voiceMuteOf, ONE_AT_A_TIME_KEPT_MAX, (key) => `voiceMute:${key}`);
     });
   }
 
@@ -1294,7 +1387,10 @@ export class RecordStore {
   /** Caches an icon record read or uploaded by the caller. Icons never change once confirmed. */
   putIcon(icon: Icon): void {
     this.#batch(() => {
+      this.#icons.delete(icon.id);
       this.#icons.set(icon.id, icon);
+      this.#trimOldest(this.#icons, ONE_AT_A_TIME_KEPT_MAX, (id) => `icon:${id}`);
+      this.#missing.delete(`icon:${icon.id}`);
       this.#touch(`icon:${icon.id}`);
     });
   }
@@ -2366,6 +2462,7 @@ export class RecordStore {
         this.#links.set(link.id, link);
         this.#touch(`link:${link.id}`);
       }
+      this.#trimOldest(this.#links, ONE_AT_A_TIME_KEPT_MAX, (id) => `link:${id}`);
       for (const kept of included.warnedMessages ?? []) {
         // A deployment from before `removedAttachments` was always written leaves it out when
         // none were removed.
@@ -2376,6 +2473,7 @@ export class RecordStore {
         });
         this.#touch(`warned:${kept.message.id}`);
       }
+      this.#trimOldest(this.#warned, ONE_AT_A_TIME_KEPT_MAX, (id) => `warned:${id}`);
       for (const category of included.categories ?? []) {
         if (this.#fresh(`category:${category.id}`, since)) {
           this.#putCategory(category);
@@ -2568,7 +2666,8 @@ export class RecordStore {
         return;
       }
       const older = this.#installRead(messages, options).sort();
-      let ids = older.concat(window.ids.filter((id) => !older.includes(id)));
+      const read = new Set(older);
+      let ids = older.concat(window.ids.filter((id) => !read.has(id)));
       let atLatest = window.atLatest;
       if (ids.length > WINDOW_MAX_MESSAGES) {
         for (const id of ids.slice(WINDOW_MAX_MESSAGES)) {
@@ -2603,7 +2702,8 @@ export class RecordStore {
       if (atLatest) {
         newer.push(...this.#heldAfter(channelId, newer.at(-1) ?? window.ids.at(-1) ?? ""));
       }
-      let ids = window.ids.filter((id) => !newer.includes(id)).concat(newer);
+      const read = new Set(newer);
+      let ids = window.ids.filter((id) => !read.has(id)).concat(newer);
       let hasOlder = window.hasOlder;
       if (ids.length > WINDOW_MAX_MESSAGES) {
         const excess = ids.length - WINDOW_MAX_MESSAGES;
@@ -2929,6 +3029,10 @@ export class RecordStore {
         }
       }
       this.#dmOrder = dms.map((dm) => dm.id);
+      this.#dmListed.clear();
+      for (const dm of dms) {
+        this.#dmListed.add(dm.id);
+      }
       this.#dmActivity.clear();
       this.#dmsCursor = nextCursor;
       for (const dm of dms) {
@@ -2946,8 +3050,9 @@ export class RecordStore {
   appendDms(dms: readonly Channel[], nextCursor: string | null): void {
     this.#batch(() => {
       for (const dm of dms) {
-        if (!this.#dmOrder.includes(dm.id)) {
+        if (!this.#dmListed.has(dm.id)) {
           this.#dmOrder.push(dm.id);
+          this.#dmListed.add(dm.id);
         }
         this.#putChannel(dm);
       }
@@ -2979,6 +3084,8 @@ export class RecordStore {
       this.#categories.clear();
       this.#messages.clear();
       this.#loose.clear();
+      this.#unreadTags.clear();
+      this.#threads.clear();
       this.#links.clear();
       this.#warned.clear();
       this.#attachments.clear();
@@ -3044,6 +3151,7 @@ export class RecordStore {
       this.#myCommunities.clear();
       this.#myOrder.clear();
       this.#dmOrder = [];
+      this.#dmListed.clear();
       this.#dmsCursor = null;
       this.#dmActivity.clear();
       this.#removedChannels.clear();
@@ -3589,12 +3697,12 @@ export class RecordStore {
         }
         case "heldMessagePosted":
           // The message itself arrives by its own event.
-          this.#settledHeld.add(event.held);
+          this.#settleHeld(event.held);
           this.forgetHeldMessage(event.held);
           this.forgetScheduledMessage(event.held);
           break;
         case "heldMessageCancelled":
-          this.#settledHeld.add(event.held);
+          this.#settleHeld(event.held);
           this.forgetHeldMessage(event.held);
           this.forgetScheduledMessage(event.held);
           break;
@@ -3619,7 +3727,7 @@ export class RecordStore {
           this.putBulkBan(event.bulkBan);
           break;
         case "heldMessageFailed": {
-          this.#settledHeld.add(event.held);
+          this.#settleHeld(event.held);
           // A scheduled message dropped rather than kept failed: its author can no longer see
           // where it would have gone.
           this.forgetScheduledMessage(event.held);
@@ -3743,6 +3851,7 @@ export class RecordStore {
   #putAttachment(attachment: Attachment): void {
     const preview = attachment.preview ?? this.#attachments.get(attachment.id)?.preview;
     this.#attachments.set(attachment.id, preview == null ? attachment : { ...attachment, preview });
+    this.#missing.delete(`attachment:${attachment.id}`);
     this.#touch(`attachment:${attachment.id}`);
   }
 
@@ -3826,6 +3935,12 @@ export class RecordStore {
       this.#batchDepth -= 1;
       if (this.#batchDepth === 0) {
         this.#forgetUnnamedAttachments();
+        if (this.#threadsOver) {
+          this.#trimThreads();
+        }
+        if (this.#peopleOver) {
+          this.#trimPeople();
+        }
         this.#flush();
       }
     }
@@ -3931,6 +4046,110 @@ export class RecordStore {
   }
 
   /**
+   * How many entries the store holds, across every collection and those nested in them: what
+   * the bounds on a long session (`USERS_KEPT_MAX`, `LOOSE_MESSAGES_MAX`, ...) keep from growing
+   * with how long it runs, for tests and diagnostics. A collection added to the store is counted
+   * here.
+   */
+  heldSize(): number {
+    const nested = (outer: ReadonlyMap<string, { readonly size: number }>): number => {
+      let size = outer.size;
+      for (const inner of outer.values()) {
+        size += inner.size;
+      }
+      return size;
+    };
+    const flat: readonly { readonly size: number }[] = [
+      this.#users,
+      this.#missing,
+      this.#communities,
+      this.#channels,
+      this.#categories,
+      this.#messages,
+      this.#links,
+      this.#warned,
+      this.#attachments,
+      this.#letGo,
+      this.#heldMessages,
+      this.#settledHeld,
+      this.#scheduledMessages,
+      this.#bulkBans,
+      this.#icons,
+      this.#voiceSessions,
+      this.#customEmoji,
+      this.#listCursor,
+      this.#voiceMuteOf,
+      this.#banOf,
+      this.#polls,
+      this.#myVotes,
+      this.#myWriteIns,
+      this.#readStates,
+      this.#unreadHolds,
+      this.#mutes,
+      this.#categoryMutes,
+      this.#channelLevels,
+      this.#communityLevels,
+      this.#categoryLevels,
+      this.#collapsed,
+      this.#blocked,
+      this.#roles,
+      this.#channelOverrides,
+      this.#categoryOverrides,
+      this.#saved,
+      this.#follows,
+      this.#threadReads,
+      this.#channelOnline,
+      this.#channelOnlineToldAt,
+      this.#mana,
+      this.#arrivals,
+      this.#departures,
+      this.#commands,
+      this.#frequentEmoji,
+      this.#annotated,
+      this.#memberRoles,
+      this.#nicknames,
+      this.#windows,
+      this.#loose,
+      this.#unreadTags,
+      this.#threads,
+      this.#invites,
+      this.#myCommunities,
+      this.#myOrder,
+      this.#dmListed,
+      this.#dmActivity,
+      this.#removedChannels,
+      this.#touchedAt,
+      this.#tombstones,
+      this.#memo,
+      this.#dirty,
+    ];
+    let size = 0;
+    for (const collection of flat) {
+      size += collection.size;
+    }
+    for (const outer of [
+      this.#voiceParticipants,
+      this.#voiceRings,
+      this.#members,
+      this.#memberOf,
+      this.#reactions,
+      this.#bans,
+      this.#voiceMutes,
+      this.#pins,
+      this.#typing,
+      this.#annotations,
+      this.#userAnnotations,
+      this.#communityPlugins,
+    ]) {
+      size += nested(outer);
+    }
+    for (const window of this.#windows.values()) {
+      size += window.ids.length;
+    }
+    return size;
+  }
+
+  /**
    * The users whose presence is worth asking for: the caller, whose own is shown in the user
    * bar, the members shown for every community the user is in, and everyone in a call.
    */
@@ -3954,7 +4173,11 @@ export class RecordStore {
 
   #putUser(user: User): void {
     const previous = this.#users.get(user.id);
+    // Put again, the newest of those `#trimPeople` lets go last.
+    this.#users.delete(user.id);
     this.#users.set(user.id, user);
+    this.#peopleOver ||= this.#users.size > USERS_KEPT_MAX;
+    this.#missing.delete(`user:${user.id}`);
     this.#touch(`user:${user.id}`);
     // A record can say who someone is elsewhere, which may be someone blocked there.
     if (this.#blockedElsewhere(user.id)) {
@@ -4234,6 +4457,7 @@ export class RecordStore {
       this.#nicknames.delete(key);
     } else {
       this.#nicknames.set(key, nickname);
+      this.#notePeopleKept();
     }
     this.#touch(`nicknames:${communityId}`);
   }
@@ -4244,6 +4468,7 @@ export class RecordStore {
       this.#memberRoles.delete(key);
     } else {
       this.#memberRoles.set(key, roles);
+      this.#notePeopleKept();
     }
     this.#touch(`roles:${communityId}`);
     if (userId === this.#myUserId) {
@@ -4372,7 +4597,13 @@ export class RecordStore {
   #putChannel(channel: Channel): void {
     const previous = this.#channels.get(channel.id);
     this.#channels.set(channel.id, channel);
+    if (channel.ty === "thread") {
+      this.#threads.delete(channel.id);
+      this.#threads.add(channel.id);
+      this.#threadsOver ||= this.#threads.size > THREADS_KEPT_MAX;
+    }
     this.#removedChannels.delete(channel.id);
+    this.#missing.delete(`channel:${channel.id}`);
     this.#touch(`channel:${channel.id}`);
     this.#touch(`channelAccess:${channel.id}`);
     // A channel arriving in a category, or moved to another, takes that category's mute and
@@ -4388,7 +4619,7 @@ export class RecordStore {
     }
     if (isDm(channel)) {
       // A DM the listing did not have is new, so newer than everything listed.
-      if (!this.#dmOrder.includes(channel.id) && !this.#dmActivity.has(channel.id)) {
+      if (!this.#dmListed.has(channel.id) && !this.#dmActivity.has(channel.id)) {
         this.#dmActivity.set(channel.id, channel.id);
       }
       this.#touch("dms");
@@ -4668,6 +4899,17 @@ export class RecordStore {
   }
 
   /**
+   * The channel of a message seen that tags the caller and is still unread, whether or not the
+   * message is held; `undefined` for any other.
+   */
+  unreadTagIn(messageId: string): string | undefined {
+    const channel = this.#unreadTags.get(messageId);
+    return channel !== undefined && messageId > (this.#readStates.get(channel)?.lastRead ?? "")
+      ? channel
+      : undefined;
+  }
+
+  /**
    * Whether a message tags the caller, as the server decided its tags: by name, through a
    * role they hold in its community, or as everyone.
    */
@@ -4717,11 +4959,15 @@ export class RecordStore {
       }
     }
     this.#channels.delete(id);
+    this.#threads.delete(id);
     this.#removedChannels.add(id);
+    this.#trimOldest(this.#removedChannels, ONE_AT_A_TIME_KEPT_MAX, (key) => `channel:${key}`);
     this.#touch(`channel:${id}`);
     this.#touch(`channelAccess:${id}`);
     if (isDm(channel)) {
-      this.#dmOrder = this.#dmOrder.filter((other) => other !== id);
+      if (this.#dmListed.delete(id)) {
+        this.#dmOrder = this.#dmOrder.filter((other) => other !== id);
+      }
       this.#dmActivity.delete(id);
       this.#touch("dms");
     }
@@ -4837,7 +5083,23 @@ export class RecordStore {
 
   #putMessage(message: Message): void {
     this.#messages.set(message.id, message);
+    this.#missing.delete(`message:${message.id}`);
+    if (
+      message.author !== this.#myUserId &&
+      message.id > (this.#readStates.get(message.channelId)?.lastRead ?? "") &&
+      this.mentionsMe(message)
+    ) {
+      this.#unreadTags.set(message.id, message.channelId);
+      this.#trimUnreadTags();
+    } else {
+      this.#unreadTags.delete(message.id);
+    }
     this.#touch(`message:${message.id}`);
+    // A link that found it unavailable is read again, to say what the caller finds there now.
+    if (this.#links.get(message.id)?.state === "unavailable") {
+      this.#links.delete(message.id);
+      this.#touch(`link:${message.id}`);
+    }
   }
 
   /**
@@ -5003,6 +5265,7 @@ export class RecordStore {
 
   #putPoll(poll: Poll): void {
     this.#polls.set(poll.id, poll);
+    this.#missing.delete(`poll:${poll.id}`);
     this.#touch(`poll:${poll.id}`);
   }
 
@@ -5013,8 +5276,13 @@ export class RecordStore {
 
   #removePoll(id: string): void {
     this.#touchRecord(`poll:${id}`);
-    const writeIns = this.#myWriteIns.delete(id);
-    if (this.#polls.delete(id) || this.#myVotes.delete(id) || writeIns) {
+    this.#forgetPoll(id);
+  }
+
+  /** Forgets a poll with the caller's votes and write-ins in it, saying nothing of the server. */
+  #forgetPoll(id: string): void {
+    const held = [this.#polls.delete(id), this.#myVotes.delete(id), this.#myWriteIns.delete(id)];
+    if (held.some(Boolean)) {
       this.#touch(`poll:${id}`);
     }
   }
@@ -5230,10 +5498,11 @@ export class RecordStore {
   }
 
   #removeMessage(id: string): void {
+    this.#unreadTags.delete(id);
     // An edit of it, or an echo of it, waiting for its channel's mana went with it.
     for (const [heldId, entry] of this.#heldMessages) {
       if (entry.message.target === id) {
-        this.#settledHeld.add(heldId);
+        this.#settleHeld(heldId);
         this.forgetHeldMessage(heldId);
       }
     }
@@ -5323,9 +5592,17 @@ export class RecordStore {
       this.#touch(`reactions:${id}`);
     }
     this.#clearAnnotations(id);
+    // What was worked out for it, though there was nothing to say.
+    this.#touch(`annotations:${id}`);
+    this.#touch(`held:thread-of:${id}`);
     if (this.#links.get(id)?.state === "available") {
       this.#links.delete(id);
       this.#touch(`link:${id}`);
+    }
+    // Its poll, unless shown apart from it, which reads it again with the caller's votes.
+    const poll = message?.poll;
+    if (poll != null && !this.#listeners.has(`poll:${poll}`)) {
+      this.#forgetPoll(poll);
     }
   }
 
@@ -5369,15 +5646,251 @@ export class RecordStore {
 
   /**
    * Whether a message no window holds is still needed: something shows it (a subscriber to its
-   * topic), or it is unread and tags the caller, when its edit or deletion must be known for
-   * what it is to put the channel's count of unread tags right (`AspenSync`).
+   * topic). An unread one that tags the caller is remembered apart (`#unreadTags`).
    */
   #needed(message: Message): boolean {
-    return (
-      this.#listeners.has(`message:${message.id}`) ||
-      (message.id > (this.#readStates.get(message.channelId)?.lastRead ?? "") &&
-        this.mentionsMe(message))
+    return this.#listeners.has(`message:${message.id}`);
+  }
+
+  /**
+   * Lets unread tags go past `UNREAD_TAGS_MAX`, down to `UNREAD_TAGS_AFTER_TRIM`: those read
+   * since, or in a channel no longer held, first, then the oldest.
+   */
+  #trimUnreadTags(): void {
+    if (this.#unreadTags.size <= UNREAD_TAGS_MAX) {
+      return;
+    }
+    for (const [id, channel] of this.#unreadTags) {
+      if (!this.#channels.has(channel) || this.unreadTagIn(id) === undefined) {
+        this.#unreadTags.delete(id);
+      }
+    }
+    for (const id of this.#unreadTags.keys()) {
+      if (this.#unreadTags.size <= UNREAD_TAGS_AFTER_TRIM) {
+        break;
+      }
+      this.#unreadTags.delete(id);
+    }
+  }
+
+  /**
+   * Notes that a held message was posted or dropped, which a read answering after must not
+   * bring back; read answers within `TOUCH_MEMORY_MS`, long before a thousand more settle.
+   */
+  #settleHeld(id: string): void {
+    this.#settledHeld.add(id);
+    this.#trimOldest(this.#settledHeld, ONE_AT_A_TIME_KEPT_MAX, () => null);
+  }
+
+  /**
+   * Lets the oldest of `held` go while it holds more than `max`, but none whose topic
+   * (`topic`) something subscribes to or that `keep` keeps, touching each topic let go; what
+   * has no topic (`null`) is shown by nothing and goes in turn.
+   */
+  #trimOldest<K extends string>(
+    held: Map<K, unknown> | Set<K>,
+    max: number,
+    topic: (key: K) => Topic | null,
+    keep: (key: K) => boolean = () => false,
+  ): void {
+    if (held.size <= max) {
+      return;
+    }
+    for (const key of held.keys()) {
+      if (held.size <= max) {
+        break;
+      }
+      const shown = topic(key);
+      if (shown === null) {
+        held.delete(key);
+      } else if (!this.#listeners.has(shown) && !keep(key)) {
+        held.delete(key);
+        this.#touch(shown);
+      }
+    }
+  }
+
+  /** Notes that what is kept of people per community grew, past which some of it goes. */
+  #notePeopleKept(): void {
+    this.#peopleOver ||= this.#memberRoles.size + this.#nicknames.size > this.#membershipsTrimAt;
+  }
+
+  /**
+   * Lets the people put longest ago go past `USERS_KEPT_MAX`, down to `USERS_KEPT_AFTER_TRIM`,
+   * but none shown or named (`#namedUsers`), and with them what is kept of them per community
+   * and what plugins say of them; what is kept per community of anyone else not held goes too.
+   */
+  #trimPeople(): void {
+    this.#peopleOver = false;
+    const named = this.#namedUsers();
+    const kept = (id: string): boolean => named.has(id) || this.#listeners.has(`user:${id}`);
+    if (this.#users.size > USERS_KEPT_MAX) {
+      for (const [id, user] of this.#users) {
+        if (this.#users.size <= USERS_KEPT_AFTER_TRIM) {
+          break;
+        }
+        if (kept(id)) {
+          continue;
+        }
+        this.#users.delete(id);
+        this.#touch(`user:${id}`);
+        if (user.bot) {
+          this.#touch("bots");
+        }
+      }
+    }
+    const held = (id: string): boolean => this.#users.has(id) || kept(id);
+    for (const [map, topic] of [
+      [this.#memberRoles, "roles"],
+      [this.#nicknames, "nicknames"],
+    ] as const) {
+      for (const key of map.keys()) {
+        const at = key.indexOf("/");
+        if (!held(key.slice(at + 1))) {
+          map.delete(key);
+          this.#touch(`${topic}:${key.slice(0, at)}`);
+        }
+      }
+    }
+    for (const id of this.#userAnnotations.keys()) {
+      if (!held(id)) {
+        this.#userAnnotations.delete(id);
+        this.#touch(`userAnnotations:${id}`);
+      }
+    }
+    // What is kept per community now names only people held, whom the cap bounds; the next
+    // pass for it comes once it has grown by a tenth.
+    this.#membershipsTrimAt = Math.max(
+      MEMBERSHIPS_KEPT_MAX,
+      Math.ceil((this.#memberRoles.size + this.#nicknames.size) * 1.1),
     );
+  }
+
+  /**
+   * Everyone a record the store holds names, whom what shows that record reads: the caller,
+   * the members sampled, the authors of messages and whoever they tag or name, those reacting,
+   * in calls, ringing or rung, typing, banned or muted, owning a community, inviting, in a DM,
+   * blocked, the caller's bots, and those who made polls.
+   */
+  #namedUsers(): Set<string> {
+    const named = new Set<string>(this.#blocked);
+    const add = (id: string | null | undefined): void => {
+      if (id != null) {
+        named.add(id);
+      }
+    };
+    const addAll = (ids: Iterable<string>): void => {
+      for (const id of ids) {
+        named.add(id);
+      }
+    };
+    const fromMessage = (message: Message): void => {
+      add(message.author);
+      add(message.commandBot);
+      addAll(message.alteredBy);
+      addAll(message.mentions.users);
+    };
+    add(this.#myUserId);
+    for (const members of this.#members.values()) {
+      addAll(members);
+    }
+    for (const message of this.#messages.values()) {
+      fromMessage(message);
+    }
+    for (const kept of this.#warned.values()) {
+      fromMessage(kept.message);
+    }
+    for (const reactions of this.#reactions.values()) {
+      for (const summary of reactions.values()) {
+        addAll(summary.users);
+      }
+    }
+    for (const participants of this.#voiceParticipants.values()) {
+      addAll(participants.keys());
+    }
+    for (const rings of this.#voiceRings.values()) {
+      for (const ring of rings.values()) {
+        add(ring.caller);
+        add(ring.user);
+      }
+    }
+    for (const typing of this.#typing.values()) {
+      addAll(typing.keys());
+    }
+    for (const lists of [this.#bans, this.#voiceMutes]) {
+      for (const list of lists.values()) {
+        addAll(list.keys());
+      }
+    }
+    for (const key of [...this.#banOf.keys(), ...this.#voiceMuteOf.keys()]) {
+      named.add(key.slice(key.indexOf(":") + 1));
+    }
+    for (const community of this.#communities.values()) {
+      add(community.owner);
+    }
+    for (const invite of this.#invites.values()) {
+      add(invite.createdBy);
+    }
+    for (const channel of this.#channels.values()) {
+      addAll(channel.recipients);
+    }
+    for (const poll of this.#polls.values()) {
+      add(poll.createdBy);
+    }
+    for (const user of this.#users.values()) {
+      if (user.bot && user.botOwner != null && user.botOwner === this.#myUserId) {
+        named.add(user.id);
+      }
+    }
+    return named;
+  }
+
+  /**
+   * Lets the threads put longest ago go past `THREADS_KEPT_MAX`, down to
+   * `THREADS_KEPT_AFTER_TRIM`, but none shown or holding anything of the caller's: followed,
+   * muted, read, its messages or pins read, a message of theirs held in it, or started from a
+   * message held, whose summary shows it. Unlike a removal this says nothing about the server:
+   * one shown again is read again.
+   */
+  #trimThreads(): void {
+    this.#threadsOver = false;
+    const named = new Set<string>();
+    for (const message of this.#messages.values()) {
+      if (message.thread != null) {
+        named.add(message.thread);
+      }
+    }
+    for (const entry of this.#heldMessages.values()) {
+      named.add(entry.message.channelId);
+    }
+    for (const id of this.#threads) {
+      if (this.#threads.size <= THREADS_KEPT_AFTER_TRIM) {
+        break;
+      }
+      if (
+        named.has(id) ||
+        this.#listeners.has(`channel:${id}`) ||
+        this.#listeners.has(`${WINDOW_TOPIC}${id}`) ||
+        this.#windows.has(id) ||
+        this.#follows.has(id) ||
+        this.#mutes.has(id) ||
+        this.#readStates.has(id) ||
+        this.#threadReads.has(id) ||
+        this.#pins.has(id)
+      ) {
+        continue;
+      }
+      const thread = this.#channels.get(id);
+      this.#threads.delete(id);
+      this.#channels.delete(id);
+      this.#channelOnline.delete(id);
+      this.#channelOnlineToldAt.delete(id);
+      this.#touch(`channel:${id}`);
+      this.#touch(`channelAccess:${id}`);
+      if (thread?.community != null) {
+        this.#touch(`channels:${thread.community}`);
+      }
+    }
   }
 
   /**
@@ -5430,7 +5943,7 @@ export class RecordStore {
       members = new Set();
       this.#members.set(communityId, members);
     }
-    if (members.has(userId)) {
+    if (members.has(userId) || (members.size >= MEMBERS_SAMPLED_MAX && userId !== this.#myUserId)) {
       return;
     }
     members.add(userId);
@@ -5448,7 +5961,11 @@ export class RecordStore {
     if (!members?.delete(userId)) {
       return;
     }
-    this.#memberOf.get(userId)?.delete(communityId);
+    const memberOf = this.#memberOf.get(userId);
+    memberOf?.delete(communityId);
+    if (memberOf?.size === 0) {
+      this.#memberOf.delete(userId);
+    }
     this.#touchMembers(communityId);
   }
 

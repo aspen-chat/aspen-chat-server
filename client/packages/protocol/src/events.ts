@@ -86,6 +86,13 @@ export interface EventStreamHandlers {
   /** One decoded server event, after the connection is live. */
   onEvent?: (event: ServerEvent) => void;
   /**
+   * An event let the user view or do something in `community` they could not before, as the
+   * server judged it for them (the event frame's `widensAccess`). Fires after `onEvent` with
+   * that event, and for a copy of an event already handed on, since which copy of an event
+   * about a user the server judges is not the one that came first.
+   */
+  onAccessWidened?: (community: string) => void;
+  /**
    * Something that happens and is never kept (who is typing): it has no sequence, is not
    * replayed after a reconnect, and what it told of is lost with the connection.
    */
@@ -451,6 +458,9 @@ export class EventStream {
         // each copy with the same id; every copy after the first is dropped.
         if (frame.eventId != null) {
           if (this.#seenIds.has(frame.eventId)) {
+            if (frame.widensAccess != null) {
+              this.#options.onAccessWidened?.(frame.widensAccess);
+            }
             break;
           }
           this.#seenIds.add(frame.eventId);
@@ -463,6 +473,9 @@ export class EventStream {
           }
         }
         this.#options.onEvent?.(frame.event);
+        if (frame.widensAccess != null) {
+          this.#options.onAccessWidened?.(frame.widensAccess);
+        }
         break;
       case "ephemeral":
         this.#options.onEphemeral?.(frame.event);

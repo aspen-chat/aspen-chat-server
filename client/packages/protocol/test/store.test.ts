@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import {
   KEPT_WINDOWS_MAX,
   LOOSE_MESSAGES_MAX,
+  MEMBERS_SAMPLED_MAX,
+  THREADS_KEPT_MAX,
+  UNREAD_TAGS_MAX,
+  USERS_KEPT_MAX,
   RecordStore,
   TEMPLATES,
   TOUCH_MEMORY_MS,
@@ -214,6 +218,36 @@ describe("RecordStore telling its listeners", () => {
     expect(mana).toHaveBeenCalledTimes(1);
     store.setOpenReports(3);
     expect(reports).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets refusals when told access grew, and a record installed forgets its own", () => {
+    const store = bootstrapped();
+    const refused = message(700, dev.id, bob.id);
+    const deleted = message(701, dev.id, bob.id);
+    store.markMissing("user", id(4242));
+    store.markMissing("message", refused.id);
+    store.markMissing("channel", id(26));
+    store.ingest({
+      linkedMessages: [
+        { id: refused.id, state: "unavailable", community: null },
+        { id: deleted.id, state: "deleted", community: null },
+      ],
+    });
+    const user = vi.fn();
+    const link = vi.fn();
+    store.subscribe(`user:${id(4242)}`, user);
+    store.subscribe(`link:${refused.id}`, link);
+    // The message read after all is no longer missing, nor its link unavailable.
+    store.ingest({ messages: [{ ...refused, card: null }] });
+    expect(store.missing("message", refused.id)).toBe(false);
+    expect(store.linkedMessage(refused.id)).toBeUndefined();
+    expect(link).toHaveBeenCalledTimes(1);
+    store.forgetRefusals();
+    expect(store.missing("user", id(4242))).toBe(false);
+    expect(store.missing("channel", id(26))).toBe(false);
+    expect(user).toHaveBeenCalledTimes(1);
+    // A deletion stays what it is.
+    expect(store.linkedMessage(deleted.id)?.state).toBe("deleted");
   });
 });
 
@@ -784,7 +818,7 @@ describe("RecordStore bounds on what nothing shows", () => {
     expect(store.reactions(message(0).id).size).toBe(0);
   });
 
-  it("keeps a message something shows, and one unread that tags the caller", () => {
+  it("keeps a message something shows, and remembers one unread that tags the caller", () => {
     const store = bootstrapped();
     arrive(store, message(0, dev.id, bob.id));
     arrive(store, {
@@ -794,14 +828,17 @@ describe("RecordStore bounds on what nothing shows", () => {
     const unsubscribe = store.subscribe(`message:${message(0).id}`, () => undefined);
     arriveInDev(store, 2, LOOSE_MESSAGES_MAX + 10);
     expect(held(store, 0)).toBe(true);
-    expect(held(store, 1)).toBe(true);
     expect(held(store, 2)).toBe(false);
-    // Shown no longer, and read: both go when their turn comes again.
+    // The tag goes with the message but is remembered by id, for an edit or deletion of it.
+    expect(held(store, 1)).toBe(false);
+    expect(store.unreadTagIn(message(1).id)).toBe(dev.id);
+    expect(store.unreadTagIn(message(2).id)).toBeUndefined();
+    // Shown no longer, and read: the message goes when its turn comes again, the tag at once.
     unsubscribe();
     store.setLastRead(dev.id, message(LOOSE_MESSAGES_MAX + 9).id);
+    expect(store.unreadTagIn(message(1).id)).toBeUndefined();
     arriveInDev(store, LOOSE_MESSAGES_MAX + 10, 2 * LOOSE_MESSAGES_MAX + 20);
     expect(held(store, 0)).toBe(false);
-    expect(held(store, 1)).toBe(false);
   });
 
   it("never forgets a message a window holds", () => {
@@ -3517,5 +3554,140 @@ describe("RecordStore ending a chosen presence by the clock", () => {
     expect(store.me()?.onlineStatus).toBe("away");
     store.applyStatuses([{ id: me.id, onlineStatus: "online" }]);
     expect(store.me()?.onlineStatus).toBe("online");
+  });
+});
+
+describe("RecordStore over a long session", () => {
+  /** Someone new, the `n`th the session hears of. */
+  const person = (n: number): User => ({
+    id: id(1_000_000 + n),
+    name: `person${String(n)}`,
+    icon: null,
+    onlineStatus: "online",
+    bot: false,
+    system: false,
+    botPublic: false,
+  });
+  /** A round of a busy session: everything that comes once per person heard of. */
+  const round = (store: RecordStore, n: number) => {
+    const who = person(n);
+    store.applyEvent({ serverEvent: "user", type: "create", ...who });
+    store.applyEvent({
+      serverEvent: "userCommunity",
+      type: "create",
+      community: aspen.id,
+      user: who.id,
+      roles: [],
+      nickname: `nick${String(n)}`,
+    });
+    // A message no window holds, tagging the caller, which someone else reacts to.
+    const said = { ...message(10_000 + n, dev.id, who.id) };
+    store.applyEvent({
+      serverEvent: "message",
+      type: "create",
+      ...said,
+      mentions: { users: [me.id], roles: [], everyone: false },
+    });
+    store.applyEvent({
+      serverEvent: "react",
+      type: "create",
+      messageId: said.id,
+      emoji: "👍",
+      userId: person(n + 1).id,
+    });
+    // Someone not held given a role, as events about members tell of people never read.
+    store.applyEvent({
+      serverEvent: "userCommunity",
+      type: "update",
+      community: birch.id,
+      user: id(2_000_000 + n),
+      roles: [id(3_000_000)],
+    });
+    if (n % 3 === 0) {
+      store.applyEvent({
+        serverEvent: "channel",
+        type: "create",
+        ...general,
+        id: id(4_000_000 + n),
+        name: `thread ${String(n)}`,
+        ty: "thread",
+        parentChannel: general.id,
+      });
+    }
+    // What is read one at a time: a link, a refusal, an icon, whether someone is banned.
+    store.ingest({ linkedMessages: [{ id: id(5_000_000 + n), state: "unavailable" }] });
+    store.markMissing("user", id(6_000_000 + n));
+    store.putIcon({ id: id(7_000_000 + n), mimeType: "image/webp", downloadUrl: "/icon" });
+    store.setStandingBan(aspen.id, id(8_000_000 + n), null);
+  };
+  /** Rounds enough to pass every bound on what grows with the session, twice over. */
+  const ROUNDS = 2 * Math.max(USERS_KEPT_MAX, UNREAD_TAGS_MAX, 3 * THREADS_KEPT_MAX);
+
+  it("holds no more in a stretch three times as long as in the first", { timeout: 120_000 }, () => {
+    const store = bootstrapped();
+    // Someone shown throughout, whom nothing held names.
+    const shown = person(-1);
+    store.applyEvent({ serverEvent: "user", type: "create", ...shown });
+    const unsubscribe = store.subscribe(`user:${shown.id}`, () => undefined);
+    // The most held at once in each stretch, as passes letting things go come and go.
+    let first = 0;
+    for (let n = 0; n < ROUNDS; n++) {
+      round(store, n);
+      if (n % 50 === 0) {
+        first = Math.max(first, store.heldSize());
+      }
+    }
+    let later = 0;
+    for (let n = ROUNDS; n < 4 * ROUNDS; n++) {
+      round(store, n);
+      if (n % 50 === 0) {
+        later = Math.max(later, store.heldSize());
+      }
+    }
+    expect(later).toBeLessThanOrEqual(first * 1.05);
+    // Past the bounds: the earliest let go, but not who is shown, sampled, or named.
+    expect(store.user(person(MEMBERS_SAMPLED_MAX + 1).id)).toBeUndefined();
+    expect(store.user(shown.id)).toEqual(shown);
+    expect(store.user(person(0).id)).toEqual(person(0));
+    expect(store.members(aspen.id)).toHaveLength(MEMBERS_SAMPLED_MAX);
+    const latest = 4 * ROUNDS - 1;
+    expect(store.user(person(latest).id)).toEqual(person(latest));
+    expect(store.channel(id(4_000_000))).toBeUndefined();
+    expect(store.channel(id(4_000_000 + latest - (latest % 3)))).toBeDefined();
+    // Unread tags outlive the messages: the newest are remembered by id.
+    expect(store.message(message(10_000 + latest - UNREAD_TAGS_MAX / 2).id)).toBeUndefined();
+    expect(store.unreadTagIn(message(10_000 + latest - UNREAD_TAGS_MAX / 2).id)).toBe(dev.id);
+    expect(store.unreadTagIn(message(10_000).id)).toBeUndefined();
+    expect(store.memberRoles(birch.id, id(2_000_000))).toBeUndefined();
+    unsubscribe();
+  });
+
+  it("keeps a thread something shows, follows, or a held message starts", () => {
+    const store = bootstrapped();
+    const thread = (n: number): Channel => ({
+      ...general,
+      id: id(4_000_000 + n),
+      ty: "thread",
+      parentChannel: general.id,
+    });
+    store.applyEvent({ serverEvent: "channel", type: "create", ...thread(0) });
+    store.applyEvent({ serverEvent: "channel", type: "create", ...thread(1) });
+    store.applyEvent({ serverEvent: "channel", type: "create", ...thread(2) });
+    const unsubscribe = store.subscribe(`channel:${thread(0).id}`, () => undefined);
+    store.replaceFollows([thread(1).id]);
+    store.replaceWindow(general.id, [{ ...message(1), thread: thread(2).id }], {
+      hasOlder: false,
+      atLatest: true,
+    });
+    for (let n = 3; n < 2 * THREADS_KEPT_MAX; n++) {
+      store.applyEvent({ serverEvent: "channel", type: "create", ...thread(n) });
+    }
+    expect(store.channel(thread(0).id)).toBeDefined();
+    expect(store.channel(thread(1).id)).toBeDefined();
+    expect(store.channel(thread(2).id)).toBeDefined();
+    expect(store.channel(thread(3).id)).toBeUndefined();
+    // Let go, not removed: the server never said it went.
+    expect(store.channelRemoved(thread(3).id)).toBe(false);
+    unsubscribe();
   });
 });
