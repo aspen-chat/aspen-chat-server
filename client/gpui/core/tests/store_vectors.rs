@@ -7,7 +7,9 @@ use aspen_client_api::{
     CategoryMute, ChannelMute, Included, NotificationSetting, ReadState, SavedMessage,
 };
 use aspen_client_core::notify_rules::{ActivityView, UnreadPlace};
-use aspen_client_core::store::{CommunityAccess, HeldPlace, Missing, RecordStore, Topic};
+use aspen_client_core::store::{
+    CommunityAccess, HeldPlace, Missing, PagedList, RecordStore, Topic,
+};
 use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::message_enum::server_event::ServerEvent;
 use aspen_wire::message_enum::{Channel, Community, Message, UserCommunity};
@@ -314,6 +316,62 @@ fn apply(store: &mut RecordStore, write: &str, args: &Value) -> Outcome {
         "fillScheduledMessage" => store.fill_scheduled_message(field(args, "scheduled")?),
         "replaceScheduledMessages" => store.replace_scheduled_messages(field(args, "scheduled")?),
         "forgetScheduledMessage" => store.forget_scheduled_message(field(args, "id")?),
+        "replaceInvites" => store.replace_invites(
+            field(args, "community")?,
+            field(args, "invites")?,
+            field(args, "nextCursor")?,
+        ),
+        "appendInvites" => store.append_invites(
+            field(args, "community")?,
+            field(args, "invites")?,
+            field(args, "nextCursor")?,
+        ),
+        "upsertInvite" => store.upsert_invite(field(args, "invite")?),
+        "removeInvite" => store.remove_invite(&field::<String>(args, "code")?),
+        "replaceBans" => store.replace_bans(
+            field(args, "community")?,
+            field(args, "bans")?,
+            field(args, "nextCursor")?,
+        ),
+        "appendBans" => store.append_bans(
+            field(args, "community")?,
+            field(args, "bans")?,
+            field(args, "nextCursor")?,
+        ),
+        "replaceVoiceMutes" => store.replace_voice_mutes(
+            field(args, "community")?,
+            field(args, "mutes")?,
+            field(args, "nextCursor")?,
+        ),
+        "appendVoiceMutes" => store.append_voice_mutes(
+            field(args, "community")?,
+            field(args, "mutes")?,
+            field(args, "nextCursor")?,
+        ),
+        "setStandingBan" => store.set_standing_ban(
+            field(args, "community")?,
+            field(args, "user")?,
+            field(args, "ban")?,
+        ),
+        "setVoiceMuted" => store.set_voice_muted(
+            field(args, "community")?,
+            field(args, "user")?,
+            field(args, "muted")?,
+        ),
+        "putBulkBan" => store.put_bulk_ban(field(args, "bulkBan")?),
+        "setAnnotations" => store.set_annotations(
+            &field::<Vec<MessageId>>(args, "messages")?,
+            field(args, "annotations")?,
+        ),
+        "setUserAnnotations" => {
+            store.set_user_annotations(field(args, "user")?, field(args, "annotations")?)
+        }
+        "setPlugins" => store.set_plugins(field(args, "plugins")?),
+        "setCommunityPlugins" => {
+            store.set_community_plugins(field(args, "community")?, field(args, "plugins")?)
+        }
+        "putCommunityPlugin" => store.put_community_plugin(field(args, "record")?),
+        "setCommands" => store.set_commands(field(args, "channel")?, field(args, "commands")?),
         "clear" => store.clear(),
         unknown => return Err(format!("no step {unknown}")),
     }
@@ -563,6 +621,29 @@ fn query(store: &RecordStore, name: &str, given: &[Value]) -> Result<Value, Stri
         "myVotes" => value(store.my_votes(arg(given, 0)?)),
         "myWriteIns" => value(store.my_write_ins(arg(given, 0)?)),
         "heldMessages" => value(store.held_messages(held_place(given.first())?)),
+        "invites" => value(store.invites(community()?)),
+        "invite" => value(store.invite(&arg::<String>(given, 0)?)),
+        "bans" => value(store.bans(community()?)),
+        "voiceMutes" => value(store.voice_mutes(community()?)),
+        "listComplete" => value(store.list_complete(arg::<PagedList>(given, 0)?)),
+        "listCursor" => value(store.list_cursor(arg::<PagedList>(given, 0)?)),
+        "voiceMuted" => value(store.voice_muted(community()?, arg(given, 1)?)),
+        // `null` is the answer that no ban stands; `"unknown"`, that it is not known.
+        "standingBan" => match store.standing_ban(community()?, arg(given, 1)?) {
+            None => Ok(json!("unknown")),
+            Some(ban) => value(ban),
+        },
+        "bulkBan" => value(store.bulk_ban(arg(given, 0)?)),
+        "annotations" => value(store.annotations(message()?)),
+        "userAnnotations" => value(store.user_annotations(user()?)),
+        "plugins" => value(store.plugins()),
+        "plugin" => value(store.plugin(&arg::<String>(given, 0)?)),
+        "pluginKind" => Ok(match store.plugin_kind(&arg::<String>(given, 0)?) {
+            None => Value::Null,
+            Some((plugin, kind)) => json!({"plugin": plugin.id, "kind": value(kind)?}),
+        }),
+        "communityPlugins" => value(store.community_plugins(community()?)),
+        "commands" => value(store.commands(channel()?)),
         "heldMessage" => value(store.held_message(arg(given, 0)?)),
         "scheduledMessages" => value(store.scheduled_messages(channel()?)),
         "scheduledMessage" => value(store.scheduled_message(arg(given, 0)?)),

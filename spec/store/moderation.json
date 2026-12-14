@@ -1,0 +1,1359 @@
+{
+  "cases": [
+    {
+      "name": "a community's invites are listed newest first, read a page at a time",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages", "manageInvites", "banMembers", "manageCalls"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"expect": {"query": "invites", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": []}},
+        {
+          "replaceInvites": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "invites": [
+              {
+                "$invite": {
+                  "code": "a",
+                  "createdBy": "11111111-1111-7111-8111-000000000002",
+                  "createdAt": "2026-01-01T00:00:00Z"
+                }
+              },
+              {
+                "$invite": {
+                  "code": "b",
+                  "createdBy": "11111111-1111-7111-8111-000000000002",
+                  "createdAt": "2026-01-02T00:00:00Z"
+                }
+              }
+            ],
+            "nextCursor": "next"
+          }
+        },
+        {
+          "expectTouched": [{"invites": "cccccccc-cccc-7ccc-8ccc-000000000001"}, {"invite": "a"}, {"invite": "b"}]
+        },
+        {
+          "expect": {
+            "query": "invites",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [{"code": "b"}, {"code": "a"}]
+          }
+        },
+        {
+          "expect": {
+            "query": "listComplete",
+            "args": [{"invites": "cccccccc-cccc-7ccc-8ccc-000000000001"}],
+            "is": false
+          }
+        },
+        {
+          "expect": {
+            "query": "listCursor",
+            "args": [{"invites": "cccccccc-cccc-7ccc-8ccc-000000000001"}],
+            "is": "next"
+          }
+        },
+        {
+          "appendInvites": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "invites": [
+              {
+                "$invite": {
+                  "code": "c",
+                  "createdBy": "11111111-1111-7111-8111-000000000002",
+                  "createdAt": "2026-01-03T00:00:00Z"
+                }
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "expect": {
+            "query": "invites",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [{"code": "c"}, {"code": "b"}, {"code": "a"}]
+          }
+        },
+        {
+          "expect": {
+            "query": "listComplete",
+            "args": [{"invites": "cccccccc-cccc-7ccc-8ccc-000000000001"}],
+            "is": true
+          }
+        },
+        {
+          "expect": {
+            "query": "listCursor",
+            "args": [{"invites": "cccccccc-cccc-7ccc-8ccc-000000000001"}],
+            "is": null
+          }
+        },
+        {
+          "replaceInvites": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "invites": [
+              {
+                "$invite": {
+                  "code": "d",
+                  "createdBy": "11111111-1111-7111-8111-000000000002",
+                  "createdAt": "2026-01-01T00:00:00Z"
+                }
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "expect": {
+            "query": "invites",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [{"code": "d"}]
+          }
+        },
+        {"expect": {"query": "invite", "args": ["a"], "is": null}}
+      ]
+    },
+    {
+      "name": "invites follow the stream and the caller's own writes",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages", "manageInvites", "banMembers", "manageCalls"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "$invite": {
+              "code": "x",
+              "createdBy": "11111111-1111-7111-8111-000000000002",
+              "createdAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "invite",
+              "type": "create"
+            }
+          }
+        },
+        {"expectTouched": [{"invites": "cccccccc-cccc-7ccc-8ccc-000000000001"}, {"invite": "x"}]},
+        {"expect": {"query": "invite", "args": ["x"], "has": {"code": "x", "expiresAt": null}}},
+        {
+          "event": {
+            "serverEvent": "invite",
+            "type": "update",
+            "code": "x",
+            "expiresAt": "2026-01-03T00:00:00Z"
+          }
+        },
+        {"expect": {"query": "invite", "args": ["x"], "has": {"expiresAt": "2026-01-03T00:00:00Z"}}},
+        {
+          "event": {
+            "serverEvent": "invite",
+            "type": "update",
+            "code": "y",
+            "expiresAt": "2026-01-03T00:00:00Z"
+          }
+        },
+        {"expect": {"query": "invite", "args": ["y"], "is": null}},
+        {"event": {"serverEvent": "invite", "type": "delete", "code": "x"}},
+        {"expect": {"query": "invites", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": []}},
+        {
+          "upsertInvite": {
+            "invite": {
+              "$invite": {
+                "code": "z",
+                "createdBy": "11111111-1111-7111-8111-000000000001",
+                "createdAt": "2026-01-01T00:00:00Z"
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "invite",
+            "args": ["z"],
+            "has": {"createdBy": "11111111-1111-7111-8111-000000000001"}
+          }
+        },
+        {"removeInvite": {"code": "z"}},
+        {"expectTouched": [{"invites": "cccccccc-cccc-7ccc-8ccc-000000000001"}, {"invite": "z"}]},
+        {"removeInvite": {"code": "z"}},
+        {"expectTouched": []},
+        {"expect": {"query": "invite", "args": ["z"], "is": null}}
+      ]
+    },
+    {
+      "name": "a community left takes its invites",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages", "manageInvites", "banMembers", "manageCalls"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "replaceInvites": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "invites": [
+              {
+                "$invite": {
+                  "code": "a",
+                  "createdBy": "11111111-1111-7111-8111-000000000002",
+                  "createdAt": "2026-01-01T00:00:00Z"
+                }
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [],
+            "included": {}
+          }
+        },
+        {"expect": {"query": "invite", "args": ["a"], "is": null}}
+      ]
+    },
+    {
+      "name": "a caller who loses the permissions lets go of others' invites, the bans, and the server mutes",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages", "manageInvites", "banMembers", "manageCalls"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "replaceInvites": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "invites": [
+              {
+                "$invite": {
+                  "code": "theirs",
+                  "createdBy": "11111111-1111-7111-8111-000000000002",
+                  "createdAt": "2026-01-01T00:00:00Z"
+                }
+              },
+              {
+                "$invite": {
+                  "code": "mine",
+                  "createdBy": "11111111-1111-7111-8111-000000000001",
+                  "createdAt": "2026-01-02T00:00:00Z"
+                }
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "replaceBans": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "bans": [
+              {
+                "$communityBan": {"user": "11111111-1111-7111-8111-000000000003", "bannedAt": "2026-01-01T00:00:00Z"}
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "setStandingBan": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000004",
+            "ban": null
+          }
+        },
+        {
+          "replaceVoiceMutes": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "mutes": [
+              {
+                "$voiceMute": {"user": "11111111-1111-7111-8111-000000000003", "mutedAt": "2026-01-01T00:00:00Z"}
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "setVoiceMuted": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000004",
+            "muted": false
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "role",
+            "type": "update",
+            "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+            "permissions": ["viewChannel", "sendMessages", "manageInvites", "manageCalls"]
+          }
+        },
+        {
+          "expect": {
+            "query": "invites",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [{"code": "mine"}, {"code": "theirs"}]
+          }
+        },
+        {"expect": {"query": "bans", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": null}},
+        {
+          "expect": {
+            "query": "standingBan",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000004"],
+            "is": "unknown"
+          }
+        },
+        {
+          "expect": {
+            "query": "voiceMutes",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [{"user": "11111111-1111-7111-8111-000000000003"}]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "role",
+            "type": "update",
+            "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+            "permissions": ["viewChannel", "sendMessages"]
+          }
+        },
+        {
+          "expect": {
+            "query": "invites",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [{"code": "mine"}]
+          }
+        },
+        {
+          "expect": {"query": "voiceMutes", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": null}
+        },
+        {
+          "expect": {
+            "query": "voiceMuted",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000004"],
+            "is": null
+          }
+        },
+        {
+          "expect": {
+            "query": "voiceMuted",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000003"],
+            "is": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a community's bans are listed newest first, and the stream keeps them once read",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages", "manageInvites", "banMembers", "manageCalls"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"expect": {"query": "bans", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": null}},
+        {
+          "expect": {
+            "query": "standingBan",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000003"],
+            "is": "unknown"
+          }
+        },
+        {
+          "event": {
+            "$communityBan": {
+              "user": "11111111-1111-7111-8111-000000000003",
+              "bannedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "communityBan",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expectTouched": [
+            {
+              "ban": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000003"]
+            }
+          ]
+        },
+        {"expect": {"query": "bans", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": null}},
+        {
+          "replaceBans": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "bans": [
+              {
+                "$communityBan": {"user": "11111111-1111-7111-8111-000000000003", "bannedAt": "2026-01-01T00:00:00Z"}
+              },
+              {
+                "$communityBan": {"user": "11111111-1111-7111-8111-000000000004", "bannedAt": "2026-01-02T00:00:00Z"}
+              }
+            ],
+            "nextCursor": "more"
+          }
+        },
+        {"expectTouched": [{"bans": "cccccccc-cccc-7ccc-8ccc-000000000001"}]},
+        {
+          "expect": {
+            "query": "bans",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [
+              {"user": "11111111-1111-7111-8111-000000000004"},
+              {"user": "11111111-1111-7111-8111-000000000003"}
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "standingBan",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000003"],
+            "has": {"user": "11111111-1111-7111-8111-000000000003"}
+          }
+        },
+        {
+          "expect": {
+            "query": "standingBan",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000005"],
+            "is": "unknown"
+          }
+        },
+        {
+          "expect": {
+            "query": "listComplete",
+            "args": [{"bans": "cccccccc-cccc-7ccc-8ccc-000000000001"}],
+            "is": false
+          }
+        },
+        {
+          "appendBans": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "bans": [], "nextCursor": null}
+        },
+        {
+          "expect": {
+            "query": "standingBan",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000005"],
+            "is": null
+          }
+        },
+        {
+          "event": {
+            "$communityBan": {
+              "user": "11111111-1111-7111-8111-000000000005",
+              "bannedAt": "2026-01-03T00:00:00Z",
+              "reason": "spam",
+              "serverEvent": "communityBan",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expectTouched": [
+            {
+              "ban": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000005"]
+            },
+            {"bans": "cccccccc-cccc-7ccc-8ccc-000000000001"}
+          ]
+        },
+        {
+          "expect": {
+            "query": "bans",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [
+              {"user": "11111111-1111-7111-8111-000000000005", "reason": "spam"},
+              {"user": "11111111-1111-7111-8111-000000000004"},
+              {"user": "11111111-1111-7111-8111-000000000003"}
+            ]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "communityBan",
+            "type": "delete",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000005"
+          }
+        },
+        {
+          "expect": {
+            "query": "standingBan",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000005"],
+            "is": null
+          }
+        },
+        {
+          "expect": {
+            "query": "bans",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [
+              {"user": "11111111-1111-7111-8111-000000000004"},
+              {"user": "11111111-1111-7111-8111-000000000003"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a ban read for one person follows the stream once read",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages", "manageInvites", "banMembers", "manageCalls"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "setStandingBan": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000003",
+            "ban": null
+          }
+        },
+        {
+          "expectTouched": [
+            {
+              "ban": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000003"]
+            }
+          ]
+        },
+        {
+          "expect": {
+            "query": "standingBan",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000003"],
+            "is": null
+          }
+        },
+        {
+          "event": {
+            "$communityBan": {
+              "user": "11111111-1111-7111-8111-000000000003",
+              "bannedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "communityBan",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "standingBan",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000003"],
+            "has": {
+              "user": "11111111-1111-7111-8111-000000000003",
+              "bannedBy": "11111111-1111-7111-8111-000000000002"
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "communityBan",
+            "type": "delete",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000003"
+          }
+        },
+        {
+          "expect": {
+            "query": "standingBan",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000003"],
+            "is": null
+          }
+        },
+        {
+          "event": {
+            "$communityBan": {
+              "user": "11111111-1111-7111-8111-000000000004",
+              "bannedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "communityBan",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "standingBan",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000004"],
+            "is": "unknown"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a community's server mutes are listed newest first, and say whether one person's stands",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages", "manageInvites", "banMembers", "manageCalls"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {"query": "voiceMutes", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": null}
+        },
+        {
+          "expect": {
+            "query": "voiceMuted",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000003"],
+            "is": null
+          }
+        },
+        {
+          "replaceVoiceMutes": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "mutes": [
+              {
+                "$voiceMute": {"user": "11111111-1111-7111-8111-000000000003", "mutedAt": "2026-01-01T00:00:00Z"}
+              },
+              {
+                "$voiceMute": {"user": "11111111-1111-7111-8111-000000000004", "mutedAt": "2026-01-02T00:00:00Z"}
+              }
+            ],
+            "nextCursor": "more"
+          }
+        },
+        {
+          "expect": {
+            "query": "voiceMutes",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [
+              {"user": "11111111-1111-7111-8111-000000000004"},
+              {"user": "11111111-1111-7111-8111-000000000003"}
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "voiceMuted",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000003"],
+            "is": true
+          }
+        },
+        {
+          "expect": {
+            "query": "voiceMuted",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000005"],
+            "is": null
+          }
+        },
+        {
+          "appendVoiceMutes": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "mutes": [
+              {
+                "$voiceMute": {"user": "11111111-1111-7111-8111-000000000005", "mutedAt": "2026-01-01T00:00:00Z"}
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "expect": {
+            "query": "listComplete",
+            "args": [{"voiceMutes": "cccccccc-cccc-7ccc-8ccc-000000000001"}],
+            "is": true
+          }
+        },
+        {
+          "expect": {
+            "query": "voiceMuted",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000006"],
+            "is": false
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "voiceMute",
+            "type": "delete",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000005"
+          }
+        },
+        {
+          "expectTouched": [
+            {
+              "voiceMute": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000005"]
+            },
+            {"voiceMutes": "cccccccc-cccc-7ccc-8ccc-000000000001"}
+          ]
+        },
+        {
+          "expect": {
+            "query": "voiceMuted",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000005"],
+            "is": false
+          }
+        },
+        {
+          "setVoiceMuted": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000007",
+            "muted": false
+          }
+        },
+        {
+          "event": {
+            "$voiceMute": {
+              "user": "11111111-1111-7111-8111-000000000007",
+              "mutedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "voiceMute",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "voiceMuted",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000007"],
+            "is": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "a server mute read for one person follows the stream once read",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages", "manageInvites", "banMembers", "manageCalls"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "setVoiceMuted": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000003",
+            "muted": true
+          }
+        },
+        {
+          "expect": {
+            "query": "voiceMuted",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000003"],
+            "is": true
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "voiceMute",
+            "type": "delete",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000003"
+          }
+        },
+        {
+          "expect": {
+            "query": "voiceMuted",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000003"],
+            "is": false
+          }
+        },
+        {
+          "event": {
+            "$voiceMute": {
+              "user": "11111111-1111-7111-8111-000000000004",
+              "mutedAt": "2026-01-01T00:00:00Z",
+              "serverEvent": "voiceMute",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "voiceMuted",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000004"],
+            "is": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a bootstrap forgets bans and server mutes, keeping invites and their cursor",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages", "manageInvites", "banMembers", "manageCalls"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "replaceInvites": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "invites": [
+              {
+                "$invite": {
+                  "code": "a",
+                  "createdBy": "11111111-1111-7111-8111-000000000002",
+                  "createdAt": "2026-01-01T00:00:00Z"
+                }
+              }
+            ],
+            "nextCursor": "next"
+          }
+        },
+        {
+          "replaceBans": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "bans": [
+              {
+                "$communityBan": {"user": "11111111-1111-7111-8111-000000000003", "bannedAt": "2026-01-01T00:00:00Z"}
+              }
+            ],
+            "nextCursor": "more"
+          }
+        },
+        {
+          "setStandingBan": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000004",
+            "ban": null
+          }
+        },
+        {
+          "replaceVoiceMutes": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "mutes": [
+              {
+                "$voiceMute": {"user": "11111111-1111-7111-8111-000000000003", "mutedAt": "2026-01-01T00:00:00Z"}
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "setVoiceMuted": {
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000004",
+            "muted": true
+          }
+        },
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages", "manageInvites", "banMembers", "manageCalls"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"expect": {"query": "bans", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": null}},
+        {
+          "expect": {"query": "voiceMutes", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": null}
+        },
+        {
+          "expect": {
+            "query": "standingBan",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000004"],
+            "is": "unknown"
+          }
+        },
+        {
+          "expect": {
+            "query": "voiceMuted",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000004"],
+            "is": null
+          }
+        },
+        {
+          "expect": {
+            "query": "listCursor",
+            "args": [{"bans": "cccccccc-cccc-7ccc-8ccc-000000000001"}],
+            "is": null
+          }
+        },
+        {
+          "expect": {
+            "query": "listCursor",
+            "args": [{"invites": "cccccccc-cccc-7ccc-8ccc-000000000001"}],
+            "is": "next"
+          }
+        },
+        {
+          "expect": {
+            "query": "invites",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [{"code": "a"}]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a bulk ban is kept as far along as it has come, whichever word of it arrives last",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages", "manageInvites", "banMembers", "manageCalls"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000001", "banned": 2}}}
+        },
+        {"expectTouched": [{"bulkBan": "8b8b8b8b-8b8b-78b8-88b8-000000000001"}]},
+        {
+          "putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000001", "banned": 1}}}
+        },
+        {"expectTouched": []},
+        {
+          "expect": {
+            "query": "bulkBan",
+            "args": ["8b8b8b8b-8b8b-78b8-88b8-000000000001"],
+            "has": {"banned": 2}
+          }
+        },
+        {
+          "putBulkBan": {
+            "bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000001", "banned": 1, "skipped": 2}}
+          }
+        },
+        {
+          "expect": {
+            "query": "bulkBan",
+            "args": ["8b8b8b8b-8b8b-78b8-88b8-000000000001"],
+            "has": {"banned": 1, "skipped": 2}
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "bulkBanChanged",
+            "bulkBan": {
+              "$bulkBan": {
+                "id": "8b8b8b8b-8b8b-78b8-88b8-000000000001",
+                "banned": 4,
+                "skipped": 2,
+                "status": "done"
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "bulkBan",
+            "args": ["8b8b8b8b-8b8b-78b8-88b8-000000000001"],
+            "has": {"status": "done"}
+          }
+        },
+        {
+          "putBulkBan": {
+            "bulkBan": {
+              "$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000001", "banned": 9, "status": "running"}
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "bulkBan",
+            "args": ["8b8b8b8b-8b8b-78b8-88b8-000000000001"],
+            "has": {"status": "done", "banned": 4}
+          }
+        },
+        {
+          "putBulkBan": {
+            "bulkBan": {
+              "$bulkBan": {
+                "id": "8b8b8b8b-8b8b-78b8-88b8-000000000001",
+                "banned": 4,
+                "skipped": 2,
+                "status": "stopped"
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "bulkBan",
+            "args": ["8b8b8b8b-8b8b-78b8-88b8-000000000001"],
+            "has": {"status": "done"}
+          }
+        }
+      ]
+    },
+    {
+      "name": "the latest twenty bulk bans are kept",
+      "steps": [
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000002"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000003"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000004"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000005"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000006"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000007"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000008"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000009"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-00000000000a"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-00000000000b"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-00000000000c"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-00000000000d"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-00000000000e"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-00000000000f"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000010"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000011"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000012"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000013"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000014"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000015"}}}},
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000001"}}}},
+        {"expectTouched": [{"bulkBan": "8b8b8b8b-8b8b-78b8-88b8-000000000001"}]},
+        {
+          "expect": {"query": "bulkBan", "args": ["8b8b8b8b-8b8b-78b8-88b8-000000000001"], "is": null}
+        },
+        {"putBulkBan": {"bulkBan": {"$bulkBan": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000016"}}}},
+        {
+          "expectTouched": [
+            {"bulkBan": "8b8b8b8b-8b8b-78b8-88b8-000000000016"},
+            {"bulkBan": "8b8b8b8b-8b8b-78b8-88b8-000000000002"}
+          ]
+        },
+        {
+          "expect": {"query": "bulkBan", "args": ["8b8b8b8b-8b8b-78b8-88b8-000000000002"], "is": null}
+        },
+        {
+          "expect": {
+            "query": "bulkBan",
+            "args": ["8b8b8b8b-8b8b-78b8-88b8-000000000003"],
+            "has": {"id": "8b8b8b8b-8b8b-78b8-88b8-000000000003"}
+          }
+        }
+      ]
+    }
+  ]
+}

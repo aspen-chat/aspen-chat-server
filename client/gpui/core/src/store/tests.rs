@@ -699,9 +699,141 @@ fn clearing_leaves_what_a_new_store_holds() {
         },
         None,
     );
+    store.replace_invites(
+        community,
+        vec![record("invite", json!({}))],
+        Some("x".into()),
+    );
+    store.replace_bans(community, vec![record("communityBan", json!({}))], None);
+    store.replace_voice_mutes(community, vec![record("voiceMute", json!({}))], None);
+    store.set_standing_ban(community, uid(5), None);
+    store.set_voice_muted(community, uid(5), true);
+    store.put_bulk_ban(record("bulkBan", json!({})));
+    store.set_plugins(vec![record("plugin", json!({}))]);
+    store.set_annotations(&[mid(1)], vec![record("messageAnnotation", json!({}))]);
+    store.set_user_annotations(uid(2), vec![record("userAnnotation", json!({}))]);
+    store.put_community_plugin(record("communityPlugin", json!({})));
+    store.set_commands(cid(1), vec![record("botCommands", json!({}))]);
     store.clear();
     store.take_changes();
     let fresh = RecordStore::new(Rc::new(|| 0));
     assert_eq!(store.held_size(), fresh.held_size());
     assert_eq!(store.chosen_presence(), None);
+}
+
+#[test]
+fn bans_and_mutes_read_one_person_at_a_time_past_their_cap_go_but_none_shown() {
+    let (mut store, _) = store();
+    let community: CommunityId = parse(json!(COMMUNITY));
+    store.subscribe(Topic::Ban(community, uid(0)));
+    store.subscribe(Topic::VoiceMute(community, uid(0)));
+    for n in 0..=ONE_AT_A_TIME_KEPT_MAX {
+        store.set_standing_ban(community, uid(n), None);
+        store.set_voice_muted(community, uid(n), false);
+    }
+    assert_eq!(store.ban_of.len(), ONE_AT_A_TIME_KEPT_MAX);
+    assert_eq!(store.voice_mute_of.len(), ONE_AT_A_TIME_KEPT_MAX);
+    assert!(matches!(store.standing_ban(community, uid(0)), Some(None)));
+    assert_eq!(store.voice_muted(community, uid(0)), Some(false));
+    assert!(store.standing_ban(community, uid(1)).is_none());
+    assert_eq!(store.voice_muted(community, uid(1)), None);
+}
+
+#[test]
+fn a_community_removed_takes_its_moderation_and_its_use_of_plugins() {
+    let (mut store, _) = store();
+    let community: CommunityId = parse(json!(COMMUNITY));
+    store.replace_invites(
+        community,
+        vec![record("invite", json!({}))],
+        Some("next".into()),
+    );
+    store.replace_bans(
+        community,
+        vec![record("communityBan", json!({}))],
+        Some("more".into()),
+    );
+    store.set_standing_ban(community, uid(4), None);
+    store.replace_voice_mutes(community, vec![record("voiceMute", json!({}))], None);
+    store.set_voice_muted(community, uid(4), true);
+    store.put_community_plugin(record("communityPlugin", json!({})));
+    store.remove_community(community);
+    assert!(store.invites(community).is_empty());
+    assert!(store.bans(community).is_none());
+    assert!(store.standing_ban(community, uid(4)).is_none());
+    assert!(store.voice_mutes(community).is_none());
+    assert_eq!(store.voice_muted(community, uid(4)), None);
+    assert!(store.community_plugins(community).is_none());
+    assert!(store.list_cursors.is_empty());
+}
+
+#[test]
+fn what_plugins_say_of_a_message_not_held_comes_with_the_message() {
+    let (mut store, _) = store();
+    let annotation = |n: usize| {
+        let mut event = record_json(
+            "messageAnnotation",
+            json!({"id": id("a0a0a0a0-a0a0-7a0a-8a0a", n), "message": message_id(n)}),
+        );
+        merge(
+            &mut event,
+            json!({"serverEvent": "messageAnnotation", "type": "create"}),
+        );
+        parse::<ServerEvent>(event)
+    };
+    store.set_plugins(vec![record("plugin", json!({}))]);
+    store.apply_event(created(message(1, 1, json!({}))));
+    store.apply_event(annotation(1));
+    store.apply_event(annotation(2));
+    assert_eq!(store.annotations(mid(1)).len(), 1);
+    assert!(store.annotations(mid(2)).is_empty());
+    assert!(!store.annotations.contains_key(&mid(2)));
+}
+
+#[test]
+fn a_channel_removed_or_let_go_takes_its_commands() {
+    let (mut store, _) = store();
+    store.ingest(
+        Included {
+            channels: Some(vec![channel(2, json!({}))]),
+            ..Included::default()
+        },
+        None,
+    );
+    store.set_commands(cid(2), Vec::new());
+    store.apply_event(ServerEvent::Channel(
+        aspen_wire::message_enum::server_event::ChannelEvent::Delete { id: cid(2) },
+    ));
+    assert!(store.commands(cid(2)).is_none());
+    assert!(store.commands.is_empty());
+}
+
+#[test]
+fn people_banned_muted_or_making_invites_are_kept_past_the_cap() {
+    let (mut store, _) = store();
+    let community: CommunityId = parse(json!(COMMUNITY));
+    store.replace_bans(
+        community,
+        vec![record("communityBan", json!({"user": user_id(10)}))],
+        None,
+    );
+    store.set_voice_muted(community, uid(11), true);
+    store.upsert_invite(record("invite", json!({"createdBy": user_id(12)})));
+    store.set_user_annotations(uid(13), Vec::new());
+    let users: Vec<User> = (10..10 + USERS_KEPT_MAX + 10).map(user).collect();
+    store.ingest(
+        Included {
+            users: Some(users),
+            ..Included::default()
+        },
+        None,
+    );
+    assert!(store.user(uid(10)).is_some(), "someone banned stays");
+    assert!(store.user(uid(11)).is_some(), "someone muted stays");
+    assert!(store.user(uid(12)).is_some(), "an invite's maker stays");
+    assert!(store.user(uid(13)).is_none(), "the oldest of the rest goes");
+    assert!(
+        store.user_annotations(uid(13)).is_none(),
+        "with what plugins say of them"
+    );
 }

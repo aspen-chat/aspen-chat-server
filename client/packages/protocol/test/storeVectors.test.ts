@@ -237,6 +237,20 @@ function answer(store: RecordStore, query: string, args: Json[]): unknown {
       return Array.from(store[query](a[0])).sort((x, y) => x - y);
     case "heldMessages":
       return store.heldMessages(heldPlace(a[0]));
+    case "listComplete":
+    case "listCursor":
+      return store[query](topic(a[0]));
+    case "standingBan": {
+      // `null` is the answer that no ban stands; `undefined`, that it is not known.
+      const ban = store.standingBan(a[0], a[1]);
+      return ban === undefined ? "unknown" : ban;
+    }
+    case "plugins":
+      return store.plugins();
+    case "pluginKind": {
+      const found = store.pluginKind(a[0]);
+      return found === undefined ? null : { plugin: found.plugin.id, kind: found.kind };
+    }
     case "me":
     case "user":
     case "userNamed":
@@ -315,6 +329,17 @@ function answer(store: RecordStore, query: string, args: Json[]): unknown {
     case "heldMessage":
     case "scheduledMessages":
     case "scheduledMessage":
+    case "invites":
+    case "invite":
+    case "bans":
+    case "voiceMutes":
+    case "voiceMuted":
+    case "bulkBan":
+    case "annotations":
+    case "userAnnotations":
+    case "plugin":
+    case "communityPlugins":
+    case "commands":
       return (store[query] as (...args: never[]) => unknown)(...a);
     default:
       throw new Error(`no query ${query}`);
@@ -350,14 +375,20 @@ function plain(value: unknown): unknown {
 
 /** The arguments the writes take, each read as whatever the store's method takes. */
 type WriteArgument =
+  | "annotations"
   | "asOf"
   | "at"
   | "atLatest"
+  | "ban"
+  | "bans"
   | "blocked"
+  | "bulkBan"
   | "categories"
   | "categoryMutes"
   | "channel"
   | "chosen"
+  | "code"
+  | "commands"
   | "communities"
   | "community"
   | "deployment"
@@ -370,6 +401,8 @@ type WriteArgument =
   | "id"
   | "identities"
   | "included"
+  | "invite"
+  | "invites"
   | "kind"
   | "mana"
   | "me"
@@ -377,6 +410,7 @@ type WriteArgument =
   | "message"
   | "messages"
   | "mine"
+  | "muted"
   | "mutes"
   | "nextCursor"
   | "now"
@@ -385,7 +419,9 @@ type WriteArgument =
   | "option"
   | "permissions"
   | "pins"
+  | "plugins"
   | "poll"
+  | "record"
   | "saves"
   | "scheduled"
   | "settings"
@@ -575,6 +611,57 @@ function write(store: RecordStore, name: string, args: JsonObject): void {
       return;
     case "forgetScheduledMessage":
       store.forgetScheduledMessage(a.id);
+      return;
+    case "replaceInvites":
+      store.replaceInvites(a.community, a.invites, a.nextCursor);
+      return;
+    case "appendInvites":
+      store.appendInvites(a.community, a.invites, a.nextCursor);
+      return;
+    case "upsertInvite":
+      store.upsertInvite(a.invite);
+      return;
+    case "removeInvite":
+      store.removeInvite(a.code);
+      return;
+    case "replaceBans":
+      store.replaceBans(a.community, a.bans, a.nextCursor);
+      return;
+    case "appendBans":
+      store.appendBans(a.community, a.bans, a.nextCursor);
+      return;
+    case "replaceVoiceMutes":
+      store.replaceVoiceMutes(a.community, a.mutes, a.nextCursor);
+      return;
+    case "appendVoiceMutes":
+      store.appendVoiceMutes(a.community, a.mutes, a.nextCursor);
+      return;
+    case "setStandingBan":
+      store.setStandingBan(a.community, a.user, a.ban);
+      return;
+    case "setVoiceMuted":
+      store.setVoiceMuted(a.community, a.user, a.muted);
+      return;
+    case "putBulkBan":
+      store.putBulkBan(a.bulkBan);
+      return;
+    case "setAnnotations":
+      store.setAnnotations(a.messages, a.annotations);
+      return;
+    case "setUserAnnotations":
+      store.setUserAnnotations(a.user, a.annotations);
+      return;
+    case "setPlugins":
+      store.setPlugins(a.plugins);
+      return;
+    case "setCommunityPlugins":
+      store.setCommunityPlugins(a.community, a.plugins);
+      return;
+    case "putCommunityPlugin":
+      store.putCommunityPlugin(a.record);
+      return;
+    case "setCommands":
+      store.setCommands(a.channel, a.commands);
       return;
     case "clear":
       store.clear();

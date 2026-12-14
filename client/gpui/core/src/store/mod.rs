@@ -26,7 +26,9 @@ mod ingest;
 mod kept;
 mod live;
 mod messages;
+mod moderation;
 mod people;
+mod plugins;
 mod polls;
 mod reads;
 mod recency;
@@ -37,28 +39,31 @@ pub use held::{HeldEntry, HeldPlace, held_in_place};
 pub use kept::FrequentEmojiEntry;
 pub use live::ChosenPresence;
 pub use messages::{EmojiReactions, MessageWindow, Reactions};
+pub use moderation::{PagedList, further_along};
 pub use polls::Options;
 pub use reads::MuteInForce;
 pub use topic::{Missing, Topic};
 
 use crate::mana::ChannelMana;
 use aspen_client_api::{
-    CategoryMute, ChannelMute, Icon, LinkedMessage, ReadState, ReviewedMessage,
+    BotCommands, CategoryMute, ChannelMute, Icon, LinkedMessage, PluginInfo, ReadState,
+    ReviewedMessage,
 };
+use aspen_wire::bulk_ban::BulkBan;
 use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::held::ScheduledMessage;
 use aspen_wire::message_enum::{
-    Attachment, Category, CategoryOverride, Channel, ChannelOverride, Community, CustomEmoji,
-    Message, Poll, Role, User,
+    Attachment, Category, CategoryOverride, Channel, ChannelOverride, Community, CommunityBan,
+    CommunityPlugin, CustomEmoji, Invite, Message, Poll, Role, User, UserAnnotation, VoiceMute,
 };
 use aspen_wire::notification_setting::NotificationLevel;
 use aspen_wire::{
-    AttachmentId, CategoryId, ChannelId, CommunityId, CustomEmojiId, HeldMessageId, IconId,
-    MessageId, PollId, RoleId, SavedMessageId, UserId,
+    AnnotationId, AttachmentId, BulkBanId, CategoryId, ChannelId, CommunityId, CustomEmojiId,
+    HeldMessageId, IconId, MessageId, PollId, RoleId, SavedMessageId, UserId,
 };
 use indexmap::{IndexMap, IndexSet};
 use recency::Recency;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use topic::Touched;
 
@@ -111,7 +116,7 @@ pub const THREADS_KEPT_MAX: usize = 1_000;
 const THREADS_KEPT_AFTER_TRIM: usize = 900;
 /// The most kept of each kind of record read one at a time and named by nothing else: refusals
 /// (`mark_missing`), what links find, icons, the messages warnings are about, channels removed,
-/// and held messages settled. Past it the oldest go, but none something shows; what is let go is
+/// held messages settled, and bans and server mutes read one person at a time. Past it the oldest go, but none something shows; what is let go is
 /// read again when shown, or, for what guards a read in flight, long outlived the read.
 pub const ONE_AT_A_TIME_KEPT_MAX: usize = 1_000;
 /// How long the store remembers when an event last changed each record, and when it deleted
@@ -162,6 +167,34 @@ pub struct RecordStore {
     scheduled_messages: IndexMap<HeldMessageId, ScheduledMessage>,
     /// Icons read, the one put longest ago first.
     icons: IndexMap<IconId, Icon>,
+    /// The invites of the communities whose invites were read, and those the caller made, by
+    /// code.
+    invites: IndexMap<String, Invite>,
+    /// Each community's standing bans, once read, by who is banned.
+    bans: HashMap<CommunityId, IndexMap<UserId, CommunityBan>>,
+    /// Each community's standing server mutes, once read, by who is muted.
+    voice_mutes: HashMap<CommunityId, IndexMap<UserId, VoiceMute>>,
+    /// Bans read one person at a time, `None` where none stands, the oldest read first.
+    ban_of: IndexMap<(CommunityId, UserId), Option<CommunityBan>>,
+    /// Whether a moderator's mute stands, read one person at a time, the oldest read first.
+    voice_mute_of: IndexMap<(CommunityId, UserId), bool>,
+    /// The cursor of the page after those read of each list read a page at a time: `None` once
+    /// the server said there is none.
+    list_cursors: HashMap<PagedList, Option<String>>,
+    /// The bulk bans the caller asked for, by id, which orders them by when they were asked.
+    bulk_bans: BTreeMap<BulkBanId, BulkBan>,
+    /// What plugins say about each message held, by message.
+    annotations: HashMap<MessageId, plugins::Annotations>,
+    /// Which message each held annotation is about, for the events that name only the id.
+    annotated: HashMap<AnnotationId, MessageId>,
+    /// What plugins say about each person whose annotations were read, by person and id.
+    user_annotations: HashMap<UserId, IndexMap<AnnotationId, UserAnnotation>>,
+    /// The plugins the deployment runs, in its order.
+    plugins: Vec<PluginInfo>,
+    /// Each community's use of each plugin, once read, by plugin.
+    community_plugins: HashMap<CommunityId, IndexMap<String, CommunityPlugin>>,
+    /// The commands of the bots that can see each channel, once read.
+    commands: HashMap<ChannelId, Vec<BotCommands>>,
     /// The sample of members the server returns per community, in the order it listed them.
     members: HashMap<CommunityId, IndexSet<UserId>>,
     /// The reverse of `members`, for telling member lists of a change to someone in them.
@@ -310,6 +343,19 @@ impl RecordStore {
             settled_held: IndexSet::new(),
             scheduled_messages: IndexMap::new(),
             icons: IndexMap::new(),
+            invites: IndexMap::new(),
+            bans: HashMap::new(),
+            voice_mutes: HashMap::new(),
+            ban_of: IndexMap::new(),
+            voice_mute_of: IndexMap::new(),
+            list_cursors: HashMap::new(),
+            bulk_bans: BTreeMap::new(),
+            annotations: HashMap::new(),
+            annotated: HashMap::new(),
+            user_annotations: HashMap::new(),
+            plugins: Vec::new(),
+            community_plugins: HashMap::new(),
+            commands: HashMap::new(),
             members: HashMap::new(),
             member_of: HashMap::new(),
             reactions: HashMap::new(),
@@ -615,6 +661,19 @@ impl RecordStore {
                 settled_held,
                 scheduled_messages,
                 icons,
+                invites,
+                bans,
+                voice_mutes,
+                ban_of,
+                voice_mute_of,
+                list_cursors,
+                bulk_bans,
+                annotations,
+                annotated,
+                user_annotations,
+                plugins,
+                community_plugins,
+                commands,
                 members,
                 member_of,
                 reactions,
@@ -693,6 +752,19 @@ impl RecordStore {
             settled_held.clear();
             scheduled_messages.clear();
             icons.clear();
+            invites.clear();
+            bans.clear();
+            voice_mutes.clear();
+            ban_of.clear();
+            voice_mute_of.clear();
+            list_cursors.clear();
+            bulk_bans.clear();
+            annotations.clear();
+            annotated.clear();
+            user_annotations.clear();
+            plugins.clear();
+            community_plugins.clear();
+            commands.clear();
             members.clear();
             member_of.clear();
             reactions.clear();
@@ -766,6 +838,19 @@ impl RecordStore {
             settled_held,
             scheduled_messages,
             icons,
+            invites,
+            bans,
+            voice_mutes,
+            ban_of,
+            voice_mute_of,
+            list_cursors,
+            bulk_bans,
+            annotations,
+            annotated,
+            user_annotations,
+            plugins,
+            community_plugins,
+            commands,
             members,
             member_of,
             reactions,
@@ -844,6 +929,25 @@ impl RecordStore {
             + settled_held.len()
             + scheduled_messages.len()
             + icons.len()
+            + invites.len()
+            + bans.len()
+            + bans.values().map(IndexMap::len).sum::<usize>()
+            + voice_mutes.len()
+            + voice_mutes.values().map(IndexMap::len).sum::<usize>()
+            + ban_of.len()
+            + voice_mute_of.len()
+            + list_cursors.len()
+            + bulk_bans.len()
+            + annotations.len()
+            + annotations.values().map(IndexMap::len).sum::<usize>()
+            + annotated.len()
+            + user_annotations.len()
+            + user_annotations.values().map(IndexMap::len).sum::<usize>()
+            + plugins.len()
+            + community_plugins.len()
+            + community_plugins.values().map(IndexMap::len).sum::<usize>()
+            + commands.len()
+            + commands.values().map(Vec::len).sum::<usize>()
             + members.len()
             + members.values().map(IndexSet::len).sum::<usize>()
             + member_of.len()

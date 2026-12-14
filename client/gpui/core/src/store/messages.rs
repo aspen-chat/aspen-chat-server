@@ -339,6 +339,7 @@ impl RecordStore {
         if self.reactions.remove(&id).is_some() {
             self.touch(Topic::Reactions(id));
         }
+        self.clear_annotations(id);
         // What was worked out for it, though there was nothing to say.
         self.touch(Topic::Annotations(id));
         self.touch(Topic::HeldThreadOf(id));
@@ -367,6 +368,7 @@ impl RecordStore {
         if self.reactions.remove(&id).is_some() {
             self.touch(Topic::Reactions(id));
         }
+        self.clear_annotations(id);
         // Deleting the message a poll is shown in ends the poll on the server too.
         if message.kind == MessageKind::Poll
             && let Some(poll) = message.poll

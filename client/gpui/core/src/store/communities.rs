@@ -108,7 +108,8 @@ impl RecordStore {
         self.touch(Topic::Access(id));
         self.custom_emoji.retain(|_, emoji| emoji.community != id);
         self.touch(Topic::Emoji(id));
-        // Phase B ports the community's invites, which go with it.
+        self.forget_community_moderation(id);
+        self.forget_community_plugins(id);
         if self.my_communities.shift_remove(&id) {
             self.touch(Topic::Communities);
         }
@@ -509,8 +510,29 @@ impl RecordStore {
         for category in hidden {
             self.forget_category(category);
         }
-        // Phase B ports what else the caller may lose sight of here: others' invites without
-        // Manage invites, bans without Ban members, and server mutes without Manage calls.
+        // Without Manage invites, only the caller's own invites are theirs to see.
+        if !access.has(Permissions::MANAGE_INVITES) {
+            let others: Vec<String> = self
+                .invites
+                .values()
+                .filter(|invite| {
+                    invite.community == community && Some(invite.created_by) != self.my_user_id
+                })
+                .map(|invite| invite.code.clone())
+                .collect();
+            for code in others {
+                self.drop_invite(&code);
+            }
+        }
+        // Without Ban members no ban events arrive, so a list or a person's ban held now would
+        // go stale; they are read afresh if the permission comes back.
+        if !access.has(Permissions::BAN_MEMBERS) {
+            self.forget_bans(community);
+        }
+        // Likewise server mutes without Manage calls.
+        if !access.has(Permissions::MANAGE_CALLS) {
+            self.forget_voice_mutes(community);
+        }
     }
 
     /// Whether what the caller may do in a community can be decided: both its roles and the

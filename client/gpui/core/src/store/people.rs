@@ -344,6 +344,13 @@ impl RecordStore {
             self.nicknames.remove(&key);
             touched.push(Topic::Nicknames(key.0));
         }
+        let annotations_gone: Vec<UserId> = self
+            .user_annotations
+            .keys()
+            .filter(|user| !held(self, user))
+            .copied()
+            .collect();
+        self.forget_user_annotations(&annotations_gone);
         for topic in touched {
             self.touch(topic);
         }
@@ -355,8 +362,9 @@ impl RecordStore {
 
     /// Everyone a record the store holds names, whom what shows that record reads: the caller,
     /// the members sampled, the authors of messages (those warnings are about among them) and
-    /// whoever they tag or name, those reacting or typing, owning a community or making a poll,
-    /// in a DM, blocked, and the caller's bots.
+    /// whoever they tag or name, those reacting or typing, owning a community or making a poll or
+    /// an invite, banned or muted where the caller reads it, in a DM, blocked, and the caller's
+    /// bots.
     fn named_users(&self) -> HashSet<UserId> {
         let mut named: HashSet<UserId> = self.blocked.iter().copied().collect();
         let from_message = |named: &mut HashSet<UserId>, message: &Message| {
@@ -390,6 +398,17 @@ impl RecordStore {
         }
         for poll in self.polls.values() {
             named.insert(poll.created_by);
+        }
+        for bans in self.bans.values() {
+            named.extend(bans.keys().copied());
+        }
+        for mutes in self.voice_mutes.values() {
+            named.extend(mutes.keys().copied());
+        }
+        named.extend(self.ban_of.keys().map(|(_, user)| *user));
+        named.extend(self.voice_mute_of.keys().map(|(_, user)| *user));
+        for invite in self.invites.values() {
+            named.insert(invite.created_by);
         }
         for user in self.users.values() {
             if self.owned_bot(user) {

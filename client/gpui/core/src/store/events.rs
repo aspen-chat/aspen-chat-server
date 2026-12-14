@@ -1,5 +1,6 @@
 //! Applying the event stream's server events to what the store holds.
 
+use super::plugins::CommandsChange;
 use super::topic::{Topic, Touched};
 use super::{ChosenPresence, RecordStore};
 use crate::notify_rules::is_dm;
@@ -15,9 +16,25 @@ use aspen_wire::permissions::Permissions;
 
 impl RecordStore {
     /// Applies one event from the stream. Every event is decided by name here: one this store
-    /// holds nothing of is said to be so.
+    /// holds nothing of is said to be so. One that may change which bots see a channel
+    /// (`CommandsChange`) drops every channel's commands, to be read again where shown.
     pub fn apply_event(&mut self, event: ServerEvent) {
-        self.batch(|store| store.apply(event));
+        self.batch(|store| {
+            let commands = if store.commands.is_empty() {
+                CommandsChange::No
+            } else {
+                CommandsChange::of(&event)
+            };
+            store.apply(event);
+            let forget = match commands {
+                CommandsChange::No => false,
+                CommandsChange::Yes => true,
+                CommandsChange::IfBot(user) => store.user(user).is_some_and(|user| user.bot),
+            };
+            if forget {
+                store.forget_commands();
+            }
+        });
     }
 
     fn apply(&mut self, event: ServerEvent) {
@@ -264,20 +281,21 @@ impl RecordStore {
                     until,
                 }
             })),
-            // Phase B ports these: invites, calls and rings, bans and server mutes, annotations,
-            // community plugins, bulk bans, and the commands bots offer.
-            ServerEvent::Invite(_)
-            | ServerEvent::VoiceSession(_)
+            ServerEvent::Invite(event) => self.apply_invite(event),
+            ServerEvent::CommunityBan(event) => self.apply_community_ban(event),
+            ServerEvent::VoiceMute(event) => self.apply_voice_mute(event),
+            ServerEvent::BulkBanChanged { bulk_ban } => self.put_bulk_ban(bulk_ban),
+            ServerEvent::MessageAnnotation(event) => self.apply_message_annotation(event),
+            ServerEvent::UserAnnotation(event) => self.apply_user_annotation(event),
+            ServerEvent::CommunityPlugin(event) => self.apply_community_plugin(event),
+            ServerEvent::BotCommandsChanged { .. } => {
+                // `apply_event` drops every channel's commands, to be read again where shown.
+            }
+            // Phase B ports these: calls and rings.
+            ServerEvent::VoiceSession(_)
             | ServerEvent::VoiceParticipant(_)
             | ServerEvent::VoiceRing(_)
-            | ServerEvent::VoiceSpeaking { .. }
-            | ServerEvent::CommunityBan(_)
-            | ServerEvent::VoiceMute(_)
-            | ServerEvent::MessageAnnotation(_)
-            | ServerEvent::UserAnnotation(_)
-            | ServerEvent::CommunityPlugin(_)
-            | ServerEvent::BulkBanChanged { .. }
-            | ServerEvent::BotCommandsChanged { .. } => {}
+            | ServerEvent::VoiceSpeaking { .. } => {}
             ServerEvent::VoiceSessionEnded { .. } => {
                 // The reason is for whoever was in the call; the session's own delete follows.
             }

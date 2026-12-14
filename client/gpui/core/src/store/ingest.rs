@@ -44,13 +44,12 @@ impl RecordStore {
         self.my_user_id = Some(me.id);
         self.put_user(me);
         self.touch(Topic::Me);
-        // Pins are kept current by events, some of which may have been missed; they are read
-        // afresh when next shown.
+        // Pins and bans are kept current by events, some of which may have been missed; they
+        // are read afresh when next shown.
         for channel in std::mem::take(&mut self.pins).into_keys() {
             self.touch(Topic::Pins(channel));
         }
-        // Phase B ports what else events keep current and a bootstrap reads afresh: bans,
-        // server mutes, and the cursors of their lists.
+        self.forget_moderation_lists();
         let listed: IndexSet<CommunityId> = communities.iter().map(|c| c.id).collect();
         let gone: Vec<CommunityId> = self
             .my_communities
@@ -136,8 +135,17 @@ impl RecordStore {
         self.polls.clear();
         self.my_votes.clear();
         self.my_write_ins.clear();
-        // Phase B ports what else goes with the messages and calls: annotations, community
-        // plugins, and calls and rings, which the bootstrap's own voice sessions and
+        let annotated: Vec<MessageId> = self.annotations.keys().copied().collect();
+        for message in annotated {
+            self.clear_annotations(message);
+        }
+        for user in std::mem::take(&mut self.user_annotations).into_keys() {
+            self.touch(Topic::UserAnnotations(user));
+        }
+        for community in std::mem::take(&mut self.community_plugins).into_keys() {
+            self.touch(Topic::CommunityPlugins(community));
+        }
+        // Phase B ports calls and rings, which the bootstrap's own voice sessions and
         // participants replace.
     }
 
@@ -175,7 +183,8 @@ impl RecordStore {
             communities: included_communities,
             custom_emoji,
             linked_messages,
-            // Phase B ports annotations, and calls and rings.
+            // The reader installs what plugins say about the messages it read with
+            // `set_annotations`, which knows which messages it asked of.
             message_annotations: _,
             messages,
             notification_settings,
@@ -191,6 +200,7 @@ impl RecordStore {
             roles,
             user_communities,
             users,
+            // Phase B ports calls and rings.
             voice_participants: _,
             voice_rings: _,
             voice_sessions: _,

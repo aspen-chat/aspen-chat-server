@@ -144,6 +144,7 @@ impl RecordStore {
         if let Some(starter) = starter {
             self.held_thread_removed(id, starter);
         }
+        self.forget_channel_commands(id);
         self.channels.shift_remove(&id);
         self.threads.remove(&id);
         self.removed_channels.insert(id);
@@ -415,6 +416,7 @@ impl RecordStore {
             let thread = self.channels.shift_remove(&id);
             self.channel_online.remove(&id);
             self.channel_online_told_at.remove(&id);
+            self.forget_channel_commands(id);
             self.touch(Topic::Channel(id));
             self.touch(Topic::ChannelAccess(id));
             if let Some(community) = thread.and_then(|thread| thread.community) {
