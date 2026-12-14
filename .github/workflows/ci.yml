@@ -3,7 +3,9 @@
 # (`scripts/check_permissions.py`), and calls are made between real browsers through a real
 # voice server (`scripts/check_calls.py`); the servers write the schemas the client is generated from;
 # the client is formatted, typechecks, lints, and passes its tests, its browser tests split
-# across six runners; the desktop app is packaged for Windows, macOS, and as a Flatpak; Google's
+# across six runners; the GPUI client is formatted, lint-free natively and for the web, and
+# tested, and the forks it builds pass their tests; the desktop app is packaged for Windows,
+# macOS, and as a Flatpak; Google's
 # WebRTC is built from source for each phone platform (or taken from the cache of the last build at
 # the pinned milestone), the call engine is built on it for every target and its bindings checked,
 # and the Android and iOS apps are built with the engine in, the Android APK kept, the engine
@@ -512,6 +514,74 @@ jobs:
         run: |
           pnpm --filter @aspen/app exec playwright install --with-deps chromium
           pnpm --filter @aspen/app exec playwright test --project=chromium --project=phone-chromium --shard=${{ matrix.shard }}/6
+
+  # The GPUI client (`client/gpui`), a workspace of its own on the toolchain its own
+  # rust-toolchain.toml pins. Its API crate is generated from the `openapi.yaml` the servers job
+  # writes, its core reads the TypeScript client's catalogue and its app that client's stylesheet,
+  # and the app's tests hold its bundled fonts to the releases of the Fontsource packages
+  # `pnpm install` lays out, which need no install scripts.
+  gpui-client:
+    name: GPUI client — format, lint (native and wasm32), test, and the forks' tests
+    needs: servers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: client/gpui
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust (the toolchain client/gpui/rust-toolchain.toml pins, with its targets)
+        run: rustup toolchain install
+      # The cache asks rustc its version from the repository root, where rustup would install the
+      # servers' toolchain to answer; asked from client/gpui, it keys on the client's alone.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: client/gpui
+          cmd-format: bash -c "cd ${{ github.workspace }}/client/gpui && {0}"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: schemas
+          path: .
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: client/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+        working-directory: client
+      # GPUI's Linux platform: fontconfig's build script finds it through pkg-config, FreeType's
+      # takes the system's library over building its bundled sources, and the desktop app links
+      # xkbcommon and its X11 half. Wayland is opened at run time.
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig-dev \
+            libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # The web build: every crate but the desktop app's. Their tests' dependencies do not build
+      # for wasm32-unknown-unknown, so the tests are linted natively alone.
+      - run: >-
+          cargo clippy --locked --target wasm32-unknown-unknown --workspace --exclude aspen-desktop
+          -- -D warnings
+      - run: cargo test --locked --workspace
+      # Each fork is a workspace of its own, its tests run from its directory against the client's
+      # lockfile, to which cargo adds the fork's dev-dependencies (`forks/README.md`). They build
+      # into the client's target directory, which already holds most of what they need.
+      - name: The forks' tests
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/client/gpui/target
+        run: |
+          cp Cargo.lock forks/gpui_renderer_wgpu/
+          (cd forks/gpui_renderer_wgpu && cargo test --test variable_weight)
+          cp Cargo.lock forks/markdown/
+          (cd forks/markdown && cargo test)
 
   # The installer is signed for pushes to `main` alone, whatever is signed carrying the
   # publisher's name: the Azure credentials are in the `windows-signing` environment, which only

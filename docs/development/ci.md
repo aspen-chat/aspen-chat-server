@@ -60,7 +60,17 @@ release (`release`).
 ### The client and the apps
 
 - The client's format (`pnpm format:check`), typecheck, lint, and tests, with its browser tests on
-  Chromium (a desktop and a phone) split across six runners.
+  Chromium (a desktop and a phone) split across six runners. Its unit tests run the vectors in
+  `spec/` that the GPUI client's tests run too: `spec/store/` with `spec/store_templates.json`,
+  `spec/markup/`, and `spec/spoiler_vectors.json`.
+- The GPUI client (`client/gpui`, `gpui-client`), a workspace of its own: `cargo fmt --check`,
+  `cargo clippy -- -D warnings` on Linux and for `wasm32-unknown-unknown` (every crate but
+  `aspen-desktop`, without the tests, whose dependencies do not build there), and its tests, then
+  each fork's tests from the fork's own directory with the client's lockfile copied in
+  (`client/gpui/forks/README.md`). Its API crate is generated from the `openapi.yaml` the `servers`
+  job writes, and its tests read the Fontsource packages `pnpm install --ignore-scripts` lays out in
+  `client/`. GPUI's Linux platform needs fontconfig, FreeType, and xkbcommon with its X11 half,
+  which the job installs with apt.
 - Google's WebRTC built from source for Android on `ubuntu-24.04` and for iOS on `macos-26` by
   `scripts/webrtc_build.py` at the milestone it pins, in a job per platform (`webrtc-android`,
   `webrtc-ios`) that the Android and iOS jobs wait for, the archive and the framework fetched from
@@ -91,7 +101,10 @@ job, and Rust caches, and the bundled PostgreSQL's build, are saved from `main` 
 repository's caches share 10 GB, and every pull request reads `main`'s. Every job runs the toolchain
 `rust-toolchain.toml` pins (`scripts/check_lockstep.py rust-toolchain` refuses a build that names
 another), which lists the `wasm32-wasip2` target the example plugins need, so rustup installs both
-wherever the repository is built.
+wherever the repository is built. The GPUI client builds with the newer toolchain
+`client/gpui/rust-toolchain.toml` pins, with `wasm32-unknown-unknown`, which
+`rustup toolchain install` reads in that directory; its job's Rust cache asks rustc its version from
+there too, so rustup does not install the servers' toolchain beside it.
 
 ## Other workflows
 
