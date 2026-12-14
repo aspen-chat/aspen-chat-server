@@ -50,12 +50,9 @@ fn every_store_vector_holds() {
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or("(unnamed)");
-            let steps = expand(
-                case.get("steps").cloned().unwrap_or(Value::Null),
-                &templates,
-            );
+            let steps = case.get("steps").cloned().unwrap_or(Value::Null);
             ran += 1;
-            if let Err(failure) = run(&steps) {
+            if let Err(failure) = expand(steps, &templates).and_then(|steps| run(&steps)) {
                 failures.push(format!("{name}: {title}: {failure}"));
             }
         }
@@ -78,7 +75,7 @@ fn read(path: &Path) -> Value {
 
 /// Writes out each `{"$name": {...}}` in `value` as the template `name` with the given fields
 /// laid over it.
-fn expand(value: Value, templates: &Map<String, Value>) -> Value {
+fn expand(value: Value, templates: &Map<String, Value>) -> Result<Value, String> {
     match value {
         Value::Object(object) => {
             if object.len() == 1
@@ -87,31 +84,29 @@ fn expand(value: Value, templates: &Map<String, Value>) -> Value {
             {
                 let mut record = templates
                     .get(name)
-                    .unwrap_or_else(|| panic!("no template {name}"))
+                    .ok_or_else(|| format!("no template {name}"))?
                     .clone();
-                let Value::Object(fields) = expand(fields.clone(), templates) else {
-                    panic!("template {name} is given an object of fields");
+                let Value::Object(fields) = expand(fields.clone(), templates)? else {
+                    return Err(format!("template {name} is given an object of fields"));
                 };
                 let Value::Object(record_fields) = &mut record else {
-                    panic!("template {name} is an object");
+                    return Err(format!("template {name} is an object"));
                 };
                 record_fields.extend(fields);
-                return record;
+                return Ok(record);
             }
-            Value::Object(
-                object
-                    .into_iter()
-                    .map(|(key, value)| (key, expand(value, templates)))
-                    .collect(),
-            )
-        }
-        Value::Array(items) => Value::Array(
-            items
+            object
                 .into_iter()
-                .map(|item| expand(item, templates))
-                .collect(),
-        ),
-        other => other,
+                .map(|(key, value)| Ok((key, expand(value, templates)?)))
+                .collect::<Result<Map<_, _>, String>>()
+                .map(Value::Object)
+        }
+        Value::Array(items) => items
+            .into_iter()
+            .map(|item| expand(item, templates))
+            .collect::<Result<Vec<_>, String>>()
+            .map(Value::Array),
+        other => Ok(other),
     }
 }
 

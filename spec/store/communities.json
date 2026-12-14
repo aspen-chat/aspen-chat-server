@@ -1,0 +1,1329 @@
+{
+  "cases": [
+    {
+      "name": "the caller's communities are in their order, then by name",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [
+              {"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001", "name": "Beta"}},
+              {"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000002", "name": "Alpha"}},
+              {"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000003", "name": "Gamma"}}
+            ],
+            "included": {
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": [],
+                    "sortIndex": 1
+                  }
+                },
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000002",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": [],
+                    "sortIndex": 1
+                  }
+                },
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000003",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": [],
+                    "sortIndex": 0
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "communities",
+            "has": [
+              {"id": "cccccccc-cccc-7ccc-8ccc-000000000003"},
+              {"id": "cccccccc-cccc-7ccc-8ccc-000000000002"},
+              {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}
+            ]
+          }
+        },
+        {
+          "expect": {"query": "communityOrder", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": 1}
+        },
+        {
+          "expect": {"query": "isMember", "args": ["cccccccc-cccc-7ccc-8ccc-000000000002"], "is": true}
+        },
+        {
+          "setCommunityOrder": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "sortIndex": -1}
+        },
+        {"expectTouched": ["communities"]},
+        {
+          "expect": {
+            "query": "communities",
+            "has": [
+              {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"},
+              {"id": "cccccccc-cccc-7ccc-8ccc-000000000003"},
+              {"id": "cccccccc-cccc-7ccc-8ccc-000000000002"}
+            ]
+          }
+        },
+        {
+          "setCommunityOrder": {"community": "cccccccc-cccc-7ccc-8ccc-000000000001", "sortIndex": -1}
+        },
+        {"expectTouched": []},
+        {
+          "event": {
+            "serverEvent": "userCommunity",
+            "type": "update",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000002",
+            "user": "11111111-1111-7111-8111-000000000001",
+            "sortIndex": -2
+          }
+        },
+        {
+          "expect": {
+            "query": "communities",
+            "has": [
+              {"id": "cccccccc-cccc-7ccc-8ccc-000000000002"},
+              {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"},
+              {"id": "cccccccc-cccc-7ccc-8ccc-000000000003"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a community's update merges into it and tells the caller's list",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "community",
+            "type": "update",
+            "id": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "name": "Renamed"
+          }
+        },
+        {"expectTouched": [{"community": "cccccccc-cccc-7ccc-8ccc-000000000001"}, "communities"]},
+        {
+          "expect": {
+            "query": "community",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": {"name": "Renamed", "owner": null}
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "community",
+            "type": "update",
+            "id": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "small": true
+          }
+        },
+        {
+          "expectTouched": [{"community": "cccccccc-cccc-7ccc-8ccc-000000000001"}, "communities", "notifications"]
+        },
+        {
+          "expect": {
+            "query": "communityDefaultNotificationLevel",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "is": "all"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a deleted community takes its channels, categories, roles, and members with it",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                },
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000002",
+                    "roles": [],
+                    "nickname": "N"
+                  }
+                }
+              ],
+              "categories": [
+                {
+                  "$category": {
+                    "id": "cacacaca-caca-7aca-8aca-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "name": "category1"
+                  }
+                }
+              ],
+              "users": [{"$user": {"id": "11111111-1111-7111-8111-000000000002", "name": "user2"}}]
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "community",
+            "type": "delete",
+            "id": "cccccccc-cccc-7ccc-8ccc-000000000001"
+          }
+        },
+        {
+          "expect": {"query": "community", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": null}
+        },
+        {"expect": {"query": "communities", "is": []}},
+        {
+          "expect": {"query": "isMember", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": false}
+        },
+        {
+          "expect": {"query": "channel", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "is": null}
+        },
+        {
+          "expect": {"query": "channelRemoved", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "is": true}
+        },
+        {
+          "expect": {"query": "category", "args": ["cacacaca-caca-7aca-8aca-000000000001"], "is": null}
+        },
+        {"expect": {"query": "roles", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": []}},
+        {
+          "expect": {"query": "memberIds", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": []}
+        },
+        {
+          "expect": {
+            "query": "nickname",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000002"],
+            "is": null
+          }
+        },
+        {
+          "expect": {"query": "access", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": null}
+        }
+      ]
+    },
+    {
+      "name": "leaving a community takes it away, and joining one makes it the caller's",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "userCommunity",
+            "type": "delete",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000001"
+          }
+        },
+        {
+          "expect": {"query": "isMember", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": false}
+        },
+        {
+          "expect": {"query": "community", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": null}
+        },
+        {
+          "expect": {"query": "channel", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "is": null}
+        },
+        {
+          "event": {
+            "$community": {
+              "id": "cccccccc-cccc-7ccc-8ccc-000000000002",
+              "name": "New",
+              "serverEvent": "community",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "$membership": {
+              "community": "cccccccc-cccc-7ccc-8ccc-000000000002",
+              "user": "11111111-1111-7111-8111-000000000001",
+              "roles": [],
+              "sortIndex": 4,
+              "serverEvent": "userCommunity",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {"query": "isMember", "args": ["cccccccc-cccc-7ccc-8ccc-000000000002"], "is": true}
+        },
+        {
+          "expect": {"query": "communityOrder", "args": ["cccccccc-cccc-7ccc-8ccc-000000000002"], "is": 4}
+        },
+        {
+          "expect": {"query": "communities", "has": [{"id": "cccccccc-cccc-7ccc-8ccc-000000000002"}]}
+        }
+      ]
+    },
+    {
+      "name": "roles are listed lowest first, and a change to one tells what the caller may do",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                },
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000003",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "position": 5,
+                    "everyone": false,
+                    "name": "role3"
+                  }
+                },
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000002",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "position": 2,
+                    "everyone": false,
+                    "name": "role2"
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "roles",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [
+              {"id": "eeeeeeee-eeee-7eee-8eee-000000000001"},
+              {"id": "eeeeeeee-eeee-7eee-8eee-000000000002"},
+              {"id": "eeeeeeee-eeee-7eee-8eee-000000000003"}
+            ]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "role",
+            "type": "update",
+            "id": "eeeeeeee-eeee-7eee-8eee-000000000002",
+            "position": 9,
+            "name": "Moved"
+          }
+        },
+        {
+          "expectTouched": [
+            {"roles": "cccccccc-cccc-7ccc-8ccc-000000000001"},
+            {"access": "cccccccc-cccc-7ccc-8ccc-000000000001"},
+            {"channelAccess": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}
+          ]
+        },
+        {
+          "expect": {
+            "query": "roles",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [
+              {"id": "eeeeeeee-eeee-7eee-8eee-000000000001"},
+              {"id": "eeeeeeee-eeee-7eee-8eee-000000000003"},
+              {"id": "eeeeeeee-eeee-7eee-8eee-000000000002", "name": "Moved"}
+            ]
+          }
+        },
+        {
+          "event": {"serverEvent": "role", "type": "delete", "id": "eeeeeeee-eeee-7eee-8eee-000000000003"}
+        },
+        {
+          "expect": {
+            "query": "roles",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [
+              {"id": "eeeeeeee-eeee-7eee-8eee-000000000001"},
+              {"id": "eeeeeeee-eeee-7eee-8eee-000000000002"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "what a member may do comes from everyone's role and those they hold",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                },
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000002",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "permissions": ["manageMessages", "createInvites"],
+                    "everyone": false,
+                    "name": "role2",
+                    "position": 2
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                },
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000002",
+                    "roles": ["eeeeeeee-eeee-7eee-8eee-000000000002"]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "access",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "is": {
+              "owner": false,
+              "moderator": false,
+              "held": ["sendMessages", "viewChannel"],
+              "roles": ["eeeeeeee-eeee-7eee-8eee-000000000001"]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "access",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000002"],
+            "is": {
+              "owner": false,
+              "moderator": false,
+              "held": ["createInvites", "manageMessages", "sendMessages", "viewChannel"],
+              "roles": ["eeeeeeee-eeee-7eee-8eee-000000000001", "eeeeeeee-eeee-7eee-8eee-000000000002"]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "access",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000003"],
+            "is": null
+          }
+        },
+        {
+          "expect": {
+            "query": "channelAccess",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": ["sendMessages", "viewChannel"]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "userCommunity",
+            "type": "update",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000001",
+            "roles": ["eeeeeeee-eeee-7eee-8eee-000000000002"]
+          }
+        },
+        {
+          "expectTouched": [
+            {"roles": "cccccccc-cccc-7ccc-8ccc-000000000001"},
+            {"access": "cccccccc-cccc-7ccc-8ccc-000000000001"},
+            {"channelAccess": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}
+          ]
+        },
+        {
+          "expect": {
+            "query": "channelAccess",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": ["createInvites", "manageMessages", "sendMessages", "viewChannel"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "the owner may do everything, and a deployment moderator what moderation allows",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [
+              {
+                "$community": {
+                  "id": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                  "owner": "11111111-1111-7111-8111-000000000001"
+                }
+              },
+              {"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000002"}}
+            ],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000002"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                },
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000002",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000002",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "access",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": {"owner": true, "moderator": false, "roles": ["eeeeeeee-eeee-7eee-8eee-000000000001"]}
+          }
+        },
+        {
+          "expect": {"query": "access", "args": ["cccccccc-cccc-7ccc-8ccc-000000000002"], "is": null}
+        },
+        {"setDeploymentPermissions": {"permissions": ["moderateCommunities"]}},
+        {
+          "expect": {
+            "query": "access",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000002"],
+            "has": {"owner": false, "moderator": true, "roles": []}
+          }
+        },
+        {"expect": {"query": "moderator", "is": true}}
+      ]
+    },
+    {
+      "name": "a channel the caller may no longer view is let go of, once their roles are known",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "channelOverride",
+            "type": "create",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+            "role": "eeeeeeee-eeee-7eee-8eee-000000000001",
+            "allow": [],
+            "deny": ["viewChannel"]
+          }
+        },
+        {
+          "expect": {"query": "channel", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": null}
+        },
+        {
+          "expect": {"query": "channelRemoved", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": true}
+        },
+        {
+          "expect": {
+            "query": "channel",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {"id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a bootstrap judges what the caller may view by all it brings together",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                },
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000002",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "permissions": [],
+                    "everyone": false,
+                    "name": "role2",
+                    "position": 2
+                  }
+                }
+              ],
+              "channelOverrides": [
+                {
+                  "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                  "role": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                  "allow": [],
+                  "deny": ["viewChannel"]
+                },
+                {
+                  "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                  "role": "eeeeeeee-eeee-7eee-8eee-000000000002",
+                  "allow": ["viewChannel"],
+                  "deny": []
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": ["eeeeeeee-eeee-7eee-8eee-000000000002"]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "channel",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "has": {"id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"}
+          }
+        },
+        {
+          "expect": {
+            "query": "channelOverrides",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "has": [
+              {"role": "eeeeeeee-eeee-7eee-8eee-000000000001"},
+              {"role": "eeeeeeee-eeee-7eee-8eee-000000000002"}
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "channelAccess",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "is": ["sendMessages", "viewChannel"]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "userCommunity",
+            "type": "update",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000001",
+            "roles": []
+          }
+        },
+        {
+          "expect": {"query": "channel", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": null}
+        }
+      ]
+    },
+    {
+      "name": "an override changed where none was held starts from one that allows and denies nothing",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ],
+              "categories": [
+                {
+                  "$category": {
+                    "id": "cacacaca-caca-7aca-8aca-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "name": "category1"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "channelOverride",
+            "type": "update",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+            "role": "eeeeeeee-eeee-7eee-8eee-000000000001",
+            "allow": ["attachFiles"]
+          }
+        },
+        {
+          "expectTouched": [
+            {"channelOverrides": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"},
+            {"roles": "cccccccc-cccc-7ccc-8ccc-000000000001"},
+            {"access": "cccccccc-cccc-7ccc-8ccc-000000000001"},
+            {"channelAccess": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"},
+            {"channelAccess": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"}
+          ]
+        },
+        {
+          "expect": {
+            "query": "channelOverrides",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "is": [
+              {
+                "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                "role": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                "allow": ["attachFiles"],
+                "deny": []
+              }
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "channelAccess",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "is": ["attachFiles", "sendMessages", "viewChannel"]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "categoryOverride",
+            "type": "update",
+            "category": "cacacaca-caca-7aca-8aca-000000000001",
+            "role": "eeeeeeee-eeee-7eee-8eee-000000000001",
+            "deny": ["sendMessages"]
+          }
+        },
+        {
+          "expect": {
+            "query": "categoryOverrides",
+            "args": ["cacacaca-caca-7aca-8aca-000000000001"],
+            "is": [
+              {
+                "category": "cacacaca-caca-7aca-8aca-000000000001",
+                "role": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                "allow": [],
+                "deny": ["sendMessages"]
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "channelOverride",
+            "type": "delete",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+            "role": "eeeeeeee-eeee-7eee-8eee-000000000001"
+          }
+        },
+        {
+          "expect": {"query": "channelOverrides", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": []}
+        },
+        {
+          "expect": {
+            "query": "channelAccess",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "is": ["sendMessages", "viewChannel"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a category hidden from the caller is let go of, and its channels with it but those shown again",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "parentCategory": "cacacaca-caca-7aca-8aca-000000000001",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000003",
+                    "parentCategory": "cacacaca-caca-7aca-8aca-000000000001",
+                    "name": "channel3",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ],
+              "categories": [
+                {
+                  "$category": {
+                    "id": "cacacaca-caca-7aca-8aca-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "name": "category1"
+                  }
+                }
+              ],
+              "channelOverrides": [
+                {
+                  "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000003",
+                  "role": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                  "allow": ["viewChannel"],
+                  "deny": []
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "categoryOverride",
+            "type": "create",
+            "category": "cacacaca-caca-7aca-8aca-000000000001",
+            "role": "eeeeeeee-eeee-7eee-8eee-000000000001",
+            "allow": [],
+            "deny": ["viewChannel"]
+          }
+        },
+        {
+          "expect": {"query": "category", "args": ["cacacaca-caca-7aca-8aca-000000000001"], "is": null}
+        },
+        {
+          "expect": {"query": "channel", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": null}
+        },
+        {
+          "expect": {
+            "query": "channel",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000003"],
+            "has": {
+              "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000003",
+              "parentCategory": "cacacaca-caca-7aca-8aca-000000000001"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "channelAccess",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000003"],
+            "is": ["sendMessages", "viewChannel"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a channel moved into a category the caller does not hold is one they may not view",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "channel",
+            "type": "update",
+            "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+            "name": "renamed"
+          }
+        },
+        {
+          "expect": {
+            "query": "channel",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "has": {"name": "renamed"}
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "channel",
+            "type": "update",
+            "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+            "parentCategory": "cacacaca-caca-7aca-8aca-000000000009"
+          }
+        },
+        {
+          "expect": {"query": "channel", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": null}
+        },
+        {
+          "expect": {"query": "channelRemoved", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": true}
+        }
+      ]
+    },
+    {
+      "name": "a community's emoji are listed by name, replaced whole by a read, and take their reactions when deleted",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ],
+              "customEmoji": [
+                {"$customEmoji": {"id": "e0e0e0e0-e0e0-7e0e-8e0e-000000000001", "name": "wave"}},
+                {"$customEmoji": {"id": "e0e0e0e0-e0e0-7e0e-8e0e-000000000002", "name": "smile"}}
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "customEmoji",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [
+              {"id": "e0e0e0e0-e0e0-7e0e-8e0e-000000000002"},
+              {"id": "e0e0e0e0-e0e0-7e0e-8e0e-000000000001"}
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "customEmojiById",
+            "args": ["e0e0e0e0-e0e0-7e0e-8e0e-000000000001"],
+            "has": {"name": "wave"}
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {
+          "setReactions": {
+            "messages": ["01900000-0000-7000-8000-000000000001"],
+            "summaries": [
+              {
+                "messageId": "01900000-0000-7000-8000-000000000001",
+                "emoji": "<:e0e0e0e0-e0e0-7e0e-8e0e-000000000001>",
+                "count": 2,
+                "me": false,
+                "users": ["11111111-1111-7111-8111-000000000002", "11111111-1111-7111-8111-000000000003"]
+              },
+              {
+                "messageId": "01900000-0000-7000-8000-000000000001",
+                "emoji": "👍",
+                "count": 1,
+                "me": false,
+                "users": ["11111111-1111-7111-8111-000000000002"]
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "customEmoji",
+            "type": "delete",
+            "id": "e0e0e0e0-e0e0-7e0e-8e0e-000000000001"
+          }
+        },
+        {
+          "expectTouched": [
+            {"emoji": "cccccccc-cccc-7ccc-8ccc-000000000001"},
+            {"reactions": "01900000-0000-7000-8000-000000000001"}
+          ]
+        },
+        {
+          "expect": {
+            "query": "reactions",
+            "args": ["01900000-0000-7000-8000-000000000001"],
+            "is": [
+              {
+                "emoji": "👍",
+                "count": 1,
+                "me": false,
+                "users": ["11111111-1111-7111-8111-000000000002"]
+              }
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "customEmoji",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [{"id": "e0e0e0e0-e0e0-7e0e-8e0e-000000000002"}]
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+              "customEmoji": []
+            }
+          }
+        },
+        {
+          "expect": {"query": "customEmoji", "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"], "is": []}
+        }
+      ]
+    }
+  ]
+}

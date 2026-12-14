@@ -1,0 +1,882 @@
+{
+  "cases": [
+    {
+      "name": "a bootstrap installs the caller",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {
+              "$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me", "displayName": "Me"}
+            },
+            "communities": [],
+            "included": {}
+          }
+        },
+        {"expect": {"query": "myUserId", "is": "11111111-1111-7111-8111-000000000001"}},
+        {
+          "expect": {
+            "query": "me",
+            "has": {"id": "11111111-1111-7111-8111-000000000001", "name": "me", "displayName": "Me"}
+          }
+        },
+        {
+          "expect": {"query": "user", "args": ["11111111-1111-7111-8111-000000000001"], "has": {"name": "me"}}
+        }
+      ]
+    },
+    {
+      "name": "an update merges the fields it carries into a user held, and one not held stays unheld",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [],
+            "included": {}
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "users": [
+                {
+                  "$user": {
+                    "id": "11111111-1111-7111-8111-000000000002",
+                    "name": "user2",
+                    "displayName": "Two",
+                    "bio": "hello"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "user",
+            "type": "update",
+            "id": "11111111-1111-7111-8111-000000000002",
+            "displayName": "Second",
+            "pronouns": null
+          }
+        },
+        {"expectTouched": [{"user": "11111111-1111-7111-8111-000000000002"}]},
+        {
+          "expect": {
+            "query": "user",
+            "args": ["11111111-1111-7111-8111-000000000002"],
+            "has": {"displayName": "Second", "bio": "hello", "pronouns": null}
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "user",
+            "type": "update",
+            "id": "11111111-1111-7111-8111-000000000003",
+            "displayName": "Third"
+          }
+        },
+        {"expect": {"query": "user", "args": ["11111111-1111-7111-8111-000000000003"], "is": null}}
+      ]
+    },
+    {
+      "name": "a created user is held and a deleted one is not",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [],
+            "included": {}
+          }
+        },
+        {
+          "event": {
+            "$user": {
+              "id": "11111111-1111-7111-8111-000000000004",
+              "name": "user4",
+              "serverEvent": "user",
+              "type": "create"
+            }
+          }
+        },
+        {"expectTouched": [{"user": "11111111-1111-7111-8111-000000000004"}]},
+        {
+          "expect": {
+            "query": "user",
+            "args": ["11111111-1111-7111-8111-000000000004"],
+            "has": {"name": "user4"}
+          }
+        },
+        {
+          "event": {"serverEvent": "user", "type": "delete", "id": "11111111-1111-7111-8111-000000000004"}
+        },
+        {"expectTouched": [{"user": "11111111-1111-7111-8111-000000000004"}]},
+        {"expect": {"query": "user", "args": ["11111111-1111-7111-8111-000000000004"], "is": null}}
+      ]
+    },
+    {
+      "name": "a username is found as written, else by the one name that matches it ignoring case",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [],
+            "included": {}
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "users": [
+                {"$user": {"id": "11111111-1111-7111-8111-000000000002", "name": "Kate"}},
+                {"$user": {"id": "11111111-1111-7111-8111-000000000004", "name": "Sam"}},
+                {"$user": {"id": "11111111-1111-7111-8111-000000000005", "name": "SAM"}},
+                {"$user": {"id": "11111111-1111-7111-8111-000000000006", "name": "robin"}},
+                {
+                  "$user": {
+                    "id": "11111111-1111-7111-8111-000000000007",
+                    "name": "Robin",
+                    "homeDomain": "other.example",
+                    "homeId": "11111111-1111-7111-8111-000000000046"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "userNamed",
+            "args": ["Kate"],
+            "has": {"id": "11111111-1111-7111-8111-000000000002"}
+          }
+        },
+        {
+          "expect": {
+            "query": "userNamed",
+            "args": ["kate"],
+            "has": {"id": "11111111-1111-7111-8111-000000000002"}
+          }
+        },
+        {
+          "expect": {
+            "query": "userNamed",
+            "args": ["Sam"],
+            "has": {"id": "11111111-1111-7111-8111-000000000004"}
+          }
+        },
+        {
+          "expect": {
+            "query": "userNamed",
+            "args": ["ROBIN"],
+            "has": {"id": "11111111-1111-7111-8111-000000000006"}
+          }
+        },
+        {
+          "expect": {
+            "query": "userNamed",
+            "args": ["Robin"],
+            "has": {"id": "11111111-1111-7111-8111-000000000006"}
+          }
+        },
+        {"expect": {"query": "userNamed", "args": ["nobody"], "is": null}}
+      ]
+    },
+    {
+      "name": "the bots the caller owns are listed by id and told on their topic",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [],
+            "included": {}
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "users": [
+                {
+                  "$user": {
+                    "id": "11111111-1111-7111-8111-000000000005",
+                    "name": "user5",
+                    "bot": true,
+                    "botOwner": "11111111-1111-7111-8111-000000000001"
+                  }
+                },
+                {
+                  "$user": {
+                    "id": "11111111-1111-7111-8111-000000000003",
+                    "name": "user3",
+                    "bot": true,
+                    "botOwner": "11111111-1111-7111-8111-000000000001"
+                  }
+                },
+                {
+                  "$user": {
+                    "id": "11111111-1111-7111-8111-000000000004",
+                    "name": "user4",
+                    "bot": true,
+                    "botOwner": "11111111-1111-7111-8111-000000000002"
+                  }
+                },
+                {"$user": {"id": "11111111-1111-7111-8111-000000000006", "name": "user6"}}
+              ]
+            }
+          }
+        },
+        {
+          "expectTouched": [
+            "bots",
+            {"user": "11111111-1111-7111-8111-000000000003"},
+            {"user": "11111111-1111-7111-8111-000000000004"},
+            {"user": "11111111-1111-7111-8111-000000000005"},
+            {"user": "11111111-1111-7111-8111-000000000006"}
+          ]
+        },
+        {
+          "expect": {
+            "query": "ownedBots",
+            "has": [
+              {"id": "11111111-1111-7111-8111-000000000003"},
+              {"id": "11111111-1111-7111-8111-000000000005"}
+            ]
+          }
+        },
+        {"forgetUser": {"user": "11111111-1111-7111-8111-000000000003"}},
+        {"expectTouched": ["bots", {"user": "11111111-1111-7111-8111-000000000003"}]},
+        {"expect": {"query": "ownedBots", "has": [{"id": "11111111-1111-7111-8111-000000000005"}]}}
+      ]
+    },
+    {
+      "name": "blocking someone is told to their topic, the list, and who is silenced, once",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [],
+            "included": {}
+          }
+        },
+        {"setBlocked": {"user": "11111111-1111-7111-8111-000000000002", "blocked": true}},
+        {"expectTouched": [{"block": "11111111-1111-7111-8111-000000000002"}, "blocks", "silenced"]},
+        {
+          "expect": {"query": "blocked", "args": ["11111111-1111-7111-8111-000000000002"], "is": true}
+        },
+        {
+          "expect": {"query": "silenced", "args": ["11111111-1111-7111-8111-000000000002"], "is": true}
+        },
+        {"setBlocked": {"user": "11111111-1111-7111-8111-000000000002", "blocked": true}},
+        {"expectTouched": []},
+        {"setBlocked": {"user": "11111111-1111-7111-8111-000000000003", "blocked": true}},
+        {
+          "expect": {
+            "query": "blockedUsers",
+            "is": ["11111111-1111-7111-8111-000000000002", "11111111-1111-7111-8111-000000000003"]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "userBlockChanged",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "blocked": false
+          }
+        },
+        {"expectTouched": [{"block": "11111111-1111-7111-8111-000000000002"}, "blocks", "silenced"]},
+        {
+          "expect": {"query": "blocked", "args": ["11111111-1111-7111-8111-000000000002"], "is": false}
+        },
+        {"expect": {"query": "blockedUsers", "is": ["11111111-1111-7111-8111-000000000003"]}}
+      ]
+    },
+    {
+      "name": "a bootstrap's blocks replace those held",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [],
+            "included": {}
+          }
+        },
+        {
+          "replaceBlocks": {
+            "users": ["11111111-1111-7111-8111-000000000002", "11111111-1111-7111-8111-000000000003"]
+          }
+        },
+        {
+          "replaceBlocks": {
+            "users": ["11111111-1111-7111-8111-000000000003", "11111111-1111-7111-8111-000000000004"]
+          }
+        },
+        {
+          "expect": {
+            "query": "blockedUsers",
+            "is": ["11111111-1111-7111-8111-000000000003", "11111111-1111-7111-8111-000000000004"]
+          }
+        },
+        {
+          "expect": {"query": "blocked", "args": ["11111111-1111-7111-8111-000000000002"], "is": false}
+        }
+      ]
+    },
+    {
+      "name": "a DM with someone blocked, or with the system account, is read and not answered",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [],
+            "included": {}
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "users": [
+                {"$user": {"id": "11111111-1111-7111-8111-000000000002", "name": "user2"}},
+                {
+                  "$user": {"id": "11111111-1111-7111-8111-000000000003", "name": "user3", "system": true}
+                }
+              ],
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000a",
+                    "community": null,
+                    "ty": "dm",
+                    "name": "",
+                    "recipients": ["11111111-1111-7111-8111-000000000001", "11111111-1111-7111-8111-000000000002"]
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000b",
+                    "ty": "thread",
+                    "parentChannel": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000a",
+                    "community": null,
+                    "name": "channel11"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000c",
+                    "community": null,
+                    "ty": "dm",
+                    "name": "",
+                    "recipients": ["11111111-1111-7111-8111-000000000001", "11111111-1111-7111-8111-000000000003"]
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000d",
+                    "community": null,
+                    "ty": "groupDm",
+                    "name": "",
+                    "recipients": [
+                      "11111111-1111-7111-8111-000000000001",
+                      "11111111-1111-7111-8111-000000000002",
+                      "11111111-1111-7111-8111-000000000004"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {"query": "blockedDmPeer", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-00000000000a"], "is": null}
+        },
+        {"setBlocked": {"user": "11111111-1111-7111-8111-000000000002", "blocked": true}},
+        {
+          "expectTouched": [
+            {"block": "11111111-1111-7111-8111-000000000002"},
+            "blocks",
+            "silenced",
+            {"channelAccess": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000a"},
+            {"channelAccess": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000b"}
+          ]
+        },
+        {
+          "expect": {
+            "query": "blockedDmPeer",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-00000000000a"],
+            "is": "11111111-1111-7111-8111-000000000002"
+          }
+        },
+        {
+          "expect": {
+            "query": "blockedDmPeer",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-00000000000b"],
+            "is": "11111111-1111-7111-8111-000000000002"
+          }
+        },
+        {
+          "expect": {"query": "blockedDmPeer", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-00000000000d"], "is": null}
+        },
+        {
+          "expect": {
+            "query": "channelAccess",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-00000000000a"],
+            "is": ["viewChannel"]
+          }
+        },
+        {
+          "expect": {
+            "query": "channelAccess",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-00000000000b"],
+            "is": ["viewChannel"]
+          }
+        },
+        {
+          "expect": {
+            "query": "systemDmPeer",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-00000000000c"],
+            "is": "11111111-1111-7111-8111-000000000003"
+          }
+        },
+        {
+          "expect": {
+            "query": "channelAccess",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-00000000000c"],
+            "is": ["viewChannel"]
+          }
+        },
+        {
+          "expect": {"query": "systemDmPeer", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-00000000000a"], "is": null}
+        }
+      ]
+    },
+    {
+      "name": "someone blocked on another deployment is silenced here by who they are",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [],
+            "included": {}
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "users": [
+                {"$user": {"id": "11111111-1111-7111-8111-000000000002", "name": "user2"}},
+                {
+                  "$user": {
+                    "id": "11111111-1111-7111-8111-000000000003",
+                    "name": "user3",
+                    "homeDomain": "home.example",
+                    "homeId": "11111111-1111-7111-8111-00000000001e"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "setBlockedIdentities": {
+            "domain": "here.example",
+            "home": "here.example",
+            "identities": [
+              "here.example/11111111-1111-7111-8111-000000000002",
+              "home.example/11111111-1111-7111-8111-00000000001e"
+            ]
+          }
+        },
+        {"expectTouched": ["silenced"]},
+        {
+          "expect": {"query": "silenced", "args": ["11111111-1111-7111-8111-000000000002"], "is": true}
+        },
+        {
+          "expect": {"query": "blocked", "args": ["11111111-1111-7111-8111-000000000002"], "is": false}
+        },
+        {
+          "expect": {"query": "silenced", "args": ["11111111-1111-7111-8111-000000000003"], "is": true}
+        },
+        {
+          "setBlockedIdentities": {
+            "domain": "away.example",
+            "home": "here.example",
+            "identities": ["home.example/11111111-1111-7111-8111-00000000001e"]
+          }
+        },
+        {
+          "expect": {"query": "silenced", "args": ["11111111-1111-7111-8111-000000000003"], "is": false}
+        }
+      ]
+    },
+    {
+      "name": "members are sampled from memberships, and a member's change is told to the community's members",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                },
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000002",
+                    "roles": []
+                  }
+                }
+              ],
+              "users": [{"$user": {"id": "11111111-1111-7111-8111-000000000002", "name": "user2"}}]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "memberIds",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "is": ["11111111-1111-7111-8111-000000000001", "11111111-1111-7111-8111-000000000002"]
+          }
+        },
+        {
+          "expect": {
+            "query": "members",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": [
+              {"id": "11111111-1111-7111-8111-000000000001"},
+              {"id": "11111111-1111-7111-8111-000000000002"}
+            ]
+          }
+        },
+        {"expect": {"query": "people", "is": ["11111111-1111-7111-8111-000000000002"]}},
+        {
+          "event": {
+            "serverEvent": "user",
+            "type": "update",
+            "id": "11111111-1111-7111-8111-000000000002",
+            "onlineStatus": "away"
+          }
+        },
+        {
+          "expectTouched": [
+            {"user": "11111111-1111-7111-8111-000000000002"},
+            {"members": "cccccccc-cccc-7ccc-8ccc-000000000001"},
+            "people"
+          ]
+        },
+        {
+          "event": {
+            "$membership": {
+              "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+              "user": "11111111-1111-7111-8111-000000000003",
+              "roles": [],
+              "serverEvent": "userCommunity",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expectTouched": [
+            {"members": "cccccccc-cccc-7ccc-8ccc-000000000001"},
+            "people",
+            {"roles": "cccccccc-cccc-7ccc-8ccc-000000000001"}
+          ]
+        },
+        {
+          "expect": {
+            "query": "memberIds",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "is": [
+              "11111111-1111-7111-8111-000000000001",
+              "11111111-1111-7111-8111-000000000002",
+              "11111111-1111-7111-8111-000000000003"
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "people",
+            "is": ["11111111-1111-7111-8111-000000000002", "11111111-1111-7111-8111-000000000003"]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "userCommunity",
+            "type": "delete",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002"
+          }
+        },
+        {
+          "expect": {
+            "query": "memberIds",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "is": ["11111111-1111-7111-8111-000000000001", "11111111-1111-7111-8111-000000000003"]
+          }
+        },
+        {
+          "expect": {
+            "query": "memberRoles",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000002"],
+            "is": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "nicknames are held per community and cleared by a null",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                },
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000002",
+                    "roles": [],
+                    "nickname": "Twosie"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "nickname",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000002"],
+            "is": "Twosie"
+          }
+        },
+        {
+          "expect": {
+            "query": "nicknames",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "is": {"11111111-1111-7111-8111-000000000002": "Twosie"}
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "userCommunity",
+            "type": "update",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "nickname": null
+          }
+        },
+        {"expectTouched": [{"nicknames": "cccccccc-cccc-7ccc-8ccc-000000000001"}]},
+        {
+          "expect": {
+            "query": "nickname",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000002"],
+            "is": null
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "userCommunity",
+            "type": "update",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "nickname": "Two"
+          }
+        },
+        {
+          "expect": {
+            "query": "nicknames",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "is": {"11111111-1111-7111-8111-000000000002": "Two"}
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "userCommunity",
+            "type": "update",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "nickname": "Two"
+          }
+        },
+        {"expectTouched": []}
+      ]
+    },
+    {
+      "name": "memberships a read found install their roles and nicknames unless an event changed them since",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                },
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000002",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": false,
+                    "name": "role2",
+                    "position": 2
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"now": 100},
+        {
+          "event": {
+            "serverEvent": "userCommunity",
+            "type": "update",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "roles": ["eeeeeeee-eeee-7eee-8eee-000000000002"]
+          }
+        },
+        {
+          "noteMemberships": {
+            "since": 50,
+            "memberships": [
+              {
+                "$membership": {
+                  "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                  "user": "11111111-1111-7111-8111-000000000002",
+                  "roles": [],
+                  "nickname": "Stale"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "memberRoles",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000002"],
+            "is": ["eeeeeeee-eeee-7eee-8eee-000000000002"]
+          }
+        },
+        {
+          "expect": {
+            "query": "nickname",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000002"],
+            "is": null
+          }
+        },
+        {
+          "noteMemberships": {
+            "since": 150,
+            "memberships": [
+              {
+                "$membership": {
+                  "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                  "user": "11111111-1111-7111-8111-000000000002",
+                  "roles": [],
+                  "nickname": "Fresh"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "memberRoles",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000002"],
+            "is": []
+          }
+        },
+        {
+          "expect": {
+            "query": "nickname",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001", "11111111-1111-7111-8111-000000000002"],
+            "is": "Fresh"
+          }
+        },
+        {
+          "expect": {
+            "query": "memberIds",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "is": ["11111111-1111-7111-8111-000000000001"]
+          }
+        }
+      ]
+    }
+  ]
+}
