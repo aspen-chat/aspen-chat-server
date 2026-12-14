@@ -238,7 +238,13 @@ fn main() {
 
     // A community's own emoji among words and as a reaction; one it does not hold is a dashed
     // placeholder.
-    let emoji = custom_emoji(&me, &io, community);
+    let emoji = support::custom_emoji(
+        &me,
+        &io,
+        community,
+        "aspen",
+        picture(64, 64, ImageFormat::Png, [30, 160, 60]),
+    );
     let gone_emoji = CustomEmojiId::from(uuid::Uuid::now_v7());
     let with_emoji = post(
         &me,
@@ -571,34 +577,4 @@ fn video() -> Option<Vec<u8>> {
         println!("no video: ffmpeg made none");
     }
     video
-}
-
-/// Adds an emoji named `aspen` to `community`, its picture a small PNG.
-fn custom_emoji(me: &Client, io: &Io, community: aspen_wire::CommunityId) -> CustomEmojiId {
-    let bytes = picture(64, 64, ImageFormat::Png, [30, 160, 60]);
-    let handle = block_on(me.call(operations::init_icon_upload(&request(json!({
-        "byteSize": bytes.len(), "mimeType": "image/png",
-    })))))
-    .expect("reserving the icon");
-    let stored = block_on(io.send(Request {
-        method: Method::Put,
-        url: handle.upload_url.clone(),
-        headers: vec![(
-            "content-type".into(),
-            handle.content_type.clone().unwrap_or_else(|| "image/png".into()),
-        )],
-        body: Some(bytes),
-    }))
-    .expect("sending the icon to storage");
-    assert!(
-        (200..300).contains(&stored.status),
-        "storage refused the icon"
-    );
-    block_on(me.call(operations::confirm_icon_upload(&handle.id))).expect("confirming the icon");
-    block_on(me.call(operations::create_emoji(
-        &community,
-        &request(json!({ "name": "aspen", "icon": handle.id })),
-    )))
-    .expect("adding the emoji")
-    .id
 }

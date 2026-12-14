@@ -757,25 +757,6 @@ impl Composer {
         });
     }
 
-    /// The Attach a file button, where the caller may attach files: a paperclip.
-    pub(super) fn attach_button(
-        &self,
-        store: &RecordStore,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        self.may_attach(store).then(|| {
-            Button::new("attach-file")
-                .ghost()
-                .size(super::CONTROL)
-                .flex_none()
-                .icon(Icon::Paperclip)
-                .accessibility_label(tr::attach_file())
-                .tooltip(tr::attach_file())
-                .on_click(cx.listener(|composer, _, window, cx| composer.pick_files(window, cx)))
-                .into_any_element()
-        })
-    }
-
     /// The tray of files the next message carries, when it carries any.
     pub(super) fn tray(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.files.is_empty() {

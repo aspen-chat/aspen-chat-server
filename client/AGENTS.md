@@ -414,7 +414,8 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
 
 - **It reads files outside its workspace.** `aspen_client_api` is generated from `openapi.yaml` at
   the repository root, so it builds only once `pnpm codegen:regen` (or `codegen`) has written the
-  schemas; `aspen_client_core` reads the catalogue in `packages/app/src/i18n/locales/`, `aspen_gpui`
+  schemas; `aspen_client_core` reads the catalogue in `packages/app/src/i18n/locales/` and the emoji
+  picker's data that `pnpm install` lays out (in the languages `emojiData.ts` loads), `aspen_gpui`
   the palettes in `packages/app/src/styles.css`, its font test the Fontsource packages
   `pnpm install` lays out, and its icon tests `packages/app/src` and the installed
   `@phosphor-icons/react`. A change to any of them is a change to the GPUI client too.
@@ -460,7 +461,9 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   account's name, for a driver outside Rust (the web build in a browser) to sign in with.
   `--example composer -- <origin> <directory>` drives the message box the same way, as a member who
   does not own the community, with the owner typing from a session of its own, and checks what the
-  deployment holds after each send.
+  deployment holds after each send. `--example composer2 -- <origin> <directory>` drives its emoji
+  (colon completion, the emoji keyboard, and the picker in a popover) and scheduling, checking the
+  emoji sent and what the deployment holds scheduled.
 
 ## Verification before handing work back
 

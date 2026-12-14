@@ -643,22 +643,27 @@ impl Sync {
         attachments: Vec<AttachmentId>,
         reply: Option<Reply>,
     ) -> Result<Sent, Error> {
-        // Files still on their way (`uploads`) are waited for: the deployment holds the message
-        // until each has arrived. Only a message that names one says so, which a deployment
-        // that predates waiting does not know.
-        let await_uploads = attachments
-            .iter()
-            .any(|attachment| self.upload_of(*attachment).is_some());
         let request = MessageCreateRequest {
+            await_uploads: self.awaits_uploads(&attachments),
             content,
             attachments,
             reply_to: reply.map(|reply| reply.to),
             tag_replied: reply.map(|reply| reply.tag),
             echo_to_parent: None,
             may_hold: Some(true),
-            await_uploads: await_uploads.then_some(true),
         };
         self.post_message(channel, &request).await
+    }
+
+    /// `awaitUploads` for a message naming `attachments`, posted now or scheduled. Files still
+    /// on their way (`uploads`) are waited for: the deployment holds the message until each has
+    /// arrived. Only a message that names one says so, which a deployment that predates waiting
+    /// does not know.
+    pub(super) fn awaits_uploads(&self, attachments: &[AttachmentId]) -> Option<bool> {
+        attachments
+            .iter()
+            .any(|attachment| self.upload_of(*attachment).is_some())
+            .then_some(true)
     }
 
     /// Whether the sync may be read from: what it holds is current, or being caught up.

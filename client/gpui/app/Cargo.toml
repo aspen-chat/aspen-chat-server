@@ -13,6 +13,8 @@ aspen_client_io = { path = "../io" }
 aspen_client_markup = { path = "../markup" }
 aspen_embed_shell = { path = "../embed_shell" }
 aspen_wire = { path = "../../../server/wire" }
+# The dates and times of the schedule form, on the reader's clock.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
 # Reads a link preview's `themeColor`, which may be any CSS colour.
 csscolorparser = "0.9"

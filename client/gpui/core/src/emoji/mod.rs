@@ -1,5 +1,8 @@
 //! Emoji as reactions and references name them (`customEmoji.ts`): a unicode emoji is its own
-//! text, and a community's own emoji is `<:id>` with its id in lower case.
+//! text, and a community's own emoji is `<:id>` with its id in lower case. Every unicode emoji,
+//! with its names in each language, is in [`data`].
+
+pub mod data;
 
 use aspen_wire::CustomEmojiId;
 use uuid::Uuid;

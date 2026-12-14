@@ -36,15 +36,30 @@ pub fn app() -> HeadlessAppContext {
     cx
 }
 
+/// The size of the windows the drivers open, wide enough for the medium layout.
+pub const WINDOW: Size<Pixels> = size(px(1100.), px(720.));
+
 /// Opens a fresh install's window, answers its age question, chooses the deployment at `origin`,
 /// and signs in as `name` with `support::PASSWORD`, returning once the sign-in form is gone.
 pub fn sign_in(cx: &mut HeadlessAppContext, io: &Io, origin: &str, name: &str) -> AnyWindowHandle {
+    sign_in_at(cx, io, origin, name, WINDOW)
+}
+
+/// [`sign_in`] in a window of `window_size`. The headless platform does not tell a window it was
+/// resized, so a layout that needs another size is opened at it.
+pub fn sign_in_at(
+    cx: &mut HeadlessAppContext,
+    io: &Io,
+    origin: &str,
+    name: &str,
+    window_size: Size<Pixels>,
+) -> AnyWindowHandle {
     let profile = Profile {
         storage: Rc::new(MemoryStorage::default()),
         vault: Some(Rc::new(Kept::default())),
         page_origin: None,
     };
-    let window = open(cx, io, profile);
+    let window = open_at(cx, io, profile, window_size);
     answer_yes(cx, window);
     settle(cx, window, |window| {
         window
@@ -78,7 +93,17 @@ pub fn answer_yes(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 
 /// Opens a window of the app over `profile`.
 pub fn open(cx: &mut HeadlessAppContext, io: &Io, profile: Profile) -> AnyWindowHandle {
-    cx.open_window(size(px(1100.), px(720.)), |window, cx| {
+    open_at(cx, io, profile, WINDOW)
+}
+
+/// [`open`] at `window_size`.
+pub fn open_at(
+    cx: &mut HeadlessAppContext,
+    io: &Io,
+    profile: Profile,
+    window_size: Size<Pixels>,
+) -> AnyWindowHandle {
+    cx.open_window(window_size, |window, cx| {
         let root = cx.new(|cx| Root::new(io.clone(), profile, window, cx));
         cx.new(|cx| base::Root::new(root, window, cx))
     })
@@ -197,4 +222,64 @@ pub fn save(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Pa
     let path = directory.join(format!("{name}.png"));
     image.save(&path).unwrap();
     println!("saved {}", path.display());
+}
+
+/// The message box of one channel.
+pub struct Screen {
+    pub label: String,
+}
+
+impl Screen {
+    pub fn value(&self, cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> String {
+        settle(cx, window, |_| true);
+        cx.update_window(window, |_, window, _| {
+            window
+                .find_by_label(&self.label)
+                .value()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .unwrap()
+    }
+
+    /// Waits for the box to empty, which it does once the deployment takes the message.
+    pub fn wait_empty(&self, cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+        settle(cx, window, |window| {
+            window
+                .find_by_label(&self.label)
+                .value()
+                .is_none_or(str::is_empty)
+        });
+    }
+}
+
+pub fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
+    cx.update_window(window, |_, window, cx| window.press(key, cx))
+        .unwrap();
+}
+
+/// Types `text` where the focus is, a key at a time. Each is its own update, as each is from the
+/// platform, so the box is told of each edit before the next: what an emoticon becomes depends on
+/// the one character just typed.
+pub fn input(cx: &mut HeadlessAppContext, window: AnyWindowHandle, text: &str) {
+    for character in text.chars() {
+        cx.update_window(window, |_, window, cx| {
+            window.input(&character.to_string(), cx)
+        })
+        .unwrap();
+    }
+}
+
+/// Pastes `text` where the focus is: one edit, as long text reaches the box.
+pub fn paste(cx: &mut HeadlessAppContext, window: AnyWindowHandle, text: &str) {
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned())));
+    press(cx, window, "ctrl-v");
+}
+
+/// Empties the box labelled `label`, focusing it first: opening a channel leaves the focus where
+/// it was, as the TypeScript client does.
+pub fn clear(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    click_label(cx, window, label);
+    press(cx, window, "ctrl-a");
+    press(cx, window, "backspace");
 }

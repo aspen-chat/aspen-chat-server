@@ -517,12 +517,12 @@ jobs:
 
   # The GPUI client (`client/gpui`), a workspace of its own on the toolchain its own
   # rust-toolchain.toml pins. Its API crate is generated from the `openapi.yaml` the servers job
-  # writes, its core reads the TypeScript client's catalogue and its app that client's stylesheet,
-  # and the app's tests hold its bundled fonts to the releases of the Fontsource packages
-  # `pnpm install` lays out, which need no install scripts. The browser helper (`aspen-browser`)
-  # links CEF, whose binary distribution its build downloads into `CEF_PATH` once per CEF release
-  # (kept in the cache below) and whose C++ wrapper it builds with CMake and Ninja; its tests run
-  # Chromium sandboxed, off screen.
+  # writes, its core reads the TypeScript client's catalogue and its emoji picker's data, its app
+  # that client's stylesheet, and the app's tests hold its bundled fonts to the releases of the
+  # Fontsource packages; the picker and the fonts are packages `pnpm install` lays out, which need
+  # no install scripts. The browser helper (`aspen-browser`) links CEF, whose binary distribution
+  # its build downloads into `CEF_PATH` once per CEF release (kept in the cache below) and whose
+  # C++ wrapper it builds with CMake and Ninja; its tests run Chromium sandboxed, off screen.
   gpui-client:
     name: GPUI client — format, lint (native and wasm32), test, and the forks' tests
     needs: servers

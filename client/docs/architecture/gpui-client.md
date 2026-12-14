@@ -62,6 +62,12 @@ the other's files or both run the same vectors.
   `icons::tests` read the TypeScript sources and fail when the icons it imports or draws, the ones
   it mirrors in right-to-left text (`Icon::mirrored_in_rtl`), or its Phosphor release differ from
   the manifest.
+- **The emoji.** `core`'s build script reads the language list of the TypeScript client's
+  `emojiData.ts` and, for each, the data file of its picker (`emoji-picker-react`'s
+  `dist/data/emojis-<tag>.json`, which `pnpm install` lays out) that the list loads: every unicode
+  emoji with its category and skin tones, built in once, and each language's category headings and
+  names, deflated and unpacked the first time a reader needs them (`core::emoji::data`). The picker
+  and the colon completion search the same names the TypeScript client's do.
 - **The preferences.** `core::preferences` keeps the TypeScript client's `PreferenceStore` keys, in
   its shapes and under its storage prefix, so either client reads what the other wrote: the account
   scope on the deployment, read with the bootstrap and again on `userPreferencesChanged` when that
@@ -77,21 +83,23 @@ the other's files or both run the same vectors.
 - **The vectors.** Each file in `spec/` below is run by a test on each side, so neither changes what
   it does without the other:
 
-  | Vectors                                         | The GPUI client                  | The TypeScript client                                                                                 |
-  | ----------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
-  | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`    | `packages/protocol/test/storeVectors.test.ts`                                                         |
-  | `spec/markup/`                                  | `markup/tests/vectors.rs`        | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
-  | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`        | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
-  | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`        | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
-  | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`           | `packages/app/src/api/ageGate.test.ts`                                                                |
-  | `spec/typing_sentence_vectors.json`             | `core/src/composer/typing.rs`    | `packages/app/src/features/messages/typingSentence.test.ts`                                           |
-  | `spec/emoticon_vectors.json`                    | `app/src/composer/emoticons.rs`  | `packages/app/src/features/emoji/emoticons.test.ts`                                                   |
-  | `spec/media_vectors.json`                       | `core/src/media/tests.rs`        | `packages/app/src/features/messages/mediaVectors.test.ts`                                             |
-  | `spec/rail_order_vectors.json`                  | `core/src/rail.rs`               | `packages/app/src/features/communities/railOrder.test.ts`                                             |
-  | `spec/reorder_vectors.json`                     | `core/src/reorder.rs`            | `packages/app/src/features/layout/reorder.test.ts`                                                    |
-  | `spec/initials_vectors.json`                    | `core/src/initials.rs`           | `packages/app/src/features/communities/initials.test.ts`                                              |
-  | `spec/landing_vectors.json`                     | `core/src/channel_list/tests.rs` | `packages/app/src/features/channels/landing.test.ts`                                                  |
-  | `spec/preference_vectors.json`                  | `core/src/preferences.rs`        | `packages/app/src/features/layout/preferenceVectors.test.ts`                                          |
+  | Vectors                                         | The GPUI client                                     | The TypeScript client                                                                                 |
+  | ----------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+  | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`                       | `packages/protocol/test/storeVectors.test.ts`                                                         |
+  | `spec/markup/`                                  | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
+  | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
+  | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
+  | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`                              | `packages/app/src/api/ageGate.test.ts`                                                                |
+  | `spec/typing_sentence_vectors.json`             | `core/src/composer/typing.rs`                       | `packages/app/src/features/messages/typingSentence.test.ts`                                           |
+  | `spec/emoticon_vectors.json`                    | `app/src/composer/emoticons.rs`                     | `packages/app/src/features/emoji/emoticons.test.ts`                                                   |
+  | `spec/media_vectors.json`                       | `core/src/media/tests.rs`                           | `packages/app/src/features/messages/mediaVectors.test.ts`                                             |
+  | `spec/rail_order_vectors.json`                  | `core/src/rail.rs`                                  | `packages/app/src/features/communities/railOrder.test.ts`                                             |
+  | `spec/reorder_vectors.json`                     | `core/src/reorder.rs`                               | `packages/app/src/features/layout/reorder.test.ts`                                                    |
+  | `spec/initials_vectors.json`                    | `core/src/initials.rs`                              | `packages/app/src/features/communities/initials.test.ts`                                              |
+  | `spec/landing_vectors.json`                     | `core/src/channel_list/tests.rs`                    | `packages/app/src/features/channels/landing.test.ts`                                                  |
+  | `spec/preference_vectors.json`                  | `core/src/preferences.rs`                           | `packages/app/src/features/layout/preferenceVectors.test.ts`                                          |
+  | `spec/emoji_completion_vectors.json`            | `markup/tests/vectors.rs`, `core/src/emoji/data.rs` | `packages/app/src/features/emoji/emojiCompletionVectors.test.ts`                                      |
+  | `spec/schedule_time_vectors.json`               | `core/src/composer/schedule.rs`                     | `packages/app/src/features/messages/scheduleTimes.test.ts`                                            |
 
 ## What a message shows besides its text
 
@@ -121,6 +129,22 @@ What differs from the TypeScript client:
   its picture over them and reads the line out with its `:name:`.
 - **The web build** decodes on the page's one thread, and reads files from a storage that must
   answer the page's origin with CORS.
+
+## The message box's tools
+
+- **The emoji picker** is one component, `app::emoji_picker::EmojiPicker`, shown two ways: docked
+  below the box as the emoji keyboard, which stays open for several picks, or in a popover by a
+  control (`emoji_picker::popover`, as reactions open it), which closes on a pick. Each hands its
+  pick to a callback as a `PickedEmoji`, a Unicode emoji or a custom one by id; `core::emoji::data`
+  names any glyph in any of its tones for assistive technology (`name_of`). The skin tone chosen is
+  kept for the run: the TypeScript client's picker keeps its own in its own storage, not among the
+  preferences either client reads.
+- **The tools beside the box** are one list (`Composer::tools`), drawn as buttons on a medium window
+  and folded into the + menu on a narrow one, as the TypeScript client folds them.
+- **A time typed by hand** is `app::date_field::DateField`, a segment per part in the order and with
+  the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
+  the arrows and typed with digits as a browser's own date field is. Each is named by the field's
+  label alone: neither the catalogue nor ICU4X names a date's parts in the reader's language.
 
 ## The sidebar
 

@@ -6,11 +6,10 @@
 //! types by a search of every member where the server lets them search, so a large community's
 //! members can be tagged by name though the sample holds only those seen lately.
 //!
-//! The list is drawn above the box, its chosen option claiming to be the focused node while
-//! the box holds the keyboard, and a status beside the box says how many there are and how to
-//! pick one.
+//! The list is the box's one suggestion list (`completions`), which emoji completion shares.
 
 use super::Composer;
+use super::completions::Row;
 use crate::icons::Icon;
 use aspen_client_core::composer::picks::splice;
 use aspen_client_core::composer::tags::{
@@ -21,8 +20,7 @@ use aspen_client_core::store::RecordStore;
 use aspen_client_markup::mentions::{Query, query_at};
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{CommunityId, UserId};
-use gpui_kit::component::{ActiveTheme, Icon as Glyph, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ActiveTheme, Icon as Glyph, Sizable as _};
 use gpui_kit::*;
 use std::time::Duration;
 
@@ -33,9 +31,9 @@ const SEARCH_DELAY: Duration = Duration::from_millis(300);
 #[derive(Default)]
 pub struct Tagging {
     /// The chosen suggestion, by its place in the list.
-    active: usize,
+    pub(super) active: usize,
     /// Where the `@` word the list was dismissed at begins; it stays closed there.
-    dismissed_at: Option<usize>,
+    pub(super) dismissed_at: Option<usize>,
     /// The last search of the community's members: the text searched for, and those found,
     /// once the deployment answered.
     found: Option<(CommunityId, String, Vec<UserId>)>,
@@ -75,7 +73,7 @@ fn may_search(store: &RecordStore, community: CommunityId) -> bool {
 impl Composer {
     /// What the `@` word at the caret may complete to, unless the list was dismissed there or
     /// nothing fits.
-    pub(super) fn completions(&self, store: &RecordStore) -> Option<Completions> {
+    pub(super) fn tag_completions(&self, store: &RecordStore) -> Option<Completions> {
         let query = query_at(&self.written.text, self.caret)?;
         if self.tagging.dismissed_at == Some(query.start) {
             return None;
@@ -186,56 +184,9 @@ impl Composer {
         self.tagging.searching = Some((searching, task));
     }
 
-    pub(super) fn step_completions(&mut self, step: isize, cx: &mut Context<Self>) {
-        let count = {
-            let store = self.sync.store();
-            self.completions(&store)
-                .map_or(0, |completions| completions.shown.len())
-        };
-        if count == 0 {
-            return;
-        }
-        let current = self.tagging.active.min(count - 1);
-        self.tagging.active = (current as isize + step).rem_euclid(count as isize) as usize;
-        cx.notify();
-    }
-
-    /// Closes the list where it is, until the `@` word changes; whether it was open.
-    pub(super) fn dismiss_completions(&mut self, cx: &mut Context<Self>) -> bool {
-        let start = {
-            let store = self.sync.store();
-            self.completions(&store)
-                .map(|completions| completions.query.start)
-        };
-        let Some(start) = start else {
-            return false;
-        };
-        self.tagging.dismissed_at = Some(start);
-        cx.notify();
-        true
-    }
-
-    /// Picks the chosen suggestion; whether there was one.
-    pub(super) fn pick_current(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let chosen = {
-            let store = self.sync.store();
-            self.completions(&store).map(|completions| {
-                let at = completions.current;
-                (completions.query, completions.shown.into_iter().nth(at))
-            })
-        };
-        match chosen {
-            Some((query, Some(suggestion))) => {
-                self.pick(query, suggestion, window, cx);
-                true
-            }
-            Some((_, None)) | None => false,
-        }
-    }
-
     /// Writes `suggestion` over the `@` word and a space after it, remembered as what it tags,
     /// with the caret after the space.
-    fn pick(
+    pub(super) fn pick_tag(
         &mut self,
         query: Query,
         suggestion: TagSuggestion,
@@ -262,21 +213,14 @@ impl Composer {
         cx.notify();
     }
 
-    /// The list of suggestions above the box, each picked by a press, which leaves the keyboard
-    /// in the box.
-    pub(super) fn suggestion_list(
-        &self,
-        completions: &Completions,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// The rows of the list for `completions`, each with what picks it.
+    pub(super) fn tag_rows(&self, completions: &Completions, cx: &mut Context<Self>) -> Vec<Row> {
         let theme = cx.theme();
-        let rows = completions
+        completions
             .shown
             .iter()
             .take(MAX_SUGGESTIONS)
-            .enumerate()
-            .map(|(at, suggestion)| {
-                let current = at == completions.current;
+            .map(|suggestion| {
                 let (label, detail, icon): (String, String, Option<Icon>) = match &suggestion.kind {
                     SuggestionKind::Person { called, handle, .. } => {
                         (called.clone(), handle.clone(), None)
@@ -296,81 +240,34 @@ impl Composer {
                     .map(String::from)
                     .unwrap_or_default()
                     .into();
+                let leading = match icon {
+                    Some(icon) => Glyph::new(icon)
+                        .small()
+                        .text_color(theme.muted_foreground)
+                        .into_any_element(),
+                    None => div()
+                        .flex_none()
+                        .size_5()
+                        .rounded_full()
+                        .bg(theme.secondary)
+                        .text_color(theme.secondary_foreground)
+                        .text_xs()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(initial)
+                        .into_any_element(),
+                };
                 let (query, chosen) = (completions.query.clone(), suggestion.clone());
-                h_flex()
-                    .id(("tag-suggestion", at))
-                    .role(Role::ListBoxOption)
-                    .aria_label(format!("{label}, {detail}"))
-                    .aria_selected(current)
-                    .when(current, |row| row.aria_active_descendant())
-                    .gap_2()
-                    .px_2()
-                    .py_1p5()
-                    .rounded_sm()
-                    .text_sm()
-                    .cursor_pointer()
-                    // `accent-soft` behind `accent-strong`, as the TypeScript client marks it.
-                    .when(current, |row| {
-                        row.bg(theme.selection).text_color(theme.primary_hover)
-                    })
-                    .when(!current, |row| row.hover(|row| row.bg(theme.accent)))
-                    // A press picks without taking the keyboard from the box.
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(cx.listener(move |composer, _, window, cx| {
-                        composer.pick(query.clone(), chosen.clone(), window, cx)
-                    }))
-                    .child(match icon {
-                        Some(icon) => Glyph::new(icon)
-                            .small()
-                            .text_color(theme.muted_foreground)
-                            .into_any_element(),
-                        None => div()
-                            .flex_none()
-                            .size_5()
-                            .rounded_full()
-                            .bg(theme.secondary)
-                            .text_color(theme.secondary_foreground)
-                            .text_xs()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(initial)
-                            .into_any_element(),
-                    })
-                    .child(div().flex_1().min_w_0().truncate().child(label))
-                    .child(
-                        div()
-                            .flex_none()
-                            .max_w(rems(10.))
-                            .truncate()
-                            .text_xs()
-                            .text_color(if current {
-                                theme.primary_hover
-                            } else {
-                                theme.muted_foreground
-                            })
-                            .child(detail),
-                    )
-                    .test_support()
-            });
-        v_flex()
-            .id("tag-suggestions")
-            .role(Role::ListBox)
-            .aria_label(tr::tagging::suggestions())
-            .absolute()
-            .bottom_full()
-            .left_0()
-            .mb_1()
-            .w(rems(20.))
-            .max_w_full()
-            .p_1()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.popover)
-            .shadow_lg()
-            .children(rows)
-            .test_support()
-            .into_any_element()
+                Row {
+                    label,
+                    detail: Some(detail),
+                    leading,
+                    pick: Box::new(move |composer, window, cx| {
+                        composer.pick_tag(query.clone(), chosen.clone(), window, cx)
+                    }),
+                }
+            })
+            .collect()
     }
 }

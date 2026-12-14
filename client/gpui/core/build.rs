@@ -2,6 +2,10 @@
 //! (`client/packages/app/src/i18n/locales/`): the languages it has, the catalogues themselves
 //! (included as written), and a function per string, typed by the arguments its English template
 //! takes, so a string the catalogue lacks, or an argument it does not take, fails to compile.
+//! Also the emoji the picker offers, from the TypeScript client's picker's data (`build/emoji.rs`).
+
+#[path = "build/emoji.rs"]
+mod emoji;
 
 #[path = "src/i18n/icu.rs"]
 #[allow(dead_code)]
@@ -71,8 +75,13 @@ fn main() {
     module.write(&mut out, 1);
     writeln!(out, "}}").unwrap();
 
-    let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("catalogue.rs");
-    std::fs::write(dest, out).unwrap();
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    std::fs::write(out_dir.join("catalogue.rs"), out).unwrap();
+
+    println!("cargo::rerun-if-changed=build/emoji.rs");
+    for read in emoji::generate(&manifest, &out_dir) {
+        println!("cargo::rerun-if-changed={}", read.display());
+    }
 }
 
 fn read_json(path: &Path) -> serde_json::Value {

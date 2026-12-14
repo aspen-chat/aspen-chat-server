@@ -877,6 +877,60 @@ fn scheduled_messages_and_saves_are_read_with_the_bootstrap() {
 }
 
 #[test]
+fn a_scheduled_message_taken_back_is_read_with_its_files_then_deleted() {
+    const SCHEDULED: &str = "4e4e4e4e-4e4e-74e4-84e4-000000000001";
+    const FIRST: &str = "abababab-abab-7bab-8bab-000000000001";
+    const SECOND: &str = "abababab-abab-7bab-8bab-000000000002";
+    let one = format!("/api/v1/users/@me/scheduled-messages/{SCHEDULED}");
+    let answered = one.clone();
+    let mut h = live(
+        move |request| match path(request).as_str() {
+            "/api/v1/users/@me/scheduled-messages" => Some(json(
+                200,
+                json!({ "data": [record_json("scheduledMessage", json!({}))] }),
+            )),
+            p if p == answered && request.method == crate::net::Method::Get => Some(json(
+                200,
+                json!({
+                    "data": record_json(
+                        "scheduledMessage",
+                        json!({ "attachments": [SECOND, FIRST] }),
+                    ),
+                    "included": { "attachments": [
+                        record_json("attachment", json!({ "id": FIRST })),
+                        record_json("attachment", json!({ "id": SECOND, "fileName": "b.txt" })),
+                    ] },
+                }),
+            )),
+            p if p == answered && request.method == crate::net::Method::Delete => Some(Response {
+                status: 204,
+                headers: Vec::new(),
+                body: Vec::new(),
+            }),
+            _ => None,
+        },
+        vec![],
+    );
+    assert_eq!(h.sync.store().scheduled_messages(channel_id()).len(), 1);
+    let scheduled: HeldMessageId = serde_json::from_value(json!(SCHEDULED)).unwrap();
+    let (message, files) = h
+        .pool
+        .run_until(h.sync.unschedule(scheduled))
+        .expect("taken back");
+    assert_eq!(message.content, "later");
+    let names: Vec<&str> = files.iter().map(|file| file.file_name.as_str()).collect();
+    assert_eq!(names, ["b.txt", "picture.png"], "in the message's order");
+    let read = h.requests(&one);
+    assert_eq!(read.len(), 2);
+    assert_eq!(
+        the_query(&read[0], "include").as_deref(),
+        Some("attachments")
+    );
+    assert_eq!(read[1].method, crate::net::Method::Delete);
+    assert!(h.sync.store().scheduled_messages(channel_id()).is_empty());
+}
+
+#[test]
 fn saving_and_unsaving_are_held_at_once() {
     let saves = format!("/api/v1/users/@me/saved-messages/{MESSAGE}");
     let answered = saves.clone();

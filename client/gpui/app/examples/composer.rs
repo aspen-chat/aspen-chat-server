@@ -18,13 +18,16 @@ use aspen_client_core::net::{MemoryStorage, Spawn};
 use aspen_client_core::sync::{Status, Sync};
 use aspen_client_io::Io;
 use futures::executor::block_on;
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::test::TestQueryExt;
 use gpui_kit::*;
 use serde_json::json;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-use support::drive::{click_label, hover_newest, linger, save, settle, sign_in, type_into};
+use support::drive::{
+    Screen, clear, click_label, hover_newest, input, linger, paste, press, save, settle, sign_in,
+    type_into,
+};
 
 /// The deployment's default limit on a message's characters (`message_chars`).
 const MESSAGE_CHARS: usize = 10_000;
@@ -234,70 +237,10 @@ fn main() {
     );
 }
 
-/// The message box of one channel.
-struct Screen {
-    label: String,
-}
-
-impl Screen {
-    fn value(&self, cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> String {
-        settle(cx, window, |_| true);
-        cx.update_window(window, |_, window, _| {
-            window
-                .find_by_label(&self.label)
-                .value()
-                .unwrap_or_default()
-                .to_owned()
-        })
-        .unwrap()
-    }
-
-    /// Waits for the box to empty, which it does once the deployment takes the message.
-    fn wait_empty(&self, cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-        settle(cx, window, |window| {
-            window
-                .find_by_label(&self.label)
-                .value()
-                .is_none_or(str::is_empty)
-        });
-    }
-}
-
 /// Whether the line above the box names `name` as typing.
 fn typing_line(window: &mut Window, name: &str) -> bool {
     window
         .find_all_by_role(Role::Label)
         .iter()
         .any(|line| line.label().is_some_and(|said| said.contains(name)))
-}
-
-fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
-    cx.update_window(window, |_, window, cx| window.press(key, cx))
-        .unwrap();
-}
-
-/// Types `text` where the focus is, a key at a time. Each is its own update, as each is from the
-/// platform, so the box is told of each edit before the next: what an emoticon becomes depends on
-/// the one character just typed.
-fn input(cx: &mut HeadlessAppContext, window: AnyWindowHandle, text: &str) {
-    for character in text.chars() {
-        cx.update_window(window, |_, window, cx| {
-            window.input(&character.to_string(), cx)
-        })
-        .unwrap();
-    }
-}
-
-/// Pastes `text` where the focus is: one edit, as long text reaches the box.
-fn paste(cx: &mut HeadlessAppContext, window: AnyWindowHandle, text: &str) {
-    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned())));
-    press(cx, window, "ctrl-v");
-}
-
-/// Empties the box labelled `label`, focusing it first: opening a channel leaves the focus where
-/// it was, as the TypeScript client does.
-fn clear(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    click_label(cx, window, label);
-    press(cx, window, "ctrl-a");
-    press(cx, window, "backspace");
 }

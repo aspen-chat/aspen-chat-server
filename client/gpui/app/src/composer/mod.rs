@@ -8,7 +8,8 @@
 //! the box makes itself (a pick, an emoticon becoming its emoji) are written to `written` first
 //! and then to the input, whose change then finds nothing new. What is written is kept as a
 //! draft per account and channel (`Drafts`), noted on every change and kept a moment later and
-//! when the box goes. Others hear the caller is typing as the text changes, and that they
+//! when the box goes. Words after `@` and `:` complete to tags and emoji in one list
+//! (`completions`). Others hear the caller is typing as the text changes, and that they
 //! stopped once it is empty, sent, or the box goes; a draft the box opens with is not typing.
 //! Sending posts the text as the server reads it (picks as references, an emoticon left at its
 //! end as its emoji), with the files in the tray above the box (`attaching`), and empties the box
@@ -16,11 +17,16 @@
 //! gives way to a note saying so; the typing line stays.
 
 mod attaching;
+mod completions;
 mod describe;
+mod emoji_completion;
 mod emoticons;
 mod held;
+mod keyboard;
 mod mana;
 mod reply_bar;
+mod scheduled;
+mod scheduling;
 mod tagging;
 mod typing;
 
@@ -41,6 +47,7 @@ use aspen_client_io::Io;
 use aspen_client_markup::reply_preview::encode_custom_emoji;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{ChannelId, CommunityId};
+use emoji_completion::EmojiCompleting;
 use emoticons::Emoticons;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
@@ -95,6 +102,10 @@ pub struct Composer {
     typed: String,
     emoticons: Emoticons,
     tagging: Tagging,
+    emoji_completing: EmojiCompleting,
+    keyboard: Option<keyboard::Keyboard>,
+    /// The list of what is scheduled here, while it is open, which follows the store.
+    scheduled_list: Option<WeakEntity<scheduled::ScheduledList>>,
     held: held::Rows,
     mana: mana::Bar,
     keep_soon: Option<Task<()>>,
@@ -200,6 +211,9 @@ impl Composer {
             error: None,
             failures_seen,
             tagging: Tagging::default(),
+            emoji_completing: EmojiCompleting::default(),
+            keyboard: None,
+            scheduled_list: None,
             held: held::Rows::default(),
             mana: mana::Bar::default(),
             keep_soon: None,
@@ -229,6 +243,11 @@ impl Composer {
         }
         if topics.contains(&Topic::Uploads) {
             self.uploads_changed(cx);
+        }
+        if topics.contains(&Topic::Scheduled(self.channel))
+            && let Some(list) = self.scheduled_list.as_ref().and_then(WeakEntity::upgrade)
+        {
+            list.update(cx, |_, cx| cx.notify());
         }
         cx.notify();
     }
@@ -386,15 +405,10 @@ impl Composer {
     /// community's.
     fn encoded(&self, store: &RecordStore) -> String {
         let custom: Vec<(String, String)> = self
-            .community(store)
-            .map(|community| {
-                store
-                    .custom_emoji(community)
-                    .into_iter()
-                    .map(|emoji| (emoji.name.clone(), emoji.id.0.to_string()))
-                    .collect()
-            })
-            .unwrap_or_default();
+            .custom_emoji(store)
+            .into_iter()
+            .map(|emoji| (emoji.name.clone(), emoji.id.0.to_string()))
+            .collect();
         encode_picked(
             &trim_picked(&if self.converts() {
                 self.emoticons.outgoing(&self.written)
@@ -428,6 +442,14 @@ impl Composer {
             self.send_waiting = true;
             return;
         }
+        // A time held schedules the message, files and all, rather than sending it now.
+        let when = match self.scheduled_for {
+            Some(at) => match self.schedule_request(content.clone(), at, cx) {
+                Some(when) => Some(when),
+                None => return,
+            },
+            None => None,
+        };
         self.sending = true;
         self.error = None;
         cx.notify();
@@ -461,12 +483,16 @@ impl Composer {
                     break;
                 }
             }
-            let sent = match sent {
-                Ok(()) => sync
+            let sent = match (sent, when) {
+                (Ok(()), None) => sync
                     .send_message(channel, content, attachments, reply)
                     .await
                     .map(|_| ()),
-                Err(error) => Err(error),
+                (Ok(()), Some((content, send_at))) => sync
+                    .schedule_message(channel, content, attachments, send_at, reply)
+                    .await
+                    .map(|_| ()),
+                (Err(error), _) => Err(error),
             };
             let _ = composer.update_in(cx, |composer, window, cx| {
                 composer.sending = false;
@@ -491,6 +517,7 @@ impl Composer {
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.tagging.reset();
+        self.emoji_completing.reset();
         self.emoticons.clear();
         self.reply = None;
         self.echo = false;
@@ -504,10 +531,14 @@ impl Composer {
         self.sync.stop_typing(self.channel);
     }
 
-    /// Escape in the box closes the completions first, and then stops replying; whether it was
-    /// taken.
-    fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Escape in the box closes the completions first, then puts the emoji keyboard away, and
+    /// then stops replying; whether it was taken.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.dismiss_completions(cx) {
+            return true;
+        }
+        if self.keyboard_open() {
+            self.close_keyboard(window, cx);
             return true;
         }
         if self.reply.take().is_some() {
@@ -598,19 +629,26 @@ impl Composer {
             .into_any_element()
     }
 
-    /// The Send button: a paper plane, pointing the way the text runs.
+    /// The Send button: a paper plane, pointing the way the text runs, or while a time is held,
+    /// Schedule, with a clock.
     fn send_button(&self, can_send: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let right_to_left = i18n::shown().direction == Direction::RightToLeft;
-        let plane = Glyph::new(Icon::PaperPlaneRight).when(right_to_left, |plane| {
-            plane.transform(Transformation::scale(size(-1., 1.)))
-        });
+        let (icon, label) = match self.scheduled_for {
+            None => (
+                Glyph::new(Icon::PaperPlaneRight).when(right_to_left, |plane| {
+                    plane.transform(Transformation::scale(size(-1., 1.)))
+                }),
+                tr::send(),
+            ),
+            Some(_) => (Glyph::new(Icon::Clock), tr::scheduled::schedule()),
+        };
         Button::new("send")
             .primary()
             .size(CONTROL)
             .flex_none()
-            .icon(plane)
-            .accessibility_label(tr::send())
-            .tooltip(tr::send())
+            .icon(icon)
+            .accessibility_label(label.clone())
+            .tooltip(label)
             .disabled(!can_send)
             .on_click(cx.listener(|composer, _, window, cx| composer.send(window, cx)))
     }
@@ -626,14 +664,24 @@ fn failures(store: &RecordStore, channel: ChannelId) -> usize {
 }
 
 impl Render for Composer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sync = self.sync.clone();
         let store = sync.store();
         let typing_line = self.typing_line(&store, cx);
         if !self.may_post(&store) {
+            // What was scheduled here while the caller could post is still theirs to delete.
+            let strip = self.scheduled_strip(&store, cx).map(|strip| {
+                div()
+                    .px_4()
+                    .py_3()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(strip)
+            });
             drop(store);
             return v_flex()
                 .child(typing_line)
+                .children(strip)
                 .child(
                     div()
                         .px_4()
@@ -657,18 +705,24 @@ impl Render for Composer {
             && (!self.written.text.trim().is_empty() || self.has_files_to_send())
             && !matches!(note, LengthNote::Over { .. });
         let reply_bar = self.reply_bar(&store, cx);
-        let attach_button = self.attach_button(&store, cx);
+        let schedule_bar = self.schedule_bar(cx);
+        let tools = if crate::layout::medium_window(window) {
+            self.tool_buttons(cx)
+        } else {
+            vec![self.tools_menu()]
+        };
         let held = self.held_rows(&store, cx);
-        let completions = self.completions(&store);
+        let strip = self.scheduled_strip(&store, cx);
+        let offered = self.offered(&store);
         drop(store);
-        let suggestions = completions
+        let suggestions = offered
             .as_ref()
-            .map(|completions| self.suggestion_list(completions, cx));
-        let announcement = completions
+            .map(|offered| self.suggestion_list(offered, cx));
+        let announcement = offered
             .as_ref()
-            .map(|completions| tr::tagging::suggestions_announcement(completions.shown.len()))
+            .map(completions::Offered::announcement)
             .unwrap_or_default();
-        let open = completions.is_some();
+        let open = offered.is_some();
         let empty = self.written.text.is_empty() && !self.input.read(cx).is_composing();
         let tray = self.tray(cx);
         let paste = self.this.clone();
@@ -678,8 +732,10 @@ impl Render for Composer {
             .pt(FORM_PAD_TOP)
             .pb(FORM_PAD_BOTTOM)
             .gap_2()
+            .children(strip)
             .children(held)
             .children(reply_bar)
+            .children(schedule_bar)
             .children(self.error.clone().map(|error| {
                 div()
                     .id("composer-failed")
@@ -694,9 +750,7 @@ impl Render for Composer {
                 h_flex()
                     .items_end()
                     .gap_2()
-                    // The Attach a file button is an element of its own in the row; a narrow
-                    // screen's menu of the row's controls offers `Composer::pick_files` too.
-                    .children(attach_button)
+                    .children(tools)
                     .child(
                         div()
                             .id("message-box")
@@ -727,8 +781,8 @@ impl Render for Composer {
                                     }
                                 },
                             ))
-                            .capture_action(cx.listener(|composer, _: &Escape, _, cx| {
-                                if composer.escape(cx) {
+                            .capture_action(cx.listener(|composer, _: &Escape, window, cx| {
+                                if composer.escape(window, cx) {
                                     cx.stop_propagation();
                                 }
                             }))
@@ -753,7 +807,7 @@ impl Render for Composer {
                             .children(suggestions)
                             .child(
                                 div()
-                                    .id("tagging-status")
+                                    .id("completion-status")
                                     .role(Role::Status)
                                     .absolute()
                                     .size_0()
@@ -791,12 +845,15 @@ impl Render for Composer {
                                 )
                             }),
                     )
+                    .child(self.smiley_button(cx))
                     .child(self.send_button(can_send, cx)),
             )
             .children(Self::length_note(note, cx));
+        // The keyboard is beside the form, not in it, so Enter in its search reaches no box.
         v_flex()
             .child(typing_line)
             .child(form)
+            .children(self.keyboard_panel(window, cx))
             // The gallery lies over the whole window, drawn after everything else.
             .children(self.gallery.clone().map(|gallery| {
                 deferred(anchored().position(point(px(0.), px(0.))).child(gallery)).with_priority(1)

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import spec from "../../../../../../spec/schedule_time_vectors.json";
 import {
   localDateTime,
   quickTimes,
@@ -63,5 +64,30 @@ describe("timeProblem", () => {
 
   it("refuses nothing before the deployment's bounds are known", () => {
     expect(timeProblem(new Date(now.getTime() - 1), now, undefined)).toBeNull();
+  });
+});
+
+/** `text`, a date and time written `YYYY-MM-DDTHH:MM:SS`, on the reader's clock. */
+function local(text: string): Date {
+  const [date = "", time = ""] = text.split("T");
+  const [year = 0, month = 1, day = 1] = date.split("-").map(Number);
+  const [hour = 0, minute = 0, second = 0] = time.split(":").map(Number);
+  return new Date(year, month - 1, day, hour, minute, second);
+}
+
+describe("the shared vectors", () => {
+  it.each(spec.quickTimes)("quickTimes: $name", ({ now, times }) => {
+    expect(quickTimes(local(now))).toEqual(
+      times.map(([key, at]) => ({ key, at: local(at ?? "") })),
+    );
+  });
+
+  it.each(spec.timeProblem)("timeProblem: $name", ({ aheadMs, bounds, problem }) => {
+    const now = new Date(2026, 10, 5, 12, 0, 0);
+    const known =
+      bounds === null
+        ? undefined
+        : { scheduledMinAheadSeconds: bounds[0] ?? 0, scheduledMaxAheadSeconds: bounds[1] ?? 0 };
+    expect(timeProblem(new Date(now.getTime() + aheadMs), now, known)?.kind ?? null).toBe(problem);
   });
 });

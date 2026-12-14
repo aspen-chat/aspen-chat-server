@@ -1,7 +1,8 @@
-//! The shared vectors in `spec/markup/`, `spec/spoiler_vectors.json`, and
-//! `spec/reply_preview_vectors.json`, which the TypeScript client runs too
-//! (`markupVectors.test.ts`, `maskSpoilers.test.ts`, `replyPreview.test.ts`), so the two read
-//! every message alike. Each file's `description` says what its cases hold.
+//! The shared vectors in `spec/markup/`, `spec/spoiler_vectors.json`,
+//! `spec/reply_preview_vectors.json`, and `spec/emoji_completion_vectors.json`'s `queryAt`,
+//! which the TypeScript client runs too (`markupVectors.test.ts`, `maskSpoilers.test.ts`,
+//! `replyPreview.test.ts`, `emojiCompletionVectors.test.ts`), so the two read every message
+//! alike. Each file's `description` says what its cases hold.
 
 use aspen_client_markup::links::{SelfLinkTarget, SelfRoute};
 use aspen_client_markup::reply_preview::{REPLY_PREVIEW_MAX_CHARS, reply_preview};
@@ -367,4 +368,21 @@ fn reply_lines_are_what_the_vectors_say() {
         }
     }
     report(failures, cases.len());
+}
+
+#[test]
+fn colon_words_are_where_the_emoji_vectors_say() {
+    let file = spec("emoji_completion_vectors.json");
+    for case in file["queryAt"].as_array().expect("queryAt") {
+        let (before, after) = (string(&case["before"]), string(&case["after"]));
+        let text = format!("{before}{after}");
+        let found = aspen_client_markup::custom_emoji::query_at(&text, before.len())
+            .map(|query| json!({"lead": &text[..query.start], "query": query.query}));
+        assert_eq!(
+            found.unwrap_or(Value::Null),
+            case["found"],
+            "{}",
+            case["name"]
+        );
+    }
 }
