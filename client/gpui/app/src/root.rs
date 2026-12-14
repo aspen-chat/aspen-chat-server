@@ -1,6 +1,7 @@
 use crate::home::Home;
 use crate::saved::Saved;
 use crate::sign_in::{SignIn, SignedIn};
+use crate::theme::{self, Choices, Look};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{self, Client, SessionVault, Spawn, VaultBackend, VaultOpening};
 use aspen_client_io::{Io, Profile};
@@ -19,6 +20,8 @@ pub struct Root {
     /// Set once the saved sign-ins are open, or the app goes on without them.
     saved: Option<Saved>,
     screen: Screen,
+    /// Redraws in the scheme the system turns to, while the reader follows the system's.
+    _appearance: Subscription,
 }
 
 enum Screen {
@@ -41,11 +44,17 @@ enum Screen {
 
 impl Root {
     pub fn new(io: Io, profile: Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        theme::apply(Choices::stored(&*profile.storage), window.appearance(), cx);
+        let appearance = cx.observe_window_appearance(window, |_, window, cx| {
+            let choices = cx.global::<Look>().choices;
+            theme::apply(choices, window.appearance(), cx);
+        });
         let mut root = Root {
             io,
             profile,
             saved: None,
             screen: Screen::Refused { unreadable: false },
+            _appearance: appearance,
         };
         match root.profile.vault.clone() {
             Some(backend) => root.open(backend, window, cx),

@@ -7,5 +7,6 @@ mod home;
 mod root;
 mod saved;
 mod sign_in;
+pub mod theme;
 
 pub use root::Root;
