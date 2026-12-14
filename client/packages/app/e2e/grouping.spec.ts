@@ -11,16 +11,32 @@ import { message } from "./world/fixtures";
 /** A link long enough to wrap over several lines, whose last line leaves room after it. */
 const longLink = "https://example.com/" + "segment/".repeat(30) + "?query=" + "abc".repeat(30);
 
+/**
+ * When the newest message of the history was sent: now, unless the history would then reach
+ * back past midnight, where a new day starts every group anew; then just before midnight.
+ */
+const newest = (() => {
+  const now = new Date();
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  return now.getTime() - 48 * 60_000 > midnight ? now.getTime() : midnight - 60_000;
+})();
+
+/** Message `n` by `author`, sent `minutes` before the newest. */
+const sent = (n: number, author: string, content: string, minutes: number) =>
+  message(n, author, content, 0, {
+    timestamp: new Date(newest - minutes * 60_000).toISOString(),
+  });
+
 const history = [
-  message(311, bob, `A very long URL: ${longLink}`, 0),
-  message(310, bob, "Back again after forty minutes.", 1),
-  message(309, me, "Third of mine.", 41),
-  message(308, me, "Second of mine.", 42),
-  message(307, me, "My first.", 43),
-  message(306, bob, "Four.", 44),
-  message(305, bob, "Three.", 45),
-  message(304, bob, "Two.", 46),
-  message(303, bob, "One.", 47),
+  sent(311, bob, `A very long URL: ${longLink}`, 0),
+  sent(310, bob, "Back again after forty minutes.", 1),
+  sent(309, me, "Third of mine.", 41),
+  sent(308, me, "Second of mine.", 42),
+  sent(307, me, "My first.", 43),
+  sent(306, bob, "Four.", 44),
+  sent(305, bob, "Three.", 45),
+  sent(304, bob, "Two.", 46),
+  sent(303, bob, "One.", 47),
 ];
 
 async function serveHistory(page: Page) {
