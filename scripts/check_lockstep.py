@@ -881,6 +881,9 @@ def diesel_cli() -> None:
 # --- limits-enforced --------------------------------------------------------------------------
 
 LIMITS_SOURCE = REPO / "server" / "wire" / "src" / "limits.rs"
+# Writes the limits into the OpenAPI document's request schemas; it reads the fields but enforces
+# none, so its reading is not counted.
+LIMITS_DOCUMENTED = REPO / "server" / "api" / "src" / "schema" / "limits.rs"
 LIMITS_STRUCT = re.compile(r"^pub struct Limits \{\n(.*?)^\}$", re.MULTILINE | re.DOTALL)
 LIMITS_FIELD = re.compile(r"^    pub (\w+): u32,$")
 
@@ -901,7 +904,7 @@ def limits_enforced() -> None:
         if field is None:
             raise Unreadable(f"{named(LIMITS_SOURCE)}: cannot read `{stripped}` as a field of `Limits`")
         fields.append(field.group(1))
-    read_lines = [line for source in rust_sources() if source != LIMITS_SOURCE
+    read_lines = [line for source in rust_sources() if source not in (LIMITS_SOURCE, LIMITS_DOCUMENTED)
                   for line in outside_tests(read(source))]
     findings = [
         f"{named(LIMITS_SOURCE)}: `LIMITS.{field}` is served to clients but read nowhere: make the constant "

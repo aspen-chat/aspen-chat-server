@@ -1,89 +1,82 @@
 //! The input limits the server enforces, written into `openapi.yaml` as schema keywords
 //! (`maxLength`, `minLength`, `maxItems`, `minItems`) on the request bodies' properties, with
-//! their values read from the constants the enforcement reads, so the two cannot differ.
+//! their values read from the registry of limits (`app::limits::LIMITS`) that the enforcement
+//! and `GET /deployment`'s `limits` read, so the three cannot differ.
 //!
 //! Each entry names a request schema and a property of it. JSON Schema counts a string's length
-//! in Unicode code points, as the constants listed here do (`str::chars`), so only limits
-//! counted in characters or items are listed; a limit in bytes is said in its field's prose. A
+//! in Unicode code points, as the registry's characters are, so only limits counted in
+//! characters or items are listed; a limit in bytes is said in its field's prose. A
 //! name the server trims is counted after trimming, so the keyword is the bound on what a
 //! client means to send. A test holds that every entry lands on a property of the right kind.
 
-use aspen_app as app;
+use aspen_app::limits::LIMITS;
 use utoipa::openapi::{OpenApi, RefOr, Schema};
 
 /// A limit on one property's value.
 #[derive(Debug, Clone, Copy)]
 enum Limit {
     /// A string of `min` to `max` characters.
-    Chars { min: usize, max: usize },
+    Chars { min: u32, max: u32 },
     /// A list of `min` to `max` items.
-    Items { min: usize, max: usize },
+    Items { min: u32, max: u32 },
 }
 
-const fn chars(max: usize) -> Limit {
+const fn chars(max: u32) -> Limit {
     Limit::Chars { min: 0, max }
 }
 
-const fn items(max: usize) -> Limit {
+const fn items(max: u32) -> Limit {
     Limit::Items { min: 0, max }
 }
 
 /// Every request property with a limit: schema name, property name (as on the wire), limit.
-const LIMITS: &[(&str, &str, Limit)] = &[
-    (
-        "UserCreateRequest",
-        "name",
-        chars(app::user::USERNAME_MAX_LENGTH),
-    ),
+const PROPERTY_LIMITS: &[(&str, &str, Limit)] = &[
+    ("UserCreateRequest", "name", chars(LIMITS.username_chars)),
     (
         "UserCreateRequest",
         "displayName",
-        chars(app::user::DISPLAY_NAME_MAX_CHARS),
+        chars(LIMITS.display_name_chars),
     ),
     (
         "UserUpdateRequest",
         "displayName",
-        chars(app::user::DISPLAY_NAME_MAX_CHARS),
+        chars(LIMITS.display_name_chars),
     ),
     (
         "UserCreateRequest",
         "pronouns",
-        chars(app::user::PRONOUNS_MAX_CHARS),
+        chars(LIMITS.pronouns_chars),
     ),
     (
         "UserUpdateRequest",
         "pronouns",
-        chars(app::user::PRONOUNS_MAX_CHARS),
+        chars(LIMITS.pronouns_chars),
     ),
-    ("UserCreateRequest", "bio", chars(app::user::BIO_MAX_CHARS)),
-    ("UserUpdateRequest", "bio", chars(app::user::BIO_MAX_CHARS)),
-    ("CustomStatus", "text", chars(app::user::STATUS_MAX_CHARS)),
-    (
-        "BotCreateRequest",
-        "name",
-        chars(app::user::USERNAME_MAX_LENGTH),
-    ),
+    ("UserCreateRequest", "bio", chars(LIMITS.bio_chars)),
+    ("UserUpdateRequest", "bio", chars(LIMITS.bio_chars)),
+    ("CustomStatus", "text", chars(LIMITS.status_chars)),
+    ("BotCreateRequest", "name", chars(LIMITS.username_chars)),
     (
         "BotCreateRequest",
         "displayName",
-        chars(app::user::DISPLAY_NAME_MAX_CHARS),
+        chars(LIMITS.display_name_chars),
     ),
     (
         "IdentityProviderAccountRequest",
         "name",
-        chars(app::user::USERNAME_MAX_LENGTH),
+        chars(LIMITS.username_chars),
     ),
     (
         "UserCommunityUpdateRequest",
         "nickname",
-        chars(app::user::DISPLAY_NAME_MAX_CHARS),
+        chars(LIMITS.display_name_chars),
     ),
     (
         "CommunityCreateRequest",
         "name",
         Limit::Chars {
             min: 1,
-            max: app::community::MAX_NAME_CHARS,
+            max: LIMITS.name_chars,
         },
     ),
     (
@@ -91,7 +84,7 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "name",
         Limit::Chars {
             min: 1,
-            max: app::community::MAX_NAME_CHARS,
+            max: LIMITS.name_chars,
         },
     ),
     (
@@ -99,7 +92,7 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "name",
         Limit::Chars {
             min: 1,
-            max: app::community::MAX_NAME_CHARS,
+            max: LIMITS.name_chars,
         },
     ),
     (
@@ -107,25 +100,17 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "name",
         Limit::Chars {
             min: 1,
-            max: app::community::MAX_NAME_CHARS,
+            max: LIMITS.name_chars,
         },
     ),
-    (
-        "ChannelCreateRequest",
-        "name",
-        chars(app::community::MAX_NAME_CHARS),
-    ),
-    (
-        "ChannelUpdateRequest",
-        "name",
-        chars(app::community::MAX_NAME_CHARS),
-    ),
+    ("ChannelCreateRequest", "name", chars(LIMITS.name_chars)),
+    ("ChannelUpdateRequest", "name", chars(LIMITS.name_chars)),
     (
         "RoleCreateRequest",
         "name",
         Limit::Chars {
             min: 1,
-            max: app::role::MAX_ROLE_NAME_CHARS,
+            max: LIMITS.role_name_chars,
         },
     ),
     (
@@ -133,7 +118,7 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "name",
         Limit::Chars {
             min: 1,
-            max: app::role::MAX_ROLE_NAME_CHARS,
+            max: LIMITS.role_name_chars,
         },
     ),
     (
@@ -141,7 +126,7 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "name",
         Limit::Chars {
             min: 1,
-            max: app::deployment_role::MAX_ROLE_NAME_CHARS,
+            max: LIMITS.deployment_role_name_chars,
         },
     ),
     (
@@ -149,59 +134,59 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "name",
         Limit::Chars {
             min: 1,
-            max: app::deployment_role::MAX_ROLE_NAME_CHARS,
+            max: LIMITS.deployment_role_name_chars,
         },
     ),
     (
         "CustomEmojiCreateRequest",
         "name",
         Limit::Chars {
-            min: app::custom_emoji::NAME_MIN_CHARS,
-            max: app::custom_emoji::NAME_MAX_CHARS,
+            min: LIMITS.custom_emoji_name_min_chars,
+            max: LIMITS.custom_emoji_name_max_chars,
         },
     ),
     (
         "CustomEmojiUpdateRequest",
         "name",
         Limit::Chars {
-            min: app::custom_emoji::NAME_MIN_CHARS,
-            max: app::custom_emoji::NAME_MAX_CHARS,
+            min: LIMITS.custom_emoji_name_min_chars,
+            max: LIMITS.custom_emoji_name_max_chars,
         },
     ),
     (
         "MessageCreateRequest",
         "content",
-        chars(app::message::MAX_CONTENT_CHARS),
+        chars(LIMITS.message_chars),
     ),
     (
         "MessageUpdateRequest",
         "content",
-        chars(app::message::MAX_CONTENT_CHARS),
+        chars(LIMITS.message_chars),
     ),
     (
         "MessageCreateRequest",
         "attachments",
-        items(app::message::MAX_ATTACHMENTS),
+        items(LIMITS.message_attachments),
     ),
     (
         "ScheduledMessageCreateRequest",
         "content",
-        chars(app::message::MAX_CONTENT_CHARS),
+        chars(LIMITS.message_chars),
     ),
     (
         "PollCreateRequest",
         "question",
         Limit::Chars {
             min: 1,
-            max: app::poll::MAX_QUESTION_CHARS,
+            max: LIMITS.poll_question_chars,
         },
     ),
     (
         "PollCreateRequest",
         "options",
         Limit::Items {
-            min: app::poll::MIN_OPTIONS,
-            max: app::poll::MAX_OPTIONS,
+            min: LIMITS.poll_min_options,
+            max: LIMITS.poll_max_options,
         },
     ),
     (
@@ -209,7 +194,7 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "label",
         Limit::Chars {
             min: 1,
-            max: app::poll::MAX_OPTION_CHARS,
+            max: LIMITS.poll_option_chars,
         },
     ),
     (
@@ -217,7 +202,7 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "label",
         Limit::Chars {
             min: 1,
-            max: app::poll::MAX_OPTION_CHARS,
+            max: LIMITS.poll_option_chars,
         },
     ),
     (
@@ -225,7 +210,7 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "name",
         Limit::Chars {
             min: 1,
-            max: app::report::CATEGORY_NAME_MAX_CHARS,
+            max: LIMITS.report_category_name_chars,
         },
     ),
     (
@@ -233,80 +218,72 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "name",
         Limit::Chars {
             min: 1,
-            max: app::report::CATEGORY_NAME_MAX_CHARS,
+            max: LIMITS.report_category_name_chars,
         },
     ),
     (
         "ReportCategoryCreateRequest",
         "description",
-        chars(app::report::CATEGORY_DESCRIPTION_MAX_CHARS),
+        chars(LIMITS.report_category_description_chars),
     ),
     (
         "ReportCategoryUpdateRequest",
         "description",
-        chars(app::report::CATEGORY_DESCRIPTION_MAX_CHARS),
+        chars(LIMITS.report_category_description_chars),
     ),
     (
         "MessageReportRequest",
         "explanation",
-        chars(app::report::EXPLANATION_MAX_CHARS),
+        chars(LIMITS.report_explanation_chars),
     ),
     (
         "ProfileReportRequest",
         "explanation",
-        chars(app::report::EXPLANATION_MAX_CHARS),
+        chars(LIMITS.report_explanation_chars),
     ),
     (
         "NicknameReportRequest",
         "explanation",
-        chars(app::report::EXPLANATION_MAX_CHARS),
+        chars(LIMITS.report_explanation_chars),
     ),
     (
         "AttachmentUpdateRequest",
         "description",
-        chars(app::attachment::DESCRIPTION_MAX_CHARS),
+        chars(LIMITS.attachment_description_chars),
     ),
     (
         "AttachmentUploadInitRequest",
         "description",
-        chars(app::attachment::DESCRIPTION_MAX_CHARS),
+        chars(LIMITS.attachment_description_chars),
     ),
     (
         "AttachmentUploadInitRequest",
         "fileName",
-        chars(app::attachment::MAX_FILE_NAME_CHARS),
+        chars(LIMITS.attachment_file_name_chars),
     ),
     (
         "CommunityBanRequest",
         "reason",
-        chars(app::ban::REASON_MAX_CHARS),
+        chars(LIMITS.ban_reason_chars),
     ),
-    (
-        "MemberBanRequest",
-        "reason",
-        chars(app::ban::REASON_MAX_CHARS),
-    ),
-    (
-        "UserBanRequest",
-        "reason",
-        chars(app::ban::REASON_MAX_CHARS),
-    ),
+    ("MemberBanRequest", "reason", chars(LIMITS.ban_reason_chars)),
+    ("UserBanRequest", "reason", chars(LIMITS.ban_reason_chars)),
     (
         "CommunityBulkBanRequest",
         "reason",
-        chars(app::ban::REASON_MAX_CHARS),
+        chars(LIMITS.ban_reason_chars),
     ),
     (
         "DeploymentBulkBanRequest",
         "reason",
-        chars(app::ban::REASON_MAX_CHARS),
+        chars(LIMITS.ban_reason_chars),
     ),
     (
         "CommunityBulkBanRequest",
         "users",
         Limit::Items {
             min: 1,
-            max: app::bulk_ban::MAX_ACCOUNTS,
+            max: LIMITS.bulk_ban_accounts,
         },
     ),
     (
@@ -314,7 +291,7 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "users",
         Limit::Items {
             min: 1,
-            max: app::bulk_ban::MAX_ACCOUNTS,
+            max: LIMITS.bulk_ban_accounts,
         },
     ),
     (
@@ -322,7 +299,7 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "subject",
         Limit::Chars {
             min: 1,
-            max: app::email::newsletter::SUBJECT_MAX_CHARS,
+            max: LIMITS.newsletter_subject_chars,
         },
     ),
     (
@@ -330,7 +307,7 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "subject",
         Limit::Chars {
             min: 1,
-            max: app::email::newsletter::SUBJECT_MAX_CHARS,
+            max: LIMITS.newsletter_subject_chars,
         },
     ),
     (
@@ -338,7 +315,7 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "body",
         Limit::Chars {
             min: 1,
-            max: app::email::newsletter::BODY_MAX_CHARS,
+            max: LIMITS.newsletter_body_chars,
         },
     ),
     (
@@ -346,50 +323,50 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "body",
         Limit::Chars {
             min: 1,
-            max: app::email::newsletter::BODY_MAX_CHARS,
+            max: LIMITS.newsletter_body_chars,
         },
     ),
     (
         "RegistrationInviteRequest",
         "note",
-        chars(app::registration_invite::MAX_NOTE_CHARS),
+        chars(LIMITS.registration_invite_note_chars),
     ),
     (
         "FederatedDeploymentCreateRequest",
         "note",
-        chars(app::federation::MAX_NOTE_CHARS),
+        chars(LIMITS.federation_note_chars),
     ),
     (
         "FederatedDeploymentUpdateRequest",
         "note",
-        chars(app::federation::MAX_NOTE_CHARS),
+        chars(LIMITS.federation_note_chars),
     ),
     (
         "PasskeyCeremonyRequest",
         "name",
-        chars(app::passkey::MAX_NAME_CHARS),
+        chars(LIMITS.passkey_name_chars),
     ),
     (
         "PasskeyUpdateRequest",
         "name",
-        chars(app::passkey::MAX_NAME_CHARS),
+        chars(LIMITS.passkey_name_chars),
     ),
     (
         "DeviceLinkRequest",
         "deviceName",
-        chars(app::device_link::MAX_DEVICE_NAME_CHARS),
+        chars(LIMITS.device_name_chars),
     ),
     (
         "DeviceLinkEntryRequest",
         "deviceName",
-        chars(app::device_link::MAX_DEVICE_NAME_CHARS),
+        chars(LIMITS.device_name_chars),
     ),
     (
         "IdentityProviderCreateRequest",
         "name",
         Limit::Chars {
             min: 1,
-            max: app::identity_provider::MAX_NAME_CHARS,
+            max: LIMITS.identity_provider_name_chars,
         },
     ),
     (
@@ -397,7 +374,7 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "name",
         Limit::Chars {
             min: 1,
-            max: app::identity_provider::MAX_NAME_CHARS,
+            max: LIMITS.identity_provider_name_chars,
         },
     ),
     (
@@ -405,30 +382,26 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "displayName",
         Limit::Chars {
             min: 1,
-            max: app::deployment_settings::DISPLAY_NAME_MAX_CHARS,
+            max: LIMITS.deployment_display_name_chars,
         },
     ),
     (
         "ReadStatesUpdate",
         "positions",
-        items(app::read_state::MAX_MARKED),
+        items(LIMITS.read_positions_per_request),
     ),
-    (
-        "CommandList",
-        "commands",
-        items(app::bot_command::MAX_COMMANDS),
-    ),
+    ("CommandList", "commands", items(LIMITS.bot_commands)),
     (
         "Command",
         "parameters",
-        items(app::bot_command::MAX_PARAMETERS),
+        items(LIMITS.bot_command_parameters),
     ),
     (
         "Command",
         "name",
         Limit::Chars {
             min: 1,
-            max: app::bot_command::MAX_NAME_CHARS,
+            max: LIMITS.bot_command_name_chars,
         },
     ),
     (
@@ -436,7 +409,7 @@ const LIMITS: &[(&str, &str, Limit)] = &[
         "name",
         Limit::Chars {
             min: 1,
-            max: app::bot_command::MAX_NAME_CHARS,
+            max: LIMITS.bot_command_name_chars,
         },
     ),
 ];
@@ -446,25 +419,25 @@ const LIMITS: &[(&str, &str, Limit)] = &[
 pub(crate) fn document_limits(openapi: &mut OpenApi) -> Vec<String> {
     let mut misses = Vec::new();
     let Some(components) = openapi.components.as_mut() else {
-        return LIMITS
+        return PROPERTY_LIMITS
             .iter()
             .map(|(schema, property, _)| format!("{schema}.{property}"))
             .collect();
     };
-    for &(schema, property, limit) in LIMITS {
+    for &(schema, property, limit) in PROPERTY_LIMITS {
         let target = match components.schemas.get_mut(schema) {
             Some(RefOr::T(Schema::Object(object))) => object.properties.get_mut(property),
             _ => None,
         };
         let applied = match (target, limit) {
             (Some(RefOr::T(Schema::Object(text))), Limit::Chars { min, max }) => {
-                text.max_length = Some(max);
-                text.min_length = (min > 0).then_some(min);
+                text.max_length = Some(max as usize);
+                text.min_length = (min > 0).then_some(min as usize);
                 true
             }
             (Some(RefOr::T(Schema::Array(list))), Limit::Items { min, max }) => {
-                list.max_items = Some(max);
-                list.min_items = (min > 0).then_some(min);
+                list.max_items = Some(max as usize);
+                list.min_items = (min > 0).then_some(min as usize);
                 true
             }
             _ => false,

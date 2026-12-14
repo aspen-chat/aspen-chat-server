@@ -158,8 +158,8 @@ Every property of every schema, in the OpenAPI document and the JSON Schemas, ha
 written for the people who call the API (`///`); pointers into the server's code go in `//` comments
 beside it, and `api::schema`'s `every_schema_property_is_described` fails on a property without one
 or a description that names server code. A request's limits are schema keywords (`maxLength`,
-`maxItems`, and their minimums), set from the constants the server enforces by
-`api::schema::limits`.
+`maxItems`, and their minimums), set by `api::schema::limits` from the registry of limits the server
+enforces and `GET /deployment` serves (`aspen_wire::limits::LIMITS`).
 
 ## Absence means something
 
