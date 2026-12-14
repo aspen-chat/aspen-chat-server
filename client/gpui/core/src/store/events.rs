@@ -1,0 +1,469 @@
+//! Applying the event stream's server events to what the store holds.
+
+use super::RecordStore;
+use super::topic::{Topic, Touched};
+use crate::notify_rules::is_dm;
+use aspen_client_api::{CategoryMute, ChannelMute, ReadState};
+use aspen_wire::channel::ChannelType;
+use aspen_wire::message_enum::server_event::{
+    CategoryEvent, CategoryOverrideEvent, ChannelEvent, ChannelOverrideEvent, CommunityEvent,
+    CustomEmojiEvent, MessageEvent, ReactEvent, RoleEvent, ServerEvent, UserCommunityEvent,
+    UserEvent,
+};
+use aspen_wire::message_enum::{CategoryOverride, ChannelOverride};
+use aspen_wire::permissions::Permissions;
+
+impl RecordStore {
+    /// Applies one event from the stream. Every event is decided by name here: one this store
+    /// holds nothing of is said to be so.
+    pub fn apply_event(&mut self, event: ServerEvent) {
+        self.batch(|store| store.apply(event));
+    }
+
+    fn apply(&mut self, event: ServerEvent) {
+        match event {
+            ServerEvent::User(event) => self.apply_user(event),
+            ServerEvent::Community(event) => self.apply_community(event),
+            ServerEvent::CustomEmoji(event) => match event {
+                CustomEmojiEvent::Create(emoji) => self.put_custom_emoji(emoji),
+                update @ CustomEmojiEvent::Update { id, .. } => {
+                    if let Some(mut emoji) = self.custom_emoji.get(&id).cloned() {
+                        emoji.merge(update);
+                        self.put_custom_emoji(emoji);
+                    }
+                }
+                CustomEmojiEvent::Delete { id } => self.remove_custom_emoji(id),
+            },
+            ServerEvent::Role(event) => match event {
+                RoleEvent::Create(role) => self.put_role(role),
+                update @ RoleEvent::Update { id, .. } => {
+                    if let Some(mut role) = self.roles.get(&id).cloned() {
+                        role.merge(update);
+                        self.put_role(role);
+                    }
+                }
+                RoleEvent::Delete { id } => self.remove_role(id),
+            },
+            ServerEvent::ChannelOverride(event) => match event {
+                ChannelOverrideEvent::Create(o) => self.put_channel_override(o),
+                update @ ChannelOverrideEvent::Update { channel, role, .. } => {
+                    let mut o = self
+                        .channel_overrides
+                        .get(&(channel, role))
+                        .cloned()
+                        .unwrap_or(ChannelOverride {
+                            channel,
+                            role,
+                            allow: Vec::new(),
+                            deny: Vec::new(),
+                        });
+                    o.merge(update);
+                    self.put_channel_override(o);
+                }
+                ChannelOverrideEvent::Delete { channel, role } => {
+                    self.remove_channel_override(channel, role)
+                }
+            },
+            ServerEvent::CategoryOverride(event) => match event {
+                CategoryOverrideEvent::Create(o) => self.put_category_override(o),
+                update @ CategoryOverrideEvent::Update { category, role, .. } => {
+                    let mut o = self
+                        .category_overrides
+                        .get(&(category, role))
+                        .cloned()
+                        .unwrap_or(CategoryOverride {
+                            category,
+                            role,
+                            allow: Vec::new(),
+                            deny: Vec::new(),
+                        });
+                    o.merge(update);
+                    self.put_category_override(o);
+                }
+                CategoryOverrideEvent::Delete { category, role } => {
+                    self.remove_category_override(category, role)
+                }
+            },
+            ServerEvent::UserCommunity(event) => self.apply_membership(event),
+            ServerEvent::Channel(event) => self.apply_channel(event),
+            ServerEvent::Category(event) => {
+                let id = match &event {
+                    CategoryEvent::Create(category) => category.id,
+                    CategoryEvent::Update { id, .. } | CategoryEvent::Delete { id } => *id,
+                };
+                self.touch_record(Touched::Category(id));
+                match event {
+                    CategoryEvent::Create(category) => self.put_category(category),
+                    update @ CategoryEvent::Update { .. } => {
+                        if let Some(mut category) = self.categories.get(&id).cloned() {
+                            category.merge(update);
+                            self.put_category(category);
+                        }
+                    }
+                    CategoryEvent::Delete { .. } => self.remove_category(id),
+                }
+            }
+            ServerEvent::Message(event) => self.apply_message(event),
+            ServerEvent::React(event) => match event {
+                // Phase B ports the caller's frequent emoji, which their own reactions make
+                // stale.
+                ReactEvent::Create(react) => {
+                    self.apply_reaction(react.message_id, react.emoji, react.user_id, true)
+                }
+                ReactEvent::Delete {
+                    message_id,
+                    emoji,
+                    user_id,
+                } => self.apply_reaction(message_id, emoji, user_id, false),
+            },
+            ServerEvent::DeploymentAccessChanged { permissions } => {
+                self.put_deployment_permissions(&permissions)
+            }
+            ServerEvent::ReportsChanged { case: _, open } => {
+                self.open_reports = Some(open);
+                self.reports_changes += 1;
+                self.touch(Topic::Reports);
+            }
+            ServerEvent::EmailAccountChanged { .. } => {
+                // The address stays out of the stream; whoever shows it reads it again.
+                self.email_changes += 1;
+                self.touch(Topic::Email);
+            }
+            ServerEvent::SecurityChanged { .. } => {
+                // What changed stays out of the stream; whoever shows the settings reads them
+                // again.
+                self.security_changes += 1;
+                self.touch(Topic::Security);
+            }
+            ServerEvent::AccountBanned { .. } => {
+                // The stream closes after this, and the sign-in with it; nothing here to keep.
+            }
+            ServerEvent::UserBlockChanged { user, blocked } => {
+                self.put_blocked(user, blocked);
+            }
+            ServerEvent::CategoryCollapseChanged {
+                categories,
+                collapsed,
+            } => {
+                for category in categories {
+                    self.set_collapsed(category, collapsed);
+                }
+            }
+            ServerEvent::NotificationSettingChanged {
+                community,
+                category,
+                channel,
+                level,
+            } => self.put_notification_setting(community, category, channel, level),
+            ServerEvent::ChannelMuteChanged {
+                channel,
+                muted,
+                until,
+            } => match muted {
+                None => self.remove_mute(channel),
+                Some(muted) => self.put_mute(ChannelMute {
+                    channel,
+                    muted,
+                    until,
+                }),
+            },
+            ServerEvent::CategoryMuteChanged {
+                category,
+                muted,
+                until,
+            } => {
+                if muted {
+                    self.put_category_mute(CategoryMute { category, until });
+                } else {
+                    self.remove_category_mute(category);
+                }
+            }
+            ServerEvent::ThreadFollowChanged { thread, following } => {
+                self.set_following(thread, following)
+            }
+            ServerEvent::ChannelRead { channel, last_read } => {
+                let thread = self.thread_reads.contains_key(&channel)
+                    || self
+                        .channels
+                        .get(&channel)
+                        .is_some_and(|held| held.ty == ChannelType::Thread);
+                if thread {
+                    self.move_thread_read(channel, last_read);
+                } else if let Some(state) = self.read_states.get(&channel)
+                    && last_read > state.last_read
+                {
+                    let mut state = state.clone();
+                    state.last_read = last_read;
+                    self.touch_record(Touched::Read(channel));
+                    self.store_read_state(state);
+                }
+            }
+            ServerEvent::ChannelMarkedUnread {
+                channel,
+                last_read,
+                last_message,
+                mentions,
+            } => {
+                self.touch_record(Touched::Read(channel));
+                self.put_unread_mark(ReadState {
+                    channel,
+                    last_read,
+                    last_message,
+                    mentions: i32::try_from(mentions).unwrap_or(i32::MAX),
+                });
+            }
+            ServerEvent::AttachmentPreviewed {
+                attachment,
+                message: _,
+                preview,
+            } => {
+                if let Some(held) = self.attachments.get_mut(&attachment) {
+                    held.preview = Some(preview);
+                    self.touch(Topic::Attachment(attachment));
+                }
+            }
+            ServerEvent::AttachmentChanged {
+                attachment,
+                message: _,
+                description,
+                spoiler,
+            } => {
+                if let Some(held) = self.attachments.get_mut(&attachment) {
+                    held.description = description;
+                    held.spoiler = spoiler;
+                    self.touch(Topic::Attachment(attachment));
+                }
+            }
+            // Phase B ports these: invites, polls and votes, pins, calls and rings, bans and
+            // server mutes, annotations, community plugins, held and scheduled messages, bulk
+            // bans, saves, the caller's chosen presence, and the commands bots offer.
+            ServerEvent::Invite(_)
+            | ServerEvent::Poll(_)
+            | ServerEvent::PollVotesChanged { .. }
+            | ServerEvent::Pin(_)
+            | ServerEvent::VoiceSession(_)
+            | ServerEvent::VoiceParticipant(_)
+            | ServerEvent::VoiceRing(_)
+            | ServerEvent::VoiceSpeaking { .. }
+            | ServerEvent::CommunityBan(_)
+            | ServerEvent::VoiceMute(_)
+            | ServerEvent::MessageAnnotation(_)
+            | ServerEvent::UserAnnotation(_)
+            | ServerEvent::CommunityPlugin(_)
+            | ServerEvent::HeldMessagePosted { .. }
+            | ServerEvent::HeldMessageCancelled { .. }
+            | ServerEvent::HeldMessageChanged { .. }
+            | ServerEvent::HeldMessageFailed { .. }
+            | ServerEvent::ScheduledMessageChanged { .. }
+            | ServerEvent::BulkBanChanged { .. }
+            | ServerEvent::SavedMessageChanged { .. }
+            | ServerEvent::PresenceOverrideChanged { .. }
+            | ServerEvent::BotCommandsChanged { .. } => {}
+            ServerEvent::VoiceSessionEnded { .. } => {
+                // The reason is for whoever was in the call; the session's own delete follows.
+            }
+            ServerEvent::BotCommandInvoked { .. } => {
+                // A bot's own stream hears of invocations; there is nothing here to keep.
+            }
+            ServerEvent::PluginEvent { .. } => {
+                // A plugin's own events are for views of its own, which this client does not
+                // run.
+            }
+            ServerEvent::CommunityResync { .. }
+            | ServerEvent::UserResync { .. }
+            | ServerEvent::UserPreferencesChanged { .. }
+            | ServerEvent::ForeignDeploymentsChanged { .. }
+            | ServerEvent::ForeignDmJoined { .. }
+            | ServerEvent::PluginNotice { .. } => {
+                // Whoever reads the stream acts on these itself: it reads again, or tells the
+                // app.
+            }
+            ServerEvent::SignInsEnded { .. } => {
+                // The stream closes after it, and the session's end is told from there.
+            }
+        }
+    }
+
+    fn apply_user(&mut self, event: UserEvent) {
+        let id = match &event {
+            UserEvent::Create(user) => user.id,
+            UserEvent::Update { id, .. } | UserEvent::Delete { id } => *id,
+        };
+        self.touch_record(Touched::User(id));
+        match event {
+            UserEvent::Create(user) => self.put_user(user),
+            update @ UserEvent::Update { .. } => {
+                if let Some(mut user) = self.users.get(&id).cloned() {
+                    user.merge(update);
+                    self.put_user(user);
+                }
+            }
+            UserEvent::Delete { .. } => self.remove_user(id),
+        }
+    }
+
+    fn apply_community(&mut self, event: CommunityEvent) {
+        let id = match &event {
+            CommunityEvent::Create(community) => community.id,
+            CommunityEvent::Update { id, .. } | CommunityEvent::Delete { id } => *id,
+        };
+        self.touch_record(Touched::Community(id));
+        match event {
+            CommunityEvent::Create(community) => self.put_community(community),
+            update @ CommunityEvent::Update { .. } => {
+                if let Some(mut community) = self.communities.get(&id).cloned() {
+                    community.merge(update);
+                    self.put_community(community);
+                }
+            }
+            CommunityEvent::Delete { .. } => self.remove_community(id),
+        }
+    }
+
+    fn apply_membership(&mut self, event: UserCommunityEvent) {
+        let (community, user) = match &event {
+            UserCommunityEvent::Create(membership) => (membership.community, membership.user),
+            UserCommunityEvent::Update {
+                community, user, ..
+            }
+            | UserCommunityEvent::Delete { community, user } => (*community, *user),
+        };
+        let mine = Some(user) == self.my_user_id;
+        self.touch_record(Touched::Member(community, user));
+        match event {
+            UserCommunityEvent::Create(membership) => {
+                self.add_member(community, user);
+                self.set_member_roles(community, user, Some(membership.roles));
+                self.set_nickname(community, user, membership.nickname);
+                if mine {
+                    self.my_communities.insert(community);
+                    if let Some(sort_index) = membership.sort_index {
+                        self.set_my_order(community, sort_index);
+                    }
+                    self.touch(Topic::Communities);
+                }
+            }
+            UserCommunityEvent::Update {
+                sort_index,
+                nickname,
+                roles,
+                ..
+            } => {
+                if mine && let Some(Some(sort_index)) = sort_index {
+                    self.set_my_order(community, sort_index);
+                }
+                if let Some(roles) = roles {
+                    self.set_member_roles(community, user, Some(roles));
+                }
+                if let Some(nickname) = nickname {
+                    self.set_nickname(community, user, nickname);
+                }
+            }
+            UserCommunityEvent::Delete { .. } => {
+                self.remove_member(community, user);
+                self.set_member_roles(community, user, None);
+                self.set_nickname(community, user, None);
+                // Leaving, being removed, or being banned takes the whole community away:
+                // nothing of it reaches the caller any more, so nothing held of it stays.
+                if mine {
+                    self.remove_community(community);
+                }
+            }
+        }
+    }
+
+    fn apply_channel(&mut self, event: ChannelEvent) {
+        let id = match &event {
+            ChannelEvent::Create(channel) => channel.id,
+            ChannelEvent::Update { id, .. } | ChannelEvent::Delete { id } => *id,
+        };
+        self.touch_record(Touched::Channel(id));
+        match event {
+            ChannelEvent::Create(channel) => self.put_channel(channel),
+            update @ ChannelEvent::Update { .. } => {
+                let Some(mut channel) = self.channels.get(&id).cloned() else {
+                    return;
+                };
+                let moved = matches!(
+                    update,
+                    ChannelEvent::Update {
+                        parent_category: Some(_),
+                        ..
+                    }
+                );
+                channel.merge(update);
+                // A DM whose recipients no longer include the caller is one they left.
+                let left = is_dm(&channel)
+                    && self
+                        .my_user_id
+                        .is_some_and(|me| !channel.recipients.contains(&me));
+                if left {
+                    self.remove_channel(id);
+                    return;
+                }
+                let community = channel.community;
+                self.put_channel(channel);
+                // A move into another category may hide it: the server tells those who could
+                // view it before the move, and then nothing more.
+                if moved
+                    && let Some(community) = community
+                    && self.decided(community)
+                    && !self.channel_access(id).contains(Permissions::VIEW_CHANNEL)
+                {
+                    self.remove_channel(id);
+                }
+            }
+            ChannelEvent::Delete { .. } => self.remove_channel(id),
+        }
+    }
+
+    fn apply_message(&mut self, event: MessageEvent) {
+        let id = match &event {
+            MessageEvent::Create(message) => message.id,
+            MessageEvent::Update { id, .. } | MessageEvent::Delete { id } => *id,
+        };
+        self.touch_record(Touched::Message(id));
+        match event {
+            MessageEvent::Create(message) => {
+                if !self.messages.contains_key(&id) {
+                    self.note_arrival(id);
+                }
+                let channel = message.channel_id;
+                self.put_message(message.clone());
+                if !self.append_to_window(id, channel) {
+                    self.note_loose(id);
+                }
+                self.note_dm_activity(channel, id);
+                self.note_new_message(&message);
+                // Phase B ports who is typing, which a message posted ends for its author.
+            }
+            update @ MessageEvent::Update { .. } => {
+                let Some(mut message) = self.messages.get(&id).cloned() else {
+                    return;
+                };
+                let tags_changed = matches!(
+                    update,
+                    MessageEvent::Update {
+                        mentions: Some(_),
+                        ..
+                    }
+                );
+                message.merge(update);
+                self.put_message(message.clone());
+                if tags_changed {
+                    self.recount_unread(&message, false);
+                }
+            }
+            MessageEvent::Delete { .. } => {
+                let message = self.messages.get(&id).cloned();
+                if message.is_some() {
+                    self.note_departure(id);
+                }
+                self.remove_message(id);
+                if let Some(message) = message {
+                    self.recount_unread(&message, true);
+                }
+            }
+        }
+    }
+}

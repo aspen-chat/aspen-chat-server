@@ -1,0 +1,364 @@
+{
+  "cases": [
+    {
+      "name": "a refusal is told on its record's topic and forgotten when the record arrives",
+      "steps": [
+        {
+          "markMissing": {
+            "kind": "user",
+            "id": "11111111-1111-7111-8111-000000000005"
+          }
+        },
+        {
+          "expectTouched": [
+            {
+              "user": "11111111-1111-7111-8111-000000000005"
+            }
+          ]
+        },
+        {
+          "expect": {
+            "query": "missing",
+            "args": [
+              "user",
+              "11111111-1111-7111-8111-000000000005"
+            ],
+            "is": true
+          }
+        },
+        {
+          "expect": {
+            "query": "missing",
+            "args": [
+              "channel",
+              "11111111-1111-7111-8111-000000000005"
+            ],
+            "is": false
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "users": [
+                {
+                  "$user": {
+                    "id": "11111111-1111-7111-8111-000000000005",
+                    "name": "user5"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "missing",
+            "args": [
+              "user",
+              "11111111-1111-7111-8111-000000000005"
+            ],
+            "is": false
+          }
+        },
+        {
+          "expect": {
+            "query": "user",
+            "args": [
+              "11111111-1111-7111-8111-000000000005"
+            ],
+            "has": {
+              "id": "11111111-1111-7111-8111-000000000005",
+              "name": "user5"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "forgetting refusals tells each record's topic",
+      "steps": [
+        {
+          "markMissing": {
+            "kind": "channel",
+            "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000003"
+          }
+        },
+        {
+          "markMissing": {
+            "kind": "message",
+            "id": "01900000-0000-7000-8000-000000000004"
+          }
+        },
+        {
+          "forgetRefusals": {}
+        },
+        {
+          "expectTouched": [
+            {
+              "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000003"
+            },
+            {
+              "message": "01900000-0000-7000-8000-000000000004"
+            }
+          ]
+        },
+        {
+          "expect": {
+            "query": "missing",
+            "args": [
+              "channel",
+              "aaaaaaaa-aaaa-7aaa-8aaa-000000000003"
+            ],
+            "is": false
+          }
+        },
+        {
+          "expect": {
+            "query": "missing",
+            "args": [
+              "message",
+              "01900000-0000-7000-8000-000000000004"
+            ],
+            "is": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "deployment permissions are held as the server says",
+      "steps": [
+        {
+          "setDeploymentPermissions": {
+            "permissions": [
+              "viewDashboard"
+            ]
+          }
+        },
+        {
+          "expectTouched": [
+            "admin"
+          ]
+        },
+        {
+          "expect": {
+            "query": "deploymentPermissions",
+            "is": [
+              "viewDashboard"
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "moderator",
+            "is": false
+          }
+        },
+        {
+          "setDeploymentPermissions": {
+            "permissions": [
+              "viewDashboard",
+              "moderateCommunities"
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "moderator",
+            "is": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "reports and their changes are counted",
+      "steps": [
+        {
+          "expect": {
+            "query": "openReports",
+            "is": null
+          }
+        },
+        {
+          "setOpenReports": {
+            "open": 3
+          }
+        },
+        {
+          "expectTouched": [
+            "reports"
+          ]
+        },
+        {
+          "expect": {
+            "query": "openReports",
+            "is": 3
+          }
+        },
+        {
+          "expect": {
+            "query": "reportsChanges",
+            "is": 1
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "reportsChanged",
+            "case": "5e5e5e5e-5e5e-75e5-85e5-000000000001",
+            "open": 2
+          }
+        },
+        {
+          "expectTouched": [
+            "reports"
+          ]
+        },
+        {
+          "expect": {
+            "query": "openReports",
+            "is": 2
+          }
+        },
+        {
+          "expect": {
+            "query": "reportsChanges",
+            "is": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "email and security changes are counted",
+      "steps": [
+        {
+          "event": {
+            "serverEvent": "emailAccountChanged",
+            "user": "11111111-1111-7111-8111-000000000001",
+            "unverified": false
+          }
+        },
+        {
+          "expectTouched": [
+            "email"
+          ]
+        },
+        {
+          "expect": {
+            "query": "emailChanges",
+            "is": 1
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "securityChanged",
+            "user": "11111111-1111-7111-8111-000000000001"
+          }
+        },
+        {
+          "expectTouched": [
+            "security"
+          ]
+        },
+        {
+          "expect": {
+            "query": "securityChanges",
+            "is": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "clearing forgets everything and tells what is shown",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {
+              "$user": {
+                "id": "11111111-1111-7111-8111-000000000001",
+                "name": "me"
+              }
+            },
+            "communities": [
+              {
+                "$community": {
+                  "id": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                }
+              }
+            ],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": [
+                      "viewChannel",
+                      "sendMessages"
+                    ]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "subscribe": "communities"
+        },
+        {
+          "subscribe": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+          }
+        },
+        {
+          "clear": {}
+        },
+        {
+          "expect": {
+            "query": "communities",
+            "is": []
+          }
+        },
+        {
+          "expect": {
+            "query": "channel",
+            "args": [
+              "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+            ],
+            "is": null
+          }
+        },
+        {
+          "expect": {
+            "query": "me",
+            "is": null
+          }
+        },
+        {
+          "expect": {
+            "query": "myUserId",
+            "is": null
+          }
+        }
+      ]
+    }
+  ]
+}

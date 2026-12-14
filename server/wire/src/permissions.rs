@@ -325,3 +325,34 @@ fn apply(roles: &[RoleGrant], permissions: Permissions, overrides: &[Override]) 
         );
     (permissions & !(deny & Permissions::CHANNEL)) | (allow & Permissions::CHANNEL)
 }
+
+impl From<&crate::message_enum::Role> for RoleGrant {
+    fn from(role: &crate::message_enum::Role) -> Self {
+        RoleGrant {
+            id: role.id,
+            position: role.position,
+            permissions: from_names(&role.permissions),
+            everyone: role.everyone,
+        }
+    }
+}
+
+impl From<&crate::message_enum::ChannelOverride> for Override {
+    fn from(o: &crate::message_enum::ChannelOverride) -> Self {
+        Override {
+            role: o.role,
+            allow: from_names(&o.allow),
+            deny: from_names(&o.deny),
+        }
+    }
+}
+
+impl From<&crate::message_enum::CategoryOverride> for Override {
+    fn from(o: &crate::message_enum::CategoryOverride) -> Self {
+        Override {
+            role: o.role,
+            allow: from_names(&o.allow),
+            deny: from_names(&o.deny),
+        }
+    }
+}

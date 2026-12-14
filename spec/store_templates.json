@@ -1,0 +1,120 @@
+{
+  "user": {
+    "id": "11111111-1111-7111-8111-000000000001",
+    "onlineStatus": "online",
+    "bot": false,
+    "system": false,
+    "botOwner": null,
+    "botPublic": false,
+    "homeDomain": null,
+    "homeId": null,
+    "nameHue": null,
+    "plugin": null,
+    "publicEmail": null,
+    "icon": null,
+    "displayName": null,
+    "pronouns": null,
+    "bio": null,
+    "status": null,
+    "name": "someone"
+  },
+  "community": {
+    "id": "cccccccc-cccc-7ccc-8ccc-000000000001",
+    "owner": null,
+    "small": false,
+    "name": "Community",
+    "icon": null,
+    "defaultChannel": null,
+    "suppressJoinMessages": false
+  },
+  "channel": {
+    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+    "parentChannel": null,
+    "starterMessage": null,
+    "replyCount": 0,
+    "lastReplyAt": null,
+    "recipients": [],
+    "parentCategory": null,
+    "name": "general",
+    "sortIndex": 0,
+    "manaRecharge": null,
+    "manaMax": null,
+    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+    "ty": "text",
+    "pluginType": null
+  },
+  "category": {
+    "id": "cacacaca-caca-7aca-8aca-000000000001",
+    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+    "name": "Category",
+    "sortIndex": 0
+  },
+  "role": {
+    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+    "position": 0,
+    "everyone": true,
+    "bot": null,
+    "name": "everyone",
+    "permissions": ["viewChannel", "sendMessages"],
+    "hue": null,
+    "hoist": false
+  },
+  "membership": {
+    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+    "user": "11111111-1111-7111-8111-000000000001",
+    "roles": [],
+    "sortIndex": null,
+    "nickname": null
+  },
+  "message": {
+    "id": "01900000-0000-7000-8000-000000000001",
+    "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+    "author": "11111111-1111-7111-8111-000000000002",
+    "timestamp": "2026-01-01T00:00:00Z",
+    "editedAt": null,
+    "linkPreviews": [],
+    "kind": "standard",
+    "notifies": true,
+    "poll": null,
+    "thread": null,
+    "echoOf": null,
+    "echo": null,
+    "mentions": { "users": [], "roles": [], "everyone": false },
+    "callSeconds": null,
+    "commandBot": null,
+    "linkedMessages": [],
+    "warning": null,
+    "growth": null,
+    "alteredBy": [],
+    "card": null,
+    "content": "hello",
+    "attachments": [],
+    "replyTo": null
+  },
+  "attachment": {
+    "id": "abababab-abab-7bab-8bab-000000000001",
+    "fileName": "picture.png",
+    "mimeType": "image/png",
+    "downloadUrl": "https://files.example.com/picture.png",
+    "width": null,
+    "height": null,
+    "preview": null,
+    "inline": false,
+    "description": null,
+    "spoiler": false
+  },
+  "readState": {
+    "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+    "lastRead": "01900000-0000-7000-8000-000000000001",
+    "lastMessage": null,
+    "mentions": 0
+  },
+  "customEmoji": {
+    "id": "e0e0e0e0-e0e0-7e0e-8e0e-000000000001",
+    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+    "createdBy": null,
+    "name": "wave",
+    "icon": "1c0e1c0e-1c0e-71c0-81c0-000000000001"
+  }
+}
