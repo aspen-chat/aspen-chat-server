@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// The longest a document may be, in characters; the column's check holds it too.
-pub const MAX_CHARS: usize = 65_536;
+pub const MAX_CHARS: usize = aspen_wire::limits::LIMITS.deployment_document_chars as usize;
 
 /// Which document.
 #[derive(

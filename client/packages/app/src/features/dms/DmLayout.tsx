@@ -27,7 +27,6 @@ import { ChannelMenu, ChannelMenuButton } from "@/features/channels/ChannelMenu"
 import { useContextMenu } from "@/features/layout/contextMenuState";
 import { MuteBell } from "@/features/channels/MuteBell";
 import { Avatar } from "@/features/communities/Avatar";
-import { MAX_DM_PEOPLE } from "@/features/dms/DmHeader";
 import { PeoplePicker } from "@/features/dms/PeoplePicker";
 import { otherRecipients } from "@/features/dms/dmName";
 import { useDmTitle } from "@/features/dms/useDmTitle";
@@ -37,6 +36,7 @@ import { unreadMarkClass } from "@/features/channels/ChannelSidebar";
 import { RadioMark, choiceClass } from "@/features/layout/choices";
 import { ProfilePopover } from "@/features/users/ProfileCard";
 import { displayNameOf } from "@/features/users/profile";
+import { useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 import { useOnePane } from "@/features/layout/useMediaQuery";
@@ -80,6 +80,7 @@ interface DmEntry {
 
 function DmSidebar({ current }: { current: string | undefined }) {
   const m = useMessages();
+  const limits = useLimits();
   const headingId = useId();
   const domain = useDomain();
   const navigate = useNavigate();
@@ -118,7 +119,8 @@ function DmSidebar({ current }: { current: string | undefined }) {
           confirmLabel={m.dms.start}
           pendingLabel={m.dms.starting}
           exclude={[]}
-          max={MAX_DM_PEOPLE - 1}
+          // Nobody is chosen before the deployment says how many a group DM holds.
+          max={Math.max(0, (limits?.dmRecipients ?? 0) - 1)}
           {...(host === undefined ? {} : { source: host })}
           above={
             sources.length > 1 && host !== undefined ? (

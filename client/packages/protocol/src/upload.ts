@@ -20,9 +20,6 @@ export interface UploadTarget {
   readonly uploadFetch: typeof globalThis.fetch;
 }
 
-/** The longest description an attachment may have, in characters, as the server bounds it. */
-export const ATTACHMENT_DESCRIPTION_MAX_CHARS = 1500;
-
 /**
  * A change to an attachment not yet sent, as a merge patch: what it shows, in its uploader's
  * words (`null`, or nothing but space, clears it), and whether readers' apps cover it as a

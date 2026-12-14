@@ -24,9 +24,9 @@ use diesel_async::{AsyncConnection, RunQueryDsl};
 use pulldown_cmark::{CowStr, Event};
 
 /// The longest subject, in characters.
-pub const SUBJECT_MAX_CHARS: usize = 200;
+pub const SUBJECT_MAX_CHARS: usize = aspen_wire::limits::LIMITS.newsletter_subject_chars as usize;
 /// The longest body, in characters.
-pub const BODY_MAX_CHARS: usize = 100_000;
+pub const BODY_MAX_CHARS: usize = aspen_wire::limits::LIMITS.newsletter_body_chars as usize;
 /// How many subscribers' mail one step of queueing a post writes.
 const QUEUE_BATCH: i64 = 1000;
 

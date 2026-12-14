@@ -15,6 +15,7 @@ import {
 } from "@/features/auth/styles";
 import { ChoiceCheckbox } from "@/features/layout/choices";
 import { LoadingLabel } from "@/features/layout/Skeleton";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { settingAnchor, type SettingId } from "@/features/settings-search/anchor";
 
@@ -39,9 +40,6 @@ type Count =
   | "manaMax"
   | "manaAttachmentCost";
 type StreamSize = "eventStreamMib" | "voiceReportStreamMib";
-
-/** The least a stream may be set to hold, in MiB, as the server checks. */
-const MIN_STREAM_MIB = 16;
 
 /**
  * The deployment's policies, for holders of Manage deployment settings: whether registering
@@ -76,6 +74,7 @@ export function DeploymentSettingsSection() {
  */
 function PoliciesForm({ initial }: { initial: DeploymentSettings }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const [saved, setSaved] = useState(initial);
   const [draft, setDraft] = useState(initial);
@@ -145,7 +144,7 @@ function PoliciesForm({ initial }: { initial: DeploymentSettings }) {
       onChange={(value) => {
         set(key, Number.isNaN(value) ? null : value);
       }}
-      minValue={MIN_STREAM_MIB}
+      {...limitProp("minValue", limits?.natsStreamMinMib)}
       maxValue={MAX_COUNT}
       formatOptions={{ maximumFractionDigits: 0 }}
       className={fieldClass}

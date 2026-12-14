@@ -10,7 +10,7 @@ import { useCallback, useState } from "react";
 import { Button, FieldError, Form, Input, Label, Text, TextField } from "react-aria-components";
 import { useAspenClient } from "@/api/context";
 import { useMe } from "@/api/hooks";
-import { PASSWORD_MIN_LENGTH } from "@/features/auth/password";
+import { passwordHint, shortPassword } from "@/features/auth/password";
 import { OtherDeviceSignIn } from "@/features/auth/OtherDeviceSignIn";
 import { useSignalAcceptedPasskeys } from "@/features/auth/passkeySignals";
 import { detectShell } from "@/config";
@@ -25,6 +25,7 @@ import {
 import { planeClass, secondaryButtonClass } from "@/features/invites/dialog";
 import { formString } from "@/forms";
 import { useUnsavedChanges } from "@/features/layout/unsavedChanges";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { useDateFormat } from "@/i18n/format";
 import { format } from "@/i18n/messages";
@@ -186,6 +187,7 @@ function SectionHeading({ id, children }: { id: string; children: string }) {
  */
 function PasswordSection({ hasPassword, onSet }: { hasPassword: boolean; onSet: () => void }) {
   const m = useMessages();
+  const limits = useLimits();
   const client = useAspenClient();
   const withReauth = useReauth();
   const me = useMe();
@@ -215,8 +217,9 @@ function PasswordSection({ hasPassword, onSet }: { hasPassword: boolean; onSet: 
     const password = formString(data, "newPassword");
     const confirm = formString(data, "confirmPassword");
     setErrors({});
-    if (password.length < PASSWORD_MIN_LENGTH) {
-      setErrors({ password: m.passwordHint });
+    const short = shortPassword(m, password, limits);
+    if (short !== null) {
+      setErrors({ password: short });
       return;
     }
     if (password !== confirm) {
@@ -335,7 +338,7 @@ function PasswordSection({ hasPassword, onSet }: { hasPassword: boolean; onSet: 
             <Input className={inputClass} />
             {errors.password === undefined ? (
               <Text slot="description" className={hintClass}>
-                {m.passwordHint}
+                {passwordHint(m, limits)}
               </Text>
             ) : (
               <FieldError className="text-sm text-danger">{errors.password}</FieldError>
@@ -525,6 +528,7 @@ function PasskeySection({
   change: Change;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   const client = useAspenClient();
   const withReauth = useReauth();
   const [pending, setPending] = useState(false);
@@ -571,7 +575,11 @@ function PasskeySection({
         >
           {/* The name shrinks to leave the button room, down to a width that still reads, and
               the button wraps below it on a screen narrower than that. */}
-          <TextField name="name" maxLength={64} className={fieldClass + " min-w-40 flex-1"}>
+          <TextField
+            name="name"
+            {...limitProp("maxLength", limits?.passkeyNameChars)}
+            className={fieldClass + " min-w-40 flex-1"}
+          >
             <Label className={labelClass}>{m.security.passkeyNameLabel}</Label>
             <Input
               className={inputClass + " w-full min-w-0"}
@@ -599,6 +607,7 @@ function PasskeySection({
 function PasskeyRow({ passkey, change }: { passkey: Passkey; change: Change }) {
   const dateFormat = useDateFormat(DATE);
   const m = useMessages();
+  const limits = useLimits();
   const client = useAspenClient();
   const withReauth = useReauth();
   const [renaming, setRenaming] = useState(false);
@@ -632,7 +641,7 @@ function PasskeyRow({ passkey, change }: { passkey: Passkey; change: Change }) {
             name="name"
             defaultValue={passkey.name}
             onChange={setDraft}
-            maxLength={64}
+            {...limitProp("maxLength", limits?.passkeyNameChars)}
             autoFocus
             aria-label={m.security.passkeyNameLabel}
             className={fieldClass + " flex-1"}

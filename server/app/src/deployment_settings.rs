@@ -39,7 +39,8 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 /// The longest a deployment's display name may be, in characters.
-pub const DISPLAY_NAME_MAX_CHARS: usize = 64;
+pub const DISPLAY_NAME_MAX_CHARS: usize =
+    aspen_wire::limits::LIMITS.deployment_display_name_chars as usize;
 
 /// What the deployment is called where it has not said: by the system account, and to
 /// authenticator apps and passkey prompts.

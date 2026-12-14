@@ -45,7 +45,8 @@ impl From<DeploymentRoleRow> for aspen_wire::message_enum::DeploymentRole {
 }
 
 /// The longest a deployment role's name may be, in characters.
-pub const MAX_ROLE_NAME_CHARS: usize = 64;
+pub const MAX_ROLE_NAME_CHARS: usize =
+    aspen_wire::limits::LIMITS.deployment_role_name_chars as usize;
 
 async fn load_roles(conn: &mut AsyncPgConnection) -> crate::Result<Vec<DeploymentRoleRow>> {
     Ok(deployment_role::table

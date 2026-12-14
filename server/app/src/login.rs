@@ -25,10 +25,10 @@ use serde::{Deserialize, Serialize};
 
 const REFRESH_TOKEN_LIFETIME: Duration = Duration::weeks(52);
 const SESSION_TOKEN_LIFETIME: Duration = Duration::hours(3);
-pub const PASSWORD_MIN_LENGTH: usize = 8;
+pub const PASSWORD_MIN_LENGTH: usize = aspen_wire::limits::LIMITS.password_min_bytes as usize;
 /// The longest password, in bytes of UTF-8, that may be set. Far beyond any passphrase, and it
 /// bounds what each password's work reads.
-pub const PASSWORD_MAX_BYTES: usize = 1024;
+pub const PASSWORD_MAX_BYTES: usize = aspen_wire::limits::LIMITS.password_max_bytes as usize;
 
 /// Whether `password` may be set as a new password: the rule registration, changing a password,
 /// and resetting one share.

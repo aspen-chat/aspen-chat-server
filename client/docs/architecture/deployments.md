@@ -104,6 +104,22 @@ wrong clock stays dropped until the next read. New code that compares a time the
 now reads `clock.at` or `clock.now`, not `Date.now()`. Times this device stamped itself (a file
 offer's expiry, a mana level's receipt, who is typing) stay on its own clock.
 
+### Each deployment's limits
+
+What a request may carry (a message's length, a name's, a poll's answers, how many read positions
+one request moves) is the deployment's to say, since each runs its own version: `GET /deployment`
+answers it as `limits` (`Limits`), and the client keeps no copy of its own.
+
+- `AspenClient` keeps the limits its last read of the profile gave (`knownLimits`), and `limits()`
+  reads the profile when it has none. `AspenSync` reads the profile with every bootstrap, so a
+  deployment upgraded while the app was away is held to its new limits from its next one.
+- The sync's own requests read them there: `markManyRead`, the presence reads and watch list, and
+  the reads around a message.
+- Forms read them with `useLimits` (`features/auth/deploymentProfile.ts`): the profile the component
+  read, or else the client's. Until they are known, a form holds back nothing the server would
+  refuse (a field has no `maxLength`, a hint naming a bound is not shown), and whatever needs a
+  count to act on waits (attaching files, adding a poll's answers or a group DM's people).
+
 ## Scopes
 
 `AspenClientContext` and `AspenSyncContext` are the deployment being shown. Every component that

@@ -56,7 +56,7 @@ const CEREMONY_LIFETIME_SECONDS: i64 = 5 * 60;
 /// How long a finished handoff waits for the app to claim it.
 const CLAIM_LIFETIME_SECONDS: i64 = 2 * 60;
 /// The longest passkey name kept.
-pub const MAX_NAME_CHARS: usize = 64;
+pub const MAX_NAME_CHARS: usize = aspen_wire::limits::LIMITS.passkey_name_chars as usize;
 
 /// The package of the official Android app.
 pub const OFFICIAL_ANDROID_PACKAGE: &str = "com.aspen_chat.client";

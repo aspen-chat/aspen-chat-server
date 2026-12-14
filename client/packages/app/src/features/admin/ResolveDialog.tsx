@@ -29,11 +29,9 @@ import { ChoiceCheckbox } from "@/features/layout/choices";
 import { DialogHeading } from "@/features/layout/DialogHeading";
 import { toast } from "@/features/layout/toast";
 import { PROFILE_ASPECTS } from "@/features/users/profileAspects";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
-
-/** The longest warning the server takes, in characters. */
-const WARNING_MAX = 2000;
 
 /**
  * What a reviewer does about an open case, any of: a warning in their own words, sent from
@@ -62,6 +60,7 @@ export function ResolveDialog({
   onResolved: () => void;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const mayBan = useDeploymentCan("banUsers");
   const mayRemove = useDeploymentCan("removeContent");
@@ -138,7 +137,7 @@ export function ResolveDialog({
               <TextField
                 value={warning}
                 onChange={setWarning}
-                maxLength={WARNING_MAX}
+                {...limitProp("maxLength", limits?.reportWarningChars)}
                 isRequired
                 className={fieldClass + " ms-6"}
               >

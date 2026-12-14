@@ -37,13 +37,10 @@ import {
 } from "@/features/invites/dialog";
 import { DialogHeading } from "@/features/layout/DialogHeading";
 import { LoadingLabel } from "@/features/layout/Skeleton";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { useDateFormat } from "@/i18n/format";
 import { format } from "@/i18n/messages";
-
-/** The longest subject and body the server takes, in characters. */
-const SUBJECT_MAX = 200;
-const BODY_MAX = 100_000;
 
 /**
  * The deployment's newsletter, for holders of Send newsletters: the posts, newest first, drafts
@@ -206,6 +203,7 @@ function PostEditor({
   onClose: () => void;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const sent = post?.sentAt != null;
   const [subject, setSubject] = useState(post?.subject ?? "");
@@ -267,7 +265,7 @@ function PostEditor({
           onChange={setSubject}
           isRequired
           isReadOnly={sent}
-          maxLength={SUBJECT_MAX}
+          {...limitProp("maxLength", limits?.newsletterSubjectChars)}
           className={fieldClass}
         >
           <Label className={labelClass}>{m.email.postSubject}</Label>
@@ -279,7 +277,7 @@ function PostEditor({
           onChange={setBody}
           isRequired
           isReadOnly={sent}
-          maxLength={BODY_MAX}
+          {...limitProp("maxLength", limits?.newsletterBodyChars)}
           className={fieldClass}
         >
           <Label className={labelClass}>{m.email.postBody}</Label>

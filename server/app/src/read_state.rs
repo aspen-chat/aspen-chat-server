@@ -407,7 +407,7 @@ pub async fn mark_unread(
 
 /// The most positions one request may move ([`mark_many_read`]), and so the most `channelRead`
 /// events one publishes.
-pub const MAX_MARKED: usize = 100;
+pub const MAX_MARKED: usize = aspen_wire::limits::LIMITS.read_positions_per_request as usize;
 
 /// A channel, DM, or thread, and a message of it its reader has seen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -12,6 +12,7 @@ import {
 } from "react-aria-components";
 import { fieldClass, hintClass, inputClass, labelClass } from "@/features/auth/styles";
 import { optionClass, selectButtonClass, selectPopoverClass } from "@/features/invites/dialog";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { DELETE_WINDOWS, DURATIONS, type BanChoice } from "@/features/community-settings/banChoice";
 
@@ -34,6 +35,7 @@ export function BanFields({
   deleteLabel: string;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   return (
     <>
       <TextField
@@ -41,7 +43,7 @@ export function BanFields({
         onChange={(reason) => {
           onChange({ ...value, reason });
         }}
-        maxLength={512}
+        {...limitProp("maxLength", limits?.banReasonChars)}
         className={fieldClass}
       >
         <Label className={labelClass}>{m.members.banReasonLabel}</Label>

@@ -386,7 +386,7 @@ pub async fn read_community_channels(
 }
 
 /// Upper bound on the number of messages a single read returns.
-pub const MAX_MESSAGES_QUERIED: u32 = 200;
+pub const MAX_MESSAGES_QUERIED: u32 = aspen_wire::limits::LIMITS.messages_per_read;
 
 /// Which slice of a channel's history to read. Message ids are UUIDv7 and therefore sort
 /// chronologically, so every window is a keyset range over the id column.

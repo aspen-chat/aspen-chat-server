@@ -46,15 +46,15 @@ use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use std::collections::HashMap;
 
-pub const MIN_OPTIONS: usize = 2;
-pub const MAX_OPTIONS: usize = 10;
-pub const MAX_QUESTION_CHARS: usize = 300;
-pub const MAX_OPTION_CHARS: usize = 100;
-pub const MIN_DURATION_SECONDS: u32 = 10;
-pub const MAX_DURATION_SECONDS: u32 = 4 * 7 * 24 * 60 * 60;
+pub const MIN_OPTIONS: usize = aspen_wire::limits::LIMITS.poll_min_options as usize;
+pub const MAX_OPTIONS: usize = aspen_wire::limits::LIMITS.poll_max_options as usize;
+pub const MAX_QUESTION_CHARS: usize = aspen_wire::limits::LIMITS.poll_question_chars as usize;
+pub const MAX_OPTION_CHARS: usize = aspen_wire::limits::LIMITS.poll_option_chars as usize;
+pub const MIN_DURATION_SECONDS: u32 = aspen_wire::limits::LIMITS.poll_min_duration_seconds;
+pub const MAX_DURATION_SECONDS: u32 = aspen_wire::limits::LIMITS.poll_max_duration_seconds;
 /// The most answers voters may add to one poll, removed ones included, since each keeps its
 /// index.
-pub const MAX_WRITE_INS: usize = 25;
+pub const MAX_WRITE_INS: usize = aspen_wire::limits::LIMITS.poll_write_ins as usize;
 
 #[derive(Debug, Clone, Queryable, Selectable, Insertable)]
 #[diesel(table_name = poll)]

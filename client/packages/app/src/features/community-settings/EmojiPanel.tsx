@@ -17,6 +17,7 @@ import {
   secondaryButtonClass,
 } from "@/features/invites/dialog";
 import { useUnsavedChanges } from "@/features/layout/unsavedChanges";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 import { settingAnchor } from "@/features/settings-search/anchor";
@@ -61,6 +62,7 @@ export function EmojiPanel({ communityId }: { communityId: string }) {
 /** The form that adds an emoji: a picture, scaled down where it can be, and a name. */
 function AddEmoji({ communityId }: { communityId: string }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const fileInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
@@ -75,7 +77,10 @@ function AddEmoji({ communityId }: { communityId: string }) {
     if (file === undefined) {
       return;
     }
-    const prepared = await prepareEmojiPicture(file);
+    if (limits === undefined) {
+      return;
+    }
+    const prepared = await prepareEmojiPicture(file, limits.customEmojiBytes);
     if ("problem" in prepared) {
       setProblem(pictureProblem(prepared.problem));
       return;
@@ -90,7 +95,7 @@ function AddEmoji({ communityId }: { communityId: string }) {
         file.name
           .replace(/\.[^.]*$/, "")
           .replace(/[\s:]+/g, "_")
-          .slice(0, 32),
+          .slice(0, limits.customEmojiNameMaxChars),
       );
     }
   }
@@ -172,7 +177,7 @@ function AddEmoji({ communityId }: { communityId: string }) {
         <TextField
           value={name}
           onChange={setName}
-          maxLength={32}
+          {...limitProp("maxLength", limits?.customEmojiNameMaxChars)}
           className={fieldClass + " w-56"}
           isRequired
         >
@@ -211,6 +216,7 @@ function EmojiRow({
   manage: boolean;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const [renaming, setRenaming] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -263,7 +269,7 @@ function EmojiRow({
         <TextField
           value={renaming}
           onChange={setRenaming}
-          maxLength={32}
+          {...limitProp("maxLength", limits?.customEmojiNameMaxChars)}
           aria-label={m.emojiPanel.nameLabel}
           autoFocus
           className="min-w-0 flex-1"

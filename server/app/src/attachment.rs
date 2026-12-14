@@ -127,7 +127,8 @@ pub fn picture_size(width: Option<u32>, height: Option<u32>) -> crate::Result<Op
 
 /// The longest description an attachment may have, in characters: a long paragraph, room for
 /// a chart or a screenshot of text to be told in full.
-pub const DESCRIPTION_MAX_CHARS: usize = 1500;
+pub const DESCRIPTION_MAX_CHARS: usize =
+    aspen_wire::limits::LIMITS.attachment_description_chars as usize;
 
 /// A description as an uploader gives it, with the space around it taken off; one with nothing
 /// else in it is no description.
@@ -149,7 +150,8 @@ pub fn description(raw: Option<String>) -> crate::Result<Option<String>> {
 }
 
 /// The longest name a file may be sent with, in characters.
-pub const MAX_FILE_NAME_CHARS: usize = 255;
+pub const MAX_FILE_NAME_CHARS: usize =
+    aspen_wire::limits::LIMITS.attachment_file_name_chars as usize;
 
 /// The longest type a file may be declared as, in bytes; a media type is ASCII (RFC 6838
 /// allows 127 characters for each half).

@@ -39,13 +39,8 @@ import { EmojiChoiceButton } from "@/features/emoji/EmojiPickerOverlay";
 import { DialogHeading } from "@/features/layout/DialogHeading";
 import { useUnsavedChanges } from "@/features/layout/unsavedChanges";
 import { UnsavedChangesGuard } from "@/features/layout/UnsavedChangesGuard";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
-
-/** Bounds mirrored from the server's `app::user`, so the form refuses what it would refuse. */
-const DISPLAY_NAME_MAX_CHARS = 32;
-const PRONOUNS_MAX_CHARS = 40;
-const BIO_MAX_CHARS = 1000;
-const STATUS_MAX_CHARS = 200;
 
 const iconButtonClass =
   "rounded-md border border-line p-1.5 text-ink-muted outline-none hover:bg-surface-hover hover:text-ink " +
@@ -93,6 +88,7 @@ export function EditProfileDialog({
 
 function ProfileEditor({ user, bot, close }: { user: User; bot: boolean; close: () => void }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const client = useAspenClient();
   const transport = usePasskeyTransport();
@@ -176,7 +172,7 @@ function ProfileEditor({ user, bot, close }: { user: User; bot: boolean; close: 
         onChange={(value) => {
           set("displayName", value);
         }}
-        maxLength={DISPLAY_NAME_MAX_CHARS}
+        {...limitProp("maxLength", limits?.displayNameChars)}
         autoFocus
         className={fieldClass}
       >
@@ -188,7 +184,7 @@ function ProfileEditor({ user, bot, close }: { user: User; bot: boolean; close: 
         onChange={(value) => {
           set("pronouns", value);
         }}
-        maxLength={PRONOUNS_MAX_CHARS}
+        {...limitProp("maxLength", limits?.pronounsChars)}
         className={fieldClass}
       >
         <Label className={labelClass}>{m.profile.pronouns}</Label>
@@ -210,7 +206,7 @@ function ProfileEditor({ user, bot, close }: { user: User; bot: boolean; close: 
             onChange={(value) => {
               set("statusText", value);
             }}
-            maxLength={STATUS_MAX_CHARS}
+            {...limitProp("maxLength", limits?.statusChars)}
             aria-labelledby="profile-status-label"
             className="flex-1"
           >
@@ -235,7 +231,7 @@ function ProfileEditor({ user, bot, close }: { user: User; bot: boolean; close: 
         onChange={(value) => {
           set("bio", value);
         }}
-        maxLength={BIO_MAX_CHARS}
+        {...limitProp("maxLength", limits?.bioChars)}
         className={fieldClass}
       >
         <Label className={labelClass}>{m.profile.bio}</Label>

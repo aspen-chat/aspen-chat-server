@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 /// The most providers a deployment offers at once.
 pub const MAX_PROVIDERS: i64 = 20;
 /// The longest name a provider's button shows.
-pub const MAX_NAME_CHARS: usize = 64;
+pub const MAX_NAME_CHARS: usize = aspen_wire::limits::LIMITS.identity_provider_name_chars as usize;
 /// The longest issuer, client id, or client secret kept, matching the table's checks.
 const MAX_SETTING_CHARS: usize = 1024;
 /// Where providers send the browser back with a code, under `public_url`, outside `/api/v1`.

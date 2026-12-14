@@ -20,15 +20,14 @@ use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 
 /// How long a name may be, in characters.
-pub const NAME_MIN_CHARS: usize = 2;
-pub const NAME_MAX_CHARS: usize = 32;
+pub const NAME_MIN_CHARS: usize = aspen_wire::limits::LIMITS.custom_emoji_name_min_chars as usize;
+pub const NAME_MAX_CHARS: usize = aspen_wire::limits::LIMITS.custom_emoji_name_max_chars as usize;
 
 /// The largest picture an emoji may be, in bytes, as small as it is shown.
-pub const MAX_BYTES: u64 = 256 * 1024;
+pub const MAX_BYTES: u64 = aspen_wire::limits::LIMITS.custom_emoji_bytes as u64;
 
-/// The most pixels an emoji's picture may have: 512 by 512, four times on a side what clients
-/// scale one to.
-pub const MAX_PIXELS: u64 = 512 * 512;
+/// The most pixels an emoji's picture may have, four times on a side what clients scale one to.
+pub const MAX_PIXELS: u64 = aspen_wire::limits::LIMITS.custom_emoji_pixels as u64;
 
 #[derive(Debug, Clone, Queryable, Selectable, Insertable)]
 #[diesel(table_name = custom_emoji)]

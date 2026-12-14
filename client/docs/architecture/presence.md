@@ -20,7 +20,8 @@ it watches as they happen.
 ### Watching
 
 `AspenSync` tells its event stream whose presence it shows with a `watchPresence` frame
-(`RecordStore.presenceWatchList`), at most `MAX_WATCHED_PRESENCE` (500), the most wanted first:
+(`RecordStore.presenceWatchList`), at most the deployment's `watchedPresence` (`Limits`, read with
+its profile), the most wanted first:
 
 1. the user, whose own status the user bar shows;
 2. everyone in a call;
@@ -41,7 +42,8 @@ it watches as they happen.
 ### Reading whole
 
 `AspenSync` also asks `GET /users/statuses` for `RecordStore.presenceCandidates()` (the user, the
-members shown for every community, and everyone in a call) in batches of `PRESENCE_BATCH`:
+members shown for every community, and everyone in a call) in batches of the deployment's
+`statusesPerRead`:
 
 1. on every connection, once `presenceWatching` says the server took up its first `watchPresence`,
    or when the sync goes live if later: the server tells changes from the take-up, so a change

@@ -56,7 +56,7 @@ use std::time::Duration;
 use subtle::ConstantTimeEq;
 
 /// The longest address SMTP carries (RFC 5321's path limit, less its brackets).
-pub const ADDRESS_MAX_LENGTH: usize = 254;
+pub const ADDRESS_MAX_LENGTH: usize = aspen_wire::limits::LIMITS.email_address_bytes as usize;
 
 /// How long a verification code works.
 const VERIFICATION_LIFETIME: Duration = Duration::from_secs(60 * 60);

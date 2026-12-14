@@ -215,11 +215,6 @@ export const MESSAGE_PAGE_SIZE = 50;
 export const HISTORY_PAGE_SIZE = 50;
 /** Messages fetched on each side of a linked message. */
 export const MESSAGE_AROUND_RADIUS = 25;
-/**
- * The most messages the server returns on each side of the one a read is `around`; mirrors half
- * the server's `MAX_MESSAGES_QUERIED`.
- */
-export const MESSAGE_AROUND_RADIUS_MAX = 100;
 /** How long the server keeps events replayable; mirrors the server's `MAX_EVENT_AGE`. */
 export const EVENT_REPLAY_WINDOW_MS = 60_000;
 /**
@@ -246,8 +241,6 @@ export const PRESENCE_POLL_MS = 30_000;
  * not: a change lost on the way, and those beyond what one connection may watch.
  */
 export const PRESENCE_READ_MS = 120_000;
-/** The most users one connection watches; mirrors the server's `MAX_WATCHED_PRESENCE`. */
-export const MAX_WATCHED_PRESENCE = 500;
 /** How long changes to whom to watch settle before the server is told. */
 const WATCH_SETTLE_MS = 250;
 /**
@@ -262,9 +255,6 @@ export const WATCH_ACK_TIMEOUT_MS = 10_000;
  * this long however fast messages scroll past, well inside the server's limit on reports.
  */
 export const READ_REPORT_MS = 1_000;
-
-/** The most read positions one request reports; mirrors the server's `MAX_MARKED`. */
-export const READ_REPORTS_MAX = 100;
 
 /**
  * The read position just before message `id`, as the server sets one marked unread from it:
@@ -361,9 +351,6 @@ export const TYPING_REFRESH_MS = 3_000;
  * `TYPING_EXPIRY_SECONDS`.
  */
 export const TYPING_EXPIRY_MS = 8_000;
-
-/** The most users one presence request names; mirrors the server's limit. */
-export const PRESENCE_BATCH = 100;
 
 /**
  * What a bootstrap read of something a deployment may not have answered: its data, or
@@ -2311,8 +2298,9 @@ export class AspenSync {
   /**
    * Records that the caller has seen each of `positions` (a channel, DM, or thread, and a
    * message of it), as marking everything read at once does: at once in the store, and to the
-   * server `READ_REPORTS_MAX` to a request, since one request each would run into the rate
-   * limit. Resolves once the server has them all; rejects with the first refusal.
+   * server as many to a request as it takes (`Limits.readPositionsPerRequest`), since one request
+   * each would run into the rate limit. Resolves once the server has them all; rejects with the
+   * first refusal.
    */
   async markManyRead(
     positions: readonly { channelId: string; messageId: string }[],
@@ -2321,8 +2309,9 @@ export class AspenSync {
       this.store.releaseUnreadHold(channelId);
     }
     const moved = positions.filter((p) => this.#readInStore(p.channelId, p.messageId));
-    for (let start = 0; start < moved.length; start += READ_REPORTS_MAX) {
-      const group = moved.slice(start, start + READ_REPORTS_MAX);
+    const perRequest = (await this.#client.limits()).readPositionsPerRequest;
+    for (let start = 0; start < moved.length; start += perRequest) {
+      const group = moved.slice(start, start + perRequest);
       const result = await this.#client.api.PUT("/api/v1/users/@me/read-states", {
         body: {
           positions: group.map((p) => ({ channel: p.channelId, lastRead: p.messageId })),
@@ -3232,13 +3221,12 @@ export class AspenSync {
   /**
    * Reads again what the server leaves blocked users out of: every read state, and the
    * reactions of each held message window, in as many reads as cover it: a window may hold
-   * more than one read returns (`MESSAGE_AROUND_RADIUS_MAX` on each side of its middle), so it
-   * is read in runs of that many. Only the messages a read returned take its reactions, since
+   * more than one read returns (`Limits.messagesPerRead`), so it is read in runs of that many. Only the messages a read returned take its reactions, since
    * `setReactions` reads a message without a summary as having none.
    */
   async #refreshBlockedCounts(): Promise<void> {
     const generation = this.#generation;
-    const [communities, dms] = await Promise.all([
+    const [communities, dms, limits] = await Promise.all([
       this.#client.api
         .GET("/api/v1/users/{user}/communities", {
           params: { path: { user: "@me" }, query: { include: ["readStates"] } },
@@ -3247,6 +3235,7 @@ export class AspenSync {
       this.#client.api
         .GET("/api/v1/users/@me/dms", { params: { query: { include: ["readStates"] } } })
         .catch(() => undefined),
+      this.#client.limits(),
     ]);
     if (generation !== this.#generation) {
       return;
@@ -3257,7 +3246,8 @@ export class AspenSync {
     ]) {
       this.store.putReadState(state);
     }
-    const run = MESSAGE_AROUND_RADIUS_MAX * 2 + 1;
+    // A read `around` a message returns at most half a read's on each side of it.
+    const run = Math.floor(limits.messagesPerRead / 2) * 2 + 1;
     const reads: Promise<void>[] = [];
     for (const channelId of this.store.heldWindows()) {
       const ids = this.store.messages(channelId)?.ids ?? [];
@@ -3269,8 +3259,8 @@ export class AspenSync {
   }
 
   /**
-   * Reads again the reactions of `ids`, consecutive messages of a channel's window and at most
-   * `MESSAGE_AROUND_RADIUS_MAX` on each side of their middle.
+   * Reads again the reactions of `ids`, consecutive messages of a channel's window, no more than
+   * one read returns (`Limits.messagesPerRead`).
    */
   async #refreshReactions(
     channelId: string,
@@ -4458,6 +4448,8 @@ export class AspenSync {
         this.#client.api.GET("/api/v1/users/@me/saved-messages"),
         this.#client.api.GET("/api/v1/users/@me/thread-follows"),
         this.#client.api.GET("/api/v1/users/@me/presence-override"),
+        // Read with each bootstrap, so a deployment upgraded meanwhile is held to its own.
+        this.#client.deploymentProfile(),
       ]);
       if (generation !== this.#generation) {
         return false;
@@ -4674,7 +4666,12 @@ export class AspenSync {
         focus.add(community);
       }
     }
-    const watched = this.store.presenceWatchList(Array.from(focus), MAX_WATCHED_PRESENCE);
+    // Every bootstrap reads the limits before the sync goes live, which watching waits for.
+    const limits = this.#client.knownLimits;
+    if (limits === null) {
+      return;
+    }
+    const watched = this.store.presenceWatchList(Array.from(focus), limits.watchedPresence);
     const key = watched.join(",");
     if (key !== this.#watchSent && this.#stream.sendWatchPresence(watched)) {
       this.#watchSent = key;
@@ -4717,9 +4714,10 @@ export class AspenSync {
       if (readDue) {
         this.#presenceReadAt = now;
       }
+      const batch = (await this.#client.limits()).statusesPerRead;
       const batches: string[][] = [];
-      for (let i = 0; i < ids.length; i += PRESENCE_BATCH) {
-        batches.push(ids.slice(i, i + PRESENCE_BATCH));
+      for (let i = 0; i < ids.length; i += batch) {
+        batches.push(ids.slice(i, i + batch));
       }
       await Promise.all([
         ...batches.map((batch) => this.#readStatuses(batch)),
@@ -5419,7 +5417,7 @@ export class AspenSync {
     }
   }
 
-  /** Reads the presence of `ids`, at most `PRESENCE_BATCH`, into the store. */
+  /** Reads the presence of `ids`, at most `Limits.statusesPerRead`, into the store. */
   async #readStatuses(ids: readonly string[]): Promise<void> {
     const since = this.#now();
     const result = await this.#client.api.GET("/api/v1/users/statuses", {

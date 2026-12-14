@@ -30,15 +30,16 @@ pub mod pattern;
 pub use pattern::MAX_PATTERN_CHARS;
 
 /// The most commands one bot may advertise.
-pub const MAX_COMMANDS: usize = 100;
+pub const MAX_COMMANDS: usize = aspen_wire::limits::LIMITS.bot_commands as usize;
 /// The most parameters one command may take.
-pub const MAX_PARAMETERS: usize = 25;
+pub const MAX_PARAMETERS: usize = aspen_wire::limits::LIMITS.bot_command_parameters as usize;
 /// The longest a command's or parameter's name may be, in characters.
-pub const MAX_NAME_CHARS: usize = 32;
+pub const MAX_NAME_CHARS: usize = aspen_wire::limits::LIMITS.bot_command_name_chars as usize;
 /// The longest a description may be, in characters.
-pub const MAX_DESCRIPTION_CHARS: usize = 100;
+pub const MAX_DESCRIPTION_CHARS: usize =
+    aspen_wire::limits::LIMITS.bot_command_description_chars as usize;
 /// The most languages a description may be given in besides its own.
-pub const MAX_TRANSLATIONS: usize = 50;
+pub const MAX_TRANSLATIONS: usize = aspen_wire::limits::LIMITS.bot_command_translations as usize;
 /// The largest a whole published list may be, as JSON.
 pub const MAX_LIST_BYTES: usize = 64 * 1024;
 
@@ -375,7 +376,8 @@ pub async fn for_channel(
 }
 
 /// The longest a text argument may be, in characters.
-pub const MAX_ARGUMENT_CHARS: usize = 2000;
+pub const MAX_ARGUMENT_CHARS: usize =
+    aspen_wire::limits::LIMITS.bot_command_argument_chars as usize;
 
 /// A command someone invokes: which bot, which of its commands, what they gave it, in order,
 /// and the files its `attachmentId` arguments name.

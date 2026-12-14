@@ -373,10 +373,10 @@ images and would take the web view's pastes and drops as well.
 
 ## Message length
 
-| Limit                       | Value                                                       | Where                                                                                          |
-| --------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Text length                 | `MESSAGE_MAX_CHARS` (10,000) characters, the server's limit | `messageLength.ts`                                                                             |
-| Nesting of quotes and lists | 32 levels                                                   | `app::message::MAX_NESTING` on the server; `markdownLimits.ts` renders beyond it as plain text |
+| Limit                       | Value                                                 | Where                                                                                          |
+| --------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Text length                 | The deployment's `messageChars` characters (`Limits`) | `messageLength.ts`, `MessageLengthNote.tsx`                                                    |
+| Nesting of quotes and lists | 32 levels                                             | `app::message::MAX_NESTING` on the server; `markdownLimits.ts` renders beyond it as plain text |
 
 ### Counting length
 

@@ -62,12 +62,15 @@ use std::collections::{HashMap, HashSet};
 use utoipa::ToSchema;
 
 /// How long a report's explanation may be, in characters.
-pub const EXPLANATION_MAX_CHARS: usize = 1000;
+pub const EXPLANATION_MAX_CHARS: usize =
+    aspen_wire::limits::LIMITS.report_explanation_chars as usize;
 /// How long a warning may be, in characters.
-pub const WARNING_MAX_CHARS: usize = 2000;
+pub const WARNING_MAX_CHARS: usize = aspen_wire::limits::LIMITS.report_warning_chars as usize;
 /// How long a category's name and description may be, in characters.
-pub const CATEGORY_NAME_MAX_CHARS: usize = 64;
-pub const CATEGORY_DESCRIPTION_MAX_CHARS: usize = 200;
+pub const CATEGORY_NAME_MAX_CHARS: usize =
+    aspen_wire::limits::LIMITS.report_category_name_chars as usize;
+pub const CATEGORY_DESCRIPTION_MAX_CHARS: usize =
+    aspen_wire::limits::LIMITS.report_category_description_chars as usize;
 /// How many messages either side of a reported one its context shows at a time.
 pub const CONTEXT_MESSAGES: i64 = 25;
 /// How far a case's context reaches from the reported message either way, however it is

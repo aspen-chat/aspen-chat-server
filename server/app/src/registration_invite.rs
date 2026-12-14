@@ -25,11 +25,12 @@ use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use std::collections::HashMap;
 
 /// The most accounts one invite may create.
-pub const MAX_USES: i32 = 1000;
+pub const MAX_USES: i32 = aspen_wire::limits::LIMITS.registration_invite_uses as i32;
 /// The longest an invite may last, in days.
-pub const MAX_EXPIRY_DAYS: i64 = 365;
+pub const MAX_EXPIRY_DAYS: i64 = aspen_wire::limits::LIMITS.registration_invite_days as i64;
 /// The longest note an invite may carry, in characters.
-pub const MAX_NOTE_CHARS: usize = 200;
+pub const MAX_NOTE_CHARS: usize =
+    aspen_wire::limits::LIMITS.registration_invite_note_chars as usize;
 /// How many invites a listing returns, newest first.
 pub const LIST_LIMIT: i64 = 500;
 

@@ -31,7 +31,7 @@ use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 
 /// The longest a timed override may last: thirty days. Longer, it lasts until it is changed.
-pub const MAX_OVERRIDE_SECONDS: u32 = 30 * 24 * 60 * 60;
+pub const MAX_OVERRIDE_SECONDS: u32 = aspen_wire::limits::LIMITS.presence_override_max_seconds;
 
 /// An override in force, and until when; `None` until the user changes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

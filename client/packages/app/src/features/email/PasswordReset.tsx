@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button, FieldError, Form, Input, Label, Text, TextField } from "react-aria-components";
 import { useAspenClient } from "@/api/context";
 import { problemText } from "@/api/problemText";
-import { PASSWORD_MIN_LENGTH } from "@/features/auth/password";
+import { passwordHint, shortPassword } from "@/features/auth/password";
 import {
   alertClass,
   fieldClass,
@@ -14,6 +14,7 @@ import {
   primaryButtonClass,
 } from "@/features/auth/styles";
 import { formString } from "@/forms";
+import { useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 
@@ -32,6 +33,7 @@ type Step =
  */
 export function PasswordReset({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const m = useMessages();
+  const limits = useLimits();
   const client = useAspenClient();
   const [step, setStep] = useState<Step>({ kind: "username" });
   const [pending, setPending] = useState(false);
@@ -149,8 +151,9 @@ export function PasswordReset({ onDone, onCancel }: { onDone: () => void; onCanc
             const data = new FormData(event.currentTarget);
             const code = formString(data, "code").trim();
             const password = formString(data, "newPassword");
-            if (password.length < PASSWORD_MIN_LENGTH) {
-              setFieldError({ field: "newPassword", text: m.passwordHint });
+            const short = shortPassword(m, password, limits);
+            if (short !== null) {
+              setFieldError({ field: "newPassword", text: short });
               return;
             }
             if (password !== formString(data, "confirmPassword")) {
@@ -192,7 +195,7 @@ export function PasswordReset({ onDone, onCancel }: { onDone: () => void; onCanc
             <Input className={inputClass} />
             {errorOf("newPassword") === null ? (
               <Text slot="description" className={hintClass}>
-                {m.passwordHint}
+                {passwordHint(m, limits)}
               </Text>
             ) : (
               <FieldError className="text-sm text-danger">{errorOf("newPassword")}</FieldError>

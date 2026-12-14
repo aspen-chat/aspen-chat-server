@@ -42,12 +42,7 @@ import { EmojiChoiceButton } from "@/features/emoji/EmojiPickerOverlay";
 import { DialogHeading } from "@/features/layout/DialogHeading";
 import { useMessages } from "@/i18n/context";
 import { format, type Messages } from "@/i18n/messages";
-import { MAX_OPTION_CHARS } from "@/features/messages/poll";
-
-/** Bounds mirrored from the server's `app::poll`, so the form refuses what it would refuse. */
-const MIN_OPTIONS = 2;
-const MAX_OPTIONS = 10;
-const MAX_QUESTION_CHARS = 300;
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 
 const DURATIONS: readonly { key: keyof Messages["poll"]["durations"]; seconds: number }[] = [
   { key: "fiveMinutes", seconds: 5 * 60 },
@@ -135,7 +130,13 @@ function PollForm({ channelId, close }: { channelId: string; close: () => void }
     const label = o.label.trim();
     return label.length === 0 ? [] : [o.emoji == null ? { label } : { label, emoji: o.emoji }];
   });
-  const canSubmit = !pending && question.trim().length > 0 && trimmedOptions.length >= MIN_OPTIONS;
+  // The deployment's bounds (`Limits`), so the form refuses what the server would.
+  const limits = useLimits();
+  const canSubmit =
+    !pending &&
+    limits !== undefined &&
+    question.trim().length > 0 &&
+    trimmedOptions.length >= limits.pollMinOptions;
 
   function setOption(index: number, patch: Partial<PollOption>) {
     setOptions((list) => list.map((o, i) => (i === index ? { ...o, ...patch } : o)));
@@ -181,7 +182,7 @@ function PollForm({ channelId, close }: { channelId: string; close: () => void }
       <TextField
         value={question}
         onChange={setQuestion}
-        maxLength={MAX_QUESTION_CHARS}
+        {...limitProp("maxLength", limits?.pollQuestionChars)}
         isRequired
         autoFocus
         className={fieldClass}
@@ -206,7 +207,7 @@ function PollForm({ channelId, close }: { channelId: string; close: () => void }
                 onChange={(label) => {
                   setOption(index, { label });
                 }}
-                maxLength={MAX_OPTION_CHARS}
+                {...limitProp("maxLength", limits?.pollOptionChars)}
                 aria-label={format(m.poll.optionPlaceholder, { n: String(index + 1) })}
                 className="flex-1"
               >
@@ -217,7 +218,7 @@ function PollForm({ channelId, close }: { channelId: string; close: () => void }
               </TextField>
               <Button
                 aria-label={format(m.poll.removeOption, { n: String(index + 1) })}
-                isDisabled={options.length <= MIN_OPTIONS}
+                isDisabled={limits === undefined || options.length <= limits.pollMinOptions}
                 onPress={() => {
                   setOptions((list) => list.filter((_, i) => i !== index));
                 }}
@@ -229,7 +230,7 @@ function PollForm({ channelId, close }: { channelId: string; close: () => void }
           ))}
         </ul>
         <Button
-          isDisabled={options.length >= MAX_OPTIONS}
+          isDisabled={limits === undefined || options.length >= limits.pollMaxOptions}
           onPress={() => {
             setOptions((list) => [...list, { label: "" }]);
           }}

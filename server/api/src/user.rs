@@ -392,7 +392,7 @@ pub async fn update_preferences(
 }
 
 /// The most users one statuses request may ask about.
-pub const STATUS_QUERY_LIMIT: usize = 100;
+pub const STATUS_QUERY_LIMIT: usize = aspen_wire::limits::LIMITS.statuses_per_read as usize;
 
 /// `GET /users/statuses` parameters: the users to ask about, comma-separated.
 #[derive(Debug, Deserialize, utoipa::IntoParams)]

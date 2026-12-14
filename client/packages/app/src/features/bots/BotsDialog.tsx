@@ -33,6 +33,7 @@ import { copyText } from "@/features/layout/clipboard";
 import { ChoiceCheckbox } from "@/features/layout/choices";
 import { DialogHeading } from "@/features/layout/DialogHeading";
 import { displayNameOf } from "@/features/users/profile";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { useDateFormat } from "@/i18n/format";
 import { format } from "@/i18n/messages";
@@ -174,6 +175,7 @@ function BotsBody() {
 
 function CreateBot({ onCreated }: { onCreated: (bot: User, token: string) => void }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -201,14 +203,20 @@ function CreateBot({ onCreated }: { onCreated: (bot: User, token: string) => voi
       className={planeClass}
     >
       <h3 className="text-sm font-semibold text-ink-muted">{m.bots.create}</h3>
-      <TextField value={name} onChange={setName} isRequired maxLength={32} className={fieldClass}>
+      <TextField
+        value={name}
+        onChange={setName}
+        isRequired
+        {...limitProp("maxLength", limits?.usernameChars)}
+        className={fieldClass}
+      >
         <Label className={labelClass}>{m.bots.nameLabel}</Label>
         <Input className={inputClass} />
       </TextField>
       <TextField
         value={displayName}
         onChange={setDisplayName}
-        maxLength={32}
+        {...limitProp("maxLength", limits?.displayNameChars)}
         className={fieldClass}
       >
         <Label className={labelClass}>{m.bots.displayNameLabel}</Label>

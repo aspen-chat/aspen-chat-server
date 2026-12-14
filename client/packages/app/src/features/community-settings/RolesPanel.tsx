@@ -24,6 +24,7 @@ import { HuePicker } from "@/features/users/HuePicker";
 import { RoleSwatch } from "@/features/users/RoleSwatch";
 import { displayNameOf } from "@/features/users/profile";
 import { useUnsavedChanges } from "@/features/layout/unsavedChanges";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 import { CopyIdButton } from "@/features/layout/CopyId";
@@ -184,6 +185,7 @@ function RoleEditor({
   onDeleted: () => void;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const editable = access.has("manageRoles") && access.outranks(role.position);
   // The draft is `null` until something is changed here, and the role as saved shows until
@@ -274,7 +276,7 @@ function RoleEditor({
           value={name}
           onChange={setName}
           isDisabled={!editable}
-          maxLength={64}
+          {...limitProp("maxLength", limits?.roleNameChars)}
           className={fieldClass}
         >
           <Label className={labelClass}>{m.roles.nameLabel}</Label>

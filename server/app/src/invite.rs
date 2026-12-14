@@ -17,7 +17,7 @@ use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use rand::RngExt;
 
-const INVITE_CODE_LENGTH: usize = 16;
+const INVITE_CODE_LENGTH: usize = aspen_wire::limits::LIMITS.invite_code_chars as usize;
 /// The most invites a community holds that are neither revoked nor expired.
 pub const MAX_ACTIVE_INVITES: i64 = 1000;
 /// How long after it stops working an invite, a community's or a registration invite, is still

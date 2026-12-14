@@ -13,6 +13,7 @@ use aspen_app::IconId;
 use aspen_app::context::GlobalServerContext;
 use aspen_app::deployment::DeploymentPermission;
 use aspen_app::deployment_settings::{self, SettingsChange, WithIcon};
+use aspen_wire::limits::{LIMITS, Limits};
 use aspen_wire::merge_patch;
 use axum::extract::State;
 use serde::Serialize;
@@ -37,6 +38,8 @@ pub struct DeploymentProfile {
     /// Absent from a deployment that predates it, which has none.
     #[schema(required = false)]
     pub mana: ManaPolicy,
+    /// The limits on what its requests may carry, which clients hold forms and uploads to.
+    pub limits: Limits,
 }
 
 /// What a deployment's channels' mana may be (`app::mana`).
@@ -93,6 +96,7 @@ impl DeploymentProfile {
             display_name: read.settings.display_name.clone(),
             icon: read.icon.clone().map(|icon| icon_to_api(state, icon)),
             web_client_url: state.config.public_url.clone(),
+            limits: LIMITS,
         }
     }
 }

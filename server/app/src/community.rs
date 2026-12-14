@@ -142,7 +142,7 @@ impl Loadable for Community {
 }
 
 /// The longest name a community, channel, or category may have, in characters.
-pub const MAX_NAME_CHARS: usize = 100;
+pub const MAX_NAME_CHARS: usize = aspen_wire::limits::LIMITS.name_chars as usize;
 
 /// `name` with the space around it taken off, when that leaves from 1 to [`MAX_NAME_CHARS`]
 /// characters, of any script; otherwise the refusal `refusal` gives, told the limit.

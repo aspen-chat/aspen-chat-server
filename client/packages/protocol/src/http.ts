@@ -104,6 +104,7 @@ export type TypedSecondFactor = Schemas["TypedSecondFactor"];
 export type ReauthenticationMethod = Schemas["ReauthenticationMethod"];
 export type AuthMethods = Schemas["AuthMethods"];
 export type DeploymentProfile = Schemas["DeploymentProfile"];
+export type Limits = Schemas["Limits"];
 export type PublishedDocument = Schemas["PublishedDocument"];
 export type DocumentKind = Schemas["DocumentKind"];
 export type DeviceLink = Schemas["DeviceLink"];
@@ -181,6 +182,8 @@ export class AspenClient {
   readonly #solvePuzzle: PuzzleSolver;
   /** The read of the deployment's profile in flight, which concurrent callers share. */
   #profileRead: Promise<DeploymentProfile> | null = null;
+  /** The deployment's limits as its profile last gave them. */
+  #limits: Limits | null = null;
   /** Earning a device credential, shared so concurrent refusals solve one puzzle. */
   #earning: Promise<Earning> | null = null;
 
@@ -290,10 +293,28 @@ export class AspenClient {
     this.#profileRead ??= this.api
       .GET(`${API_PREFIX}/deployment`)
       .then(unwrap)
+      .then((profile) => {
+        this.#limits = profile.limits;
+        return profile;
+      })
       .finally(() => {
         this.#profileRead = null;
       });
     return this.#profileRead;
+  }
+
+  /**
+   * The limits on what the deployment's requests may carry, as its profile last gave them;
+   * `null` before any read of it has answered. Each deployment holds its own, as its version
+   * has them.
+   */
+  get knownLimits(): Limits | null {
+    return this.#limits;
+  }
+
+  /** The deployment's limits: those last read, or its profile's, read now when none were. */
+  async limits(): Promise<Limits> {
+    return this.#limits ?? (await this.deploymentProfile()).limits;
   }
 
   /**

@@ -43,12 +43,12 @@ use tracing::warn;
 pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 /// The largest icon, in bytes: room for a large photo as a profile picture.
-pub const MAX_BYTES: u64 = 8 * 1024 * 1024;
+pub const MAX_BYTES: u64 = aspen_wire::limits::LIMITS.icon_bytes as u64;
 
-/// The most pixels an icon may have, as its header gives them: 4096 by 4096. A picture is
-/// decoded whole wherever it is shown, so a small file declaring a huge canvas would take every
-/// reader's memory; the same cap holds for link previews' pictures and copied foreign avatars.
-pub const MAX_PIXELS: u64 = 4096 * 4096;
+/// The most pixels an icon may have, as its header gives them. A picture is decoded whole
+/// wherever it is shown, so a small file declaring a huge canvas would take every reader's memory;
+/// the same cap holds for link previews' pictures and copied foreign avatars.
+pub const MAX_PIXELS: u64 = aspen_wire::limits::LIMITS.icon_pixels as u64;
 
 /// The box an icon is stored fitted within, in pixels: twice the largest it is shown, the
 /// sign-in screen's 256 CSS pixels, for screens of two device pixels to one, and as large as

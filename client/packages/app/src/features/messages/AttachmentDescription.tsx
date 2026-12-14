@@ -1,4 +1,3 @@
-import { ATTACHMENT_DESCRIPTION_MAX_CHARS } from "@aspen/protocol";
 import { EyeSlashIcon, TextAlignLeftIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import {
@@ -20,6 +19,7 @@ import { DialogHeading } from "@/features/layout/DialogHeading";
 import { useUnsavedChanges } from "@/features/layout/unsavedChanges";
 import { UnsavedChangesGuard } from "@/features/layout/UnsavedChangesGuard";
 import { Tooltip } from "@/features/layout/Tooltip";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 
@@ -101,6 +101,7 @@ function DescriptionForm({
   onSave: (description: string) => void;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   const [text, setText] = useState(description);
   const saved = useUnsavedChanges(text !== description);
   return (
@@ -127,7 +128,7 @@ function DescriptionForm({
       <TextField
         value={text}
         onChange={setText}
-        maxLength={ATTACHMENT_DESCRIPTION_MAX_CHARS}
+        {...limitProp("maxLength", limits?.attachmentDescriptionChars)}
         autoFocus
         className="flex flex-col gap-1"
       >

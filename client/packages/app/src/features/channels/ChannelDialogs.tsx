@@ -241,7 +241,8 @@ export function ChannelManaDialog({
 }) {
   const m = useMessages();
   const sync = useSync();
-  const deployment = useDeploymentProfile()?.mana;
+  const profile = useDeploymentProfile();
+  const deployment = profile !== undefined && "mana" in profile ? profile.mana : undefined;
   const [recharge, setRecharge] = useState(channel.manaRecharge ?? NaN);
   const [max, setMax] = useState(channel.manaMax ?? NaN);
   const [saving, setSaving] = useState(false);

@@ -27,13 +27,12 @@ import { DialogHeading } from "@/features/layout/DialogHeading";
 import {
   describeTimeProblem,
   localDateTime,
-  MAX_AHEAD_MS,
-  MIN_AHEAD_MS,
   quickTimes,
   SCHEDULED_TIME_FORMAT,
   timeProblem,
   toDate,
 } from "@/features/messages/scheduleTimes";
+import { useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { useDateFormat } from "@/i18n/format";
 
@@ -68,6 +67,7 @@ export function ScheduleTimeForm({
   onBack?: () => void;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   const shown = useDateFormat(SCHEDULED_TIME_FORMAT);
   // The times offered are those of the moment the form opened, so they do not shift under the
   // reader; what is chosen is checked against the clock again as it is submitted.
@@ -91,7 +91,7 @@ export function ScheduleTimeForm({
     if (chosen === null || pending) {
       return;
     }
-    const problem = timeProblem(chosen, new Date());
+    const problem = timeProblem(chosen, new Date(), limits);
     if (problem !== null) {
       setError(describeTimeProblem(m, problem));
       return;
@@ -152,8 +152,16 @@ export function ScheduleTimeForm({
           value={custom}
           onChange={setCustom}
           granularity="minute"
-          minValue={localDateTime(new Date(opened.getTime() + MIN_AHEAD_MS))}
-          maxValue={localDateTime(new Date(opened.getTime() + MAX_AHEAD_MS))}
+          minValue={
+            limits === undefined
+              ? null
+              : localDateTime(new Date(opened.getTime() + limits.scheduledMinAheadSeconds * 1000))
+          }
+          maxValue={
+            limits === undefined
+              ? null
+              : localDateTime(new Date(opened.getTime() + limits.scheduledMaxAheadSeconds * 1000))
+          }
           isRequired
           autoFocus
           className={fieldClass}

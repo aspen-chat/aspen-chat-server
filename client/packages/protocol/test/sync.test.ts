@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { positionBefore } from "../src/sync";
 import {
@@ -17,7 +16,6 @@ import {
   ACTIVITY_PAGE,
   HISTORY_PAGE_SIZE,
   MESSAGE_AROUND_RADIUS,
-  MESSAGE_AROUND_RADIUS_MAX,
   MESSAGE_PAGE_SIZE,
   MemoryClockOffsetStore,
   MemorySessionStore,
@@ -110,8 +108,20 @@ function paged(records: readonly unknown[], nextCursor: string | null = null): R
   return json({ data: records, nextCursor });
 }
 
+/** The deployment's limits that the sync reads, as `GET /deployment` gives them. */
+const limits = {
+  messagesPerRead: 200,
+  statusesPerRead: 100,
+  readPositionsPerRequest: 100,
+  watchedPresence: 500,
+};
+/** The most a read `around` a message returns on each side of it. */
+const AROUND_RADIUS_MAX = limits.messagesPerRead / 2;
+
 function bootstrapResponses(): Record<string, (url: URL) => Response> {
   return {
+    "/api/v1/deployment": () =>
+      json({ displayName: null, icon: null, webClientUrl: "https://aspen.test", limits }),
     "/api/v1/users/@me": () => json(me),
     "/api/v1/users/@me/preferences": () => json({ values: {}, updatedAt: null }),
     "/api/v1/users/@me/admin": () => json({ permissions: [], roles: [], inclusions: [] }),
@@ -766,6 +776,7 @@ describe("AspenSync", () => {
       "/api/v1/users/@me/saved-messages",
       "/api/v1/users/@me/thread-follows",
       "/api/v1/users/@me/presence-override",
+      "/api/v1/deployment",
       "/api/v1/users/%40me/preferences",
       // Read again at `ready`: a change to the catalogue while disconnected is told to no one.
       "/api/v1/plugins",
@@ -2092,7 +2103,7 @@ describe("AspenSync", () => {
     const held = Array.from({ length: 250 }, (_, n) => message(n));
     const summaries = (users: string[]) =>
       held.map((m) => ({ messageId: m.id, emoji: "👍", count: users.length, me: false, users }));
-    const limits: number[] = [];
+    const asked: number[] = [];
     const { sync } = makeSync({
       ...bootstrapResponses(),
       "/api/v1/users/@me/communities": (url) =>
@@ -2109,11 +2120,11 @@ describe("AspenSync", () => {
         }
         // As the server answers: a limit over its most is refused, and each side is capped.
         const limit = Number(url.searchParams.get("limit"));
-        limits.push(limit);
-        if (limit > MESSAGE_AROUND_RADIUS_MAX * 2) {
+        asked.push(limit);
+        if (limit > limits.messagesPerRead) {
           return json({ code: "validation", title: "Invalid", status: 400 }, 400);
         }
-        const radius = Math.min(limit, MESSAGE_AROUND_RADIUS_MAX);
+        const radius = Math.min(limit, AROUND_RADIUS_MAX);
         const at = held.findIndex((m) => m.id === around);
         const data = held.slice(Math.max(at - radius, 0), at + radius + 1);
         const returned = new Set(data.map((m) => m.id));
@@ -2130,20 +2141,11 @@ describe("AspenSync", () => {
     expect(sync.store.messages(general.id)?.ids).toHaveLength(held.length);
     await sync.blockUser(bob);
     await settle();
-    expect(limits.sort((a, b) => a - b)).toEqual([24, MESSAGE_AROUND_RADIUS_MAX]);
+    expect(asked.sort((a, b) => a - b)).toEqual([24, AROUND_RADIUS_MAX]);
     // Every message, the window's ends among them, counts carol's reaction and not bob's.
     for (const m of held) {
       expect(sync.store.reactions(m.id).get("👍")?.users).toEqual([carol]);
     }
-  });
-
-  it("knows the most the server returns around a message", () => {
-    const source = readFileSync(
-      new URL("../../../../server/app/src/channel.rs", import.meta.url),
-      "utf8",
-    );
-    const most = /pub const MAX_MESSAGES_QUERIED: u32 = (\d+);/.exec(source)?.[1];
-    expect(Number(most) / 2).toBe(MESSAGE_AROUND_RADIUS_MAX);
   });
 
   it("opens polls, votes, and fetches a poll on demand with the caller's votes", async () => {

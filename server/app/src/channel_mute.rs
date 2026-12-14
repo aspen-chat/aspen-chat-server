@@ -18,7 +18,7 @@ use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, RunQueryDsl};
 
 /// The longest a timed mute may last: a year. Longer is an indefinite mute.
-pub const MAX_MUTE_SECONDS: u32 = 366 * 24 * 60 * 60;
+pub const MAX_MUTE_SECONDS: u32 = aspen_wire::limits::LIMITS.mute_max_seconds;
 
 /// The user's own setting for a channel: muted, and until when (`None` until they unmute it),
 /// or kept unmuted (`muted` false, with no end) while its category is muted.

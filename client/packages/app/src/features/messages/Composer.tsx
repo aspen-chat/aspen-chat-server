@@ -90,7 +90,8 @@ import { measurePicture } from "@/features/media/measurePicture";
 import { noteDraft, readDraft, writeDraft } from "@/features/messages/drafts";
 import { useComposerTarget } from "@/features/messages/composerTargets";
 import { ReplyBar } from "@/features/messages/ReplyBar";
-import { MESSAGE_MAX_CHARS, messageLength } from "@/features/messages/messageLength";
+import { messageLength } from "@/features/messages/messageLength";
+import { useLimits } from "@/features/auth/deploymentProfile";
 import { MessageLengthNote } from "@/features/messages/MessageLengthNote";
 import { useDropReceiver } from "@/features/messages/dropZoneContext";
 import { ImageGallery } from "@/features/messages/ImageGallery";
@@ -144,9 +145,6 @@ function pendingOf(attachment: Attachment): Pending {
     state: { kind: "ready", attachment },
   };
 }
-
-/** The most attachments the server takes in one message (`app::message::MAX_ATTACHMENTS`). */
-const MAX_ATTACHMENTS = 50;
 
 /**
  * The type a paste too long for a message is attached as. Its charset is named, so a browser
@@ -282,6 +280,7 @@ function MessageBox({ channelId, placeholder, echoTarget, startsThreadOf }: Comp
   const parentChannel = useChannel(channel?.parentChannel ?? "");
   const community = (channel?.parentChannel != null ? parentChannel : channel)?.community ?? null;
   const permissions = useChannelAccess(channelId);
+  const limits = useLimits();
   const starting = startsThreadOf !== undefined;
   const mayPost =
     permissions.has(starting || channel?.ty === "thread" ? "sendInThreads" : "sendMessages") &&
@@ -365,11 +364,15 @@ function MessageBox({ channelId, placeholder, echoTarget, startsThreadOf }: Comp
       setError(isCameraDenied(problem) ? m.captureCameraDenied : m.mediaUnreadable);
     },
   );
+  // A chooser is told how many it may take, which waits for the deployment's limits.
   const mediaOffered = MEDIA_SOURCES.filter(
-    (source) => permissions.has("attachFiles") && media.sources.has(source.source),
+    (source) =>
+      permissions.has("attachFiles") && limits !== undefined && media.sources.has(source.source),
   );
   const chooseMedia = (source: MediaSource) => {
-    media.choose(source, Math.max(1, MAX_ATTACHMENTS - pending.length));
+    if (limits !== undefined) {
+      media.choose(source, Math.max(1, limits.messageAttachments - pending.length));
+    }
   };
 
   // The draft is noted as it changes, kept a moment after, and kept at once when the box goes
@@ -447,7 +450,7 @@ function MessageBox({ channelId, placeholder, echoTarget, startsThreadOf }: Comp
   const length = messageLength(encode(trimPicked(emoticons.outgoing(written.held))));
   const canSend =
     !sending &&
-    length <= MESSAGE_MAX_CHARS &&
+    (limits === undefined || length <= limits.messageChars) &&
     (draft.trim().length > 0 || readyIds.length > 0 || uploading);
 
   // The box's pictures, shown whole from their own bytes (or the server's, for a draft's files)
@@ -581,8 +584,8 @@ function MessageBox({ channelId, placeholder, echoTarget, startsThreadOf }: Comp
   }
 
   /**
-   * Whether `text` written in place of `replaced` characters would take the message past
-   * `MESSAGE_MAX_CHARS`, and so is to be attached as a file instead, so it can still be sent
+   * Whether `text` written in place of `replaced` characters would take the message past the
+   * deployment's `messageChars`, and so is to be attached as a file instead, so it can still be sent
    * whole. Where the caller may not attach files, or the message carries all it may, it is
    * written in and the length note says it is too long.
    */
@@ -590,8 +593,9 @@ function MessageBox({ channelId, placeholder, echoTarget, startsThreadOf }: Comp
     return (
       text !== "" &&
       permissions.has("attachFiles") &&
-      pending.length < MAX_ATTACHMENTS &&
-      length - messageLength(replaced) + messageLength(text) > MESSAGE_MAX_CHARS
+      limits !== undefined &&
+      pending.length < limits.messageAttachments &&
+      length - messageLength(replaced) + messageLength(text) > limits.messageChars
     );
   }
 
@@ -649,10 +653,12 @@ function MessageBox({ channelId, placeholder, echoTarget, startsThreadOf }: Comp
   }
 
   function upload(chosen: File[]) {
-    // The server takes at most `MAX_ATTACHMENTS` in one message; files past that are not uploaded.
-    const files = chosen.slice(0, Math.max(0, MAX_ATTACHMENTS - pending.length));
+    // The server takes at most `messageAttachments` in one message; files past that are not
+    // uploaded.
+    const most = limits?.messageAttachments ?? Infinity;
+    const files = chosen.slice(0, Math.max(0, most - pending.length));
     if (files.length < chosen.length) {
-      setError(format(m.tooManyAttachments, { max: MAX_ATTACHMENTS }));
+      setError(format(m.tooManyAttachments, { max: most }));
     }
     for (const file of files) {
       const key = nextKey++;
@@ -864,7 +870,7 @@ function MessageBox({ channelId, placeholder, echoTarget, startsThreadOf }: Comp
     if (echoTarget !== undefined && echo) {
       throw new Error(format(m.scheduled.noEcho, { channel: echoTarget }));
     }
-    const problem = timeProblem(at, new Date());
+    const problem = timeProblem(at, new Date(), limits);
     if (problem !== null) {
       throw new Error(describeTimeProblem(m, problem));
     }
@@ -895,7 +901,7 @@ function MessageBox({ channelId, placeholder, echoTarget, startsThreadOf }: Comp
     const { scheduled, attachments } = await sync.unschedule(scheduledId);
     fill(scheduled, attachments, waiting?.attachments ?? []);
     const sendAt = new Date(scheduled.sendAt);
-    setScheduledFor(timeProblem(sendAt, new Date()) === null ? sendAt : null);
+    setScheduledFor(timeProblem(sendAt, new Date(), limits) === null ? sendAt : null);
   }
 
   /**
@@ -1442,7 +1448,7 @@ function MessageBox({ channelId, placeholder, echoTarget, startsThreadOf }: Comp
           </Button>
         </Tooltip>
       </div>
-      <MessageLengthNote length={length} />
+      <MessageLengthNote length={length} max={limits?.messageChars} />
       {echoTarget !== undefined && permissions.has("sendMessages") && (
         <label className="mt-2 flex w-fit items-center gap-2 text-sm text-ink-muted">
           <input
