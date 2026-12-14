@@ -4,6 +4,7 @@ use aspen_client_core::net::{
     Enough, FileBody, FilePut, MediaRead, MediaReader, Request, Response, Runtime, Transport,
     Unanswered,
 };
+use aspen_client_core::sync::LocalFile;
 use futures::channel::{mpsc, oneshot};
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt, Stream};
@@ -270,6 +271,66 @@ impl Io {
     ) -> LocalBoxFuture<'static, Result<(), crate::SaveFailure>> {
         async move { save_media(&url, &name).await }.boxed_local()
     }
+}
+
+impl Io {
+    /// Asks the reader for files to send, through the browser's own picker (an
+    /// `<input type="file" multiple>`), and reads each whole: the web build holds a file's bytes
+    /// in memory while it uploads. Nothing when the picker is closed without a choice.
+    pub fn pick_files(&self) -> LocalBoxFuture<'static, Result<Vec<LocalFile>, String>> {
+        async move { pick_files().await }.boxed_local()
+    }
+}
+
+async fn pick_files() -> Result<Vec<LocalFile>, String> {
+    let document = window()?
+        .document()
+        .ok_or_else(|| "this page has no document".to_owned())?;
+    let input: web_sys::HtmlInputElement = document
+        .create_element("input")
+        .map_err(said)?
+        .unchecked_into();
+    input.set_type("file");
+    input.set_multiple(true);
+    let (chosen, choosing) = oneshot::channel::<bool>();
+    let chosen = Rc::new(RefCell::new(Some(chosen)));
+    let answer = move |picked: bool| {
+        let chosen = chosen.clone();
+        move |_: web_sys::Event| {
+            if let Some(chosen) = chosen.borrow_mut().take() {
+                let _ = chosen.send(picked);
+            }
+        }
+    };
+    let on_change = Closure::<dyn FnMut(web_sys::Event)>::new(answer(true));
+    let on_cancel = Closure::<dyn FnMut(web_sys::Event)>::new(answer(false));
+    input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
+    input
+        .add_event_listener_with_callback("cancel", on_cancel.as_ref().unchecked_ref())
+        .map_err(said)?;
+    input.click();
+    // A browser that never says the picker was closed leaves this waiting, holding nothing but
+    // the input.
+    let picked = choosing.await.unwrap_or(false);
+    drop((on_change, on_cancel));
+    let Some(files) = input.files().filter(|_| picked) else {
+        return Ok(Vec::new());
+    };
+    let mut read = Vec::new();
+    for at in 0..files.length() {
+        let Some(file) = files.get(at) else {
+            continue;
+        };
+        let buffer = JsFuture::from(file.array_buffer()).await.map_err(said)?;
+        let bytes = Uint8Array::new(&buffer).to_vec();
+        read.push(LocalFile {
+            name: file.name(),
+            mime_type: file.type_(),
+            byte_size: bytes.len() as u64,
+            body: FileBody::Bytes(bytes.into()),
+        });
+    }
+    Ok(read)
 }
 
 async fn save_media(url: &str, name: &str) -> Result<(), crate::SaveFailure> {

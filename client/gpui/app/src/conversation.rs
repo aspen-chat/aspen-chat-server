@@ -1358,9 +1358,19 @@ impl Render for Conversation {
         .flex_1()
         .size_full();
         v_flex()
+            .id("conversation")
+            .relative()
             .flex_1()
             .size_full()
             .min_h_0()
+            // Files dropped anywhere on the conversation are attached, as a paste's are.
+            .on_drop(
+                cx.listener(|conversation, paths: &ExternalPaths, window, cx| {
+                    conversation
+                        .composer
+                        .update(cx, |composer, cx| composer.dropped(paths, window, cx));
+                }),
+            )
             .child(
                 div()
                     .id("messages")
@@ -1388,6 +1398,7 @@ impl Render for Conversation {
                     .child(failure)
             }))
             .child(self.composer.clone())
+            .child(drop_veil(cx))
             // The gallery lies over the whole window, drawn after everything else.
             .children(self.gallery.clone().map(|gallery| {
                 deferred(anchored().position(point(px(0.), px(0.))).child(gallery)).with_priority(1)
@@ -1402,6 +1413,34 @@ impl Drop for Conversation {
         self.sync.release_unread_hold(self.channel);
         self.sync.flush_reads();
     }
+}
+
+/// What lies over the conversation while files are dragged over it (`DropZone`): that they
+/// will be attached. Hidden otherwise, and from assistive technology always, since the drop says
+/// what it did.
+fn drop_veil(cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let mut veil = div()
+        .absolute()
+        .inset_2()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_lg()
+        .border_2()
+        .border_dashed()
+        .border_color(theme.primary)
+        .bg(theme.background.opacity(0.85))
+        .text_lg()
+        .font_semibold()
+        .text_color(theme.primary)
+        .child(tr::drop_to_attach())
+        .drag_over::<ExternalPaths>(|mut style, _, _, _| {
+            style.visibility = Some(Visibility::Visible);
+            style
+        });
+    veil.style().visibility = Some(Visibility::Hidden);
+    veil
 }
 
 /// The home deployment's address as a link names it: host and port, the port left out where it

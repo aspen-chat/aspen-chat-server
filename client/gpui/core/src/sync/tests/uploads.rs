@@ -151,6 +151,36 @@ fn an_upload_is_reserved_sent_and_confirmed_and_then_leaves() {
 }
 
 #[test]
+fn whoever_waits_for_an_upload_is_given_its_record_once_it_arrives() {
+    let answers = Rc::new(Cell::new(Storage {
+        put: 403,
+        ..ANSWERING
+    }));
+    let mut h = live(storage(answers.clone()), vec![]);
+    let key = h.sync.add_upload(picture(), None);
+    let settled = h.sync.upload_settled(key);
+    h.run();
+    // A failure is no end: it is waited for through a retry.
+    assert!(matches!(
+        h.sync.upload(key).unwrap().state,
+        UploadState::Failed { .. }
+    ));
+    answers.set(ANSWERING);
+    h.sync.retry_upload(key);
+    h.run();
+    let record = h.pool.run_until(settled).expect("the record, once arrived");
+    assert_eq!(record.id, attachment_id());
+
+    // One discarded, or never begun, settles with nothing.
+    let mut h = live(storage(Rc::new(Cell::new(ANSWERING))), vec![]);
+    let key = h.sync.add_upload(picture(), None);
+    let settled = h.sync.upload_settled(key);
+    h.sync.discard_upload(key);
+    assert!(h.pool.run_until(settled).is_none());
+    assert!(h.pool.run_until(h.sync.upload_settled(key)).is_none());
+}
+
+#[test]
 fn how_far_an_upload_has_come_is_told_as_it_goes() {
     /// Each state the upload was in when the views were told it changed.
     struct Watching {

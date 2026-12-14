@@ -603,6 +603,7 @@ dependencies = [
  "image",
  "indexmap",
  "log",
+ "mime_guess",
  "serde",
  "serde_json",
  "ttf-parser",

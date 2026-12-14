@@ -27,6 +27,8 @@ uuid = "1.16.0"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Where a saved file is offered to go first: the reader's downloads.
 dirs = "6"
+# The type of a file attached from this device, as its extension says (MIT).
+mime_guess = "2"
 
 [build-dependencies]
 cssparser = "0.36"

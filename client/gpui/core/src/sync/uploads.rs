@@ -106,6 +106,9 @@ struct Entry {
     /// Those waiting for the attachment's id: answered with it once reserved, and with `None`
     /// when reserving fails or the upload is discarded first.
     reserved: Vec<oneshot::Sender<Option<AttachmentId>>>,
+    /// Those waiting for the attachment's record, answered once it has arrived; dropped
+    /// unanswered when the upload is discarded or the session stops.
+    settled: Vec<oneshot::Sender<Attachment>>,
     /// Which try is under way, so a try that a retry or a discard replaced writes nothing.
     attempt: u64,
     /// The try under way, which ends when this is dropped.
@@ -225,6 +228,7 @@ impl Sync {
                     size,
                     changes: None,
                     reserved: Vec::new(),
+                    settled: Vec::new(),
                     attempt: 0,
                     task: None,
                 },
@@ -260,6 +264,31 @@ impl Sync {
             match waiting {
                 Ok(answered) => answered.await.ok().flatten(),
                 Err(known) => known,
+            }
+        }
+    }
+
+    /// The attachment's record once `key` has arrived; `None` when it is discarded first, or the
+    /// session stops. A failure is not an end: the upload may be sent again.
+    pub fn upload_settled(
+        &self,
+        key: UploadKey,
+    ) -> impl std::future::Future<Output = Option<Attachment>> + 'static {
+        let waiting = self
+            .0
+            .uploads
+            .borrow_mut()
+            .entries
+            .get_mut(&key)
+            .map(|entry| {
+                let (answer, answered) = oneshot::channel();
+                entry.settled.push(answer);
+                answered
+            });
+        async move {
+            match waiting {
+                Some(answered) => answered.await.ok(),
+                None => None,
             }
         }
     }
@@ -504,21 +533,28 @@ impl Sync {
         }
         match outcome {
             Ok(record) => {
-                {
-                    let mut uploads = self.0.uploads.borrow_mut();
-                    uploads.entries.shift_remove(&key);
-                }
+                let settled = self
+                    .0
+                    .uploads
+                    .borrow_mut()
+                    .entries
+                    .shift_remove(&key)
+                    .map(|entry| entry.settled)
+                    .unwrap_or_default();
                 // The record arrives in the store as the upload leaves, so whoever watches sees
                 // one or the other, never neither.
                 self.write(|store| {
                     store.ingest(
                         aspen_client_api::Included {
-                            attachments: Some(vec![record]),
+                            attachments: Some(vec![record.clone()]),
                             ..Default::default()
                         },
                         None,
                     )
                 });
+                for waiting in settled {
+                    let _ = waiting.send(record.clone());
+                }
                 self.uploads_changed();
             }
             Err(error) => {
