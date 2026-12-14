@@ -1,0 +1,396 @@
+{
+  "description": "Emoticons a message box turns into emoji as they are typed (client/packages/app/src/features/emoji/emoticons.ts, and the GPUI client's aspen_client_markup::emoticons with its message box's conversions, app/src/composer/emoticons.rs). Every text whose offsets are given is ASCII, so an offset is the same in UTF-16 code units and UTF-8 bytes. emoticons: each and its emoji, in order. endingAt: the emoticon standing on its own whose last character is just before end, or null. within: every emoticon standing on its own in text. code: whether the emoticon from start to end is code as Markdown reads it, or would be once a backtick run opened before it is closed. typed: character typed at at in was, the box's picks (kind, id, start, end) and the emoticons kept as typed given, and what the box holds after: text (null where nothing converts), the text before its caret, and its picks. sent: text as it is sent, an emoticon left at its end converted unless kept.",
+  "emoticons": [
+    [":)", "🙂"],
+    [":-)", "🙂"],
+    [":(", "🙁"],
+    [":-(", "🙁"],
+    [":D", "😃"],
+    [":-D", "😃"],
+    [";)", "😉"],
+    [";-)", "😉"],
+    [":P", "😛"],
+    [":-P", "😛"],
+    [":p", "😛"],
+    [":-p", "😛"],
+    [":O", "😮"],
+    [":-O", "😮"],
+    [":o", "😮"],
+    [":-o", "😮"],
+    [":|", "😐"],
+    [":-|", "😐"],
+    [":/", "😕"],
+    [":-/", "😕"],
+    [":'(", "😢"],
+    ["<3", "❤️"],
+    ["</3", "💔"],
+    [">:(", "😠"],
+    [":*", "😘"],
+    [":-*", "😘"],
+    ["XD", "😆"],
+    ["xD", "😆"]
+  ],
+  "endingAt": [
+    {
+      "name": "alone",
+      "text": ":)",
+      "end": 2,
+      "found": { "start": 0, "end": 2, "emoji": "🙂" }
+    },
+    {
+      "name": "after a space",
+      "text": "hi :)",
+      "end": 5,
+      "found": { "start": 3, "end": 5, "emoji": "🙂" }
+    },
+    {
+      "name": "after a line's end",
+      "text": "hi\n<3",
+      "end": 5,
+      "found": { "start": 3, "end": 5, "emoji": "❤️" }
+    },
+    {
+      "name": "the longest first",
+      "text": "so >:(",
+      "end": 6,
+      "found": { "start": 3, "end": 6, "emoji": "😠" }
+    },
+    {
+      "name": "a broken heart",
+      "text": "</3",
+      "end": 3,
+      "found": { "start": 0, "end": 3, "emoji": "💔" }
+    },
+    {
+      "name": "with a nose",
+      "text": ":-)",
+      "end": 3,
+      "found": { "start": 0, "end": 3, "emoji": "🙂" }
+    },
+    {
+      "name": "not in an address",
+      "text": "http:/",
+      "end": 6,
+      "found": null
+    },
+    {
+      "name": "not inside a word",
+      "text": "a:p",
+      "end": 3,
+      "found": null
+    },
+    {
+      "name": "not after an opening bracket",
+      "text": "(:)",
+      "end": 3,
+      "found": null
+    },
+    {
+      "name": "no emoticon",
+      "text": "hi",
+      "end": 2,
+      "found": null
+    },
+    {
+      "name": "not a numbered list's start",
+      "text": "8)",
+      "end": 2,
+      "found": null
+    },
+    {
+      "name": "not a lettered list's start",
+      "text": "B)",
+      "end": 2,
+      "found": null
+    },
+    {
+      "name": "not a drive",
+      "text": "D:",
+      "end": 2,
+      "found": null
+    }
+  ],
+  "within": [
+    {
+      "name": "each standing on its own",
+      "text": "a :) b xD, c:) <3",
+      "found": [
+        { "start": 2, "end": 4, "emoji": "🙂" },
+        { "start": 7, "end": 9, "emoji": "😆" },
+        { "start": 15, "end": 17, "emoji": "❤️" }
+      ]
+    },
+    {
+      "name": "none with a letter after",
+      "text": ":)a",
+      "found": []
+    }
+  ],
+  "code": [
+    {
+      "name": "no code",
+      "text": "no code :)",
+      "start": 8,
+      "end": 10,
+      "code": false
+    },
+    {
+      "name": "a fence left open",
+      "text": "~~~\n:)",
+      "start": 4,
+      "end": 6,
+      "code": true
+    },
+    {
+      "name": "after a closed span",
+      "text": "`a` and :)",
+      "start": 8,
+      "end": 10,
+      "code": false
+    },
+    {
+      "name": "inside a span",
+      "text": "`a :)`",
+      "start": 3,
+      "end": 5,
+      "code": true
+    },
+    {
+      "name": "inside a span not closed yet",
+      "text": "see `a :)",
+      "start": 7,
+      "end": 9,
+      "code": true
+    }
+  ],
+  "typed": [
+    {
+      "name": "a space after an emoticon, the caret after the space",
+      "was": "hi :)",
+      "at": 5,
+      "character": " ",
+      "kept": [],
+      "picks": [],
+      "text": "hi 🙂 ",
+      "caretAfter": "hi 🙂 ",
+      "picksAfter": []
+    },
+    {
+      "name": "punctuation after one",
+      "was": "wow :D",
+      "at": 6,
+      "character": "!",
+      "kept": [],
+      "picks": [],
+      "text": "wow 😃!",
+      "caretAfter": "wow 😃!",
+      "picksAfter": []
+    },
+    {
+      "name": "a closing bracket after one",
+      "was": "(nice :)",
+      "at": 8,
+      "character": ")",
+      "kept": [],
+      "picks": [],
+      "text": "(nice 🙂)",
+      "caretAfter": "(nice 🙂)",
+      "picksAfter": []
+    },
+    {
+      "name": "a line's end after one",
+      "was": "<3",
+      "at": 2,
+      "character": "\n",
+      "kept": [],
+      "picks": [],
+      "text": "❤️\n",
+      "caretAfter": "❤️\n",
+      "picksAfter": []
+    },
+    {
+      "name": "in the middle of the text, keeping what follows",
+      "was": "a :) b",
+      "at": 4,
+      "character": ",",
+      "kept": [],
+      "picks": [],
+      "text": "a 🙂, b",
+      "caretAfter": "a 🙂,",
+      "picksAfter": []
+    },
+    {
+      "name": "nothing while the emoticon may go on",
+      "was": ":",
+      "at": 1,
+      "character": ")",
+      "kept": [],
+      "picks": [],
+      "text": null
+    },
+    {
+      "name": "nothing with a letter after",
+      "was": ":)",
+      "at": 2,
+      "character": "a",
+      "kept": [],
+      "picks": [],
+      "text": null
+    },
+    {
+      "name": "nothing for a letter that would end one",
+      "was": "x",
+      "at": 1,
+      "character": "D",
+      "kept": [],
+      "picks": [],
+      "text": null
+    },
+    {
+      "name": "nothing typed elsewhere",
+      "was": ":) b",
+      "at": 4,
+      "character": " ",
+      "kept": [],
+      "picks": [],
+      "text": null
+    },
+    {
+      "name": "nothing kept as typed",
+      "was": "hi :)",
+      "at": 5,
+      "character": " ",
+      "kept": [
+        { "start": 3, "end": 5 }
+      ],
+      "picks": [],
+      "text": null
+    },
+    {
+      "name": "another beside one kept",
+      "was": "hi :) :)",
+      "at": 8,
+      "character": " ",
+      "kept": [
+        { "start": 3, "end": 5 }
+      ],
+      "picks": [],
+      "text": "hi :) 🙂 ",
+      "caretAfter": "hi :) 🙂 ",
+      "picksAfter": []
+    },
+    {
+      "name": "nothing in a code span",
+      "was": "`a :)",
+      "at": 5,
+      "character": " ",
+      "kept": [],
+      "picks": [],
+      "text": null
+    },
+    {
+      "name": "nothing in a span not closed yet",
+      "was": "see `a :)",
+      "at": 9,
+      "character": " ",
+      "kept": [],
+      "picks": [],
+      "text": null
+    },
+    {
+      "name": "nothing where a longer run would close",
+      "was": "``a ` :)",
+      "at": 8,
+      "character": " ",
+      "kept": [],
+      "picks": [],
+      "text": null
+    },
+    {
+      "name": "nothing in a fence",
+      "was": "```\n:)",
+      "at": 6,
+      "character": "\n",
+      "kept": [],
+      "picks": [],
+      "text": null
+    },
+    {
+      "name": "after a closed span",
+      "was": "`a` :)",
+      "at": 6,
+      "character": " ",
+      "kept": [],
+      "picks": [],
+      "text": "`a` 🙂 ",
+      "caretAfter": "`a` 🙂 ",
+      "picksAfter": []
+    },
+    {
+      "name": "nothing in a pick's text",
+      "was": "@hi :)",
+      "at": 6,
+      "character": " ",
+      "kept": [],
+      "picks": [
+        { "kind": "role", "id": "r", "start": 0, "end": 6 }
+      ],
+      "text": null
+    },
+    {
+      "name": "beside a pick, which stays",
+      "was": "@bo :)",
+      "at": 6,
+      "character": " ",
+      "kept": [],
+      "picks": [
+        { "kind": "user", "id": "u", "start": 0, "end": 3 }
+      ],
+      "text": "@bo 🙂 ",
+      "caretAfter": "@bo 🙂 ",
+      "picksAfter": [
+        { "kind": "user", "id": "u", "start": 0, "end": 3 }
+      ]
+    }
+  ],
+  "sent": [
+    {
+      "name": "one that ends the text",
+      "text": "hi :)",
+      "kept": [],
+      "sent": "hi 🙂"
+    },
+    {
+      "name": "one before white space at the end",
+      "text": "hi xD  \n",
+      "kept": [],
+      "sent": "hi 😆  \n"
+    },
+    {
+      "name": "not one with text after",
+      "text": "hi :) there",
+      "kept": [],
+      "sent": "hi :) there"
+    },
+    {
+      "name": "not one inside a word",
+      "text": "a:)",
+      "kept": [],
+      "sent": "a:)"
+    },
+    {
+      "name": "not in code",
+      "text": "`a :)",
+      "kept": [],
+      "sent": "`a :)"
+    },
+    {
+      "name": "not one kept as typed",
+      "text": "hi :)",
+      "kept": [
+        { "start": 3, "end": 5 }
+      ],
+      "sent": "hi :)"
+    }
+  ]
+}

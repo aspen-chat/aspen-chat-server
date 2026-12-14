@@ -3,9 +3,7 @@
 
 use super::{Status, Sync, WindowLoad};
 use crate::net::Error;
-use aspen_client_api::operations::{
-    self as ops, CreateMessageAnswer, GetCommunityQuery, ListChannelMessagesQuery,
-};
+use aspen_client_api::operations::{self as ops, GetCommunityQuery, ListChannelMessagesQuery};
 use aspen_client_api::{CommunityInclude, HeldMessage, Included, MessageInclude, ReadStateUpdate};
 use aspen_wire::message_enum::Message;
 use aspen_wire::message_enum::request::MessageCreateRequest;
@@ -28,8 +26,8 @@ pub const READ_REPORT: Duration = Duration::from_secs(1);
 /// at once, are spread, so they do not all reach the deployment together.
 pub const ACCESS_RELOAD_SPREAD: Duration = Duration::from_secs(2);
 
-/// A message replied to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A message replied to, kept with a draft as the TypeScript client keeps it (`{to, tag}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Reply {
     pub to: MessageId,
     /// Whether the reply tags the one replied to.
@@ -630,22 +628,7 @@ impl Sync {
             may_hold: Some(true),
             await_uploads: None,
         };
-        match self
-            .0
-            .client
-            .call(ops::create_message(&channel, &request))
-            .await?
-        {
-            CreateMessageAnswer::Status201(message) => {
-                self.write(|store| store.add_message(message.clone()));
-                Ok(Sent::Posted(Box::new(message)))
-            }
-            // Shown at the foot of the channel until it is posted; its events settle it.
-            CreateMessageAnswer::Status202(held) => {
-                self.write(|store| store.put_held_message(held.clone()));
-                Ok(Sent::Held(held))
-            }
-        }
+        self.post_message(channel, &request).await
     }
 
     /// Whether the sync may be read from: what it holds is current, or being caught up.

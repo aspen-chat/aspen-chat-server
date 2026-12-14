@@ -2,6 +2,7 @@
 //! `aspen_client_core` and draw it; what they say is the shared catalogue's (`tr`).
 
 mod age_gate;
+mod composer;
 mod conversation;
 mod failure;
 pub mod fonts;

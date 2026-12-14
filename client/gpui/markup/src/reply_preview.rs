@@ -1,6 +1,6 @@
-//! A line of a message for showing outside it, above a reply (`replyPreview.ts`), and the
+//! A line of a message for showing outside it, above a reply (`replyPreview.ts`), the
 //! references in sent text read as names (`decodeTags` in `tags.ts`, `decodeCustomEmoji` in
-//! `customEmoji.ts`).
+//! `customEmoji.ts`), and custom emoji typed by hand as their references (`encodeCustomEmoji`).
 
 use crate::js;
 use crate::mask_spoilers;
@@ -96,6 +96,48 @@ pub fn decode_custom_emoji(content: &str, emoji_name: impl Fn(&str) -> Option<St
         .into_owned()
 }
 
+/// A `:name:` the message box shows a custom emoji as, its name captured: a word of 2 to 32
+/// characters with no colon and none of the characters JavaScript's `\s` matches (`SHOWN`).
+static SHOWN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        ":([^:\t\n\x0B\x0C\r \u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}]{2,32}):",
+    )
+    .expect("a valid pattern")
+});
+
+/// Text typed by hand as it is sent: each `:name:` naming one of `emoji` (name and id) as its
+/// reference. A name is looked up as written first, and then ignoring case when exactly one
+/// emoji has it so: which names are the same ignoring case is the server's database's to say,
+/// and it may keep apart two that lower-casing folds together.
+pub fn encode_custom_emoji(text: &str, emoji: &[(String, String)]) -> String {
+    if emoji.is_empty() {
+        return text.to_owned();
+    }
+    let folded = |name: &str| {
+        let mut found = emoji
+            .iter()
+            .filter(|(other, _)| other.to_lowercase() == name.to_lowercase());
+        match (found.next(), found.next()) {
+            (Some((_, id)), None) => Some(id),
+            (Some(_), Some(_)) | (None, _) => None,
+        }
+    };
+    SHOWN
+        .replace_all(text, |captures: &Captures| {
+            let name = &captures[1];
+            emoji
+                .iter()
+                .find(|(other, _)| other == name)
+                .map(|(_, id)| id)
+                .or_else(|| folded(name))
+                .map_or_else(
+                    || captures[0].to_owned(),
+                    |id| format!("<:{}>", id.to_lowercase()),
+                )
+        })
+        .into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +177,32 @@ mod tests {
         assert_eq!(
             decode_custom_emoji(&format!("<:{upper}> <:{EMOJI}x"), named),
             format!(":party: <:{EMOJI}x")
+        );
+    }
+
+    #[test]
+    fn custom_emoji_typed_by_hand_are_sent_as_their_references() {
+        let emoji = vec![
+            ("party".to_owned(), EMOJI.to_owned()),
+            (
+                "Cat".to_owned(),
+                "44444444-4444-7444-8444-00000000000B".to_owned(),
+            ),
+            (
+                "cat".to_owned(),
+                "55555555-5555-7555-8555-00000000000c".to_owned(),
+            ),
+            (
+                "Dog".to_owned(),
+                "66666666-6666-7666-8666-00000000000d".to_owned(),
+            ),
+        ];
+        assert_eq!(
+            encode_custom_emoji(":party: :PARTY: :Cat: :CAT: :dog: :x: : party:", &emoji),
+            format!(
+                "<:{EMOJI}> <:{EMOJI}> <:44444444-4444-7444-8444-00000000000b> :CAT: \
+                 <:66666666-6666-7666-8666-00000000000d> :x: : party:"
+            )
         );
     }
 }

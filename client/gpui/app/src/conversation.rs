@@ -1,11 +1,13 @@
 //! One channel's conversation: its loaded window of messages, newest at the bottom, and the
-//! composer beneath.
+//! message box beneath (`composer`).
 
+use crate::composer::Composer;
 use crate::failure::failure_text;
 use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
 use crate::reactions::Chips;
 use crate::replies::{self, OnJump};
+use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::identity::shown_name;
@@ -43,8 +45,8 @@ const AVATAR: Rems = rems(2.25);
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ListMetrics {
     text: TextMetrics,
-    /// From the list's top to the window's foot, past the composer, so a draft growing taller
-    /// regroups nothing.
+    /// From the list's top to the window's foot, past the message box, so a draft growing
+    /// taller regroups nothing.
     height: f32,
 }
 
@@ -56,10 +58,15 @@ pub struct Conversation {
     /// The window's messages as the list holds them, oldest first.
     ids: Vec<MessageId>,
     list: ListState,
-    composer: Entity<TextareaState>,
-    /// What went wrong with the last read or send, shown until the next succeeds.
+    composer: Entity<Composer>,
+    /// What went wrong with the last read, shown until the next succeeds.
     failure: Option<String>,
     loading: Option<Task<()>>,
+    /// Whether the view was a screen or more above the newest message the list holds when it
+    /// last scrolled.
+    far_back: bool,
+    /// Whether the jump to the latest messages was pressed and the list is on its way there.
+    jumping: bool,
     /// The metrics the groups were worked out under; `None` until the list is laid out.
     metrics: Option<ListMetrics>,
     /// What each message in the window was decided to be, a continuation of the group above it
@@ -83,13 +90,10 @@ pub struct Conversation {
     /// The message whose actions' menu is open, whose actions stay while it is.
     menu_open: Option<MessageId>,
     editing: Option<Editing>,
-    /// What the composer's text replies to, shown over it until it is sent or cancelled.
-    reply: Option<Reply>,
     /// The messages replies answer that were read on their own, so each is asked for once.
     asked: RefCell<HashSet<MessageId>>,
     on_chosen: OnChosen,
     on_jump: OnJump,
-    _composer: Subscription,
     _activation: Subscription,
 }
 
@@ -97,27 +101,13 @@ impl Conversation {
     pub fn new(
         sync: Sync,
         io: Io,
+        drafts: Drafts,
         channel: ChannelId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = sync
-            .store()
-            .channel(channel)
-            .map(|channel| channel.name.clone())
-            .unwrap_or_default();
-        let composer = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(1, 10)
-                .submit_on_enter(true)
-                .placeholder(tr::message_placeholder(name))
-        });
-        let subscription =
-            cx.subscribe_in(&composer, window, |conversation, _, event, window, cx| {
-                if let InputEvent::PressEnter { shift: false, .. } = event {
-                    conversation.send(window, cx);
-                }
-            });
+        let composer =
+            cx.new(|cx| Composer::new(sync.clone(), io.clone(), drafts, channel, window, cx));
         let list = ListState::new(0, ListAlignment::Bottom, OVERDRAW);
         let weak = cx.entity().downgrade();
         list.set_scroll_handler(move |event, window, cx| {
@@ -126,6 +116,17 @@ impl Conversation {
                     conversation.load_older(cx);
                 }
                 conversation.note_seen_soon(window, cx);
+            });
+            // The list is borrowed while it tells of a scroll, so how far back it is read after.
+            let weak = weak.clone();
+            window.defer(cx, move |_, cx| {
+                let _ = weak.update(cx, |conversation, cx| {
+                    let far_back = conversation.view_far_back();
+                    if far_back != conversation.far_back {
+                        conversation.far_back = far_back;
+                        cx.notify();
+                    }
+                });
             });
         });
         // Seen when the window is looked at again; what was read is reported when it is left.
@@ -166,6 +167,8 @@ impl Conversation {
             composer,
             failure: None,
             loading: None,
+            far_back: false,
+            jumping: false,
             metrics: None,
             decided: HashMap::new(),
             continuing: HashSet::new(),
@@ -179,11 +182,9 @@ impl Conversation {
             pointer: Pointer::default(),
             menu_open: None,
             editing: None,
-            reply: None,
             asked: RefCell::default(),
             on_chosen,
             on_jump,
-            _composer: subscription,
             _activation: activation,
         };
         conversation.follow_line();
@@ -221,6 +222,8 @@ impl Conversation {
             self.regroup();
         }
         self.follow_line();
+        self.composer
+            .update(cx, |composer, cx| composer.changed(topics, cx));
         cx.notify();
     }
 
@@ -284,12 +287,12 @@ impl Conversation {
         match chosen {
             Chosen::Reply => {
                 // Replying tags the author unless the writer turns it off.
-                self.reply = Some(Reply {
+                let reply = Reply {
                     to: message,
                     tag: true,
-                });
+                };
                 self.composer
-                    .update(cx, |composer, cx| composer.focus(window, cx));
+                    .update(cx, |composer, cx| composer.reply_to(reply, window, cx));
             }
             Chosen::Edit => {
                 // The editor takes the bar's place before the pointer can leave it.
@@ -635,6 +638,96 @@ impl Conversation {
         self.decided.retain(|id, _| kept.contains(id));
     }
 
+    /// Whether the view is a screen or more above the newest message the list holds, as far as
+    /// the rows measured so far say.
+    fn view_far_back(&self) -> bool {
+        let height = self.list.viewport_bounds().size.height;
+        if height <= px(0.) {
+            return false;
+        }
+        let max = self.list.max_offset_for_scrollbar().y;
+        let at = -self.list.scroll_px_offset_for_scrollbar().y;
+        max - at >= height
+    }
+
+    /// Whether the jump to the latest messages is offered: while the window lacks the newest
+    /// messages, or while the view is a screen or more above the newest it holds.
+    fn offers_jump(&self) -> bool {
+        self.jumping
+            || self.far_back
+            || self
+                .sync
+                .store()
+                .messages(self.channel)
+                .is_some_and(|window| !window.at_latest)
+    }
+
+    /// Brings the list to the newest messages: to the end of what it holds at once, and, where
+    /// that is not the latest, to the newest page once read, following it rather than any page
+    /// already being read. The pill says the newest are on their way meanwhile.
+    fn jump_to_latest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.jumping {
+            return;
+        }
+        self.jumping = true;
+        cx.notify();
+        cx.defer_in(window, |conversation, _, cx| {
+            conversation.list.scroll_to_end();
+            let at_latest = conversation
+                .sync
+                .store()
+                .messages(conversation.channel)
+                .is_some_and(|window| window.at_latest);
+            if at_latest {
+                conversation.jumping = false;
+                conversation.far_back = false;
+                cx.notify();
+                return;
+            }
+            let load = conversation.sync.load_latest(conversation.channel);
+            conversation.loading = Some(cx.spawn(async move |conversation, cx| {
+                let result = load.await;
+                let _ = conversation.update(cx, |conversation, cx| {
+                    conversation.loading = None;
+                    conversation.jumping = false;
+                    conversation.far_back = false;
+                    conversation.failure = result
+                        .err()
+                        .map(|error| failure_text(&error, conversation.sync.client().base_url()));
+                    conversation.refresh(cx);
+                    conversation.list.scroll_to_end();
+                    cx.notify();
+                });
+            }));
+        });
+    }
+
+    /// The pill that brings the conversation back to its newest messages (`JumpToLatest`).
+    fn jump_pill(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let jumping = self.jumping;
+        h_flex()
+            .absolute()
+            .bottom_3()
+            .left_0()
+            .right_0()
+            .justify_center()
+            .child(
+                Button::new("jump-to-latest")
+                    .primary()
+                    .rounded(px(9999.))
+                    .shadow_md()
+                    .loading(jumping)
+                    .label(if jumping {
+                        tr::jumping_to_latest()
+                    } else {
+                        tr::jump_to_latest()
+                    })
+                    .on_click(cx.listener(|conversation, _, window, cx| {
+                        conversation.jump_to_latest(window, cx)
+                    })),
+            )
+    }
+
     fn load_latest(&mut self, cx: &mut Context<Self>) {
         let load = self.sync.load_latest(self.channel);
         self.await_load(load, cx);
@@ -666,42 +759,6 @@ impl Conversation {
                 cx.notify();
             });
         }));
-    }
-
-    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let content = self.composer.read(cx).value().to_string();
-        if content.trim().is_empty() {
-            return;
-        }
-        self.composer
-            .update(cx, |composer, cx| composer.set_value("", window, cx));
-        let reply = self.reply.take();
-        let sync = self.sync.clone();
-        let channel = self.channel;
-        cx.spawn_in(window, async move |conversation, cx| {
-            let sent = sync.send_message(channel, content.clone(), reply).await;
-            let _ = conversation.update_in(cx, |conversation, window, cx| {
-                match sent {
-                    Ok(_) => conversation.failure = None,
-                    Err(error) => {
-                        conversation.failure =
-                            Some(failure_text(&error, conversation.sync.client().base_url()));
-                        // The draft and its reply come back, unless something new was begun
-                        // meanwhile.
-                        if conversation.composer.read(cx).value().is_empty() {
-                            conversation
-                                .composer
-                                .update(cx, |composer, cx| composer.set_value(content, window, cx));
-                            if conversation.reply.is_none() {
-                                conversation.reply = reply;
-                            }
-                        }
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn row(&self, at: usize, cx: &App) -> AnyElement {
@@ -1083,35 +1140,6 @@ impl Render for Conversation {
         })
         .flex_1()
         .size_full();
-        let reply_bar = self.reply.map(|reply| {
-            let store = self.sync.store();
-            let (on_tag, on_cancel) = (self.this.clone(), self.this.clone());
-            replies::Bar {
-                reply,
-                community: store
-                    .channel(self.channel)
-                    .and_then(|channel| channel.community),
-                store: &store,
-                may_tag: store
-                    .channel_access(self.channel)
-                    .contains(Permissions::MENTION_MEMBERS),
-                on_tag: Rc::new(move |tag, _, cx| {
-                    let _ = on_tag.update(cx, |conversation, cx| {
-                        if let Some(reply) = conversation.reply.as_mut() {
-                            reply.tag = tag;
-                            cx.notify();
-                        }
-                    });
-                }),
-                on_cancel: Rc::new(move |_, cx| {
-                    let _ = on_cancel.update(cx, |conversation, cx| {
-                        conversation.reply = None;
-                        cx.notify();
-                    });
-                }),
-            }
-            .draw(cx)
-        });
         v_flex()
             .flex_1()
             .size_full()
@@ -1119,6 +1147,7 @@ impl Render for Conversation {
             .child(
                 div()
                     .id("messages")
+                    .relative()
                     .flex_1()
                     .size_full()
                     .min_h_0()
@@ -1130,7 +1159,8 @@ impl Render for Conversation {
                             cx.notify();
                         }
                     }))
-                    .child(messages),
+                    .child(messages)
+                    .when(self.offers_jump(), |list| list.child(self.jump_pill(cx))),
             )
             .children(self.failure.clone().map(|failure| {
                 div()
@@ -1140,29 +1170,7 @@ impl Render for Conversation {
                     .text_color(cx.theme().danger)
                     .child(failure)
             }))
-            .child(
-                v_flex()
-                    .p_3()
-                    .gap_1()
-                    // Escape in the box stops replying, as the bar's X does.
-                    .on_action(cx.listener(|conversation, _: &Escape, _, cx| {
-                        if conversation.reply.take().is_some() {
-                            cx.notify();
-                        } else {
-                            cx.propagate();
-                        }
-                    }))
-                    .children(reply_bar)
-                    .child(
-                        Textarea::new(&self.composer).aria_label(tr::message_placeholder(
-                            self.sync
-                                .store()
-                                .channel(self.channel)
-                                .map(|channel| channel.name.clone())
-                                .unwrap_or_default(),
-                        )),
-                    ),
-            )
+            .child(self.composer.clone())
     }
 }
 
