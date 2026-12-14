@@ -14,7 +14,8 @@ servers every cluster server's address (`nats_url`) and `[nats] replicas = 3`. T
   posted, with rising sequences, while each NATS server in turn stops, comes back with nothing in
   memory, and catches up, as a rolling update replaces them, including messages posted while one
   is down, and has each step's within `CAUGHT_UP_SECONDS` of its last post, whichever server holds
-  the API server's consumer;
+  the API server's consumer; a post refused with `serverBusy` while a stream elects its leader is
+  sent again, as an app sends it;
 - a second connection that resumes from before the last restart is replayed exactly the events
   the first received after that point, in the same order;
 - the streams are still on all three servers afterwards.
@@ -57,6 +58,9 @@ BATCH = 5
 # slow machine, and is far short of the half minute a reading that waits out its pull request
 # takes.
 CAUGHT_UP_SECONDS = 10
+# How long a post may go on being refused while the cluster elects a stream's leader, which takes
+# a few seconds.
+ELECTION_SECONDS = 20
 
 
 def say(message: str) -> None:
@@ -190,10 +194,23 @@ class Reader:
 
 
 def post(stack: Stack, token: str, channel: str, posted: list[str], what: str) -> None:
+    """Posts `BATCH` messages, each sent again, as an app sends it, while it is refused with
+    `serverBusy`: while the cluster elects a new leader for a stream whose leader was lost, NATS
+    takes no events, and a post is refused having kept nothing."""
     for number in range(BATCH):
-        message = stack.api("POST", f"/channels/{channel}/messages",
-                            {"content": f"{what} {number}", "attachments": []}, token=token)
-        posted.append(message["id"])
+        path = f"/channels/{channel}/messages"
+        body = {"content": f"{what} {number}", "attachments": []}
+        deadline = time.monotonic() + ELECTION_SECONDS
+        while True:
+            status, text = stack.request("POST", path, body, token)
+            if status == 503 and json.loads(text).get("code") == "serverBusy" and time.monotonic() < deadline:
+                say(f"a post {what} was refused with serverBusy; sending it again")
+                time.sleep(1)
+                continue
+            if status != 201:
+                raise Failed(f"POST {path}: {status} {text[:300]}")
+            break
+        posted.append(json.loads(text)["id"])
 
 
 def check(stack: ClusterStack) -> None:
