@@ -1,0 +1,1911 @@
+{
+  "cases": [
+    {
+      "name": "a window read is held oldest first",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000003",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              },
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              },
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000002",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": true,
+            "atLatest": true
+          }
+        },
+        {
+          "expectTouched": [
+            {"messages": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"},
+            {"message": "01900000-0000-7000-8000-000000000001"},
+            {"message": "01900000-0000-7000-8000-000000000002"},
+            {"message": "01900000-0000-7000-8000-000000000003"}
+          ]
+        },
+        {
+          "expect": {
+            "query": "messages",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": {
+              "ids": [
+                "01900000-0000-7000-8000-000000000001",
+                "01900000-0000-7000-8000-000000000002",
+                "01900000-0000-7000-8000-000000000003"
+              ],
+              "hasOlder": true,
+              "atLatest": true
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "message",
+            "args": ["01900000-0000-7000-8000-000000000002"],
+            "has": {"id": "01900000-0000-7000-8000-000000000002", "content": "hello"}
+          }
+        },
+        {"expect": {"query": "heldWindows", "is": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"]}}
+      ]
+    },
+    {
+      "name": "older and newer pages extend a window",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000005",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              },
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000006",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": true,
+            "atLatest": false
+          }
+        },
+        {
+          "prependWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000003",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              },
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000004",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              },
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000005",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false
+          }
+        },
+        {
+          "expect": {
+            "query": "messages",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": {
+              "ids": [
+                "01900000-0000-7000-8000-000000000003",
+                "01900000-0000-7000-8000-000000000004",
+                "01900000-0000-7000-8000-000000000005",
+                "01900000-0000-7000-8000-000000000006"
+              ],
+              "hasOlder": false,
+              "atLatest": false
+            }
+          }
+        },
+        {
+          "appendWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000008",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              },
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000007",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "atLatest": true
+          }
+        },
+        {
+          "expect": {
+            "query": "messages",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": {
+              "ids": [
+                "01900000-0000-7000-8000-000000000003",
+                "01900000-0000-7000-8000-000000000004",
+                "01900000-0000-7000-8000-000000000005",
+                "01900000-0000-7000-8000-000000000006",
+                "01900000-0000-7000-8000-000000000007",
+                "01900000-0000-7000-8000-000000000008"
+              ],
+              "hasOlder": false,
+              "atLatest": true
+            }
+          }
+        },
+        {
+          "prependWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false
+          }
+        },
+        {
+          "expect": {"query": "messages", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": null}
+        }
+      ]
+    },
+    {
+      "name": "a message that arrives joins a window at the latest, and waits loose beside one that is not",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"now": 500},
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000002",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": true,
+            "atLatest": false
+          }
+        },
+        {
+          "event": {
+            "$message": {
+              "id": "01900000-0000-7000-8000-000000000003",
+              "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "author": "11111111-1111-7111-8111-000000000002",
+              "serverEvent": "message",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "event": {
+            "$message": {
+              "id": "01900000-0000-7000-8000-000000000004",
+              "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+              "author": "11111111-1111-7111-8111-000000000002",
+              "serverEvent": "message",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "messages",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "ids": ["01900000-0000-7000-8000-000000000001", "01900000-0000-7000-8000-000000000003"]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "messages",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "has": {"ids": ["01900000-0000-7000-8000-000000000002"]}
+          }
+        },
+        {
+          "expect": {
+            "query": "message",
+            "args": ["01900000-0000-7000-8000-000000000004"],
+            "has": {"id": "01900000-0000-7000-8000-000000000004"}
+          }
+        },
+        {
+          "expect": {"query": "arrivedAt", "args": ["01900000-0000-7000-8000-000000000003"], "is": 500}
+        },
+        {
+          "expect": {"query": "arrivedAt", "args": ["01900000-0000-7000-8000-000000000001"], "is": null}
+        }
+      ]
+    },
+    {
+      "name": "a window read at the latest keeps the messages that arrived while it was in flight",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {
+            "$message": {
+              "id": "01900000-0000-7000-8000-000000000005",
+              "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "author": "11111111-1111-7111-8111-000000000002",
+              "serverEvent": "message",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000003",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              },
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000004",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": true,
+            "atLatest": true
+          }
+        },
+        {
+          "expect": {
+            "query": "messages",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "ids": [
+                "01900000-0000-7000-8000-000000000003",
+                "01900000-0000-7000-8000-000000000004",
+                "01900000-0000-7000-8000-000000000005"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a message's update merges into it, and one not held stays unheld",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "message",
+            "type": "update",
+            "id": "01900000-0000-7000-8000-000000000001",
+            "content": "edited",
+            "editedAt": "2026-01-02T00:00:00Z"
+          }
+        },
+        {"expectTouched": [{"message": "01900000-0000-7000-8000-000000000001"}]},
+        {
+          "expect": {
+            "query": "message",
+            "args": ["01900000-0000-7000-8000-000000000001"],
+            "has": {"content": "edited", "editedAt": "2026-01-02T00:00:00Z"}
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "message",
+            "type": "update",
+            "id": "01900000-0000-7000-8000-000000000002",
+            "content": "nothing"
+          }
+        },
+        {
+          "expect": {"query": "message", "args": ["01900000-0000-7000-8000-000000000002"], "is": null}
+        }
+      ]
+    },
+    {
+      "name": "a deleted message leaves its window, and a read sent before the deletion does not bring it back",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"now": 1000},
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              },
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000002",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {"now": 2000},
+        {
+          "event": {"serverEvent": "message", "type": "delete", "id": "01900000-0000-7000-8000-000000000002"}
+        },
+        {
+          "expectTouched": [
+            {"message": "01900000-0000-7000-8000-000000000002"},
+            {"messages": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}
+          ]
+        },
+        {
+          "expect": {
+            "query": "messages",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {"ids": ["01900000-0000-7000-8000-000000000001"]}
+          }
+        },
+        {
+          "expect": {"query": "message", "args": ["01900000-0000-7000-8000-000000000002"], "is": null}
+        },
+        {
+          "expect": {"query": "departedAt", "args": ["01900000-0000-7000-8000-000000000002"], "is": 2000}
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              },
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000002",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true,
+            "since": 1500
+          }
+        },
+        {
+          "expect": {
+            "query": "messages",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {"ids": ["01900000-0000-7000-8000-000000000001"]}
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              },
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000002",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true,
+            "since": 2500
+          }
+        },
+        {
+          "expect": {
+            "query": "messages",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "ids": ["01900000-0000-7000-8000-000000000001", "01900000-0000-7000-8000-000000000002"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a read sent before an event changed a message keeps the event's record",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {"now": 1000},
+        {
+          "event": {
+            "serverEvent": "message",
+            "type": "update",
+            "id": "01900000-0000-7000-8000-000000000001",
+            "content": "from the stream"
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002",
+                  "content": "from a read"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true,
+            "since": 900
+          }
+        },
+        {
+          "expect": {
+            "query": "message",
+            "args": ["01900000-0000-7000-8000-000000000001"],
+            "has": {"content": "from the stream"}
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002",
+                  "content": "from a later read"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true,
+            "since": 1100
+          }
+        },
+        {
+          "expect": {
+            "query": "message",
+            "args": ["01900000-0000-7000-8000-000000000001"],
+            "has": {"content": "from a later read"}
+          }
+        },
+        {"now": 121001},
+        {
+          "event": {
+            "serverEvent": "user",
+            "type": "update",
+            "id": "11111111-1111-7111-8111-000000000001",
+            "bio": "later"
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002",
+                  "content": "long after"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true,
+            "since": 900
+          }
+        },
+        {
+          "expect": {
+            "query": "message",
+            "args": ["01900000-0000-7000-8000-000000000001"],
+            "has": {"content": "long after"}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a read of records sent before an event changed them keeps the event's",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"now": 1000},
+        {
+          "event": {
+            "serverEvent": "channel",
+            "type": "update",
+            "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "name": "from the stream"
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "community",
+            "type": "update",
+            "id": "cccccccc-cccc-7ccc-8ccc-000000000001",
+            "name": "streamed"
+          }
+        },
+        {
+          "ingest": {
+            "since": 900,
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "from a read",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001", "name": "read"}}]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "channel",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {"name": "from the stream"}
+          }
+        },
+        {
+          "expect": {
+            "query": "community",
+            "args": ["cccccccc-cccc-7ccc-8ccc-000000000001"],
+            "has": {"name": "streamed"}
+          }
+        },
+        {
+          "ingest": {
+            "since": 1100,
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "from a later read",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "channel",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {"name": "from a later read"}
+          }
+        }
+      ]
+    },
+    {
+      "name": "the caller's own message is held as sent unless the stream brought it first",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"now": 700},
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {
+          "addMessage": {
+            "message": {
+              "$message": {
+                "id": "01900000-0000-7000-8000-000000000002",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                "author": "11111111-1111-7111-8111-000000000001",
+                "content": "sent"
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "messages",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "ids": ["01900000-0000-7000-8000-000000000001", "01900000-0000-7000-8000-000000000002"]
+            }
+          }
+        },
+        {
+          "expect": {"query": "arrivedAt", "args": ["01900000-0000-7000-8000-000000000002"], "is": 700}
+        },
+        {
+          "event": {
+            "$message": {
+              "id": "01900000-0000-7000-8000-000000000003",
+              "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "author": "11111111-1111-7111-8111-000000000001",
+              "content": "streamed",
+              "serverEvent": "message",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "addMessage": {
+            "message": {
+              "$message": {
+                "id": "01900000-0000-7000-8000-000000000003",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                "author": "11111111-1111-7111-8111-000000000001",
+                "content": "answered"
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "message",
+            "args": ["01900000-0000-7000-8000-000000000003"],
+            "has": {"content": "streamed"}
+          }
+        },
+        {
+          "expect": {
+            "query": "messages",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {
+              "ids": [
+                "01900000-0000-7000-8000-000000000001",
+                "01900000-0000-7000-8000-000000000002",
+                "01900000-0000-7000-8000-000000000003"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a messages read installs loose messages outside any window",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "messages": [
+                {
+                  "$message": {
+                    "id": "01900000-0000-7000-8000-000000000004",
+                    "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "author": "11111111-1111-7111-8111-000000000002"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "message",
+            "args": ["01900000-0000-7000-8000-000000000004"],
+            "has": {"id": "01900000-0000-7000-8000-000000000004"}
+          }
+        },
+        {
+          "expect": {"query": "messages", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "is": null}
+        }
+      ]
+    },
+    {
+      "name": "reactions are counted in and out once each, and the caller's own is told twice",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000002"
+          }
+        },
+        {"expectTouched": [{"reactions": "01900000-0000-7000-8000-000000000001"}]},
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000002"
+          }
+        },
+        {"expectTouched": []},
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "🎉",
+            "userId": "11111111-1111-7111-8111-000000000001"
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "🎉",
+            "userId": "11111111-1111-7111-8111-000000000001"
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000001"
+          }
+        },
+        {
+          "expect": {
+            "query": "reactions",
+            "args": ["01900000-0000-7000-8000-000000000001"],
+            "is": [
+              {
+                "emoji": "👍",
+                "count": 2,
+                "me": true,
+                "users": ["11111111-1111-7111-8111-000000000002", "11111111-1111-7111-8111-000000000001"]
+              },
+              {
+                "emoji": "🎉",
+                "count": 1,
+                "me": true,
+                "users": ["11111111-1111-7111-8111-000000000001"]
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "delete",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "🎉",
+            "userId": "11111111-1111-7111-8111-000000000001"
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "delete",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "🎉",
+            "userId": "11111111-1111-7111-8111-000000000001"
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "delete",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000002"
+          }
+        },
+        {
+          "expect": {
+            "query": "reactions",
+            "args": ["01900000-0000-7000-8000-000000000001"],
+            "is": [
+              {
+                "emoji": "👍",
+                "count": 1,
+                "me": true,
+                "users": ["11111111-1111-7111-8111-000000000001"]
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "delete",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000001"
+          }
+        },
+        {
+          "expect": {"query": "reactions", "args": ["01900000-0000-7000-8000-000000000001"], "is": []}
+        }
+      ]
+    },
+    {
+      "name": "a summary names its first few reactors, and leaves out the blocked and messages not held",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {"setBlocked": {"user": "11111111-1111-7111-8111-000000000009", "blocked": true}},
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000002"
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000003"
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000004"
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000005"
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000006"
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000007"
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000009"
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000002",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000002"
+          }
+        },
+        {
+          "expect": {
+            "query": "reactions",
+            "args": ["01900000-0000-7000-8000-000000000001"],
+            "is": [
+              {
+                "emoji": "👍",
+                "count": 6,
+                "me": false,
+                "users": [
+                  "11111111-1111-7111-8111-000000000002",
+                  "11111111-1111-7111-8111-000000000003",
+                  "11111111-1111-7111-8111-000000000004",
+                  "11111111-1111-7111-8111-000000000005"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "expect": {"query": "reactions", "args": ["01900000-0000-7000-8000-000000000002"], "is": []}
+        },
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "delete",
+            "messageId": "01900000-0000-7000-8000-000000000001",
+            "emoji": "👍",
+            "userId": "11111111-1111-7111-8111-000000000003"
+          }
+        },
+        {
+          "expect": {
+            "query": "reactions",
+            "args": ["01900000-0000-7000-8000-000000000001"],
+            "is": [
+              {
+                "emoji": "👍",
+                "count": 5,
+                "me": false,
+                "users": [
+                  "11111111-1111-7111-8111-000000000002",
+                  "11111111-1111-7111-8111-000000000004",
+                  "11111111-1111-7111-8111-000000000005"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a reactions read replaces what was held, but for messages the stream changed since",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              },
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000002",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              },
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000003",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {
+          "setReactions": {
+            "messages": ["01900000-0000-7000-8000-000000000001", "01900000-0000-7000-8000-000000000002"],
+            "summaries": [
+              {
+                "messageId": "01900000-0000-7000-8000-000000000001",
+                "emoji": "👍",
+                "count": 3,
+                "me": true,
+                "users": ["11111111-1111-7111-8111-000000000002", "11111111-1111-7111-8111-000000000001"]
+              },
+              {
+                "messageId": "01900000-0000-7000-8000-000000000002",
+                "emoji": "🎉",
+                "count": 1,
+                "me": false,
+                "users": ["11111111-1111-7111-8111-000000000003"]
+              }
+            ]
+          }
+        },
+        {
+          "expectTouched": [
+            {"reactions": "01900000-0000-7000-8000-000000000001"},
+            {"reactions": "01900000-0000-7000-8000-000000000002"}
+          ]
+        },
+        {
+          "expect": {
+            "query": "reactions",
+            "args": ["01900000-0000-7000-8000-000000000001"],
+            "is": [
+              {
+                "emoji": "👍",
+                "count": 3,
+                "me": true,
+                "users": ["11111111-1111-7111-8111-000000000002", "11111111-1111-7111-8111-000000000001"]
+              }
+            ]
+          }
+        },
+        {"now": 1000},
+        {
+          "event": {
+            "serverEvent": "react",
+            "type": "create",
+            "messageId": "01900000-0000-7000-8000-000000000002",
+            "emoji": "🎉",
+            "userId": "11111111-1111-7111-8111-000000000004"
+          }
+        },
+        {
+          "setReactions": {
+            "since": 900,
+            "messages": [
+              "01900000-0000-7000-8000-000000000001",
+              "01900000-0000-7000-8000-000000000002",
+              "01900000-0000-7000-8000-000000000003"
+            ],
+            "summaries": []
+          }
+        },
+        {"expectTouched": [{"reactions": "01900000-0000-7000-8000-000000000001"}]},
+        {
+          "expect": {"query": "reactions", "args": ["01900000-0000-7000-8000-000000000001"], "is": []}
+        },
+        {
+          "expect": {
+            "query": "reactions",
+            "args": ["01900000-0000-7000-8000-000000000002"],
+            "is": [
+              {
+                "emoji": "🎉",
+                "count": 2,
+                "me": false,
+                "users": ["11111111-1111-7111-8111-000000000003", "11111111-1111-7111-8111-000000000004"]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "an attachment keeps its preview when held again without one, and takes what events say",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "ingest": {
+            "included": {"attachments": [{"$attachment": {"id": "abababab-abab-7bab-8bab-000000000001"}}]}
+          }
+        },
+        {"expectTouched": [{"attachment": "abababab-abab-7bab-8bab-000000000001"}]},
+        {
+          "event": {
+            "serverEvent": "attachmentPreviewed",
+            "attachment": "abababab-abab-7bab-8bab-000000000001",
+            "message": null,
+            "preview": {
+              "url": "https://files.example.com/p.webp",
+              "mimeType": "image/webp",
+              "width": 10,
+              "height": 20
+            }
+          }
+        },
+        {"expectTouched": [{"attachment": "abababab-abab-7bab-8bab-000000000001"}]},
+        {
+          "ingest": {
+            "included": {
+              "attachments": [{"$attachment": {"id": "abababab-abab-7bab-8bab-000000000001", "width": 640}}]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "attachment",
+            "args": ["abababab-abab-7bab-8bab-000000000001"],
+            "has": {"width": 640, "preview": {"url": "https://files.example.com/p.webp", "width": 10}}
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "attachmentChanged",
+            "attachment": "abababab-abab-7bab-8bab-000000000001",
+            "message": "01900000-0000-7000-8000-000000000001",
+            "description": "a cat",
+            "spoiler": true
+          }
+        },
+        {
+          "expect": {
+            "query": "attachment",
+            "args": ["abababab-abab-7bab-8bab-000000000001"],
+            "has": {"description": "a cat", "spoiler": true}
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "attachmentChanged",
+            "attachment": "abababab-abab-7bab-8bab-000000000002",
+            "message": "01900000-0000-7000-8000-000000000001",
+            "description": "none",
+            "spoiler": false
+          }
+        },
+        {
+          "expect": {"query": "attachment", "args": ["abababab-abab-7bab-8bab-000000000002"], "is": null}
+        }
+      ]
+    },
+    {
+      "name": "a deleted message's attachments are forgotten, but those another message names or something shows",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "ingest": {
+            "included": {
+              "attachments": [
+                {"$attachment": {"id": "abababab-abab-7bab-8bab-000000000001"}},
+                {"$attachment": {"id": "abababab-abab-7bab-8bab-000000000002"}},
+                {"$attachment": {"id": "abababab-abab-7bab-8bab-000000000003"}}
+              ]
+            }
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002",
+                  "attachments": [
+                    "abababab-abab-7bab-8bab-000000000001",
+                    "abababab-abab-7bab-8bab-000000000002",
+                    "abababab-abab-7bab-8bab-000000000003"
+                  ]
+                }
+              },
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000002",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002",
+                  "attachments": ["abababab-abab-7bab-8bab-000000000002"]
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {"subscribe": {"attachment": "abababab-abab-7bab-8bab-000000000003"}},
+        {
+          "event": {"serverEvent": "message", "type": "delete", "id": "01900000-0000-7000-8000-000000000001"}
+        },
+        {
+          "expect": {"query": "attachment", "args": ["abababab-abab-7bab-8bab-000000000001"], "is": null}
+        },
+        {
+          "expect": {
+            "query": "attachment",
+            "args": ["abababab-abab-7bab-8bab-000000000002"],
+            "has": {"id": "abababab-abab-7bab-8bab-000000000002"}
+          }
+        },
+        {
+          "expect": {
+            "query": "attachment",
+            "args": ["abababab-abab-7bab-8bab-000000000003"],
+            "has": {"id": "abababab-abab-7bab-8bab-000000000003"}
+          }
+        }
+      ]
+    }
+  ]
+}
