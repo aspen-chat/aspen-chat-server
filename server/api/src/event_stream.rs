@@ -1096,7 +1096,9 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_string(&frame).unwrap(),
-            format!(r#"{{"type":"event","sequence":7,"eventId":"e","event":{payload}}}"#)
+            format!(
+                r#"{{"type":"event","sequence":7,"eventId":"e","widensAccess":null,"event":{payload}}}"#
+            )
         );
         let frame = ServerMessage::Event {
             sequence: 8,
@@ -1104,11 +1106,9 @@ mod tests {
             widens_access: None,
             event: &event,
         };
-        assert!(
-            serde_json::to_string(&frame)
-                .unwrap()
-                .contains(r#""eventId":null"#)
-        );
+        let written = serde_json::to_string(&frame).unwrap();
+        assert!(written.contains(r#""eventId":null"#));
+        assert!(written.contains(r#""widensAccess":null"#));
     }
 
     #[test]

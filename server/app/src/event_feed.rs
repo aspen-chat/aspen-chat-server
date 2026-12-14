@@ -1011,16 +1011,15 @@ fn may_read(
 /// moderate the deployment, and so already view everything. On their own subject, a join or
 /// a role given; on a community's, a change to its model that shows them more, judged on the
 /// models before and after it.
-fn widens(event: &FeedEvent, user: UserId, roles: Option<&Vec<RoleId>>, moderator: bool) -> bool {
-    let none = Vec::new();
-    let roles = roles.unwrap_or(&none);
+fn widens(event: &FeedEvent, user: UserId, roles: Option<&HeldRoles>, moderator: bool) -> bool {
+    let roles = roles.map_or(&[][..], |roles| &roles.0);
     match event.owner {
         SubjectOwner::User(_) => {
             matches!(event.membership, Some((_, true)))
                 || event
                     .roles
                     .as_ref()
-                    .is_some_and(|(_, now)| now.iter().any(|role| !roles.contains(role)))
+                    .is_some_and(|(_, now)| now.0.iter().any(|role| !roles.contains(role)))
         }
         SubjectOwner::Community(_) => {
             let (Some(change), Some(before), Some(after)) =
@@ -1401,7 +1400,7 @@ fn catch_up(
     let mut delivered = Vec::with_capacity(events.len());
     for e in events {
         // Judged before a change of the user's own is applied, against what it changes.
-        let widened = |roles: &HashMap<CommunityId, Vec<RoleId>>, moderator: bool| {
+        let widened = |roles: &HashMap<CommunityId, HeldRoles>, moderator: bool| {
             e.widens_in()
                 .is_some_and(|community| widens(&e, user, roles.get(&community), moderator))
         };
@@ -1668,8 +1667,7 @@ impl Routes {
                 let widens = match event.owner {
                     SubjectOwner::Community(community) if event.change.is_some() => {
                         let roles = connection.roles.get(&community);
-                        let mut held = roles.cloned().unwrap_or_default();
-                        held.sort_unstable();
+                        let held = roles.map_or(&[][..], |roles| &roles.0);
                         let owns = [event.access.get(), event.before.get()]
                             .into_iter()
                             .flatten()
@@ -4055,11 +4053,11 @@ mod tests {
         let all = SubjectOwner::Community(community);
         let staff = RoleId::new();
         let mut given = plain(3, SubjectOwner::User(member), None);
-        given.roles = Some((community, vec![moderator]));
+        given.roles = Some((community, vec![moderator].into()));
         let mut given_again = plain(4, SubjectOwner::User(member), None);
-        given_again.roles = Some((community, vec![moderator]));
+        given_again.roles = Some((community, vec![moderator].into()));
         let mut taken = plain(5, SubjectOwner::User(member), None);
-        taken.roles = Some((community, vec![]));
+        taken.roles = Some((community, HeldRoles::default()));
         let joined = plain(9, SubjectOwner::User(member), Some((community, true)));
         let events = [
             // A role made, with no permissions, and given permissions nobody holds it for.
