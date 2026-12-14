@@ -22,9 +22,12 @@ use aspen_schema::{
     category_override, channel, channel_override, community, community_member_role, community_role,
     community_user,
 };
+use aspen_wire::message_enum::server_event::{
+    CategoryEvent, CategoryOverrideEvent, ChannelEvent, ChannelOverrideEvent, CommunityEvent,
+    RoleEvent, ServerEvent,
+};
 use diesel::prelude::*;
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
-use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 
 /// What decides who may view each channel of one community.
@@ -80,123 +83,198 @@ pub enum ModelChange {
     CategoryDeleted(CategoryId),
 }
 
-/// Deserializes a list of permission names, leaving out any this version does not know, so a
-/// change published by a newer server still applies what it can be understood to say.
-fn known_permissions<'de, D>(deserializer: D) -> Result<Option<Vec<Permission>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Option::<Vec<String>>::deserialize(deserializer)?
-        .map(|names| names.iter().filter_map(|name| name.parse().ok()).collect()))
-}
-
-/// Deserializes a field that may be absent (unchanged), `null`, or a value.
-fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer).map(Some)
-}
-
 impl ModelChange {
+    /// The kinds of community event (their `serverEvent` tags) that may change a model, which
+    /// alone `read` decodes.
+    pub const KINDS: [&str; 6] = [
+        "community",
+        "role",
+        "channel",
+        "category",
+        "channelOverride",
+        "categoryOverride",
+    ];
+
     /// The change a community event of the kind `kind` (its `serverEvent` tag) makes, if any,
-    /// read from its payload. Only the few kinds that can change one are parsed.
+    /// read from its payload. Only `KINDS` are decoded. A permission name this build does not
+    /// know, as a newer server on the same stream may publish, is left out of the change rather
+    /// than costing all of it: the model could not hold it anyway.
     pub fn read(kind: Option<&str>, payload: &str) -> Option<ModelChange> {
-        if !matches!(
-            kind,
-            Some(
-                "community"
-                    | "role"
-                    | "channel"
-                    | "category"
-                    | "channelOverride"
-                    | "categoryOverride"
-            )
-        ) {
+        if !kind.is_some_and(|kind| Self::KINDS.contains(&kind)) {
             return None;
         }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Glance {
-            server_event: String,
-            #[serde(rename = "type")]
-            kind: String,
-            id: Option<uuid::Uuid>,
-            #[serde(default, deserialize_with = "present")]
-            owner: Option<Option<UserId>>,
-            #[serde(default, deserialize_with = "known_permissions")]
-            permissions: Option<Vec<Permission>>,
-            everyone: Option<bool>,
-            #[serde(default, deserialize_with = "present")]
-            parent_category: Option<Option<CategoryId>>,
-            #[serde(default, deserialize_with = "present")]
-            parent_channel: Option<Option<ChannelId>>,
-            #[serde(default, deserialize_with = "present")]
-            community: Option<Option<CommunityId>>,
-            channel: Option<ChannelId>,
-            category: Option<CategoryId>,
-            role: Option<RoleId>,
-            #[serde(default, deserialize_with = "known_permissions")]
-            allow: Option<Vec<Permission>>,
-            #[serde(default, deserialize_with = "known_permissions")]
-            deny: Option<Vec<Permission>>,
+        let mut event: serde_json::Value = serde_json::from_str(payload).ok()?;
+        if let Some(fields) = event.as_object_mut() {
+            for name in ["permissions", "allow", "deny"] {
+                if let Some(serde_json::Value::Array(names)) = fields.get_mut(name) {
+                    names.retain(|name| {
+                        name.as_str()
+                            .is_some_and(|name| name.parse::<Permission>().is_ok())
+                    });
+                }
+            }
         }
-        let g: Glance = serde_json::from_str(payload).ok()?;
-        let overridden = |g: &Glance| match (g.kind.as_str(), &g.allow, &g.deny) {
-            ("delete", _, _) => Some(None),
-            (_, Some(allow), Some(deny)) => Some(Some((from_names(allow), from_names(deny)))),
-            _ => None,
-        };
-        match g.server_event.as_str() {
-            "community" if g.kind == "update" => g.owner.map(ModelChange::Owner),
-            "role" => {
-                let id = RoleId(g.id?);
-                match g.kind.as_str() {
-                    "delete" => Some(ModelChange::RoleDeleted(id)),
-                    _ => Some(ModelChange::Role {
-                        id,
-                        permissions: g.permissions.as_deref().map(from_names),
-                        everyone: g.everyone,
-                    }),
-                }
+        Self::of(&serde_json::from_value(event).ok()?)
+    }
+
+    /// The change `event`, published on a community's subject, makes to its model, if any.
+    pub fn of(event: &ServerEvent) -> Option<ModelChange> {
+        match event {
+            ServerEvent::Community(CommunityEvent::Update { owner, .. }) => {
+                owner.map(ModelChange::Owner)
             }
-            "channel" => {
-                let channel = ChannelId(g.id?);
-                match g.kind.as_str() {
-                    // A thread is viewed as its parent is, and a DM has no community.
-                    "create"
-                        if matches!(g.parent_channel, Some(None) | None)
-                            && matches!(g.community, Some(Some(_))) =>
-                    {
-                        Some(ModelChange::ChannelCreated {
-                            channel,
-                            category: g.parent_category.flatten(),
-                        })
-                    }
-                    "update" => g
-                        .parent_category
-                        .map(|category| ModelChange::ChannelCategory { channel, category }),
-                    "delete" => Some(ModelChange::ChannelDeleted(channel)),
-                    _ => None,
-                }
+            ServerEvent::Community(CommunityEvent::Create(_) | CommunityEvent::Delete { .. }) => {
+                None
             }
-            "category" if g.kind == "delete" => {
-                Some(ModelChange::CategoryDeleted(CategoryId(g.id?)))
-            }
-            "channelOverride" => Some(ModelChange::ChannelOverride {
-                channel: g.channel?,
-                role: g.role?,
-                set: overridden(&g)?,
+            ServerEvent::Role(RoleEvent::Create(role)) => Some(ModelChange::Role {
+                id: role.id,
+                permissions: Some(from_names(&role.permissions)),
+                everyone: Some(role.everyone),
             }),
-            "categoryOverride" => Some(ModelChange::CategoryOverride {
-                category: g.category?,
-                role: g.role?,
-                set: overridden(&g)?,
+            ServerEvent::Role(RoleEvent::Update {
+                id, permissions, ..
+            }) => Some(ModelChange::Role {
+                id: *id,
+                permissions: permissions.as_deref().map(from_names),
+                everyone: None,
             }),
-            _ => None,
+            ServerEvent::Role(RoleEvent::Delete { id }) => Some(ModelChange::RoleDeleted(*id)),
+            // A thread is viewed as its parent is, and a DM has no community.
+            ServerEvent::Channel(ChannelEvent::Create(channel)) => {
+                (channel.parent_channel.is_none() && channel.community.is_some()).then_some(
+                    ModelChange::ChannelCreated {
+                        channel: channel.id,
+                        category: channel.parent_category,
+                    },
+                )
+            }
+            ServerEvent::Channel(ChannelEvent::Update {
+                id,
+                parent_category,
+                ..
+            }) => parent_category.map(|category| ModelChange::ChannelCategory {
+                channel: *id,
+                category,
+            }),
+            ServerEvent::Channel(ChannelEvent::Delete { id }) => {
+                Some(ModelChange::ChannelDeleted(*id))
+            }
+            ServerEvent::Category(CategoryEvent::Delete { id }) => {
+                Some(ModelChange::CategoryDeleted(*id))
+            }
+            ServerEvent::Category(CategoryEvent::Create(_) | CategoryEvent::Update { .. }) => None,
+            ServerEvent::ChannelOverride(ChannelOverrideEvent::Create(o)) => {
+                Some(ModelChange::ChannelOverride {
+                    channel: o.channel,
+                    role: o.role,
+                    set: Some((from_names(&o.allow), from_names(&o.deny))),
+                })
+            }
+            ServerEvent::ChannelOverride(ChannelOverrideEvent::Update {
+                channel,
+                role,
+                allow,
+                deny,
+            }) => Some(ModelChange::ChannelOverride {
+                channel: *channel,
+                role: *role,
+                set: Some(overridden(allow.as_deref(), deny.as_deref())?),
+            }),
+            ServerEvent::ChannelOverride(ChannelOverrideEvent::Delete { channel, role }) => {
+                Some(ModelChange::ChannelOverride {
+                    channel: *channel,
+                    role: *role,
+                    set: None,
+                })
+            }
+            ServerEvent::CategoryOverride(CategoryOverrideEvent::Create(o)) => {
+                Some(ModelChange::CategoryOverride {
+                    category: o.category,
+                    role: o.role,
+                    set: Some((from_names(&o.allow), from_names(&o.deny))),
+                })
+            }
+            ServerEvent::CategoryOverride(CategoryOverrideEvent::Update {
+                category,
+                role,
+                allow,
+                deny,
+            }) => Some(ModelChange::CategoryOverride {
+                category: *category,
+                role: *role,
+                set: Some(overridden(allow.as_deref(), deny.as_deref())?),
+            }),
+            ServerEvent::CategoryOverride(CategoryOverrideEvent::Delete { category, role }) => {
+                Some(ModelChange::CategoryOverride {
+                    category: *category,
+                    role: *role,
+                    set: None,
+                })
+            }
+            // What changes nothing of who may view what.
+            ServerEvent::User(_)
+            | ServerEvent::UserPreferencesChanged { .. }
+            | ServerEvent::EmailAccountChanged { .. }
+            | ServerEvent::SecurityChanged { .. }
+            | ServerEvent::ChannelRead { .. }
+            | ServerEvent::ChannelMarkedUnread { .. }
+            | ServerEvent::AttachmentPreviewed { .. }
+            | ServerEvent::AttachmentChanged { .. }
+            | ServerEvent::HeldMessagePosted { .. }
+            | ServerEvent::HeldMessageFailed { .. }
+            | ServerEvent::HeldMessageCancelled { .. }
+            | ServerEvent::HeldMessageChanged { .. }
+            | ServerEvent::ScheduledMessageChanged { .. }
+            | ServerEvent::BulkBanChanged { .. }
+            | ServerEvent::CommunityResync { .. }
+            | ServerEvent::UserResync { .. }
+            | ServerEvent::SignInsEnded { .. }
+            | ServerEvent::DeploymentAccessChanged { .. }
+            | ServerEvent::AccountBanned { .. }
+            | ServerEvent::ReportsChanged { .. }
+            | ServerEvent::CategoryCollapseChanged { .. }
+            | ServerEvent::BotCommandsChanged { .. }
+            | ServerEvent::BotCommandInvoked { .. }
+            | ServerEvent::UserBlockChanged { .. }
+            | ServerEvent::ForeignDmJoined { .. }
+            | ServerEvent::ChannelMuteChanged { .. }
+            | ServerEvent::CategoryMuteChanged { .. }
+            | ServerEvent::PresenceOverrideChanged { .. }
+            | ServerEvent::NotificationSettingChanged { .. }
+            | ServerEvent::SavedMessageChanged { .. }
+            | ServerEvent::ThreadFollowChanged { .. }
+            | ServerEvent::PollVotesChanged { .. }
+            | ServerEvent::ForeignDeploymentsChanged { .. }
+            | ServerEvent::Message(_)
+            | ServerEvent::Poll(_)
+            | ServerEvent::Pin(_)
+            | ServerEvent::React(_)
+            | ServerEvent::CustomEmoji(_)
+            | ServerEvent::UserCommunity(_)
+            | ServerEvent::VoiceSession(_)
+            | ServerEvent::VoiceParticipant(_)
+            | ServerEvent::VoiceRing(_)
+            | ServerEvent::VoiceSessionEnded { .. }
+            | ServerEvent::VoiceSpeaking { .. }
+            | ServerEvent::CommunityBan(_)
+            | ServerEvent::VoiceMute(_)
+            | ServerEvent::MessageAnnotation(_)
+            | ServerEvent::UserAnnotation(_)
+            | ServerEvent::CommunityPlugin(_)
+            | ServerEvent::PluginNotice { .. }
+            | ServerEvent::PluginEvent { .. }
+            | ServerEvent::Invite(_) => None,
         }
     }
+}
+
+/// What an override's update sets, when it carries both sides; one carrying either alone says
+/// too little to set it by.
+fn overridden(
+    allow: Option<&[Permission]>,
+    deny: Option<&[Permission]>,
+) -> Option<(Permissions, Permissions)> {
+    Some((from_names(allow?), from_names(deny?)))
 }
 
 /// Sets, or with `None` clears, `role`'s override in `list`; whether that changed it.
@@ -804,16 +882,37 @@ mod tests {
 
     #[test]
     fn events_are_read_as_the_changes_they_make() {
+        use aspen_wire::message_enum::{self as wire, server_event::*};
         let role = RoleId(id(1));
         let channel = ChannelId(id(2));
         let category = CategoryId(id(3));
         let user = UserId(id(4));
+        let community = CommunityId(id(9));
+        let of = |event: ServerEvent| read(&serde_json::to_string(&event).unwrap());
+        let made = wire::Role {
+            id: role,
+            community,
+            name: "x".into(),
+            position: 1,
+            permissions: vec![Permission::ViewChannel],
+            everyone: false,
+            bot: None,
+            hue: None,
+            hoist: false,
+        };
         assert_eq!(
-            read(&format!(
-                r#"{{"serverEvent":"role","type":"create","id":"{}","community":"{}","name":"x","position":1,"permissions":["viewChannel"],"everyone":false}}"#,
-                role.0,
-                id(9)
-            )),
+            of(ServerEvent::Role(RoleEvent::Create(made.clone()))),
+            Some(ModelChange::Role {
+                id: role,
+                permissions: Some(Permissions::VIEW_CHANNEL),
+                everyone: Some(false),
+            })
+        );
+        // A permission a newer server names is passed over, and the rest still applies.
+        let mut newer = serde_json::to_value(ServerEvent::Role(RoleEvent::Create(made))).unwrap();
+        newer["permissions"] = serde_json::json!(["viewChannel", "somethingNewer"]);
+        assert_eq!(
+            read(&newer.to_string()),
             Some(ModelChange::Role {
                 id: role,
                 permissions: Some(Permissions::VIEW_CHANNEL),
@@ -821,10 +920,14 @@ mod tests {
             })
         );
         assert_eq!(
-            read(&format!(
-                r#"{{"serverEvent":"role","type":"update","id":"{}","position":2}}"#,
-                role.0
-            )),
+            of(ServerEvent::Role(RoleEvent::Update {
+                id: role,
+                name: None,
+                position: Some(2),
+                permissions: None,
+                hue: None,
+                hoist: None,
+            })),
             Some(ModelChange::Role {
                 id: role,
                 permissions: None,
@@ -832,69 +935,111 @@ mod tests {
             })
         );
         assert_eq!(
-            read(&format!(
-                r#"{{"serverEvent":"channelOverride","type":"delete","channel":"{}","role":"{}"}}"#,
-                channel.0, role.0
-            )),
+            of(ServerEvent::ChannelOverride(ChannelOverrideEvent::Delete {
+                channel,
+                role
+            })),
             Some(ModelChange::ChannelOverride {
                 channel,
                 role,
                 set: None,
             })
         );
+        let moved = |parent_category, name| ChannelEvent::Update {
+            id: channel,
+            parent_category,
+            community: None,
+            name,
+            sort_index: None,
+            reply_count: None,
+            last_reply_at: None,
+            recipients: None,
+            mana_recharge: None,
+            mana_max: None,
+        };
         assert_eq!(
-            read(&format!(
-                r#"{{"serverEvent":"channel","type":"update","id":"{}","parentCategory":"{}"}}"#,
-                channel.0, category.0
-            )),
+            of(ServerEvent::Channel(moved(Some(Some(category)), None))),
             Some(ModelChange::ChannelCategory {
                 channel,
                 category: Some(category),
             })
         );
+        // Moved out of every category: the `null` is a change, which an absent field is not.
         assert_eq!(
-            read(&format!(
-                r#"{{"serverEvent":"channel","type":"update","id":"{}","name":"n"}}"#,
-                channel.0
-            )),
-            None
-        );
-        assert_eq!(
-            read(&format!(
-                r#"{{"serverEvent":"channel","type":"create","id":"{}","community":"{}","parentCategory":null,"name":"n","ty":"text","sortIndex":0}}"#,
-                channel.0,
-                id(9)
-            )),
-            Some(ModelChange::ChannelCreated {
+            of(ServerEvent::Channel(moved(Some(None), None))),
+            Some(ModelChange::ChannelCategory {
                 channel,
                 category: None,
             })
         );
         assert_eq!(
-            read(&format!(
-                r#"{{"serverEvent":"community","type":"update","id":"{}","owner":"{}"}}"#,
-                id(9),
-                user.0
-            )),
+            of(ServerEvent::Channel(moved(None, Some("n".into())))),
+            None
+        );
+        let created = |community, parent_channel| {
+            ServerEvent::Channel(ChannelEvent::Create(wire::Channel {
+                id: channel,
+                parent_category: None,
+                community,
+                name: "n".into(),
+                ty: crate::channel::ChannelType::Text,
+                sort_index: 0,
+                parent_channel,
+                starter_message: None,
+                reply_count: 0,
+                last_reply_at: None,
+                recipients: Vec::new(),
+                plugin_type: None,
+                mana_recharge: None,
+                mana_max: None,
+            }))
+        };
+        assert_eq!(
+            of(created(Some(community), None)),
+            Some(ModelChange::ChannelCreated {
+                channel,
+                category: None,
+            })
+        );
+        // A thread is viewed as its parent is, and a DM has no community.
+        assert_eq!(of(created(Some(community), Some(ChannelId(id(5))))), None);
+        assert_eq!(of(created(None, None)), None);
+        let owned = |owner| {
+            ServerEvent::Community(CommunityEvent::Update {
+                id: community,
+                name: None,
+                icon: None,
+                owner,
+                default_channel: None,
+                suppress_join_messages: None,
+                small: None,
+            })
+        };
+        assert_eq!(
+            of(owned(Some(Some(user)))),
             Some(ModelChange::Owner(Some(user)))
         );
+        assert_eq!(of(owned(Some(None))), Some(ModelChange::Owner(None)));
+        assert_eq!(of(owned(None)), None);
         let category = CategoryId(id(10));
         assert_eq!(
-            read(&format!(
-                r#"{{"serverEvent":"category","type":"delete","id":"{}"}}"#,
-                category.0
-            )),
+            of(ServerEvent::Category(CategoryEvent::Delete {
+                id: category
+            })),
             Some(ModelChange::CategoryDeleted(category))
         );
         assert_eq!(
-            read(&format!(
-                r#"{{"serverEvent":"category","type":"update","id":"{}","name":"n"}}"#,
-                category.0
-            )),
+            of(ServerEvent::Category(CategoryEvent::Update {
+                id: category,
+                name: Some("n".into()),
+                sort_index: None,
+            })),
             None
         );
         assert_eq!(
-            read(r#"{"serverEvent":"message","type":"create","id":"x"}"#),
+            of(ServerEvent::Message(MessageEvent::Delete {
+                id: crate::MessageId(id(11)),
+            })),
             None
         );
     }

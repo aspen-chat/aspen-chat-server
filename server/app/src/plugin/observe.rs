@@ -12,15 +12,15 @@ use super::manifest::ObserveHook;
 use super::registry::{LoadedPlugin, Running};
 use super::{Mode, PluginPermission};
 use crate::context::GlobalServerContext;
-use crate::events::{EVENT_ID_HEADER, channel_home};
+use crate::events::{EVENT_HEADER, EVENT_ID_HEADER, channel_home};
 use crate::message::Message as MessageRow;
 use crate::{ASPEN_NATS_STREAM_NAME, AttachmentId, ChannelId, CommunityId, MessageId, UserId};
 use aspen_schema::message;
+use aspen_wire::message_enum::server_event::{CommunityPluginEvent, MessageEvent, ServerEvent};
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
 use futures_util::StreamExt;
-use serde::Deserialize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -74,6 +74,7 @@ async fn consume(state: &GlobalServerContext, plugin: &Arc<LoadedPlugin>) -> any
                 plugin,
                 &event.subject,
                 event.headers.get(EVENT_ID_HEADER),
+                event.headers.get(EVENT_HEADER),
                 &event.payload,
             )
             .await;
@@ -92,30 +93,148 @@ async fn consume(state: &GlobalServerContext, plugin: &Arc<LoadedPlugin>) -> any
     Ok(())
 }
 
+/// The kinds of event (their `serverEvent` tags) an observer may tell its plugin of, which
+/// alone it decodes.
+const OBSERVED_KINDS: [&str; 3] = ["message", "botCommandInvoked", "communityPlugin"];
+
 /// What an observer reads of an event to decide whether its plugin is told of it.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Seen {
-    server_event: String,
-    #[serde(rename = "type")]
-    change: Option<String>,
-    id: Option<MessageId>,
-    content: Option<String>,
-    /// On a message's update, present when its attachments changed: those it keeps.
-    attachments: Option<Vec<AttachmentId>>,
-    /// On a message's update that edited it, when the edit was made, as the row holds it.
-    edited_at: Option<DateTime<Utc>>,
-    // `botCommandInvoked`
-    invocation: Option<MessageId>,
-    channel: Option<ChannelId>,
-    invoker: Option<UserId>,
-    bot: Option<UserId>,
-    command: Option<String>,
-    arguments: Option<serde_json::Value>,
-    // `communityPlugin`
-    community: Option<CommunityId>,
-    plugin: Option<String>,
-    enabled: Option<bool>,
+#[derive(Debug)]
+enum Seen {
+    /// A message made, edited, or deleted, by the hook it is for. An edit is one that changed
+    /// its text or its attachments: when the edit was made, as the row holds it, and the
+    /// attachments it keeps, when they changed.
+    Message {
+        hook: ObserveHook,
+        id: MessageId,
+        edited_at: Option<DateTime<Utc>>,
+        attachments: Option<Vec<AttachmentId>>,
+    },
+    CommandInvoked {
+        invocation: MessageId,
+        channel: ChannelId,
+        community: Option<CommunityId>,
+        invoker: UserId,
+        bot: UserId,
+        command: String,
+        /// The arguments as JSON text, as the plugin is handed them.
+        arguments: String,
+    },
+    /// A change to a community's use of a plugin.
+    CommunityPlugin(CommunityPluginEvent),
+}
+
+impl Seen {
+    /// Reads `payload`, an event of the kind `kind` (its `EVENT_HEADER`, or for an event
+    /// without one its tag), decoding only `OBSERVED_KINDS`.
+    fn read(kind: Option<&str>, payload: &[u8]) -> Option<Seen> {
+        if !kind.is_some_and(|kind| OBSERVED_KINDS.contains(&kind)) {
+            return None;
+        }
+        Seen::of(serde_json::from_slice(payload).ok()?)
+    }
+
+    fn of(event: ServerEvent) -> Option<Seen> {
+        match event {
+            ServerEvent::Message(MessageEvent::Create(message)) => Some(Seen::Message {
+                hook: ObserveHook::MessageCreate,
+                id: message.id,
+                edited_at: None,
+                attachments: None,
+            }),
+            ServerEvent::Message(MessageEvent::Update {
+                id,
+                content,
+                attachments,
+                edited_at,
+                ..
+            }) => (content.is_some() || attachments.is_some()).then(|| Seen::Message {
+                hook: ObserveHook::MessageEdit,
+                id,
+                edited_at: edited_at.flatten(),
+                attachments,
+            }),
+            ServerEvent::Message(MessageEvent::Delete { id }) => Some(Seen::Message {
+                hook: ObserveHook::MessageDelete,
+                id,
+                edited_at: None,
+                attachments: None,
+            }),
+            ServerEvent::BotCommandInvoked {
+                invocation,
+                channel,
+                community,
+                invoker,
+                bot,
+                command,
+                arguments,
+            } => Some(Seen::CommandInvoked {
+                invocation,
+                channel,
+                community,
+                invoker,
+                bot,
+                command,
+                arguments: serde_json::to_string(&arguments).ok()?,
+            }),
+            ServerEvent::CommunityPlugin(event) => Some(Seen::CommunityPlugin(event)),
+            // What no plugin is told of.
+            ServerEvent::User(_)
+            | ServerEvent::UserPreferencesChanged { .. }
+            | ServerEvent::EmailAccountChanged { .. }
+            | ServerEvent::SecurityChanged { .. }
+            | ServerEvent::ChannelRead { .. }
+            | ServerEvent::ChannelMarkedUnread { .. }
+            | ServerEvent::AttachmentPreviewed { .. }
+            | ServerEvent::AttachmentChanged { .. }
+            | ServerEvent::HeldMessagePosted { .. }
+            | ServerEvent::HeldMessageFailed { .. }
+            | ServerEvent::HeldMessageCancelled { .. }
+            | ServerEvent::HeldMessageChanged { .. }
+            | ServerEvent::ScheduledMessageChanged { .. }
+            | ServerEvent::BulkBanChanged { .. }
+            | ServerEvent::CommunityResync { .. }
+            | ServerEvent::UserResync { .. }
+            | ServerEvent::SignInsEnded { .. }
+            | ServerEvent::DeploymentAccessChanged { .. }
+            | ServerEvent::AccountBanned { .. }
+            | ServerEvent::ReportsChanged { .. }
+            | ServerEvent::CategoryCollapseChanged { .. }
+            | ServerEvent::BotCommandsChanged { .. }
+            | ServerEvent::UserBlockChanged { .. }
+            | ServerEvent::ForeignDmJoined { .. }
+            | ServerEvent::ChannelMuteChanged { .. }
+            | ServerEvent::CategoryMuteChanged { .. }
+            | ServerEvent::PresenceOverrideChanged { .. }
+            | ServerEvent::NotificationSettingChanged { .. }
+            | ServerEvent::SavedMessageChanged { .. }
+            | ServerEvent::ThreadFollowChanged { .. }
+            | ServerEvent::PollVotesChanged { .. }
+            | ServerEvent::ForeignDeploymentsChanged { .. }
+            | ServerEvent::Poll(_)
+            | ServerEvent::Pin(_)
+            | ServerEvent::React(_)
+            | ServerEvent::Channel(_)
+            | ServerEvent::Category(_)
+            | ServerEvent::Community(_)
+            | ServerEvent::CustomEmoji(_)
+            | ServerEvent::Role(_)
+            | ServerEvent::ChannelOverride(_)
+            | ServerEvent::CategoryOverride(_)
+            | ServerEvent::UserCommunity(_)
+            | ServerEvent::VoiceSession(_)
+            | ServerEvent::VoiceParticipant(_)
+            | ServerEvent::VoiceRing(_)
+            | ServerEvent::VoiceSessionEnded { .. }
+            | ServerEvent::VoiceSpeaking { .. }
+            | ServerEvent::CommunityBan(_)
+            | ServerEvent::VoiceMute(_)
+            | ServerEvent::MessageAnnotation(_)
+            | ServerEvent::UserAnnotation(_)
+            | ServerEvent::PluginNotice { .. }
+            | ServerEvent::PluginEvent { .. }
+            | ServerEvent::Invite(_) => None,
+        }
+    }
 }
 
 /// Whether this copy of an event is the one `plugin` handles: the first to reach it, or a
@@ -214,17 +333,29 @@ async fn message_row(
     Ok(None)
 }
 
-/// Whether a `communityPlugin` event (its `type` and `enabled`) says a community turned a
-/// plugin of `mode` on (`true`) or off (`false`); `None` when it did neither. An update carries
-/// `enabled` only when it changed. A community's first record of a plugin is a `create` that
-/// carries it whole: that is a plugin turned on only when it is one communities turn on and the
-/// record says it is on, since a record made by configuring one that is off says off, and a
-/// plugin that runs everywhere was never off.
-fn toggled(change: Option<&str>, enabled: Option<bool>, mode: Mode) -> Option<bool> {
-    match (change, enabled, mode) {
-        (Some("update"), enabled, _) => enabled,
-        (Some("create"), Some(true), Mode::OptIn) => Some(true),
-        _ => None,
+/// The community and plugin a `communityPlugin` event is about.
+fn community_plugin_of(event: &CommunityPluginEvent) -> (CommunityId, &str) {
+    match event {
+        CommunityPluginEvent::Create(record) => (record.community, &record.plugin),
+        CommunityPluginEvent::Update {
+            community, plugin, ..
+        }
+        | CommunityPluginEvent::Delete { community, plugin } => (*community, plugin),
+    }
+}
+
+/// Whether a `communityPlugin` event says a community turned a plugin of `mode` on (`true`) or
+/// off (`false`); `None` when it did neither. An update carries `enabled` only when it changed.
+/// A community's first record of a plugin is a `create` that carries it whole: that is a plugin
+/// turned on only when it is one communities turn on and the record says it is on, since a
+/// record made by configuring one that is off says off, and a plugin that runs everywhere was
+/// never off.
+fn toggled(event: &CommunityPluginEvent, mode: Mode) -> Option<bool> {
+    match (event, mode) {
+        (CommunityPluginEvent::Update { enabled, .. }, _) => *enabled,
+        (CommunityPluginEvent::Create(record), Mode::OptIn) => record.enabled.then_some(true),
+        (CommunityPluginEvent::Create(_), Mode::Everywhere)
+        | (CommunityPluginEvent::Delete { .. }, _) => None,
     }
 }
 
@@ -244,155 +375,146 @@ async fn handle(
     plugin: &Arc<LoadedPlugin>,
     subject: &str,
     event_id: Option<&str>,
+    kind: Option<&str>,
     payload: &[u8],
 ) -> anyhow::Result<()> {
-    let Ok(seen) = serde_json::from_slice::<Seen>(payload) else {
+    let kind = match kind {
+        Some(kind) => Some(kind.to_owned()),
+        None => std::str::from_utf8(payload)
+            .ok()
+            .and_then(crate::events::kind_of),
+    };
+    let Some(seen) = Seen::read(kind.as_deref(), payload) else {
         return Ok(());
     };
     let hooks = &plugin.manifest.hooks.observe;
     let reads = plugin.holds(PluginPermission::MessagesRead);
     let wants = |hook: ObserveHook| hooks.contains(&hook);
-    let message_hook = match (seen.server_event.as_str(), seen.change.as_deref()) {
-        ("message", Some("create")) if reads && wants(ObserveHook::MessageCreate) => {
-            Some(ObserveHook::MessageCreate)
-        }
-        ("message", Some("update"))
-            if reads
-                && wants(ObserveHook::MessageEdit)
-                && (seen.content.is_some() || seen.attachments.is_some()) =>
-        {
-            Some(ObserveHook::MessageEdit)
-        }
-        ("message", Some("delete")) if reads && wants(ObserveHook::MessageDelete) => {
-            Some(ObserveHook::MessageDelete)
-        }
-        _ => None,
-    };
-    let (observed, running, shown) = if let Some(hook) = message_hook {
-        let Some(id) = seen.id else {
-            return Ok(());
-        };
-        // Every observer reads every event, so where the event was published decides first,
-        // before anything is read: a community the plugin does not run in, or a DM to a plugin
-        // not granted them, is passed over at the cost of the subject alone.
-        match crate::events::subject_owner(subject) {
-            Some(crate::events::SubjectOwner::Community(community)) => {
-                if !state.plugins.runs_in(state, plugin, community).await? {
-                    return Ok(());
-                }
-            }
-            Some(crate::events::SubjectOwner::User(_)) if !plugin.holds(PluginPermission::Dms) => {
+    let (observed, running, shown) = match seen {
+        Seen::Message {
+            hook,
+            id,
+            edited_at,
+            attachments,
+        } => {
+            if !(reads && wants(hook)) {
                 return Ok(());
             }
-            // A profile subject carries what is about a user, never a message.
-            Some(crate::events::SubjectOwner::Profile(_)) => return Ok(()),
-            Some(crate::events::SubjectOwner::User(_)) | None => {}
-        }
-        if !first_copy(state, &plugin.id, event_id, subject).await? {
-            return Ok(());
-        }
-        // Only an update's fields say what changed; a new message's are the message whole.
-        let change = if hook == ObserveHook::MessageEdit {
-            Change {
-                edited_at: seen.edited_at,
-                attachments: seen.attachments.as_deref(),
+            // Every observer reads every event, so where the event was published decides first,
+            // before anything is read: a community the plugin does not run in, or a DM to a plugin
+            // not granted them, is passed over at the cost of the subject alone.
+            match crate::events::subject_owner(subject) {
+                Some(crate::events::SubjectOwner::Community(community)) => {
+                    if !state.plugins.runs_in(state, plugin, community).await? {
+                        return Ok(());
+                    }
+                }
+                Some(crate::events::SubjectOwner::User(_))
+                    if !plugin.holds(PluginPermission::Dms) =>
+                {
+                    return Ok(());
+                }
+                // A profile subject carries what is about a user, never a message.
+                Some(crate::events::SubjectOwner::Profile(_)) => return Ok(()),
+                Some(crate::events::SubjectOwner::User(_)) | None => {}
             }
-        } else {
-            Change::default()
-        };
-        let Some(row) = message_row(state, id, change).await? else {
-            return Ok(());
-        };
-        // A principal's own messages are not its plugin's to observe.
-        if plugin.principal == Some(*row.author.id()) {
-            return Ok(());
+            if !first_copy(state, &plugin.id, event_id, subject).await? {
+                return Ok(());
+            }
+            // Only an update's fields say what changed; a new message's are the message whole.
+            let change = Change {
+                edited_at,
+                attachments: attachments.as_deref(),
+            };
+            let Some(row) = message_row(state, id, change).await? else {
+                return Ok(());
+            };
+            // A principal's own messages are not its plugin's to observe.
+            if plugin.principal == Some(*row.author.id()) {
+                return Ok(());
+            }
+            let Some(running) = running_at(state, &plugin.id, *row.channel.id()).await? else {
+                return Ok(());
+            };
+            let mut conn = state.connection_pool.get().await?;
+            if hook == ObserveHook::MessageDelete {
+                let place = host::place(conn.as_mut(), *row.channel.id()).await?;
+                (
+                    wit::Observed::MessageDeleted(wit::DeletedMessage {
+                        id: id.0.to_string(),
+                        place,
+                    }),
+                    running,
+                    Vec::new(),
+                )
+            } else {
+                let (record, attachments) = host::message_record(conn.as_mut(), &row).await?;
+                let observed = if hook == ObserveHook::MessageCreate {
+                    wit::Observed::MessageCreated(record)
+                } else {
+                    wit::Observed::MessageEdited(record)
+                };
+                (observed, running, attachments)
+            }
         }
-        let Some(running) = running_at(state, &plugin.id, *row.channel.id()).await? else {
-            return Ok(());
-        };
-        let mut conn = state.connection_pool.get().await?;
-        if hook == ObserveHook::MessageDelete {
-            let place = host::place(conn.as_mut(), *row.channel.id()).await?;
+        Seen::CommandInvoked {
+            invocation,
+            channel,
+            community,
+            invoker,
+            bot,
+            command: name,
+            arguments,
+        } => {
+            if plugin.principal != Some(bot) || !wants(ObserveHook::CommandInvoke) {
+                return Ok(());
+            }
+            let Some(running) = running_at(state, &plugin.id, channel).await? else {
+                return Ok(());
+            };
+            let mut conn = state.connection_pool.get().await?;
+            let place = host::place(conn.as_mut(), channel).await?;
+            // The invoker's roles are those of the community the command was sent in.
+            let invoker = host::person(conn.as_mut(), invoker, community).await?;
             (
-                wit::Observed::MessageDeleted(wit::DeletedMessage {
-                    id: id.0.to_string(),
+                wit::Observed::CommandInvoked(wit::Command {
+                    invocation: invocation.0.to_string(),
                     place,
+                    invoker,
+                    name,
+                    arguments,
                 }),
                 running,
                 Vec::new(),
             )
-        } else {
-            let (record, attachments) = host::message_record(conn.as_mut(), &row).await?;
-            let observed = if hook == ObserveHook::MessageCreate {
-                wit::Observed::MessageCreated(record)
-            } else {
-                wit::Observed::MessageEdited(record)
+        }
+        Seen::CommunityPlugin(event) => {
+            let (community, about) = community_plugin_of(&event);
+            if about != plugin.id {
+                return Ok(());
+            }
+            let observed = match toggled(&event, plugin.mode) {
+                Some(true) if wants(ObserveHook::PluginEnable) => {
+                    wit::Observed::PluginEnabled(community.0.to_string())
+                }
+                Some(false) if wants(ObserveHook::PluginDisable) => {
+                    wit::Observed::PluginDisabled(community.0.to_string())
+                }
+                _ => return Ok(()),
             };
-            (observed, running, attachments)
+            let mut conn = state.connection_pool.get().await?;
+            let running = state
+                .plugins
+                .running_in_community(conn.as_mut(), community)
+                .await?
+                .into_iter()
+                .find(|r| r.plugin.id == plugin.id)
+                .unwrap_or(Running {
+                    plugin: plugin.clone(),
+                    community_settings: None,
+                });
+            (observed, running, Vec::new())
         }
-    } else if seen.server_event == "botCommandInvoked" {
-        let (Some(invocation), Some(channel), Some(invoker), Some(bot), Some(name)) = (
-            seen.invocation,
-            seen.channel,
-            seen.invoker,
-            seen.bot,
-            seen.command.clone(),
-        ) else {
-            return Ok(());
-        };
-        if plugin.principal != Some(bot) || !wants(ObserveHook::CommandInvoke) {
-            return Ok(());
-        }
-        let Some(running) = running_at(state, &plugin.id, channel).await? else {
-            return Ok(());
-        };
-        let mut conn = state.connection_pool.get().await?;
-        let place = host::place(conn.as_mut(), channel).await?;
-        // The invoker's roles are those of the community the command was sent in.
-        let community = seen.community;
-        let invoker = host::person(conn.as_mut(), invoker, community).await?;
-        (
-            wit::Observed::CommandInvoked(wit::Command {
-                invocation: invocation.0.to_string(),
-                place,
-                invoker,
-                name,
-                arguments: seen
-                    .arguments
-                    .as_ref()
-                    .map(|a| a.to_string())
-                    .unwrap_or_else(|| "[]".into()),
-            }),
-            running,
-            Vec::new(),
-        )
-    } else if seen.server_event == "communityPlugin" && seen.plugin.as_deref() == Some(&plugin.id) {
-        let Some(community) = seen.community else {
-            return Ok(());
-        };
-        let observed = match toggled(seen.change.as_deref(), seen.enabled, plugin.mode) {
-            Some(true) if wants(ObserveHook::PluginEnable) => {
-                wit::Observed::PluginEnabled(community.0.to_string())
-            }
-            Some(false) if wants(ObserveHook::PluginDisable) => {
-                wit::Observed::PluginDisabled(community.0.to_string())
-            }
-            _ => return Ok(()),
-        };
-        let mut conn = state.connection_pool.get().await?;
-        let running = state
-            .plugins
-            .running_in_community(conn.as_mut(), community)
-            .await?
-            .into_iter()
-            .find(|r| r.plugin.id == plugin.id)
-            .unwrap_or(Running {
-                plugin: plugin.clone(),
-                community_settings: None,
-            });
-        (observed, running, Vec::new())
-    } else {
-        return Ok(());
     };
     let community = match &observed {
         wit::Observed::MessageCreated(m) | wit::Observed::MessageEdited(m) => {
@@ -464,18 +586,57 @@ mod tests {
 
     #[test]
     fn a_plugin_is_told_it_was_turned_on_or_off_only_when_it_was() {
+        let community = CommunityId::new();
+        let plugin = || "org.example".to_string();
+        let updated = |enabled| CommunityPluginEvent::Update {
+            community,
+            plugin: plugin(),
+            enabled,
+            settings: None,
+            secrets_set: None,
+        };
+        let created = |enabled| {
+            CommunityPluginEvent::Create(aspen_wire::message_enum::CommunityPlugin {
+                community,
+                plugin: plugin(),
+                enabled,
+                settings: serde_json::json!({}),
+                secrets_set: Vec::new(),
+            })
+        };
+        let deleted = CommunityPluginEvent::Delete {
+            community,
+            plugin: plugin(),
+        };
         for mode in [Mode::OptIn, Mode::Everywhere] {
-            assert_eq!(toggled(Some("update"), Some(true), mode), Some(true));
-            assert_eq!(toggled(Some("update"), Some(false), mode), Some(false));
+            assert_eq!(toggled(&updated(Some(true)), mode), Some(true));
+            assert_eq!(toggled(&updated(Some(false)), mode), Some(false));
             // Its settings changed there.
-            assert_eq!(toggled(Some("update"), None, mode), None);
+            assert_eq!(toggled(&updated(None), mode), None);
             // Configured where it has not been turned on.
-            assert_eq!(toggled(Some("create"), Some(false), mode), None);
-            assert_eq!(toggled(Some("delete"), None, mode), None);
+            assert_eq!(toggled(&created(false), mode), None);
+            assert_eq!(toggled(&deleted, mode), None);
         }
-        assert_eq!(toggled(Some("create"), Some(true), Mode::OptIn), Some(true));
+        assert_eq!(toggled(&created(true), Mode::OptIn), Some(true));
         // First configured where it always ran.
-        assert_eq!(toggled(Some("create"), Some(true), Mode::Everywhere), None);
+        assert_eq!(toggled(&created(true), Mode::Everywhere), None);
+        assert_eq!(community_plugin_of(&deleted), (community, "org.example"));
+    }
+
+    /// What an observer reads of `event`, published with its kind named as `publish_event`
+    /// names it: a message's id, and what an edit says changed.
+    fn seen(event: &ServerEvent) -> (MessageId, Option<DateTime<Utc>>, Option<Vec<AttachmentId>>) {
+        let payload = serde_json::to_string(event).unwrap();
+        let kind = crate::events::kind_of(&payload);
+        match Seen::read(kind.as_deref(), payload.as_bytes()) {
+            Some(Seen::Message {
+                id,
+                edited_at,
+                attachments,
+                ..
+            }) => (id, edited_at, attachments),
+            other => panic!("read as a message: {other:?}"),
+        }
     }
 
     /// A removal's update names no edit, only the attachments the message keeps: the message
@@ -497,9 +658,9 @@ mod tests {
             card: None,
             echo: None,
         });
-        let seen: Seen = serde_json::from_slice(&serde_json::to_vec(&event).unwrap()).unwrap();
-        assert_eq!(seen.edited_at, None);
-        let kept = seen.attachments.as_deref();
+        let (_, edited_at, attachments) = seen(&event);
+        assert_eq!(edited_at, None);
+        let kept = attachments.as_deref();
         assert_eq!(kept, Some([file(1), file(3)].as_slice()));
 
         // Before the commit the removed file is still the message's.
@@ -533,8 +694,7 @@ mod tests {
             card: None,
             echo: None,
         });
-        let seen: Seen = serde_json::from_slice(&serde_json::to_vec(&event).unwrap()).unwrap();
-        assert_eq!(seen.edited_at, Some(edited));
+        assert_eq!(seen(&event).1, Some(edited));
 
         let before = edited - chrono::Duration::seconds(5);
         assert!(!holds_edit(None, Some(edited)));

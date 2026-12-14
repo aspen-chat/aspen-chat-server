@@ -9,21 +9,14 @@ use utoipa::ToSchema;
 
 /// What a held message waits for before it is posted.
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    ToSchema,
-    schemars::JsonSchema,
-    diesel::FromSqlRow,
-    diesel::AsExpression,
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
 )]
 #[serde(rename_all = "camelCase")]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum HeldWaiting {
     /// Its attachments' previews, being made.
     Preview,
@@ -37,26 +30,20 @@ pub enum HeldWaiting {
 }
 
 crate::wire_name_traits!(HeldWaiting);
+#[cfg(feature = "database")]
 crate::text_sql_traits!(HeldWaiting);
 
 /// What a held message is. A `message` or a `command` waits for its files to be uploaded, and
 /// then for their previews; the rest wait only for mana.
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    ToSchema,
-    schemars::JsonSchema,
-    diesel::FromSqlRow,
-    diesel::AsExpression,
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
 )]
 #[serde(rename_all = "camelCase")]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum HeldKind {
     Message,
     /// A slash command, as its invocation was given.
@@ -70,6 +57,7 @@ pub enum HeldKind {
 }
 
 crate::wire_name_traits!(HeldKind);
+#[cfg(feature = "database")]
 crate::text_sql_traits!(HeldKind);
 
 /// How a scheduled message stands.

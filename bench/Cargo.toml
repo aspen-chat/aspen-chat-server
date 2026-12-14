@@ -15,6 +15,7 @@ aspen_bench_protocol = { path = "../bench_protocol" }
 aspen_bus = { path = "../bus" }
 aspen_limits = { path = "../limits" }
 aspen_metrics = { path = "../metrics" }
+aspen_wire = { path = "../server/wire" }
 async-nats = { version = "0.50.0", features = ["aws-lc-rs", "jetstream", "kv", "server_2_10", "server_2_11"], default-features = false }
 axum = { version = "0.8.4", features = ["ws"] }
 base64 = "0.22.1"
@@ -26,7 +27,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 rand = "0.10.0"
 reqwest = { version = "0.13.2", default-features = false, features = ["rustls", "json", "http2"] }
 serde = { version = "1.0.219", features = ["derive"] }
-serde_json = "1.0.140"
+serde_json = { version = "1.0.140", features = ["raw_value"] }
 smart-default = "0.7.1"
 tokio = { version = "1.44.2", features = ["full"] }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }

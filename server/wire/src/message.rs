@@ -1,12 +1,16 @@
 //! What kind a message is.
 
-use diesel::deserialize::FromSql;
-use diesel::pg::Pg;
-use diesel::serialize::{IsNull, Output, ToSql};
-use diesel::{AsExpression, FromSqlRow};
+#[cfg(feature = "database")]
+use diesel::{
+    deserialize::FromSql,
+    pg::Pg,
+    serialize::{IsNull, Output, ToSql},
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "database")]
 use std::io::Write;
+#[cfg(feature = "database")]
 use strum::VariantArray as _;
 use utoipa::ToSchema;
 
@@ -22,12 +26,14 @@ use utoipa::ToSchema;
     Serialize,
     ToSchema,
     JsonSchema,
-    FromSqlRow,
-    AsExpression,
     strum::VariantArray,
 )]
 #[serde(rename_all = "camelCase")]
-#[diesel(sql_type = aspen_schema::sql_types::MessageKind)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = aspen_schema::sql_types::MessageKind)
+)]
 pub enum MessageKind {
     /// Text written by its author.
     Standard,
@@ -82,6 +88,7 @@ impl MessageKind {
     }
 
     /// The variant's label in the database's `message_kind` enum, read in both directions.
+    #[cfg(feature = "database")]
     const fn sql_name(self) -> &'static str {
         match self {
             MessageKind::Standard => "standard",
@@ -98,6 +105,7 @@ impl MessageKind {
     }
 }
 
+#[cfg(feature = "database")]
 impl ToSql<aspen_schema::sql_types::MessageKind, Pg> for MessageKind {
     fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Pg>) -> diesel::serialize::Result {
         out.write_all(self.sql_name().as_bytes())?;
@@ -105,6 +113,7 @@ impl ToSql<aspen_schema::sql_types::MessageKind, Pg> for MessageKind {
     }
 }
 
+#[cfg(feature = "database")]
 impl FromSql<aspen_schema::sql_types::MessageKind, Pg> for MessageKind {
     fn from_sql(
         bytes: <Pg as diesel::backend::Backend>::RawValue<'_>,
@@ -125,20 +134,12 @@ impl FromSql<aspen_schema::sql_types::MessageKind, Pg> for MessageKind {
 
 /// What changed when a community became large, carried by its `CommunityGrew` message so each
 /// reader's client can say so in their own language.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    ToSchema,
-    JsonSchema,
-    FromSqlRow,
-    AsExpression,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Jsonb)
 )]
-#[diesel(sql_type = diesel::sql_types::Jsonb)]
 #[serde(rename_all = "camelCase")]
 pub struct CommunityGrowth {
     /// How many members the community had when it crossed the deployment's threshold: the
@@ -149,6 +150,7 @@ pub struct CommunityGrowth {
     pub mention_everyone_taken: bool,
 }
 
+#[cfg(feature = "database")]
 crate::jsonb_sql_traits!(CommunityGrowth);
 
 #[cfg(test)]

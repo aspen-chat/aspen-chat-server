@@ -1,27 +1,17 @@
 //! How much of a channel, community, or DM someone is told of.
 
-use diesel::{AsExpression, FromSqlRow};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// How much of a community or channel to be told of.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    ToSchema,
-    JsonSchema,
-    FromSqlRow,
-    AsExpression,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum NotificationLevel {
     /// Every message.
     All,
@@ -33,4 +23,5 @@ pub enum NotificationLevel {
 
 crate::wire_name_traits!(NotificationLevel);
 
+#[cfg(feature = "database")]
 crate::text_sql_traits!(NotificationLevel);

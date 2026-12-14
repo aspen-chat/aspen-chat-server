@@ -1,6 +1,5 @@
 //! Community permissions: the set the database stores, and their names on the wire.
 
-use diesel::{AsExpression, FromSqlRow};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -8,8 +7,12 @@ use utoipa::ToSchema;
 bitflags::bitflags! {
     /// A set of permissions, as the bits the database stores. The values are fixed: migrations
     /// write them.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, FromSqlRow, AsExpression)]
-    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+    #[cfg_attr(
+        feature = "database",
+        derive(diesel::FromSqlRow, diesel::AsExpression),
+        diesel(sql_type = diesel::sql_types::BigInt)
+    )]
     pub struct Permissions: i64 {
         // Across the community, bits 0 to 31.
         const MANAGE_COMMUNITY = 1 << 0;
@@ -54,6 +57,7 @@ bitflags::bitflags! {
     }
 }
 
+#[cfg(feature = "database")]
 crate::bigint_sql_traits!(Permissions);
 
 impl Permissions {

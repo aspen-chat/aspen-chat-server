@@ -25,6 +25,8 @@ name = "call-bridge-schema"
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+# The events the API server sends, decoded as it writes them; without its database impls.
+aspen_wire = { version = "0.1.0", path = "../server/wire" }
 async-trait = "0.1"
 schemars = { version = "1.2.1", features = ["uuid1"] }
 # Reading the RFC 3339 times a ring and `ready` carry (`ring::unix_millis`).
