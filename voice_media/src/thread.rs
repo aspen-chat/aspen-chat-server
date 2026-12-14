@@ -45,6 +45,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const KEYFRAME_REQUEST_INTERVAL: Duration = Duration::from_millis(300);
 /// The longest the thread sleeps with nothing to do, so a missed wake costs little.
 const MAX_SLEEP: Duration = Duration::from_millis(100);
+/// The most datagrams a pass reads from one socket. A thread whose sockets fill as fast as it
+/// reads them would otherwise never leave the read: no command, timeout, or interval of the
+/// speaker levels would be handled while its calls' media came in. What is left is read on the
+/// next pass, the wait returning at once while a socket is readable.
+const UDP_DATAGRAMS_PER_PASS: usize = 256;
 /// Sources in the order a connection's sections are offered.
 const SOURCES: [MediaSource; 4] = [
     MediaSource::Microphone,
@@ -1408,7 +1413,7 @@ impl Thread {
 
     fn receive_udp(&mut self, buf: &mut [u8]) {
         for listener in 0..self.listeners.len() {
-            loop {
+            for _ in 0..UDP_DATAGRAMS_PER_PASS {
                 let (n, peer) = match self.listeners[listener].udp.recv_from(buf) {
                     Ok(read) => read,
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
