@@ -26,6 +26,7 @@ use raw_window_handle as rwh;
 
 use crate::{
     a11y::Accessibility, // Aspen fork
+    back,                // Aspen fork
     callback_slot::CallbackSlot,
     display,
     ime::ImeBridge,
@@ -53,6 +54,8 @@ pub(crate) struct WindowShared {
     input_handler: CallbackSlot<PlatformInputHandler>,
     ime: ImeBridge,
     a11y: Accessibility, // Aspen fork
+    // Aspen fork: whether an element claimed the back gesture under way, `None` between gestures.
+    back_claimed: Cell<Option<bool>>,
     frame_wanted: Cell<bool>,
     force_next_frame: Cell<bool>,
     request_frame: CallbackSlot<Box<dyn FnMut(RequestFrameOptions)>>,
@@ -106,6 +109,7 @@ impl WindowShared {
             touches: RefCell::default(),
             input_handler: CallbackSlot::default(),
             a11y: Accessibility::default(), // Aspen fork
+            back_claimed: Cell::new(None),  // Aspen fork
             frame_wanted: Cell::new(true),
             force_next_frame: Cell::new(false),
             request_frame: CallbackSlot::default(),
@@ -186,10 +190,12 @@ impl WindowShared {
         self.dispatch(event).is_some_and(|result| !result.propagate)
     }
 
-    /// The system back key, as GPUI's back gesture. The element at the window's center that
-    /// listens for it claims it; when nothing does, Android's default (finishing the activity)
-    /// applies, so this returns whether the app took it.
-    pub(crate) fn handle_back(&self) -> bool {
+    /// Aspen fork: a step of back (`back.rs`), as GPUI's back gesture at the window's center. The
+    /// element there that listens with `on_back_gesture` claims the gesture when it starts and
+    /// receives its other steps. A committed back with no gesture before it (the key or the
+    /// button) starts and commits at once. Returns whether a committed back went unclaimed, which
+    /// Android then takes.
+    pub(crate) fn handle_back(&self, step: back::Step) -> bool {
         let size = self.bounds.get().size;
         let start_position = Point::new(size.width / 2.0, size.height / 2.0);
         let back = |phase, progress| {
@@ -199,13 +205,35 @@ impl WindowShared {
                 progress,
             })
         };
-        let claimed = self
-            .dispatch(back(BackGesturePhase::Started, 0.0))
-            .is_some_and(|result| result.default_prevented);
-        if claimed {
-            self.dispatch(back(BackGesturePhase::Committed, 1.0));
+        let start = |progress| {
+            self.dispatch(back(BackGesturePhase::Started, progress))
+                .is_some_and(|result| result.default_prevented)
+        };
+        match step {
+            back::Step::Started(progress) => {
+                self.back_claimed.set(Some(start(progress)));
+                false
+            }
+            back::Step::Progressed(progress) => {
+                if self.back_claimed.get() == Some(true) {
+                    self.dispatch(back(BackGesturePhase::Progressed, progress));
+                }
+                false
+            }
+            back::Step::Cancelled => {
+                if self.back_claimed.take() == Some(true) {
+                    self.dispatch(back(BackGesturePhase::Cancelled, 0.0));
+                }
+                false
+            }
+            back::Step::Committed => {
+                let claimed = self.back_claimed.take().unwrap_or_else(|| start(0.0));
+                if claimed {
+                    self.dispatch(back(BackGesturePhase::Committed, 1.0));
+                }
+                !claimed
+            }
         }
-        claimed
     }
 
     // Lifecycle and geometry, called by the event loop

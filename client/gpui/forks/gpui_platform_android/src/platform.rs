@@ -27,6 +27,7 @@ use gpui_renderer_wgpu::CosmicTextSystem;
 // Aspen fork: the queue is this crate's copy of GPUI's (`crate::queue`), not `gpui::queue`.
 use crate::queue::PriorityQueueReceiver;
 use crate::{
+    back, // Aspen fork
     callback_slot::CallbackSlot,
     clipboard,
     dispatcher::{self, AndroidDispatcher},
@@ -96,6 +97,7 @@ struct PlatformState {
 impl AndroidPlatform {
     fn new(app: AndroidApp) -> Self {
         let (dispatcher, main_receiver) = AndroidDispatcher::new(app.create_waker());
+        back::wake(&app); // Aspen fork
         let dispatcher = Arc::new(dispatcher);
         // Aspen fork: our renderer's constructor also takes the locale, which picks among a
         // script's faces when falling back (Han in Japanese, Korean, or Chinese).
@@ -234,14 +236,15 @@ impl PlatformState {
             }
             InputEvent::KeyEvent(key) => {
                 if keys::is_back(key) {
-                    // Android finishes the activity when the key goes up unhandled; on the down
-                    // edge it only starts tracking, so leave that alone.
-                    let claimed = key.action() == KeyAction::Up && window.handle_back();
-                    return if claimed {
-                        InputStatus::Handled
-                    } else {
-                        InputStatus::Unhandled
-                    };
+                    // Aspen fork: the key goes back when it goes up, as Android's own back does;
+                    // a back no element claims is handed to Android (`back.rs`).
+                    if key.action() == KeyAction::Up
+                        && back::key_is_back(&self.app)
+                        && window.handle_back(back::Step::Committed)
+                    {
+                        back::system_back(&self.app);
+                    }
+                    return InputStatus::Handled;
                 }
                 match keys::translate(key).map(|input| window.handle_key(input)) {
                     Some(true) => InputStatus::Handled,
@@ -261,6 +264,22 @@ impl PlatformState {
     }
 
     /// How long the loop may sleep before the next frame is due; `None` blocks until an event.
+    /// Aspen fork: the steps of back `GpuiActivity` queued (`back.rs`). A committed back with no
+    /// window, or that no element claims, is Android's.
+    fn handle_back(&self) {
+        let window = self.window();
+        for step in back::take() {
+            let unclaimed = match &window {
+                Some(window) => window.handle_back(step),
+                None => step == back::Step::Committed,
+            };
+            log::debug!("back {step:?}, unclaimed: {unclaimed}");
+            if unclaimed {
+                back::system_back(&self.app);
+            }
+        }
+    }
+
     fn frame_wait(&self, window: Option<&WindowShared>) -> Option<Duration> {
         window
             .filter(|window| window.frame_wanted())
@@ -370,6 +389,7 @@ impl Platform for AndroidPlatform {
                 .poll_events(timeout, |event| state.handle_poll_event(event));
             state.flush_text_input();
             state.handle_input();
+            state.handle_back(); // Aspen fork
 
             if launch.is_some() && state.app.native_window().is_some() {
                 if let Some(launch) = launch.take() {

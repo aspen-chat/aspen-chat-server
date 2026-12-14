@@ -33,9 +33,11 @@
 //!   The keyboard inset jumps to its final value, it is not animated.
 //! - **Clipboard**: `App::read_from_clipboard` / `write_to_clipboard` go to the system
 //!   `ClipboardManager` (text only) over JNI. Android 10+ only lets the focused app read it.
-//! - **Back**: the back key is `PlatformInput::BackGesture` at the window's center; an element
-//!   that listens with `on_back_gesture` claims it (act on `BackGesturePhase::Committed`). When no
-//!   element claims it, the system's default (finishing the activity) applies.
+//! - **Back** (Aspen fork): the back key, the navigation bar's button, and the predictive back
+//!   gesture are `PlatformInput::BackGesture` at the window's center, the gesture with its
+//!   progress (`GpuiActivity` forwards each step, `back.rs`); an element that listens with
+//!   `on_back_gesture` claims it (act on `BackGesturePhase::Committed`). When no element claims
+//!   it, Android's own back (finishing the activity) applies.
 //! - **Lifecycle**: the surface is dropped when the window goes away (background, rotation on
 //!   some devices) and recreated when it returns, the GPU device and glyph atlas survive.
 //!   Rotation and size changes resize the viewport; `configChanges` in the manifest keeps the
@@ -54,6 +56,9 @@
 // Aspen fork: TalkBack.
 #[cfg(target_os = "android")]
 mod a11y;
+// Aspen fork: back from the key, the button, and the predictive back gesture.
+#[cfg(target_os = "android")]
+mod back;
 #[cfg(target_os = "android")]
 mod callback_slot;
 #[cfg(target_os = "android")]

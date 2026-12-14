@@ -112,6 +112,12 @@ ln -s "$PWD/client/gpui/fonts" <gpui>/fonts
     keyboard alone when a masked field reports a keyboard's edit as bullets of the same shape
     (`ImeState::same_shape`), since sending them back restarts the keyboard's input and loses the
     keys it has not reported yet.
+  - Back (`src/back.rs`, and `GpuiActivity`'s `OnBackPressedCallback`) reaches the app as GPUI's
+    back gesture: the key, the navigation bar's button, and the predictive back gesture with its
+    progress and cancellation, and Android's own back when no element claims it. Upstream reads only
+    the back key from the native input queue, which an app targeting Android 16 is never sent, so
+    back always finished the activity. An app sets `android:enableOnBackInvokedCallback="true"` so
+    that Android 13 to 15 send back the same way; the native queue's back key counts only before 13.
   - Its windows give GPUI's accessibility tree to Android (`src/a11y.rs`) through
     `accesskit_android`'s `InjectingAdapter` on the activity's surface view; upstream keeps the
     platform traits' defaults, which give it to nothing.
