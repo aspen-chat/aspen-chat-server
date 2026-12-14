@@ -48,6 +48,15 @@ the other's files or both run the same vectors.
   names) where the TypeScript client takes Fontsource's slices. `aspen_gpui`'s
   `fonts::tests::the_faces_are_the_release_the_typescript_client_bundles` reads the Fontsource
   packages `pnpm install` lays out and fails when the two are different releases.
+- **The icons.** Phosphor's (MIT), the ones the TypeScript client imports, in all six weights, from
+  the phosphor-icons/core commit its installed `@phosphor-icons/react` was built from
+  (`client/gpui/icons`, fetched by `icons/icons.py`, which refuses any SVG that is not what the
+  package draws), and `HeadphonesSlash`, which `scripts/headphones_slash.py` writes for both
+  clients. `app`'s build script makes `icons::Icon` from `icons/manifest.json` and builds the SVGs
+  in; `icons::Assets` serves them and passes every other path to gpui-kit's own. `aspen_gpui`'s
+  `icons::tests` read the TypeScript sources and fail when the icons it imports or draws, the ones
+  it mirrors in right-to-left text (`Icon::mirrored_in_rtl`), or its Phosphor release differ from
+  the manifest.
 - **The vectors.** Each file in `spec/` below is run by a test on each side, so neither changes what
   it does without the other:
 
@@ -56,6 +65,8 @@ the other's files or both run the same vectors.
   | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs` | `packages/protocol/test/storeVectors.test.ts`                                                         |
   | `spec/markup/`                                  | `markup/tests/vectors.rs`     | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
   | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`     | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
+  | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`     | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
+  | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`        | `packages/app/src/api/ageGate.test.ts`                                                                |
 
 ## Forks
 

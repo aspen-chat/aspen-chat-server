@@ -23,6 +23,7 @@ the deployment's Privacy Policy and Terms of Use where they are linked:
 | The gate            | `AgeGate` (`src/features/layout/AgeGate.tsx`), around `App` in `main.tsx`                            |
 | The device's signal | `canAskAge`, `deviceAgeSignal` (`src/api/ageGate.ts`)                                                |
 | The person's answer | `storedAgeAnswer`, `storeAgeAnswer` (`src/api/ageGate.ts`)                                           |
+| The decision        | `ageGateAfter` (`src/api/ageGate.ts`); the GPUI client's `age_gate` (`client/gpui/core`)             |
 | The notice          | `ChildSafetyNotice` (`src/features/auth/`), in `RootLayout`'s signed-out screen and `ProviderReturn` |
 | iOS                 | `AspenAgePlugin.swift` (`packages/mobile/ios/App/App`), Declared Age Range                           |
 | Android             | `AspenAgePlugin.java` (`packages/mobile/android`, package `age`), Play Age Signals                   |
@@ -65,6 +66,10 @@ answered before:
 - Android: nothing in the Play Console; Play Age Signals answers apps installed from Play.
 
 ## Testing it
+
+`spec/age_gate_vectors.json` holds the decision, what answering keeps, the storage keys, and the
+three days; `ageGate.test.ts` and the GPUI client's `age_gate` tests both run it, so the two clients
+decide alike.
 
 `e2e/ageGate.spec.ts` drives the question, both answers, the three days, and the notice on each
 screen in the web client. Every other spec starts as an install that answered "Yes" (`storageState`

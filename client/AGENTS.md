@@ -415,11 +415,13 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
 - **It reads files outside its workspace.** `aspen_client_api` is generated from `openapi.yaml` at
   the repository root, so it builds only once `pnpm codegen:regen` (or `codegen`) has written the
   schemas; `aspen_client_core` reads the catalogue in `packages/app/src/i18n/locales/`, `aspen_gpui`
-  the palettes in `packages/app/src/styles.css`, and its font test the Fontsource packages
-  `pnpm install` lays out. A change to any of them is a change to the GPUI client too.
+  the palettes in `packages/app/src/styles.css`, its font test the Fontsource packages
+  `pnpm install` lays out, and its icon tests `packages/app/src` and the installed
+  `@phosphor-icons/react`. A change to any of them is a change to the GPUI client too.
 - **Shared behaviour is held by vectors.** A change to what the store keeps, how a message's
-  Markdown reads, or where a spoiler is changes the vector file in `spec/` (`spec/store/`,
-  `spec/markup/`, `spec/spoiler_vectors.json`) and both clients in the same commit.
+  Markdown reads, where a spoiler is, or what a reply's line shows changes the vector file in
+  `spec/` (`spec/store/`, `spec/markup/`, `spec/spoiler_vectors.json`,
+  `spec/reply_preview_vectors.json`) and both clients in the same commit.
 - **Its checks**, run from `client/gpui`, as CI's `gpui-client` job runs them:
 
   ```sh
