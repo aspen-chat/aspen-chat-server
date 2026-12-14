@@ -1,5 +1,14 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { bob, general, helper, me, signInToWorld, type Publish, submit } from "./world";
+import {
+  bob,
+  general,
+  helper,
+  me,
+  messageCreated,
+  type Publish,
+  signInToWorld,
+  submit,
+} from "./world";
 
 /**
  * Bots' commands in the message box, against the stubbed world in `world.ts`, where Kate's bot
@@ -106,26 +115,16 @@ test("a line no bot here answers is sent as a message", async ({ page }) => {
 });
 
 test("a command in the channel says whose it was", async ({ page }) => {
-  publish({
-    serverEvent: "message",
-    type: "create",
-    id: "0190f0a0-0000-7000-8001-000000000999",
-    channelId: general,
-    author: me,
-    content: `/poke <@${bob}>`,
-    timestamp: new Date().toISOString(),
-    editedAt: null,
-    linkPreviews: [],
-    linkedMessages: [],
-    alteredBy: [],
-    kind: "command",
-    commandBot: helper,
-    poll: null,
-    thread: null,
-    echoOf: null,
-    attachments: [],
-    mentions: { users: [], roles: [], everyone: false },
-  });
+  publish(
+    messageCreated({
+      id: "0190f0a0-0000-7000-8001-000000000999",
+      channelId: general,
+      author: me,
+      content: `/poke <@${bob}>`,
+      kind: "command",
+      commandBot: helper,
+    }),
+  );
   const record = page.locator("article").filter({ hasText: "/poke" });
   await expect(record).toContainText("sent @Helper a command");
   // The person it names reads by name, and is tagged by no one.

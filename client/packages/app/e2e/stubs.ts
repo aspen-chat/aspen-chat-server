@@ -1,7 +1,45 @@
+import type { EphemeralEvent, ServerEvent, ServerMessage } from "@aspen/protocol";
 import type { Page } from "@playwright/test";
 import { LIMITS } from "../../protocol/src/generated/limits";
 
 export const uuid = "0190f0a0-0000-7000-8000-000000000001";
+
+/**
+ * The event stream's answer to `identify` for `userId`: live from here, so nothing is replayed
+ * and no `caughtUp` follows. Typed as the generated `ServerMessage`, so a field the stream
+ * gains fails the typecheck here rather than the client's schema check in every spec.
+ */
+export function readyFrame(userId: string): string {
+  const frame: ServerMessage = {
+    type: "ready",
+    userId,
+    resumed: false,
+    replayComplete: true,
+    replayedSince: null,
+    catchUpFollows: false,
+    serverTime: new Date().toISOString(),
+    webClientBuild: null,
+  };
+  return JSON.stringify(frame);
+}
+
+/** An `event` frame at `sequence`, published without an event id and widening nobody's access. */
+export function eventFrame(sequence: number, event: ServerEvent): string {
+  const frame: ServerMessage = {
+    type: "event",
+    sequence,
+    event,
+    eventId: null,
+    widensAccess: null,
+  };
+  return JSON.stringify(frame);
+}
+
+/** An `ephemeral` frame: what happens and is never kept, such as someone typing. */
+export function ephemeralFrame(event: EphemeralEvent): string {
+  const frame: ServerMessage = { type: "ephemeral", event };
+  return JSON.stringify(frame);
+}
 
 /** A completed sign-in, as `POST /auth/login` and the second-factor step answer it. */
 export function signedIn(status: "signedIn" | null = "signedIn"): string {
@@ -96,15 +134,7 @@ export async function stubSignedInBackend(page: Page, name: string): Promise<voi
         frame !== null &&
         (frame as { type?: unknown }).type === "identify"
       ) {
-        ws.send(
-          JSON.stringify({
-            type: "ready",
-            userId: uuid,
-            resumed: false,
-            replayComplete: true,
-            catchUpFollows: false,
-          }),
-        );
+        ws.send(readyFrame(uuid));
       }
     });
   });

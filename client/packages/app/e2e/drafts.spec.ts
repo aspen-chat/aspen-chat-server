@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { bob, me, roadmap, signInToWorld, submit } from "./world";
+import { bob, me, messageCreated, roadmap, signInToWorld, submit } from "./world";
 
 /**
  * Drafts, against the stubbed world: what is written in a message box and not sent waits in its
@@ -66,25 +66,15 @@ test("opening a notification keeps what was being typed, to the last keystroke",
   await settings.getByText("Show system notifications", { exact: true }).click();
   await page.keyboard.press("Escape");
   await openChannel(page, "general");
-  publish({
-    serverEvent: "message",
-    type: "create",
-    id: "0190f0a0-0000-7000-8001-000000000950",
-    channelId: roadmap,
-    author: bob,
-    content: `<@${me}> a quick question`,
-    timestamp: new Date().toISOString(),
-    editedAt: null,
-    linkPreviews: [],
-    linkedMessages: [],
-    alteredBy: [],
-    kind: "standard",
-    poll: null,
-    thread: null,
-    echoOf: null,
-    attachments: [],
-    mentions: { users: [me], roles: [], everyone: false },
-  });
+  publish(
+    messageCreated({
+      id: "0190f0a0-0000-7000-8001-000000000950",
+      channelId: roadmap,
+      author: bob,
+      content: `<@${me}> a quick question`,
+      mentions: { users: [me], roles: [], everyone: false },
+    }),
+  );
   await expect.poll(() => page.evaluate(() => window.openedNotifications.length)).toBe(1);
   await box(page).fill("I was just saying");
   // Opened the instant after typing, before the draft's pause has passed.
@@ -106,25 +96,15 @@ test("a notification of the channel being typed in keeps the draft there", async
     Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
   });
-  publish({
-    serverEvent: "message",
-    type: "create",
-    id: "0190f0a0-0000-7000-8001-000000000951",
-    channelId: roadmap,
-    author: bob,
-    content: `<@${me}> are you there?`,
-    timestamp: new Date().toISOString(),
-    editedAt: null,
-    linkPreviews: [],
-    linkedMessages: [],
-    alteredBy: [],
-    kind: "standard",
-    poll: null,
-    thread: null,
-    echoOf: null,
-    attachments: [],
-    mentions: { users: [me], roles: [], everyone: false },
-  });
+  publish(
+    messageCreated({
+      id: "0190f0a0-0000-7000-8001-000000000951",
+      channelId: roadmap,
+      author: bob,
+      content: `<@${me}> are you there?`,
+      mentions: { users: [me], roles: [], everyone: false },
+    }),
+  );
   await expect.poll(() => page.evaluate(() => window.openedNotifications.length)).toBe(1);
   await box(page).fill("yes, one moment");
   await page.evaluate(() => window.openedNotifications[0]?.onclick?.());

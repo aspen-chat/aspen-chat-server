@@ -1,3 +1,5 @@
+import type { Schemas, ServerEvent } from "@aspen/protocol";
+import { compareIds } from "../../../protocol/src/order";
 import { uuid } from "../stubs";
 
 /**
@@ -27,7 +29,7 @@ export const PIXEL_PNG_BYTES = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
   "base64",
 );
-const channelPermissions = [
+const channelPermissions: Schemas["Permission"][] = [
   "viewChannel",
   "sendMessages",
   "attachFiles",
@@ -40,7 +42,7 @@ const channelPermissions = [
   "shareScreen",
   "mentionMembers",
 ];
-export const roles = [
+export const roles: Schemas["Role"][] = [
   {
     id: everyoneRole,
     community,
@@ -49,6 +51,8 @@ export const roles = [
     permissions: [...channelPermissions, "createInvites"],
     everyone: true,
     hoist: false,
+    hue: null,
+    bot: null,
   },
   {
     id: organiserRole,
@@ -75,6 +79,7 @@ export const roles = [
     // Coloured and shown apart, so every audit sees a coloured name and a role's group.
     hue: 280,
     hoist: true,
+    bot: null,
   },
 ];
 export const general = "0190f0a0-0000-7000-8000-000000000011";
@@ -124,11 +129,12 @@ export const users = [
 const channel = (
   id: string,
   name: string,
-  ty: string,
-  extra: Record<string, unknown> = {},
-): Record<string, unknown> => ({
+  ty: Schemas["ChannelType"],
+  extra: Partial<Schemas["Channel"]> = {},
+): Schemas["Channel"] => ({
   id,
   parentChannel: null,
+  pluginType: null,
   starterMessage: null,
   replyCount: 0,
   lastReplyAt: null,
@@ -151,17 +157,13 @@ export const channels = [
 // Ids grow with time, as UUIDv7 ones do: a window is ordered by them.
 export const messageId = (n: number) => `0190f0a0-0000-7000-8001-${String(n).padStart(12, "0")}`;
 
-export const message = (
-  n: number,
-  author: string,
-  content: string,
-  minutes: number,
-  extra: Record<string, unknown> = {},
-): Record<string, unknown> => ({
-  id: messageId(n),
-  channelId: general,
-  author,
-  timestamp: minutesAgo(minutes),
+type Message = Schemas["Message"];
+
+/** A message of `fields`, sent now unless they say when: whatever they leave out is empty. */
+export const plainMessage = (
+  fields: Pick<Message, "id" | "channelId" | "author" | "content"> & Partial<Message>,
+): Message => ({
+  timestamp: new Date().toISOString(),
   editedAt: null,
   linkPreviews: [],
   linkedMessages: [],
@@ -170,17 +172,46 @@ export const message = (
   poll: null,
   thread: null,
   echoOf: null,
-  content,
+  echo: null,
+  replyTo: null,
   attachments: [],
   mentions: { users: [], roles: [], everyone: false },
-  ...extra,
+  card: null,
+  commandBot: null,
+  callSeconds: null,
+  warning: null,
+  ...fields,
 });
+
+/** The stream's announcement of a new message, `plainMessage(fields)`. */
+export const messageCreated = (fields: Parameters<typeof plainMessage>[0]): ServerEvent => ({
+  serverEvent: "message",
+  type: "create",
+  ...plainMessage(fields),
+});
+
+/** Message `n` of #general, by `author`, sent `minutes` ago. */
+export const message = (
+  n: number,
+  author: string,
+  content: string,
+  minutes: number,
+  extra: Partial<Message> = {},
+): Message =>
+  plainMessage({
+    id: messageId(n),
+    channelId: general,
+    author,
+    content,
+    timestamp: minutesAgo(minutes),
+    ...extra,
+  });
 
 /**
  * The organiser's role as a `role` update event would carry it with `extra` permissions added,
  * for a test that needs the caller to hold one the world's organiser lacks (Manage messages).
  */
-export function organiserRoleWith(extra: readonly string[]): Record<string, unknown> {
+export function organiserRoleWith(extra: readonly Schemas["Permission"][]): ServerEvent {
   const organiser = roles.find((r) => r.id === organiserRole);
   return {
     serverEvent: "role",
@@ -379,12 +410,12 @@ export function searchMessages(url: URL) {
   const within = url.searchParams.get("filter[channel]");
   const found = [...generalMessages, ...threadReplies, ...dmMessages]
     .filter((m) => m.kind !== "threadEcho" && m.kind !== "poll")
-    .filter((m) => words.every((word) => String(m.content).toLowerCase().includes(word)))
+    .filter((m) => words.every((word) => m.content.toLowerCase().includes(word)))
     .filter(
       (m) =>
         within === null || m.channelId === within || (within === general && m.channelId === thread),
     )
-    .sort((a, b) => String(b.id).localeCompare(String(a.id)))
+    .sort((a, b) => compareIds(b.id, a.id))
     .slice(0, 25);
   const posted = new Set(found.map((m) => m.channelId));
   return {
@@ -393,9 +424,7 @@ export function searchMessages(url: URL) {
     data: found,
     included: {
       users,
-      channels: [...channels, threadRecord, dmRecord].filter((c: Record<string, unknown>) =>
-        posted.has(c.id),
-      ),
+      channels: [...channels, threadRecord, dmRecord].filter((c) => posted.has(c.id)),
       reactions: [],
     },
   };

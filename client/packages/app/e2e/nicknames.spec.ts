@@ -1,3 +1,4 @@
+import type { ServerEvent } from "@aspen/protocol";
 import { expect, test, type Page } from "@playwright/test";
 import { bob, community, helper, me, organiserRoleWith, signInToWorld } from "./world";
 
@@ -44,7 +45,7 @@ async function openCard(page: Page, name: string) {
   return page.getByRole("dialog", { name: `Profile of ${name}` });
 }
 
-function nicknamed(user: string, nickname: string | null): Record<string, unknown> {
+function nicknamed(user: string, nickname: string | null): ServerEvent {
   return { serverEvent: "userCommunity", type: "update", community, user, nickname };
 }
 

@@ -1,3 +1,4 @@
+import type { Schemas } from "@aspen/protocol";
 import { signedIn } from "../../stubs";
 import {
   archive,
@@ -141,7 +142,12 @@ export function coreRoutes({
       () => {
         const id = path.split("/")[2] ?? "";
         const request = route.request().postDataJSON() as { name?: string };
-        publish({ serverEvent: "customEmoji", type: "update", id, name: request.name });
+        publish({
+          serverEvent: "customEmoji",
+          type: "update",
+          id,
+          ...(request.name === undefined ? {} : { name: request.name }),
+        });
         return reply(
           {
             id,
@@ -321,8 +327,8 @@ export function coreRoutes({
       /^\/channels\/[^/]+$/,
       () => {
         const channel = channels.find((c) => c.id === path.split("/")[2]);
-        const patch = route.request().postDataJSON() as Record<string, unknown>;
-        publish({ serverEvent: "channel", type: "update", id: channel?.id, ...patch });
+        const patch = route.request().postDataJSON() as Schemas["ChannelUpdateRequest"];
+        publish({ serverEvent: "channel", type: "update", id: path.split("/")[2] ?? "", ...patch });
         return channel === undefined ? undefined : { ...channel, ...patch };
       },
     ],
@@ -339,13 +345,13 @@ export function coreRoutes({
         };
         const tagged = users.filter((u) => content.includes(`<@${u.id}>`)).map((u) => u.id);
         const original = [...generalMessages, ...threadReplies].find((m) => m.id === replyTo);
-        const answered = original?.author as string | undefined;
+        const answered = original?.author;
         if (answered !== undefined && answered !== me && tagReplied !== false) {
           tagged.unshift(answered);
         }
         return reply(
           message(990, me, content, 0, {
-            channelId: path.split("/")[2],
+            channelId: path.split("/")[2] ?? general,
             mentions: { users: [...new Set(tagged)], roles: [], everyone: false },
             replyTo: replyTo ?? null,
           }),
@@ -476,7 +482,7 @@ export function coreRoutes({
       /^\/users\/@me\/presence-override$/,
       () => {
         const { presenceOverride, durationSeconds } = request.postDataJSON() as {
-          presenceOverride: string;
+          presenceOverride: Schemas["PresenceOverride"] | null;
           durationSeconds: number | null;
         };
         const until =
@@ -525,7 +531,7 @@ export function coreRoutes({
       /^\/(channels|categories|communities)\/[^/]+\/notification-settings\/@me$/,
       () => {
         const [, kind, id] = path.split("/");
-        const { level } = request.postDataJSON() as { level: string };
+        const { level } = request.postDataJSON() as { level: Schemas["NotificationLevel"] | null };
         const setting = {
           community: kind === "communities" ? (id ?? null) : null,
           category: kind === "categories" ? (id ?? null) : null,

@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { ephemeralFrame, eventFrame, readyFrame } from "./stubs";
 import { administration } from "./world/administration";
 import { answer } from "./world/answer";
 import { me, PIXEL_PNG, PIXEL_PNG_BYTES } from "./world/fixtures";
@@ -34,6 +35,7 @@ export {
   lounge,
   lunchPoll,
   me,
+  messageCreated,
   missingPictureLink,
   missingPictureMessageId,
   organiserRole,
@@ -44,6 +46,7 @@ export {
   deepSearchText,
   ownText,
   planning,
+  plainMessage,
   pollQuestion,
   reactedText,
   roadmap,
@@ -74,16 +77,7 @@ async function events(page: Page): Promise<Publish> {
     ws.onMessage((frame) => {
       const parsed = JSON.parse(String(frame)) as Record<string, unknown>;
       if (parsed.type === "identify") {
-        // Live from `ready`: nothing is replayed, so no `caughtUp` follows.
-        ws.send(
-          JSON.stringify({
-            type: "ready",
-            userId: me,
-            resumed: false,
-            replayComplete: true,
-            catchUpFollows: false,
-          }),
-        );
+        ws.send(readyFrame(me));
       } else {
         sent.push(parsed);
       }
@@ -91,10 +85,10 @@ async function events(page: Page): Promise<Publish> {
   });
   const publish: Publish = (event) => {
     sequence += 1;
-    send(JSON.stringify({ type: "event", sequence, event }));
+    send(eventFrame(sequence, event));
   };
   publish.ephemeral = (event) => {
-    send(JSON.stringify({ type: "ephemeral", event }));
+    send(ephemeralFrame(event));
   };
   publish.sent = sent;
   publish.drop = () => {

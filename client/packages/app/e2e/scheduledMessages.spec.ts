@@ -1,4 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
+import type { Schemas } from "@aspen/protocol";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { general, settleAnimations, signInToWorld, thread } from "./world";
 
@@ -10,17 +11,7 @@ import { general, settleAnimations, signInToWorld, thread } from "./world";
  * time, taken back into the box, or deleted.
  */
 
-interface Scheduled {
-  id: string;
-  channelId: string;
-  content: string;
-  attachments: string[];
-  replyTo: string | null;
-  tagReplied: boolean;
-  sendAt: string;
-  status: "scheduled" | "waitingForMana" | "failed";
-  failure: string | null;
-}
+type Scheduled = Schemas["ScheduledMessage"];
 
 interface Asked {
   method: string;
@@ -171,6 +162,15 @@ function failedOne(n: number): Scheduled {
     status: "failed",
     failure: "You can no longer post here.",
   };
+}
+
+/** The held message of `id`, which the test still holds. */
+function heldOne(held: Scheduled[], id: string): Scheduled {
+  const found = held.find((scheduled) => scheduled.id === id);
+  if (found === undefined) {
+    throw new Error(`${id} is no longer held`);
+  }
+  return found;
 }
 
 async function audit(page: Page): Promise<string[]> {
@@ -356,7 +356,7 @@ test("the list sends one now, gives one another time, and deletes one", async ({
   const busy = dialog.locator(`[data-scheduled-message="${scheduledId(3)}"]`);
   publish({
     serverEvent: "scheduledMessageChanged",
-    scheduled: { ...held[2], status: "waitingForMana" },
+    scheduled: { ...heldOne(held, scheduledId(3)), status: "waitingForMana" },
   });
   await expect(busy).toContainText("Waiting for mana");
   await expect(busy.getByRole("button", { name: "Send now" })).toHaveCount(0);
@@ -370,7 +370,7 @@ test("the list sends one now, gives one another time, and deletes one", async ({
   const patched = asked.find((request) => request.method === "PATCH");
   expect(patched?.path).toBe(`/users/@me/scheduled-messages/${scheduledId(1)}`);
   expect(typeof patched?.body?.sendAt).toBe("string");
-  publish({ serverEvent: "scheduledMessageChanged", scheduled: held[0] });
+  publish({ serverEvent: "scheduledMessageChanged", scheduled: heldOne(held, scheduledId(1)) });
   await expect(dialog.getByRole("heading", { name: "Scheduled messages" })).toBeVisible();
   await expect(failed).not.toContainText("Could not be sent");
 

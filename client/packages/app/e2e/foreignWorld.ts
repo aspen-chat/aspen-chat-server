@@ -1,4 +1,5 @@
 import type { Page, Route } from "@playwright/test";
+import { readyFrame } from "./stubs";
 
 /** Another deployment the world's user signs in to from home. */
 export const foreignDomain = "beta.example";
@@ -232,15 +233,7 @@ export async function stubForeignDeployment(page: Page, { listed }: { listed: bo
     ws.onMessage((frame) => {
       const parsed = JSON.parse(String(frame)) as { type?: string };
       if (parsed.type === "identify") {
-        ws.send(
-          JSON.stringify({
-            type: "ready",
-            userId: meThere,
-            resumed: false,
-            replayComplete: true,
-            catchUpFollows: false,
-          }),
-        );
+        ws.send(readyFrame(meThere));
       }
     });
   });

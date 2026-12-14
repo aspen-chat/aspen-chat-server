@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { bob, general, ownText, signInToWorld, systemTextScale } from "./world";
+import { bob, general, messageCreated, ownText, signInToWorld, systemTextScale } from "./world";
 
 /**
  * Appearance and accessibility, against the stubbed world: the message text size and line
@@ -294,25 +294,14 @@ test("arriving messages are read out where the reader asks", async ({ page }) =>
   await expect(settings.getByRole("checkbox", { name: /Read out new messages/ })).toBeChecked();
   await page.keyboard.press("Escape");
   await openGeneral(page);
-  publish({
-    serverEvent: "message",
-    type: "create",
-    id: "0190f0a0-0000-7000-8001-000000000977",
-    channelId: general,
-    author: bob,
-    content: "A quick hello",
-    timestamp: new Date().toISOString(),
-    editedAt: null,
-    linkPreviews: [],
-    linkedMessages: [],
-    alteredBy: [],
-    kind: "standard",
-    poll: null,
-    thread: null,
-    echoOf: null,
-    attachments: [],
-    mentions: { users: [], roles: [], everyone: false },
-  });
+  publish(
+    messageCreated({
+      id: "0190f0a0-0000-7000-8001-000000000977",
+      channelId: general,
+      author: bob,
+      content: "A quick hello",
+    }),
+  );
   await expect(page.locator('[aria-live="polite"][aria-relevant="additions"]')).toContainText(
     "A quick hello",
   );

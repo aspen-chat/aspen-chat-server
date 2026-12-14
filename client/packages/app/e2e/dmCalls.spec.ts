@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { bob, dm, me, signInToWorld } from "./world";
+import { bob, dm, me, messageCreated, signInToWorld } from "./world";
 
 /**
  * Calls in DMs, against the stubbed world in `world.ts`, where the caller has a DM with Bob.
@@ -176,26 +176,16 @@ test("someone being rung shows darkened in the call, and a call that ended says 
   await expect(rung).toBeVisible();
   await expect(rung).toHaveCSS("opacity", "1");
   await expect(rung).toHaveCSS("filter", "brightness(0.75)");
-  publish({
-    serverEvent: "message",
-    type: "create",
-    id: "0190f0a0-0000-7000-8000-0000000000f1",
-    channelId: dm,
-    author: bob,
-    content: "",
-    timestamp: new Date().toISOString(),
-    editedAt: null,
-    attachments: [],
-    linkPreviews: [],
-    linkedMessages: [],
-    alteredBy: [],
-    kind: "call",
-    poll: null,
-    thread: null,
-    echoOf: null,
-    mentions: { users: [], roles: [], everyone: false },
-    callSeconds: 125,
-  });
+  publish(
+    messageCreated({
+      id: "0190f0a0-0000-7000-8000-0000000000f1",
+      channelId: dm,
+      author: bob,
+      content: "",
+      kind: "call",
+      callSeconds: 125,
+    }),
+  );
   await expect(
     page.getByText(`${bobName} started a call that lasted 2 minutes and 5 seconds.`),
   ).toBeVisible();
@@ -208,26 +198,15 @@ test("a DM call no one else joined is recorded as missed", async ({ page }) => {
     .getByRole("navigation", { name: "Direct messages" })
     .getByRole("link", { name: new RegExp(bobName) })
     .click();
-  publish({
-    serverEvent: "message",
-    type: "create",
-    id: "0190f0a0-0000-7000-8000-0000000000f2",
-    channelId: dm,
-    author: bob,
-    content: "",
-    timestamp: new Date().toISOString(),
-    editedAt: null,
-    attachments: [],
-    linkPreviews: [],
-    linkedMessages: [],
-    alteredBy: [],
-    kind: "missedCall",
-    poll: null,
-    thread: null,
-    echoOf: null,
-    mentions: { users: [], roles: [], everyone: false },
-    callSeconds: null,
-  });
+  publish(
+    messageCreated({
+      id: "0190f0a0-0000-7000-8000-0000000000f2",
+      channelId: dm,
+      author: bob,
+      content: "",
+      kind: "missedCall",
+    }),
+  );
   const record = page.locator("article").filter({ hasText: "Missed call from" });
   await expect(record).toHaveText(`Missed call from @${bobName}`);
   // The caller is a chip that opens their card.

@@ -144,6 +144,8 @@ test("a role's colour and showing it apart are chosen, previewed, and saved toge
     position: 1,
     permissions: [],
     everyone: false,
+    hue: null,
+    bot: null,
     hoist: false,
   });
   await expect(roles).toHaveText(["Organiser", "Greeter", "everyone"]);

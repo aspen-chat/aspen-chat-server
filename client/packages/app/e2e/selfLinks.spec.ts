@@ -1,5 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
-import { bob, community, dm, general, longPress, signInToWorld, type Publish } from "./world";
+import {
+  bob,
+  community,
+  dm,
+  general,
+  longPress,
+  messageCreated,
+  type Publish,
+  signInToWorld,
+} from "./world";
 import { messageId } from "./world/fixtures";
 
 const bobName = "Bob With A Rather Long Display Name";
@@ -22,25 +31,15 @@ async function postLinks(
     message: `${origin}/communities/${community}/channels/${general}/messages/${messageId(204)}`,
     dm: `${origin}/dms/${dm}`,
   };
-  publish({
-    serverEvent: "message",
-    type: "create",
-    id: postedId,
-    channelId: general,
-    author: bob,
-    content: `Try ${links.channel}, ${links.message}, or ${links.dm}, or [my bank](https://bank.example/login)`,
-    timestamp: new Date().toISOString(),
-    editedAt: null,
-    linkPreviews: [],
-    linkedMessages: [messageId(204)],
-    alteredBy: [],
-    kind: "standard",
-    poll: null,
-    thread: null,
-    echoOf: null,
-    attachments: [],
-    mentions: { users: [], roles: [], everyone: false },
-  });
+  publish(
+    messageCreated({
+      id: postedId,
+      channelId: general,
+      author: bob,
+      content: `Try ${links.channel}, ${links.message}, or ${links.dm}, or [my bank](https://bank.example/login)`,
+      linkedMessages: [messageId(204)],
+    }),
+  );
   return links;
 }
 
