@@ -28,6 +28,23 @@ impl Method {
     }
 }
 
+impl std::str::FromStr for Method {
+    type Err = ();
+
+    /// Reads a method as [`Method::as_str`] writes it, in upper case, as HTTP spells it; a
+    /// method the API never uses is refused.
+    fn from_str(text: &str) -> Result<Method, ()> {
+        Ok(match text {
+            "GET" => Method::Get,
+            "POST" => Method::Post,
+            "PUT" => Method::Put,
+            "PATCH" => Method::Patch,
+            "DELETE" => Method::Delete,
+            _ => return Err(()),
+        })
+    }
+}
+
 /// One request of the API, ready to send, typed by what its success answers (`T`).
 #[derive(Debug, Clone)]
 pub struct Call<T> {

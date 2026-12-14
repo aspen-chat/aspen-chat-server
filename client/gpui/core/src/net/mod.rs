@@ -17,7 +17,8 @@ pub mod stream;
 mod vault;
 
 pub use client::{
-    Client, ClientOptions, LoginOutcome, RATE_LIMIT_RETRY_MAX, SessionListener, Subscription,
+    Client, ClientOptions, LoginOutcome, PluginAnswer, PluginRouteCall, RATE_LIMIT_RETRY_MAX,
+    SessionListener, Subscription,
 };
 pub use clock::{CLOCK_OFFSET_MAX_MS, ClockOffsetStore, MemoryClockOffsetStore, ServerClock};
 #[cfg(not(target_family = "wasm"))]

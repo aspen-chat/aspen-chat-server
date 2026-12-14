@@ -46,7 +46,7 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::{AbortHandle, Abortable};
 use indexmap::IndexMap;
-use std::cell::{Ref, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -117,6 +117,41 @@ pub trait SyncListener {
 #[derive(Clone)]
 pub struct Sync(Rc<Inner>);
 
+/// A plugin's own event (`pluginEvent`), which the store keeps nothing of: only the plugin's
+/// views use it ([`Sync::on_plugin_event`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginEvent {
+    pub plugin: String,
+    /// The plugin's name for the kind of event.
+    pub kind: String,
+    /// The channel whose viewers receive it; `None` when it was not published to a channel.
+    pub channel: Option<ChannelId>,
+    /// The community whose members receive it; `None` when it was not published to one.
+    pub community: Option<CommunityId>,
+    /// What the plugin sent, as it sent it.
+    pub payload: serde_json::Value,
+}
+
+pub type PluginEventListener = Rc<dyn Fn(&PluginEvent)>;
+
+/// Stops a plugin event listener being called when dropped.
+#[must_use = "the listener is unregistered when this is dropped"]
+pub struct PluginEventSubscription {
+    sync: Weak<Inner>,
+    id: u64,
+}
+
+impl Drop for PluginEventSubscription {
+    fn drop(&mut self) {
+        if let Some(inner) = self.sync.upgrade() {
+            inner
+                .plugin_listeners
+                .borrow_mut()
+                .retain(|(id, _)| *id != self.id);
+        }
+    }
+}
+
 struct Inner {
     client: Client,
     runtime: Rc<dyn Runtime>,
@@ -124,6 +159,8 @@ struct Inner {
     store: RefCell<RecordStore>,
     stream: EventStream,
     listener: RefCell<Option<Rc<dyn SyncListener>>>,
+    plugin_listeners: RefCell<Vec<(u64, PluginEventListener)>>,
+    next_plugin_listener: Cell<u64>,
     state: RefCell<State>,
 }
 
@@ -160,7 +197,7 @@ struct State {
     window_loads: HashMap<ChannelId, (u64, Load)>,
     latest_loads: HashMap<ChannelId, (u64, Load)>,
     load_ids: u64,
-    user_loads: HashSet<UserId>,
+    user_loads: HashMap<UserId, Load>,
     /// Read positions to report, the newest per channel, sent together after `READ_REPORT`.
     unreported: HashMap<ChannelId, MessageId>,
     read_report: Option<Abort>,
@@ -225,7 +262,7 @@ impl Default for State {
             window_loads: HashMap::new(),
             latest_loads: HashMap::new(),
             load_ids: 0,
-            user_loads: HashSet::new(),
+            user_loads: HashMap::new(),
             unreported: HashMap::new(),
             read_report: None,
             access_reloads: HashMap::new(),
@@ -291,9 +328,23 @@ impl Sync {
                 spawn,
                 store: RefCell::new(store),
                 listener: RefCell::new(None),
+                plugin_listeners: RefCell::default(),
+                next_plugin_listener: Cell::new(0),
                 state: RefCell::new(State::default()),
             }
         })))
+    }
+
+    /// Calls `listener` with each plugin's event the stream delivers, until the subscription
+    /// drops. Several may listen at once, one for each plugin's view shown.
+    pub fn on_plugin_event(&self, listener: PluginEventListener) -> PluginEventSubscription {
+        let id = self.0.next_plugin_listener.get();
+        self.0.next_plugin_listener.set(id + 1);
+        self.0.plugin_listeners.borrow_mut().push((id, listener));
+        PluginEventSubscription {
+            sync: Rc::downgrade(&self.0),
+            id,
+        }
     }
 
     /// What the views are told by; one at a time, replacing any before.
@@ -922,6 +973,23 @@ impl Sync {
         if self.names_unknown_plugin(&event) {
             drop(self.load_plugins());
         }
+        if let ServerEvent::PluginEvent {
+            plugin,
+            kind,
+            channel,
+            community,
+            payload,
+        } = event
+        {
+            self.tell_plugin_event(&PluginEvent {
+                plugin,
+                kind,
+                channel,
+                community,
+                payload,
+            });
+            return;
+        }
         let resync_community = match &event {
             ServerEvent::CommunityResync { community } => Some(*community),
             _ => None,
@@ -955,6 +1023,21 @@ impl Sync {
         }
         if chosen_presence_changed {
             self.schedule_chosen_presence_end();
+        }
+    }
+
+    /// Tells each listener of `event`, as listening when it arrived: one may stop listening, or
+    /// start, while it is told.
+    fn tell_plugin_event(&self, event: &PluginEvent) {
+        let listeners: Vec<PluginEventListener> = self
+            .0
+            .plugin_listeners
+            .borrow()
+            .iter()
+            .map(|(_, listener)| Rc::clone(listener))
+            .collect();
+        for listener in listeners {
+            listener(event);
         }
     }
 
