@@ -576,6 +576,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 1,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "message", type: "create", ...message(3, bob.id) },
     });
     expect(sync.store.typers(general.id)).toEqual([]);
@@ -841,6 +842,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 1,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "community", type: "update", id: aspen.id, name: "Aspen!" },
     });
     expect(sync.store.community(aspen.id)?.name).toBe("Aspen!");
@@ -1019,6 +1021,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 1,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "message", type: "delete", id: id(5) },
     });
     failing = true;
@@ -1086,6 +1089,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 1,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "message", type: "delete", id: id(5) },
     });
 
@@ -1106,6 +1110,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 9,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "community", type: "update", id: aspen.id, name: "Renamed" },
     });
     expect(sync.store.community(aspen.id)?.name).toBe("Aspen");
@@ -1140,6 +1145,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 1,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "userResync", user: me.id },
     });
     await settle();
@@ -1290,7 +1296,7 @@ describe("AspenSync", () => {
     let sequence = 0;
     const hear = async (event: ServerEvent) => {
       sequence += 1;
-      socket.frame({ type: "event", sequence, eventId: null, event });
+      socket.frame({ type: "event", sequence, eventId: null, widensAccess: null, event });
       await settle();
     };
     await hear({ serverEvent: "role", type: "update", id: id(42), name: "renamed" });
@@ -1540,12 +1546,14 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 1,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "message", type: "create", ...message(1, bob.id) },
     });
     socket.frame({
       type: "event",
       sequence: 2,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "message", type: "create", ...message(2, bob.id) },
     });
     await settle();
@@ -1726,6 +1734,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 5,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "message", type: "update", id: original.id, content: "edited" },
     });
     expect(sync.store.message(original.id)?.content).toBe("edited");
@@ -1833,6 +1842,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 5,
       eventId: null,
+      widensAccess: null,
       event: {
         serverEvent: "scheduledMessageChanged",
         scheduled: { ...scheduled, sendAt: "2026-11-07T09:00:00Z" },
@@ -1845,6 +1855,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 6,
       eventId: null,
+      widensAccess: null,
       event: {
         serverEvent: "scheduledMessageChanged",
         scheduled: { ...scheduled, status: "waitingForMana" },
@@ -1855,6 +1866,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 7,
       eventId: null,
+      widensAccess: null,
       event: {
         serverEvent: "scheduledMessageChanged",
         scheduled: { ...scheduled, status: "failed", failure: "You can no longer post here." },
@@ -1873,6 +1885,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 8,
       eventId: null,
+      widensAccess: null,
       event: {
         serverEvent: "heldMessagePosted",
         held: scheduled.id,
@@ -1917,6 +1930,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 5,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "heldMessageCancelled", held: scheduled.id, channel: general.id },
     });
     expect(sync.store.scheduledMessages(general.id)).toEqual([dropped]);
@@ -1924,6 +1938,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 6,
       eventId: null,
+      widensAccess: null,
       event: {
         serverEvent: "heldMessageFailed",
         held: dropped.id,
@@ -2872,6 +2887,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 1,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "message", type: "delete", id: id(1001) },
     });
     await settle();
@@ -2880,6 +2896,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 2,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "message", type: "delete", id: id(1002) },
     });
     await settle();
@@ -2921,14 +2938,26 @@ describe("AspenSync", () => {
       deny: [],
     } satisfies ServerEvent;
     // An event the server does not say widens the caller's access asks nothing again.
-    socket.frame({ type: "event", sequence: 1, event: override });
+    socket.frame({
+      type: "event",
+      sequence: 1,
+      eventId: null,
+      widensAccess: null,
+      event: override,
+    });
     await settle();
     expect(communityReads).toBe(0);
     expect(sync.store.missing("channel", hidden.id)).toBe(true);
     // One it says does: the refusals are forgotten, so what shows them asks again, and the
     // community is read again.
     channelAnswer = () => json(hidden);
-    socket.frame({ type: "event", sequence: 2, widensAccess: aspen.id, event: override });
+    socket.frame({
+      type: "event",
+      sequence: 2,
+      eventId: null,
+      widensAccess: aspen.id,
+      event: override,
+    });
     await settle();
     expect(communityReads).toBe(1);
     expect(sync.store.missing("channel", hidden.id)).toBe(false);
@@ -2943,7 +2972,13 @@ describe("AspenSync", () => {
       community: aspen.id,
       roles: [id(40)],
     } satisfies ServerEvent;
-    socket.frame({ type: "event", sequence: 3, eventId: "e", event: membership });
+    socket.frame({
+      type: "event",
+      sequence: 3,
+      eventId: "e",
+      widensAccess: null,
+      event: membership,
+    });
     socket.frame({
       type: "event",
       sequence: 4,
@@ -2954,7 +2989,13 @@ describe("AspenSync", () => {
     await settle();
     expect(communityReads).toBe(2);
     // A read of the community sent after the widening was heard makes another needless.
-    socket.frame({ type: "event", sequence: 5, widensAccess: aspen.id, event: override });
+    socket.frame({
+      type: "event",
+      sequence: 5,
+      eventId: null,
+      widensAccess: aspen.id,
+      event: override,
+    });
     void sync.loadCommunity(aspen.id);
     await settle();
     expect(communityReads).toBe(3);
@@ -2978,6 +3019,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 1,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "communityResync", community: aspen.id },
     });
     await settle();
@@ -2999,6 +3041,7 @@ describe("AspenSync", () => {
       type: "event",
       sequence: 1,
       eventId: null,
+      widensAccess: null,
       event: { serverEvent: "userResync", user: me.id },
     });
     await settle();
@@ -3338,6 +3381,7 @@ describe("AspenSync and the replay a connection starts with", () => {
         type: "event",
         sequence: 1,
         eventId: null,
+        widensAccess: null,
         event: {
           serverEvent: "message",
           type: "create",
@@ -3450,6 +3494,7 @@ describe("AspenSync and the plugin catalogue", () => {
       type: "event",
       sequence: 1,
       eventId: null,
+      widensAccess: null,
       event: {
         serverEvent: "message",
         type: "create",
@@ -3473,6 +3518,7 @@ describe("AspenSync following the caller's other devices", () => {
       type: "event",
       sequence: 1,
       eventId: null,
+      widensAccess: null,
       event: {
         serverEvent: "foreignDeploymentsChanged",
         domain: "beta.localhost:8444",
@@ -3483,6 +3529,7 @@ describe("AspenSync following the caller's other devices", () => {
       type: "event",
       sequence: 2,
       eventId: null,
+      widensAccess: null,
       event: {
         serverEvent: "foreignDeploymentsChanged",
         domain: "beta.localhost:8444",
@@ -3618,6 +3665,7 @@ describe("AspenSync following the caller's other devices", () => {
       type: "event",
       sequence: 1,
       eventId: null,
+      widensAccess: null,
       event: {
         serverEvent: "channelMuteChanged",
         channel: general.id,

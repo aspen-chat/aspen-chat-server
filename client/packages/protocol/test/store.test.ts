@@ -3560,13 +3560,10 @@ describe("RecordStore ending a chosen presence by the clock", () => {
 describe("RecordStore over a long session", () => {
   /** Someone new, the `n`th the session hears of. */
   const person = (n: number): User => ({
+    ...bob,
     id: id(1_000_000 + n),
     name: `person${String(n)}`,
-    icon: null,
     onlineStatus: "online",
-    bot: false,
-    system: false,
-    botPublic: false,
   });
   /** A round of a busy session: everything that comes once per person heard of. */
   const round = (store: RecordStore, n: number) => {
@@ -3577,6 +3574,7 @@ describe("RecordStore over a long session", () => {
       type: "create",
       community: aspen.id,
       user: who.id,
+      sortIndex: 0,
       roles: [],
       nickname: `nick${String(n)}`,
     });
@@ -3615,7 +3613,9 @@ describe("RecordStore over a long session", () => {
       });
     }
     // What is read one at a time: a link, a refusal, an icon, whether someone is banned.
-    store.ingest({ linkedMessages: [{ id: id(5_000_000 + n), state: "unavailable" }] });
+    store.ingest({
+      linkedMessages: [{ id: id(5_000_000 + n), state: "unavailable", community: null }],
+    });
     store.markMissing("user", id(6_000_000 + n));
     store.putIcon({ id: id(7_000_000 + n), mimeType: "image/webp", downloadUrl: "/icon" });
     store.setStandingBan(aspen.id, id(8_000_000 + n), null);

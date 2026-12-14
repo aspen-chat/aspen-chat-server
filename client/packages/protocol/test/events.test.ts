@@ -49,6 +49,7 @@ describe("ServerMessage validator", () => {
         type: "event",
         sequence: 7,
         eventId: null,
+        widensAccess: null,
         event: { serverEvent: "react", type: "create", messageId: uuid, emoji: "😁", userId: uuid },
       }),
     ).toBe(true);
@@ -57,6 +58,7 @@ describe("ServerMessage validator", () => {
         type: "event",
         sequence: 8,
         eventId: null,
+        widensAccess: null,
         event: { serverEvent: "community", type: "update", id: uuid, icon: null },
       }),
     ).toBe(true);
@@ -123,6 +125,7 @@ class FakeSocket {
         type: "event",
         sequence,
         eventId: null,
+        widensAccess: null,
         event: { serverEvent: "message", type: "delete", id: uuid },
       }),
     });
@@ -292,6 +295,7 @@ describe("EventStream", () => {
           type: "event",
           sequence,
           eventId,
+          widensAccess: null,
           event: {
             serverEvent: "user",
             type: "update",
