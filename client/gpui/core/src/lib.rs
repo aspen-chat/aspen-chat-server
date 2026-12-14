@@ -20,6 +20,7 @@ pub mod name_colors;
 pub mod net;
 pub mod new_messages;
 pub mod notify_rules;
+pub mod plugin_view;
 pub mod preferences;
 pub mod rail;
 pub mod reorder;

@@ -1,10 +1,15 @@
 //! The message box's rules, free of any UI: what was picked in its text and where (`picks`),
-//! the `@` word being typed and what it may tag (`tags`), who is typing said as a sentence
-//! (`typing`), drafts kept on the device (`drafts`), and how long a message is.
+//! the `@` word being typed and what it may tag (`tags`), the `:` word and the emoji it may be
+//! (`emoji`), who is typing said as a sentence (`typing`), drafts kept on the device (`drafts`),
+//! the names files pasted or dropped go by (`transferred`), the times a message may be scheduled
+//! for (`schedule`), and how long a message is.
 
 pub mod drafts;
+pub mod emoji;
 pub mod picks;
+pub mod schedule;
 pub mod tags;
+pub mod transferred;
 pub mod typing;
 
 /// How long a message's text is, counted as the deployment's `Limits.messageChars` is

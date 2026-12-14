@@ -23,6 +23,7 @@ mod on_demand;
 mod preferences;
 mod reads;
 mod sidebar;
+mod uploads;
 
 pub use actions::Edited;
 pub use composing::{MEMBER_SEARCH_PAGE, can_send_held_again};
@@ -36,6 +37,10 @@ pub use reads::{
     ACCESS_RELOAD_SPREAD, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS, MESSAGE_PAGE_SIZE, READ_REPORT,
     Reply, Sent,
 };
+pub use uploads::{
+    FailureCause, LocalFile, MAX_FILE_NAME_CHARS, PictureSize, Upload, UploadKey, UploadState,
+    fitted_file_name,
+};
 
 use crate::net::stream::{EventStream, Ready, StreamHandler, event_stream_url, reconnect_delay};
 use crate::net::{Client, Error, Runtime, Spawn, Storage, server_delay};
@@ -46,7 +51,7 @@ use aspen_client_api::operations::{
 };
 use aspen_client_api::{BlockInclude, CommunityInclude, DmInclude};
 use aspen_wire::ephemeral::EphemeralEvent;
-use aspen_wire::held::HeldMessage;
+use aspen_wire::held::{HeldMessage, HeldWaiting, ScheduledStatus};
 use aspen_wire::message_enum::Message;
 use aspen_wire::message_enum::server_event::{MessageEvent, ServerEvent};
 use aspen_wire::{AttachmentId, ChannelId, CommunityId, IconId, MessageId, PollId, UserId};
@@ -54,7 +59,7 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::{AbortHandle, Abortable};
 use indexmap::IndexMap;
-use std::cell::{Ref, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -125,6 +130,41 @@ pub trait SyncListener {
 #[derive(Clone)]
 pub struct Sync(Rc<Inner>);
 
+/// A plugin's own event (`pluginEvent`), which the store keeps nothing of: only the plugin's
+/// views use it ([`Sync::on_plugin_event`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginEvent {
+    pub plugin: String,
+    /// The plugin's name for the kind of event.
+    pub kind: String,
+    /// The channel whose viewers receive it; `None` when it was not published to a channel.
+    pub channel: Option<ChannelId>,
+    /// The community whose members receive it; `None` when it was not published to one.
+    pub community: Option<CommunityId>,
+    /// What the plugin sent, as it sent it.
+    pub payload: serde_json::Value,
+}
+
+pub type PluginEventListener = Rc<dyn Fn(&PluginEvent)>;
+
+/// Stops a plugin event listener being called when dropped.
+#[must_use = "the listener is unregistered when this is dropped"]
+pub struct PluginEventSubscription {
+    sync: Weak<Inner>,
+    id: u64,
+}
+
+impl Drop for PluginEventSubscription {
+    fn drop(&mut self) {
+        if let Some(inner) = self.sync.upgrade() {
+            inner
+                .plugin_listeners
+                .borrow_mut()
+                .retain(|(id, _)| *id != self.id);
+        }
+    }
+}
+
 struct Inner {
     client: Client,
     runtime: Rc<dyn Runtime>,
@@ -133,7 +173,11 @@ struct Inner {
     preferences: RefCell<PreferenceStore>,
     stream: EventStream,
     listener: RefCell<Option<Rc<dyn SyncListener>>>,
+    plugin_listeners: RefCell<Vec<(u64, PluginEventListener)>>,
+    next_plugin_listener: Cell<u64>,
     state: RefCell<State>,
+    /// The session's uploads, which outlast a resync but not `stop`.
+    uploads: RefCell<uploads::Uploads>,
 }
 
 /// A read of a channel's window, which those asking for it while it is on its way share.
@@ -169,7 +213,7 @@ struct State {
     window_loads: HashMap<ChannelId, (u64, Load)>,
     latest_loads: HashMap<ChannelId, (u64, Load)>,
     load_ids: u64,
-    user_loads: HashSet<UserId>,
+    user_loads: HashMap<UserId, Load>,
     icon_loads: HashSet<IconId>,
     /// Read positions to report, the newest per channel, sent together after `READ_REPORT`.
     unreported: HashMap<ChannelId, MessageId>,
@@ -236,7 +280,7 @@ impl Default for State {
             window_loads: HashMap::new(),
             latest_loads: HashMap::new(),
             load_ids: 0,
-            user_loads: HashSet::new(),
+            user_loads: HashMap::new(),
             icon_loads: HashSet::new(),
             unreported: HashMap::new(),
             read_report: None,
@@ -307,9 +351,24 @@ impl Sync {
                 store: RefCell::new(store),
                 preferences: RefCell::new(PreferenceStore::new(storage)),
                 listener: RefCell::new(None),
+                plugin_listeners: RefCell::default(),
+                next_plugin_listener: Cell::new(0),
                 state: RefCell::new(State::default()),
+                uploads: RefCell::default(),
             }
         })))
+    }
+
+    /// Calls `listener` with each plugin's event the stream delivers, until the subscription
+    /// drops. Several may listen at once, one for each plugin's view shown.
+    pub fn on_plugin_event(&self, listener: PluginEventListener) -> PluginEventSubscription {
+        let id = self.0.next_plugin_listener.get();
+        self.0.next_plugin_listener.set(id + 1);
+        self.0.plugin_listeners.borrow_mut().push((id, listener));
+        PluginEventSubscription {
+            sync: Rc::downgrade(&self.0),
+            id,
+        }
     }
 
     /// What the views are told by; one at a time, replacing any before.
@@ -386,6 +445,7 @@ impl Sync {
         // Its timers and tasks end as it goes, its waiters are released, and its reads are let
         // go, outside the borrow, since what they hold may call back in.
         drop(left);
+        self.stop_uploads();
         self.write(|store| store.clear());
         self.clear_account_preferences();
         // Clearing the store asked for whom to watch to be told again, which a stopped sync
@@ -653,6 +713,21 @@ impl Sync {
             chosen_presence,
             preferences,
         } = read;
+        // The files of the messages the deployment holds for their uploads: an upload a
+        // message waited for when this sync last listened, whose message has since been posted,
+        // cancelled, or dropped, is waited for by nothing.
+        let waited_for: HashSet<AttachmentId> = held
+            .iter()
+            .filter(|held| held.waiting == HeldWaiting::Uploads)
+            .flat_map(|held| held.attachments.iter().copied())
+            .chain(
+                scheduled
+                    .iter()
+                    .flat_map(|scheduled| &scheduled.data)
+                    .filter(|scheduled| scheduled.status == ScheduledStatus::Uploading)
+                    .flat_map(|scheduled| scheduled.attachments.iter().copied()),
+            )
+            .collect();
         self.write(|store| {
             store.batch(|store| {
                 let mut channel_mutes = communities
@@ -722,6 +797,7 @@ impl Sync {
                 store.replace_collapsed(&collapsed);
             })
         });
+        self.retain_uploads(&waited_for);
         self.install_account_preferences(preferences);
     }
 
@@ -941,8 +1017,45 @@ impl Sync {
             }
             _ => Vec::new(),
         };
+        // Cancelled from another device while this one was still sending its files: nothing
+        // waits for them now. One this device cancelled has its files kept or let go by whoever
+        // asked.
+        let files_let_go = match &event {
+            ServerEvent::HeldMessageCancelled { held, .. } if !self.cancelled_by_me(*held) => {
+                let store = self.0.store.borrow();
+                store
+                    .held_message(*held)
+                    .map(|entry| entry.message.attachments.clone())
+                    .or_else(|| {
+                        store
+                            .scheduled_message(*held)
+                            .map(|scheduled| scheduled.attachments.clone())
+                    })
+            }
+            _ => None,
+        };
+        if let Some(files) = files_let_go {
+            self.discard_attachment_uploads(&files);
+        }
         if self.names_unknown_plugin(&event) {
             drop(self.load_plugins());
+        }
+        if let ServerEvent::PluginEvent {
+            plugin,
+            kind,
+            channel,
+            community,
+            payload,
+        } = event
+        {
+            self.tell_plugin_event(&PluginEvent {
+                plugin,
+                kind,
+                channel,
+                community,
+                payload,
+            });
+            return;
         }
         let resync_community = match &event {
             ServerEvent::CommunityResync { community } => Some(*community),
@@ -988,6 +1101,21 @@ impl Sync {
         }
         if let Some(written) = preferences_written {
             self.preferences_written(written);
+        }
+    }
+
+    /// Tells each listener of `event`, as listening when it arrived: one may stop listening, or
+    /// start, while it is told.
+    fn tell_plugin_event(&self, event: &PluginEvent) {
+        let listeners: Vec<PluginEventListener> = self
+            .0
+            .plugin_listeners
+            .borrow()
+            .iter()
+            .map(|(_, listener)| Rc::clone(listener))
+            .collect();
+        for listener in listeners {
+            listener(event);
         }
     }
 

@@ -3,14 +3,15 @@
 
 pub mod drive;
 
+use aspen_client_api::Method;
 use aspen_client_api::operations;
 use aspen_client_api::operations::CreateMessageAnswer;
 use aspen_client_core::net::{
-    Client, ClientOptions, LoginOutcome, MemoryDeviceCredentialStore, MemorySessionStore,
-    ThreadSolver,
+    Client, ClientOptions, LoginOutcome, MemoryDeviceCredentialStore, MemorySessionStore, Request,
+    ThreadSolver, Transport,
 };
 use aspen_client_io::Io;
-use aspen_wire::{ChannelId, MessageId};
+use aspen_wire::{ChannelId, CommunityId, CustomEmojiId, MessageId};
 use futures::executor::block_on;
 use serde_json::json;
 use std::rc::Rc;
@@ -175,4 +176,39 @@ pub fn newest_messages(
 pub fn welcome(io: &Io, origin: &str) -> String {
     let profile = block_on(client(io, origin).deployment_profile()).expect("reading the profile");
     aspen_client_core::signed_out::welcome_text(profile.display_name.as_deref())
+}
+
+/// Adds an emoji named `name` to `community` as `me`, its picture `png`.
+pub fn custom_emoji(
+    me: &Client,
+    io: &Io,
+    community: CommunityId,
+    name: &str,
+    png: Vec<u8>,
+) -> CustomEmojiId {
+    let handle = block_on(me.call(operations::init_icon_upload(&request(json!({
+        "byteSize": png.len(), "mimeType": "image/png",
+    })))))
+    .expect("reserving the icon");
+    let stored = block_on(io.send(Request {
+        method: Method::Put,
+        url: handle.upload_url.clone(),
+        headers: vec![(
+            "content-type".into(),
+            handle.content_type.clone().unwrap_or_else(|| "image/png".into()),
+        )],
+        body: Some(png),
+    }))
+    .expect("sending the icon to storage");
+    assert!(
+        (200..300).contains(&stored.status),
+        "storage refused the icon"
+    );
+    block_on(me.call(operations::confirm_icon_upload(&handle.id))).expect("confirming the icon");
+    block_on(me.call(operations::create_emoji(
+        &community,
+        &request(json!({ "name": name, "icon": handle.id })),
+    )))
+    .expect("adding the emoji")
+    .id
 }

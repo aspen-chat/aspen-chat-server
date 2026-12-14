@@ -20,6 +20,9 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `io` (`aspen_client_io`)                         | What the core is given to reach a deployment with: HTTP, WebSockets, timers, and the clock, on a small tokio runtime natively and through the browser on the web, and where each platform keeps a profile.   |
 | `markup` (`aspen_client_markup`)                 | How a message's text is read: the TypeScript client's Markdown pipeline (`remark-parse`, `remark-gfm`, and its own plugins) ported onto markdown-rs, and the tree the app draws from.                        |
 | `app` (`aspen_gpui`)                             | The views, on the core, for every platform.                                                                                                                                                                  |
+| `browser` (`aspen-browser`)                      | The desktop's browser helper: a process of its own linking CEF, which draws pages off screen for the app (see The browser).                                                                                  |
+| `browser_protocol` (`aspen_browser_protocol`)    | What the app and the helper say to each other over the helper's standard input and output.                                                                                                                   |
+| `embed_shell` (`aspen_embed_shell`)              | The shell page a shown page is framed in, and the plugin bridge's script, for any browser that hosts it.                                                                                                     |
 | `desktop` (`aspen-desktop`), `web` (`aspen-web`) | The shells: a native window on each desktop and on iOS, and the WebAssembly module `web/build.py` binds to `web/index.html`.                                                                                 |
 | `android` (`aspen-android`)                      | The Android shell: the native library the APK's activity loads, and the Gradle project and `android/build.py` that build the APK around it.                                                                  |
 
@@ -59,30 +62,44 @@ the other's files or both run the same vectors.
   `icons::tests` read the TypeScript sources and fail when the icons it imports or draws, the ones
   it mirrors in right-to-left text (`Icon::mirrored_in_rtl`), or its Phosphor release differ from
   the manifest.
+- **The emoji.** `core`'s build script reads the language list of the TypeScript client's
+  `emojiData.ts` and, for each, the data file of its picker (`emoji-picker-react`'s
+  `dist/data/emojis-<tag>.json`, which `pnpm install` lays out) that the list loads: every unicode
+  emoji with its category and skin tones, built in once, and each language's category headings and
+  names, deflated and unpacked the first time a reader needs them (`core::emoji::data`). The picker
+  and the colon completion search the same names the TypeScript client's do.
 - **The preferences.** `core::preferences` keeps the TypeScript client's `PreferenceStore` keys, in
   its shapes and under its storage prefix, so either client reads what the other wrote: the account
   scope on the deployment, read with the bootstrap and again on `userPreferencesChanged` when that
   is newer than what is held, and the device scope in the profile's storage. Every preference it
   defines, its storage prefix, the folder tints, and the channel list's sizing are in
   `spec/preference_vectors.json`, which each client's definitions are tested against.
+- **The frames and the plugin bridge.** `spec/embed_frames.json` holds the attributes of the iframe
+  a provider's player and a plugin's view are put in (`VideoCard.tsx`, `PluginChannel.tsx`, through
+  `features/layout/frames.ts`), which `aspen_embed_shell` gives its frame too, and
+  `spec/plugin_view_bridge.json` the theme's tokens a view is handed, the most people it may ask
+  after, and where the view fonts are served, which `PluginChannel.tsx` and `viewFonts.ts` read and
+  `aspen_client_core::plugin_view`'s tests hold its constants to.
 - **The vectors.** Each file in `spec/` below is run by a test on each side, so neither changes what
   it does without the other:
 
-  | Vectors                                         | The GPUI client                  | The TypeScript client                                                                                 |
-  | ----------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
-  | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`    | `packages/protocol/test/storeVectors.test.ts`                                                         |
-  | `spec/markup/`                                  | `markup/tests/vectors.rs`        | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
-  | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`        | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
-  | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`        | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
-  | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`           | `packages/app/src/api/ageGate.test.ts`                                                                |
-  | `spec/typing_sentence_vectors.json`             | `core/src/composer/typing.rs`    | `packages/app/src/features/messages/typingSentence.test.ts`                                           |
-  | `spec/emoticon_vectors.json`                    | `app/src/composer/emoticons.rs`  | `packages/app/src/features/emoji/emoticons.test.ts`                                                   |
-  | `spec/media_vectors.json`                       | `core/src/media/tests.rs`        | `packages/app/src/features/messages/mediaVectors.test.ts`                                             |
-  | `spec/rail_order_vectors.json`                  | `core/src/rail.rs`               | `packages/app/src/features/communities/railOrder.test.ts`                                             |
-  | `spec/reorder_vectors.json`                     | `core/src/reorder.rs`            | `packages/app/src/features/layout/reorder.test.ts`                                                    |
-  | `spec/initials_vectors.json`                    | `core/src/initials.rs`           | `packages/app/src/features/communities/initials.test.ts`                                              |
-  | `spec/landing_vectors.json`                     | `core/src/channel_list/tests.rs` | `packages/app/src/features/channels/landing.test.ts`                                                  |
-  | `spec/preference_vectors.json`                  | `core/src/preferences.rs`        | `packages/app/src/features/layout/preferenceVectors.test.ts`                                          |
+  | Vectors                                         | The GPUI client                                     | The TypeScript client                                                                                 |
+  | ----------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+  | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`                       | `packages/protocol/test/storeVectors.test.ts`                                                         |
+  | `spec/markup/`                                  | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
+  | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
+  | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
+  | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`                              | `packages/app/src/api/ageGate.test.ts`                                                                |
+  | `spec/typing_sentence_vectors.json`             | `core/src/composer/typing.rs`                       | `packages/app/src/features/messages/typingSentence.test.ts`                                           |
+  | `spec/emoticon_vectors.json`                    | `app/src/composer/emoticons.rs`                     | `packages/app/src/features/emoji/emoticons.test.ts`                                                   |
+  | `spec/media_vectors.json`                       | `core/src/media/tests.rs`                           | `packages/app/src/features/messages/mediaVectors.test.ts`                                             |
+  | `spec/rail_order_vectors.json`                  | `core/src/rail.rs`                                  | `packages/app/src/features/communities/railOrder.test.ts`                                             |
+  | `spec/reorder_vectors.json`                     | `core/src/reorder.rs`                               | `packages/app/src/features/layout/reorder.test.ts`                                                    |
+  | `spec/initials_vectors.json`                    | `core/src/initials.rs`                              | `packages/app/src/features/communities/initials.test.ts`                                              |
+  | `spec/landing_vectors.json`                     | `core/src/channel_list/tests.rs`                    | `packages/app/src/features/channels/landing.test.ts`                                                  |
+  | `spec/preference_vectors.json`                  | `core/src/preferences.rs`                           | `packages/app/src/features/layout/preferenceVectors.test.ts`                                          |
+  | `spec/emoji_completion_vectors.json`            | `markup/tests/vectors.rs`, `core/src/emoji/data.rs` | `packages/app/src/features/emoji/emojiCompletionVectors.test.ts`                                      |
+  | `spec/schedule_time_vectors.json`               | `core/src/composer/schedule.rs`                     | `packages/app/src/features/messages/scheduleTimes.test.ts`                                            |
 
 ## What a message shows besides its text
 
@@ -112,6 +129,22 @@ What differs from the TypeScript client:
   its picture over them and reads the line out with its `:name:`.
 - **The web build** decodes on the page's one thread, and reads files from a storage that must
   answer the page's origin with CORS.
+
+## The message box's tools
+
+- **The emoji picker** is one component, `app::emoji_picker::EmojiPicker`, shown two ways: docked
+  below the box as the emoji keyboard, which stays open for several picks, or in a popover by a
+  control (`emoji_picker::popover`, as reactions open it), which closes on a pick. Each hands its
+  pick to a callback as a `PickedEmoji`, a Unicode emoji or a custom one by id; `core::emoji::data`
+  names any glyph in any of its tones for assistive technology (`name_of`). The skin tone chosen is
+  kept for the run: the TypeScript client's picker keeps its own in its own storage, not among the
+  preferences either client reads.
+- **The tools beside the box** are one list (`Composer::tools`), drawn as buttons on a medium window
+  and folded into the + menu on a narrow one, as the TypeScript client folds them.
+- **A time typed by hand** is `app::date_field::DateField`, a segment per part in the order and with
+  the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
+  the arrows and typed with digits as a browser's own date field is. Each is named by the field's
+  label alone: neither the catalogue nor ICU4X names a date's parts in the reader's language.
 
 ## The sidebar
 
@@ -146,6 +179,107 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
 
 `app/examples/sidebar.rs` drives all of this headlessly against a deployment, checks what each
 change leaves there, and saves a screen of each state.
+
+## The browser
+
+A provider's player in a video card and a plugin's view of a channel are web pages, which the app
+shows inside itself. On the desktop they are drawn by CEF (the Chromium Embedded Framework), in a
+helper process, `aspen-browser`, so the app never links CEF: the app spawns the helper from beside
+its own executable (or from `ASPEN_BROWSER`) the first time a page is shown, and it exits once no
+page has been open for a minute (`embed::helper`). On the web build and on phones the view says the
+page cannot be shown here and offers the system's browser (`embed::unavailable`); phones are to host
+the same shell in their system web view.
+
+- **The protocol.** `aspen_browser_protocol`'s commands and events, as postcard frames over the
+  helper's standard input and output. The app opens a view by `ViewId`, sizes it, and passes on the
+  pointer, keys, the input method, and focus; the helper sends each frame drawn as BGRA pixels, one
+  at a time, the next only once the app has painted the last (`FrameTaken`), and what the page asks
+  of the app. A helper that ends is a crashed view offering to load again; one that never spoke is a
+  missing one.
+- **The shell.** Every page is put in an iframe in a shell page the helper serves itself, at
+  `https://embed.aspen.invalid`, with the frame attributes `spec/embed_frames.json` holds, so a page
+  runs in the sandbox, and with the opaque origin, the TypeScript client gives it. The shell's
+  scripts are inline, allowed by their hashes alone. What is specific to the host is one small
+  transport script (`browser/src/host.js`, which posts to the shell's own origin): how the page
+  reaches the app (`aspenHost.send`) and how the app reaches the page (`aspenShell.receive`).
+- **Chromium's settings.** The main frame never leaves the shell; a popup or a link opening a new
+  window goes to the system's browser for `http` and `https` alone. Downloads, file pickers, and
+  permission prompts are refused. The profile is kept in memory. The shell's origin may let its
+  frame reach loopback and private addresses (Chromium's Local Network Access), so a development
+  deployment's view loads; a framed page may not reach them itself. The app's language is
+  Chromium's. On Linux the helper draws with `--ozone-platform=headless` and runs sandboxed; on
+  Ubuntu 24.04 that needs unprivileged user namespaces allowed (or `chrome-sandbox` set-uid root).
+  On Windows the helper runs unsandboxed until it is started through a bootstrap executable; macOS
+  needs the helper in an app bundle of its own, with CEF's framework and helper apps, which is not
+  built yet.
+- **Codecs.** CEF's standard builds play VP9 and AV1 but not H.264, so a provider that offers only
+  H.264 does not play inline; the owner's decision on H.264 licensing is deferred.
+- **Accessibility.** The view is an iframe with the page's title as its name, but the page's own
+  tree is not bridged into the app's, so a screen reader cannot read inside it: a defect until the
+  helper passes CEF's accessibility tree on.
+
+### Plugins' views
+
+`plugin_channel::plugin_channel` is what the channel view calls for a channel of a plugin's kind,
+and `aspen_client_core::plugin_view` the app's side of the bridge, rule for rule as
+`PluginChannel.tsx` keeps it (`spec/plugins.md`, Views): `hello` with the context and a port when
+the frame first loads, the port alone after that, and a later load closing the port and offering to
+load the view again. The app answers `request` (the plugin's route, called as the person), `users`
+(at most a hundred people), and `open` (a channel the person holds, which the channel view navigates
+to), and passes on the plugin's events for the channel, its community, and the person, and every
+change of theme. An answer goes back over the port it was asked on alone (`BrowserView::reply`). The
+view's fonts are the faces the app bundles; the per-script Noto faces and the reader's own fonts
+that the TypeScript client also names are not handed over.
+
+The drivers `--example browser`, `--example player`, and `--example plugin_view` show a test page, a
+provider's player, and the calendar plugin's view headlessly; each says how to run it.
+
+## Attaching files
+
+An upload belongs to the session, not to the message box, as
+[Sending while files upload](sending-while-uploading.md) describes: `core::sync`'s uploads reserve
+an attachment, send its bytes to storage (`io`'s `put_file`, streamed from the file natively and
+from memory on the web), confirm it, and keep a failure with its cause until it is retried or
+discarded. `upload_reserved` and `upload_settled` answer once an upload has its attachment id and
+once its record is here, since the notes a view is given of the store come coalesced and may skip an
+upload's states between two of them.
+
+The box (`app/src/composer/attaching.rs`) holds its files in a tray above itself and owns their
+uploads until it sends them. It decides what the TypeScript `Composer.tsx` decides, ported rather
+than shared:
+
+- Files come from the attach button (the system picker natively, through GPUI's `prompt_for_paths`,
+  and a hidden file input on the web), a paste, and files dropped anywhere on the conversation,
+  under a veil while they are dragged over it. Each is refused where the caller lacks Attach files,
+  and the tray holds at most `limits.messageAttachments`.
+- `core::composer::transferred` names pasted files and decides when the text pasted with them only
+  names them; pasted text that would carry the message past `messageChars` is attached as
+  `message.txt`.
+- A picture is measured from its header before it is reserved, and drawn in the tray, the gallery,
+  and the description dialog from its own bytes, which `app::media` holds under an address of its
+  own (`Media::hold_local`) and decodes as it decodes any other picture.
+- A description or spoiler mark is given as soon as the attachment is reserved, and again before the
+  message is sent. Sending waits only for each file's reservation, then hands the uploads to the
+  session and names them with `awaitUploads`; a refused message takes them back into the box.
+- The draft keeps the files that have arrived; one still uploading when the box goes is discarded.
+- A message sent before its files arrived is drawn under the newest message, faded, until it is
+  posted (`app/src/conversation/unsent.rs`): its files on their way from here with their progress,
+  from another device, or arrived; the first failure, Try again for files whose bytes are held, and
+  Delete, which cancels it and stops its files.
+
+What differs from the TypeScript client:
+
+- **The clipboard.** GPUI reads images and file paths from the clipboard on macOS and Windows; on
+  Linux it reads neither from X11 and no paths from Wayland, and the web build has no clipboard
+  hook, so pasting files there is the browser's to give and it gives none.
+- **Dragged text** is not given to the box: GPUI delivers only dragged files.
+- **The web build** reads a chosen file whole into memory before it uploads it.
+- **Unsent messages** cannot yet be taken back into the box (Edit), are drawn at full strength only
+  at more contrast (GPUI reports no forced colours), and their failures raise no toast.
+
+`app/examples/uploads.rs` drops, pastes, describes, and sends files headlessly against a deployment,
+checks that the message names them and that storage holds their bytes, and saves a screen of each
+state.
 
 ## Forks
 

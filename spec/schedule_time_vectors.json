@@ -1,0 +1,58 @@
+{
+  "description": "The times a message may be scheduled for (client/packages/app/src/features/messages/scheduleTimes.ts, and the GPUI client's aspen_client_core::composer::schedule). quickTimes: now, a date and time on the reader's clock, and the times the schedule dialog offers outright as of it, each [key, date and time on the reader's clock]: an hour on to the minute, tomorrow at 09:00, and the coming Monday at 09:00, left out when tomorrow is that Monday. timeProblem: a time aheadMs milliseconds from now, the deployment's bounds as [scheduledMinAheadSeconds, scheduledMaxAheadSeconds] (null while they are not known), and why it cannot be scheduled for (null when it can).",
+  "quickTimes": [
+    {
+      "name": "a Thursday afternoon",
+      "now": "2026-11-05T15:38:42",
+      "times": [
+        ["inAnHour", "2026-11-05T16:38:00"],
+        ["tomorrow", "2026-11-06T09:00:00"],
+        ["nextMonday", "2026-11-09T09:00:00"]
+      ]
+    },
+    {
+      "name": "a Sunday, when tomorrow is that Monday",
+      "now": "2026-11-08T10:00:00",
+      "times": [
+        ["inAnHour", "2026-11-08T11:00:00"],
+        ["tomorrow", "2026-11-09T09:00:00"]
+      ]
+    },
+    {
+      "name": "a Monday, whose coming Monday is a week on",
+      "now": "2026-11-09T08:00:00",
+      "times": [
+        ["inAnHour", "2026-11-09T09:00:00"],
+        ["tomorrow", "2026-11-10T09:00:00"],
+        ["nextMonday", "2026-11-16T09:00:00"]
+      ]
+    },
+    {
+      "name": "a Saturday's last half hour, an hour on being Sunday",
+      "now": "2026-11-07T23:30:15",
+      "times": [
+        ["inAnHour", "2026-11-08T00:30:00"],
+        ["tomorrow", "2026-11-08T09:00:00"],
+        ["nextMonday", "2026-11-09T09:00:00"]
+      ]
+    },
+    {
+      "name": "the year's last second",
+      "now": "2026-12-31T23:59:59",
+      "times": [
+        ["inAnHour", "2027-01-01T00:59:00"],
+        ["tomorrow", "2027-01-01T09:00:00"],
+        ["nextMonday", "2027-01-04T09:00:00"]
+      ]
+    }
+  ],
+  "timeProblem": [
+    { "name": "under the least ahead", "aheadMs": 30000, "bounds": [60, 63072000], "problem": "tooSoon" },
+    { "name": "past", "aheadMs": -1, "bounds": [60, 63072000], "problem": "tooSoon" },
+    { "name": "just under the least ahead", "aheadMs": 59999, "bounds": [60, 63072000], "problem": "tooSoon" },
+    { "name": "the least ahead", "aheadMs": 60000, "bounds": [60, 63072000], "problem": null },
+    { "name": "the most ahead", "aheadMs": 63072000000, "bounds": [60, 63072000], "problem": null },
+    { "name": "past the most ahead", "aheadMs": 63072000001, "bounds": [60, 63072000], "problem": "tooFar" },
+    { "name": "anything before the bounds are known", "aheadMs": -1, "bounds": null, "problem": null }
+  ]
+}

@@ -2,7 +2,9 @@
 //! connection a script of frames, and a runtime whose clock, chance, and waits the test sets.
 
 use crate::net::stream::{Connected, Connector, Incoming, Outgoing};
-use crate::net::{PuzzleSolver, Request, Response, Runtime, Transport, Unanswered};
+use crate::net::{
+    FileBody, FilePut, Method, PuzzleSolver, Request, Response, Runtime, Transport, Unanswered,
+};
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt, StreamExt};
@@ -42,6 +44,32 @@ impl Transport for ScriptedTransport {
             let response = (script.respond)(&request);
             script.sent.borrow_mut().push(request);
             Ok(response)
+        }
+        .boxed_local()
+    }
+
+    /// Answers a file's `PUT` by `respond` too, as a request whose body is the file's bytes,
+    /// after telling `progress` of half the file and then of all of it.
+    fn put_file(&self, mut put: FilePut) -> LocalBoxFuture<'static, Result<u16, Unanswered>> {
+        let script = Rc::clone(&self.0);
+        async move {
+            let body = match put.body {
+                FileBody::Bytes(bytes) => bytes.to_vec(),
+                FileBody::Path(path) => std::fs::read(path).unwrap(),
+            };
+            yield_once().await;
+            (put.progress)(put.byte_size / 2);
+            yield_once().await;
+            (put.progress)(put.byte_size);
+            let request = Request {
+                method: Method::Put,
+                url: put.url,
+                headers: vec![("content-type".into(), put.content_type)],
+                body: Some(body),
+            };
+            let response = (script.respond)(&request);
+            script.sent.borrow_mut().push(request);
+            Ok(response.status)
         }
         .boxed_local()
     }

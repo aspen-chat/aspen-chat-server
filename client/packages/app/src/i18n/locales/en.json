@@ -2145,6 +2145,12 @@
       "capabilities": "Give out private links that need no sign-in"
     }
   },
+  "embed": {
+    "unavailable": "This can't be shown inside Aspen, because its built-in browser is missing or would not start. You can open it in your web browser instead.",
+    "openInBrowser": "Open in your browser",
+    "crashed": "This stopped working inside Aspen. Load it again to go on.",
+    "reload": "Load it again"
+  },
   "federation": {
     "title": "Federation",
     "hint": "Other Aspen deployments, and whether this one's users and bots may use them or theirs may use this one: the gates, and the lists they read.",

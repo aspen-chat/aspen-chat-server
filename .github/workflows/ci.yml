@@ -517,9 +517,12 @@ jobs:
 
   # The GPUI client (`client/gpui`), a workspace of its own on the toolchain its own
   # rust-toolchain.toml pins. Its API crate is generated from the `openapi.yaml` the servers job
-  # writes, its core reads the TypeScript client's catalogue and its app that client's stylesheet,
-  # and the app's tests hold its bundled fonts to the releases of the Fontsource packages
-  # `pnpm install` lays out, which need no install scripts.
+  # writes, its core reads the TypeScript client's catalogue and its emoji picker's data, its app
+  # that client's stylesheet, and the app's tests hold its bundled fonts to the releases of the
+  # Fontsource packages; the picker and the fonts are packages `pnpm install` lays out, which need
+  # no install scripts. The browser helper (`aspen-browser`) links CEF, whose binary distribution
+  # its build downloads into `CEF_PATH` once per CEF release (kept in the cache below) and whose
+  # C++ wrapper it builds with CMake and Ninja; its tests run Chromium sandboxed, off screen.
   gpui-client:
     name: GPUI client — format, lint (native and wasm32), test, and the forks' tests
     needs: servers
@@ -530,8 +533,14 @@ jobs:
         working-directory: client/gpui
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      CEF_PATH: ${{ github.workspace }}/../cef
     steps:
       - uses: actions/checkout@v7
+      # The release `cef` is pinned to in browser/Cargo.toml names the archive the build fetches.
+      - uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/../cef
+          key: cef-${{ runner.os }}-${{ hashFiles('client/gpui/browser/Cargo.toml') }}
       - name: Rust (the toolchain client/gpui/rust-toolchain.toml pins, with its targets)
         run: rustup toolchain install
       # The cache asks rustc its version from the repository root, where rustup would install the
@@ -557,19 +566,28 @@ jobs:
         working-directory: client
       # GPUI's Linux platform: fontconfig's build script finds it through pkg-config, FreeType's
       # takes the system's library over building its bundled sources, and the desktop app links
-      # xkbcommon and its X11 half. Wayland is opened at run time.
+      # xkbcommon and its X11 half. Wayland is opened at run time. CEF's wrapper is built with
+      # Ninja, and libcef.so links the libraries Chromium's Linux build does.
       - name: System packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libfontconfig-dev \
-            libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev
+            libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev ninja-build cmake \
+            libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libgbm1 \
+            libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2 \
+            libasound2t64 libdbus-1-3
+      # Ubuntu 24.04 lets no unprivileged process make a user namespace, which Chromium's sandbox
+      # does; the helper's tests run it sandboxed, as the app does.
+      - name: User namespaces for Chromium's sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      # The web build: every crate but the desktop app's. Their tests' dependencies do not build
-      # for wasm32-unknown-unknown, so the tests are linted natively alone.
+      # The web build: every crate but the desktop app's and the browser helper's. Their tests'
+      # dependencies do not build for wasm32-unknown-unknown, so the tests are linted natively
+      # alone.
       - run: >-
           cargo clippy --locked --target wasm32-unknown-unknown --workspace --exclude aspen-desktop
-          -- -D warnings
+          --exclude aspen-browser -- -D warnings
       - run: cargo test --locked --workspace
       # Each fork is a workspace of its own, its tests run from its directory against the client's
       # lockfile, to which cargo adds the fork's dev-dependencies (`forks/README.md`). They build

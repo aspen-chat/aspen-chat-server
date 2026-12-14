@@ -20,7 +20,7 @@
  * changing `data-theme` on <html> restyles the page without a rebuild. Every value is a
  * `light-dark()` pair: the palette chooses the hues, the OS chooses light or dark. `static` emits
  * every token's variable, read or not, since a plugin's view is handed the colours by reading
- * them (`PluginChannel.tsx`, `THEME_TOKENS`).
+ * them (`PluginChannel.tsx`, `THEME_TOKENS`, from `spec/plugin_view_bridge.json`).
  *
  * Every ink, faint included, reaches 4.5:1 (WCAG AA for small text) on each surface text is
  * drawn on, in every palette and both schemes; `e2e/accessibility.spec.ts` checks it with axe.

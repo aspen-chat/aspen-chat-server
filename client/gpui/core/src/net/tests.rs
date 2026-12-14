@@ -454,3 +454,68 @@ fn a_host_is_named_with_its_port() {
     assert_eq!(host_of("http://[::1]:8000"), "[::1]:8000");
     assert_eq!(host_of("not an address"), "not an address");
 }
+
+fn route(method: &str, path: &str) -> PluginRouteCall {
+    PluginRouteCall {
+        method: method.into(),
+        path: path.into(),
+        query: None,
+        body: None,
+        content_type: None,
+    }
+}
+
+#[test]
+fn a_plugin_s_route_is_called_as_the_user_and_its_answer_handed_back_as_it_came() {
+    let h = harness(Some(session("old", LATER)), Rc::new(Solved(None)), |_| {
+        problem(401, "unauthorized")
+    });
+    let answer = futures::executor::block_on(h.client.plugin_route(
+        "chess",
+        PluginRouteCall {
+            query: Some("a=1&b=%20".into()),
+            body: Some("{\"move\":\"e4\"}".into()),
+            ..route("POST", "/games/one two/")
+        },
+    ))
+    .unwrap();
+    assert_eq!(answer.status, 401);
+    assert_eq!(answer.content_type.as_deref(), Some("application/json"));
+    assert!(answer.body.contains("unauthorized"));
+    // The plugin's 401 neither refreshed nor signed out the session.
+    let sent = h.script.sent.borrow();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].url,
+        "https://chat.example.org/api/v1/plugins/chess/routes/games/one%20two?a=1&b=%20"
+    );
+    assert_eq!(sent[0].method, Method::Post);
+    assert_eq!(header(&sent[0], "authorization"), Some("Bearer old"));
+    assert_eq!(header(&sent[0], "content-type"), Some("application/json"));
+    assert_eq!(sent[0].body.as_deref(), Some(&b"{\"move\":\"e4\"}"[..]));
+    drop(sent);
+    assert_eq!(h.client.session().unwrap().session_token, "old");
+}
+
+#[test]
+fn a_route_beyond_the_plugin_s_own_or_an_unknown_method_is_not_sent() {
+    let h = harness(Some(session("old", LATER)), Rc::new(Solved(None)), |_| {
+        json(200, serde_json::json!({}))
+    });
+    for call in [
+        route("GET", "../../users/@me"),
+        route("GET", "games/./x"),
+        route("HEAD", "games"),
+        route("get", "games"),
+    ] {
+        let answer = futures::executor::block_on(h.client.plugin_route("chess", call)).unwrap();
+        assert_eq!(answer.status, 400);
+    }
+    assert!(h.script.sent.borrow().is_empty());
+    // A name with a slash stays one segment.
+    futures::executor::block_on(h.client.plugin_route("a/b", route("GET", "x"))).unwrap();
+    assert_eq!(
+        h.script.sent.borrow()[0].url,
+        "https://chat.example.org/api/v1/plugins/a%2Fb/routes/x"
+    );
+}

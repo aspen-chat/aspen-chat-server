@@ -106,6 +106,8 @@ pub struct Resolved {
     /// What servers are asked to write in, most preferred first.
     pub languages: Vec<String>,
     pub direction: Direction,
+    /// The language unicode emoji are named in, in the picker and in completions.
+    pub emoji: crate::emoji::data::EmojiLanguage,
 }
 
 fn primary(tag: &str) -> String {
@@ -163,6 +165,7 @@ pub fn resolve(choice: &str, platform: &[String]) -> Resolved {
         locale,
         languages,
         direction,
+        emoji: crate::emoji::data::language_for(choice, platform),
     }
 }
 
@@ -183,6 +186,11 @@ struct Shown {
     month_day_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::MDT>,
     /// A time of day alone: `3:05 PM` in English.
     times: icu_datetime::NoCalendarFormatter<icu_datetime::fieldsets::T>,
+    /// A day of the week, a date, and a time of day: `Mon, Dec 14, 2026, 3:05 PM` in English.
+    weekday_date_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMDET>,
+    /// A date and time all in numbers, its year whole, as a date field holds one:
+    /// `12/14/2026, 3:05 PM` in English.
+    field_date_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMDT>,
     /// Lists joined as the shown locale joins things: `A, B, and C` in English.
     lists: icu_list::ListFormatter,
 }
@@ -343,10 +351,30 @@ pub fn show(resolved: Resolved) {
         )
     })
     .expect("compiled data has English's time format");
+    let weekday_date_time_fields = icu_datetime::fieldsets::YMDE::medium().with_time_hm();
+    let weekday_date_times =
+        icu_datetime::DateTimeFormatter::try_new((&locale).into(), weekday_date_time_fields)
+            .or_else(|_| {
+                icu_datetime::DateTimeFormatter::try_new(
+                    (&english_locale).into(),
+                    weekday_date_time_fields,
+                )
+            })
+            .expect("compiled data has English's date format");
+    let field_fields = icu_datetime::fieldsets::YMD::short()
+        .with_year_style(icu_datetime::options::YearStyle::Full)
+        .with_time_hm();
+    let field_date_times = icu_datetime::DateTimeFormatter::try_new((&locale).into(), field_fields)
+        .or_else(|_| {
+            icu_datetime::DateTimeFormatter::try_new((&english_locale).into(), field_fields)
+        })
+        .expect("compiled data has English's date format");
     let shown = Shown {
         date_times,
         month_day_times,
         times,
+        weekday_date_times,
+        field_date_times,
         lists: list_formatter(&locale),
         plurals: plural_rules(&locale, PluralRuleType::Cardinal),
         ordinals: plural_rules(&locale, PluralRuleType::Ordinal),
@@ -701,6 +729,126 @@ pub fn time_of_day(at: LocalTime) -> String {
     at.fields()
         .map(|(_, time)| current().times.format(&time).to_string())
         .unwrap_or_default()
+}
+
+/// A day of the week, a date, and a time of day as the shown locale writes them, as the
+/// TypeScript client's `SCHEDULED_TIME_FORMAT` does: `Mon, Dec 14, 2026, 3:05 PM` in English.
+/// Empty for a moment no calendar holds.
+pub fn weekday_date_time(at: LocalTime) -> String {
+    let Some((date, time)) = at.fields() else {
+        return String::new();
+    };
+    current()
+        .weekday_date_times
+        .format(&icu_time::DateTime { date, time })
+        .to_string()
+}
+
+/// One of a date field's segments, or what the shown locale writes between them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DateFieldPiece {
+    Year,
+    Month,
+    Day,
+    Hour,
+    Minute,
+    /// AM or PM, where the shown locale reads the clock in twelve hours.
+    DayPeriod,
+    Literal(String),
+}
+
+/// How the shown locale writes a date and a time of day in numbers, which a date field is
+/// laid out as (React Aria's `DateField` does the same from `Intl.DateTimeFormat`'s parts).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DateFieldLayout {
+    pub pieces: Vec<DateFieldPiece>,
+    /// What the locale calls the morning's and the afternoon's halves of a twelve-hour clock;
+    /// `None` for one that reads twenty-four hours.
+    pub day_periods: Option<[String; 2]>,
+}
+
+/// The shown locale's [`DateFieldLayout`].
+pub fn date_field_layout() -> DateFieldLayout {
+    use writeable::Writeable as _;
+    let shown = current();
+    let write = |hour: u8| {
+        let date = icu_calendar::Date::try_new_iso(2026, 11, 25).expect("a date");
+        let time = icu_time::Time::try_new(hour, 38, 0, 0).expect("a time");
+        let mut pieces = FieldPieces::default();
+        let written = shown
+            .field_date_times
+            .format(&icu_time::DateTime { date, time })
+            .write_to_parts(&mut pieces);
+        debug_assert!(written.is_ok(), "the sink never fails");
+        pieces
+    };
+    let (morning, afternoon) = (write(1), write(13));
+    let day_periods = morning
+        .day_period
+        .zip(afternoon.day_period)
+        .map(|(am, pm)| [am, pm]);
+    DateFieldLayout {
+        pieces: afternoon.pieces,
+        day_periods,
+    }
+}
+
+/// A date and time written in parts, read back as a date field's pieces.
+#[derive(Default)]
+struct FieldPieces {
+    pieces: Vec<DateFieldPiece>,
+    /// The outermost part being written, if any: a number's own parts (its digits) are written
+    /// within its field's.
+    within: Option<writeable::Part>,
+    day_period: Option<String>,
+}
+
+impl std::fmt::Write for FieldPieces {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        use icu_datetime::parts;
+        let piece = match self.within {
+            Some(part) if part == parts::YEAR => DateFieldPiece::Year,
+            Some(part) if part == parts::MONTH => DateFieldPiece::Month,
+            Some(part) if part == parts::DAY => DateFieldPiece::Day,
+            Some(part) if part == parts::HOUR => DateFieldPiece::Hour,
+            Some(part) if part == parts::MINUTE => DateFieldPiece::Minute,
+            Some(part) if part == parts::DAY_PERIOD => {
+                self.day_period
+                    .get_or_insert_with(String::new)
+                    .push_str(text);
+                DateFieldPiece::DayPeriod
+            }
+            // Any other part (an era) and the text between parts are written as they are.
+            Some(_) | None => {
+                if let Some(DateFieldPiece::Literal(words)) = self.pieces.last_mut() {
+                    words.push_str(text);
+                } else if !text.is_empty() {
+                    self.pieces.push(DateFieldPiece::Literal(text.to_owned()));
+                }
+                return Ok(());
+            }
+        };
+        if self.pieces.last() != Some(&piece) {
+            self.pieces.push(piece);
+        }
+        Ok(())
+    }
+}
+
+impl writeable::PartsWrite for FieldPieces {
+    type SubPartsWrite = Self;
+
+    fn with_part(
+        &mut self,
+        part: writeable::Part,
+        mut write: impl FnMut(&mut Self) -> std::fmt::Result,
+    ) -> std::fmt::Result {
+        let was = self.within;
+        self.within = Some(was.unwrap_or(part));
+        let written = write(self);
+        self.within = was;
+        written
+    }
 }
 
 /// Whether `text` reads right to left, as an HTML element with `dir="auto"` decides: by its

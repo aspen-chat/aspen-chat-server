@@ -5,7 +5,6 @@
 use crate::saved::{LOOPBACK_PLAIN_TEXT, Saved};
 use aspen_client_api::Icon;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::layout::medium_screen;
 use aspen_client_core::net::{Client, Method, Request, Transport};
 use aspen_client_core::signed_out::{ProfileRead, icon_px, media_url, shown_profile, welcome_text};
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -130,20 +129,12 @@ impl Welcome {
 
 /// Whether the window has room for the signed-out screens' icons at full size.
 pub fn icon_size(window: &Window) -> Pixels {
-    let viewport = window.viewport_size();
-    let rem = f32::from(window.rem_size());
-    // A phone's finger is the coarse pointer that makes a short window a phone's.
-    let fine_pointer = !cfg!(any(target_os = "ios", target_os = "android"));
-    px(icon_px(medium_screen(
-        f32::from(viewport.width) / rem,
-        f32::from(viewport.height) / rem,
-        fine_pointer,
-    )))
+    px(icon_px(crate::layout::medium_window(window)))
 }
 
 /// `text` as a paragraph that assistive technology reads, which text alone in GPUI is not. The
 /// caller ends it with `test_support`, after its styles, so UI tests find it by its words.
-pub fn said(id: &'static str, text: impl Into<SharedString>) -> Stateful<Div> {
+pub fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
     let text = text.into();
     div()
         .id(id)

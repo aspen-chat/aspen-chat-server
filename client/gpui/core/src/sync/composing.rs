@@ -70,6 +70,11 @@ impl Sync {
         let message = entry.message;
         let sent = match message.kind {
             HeldKind::Message => {
+                // Files of it still on their way are waited for, as when it was first sent.
+                let await_uploads = message
+                    .attachments
+                    .iter()
+                    .any(|attachment| self.upload_of(*attachment).is_some());
                 let request = MessageCreateRequest {
                     content: message.content,
                     attachments: message.attachments,
@@ -77,7 +82,7 @@ impl Sync {
                     tag_replied: message.reply_to.map(|_| message.tag_replied),
                     echo_to_parent: Some(message.echo_to_parent),
                     may_hold: Some(true),
-                    await_uploads: None,
+                    await_uploads: await_uploads.then_some(true),
                 };
                 Some(self.post_message(message.channel_id, &request).await?)
             }

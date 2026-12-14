@@ -192,7 +192,7 @@ flowchart LR
 `client/gpui` is a workspace of its own: a client written with Zed's GPUI, built natively for Linux,
 macOS, Windows, iOS, and Android, and for `wasm32-unknown-unknown` to draw on a canvas in a browser.
 It needs a newer Rust than the servers, which its own `rust-toolchain.toml` pins. It shares crates
-with the root workspace by path, and builds crates from forks kept beside it: three that
+with the root workspace by path, and builds crates from forks kept beside it: four that
 `[patch.crates-io]` puts in place of the published ones, and GPUI's Android platform, which the
 Android shell names by path.
 
@@ -208,9 +208,17 @@ flowchart TB
     gpui_core["aspen_client_core<br/>client/gpui/core: the store, sync,<br/>strings, no UI"]
     gpui_markup["aspen_client_markup<br/>client/gpui/markup: a message's Markdown"]
     gpui_api["aspen_client_api<br/>client/gpui/api: generated<br/>from openapi.yaml"]
-    gpui_kit[/"gpui-kit (crates.io)<br/>GPUI 0.3.0 and its controls"/]
+    gpui_kit[/"gpui-kit (crates.io)<br/>GPUI 0.3.0's controls"/]
+
+    subgraph gpui_browser["Pages inside the app: players, plugins' views"]
+        gpui_helper["aspen-browser<br/>client/gpui/browser: the helper<br/>process, CEF off screen"]
+        gpui_browser_protocol["aspen_browser_protocol<br/>client/gpui/browser_protocol:<br/>what app and helper say"]
+        gpui_embed_shell["aspen_embed_shell<br/>client/gpui/embed_shell: the shell<br/>page and the plugin bridge"]
+        cef[/"cef (crates.io)<br/>CEF's binary distribution"/]
+    end
 
     subgraph gpui_forks["client/gpui/forks: patched in, or named by path"]
+        fork_gpui[/"gpui<br/>GPUI 0.3.0, with upstream's fixes<br/>to drops and clicks after a key"/]
         fork_renderer[/"gpui_renderer_wgpu<br/>variable fonts drawn at the weight<br/>asked for, COLRv1 glyphs painted"/]
         fork_platform_android[/"gpui_platform_android<br/>GPUI on Android, from pgpui:<br/>keyboard, insets, back, accessibility"/]
         fork_accesskit_android[/"accesskit_android<br/>no event sent while<br/>accessibility is off"/]
@@ -225,6 +233,9 @@ flowchart TB
 
     gpui_desktop & gpui_web --> gpui_app & gpui_io & gpui_kit
     gpui_app --> gpui_core & gpui_io & gpui_markup & gpui_api & gpui_wire & gpui_kit
+    gpui_app --> gpui_browser_protocol & gpui_embed_shell
+    gpui_helper --> gpui_browser_protocol & gpui_embed_shell & cef
+    gpui_browser_protocol --> gpui_embed_shell
     gpui_io --> gpui_core
     gpui_core --> gpui_api & gpui_wire & gpui_locale & gpui_limits
     gpui_api --> gpui_wire
@@ -232,6 +243,7 @@ flowchart TB
     gpui_kit -- "through gpui_platform's<br/>Linux and web backends" --> fork_renderer
     gpui_android --> gpui_app & gpui_io & gpui_kit & fork_platform_android
     fork_platform_android --> fork_renderer & fork_accesskit_android
+    gpui_kit & fork_renderer & fork_platform_android --> fork_gpui
 ```
 
 - `aspen_client_core` is to the GPUI client what `@aspen/protocol` is to the TypeScript one, and
@@ -244,6 +256,11 @@ flowchart TB
   `aspen_limits` without `rates`, so none of them brings the server's Diesel, axum, or NATS into the
   client: the core reads the pseudo-locales from `aspen_locale` and solves a device credential's
   puzzle with `aspen_limits`.
+- The app never links CEF: on the desktop it spawns `aspen-browser` the first time a page needs
+  showing and speaks `aspen_browser_protocol` to it over the helper's standard input and output
+  (`aspen_gpui` names the protocol on the desktop alone). `aspen_embed_shell` is the page the helper
+  frames each page in, and the plugin bridge's script, with nothing of CEF's, so another host of the
+  shell (a phone's system web view) needs only its own transport.
 - The forks, what each changes, and how to run their tests are in `client/gpui/forks/README.md`.
   `aspen_gpui` also names `gpui_renderer_wgpu` for its tests, which draw text with it.
   `gpui_platform_android` is a path dependency of `aspen-android` rather than a patch, so the

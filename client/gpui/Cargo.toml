@@ -1,6 +1,18 @@
 [workspace]
 resolver = "2"
-members = ["api", "core", "io", "app", "desktop", "web", "android", "markup"]
+members = [
+    "api",
+    "core",
+    "io",
+    "app",
+    "desktop",
+    "web",
+    "android",
+    "markup",
+    "browser",
+    "browser_protocol",
+    "embed_shell",
+]
 # Each fork is a workspace of its own (`forks/README.md`); the one a member names by path, rather
 # than patches in, would otherwise be taken for a member.
 exclude = ["forks/gpui_platform_android"]
@@ -21,6 +33,9 @@ gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre
 # event while accessibility is off: 0.7.5 unwraps the exception Android throws then, and aborts the
 # app once the service that read the tree has gone.
 accesskit_android = { path = "forks/accesskit_android" }
+# GPUI itself, with two of upstream's fixes from after 0.3.0: a file dropped after typing is
+# dropped, and a key pressed during a click does not cancel it (0.3.0 reads nothing as hovered then).
+gpui = { path = "forks/gpui" }
 # GPUI's cosmic-text text system, which Linux and the web build draw with, made to draw a variable
 # font at the weight asked for: GPUI 0.3.0's draws every weight of a face with a `wght` axis at the
 # face's default.

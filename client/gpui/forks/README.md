@@ -5,6 +5,45 @@ Dependencies the GPUI client builds from a copy here rather than from crates.io,
 marked `Aspen fork:` where it is made, and the commit that imported the fork holds the crate as
 published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole difference.
 
+## `gpui`
+
+- **Upstream:** [zed-industries/gpui](https://github.com/zed-industries/gpui), `crates/gpui`,
+  version 0.3.0 as published on crates.io (the `v0.3.0` tag, commit `531fd5df`). Apache-2.0,
+  `LICENSE-APACHE`.
+- **Imported in:** the commit "GPUI client: import gpui 0.3.0 to fork": the published manifest,
+  sources, tests, documents, resources, test fonts, and licence, without cargo's `Cargo.toml.orig`
+  and `.cargo_vcs_info.json` or upstream's examples, but for the one picture a unit test in
+  `src/platform.rs` includes.
+- **What differs:** two of upstream's fixes from after 0.3.0, taken as upstream wrote them, with
+  their tests, in `Window::dispatch_event`'s choice of the input modality, which decides whether
+  anything reads as hovered (a hitbox reads as not hovered while the last input was a key):
+  - zed-industries/gpui#323 (`fd49cbf2`): a file dragged in from another application counts as the
+    pointer's input. 0.3.0 leaves the modality as it was, so a file dropped after typing (into the
+    message box, say) lands on nothing and is lost.
+  - zed-industries/gpui#356 (`0a57241c`): a mouse button's release counts as the pointer's input,
+    and every other event is named in the match rather than by a wildcard. 0.3.0 drops a click when
+    a key is pressed, or repeats, while the button is down.
+
+  Its manifest is the published one with a `[workspace]` table added and the `[[example]]` targets,
+  whose sources are not imported, removed, each marked.
+
+- **Upstream's own fix:** both are on GPUI's `main`, unreleased. Drop this fork when the client
+  moves to a GPUI release that has them and no other change here is left; `gpui_renderer_wgpu` and
+  `gpui_platform_android` move with it.
+
+### Running its tests
+
+Upstream's unit tests (`src/`), these two among them, read fonts and test helpers from elsewhere in
+the GPUI repository and do not compile here. Run them with the fork's sources laid over a checkout
+of GPUI at `v0.3.0`:
+
+```sh
+cp client/gpui/forks/gpui/src/window.rs <gpui>/crates/gpui/src/
+cp client/gpui/forks/gpui/src/elements/div.rs <gpui>/crates/gpui/src/elements/
+(cd <gpui> && cargo test -p gpui --features test-support --lib -- \
+  test_external_file_drop_after_key_down key_down_does_not_cancel_mouse_click)
+```
+
 ## `gpui_renderer_wgpu`
 
 - **Upstream:** [zed-industries/gpui](https://github.com/zed-industries/gpui),

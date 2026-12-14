@@ -3,8 +3,8 @@ use super::device::{
     PuzzleSolver, RENEWAL_HEADER,
 };
 use super::{
-    ClockOffsetStore, Error, Method, Problem, Request, Response, Runtime, ServerClock, Session,
-    SessionStore, Transport, securely_reached, server_delay,
+    API_PREFIX, ClockOffsetStore, Error, Method, Problem, Request, Response, Runtime, ServerClock,
+    Session, SessionStore, Transport, securely_reached, server_delay,
 };
 use crate::i18n;
 use aspen_client_api::{
@@ -28,6 +28,40 @@ pub const RATE_LIMIT_RETRY_MAX: Duration = Duration::from_secs(5);
 const REFRESH_LEEWAY_MS: i64 = 60_000;
 
 pub type SessionListener = Rc<dyn Fn(Option<&Session>)>;
+
+/// A call of a plugin's route as a plugin's view asks for it ([`Client::plugin_route`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginRouteCall {
+    /// As HTTP spells it, in upper case.
+    pub method: String,
+    /// Below the plugin's `routes/`, its segments not yet encoded.
+    pub path: String,
+    /// Written as the page wrote it, already encoded, without its `?`.
+    pub query: Option<String>,
+    pub body: Option<String>,
+    /// The body's media type; JSON when a body has none.
+    pub content_type: Option<String>,
+}
+
+/// A plugin's answer to a call of its route, as it came.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginAnswer {
+    pub status: u16,
+    pub content_type: Option<String>,
+    /// Read as UTF-8, with anything that is not replaced.
+    pub body: String,
+}
+
+impl PluginAnswer {
+    /// A call this client will not send.
+    fn refused() -> PluginAnswer {
+        PluginAnswer {
+            status: 400,
+            content_type: None,
+            body: String::new(),
+        }
+    }
+}
 
 /// What a [`Client`] is built from.
 pub struct ClientOptions {
@@ -192,6 +226,20 @@ impl Client {
         answer(&call, response)
     }
 
+    /// Sends a file's bytes to the URL storage signed for them ([`Transport::put_file`]),
+    /// answering storage's status. A URL not reached over HTTPS (`securely_reached`) is not
+    /// followed, and goes unanswered.
+    pub async fn put_file(&self, put: super::FilePut) -> Result<u16, super::Unanswered> {
+        let secure = url::Url::parse(&put.url)
+            .is_ok_and(|url| securely_reached(&url, self.0.loopback_plain_text));
+        if !secure {
+            return Err(super::Unanswered {
+                cause: format!("{} is not reached securely", put.url),
+            });
+        }
+        self.0.transport.put_file(put).await
+    }
+
     /// Signs in with a password. An account with two-factor sign-in on is not signed in yet:
     /// the outcome carries the ticket to finish with.
     pub async fn login(&self, username: &str, password: &str) -> Result<LoginOutcome, Error> {
@@ -334,6 +382,80 @@ impl Client {
             self.0.refresh().await;
         }
         self.session().map(|session| session.session_token)
+    }
+
+    /// Calls a plugin's route as the signed-in user, for a plugin's view (`spec/plugins.md`,
+    /// Views). Plugins' routes are each plugin's own, outside the OpenAPI document, so the URL is
+    /// built here, each segment of the path encoded; a route under `aspen/` is the server's alone
+    /// to call, and answers not found. The answer is the plugin's, handed back as it came: its
+    /// `401` does not refresh the session, its `403` flags nothing, and its `429` is not waited
+    /// out. A path holding `.` or `..`, which would reach beyond the plugin's routes once
+    /// resolved, or a method a route is never called with, is answered `400` without being sent.
+    /// The TypeScript client's `pluginRoute`.
+    pub async fn plugin_route(
+        &self,
+        plugin: &str,
+        call: PluginRouteCall,
+    ) -> Result<PluginAnswer, Error> {
+        let segments: Vec<&str> = call
+            .path
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .collect();
+        let Ok(method) = call.method.parse::<Method>() else {
+            return Ok(PluginAnswer::refused());
+        };
+        if segments
+            .iter()
+            .any(|segment| *segment == "." || *segment == "..")
+        {
+            return Ok(PluginAnswer::refused());
+        }
+        let path: Vec<String> = segments
+            .iter()
+            .map(|segment| aspen_client_api::percent_encode(segment))
+            .collect();
+        let mut url = format!(
+            "{}{API_PREFIX}/plugins/{}/routes/{}",
+            self.0.base_url,
+            aspen_client_api::percent_encode(plugin),
+            path.join("/"),
+        );
+        if let Some(query) = call.query.filter(|query| !query.is_empty()) {
+            url.push('?');
+            url.push_str(&query);
+        }
+        let mut headers = Vec::new();
+        if call.body.is_some() {
+            let content_type = call
+                .content_type
+                .unwrap_or_else(|| "application/json".to_owned());
+            headers.push(("content-type".to_owned(), content_type));
+        }
+        let mut session = self.session();
+        if session
+            .as_ref()
+            .is_some_and(|session| self.0.expires_soon(session))
+        {
+            self.0.refresh().await;
+            session = self.session();
+        }
+        let request = Request {
+            method,
+            url,
+            headers,
+            body: call.body.map(String::into_bytes),
+        };
+        let request = match &session {
+            Some(session) => bearer(request, session),
+            None => request,
+        };
+        let response = self.0.send(request).await?;
+        Ok(PluginAnswer {
+            status: response.status,
+            content_type: response.header("content-type").map(str::to_owned),
+            body: String::from_utf8_lossy(&response.body).into_owned(),
+        })
     }
 
     /// Records that the account now has a second factor, lifting the deployment's requirement

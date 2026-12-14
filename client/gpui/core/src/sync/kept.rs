@@ -11,15 +11,18 @@ use aspen_client_api::operations::{
     self as ops, GetPollQuery, ListFrequentEmojiQuery, ReadSavedMessagesQuery,
 };
 use aspen_client_api::{
-    HeldMessageId, Included, MessageInclude, PollInclude, ScheduledMessageUpdateRequest,
+    HeldMessageId, Included, MessageInclude, PollInclude, ScheduledMessageCreateRequest,
+    ScheduledMessageCreateRequestContent, ScheduledMessageInclude, ScheduledMessageUpdateRequest,
     WriteInRequest, WriteInRequestLabel, WriteInResult,
 };
 use aspen_wire::channel::ChannelType;
+use aspen_wire::held::ScheduledMessage;
+use aspen_wire::message_enum::Attachment;
 use aspen_wire::message_enum::Message;
 use aspen_wire::message_enum::server_event::{
     ChannelEvent, MessageAnnotationEvent, MessageEvent, ServerEvent, UserAnnotationEvent,
 };
-use aspen_wire::{ChannelId, CommunityId, MessageId, PollId};
+use aspen_wire::{AttachmentId, ChannelId, CommunityId, MessageId, PollId};
 use chrono::{DateTime, Utc};
 use futures::FutureExt;
 use futures::future::{LocalBoxFuture, Shared};
@@ -66,7 +69,7 @@ impl Sync {
     /// The read of `key` that `loads` holds while it is on its way, or a new one made by `read`
     /// (given the sync and its generation, against which it checks before writing), held there
     /// until it ends.
-    fn read_once<K: Eq + Hash + Copy + 'static>(
+    pub(super) fn read_once<K: Eq + Hash + Copy + 'static>(
         &self,
         key: K,
         loads: fn(&mut State) -> &mut HashMap<K, Load>,
@@ -325,6 +328,7 @@ impl Sync {
     /// for. It is let go at once; `heldMessageCancelled` tells the caller's other apps. One the
     /// deployment no longer holds was posted, or dropped, meanwhile, which its own event tells.
     pub async fn cancel_held(&self, held: HeldMessageId) -> Result<(), Error> {
+        self.cancelling(held);
         match self.0.client.call(ops::cancel_held_message(&held)).await {
             Ok(()) => {}
             Err(error) if not_found(&error) => {}
@@ -334,10 +338,74 @@ impl Sync {
         Ok(())
     }
 
+    /// Schedules a message to be posted in `channel` at `send_at`, as `send_message` would post
+    /// it now: the deployment checks it then and again when it posts it, and until then only the
+    /// caller's apps know of it. It is kept at once unless the stream told of it first.
+    /// `content`'s type holds the length the deployment takes.
+    pub async fn schedule_message(
+        &self,
+        channel: ChannelId,
+        content: ScheduledMessageCreateRequestContent,
+        attachments: Vec<AttachmentId>,
+        send_at: DateTime<Utc>,
+        reply: Option<super::Reply>,
+    ) -> Result<ScheduledMessage, Error> {
+        let request = ScheduledMessageCreateRequest {
+            await_uploads: self.awaits_uploads(&attachments),
+            attachments: Some(attachments),
+            content: Some(content),
+            reply_to: reply.map(|reply| reply.to),
+            send_at,
+            tag_replied: reply.map(|reply| reply.tag),
+        };
+        let scheduled = self
+            .0
+            .client
+            .call(ops::schedule_message(&channel, &request))
+            .await?;
+        self.write(|store| store.fill_scheduled_message(scheduled.clone()));
+        Ok(scheduled)
+    }
+
+    /// Takes one of the caller's scheduled messages back to be changed: reads it as the
+    /// deployment holds it, with its files' records, and deletes it there, so it will not be
+    /// posted. The caller puts what this answers in the message box; the deployment keeps the
+    /// files a day for it to be sent or scheduled again. Not found on the delete means it was
+    /// posted between the two requests, and nothing is left to change.
+    pub async fn unschedule(
+        &self,
+        scheduled: HeldMessageId,
+    ) -> Result<(ScheduledMessage, Vec<Attachment>), Error> {
+        let read = self
+            .0
+            .client
+            .call(ops::get_scheduled_message(
+                &scheduled,
+                &ops::GetScheduledMessageQuery {
+                    include: Some(vec![ScheduledMessageInclude::Attachments]),
+                },
+            ))
+            .await?;
+        self.0
+            .client
+            .call(ops::delete_scheduled_message(&scheduled))
+            .await?;
+        self.write(|store| store.forget_scheduled_message(scheduled));
+        let records = read.included.attachments.unwrap_or_default();
+        let attachments = read
+            .data
+            .attachments
+            .iter()
+            .filter_map(|id| records.iter().find(|record| record.id == *id).cloned())
+            .collect();
+        Ok((read.data, attachments))
+    }
+
     /// Deletes one of the caller's scheduled messages before it is posted. It is let go at once;
     /// `heldMessageCancelled` tells the caller's other apps. One the deployment no longer holds
     /// was posted, or dropped, meanwhile, which its own event tells.
     pub async fn delete_scheduled(&self, scheduled: HeldMessageId) -> Result<(), Error> {
+        self.cancelling(scheduled);
         match self
             .0
             .client

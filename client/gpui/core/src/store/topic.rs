@@ -46,6 +46,8 @@ pub enum Topic {
     Saved,
     /// The plugins the deployment runs.
     Plugins,
+    /// The session's uploads (`Sync::uploads`), which the store does not hold.
+    Uploads,
     Community(CommunityId),
     Channel(ChannelId),
     Category(CategoryId),

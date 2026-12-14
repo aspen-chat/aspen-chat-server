@@ -1,8 +1,10 @@
 use crate::MAX_ANSWER_BYTES;
 use aspen_client_core::net::stream::{Connected, Connector, Incoming, Outgoing};
 use aspen_client_core::net::{
-    Enough, MediaRead, MediaReader, Request, Response, Runtime, Transport, Unanswered,
+    Enough, FileBody, FilePut, MediaRead, MediaReader, Request, Response, Runtime, Transport,
+    Unanswered,
 };
+use aspen_client_core::sync::LocalFile;
 use futures::channel::{mpsc, oneshot};
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt, Stream};
@@ -116,6 +118,80 @@ impl Transport for Io {
     fn send(&self, request: Request) -> LocalBoxFuture<'static, Result<Response, Unanswered>> {
         async move { fetch(request).await.map_err(|cause| Unanswered { cause }) }.boxed_local()
     }
+
+    fn put_file(&self, put: FilePut) -> LocalBoxFuture<'static, Result<u16, Unanswered>> {
+        async move { put_file(put).await.map_err(|cause| Unanswered { cause }) }.boxed_local()
+    }
+}
+
+/// An upload under way; dropping it stops the upload.
+struct Uploading {
+    request: web_sys::XmlHttpRequest,
+    /// The handlers the request calls, kept as long as it may call them.
+    _handlers: Vec<Closure<dyn FnMut(web_sys::ProgressEvent)>>,
+}
+
+impl Drop for Uploading {
+    fn drop(&mut self) {
+        if self.request.ready_state() != web_sys::XmlHttpRequest::DONE {
+            let _ = self.request.abort();
+        }
+    }
+}
+
+/// `PUT`s a file with `XMLHttpRequest`, which, unlike `fetch`, says how much of a request's body
+/// has gone. It carries no credentials: the URL is signed for the upload.
+async fn put_file(put: FilePut) -> Result<u16, String> {
+    let FilePut {
+        url,
+        content_type,
+        body,
+        byte_size: _,
+        progress,
+    } = put;
+    let FileBody::Bytes(bytes) = body;
+    let request = web_sys::XmlHttpRequest::new().map_err(said)?;
+    request.open("PUT", &url).map_err(said)?;
+    request
+        .set_request_header("content-type", &content_type)
+        .map_err(said)?;
+    let (ended, ending) = oneshot::channel::<Result<(), String>>();
+    let ended = Rc::new(RefCell::new(Some(ended)));
+    let end = move |result: Result<(), String>| {
+        let ended = ended.clone();
+        move |_: web_sys::ProgressEvent| {
+            if let Some(ended) = ended.borrow_mut().take() {
+                let _ = ended.send(result.clone());
+            }
+        }
+    };
+    let progress = Rc::new(RefCell::new(progress));
+    let on_progress =
+        Closure::<dyn FnMut(web_sys::ProgressEvent)>::new(move |event: web_sys::ProgressEvent| {
+            (progress.borrow_mut())(event.loaded() as u64);
+        });
+    let on_load = Closure::<dyn FnMut(web_sys::ProgressEvent)>::new(end(Ok(())));
+    let on_error = Closure::<dyn FnMut(web_sys::ProgressEvent)>::new(end(Err(
+        "the upload could not reach storage".to_owned(),
+    )));
+    let upload = request.upload().map_err(said)?;
+    upload.set_onprogress(Some(on_progress.as_ref().unchecked_ref()));
+    request.set_onload(Some(on_load.as_ref().unchecked_ref()));
+    request.set_onerror(Some(on_error.as_ref().unchecked_ref()));
+    request.set_onabort(Some(on_error.as_ref().unchecked_ref()));
+    let uploading = Uploading {
+        request,
+        _handlers: vec![on_progress, on_load, on_error],
+    };
+    let body = Uint8Array::from(&bytes[..]);
+    uploading
+        .request
+        .send_with_opt_buffer_source(Some(&body))
+        .map_err(said)?;
+    ending
+        .await
+        .map_err(|_| "the upload was dropped".to_owned())??;
+    uploading.request.status().map_err(said)
 }
 
 async fn fetch(request: Request) -> Result<Response, String> {
@@ -195,6 +271,66 @@ impl Io {
     ) -> LocalBoxFuture<'static, Result<(), crate::SaveFailure>> {
         async move { save_media(&url, &name).await }.boxed_local()
     }
+}
+
+impl Io {
+    /// Asks the reader for files to send, through the browser's own picker (an
+    /// `<input type="file" multiple>`), and reads each whole: the web build holds a file's bytes
+    /// in memory while it uploads. Nothing when the picker is closed without a choice.
+    pub fn pick_files(&self) -> LocalBoxFuture<'static, Result<Vec<LocalFile>, String>> {
+        async move { pick_files().await }.boxed_local()
+    }
+}
+
+async fn pick_files() -> Result<Vec<LocalFile>, String> {
+    let document = window()?
+        .document()
+        .ok_or_else(|| "this page has no document".to_owned())?;
+    let input: web_sys::HtmlInputElement = document
+        .create_element("input")
+        .map_err(said)?
+        .unchecked_into();
+    input.set_type("file");
+    input.set_multiple(true);
+    let (chosen, choosing) = oneshot::channel::<bool>();
+    let chosen = Rc::new(RefCell::new(Some(chosen)));
+    let answer = move |picked: bool| {
+        let chosen = chosen.clone();
+        move |_: web_sys::Event| {
+            if let Some(chosen) = chosen.borrow_mut().take() {
+                let _ = chosen.send(picked);
+            }
+        }
+    };
+    let on_change = Closure::<dyn FnMut(web_sys::Event)>::new(answer(true));
+    let on_cancel = Closure::<dyn FnMut(web_sys::Event)>::new(answer(false));
+    input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
+    input
+        .add_event_listener_with_callback("cancel", on_cancel.as_ref().unchecked_ref())
+        .map_err(said)?;
+    input.click();
+    // A browser that never says the picker was closed leaves this waiting, holding nothing but
+    // the input.
+    let picked = choosing.await.unwrap_or(false);
+    drop((on_change, on_cancel));
+    let Some(files) = input.files().filter(|_| picked) else {
+        return Ok(Vec::new());
+    };
+    let mut read = Vec::new();
+    for at in 0..files.length() {
+        let Some(file) = files.get(at) else {
+            continue;
+        };
+        let buffer = JsFuture::from(file.array_buffer()).await.map_err(said)?;
+        let bytes = Uint8Array::new(&buffer).to_vec();
+        read.push(LocalFile {
+            name: file.name(),
+            mime_type: file.type_(),
+            byte_size: bytes.len() as u64,
+            body: FileBody::Bytes(bytes.into()),
+        });
+    }
+    Ok(read)
 }
 
 async fn save_media(url: &str, name: &str) -> Result<(), crate::SaveFailure> {

@@ -1,0 +1,23 @@
+{
+  "$comment": "What the app's side of a plugin view's bridge (spec/plugins.md, Views) names, read by both clients: the TypeScript client's PluginChannel.tsx and viewFonts.ts, and the GPUI client's aspen_client_core::plugin_view, whose tests hold its constants to this file. themeTokens are the colours a view is handed, by the names styles.css gives them (--color-<token>); maxUsersAsked is the most people one `users` question may name; viewFonts is where the web client serves the stylesheet of every face the app bundles, from the root of the deployment's origin.",
+  "themeTokens": [
+    "surface",
+    "surface-raised",
+    "surface-sunken",
+    "surface-hover",
+    "ink",
+    "ink-muted",
+    "ink-faint",
+    "line",
+    "accent",
+    "accent-strong",
+    "accent-soft",
+    "accent-contrast",
+    "danger",
+    "danger-soft",
+    "online",
+    "away"
+  ],
+  "maxUsersAsked": 100,
+  "viewFonts": "view-fonts.css"
+}

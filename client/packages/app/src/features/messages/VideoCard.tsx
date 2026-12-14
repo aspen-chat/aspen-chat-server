@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "react-aria-components";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
+import { PLAYER_FRAME } from "@/features/layout/frames";
 import { mediaUrl, webPageUrl } from "@/features/layout/safeUrl";
 
 /**
@@ -34,9 +35,7 @@ export function VideoCard({ preview, player }: { preview: LinkPreview; player: s
             src={player}
             title={title}
             className="absolute inset-0 h-full w-full"
-            sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation"
-            allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
-            referrerPolicy="strict-origin-when-cross-origin"
+            {...PLAYER_FRAME}
           />
         ) : (
           <Button

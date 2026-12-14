@@ -1,7 +1,11 @@
 import type { Plugin } from "vite";
+import bridge from "../../../spec/plugin_view_bridge.json";
 
-/** Where the web client serves `src/viewFonts.css`, under a name that never changes. */
-export const VIEW_FONTS = "view-fonts.css";
+/**
+ * Where the web client serves `src/viewFonts.css`, under a name that never changes, which both
+ * clients hand plugins' views (`spec/plugin_view_bridge.json`).
+ */
+export const VIEW_FONTS = bridge.viewFonts;
 const SOURCE = "src/viewFonts.css";
 
 /**

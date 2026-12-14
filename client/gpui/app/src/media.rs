@@ -4,10 +4,13 @@
 //!
 //! Every address handed here has passed `aspen_client_core::safe_url::media_url`; nothing is
 //! read from wherever a message points. Pictures are read without credentials, as a browser's
-//! `<img>` reads them, through the same `Io` the client's requests go through.
+//! `<img>` reads them, through the same `Io` the client's requests go through. A picture on this
+//! device, a file the caller is sending, is held under an address of its own (`hold_local`) and
+//! read from its bytes, until it is let go.
 
 use aspen_client_core::media::text::{Heads, TextHead};
-use aspen_client_core::net::MediaReader;
+use aspen_client_core::net::{FileBody, MediaReader};
+use aspen_client_core::sync::PictureSize;
 use aspen_client_io::Io;
 use gpui_kit::*;
 use image::codecs::gif::GifDecoder;
@@ -15,7 +18,7 @@ use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, Limits, RgbaImage};
 use indexmap::IndexMap;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::rc::Rc;
@@ -47,6 +50,9 @@ const KEPT_PICTURES: usize = 1024;
 /// unanswered may not, but trying again at once on every frame drawn would only hammer a
 /// connection that is down.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
+
+/// What the addresses of pictures on this device begin with; no deployment's can.
+const LOCAL_SCHEME: &str = "aspen-local:";
 
 /// The longest side of a picture's blurred stand-in, in pixels: drawn at the picture's size, a
 /// handful of pixels is a blur that gives nothing of it away.
@@ -94,6 +100,9 @@ pub struct Media {
     /// `heads`. A failure is let go after [`RETRY_AFTER`], so it stays within the files a
     /// reader has asked for in that time.
     asked_heads: Rc<RefCell<HashMap<String, HeadSlot>>>,
+    /// The files on this device pictures are read from, by the address each is held under.
+    locals: Rc<RefCell<HashMap<String, FileBody>>>,
+    next_local: Cell<u64>,
     arrivals: Entity<Arrivals>,
 }
 
@@ -111,6 +120,8 @@ impl Media {
             reader,
             pictures: Rc::default(),
             asked_heads: Rc::default(),
+            locals: Rc::default(),
+            next_local: Cell::new(0),
             arrivals: cx.new(|_| Arrivals),
         };
         cx.set_global(media);
@@ -167,14 +178,50 @@ impl Media {
         Seen::Reading
     }
 
+    /// Holds the picture in `body`, a file on this device, under an address of its own, which
+    /// `picture`, `blurred`, and the gallery read as any other until `release_local` lets it go.
+    pub fn hold_local(&self, body: FileBody) -> String {
+        let next = self.next_local.get() + 1;
+        self.next_local.set(next);
+        let url = format!("{LOCAL_SCHEME}{next}");
+        self.locals.borrow_mut().insert(url.clone(), body);
+        url
+    }
+
+    /// Lets go of a picture `hold_local` held, and of what was decoded of it.
+    pub fn release_local(url: &str, cx: &mut App) {
+        let media = Media::global(cx);
+        media.locals.borrow_mut().remove(url);
+        let released = media.pictures.borrow_mut().shift_remove(url);
+        if let Some(Slot::Ready(decoded)) = released {
+            cx.drop_image(decoded.image, None);
+            cx.drop_image(decoded.blurred, None);
+        }
+    }
+
+    /// Whether `url` names a picture on this device, which has no address anywhere else.
+    pub fn is_local(url: &str) -> bool {
+        url.starts_with(LOCAL_SCHEME)
+    }
+
     fn read(&self, url: String, cx: &App) {
         let (reader, pictures, arrivals) = (
             self.reader.clone(),
             self.pictures.clone(),
             self.arrivals.clone(),
         );
+        let local = self.locals.borrow().get(&url).cloned();
         let background = cx.background_executor().clone();
         cx.spawn(async move |cx| {
+            if let Some(body) = local {
+                let decoded = background
+                    .spawn(async move { read_local(&body).and_then(|bytes| decode(&bytes)) })
+                    .await;
+                // A file on this device that is no picture stays failed: unlike storage's
+                // answer, it will not be different the next time.
+                cx.update(|cx| settle(&pictures, &arrivals, &url, decoded, cx));
+                return;
+            }
             let read = reader
                 .read_media(url.clone(), MAX_PICTURE_BYTES, Box::new(|_| false))
                 .await;
@@ -193,26 +240,7 @@ impl Media {
                 Err(_) => None,
             };
             let failed = decoded.is_none();
-            cx.update(|cx| {
-                let evicted = {
-                    let mut pictures = pictures.borrow_mut();
-                    // Let go meanwhile: what it was read for has gone too.
-                    if !pictures.contains_key(&url) {
-                        return;
-                    }
-                    let slot = match decoded {
-                        Some(decoded) => Slot::Ready(decoded),
-                        None => Slot::Failed,
-                    };
-                    pictures.insert(url.clone(), slot);
-                    keep_within(&mut pictures)
-                };
-                for decoded in evicted {
-                    cx.drop_image(decoded.image, None);
-                    cx.drop_image(decoded.blurred, None);
-                }
-                arrivals.update(cx, |_, cx| cx.emit(Arrived(url.clone())));
-            });
+            cx.update(|cx| settle(&pictures, &arrivals, &url, decoded, cx));
             if failed {
                 background.timer(RETRY_AFTER).await;
                 let mut pictures = pictures.borrow_mut();
@@ -314,6 +342,30 @@ enum HeadSlot {
     Failed,
 }
 
+/// Keeps what was decoded of the picture at `url`, or that it failed, and tells whoever drew it
+/// meanwhile; nothing when it was let go meanwhile, since what it was read for has gone too.
+fn settle(
+    pictures: &RefCell<IndexMap<String, Slot>>,
+    arrivals: &Entity<Arrivals>,
+    url: &str,
+    decoded: Option<Decoded>,
+    cx: &mut App,
+) {
+    let evicted = {
+        let mut pictures = pictures.borrow_mut();
+        if !pictures.contains_key(url) {
+            return;
+        }
+        pictures.insert(url.to_owned(), decoded.map_or(Slot::Failed, Slot::Ready));
+        keep_within(&mut pictures)
+    };
+    for decoded in evicted {
+        cx.drop_image(decoded.image, None);
+        cx.drop_image(decoded.blurred, None);
+    }
+    arrivals.update(cx, |_, cx| cx.emit(Arrived(url.to_owned())));
+}
+
 /// Lets go of the least recently drawn pictures until what is kept is within [`KEPT_BYTES`] and
 /// [`KEPT_PICTURES`], never one still being read, and gives back what was let go so its images
 /// can leave the GPU's atlas too.
@@ -340,6 +392,60 @@ fn keep_within(pictures: &mut IndexMap<String, Slot>) -> Vec<Decoded> {
         }
     }
     evicted
+}
+
+/// The bytes of a picture on this device, within [`MAX_PICTURE_BYTES`].
+fn read_local(body: &FileBody) -> Option<Arc<[u8]>> {
+    match body {
+        FileBody::Bytes(bytes) => (bytes.len() <= MAX_PICTURE_BYTES).then(|| bytes.clone()),
+        #[cfg(not(target_family = "wasm"))]
+        FileBody::Path(path) => {
+            use std::io::Read as _;
+            let file = std::fs::File::open(path).ok()?;
+            let mut bytes = Vec::new();
+            file.take(MAX_PICTURE_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            (bytes.len() <= MAX_PICTURE_BYTES).then(|| bytes.into())
+        }
+    }
+}
+
+/// The size a picture on this device shows at, turned as its own orientation says, read from
+/// its header alone; `None` for what is no picture this build reads. It reads the disk, so it
+/// is called off the UI thread.
+pub fn measure(body: &FileBody) -> Option<PictureSize> {
+    fn measured<R: std::io::BufRead + std::io::Seek>(reader: R) -> Option<PictureSize> {
+        use image::metadata::Orientation;
+        let mut decoder = image::ImageReader::new(reader)
+            .with_guessed_format()
+            .ok()?
+            .into_decoder()
+            .ok()?;
+        let (width, height) = decoder.dimensions();
+        let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+        let turned = match orientation {
+            Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH => true,
+            Orientation::NoTransforms
+            | Orientation::Rotate180
+            | Orientation::FlipHorizontal
+            | Orientation::FlipVertical => false,
+        };
+        let (width, height) = if turned {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        Some(PictureSize { width, height })
+    }
+    match body {
+        FileBody::Bytes(bytes) => measured(Cursor::new(&bytes[..])),
+        #[cfg(not(target_family = "wasm"))]
+        FileBody::Path(path) => measured(std::io::BufReader::new(std::fs::File::open(path).ok()?)),
+    }
 }
 
 /// Decodes a picture's file, whatever its media type claims, by what its bytes are, within

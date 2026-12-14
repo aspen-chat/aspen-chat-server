@@ -29,6 +29,8 @@ icu_time = "2"
 # Ordered maps and sets, where the store lets go of what was put longest ago.
 indexmap = "2"
 log = "0.4"
+# The emoji picker's names in each language, deflated by the build script (`build/emoji.rs`).
+miniz_oxide = "0.9"
 # `mailto:` addresses encoded as `encodeURIComponent` encodes them.
 percent-encoding = "2.3"
 # Characters a file name is shown without, by their Unicode general category.
@@ -44,6 +46,7 @@ uuid = "1.16.0"
 writeable = "0.6"
 
 [build-dependencies]
+miniz_oxide = "0.9"
 serde_json = "1"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
