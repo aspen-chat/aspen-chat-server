@@ -41,6 +41,10 @@ Nested `[voice]` keys can be set from the environment with a double underscore, 
 - The reaper is a recurring job (`reapVoice`, every fifteen seconds; see [Jobs](../jobs/index.md)),
   which one server runs at a time.
 - Each step ends at most fifty calls of each kind, each in a transaction of its own.
+- Both of its reads judge age by the database's clock (`now()`), never an API server's, so which
+  server runs it changes nothing. Calls alone are read through a partial index on `alone_since`;
+  calls of silent servers through a `UNION` of one branch per way of being silent (no report within
+  the limit, never a report and started before it, found lost and not heard from since).
 - Ending a call locks its session's row once its participants are gone.
 - When two end one call at once (the reaper, a join offer, and a voice server's report), the second
   finds it ended. The call is recorded once.

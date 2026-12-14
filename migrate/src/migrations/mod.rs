@@ -149,3 +149,4 @@ pub mod m20261207_033233_bulk_bans;
 pub mod m20261209_021933_view_all_channels_permission;
 pub mod m20261213_201125_composite_federation_keys;
 pub mod m20261213_230109_voice_server_lost;
+pub mod m20261214_000712_voice_session_alone_since_index;

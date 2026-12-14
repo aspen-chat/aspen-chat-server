@@ -3,7 +3,10 @@
 
 use super::ring::{end_ring, record_call, start_call};
 use super::servers::{offer_silence, reporting};
-use super::{OptionalNotFound, VoiceParticipant, VoiceServer, VoiceSession, participant_record};
+use super::{
+    OptionalNotFound, VOICE_SESSION_COLUMNS, VoiceParticipant, VoiceServer, VoiceSession,
+    participant_record,
+};
 use crate::context::GlobalServerContext;
 use crate::events::Publishing;
 use crate::permissions::{Permissions, channel_access, community_access, missing};
@@ -19,7 +22,7 @@ use aspen_wire::message_enum::server_event::{
     ServerEvent, VoiceParticipantEvent, VoiceSessionEvent,
 };
 use aspen_wire::voice::VoiceSessionEndReason;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use diesel::{BoolExpressionMethods, ExpressionMethods, QueryDsl, SelectableHelper};
 use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
@@ -1401,17 +1404,13 @@ pub(super) async fn reap_idle_sessions(
     state: &GlobalServerContext,
     limit: i64,
 ) -> crate::Result<usize> {
-    let idle = Duration::seconds(
-        i64::try_from(state.config.voice.idle_session_seconds).unwrap_or(24 * 60 * 60),
-    );
-    let cutoff = Utc::now() - idle;
     let mut conn = state.connection_pool.get().await?;
-    let idle: Vec<VoiceSession> = voice_session::table
-        .select(VoiceSession::as_select())
-        .filter(voice_session::alone_since.lt(cutoff))
-        .limit(limit)
-        .load(conn.as_mut())
-        .await?;
+    let idle = idle_sessions(
+        conn.as_mut(),
+        state.config.voice.idle_session_seconds,
+        limit,
+    )
+    .await?;
     let found = idle.len();
     // Each call ends in a transaction of its own, so one that fails leaves the others ended.
     for session in idle {
@@ -1431,9 +1430,74 @@ pub(super) async fn reap_idle_sessions(
     Ok(found)
 }
 
+/// At most `limit` calls alone for `idle_seconds`, the longest alone first.
+async fn idle_sessions(
+    conn: &mut AsyncPgConnection,
+    idle_seconds: u64,
+    limit: i64,
+) -> crate::Result<Vec<VoiceSession>> {
+    // `voice_session_alone_since` bounds it. The cutoff is the database's clock, the one clock
+    // whichever API server runs the reaper.
+    Ok(diesel::sql_query(format!(
+        "SELECT {VOICE_SESSION_COLUMNS} FROM voice_session s \
+         WHERE s.alone_since < now() - make_interval(secs => $1) \
+         ORDER BY s.alone_since LIMIT $2"
+    ))
+    .bind::<diesel::sql_types::Double, _>(idle_seconds as f64)
+    .bind::<diesel::sql_types::BigInt, _>(limit)
+    .load(conn)
+    .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs against the database `DATABASE_URL` names, inside a transaction that is never
+    /// committed; without one it checks nothing. Calls alone on either side of the limit, and
+    /// one with company, longest alone first.
+    #[tokio::test]
+    async fn calls_alone_past_the_limit_are_found_longest_alone_first() {
+        use diesel_async::SimpleAsyncConnection;
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        let mut conn = crate::database::connect(&url).await.unwrap();
+        conn.begin_test_transaction().await.unwrap();
+        let (community, server) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+        let mut setup = format!(
+            "INSERT INTO community (id, name) VALUES ('{community}', 'c');
+             INSERT INTO voice_server (id, name, url, capacity, created_at, last_report_at)
+                 VALUES ('{server}', '{server}', 'https://voice.example.org', 5, now(), now());"
+        );
+        let alone = [
+            "now() - interval '3601 seconds'",
+            "now() - interval '3599 seconds'",
+            "NULL",
+            "now() - interval '2 days'",
+        ];
+        let mut made = Vec::new();
+        for (index, since) in alone.into_iter().enumerate() {
+            let (channel, session) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+            setup.push_str(&format!(
+                "INSERT INTO channel (id, community, name, ty, sort_index)
+                     VALUES ('{channel}', '{community}', 'v', 'voice', {index});
+                 INSERT INTO voice_session
+                     (id, channel, voice_server, created_at, alone_since, had_company)
+                     VALUES ('{session}', '{channel}', '{server}', now(), {since}, false);"
+            ));
+            made.push(session);
+        }
+        conn.batch_execute(&setup).await.unwrap();
+        let found: Vec<uuid::Uuid> = idle_sessions(&mut conn, 3600, 10_000)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|session| session.id.0)
+            .filter(|id| made.contains(id))
+            .collect();
+        assert_eq!(found, vec![made[3], made[0]]);
+    }
 
     #[test]
     fn a_reported_call_replaces_a_recorded_one_only_where_that_one_is_lost() {

@@ -38,7 +38,8 @@ use aspen_schema::{channel, voice_participant, voice_server, voice_session};
 use aspen_wire::message_enum;
 use chrono::{DateTime, Utc};
 use diesel::{
-    AsChangeset, ExpressionMethods, Insertable, QueryDsl, Queryable, Selectable, SelectableHelper,
+    AsChangeset, ExpressionMethods, Insertable, QueryDsl, Queryable, QueryableByName, Selectable,
+    SelectableHelper,
 };
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use tracing::{error, warn};
@@ -183,7 +184,7 @@ pub struct VoiceServerChangeset {
     pub enabled: Option<bool>,
 }
 
-#[derive(Debug, Clone, Queryable, Selectable, Insertable)]
+#[derive(Debug, Clone, Queryable, QueryableByName, Selectable, Insertable)]
 #[diesel(table_name = voice_session)]
 #[diesel(check_for_backend(diesel::pg::Pg))]
 struct VoiceSession {
@@ -198,6 +199,10 @@ struct VoiceSession {
     /// Whether the call has ever held two people at once.
     had_company: bool,
 }
+
+/// [`VoiceSession`]'s columns, of the table named `s`, for queries written in SQL.
+const VOICE_SESSION_COLUMNS: &str =
+    "s.id, s.channel, s.voice_server, s.created_at, s.alone_since, s.started_by, s.had_company";
 
 #[derive(Debug, Clone, Queryable, Selectable, Insertable)]
 #[diesel(table_name = voice_participant)]

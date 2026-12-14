@@ -3,7 +3,9 @@
 
 use super::probe::Probed;
 use super::sessions::{end_session, session_on_channel};
-use super::{OptionalNotFound, VoiceServer, VoiceServerChangeset, VoiceSession};
+use super::{
+    OptionalNotFound, VOICE_SESSION_COLUMNS, VoiceServer, VoiceServerChangeset, VoiceSession,
+};
 use crate::channel::ChannelType;
 use crate::context::GlobalServerContext;
 use crate::events::Publishing;
@@ -931,25 +933,13 @@ pub(super) async fn reap_silent_servers(
     state: &GlobalServerContext,
     limit: i64,
 ) -> crate::Result<usize> {
-    let silence = Duration::seconds(
-        i64::try_from(state.config.voice.session_silence_seconds).unwrap_or(15 * 60),
-    );
-    let cutoff = Utc::now() - silence;
     let mut conn = state.connection_pool.get().await?;
-    let stale: Vec<VoiceSession> = voice_session::table
-        .inner_join(voice_server::table)
-        .select(VoiceSession::as_select())
-        .filter(
-            voice_server::last_report_at
-                .lt(cutoff)
-                .or(voice_server::last_report_at
-                    .is_null()
-                    .and(voice_session::created_at.lt(cutoff)))
-                .or(voice_server::last_report_at.le(voice_server::lost_at_report)),
-        )
-        .limit(limit)
-        .load(conn.as_mut())
-        .await?;
+    let stale = silent_sessions(
+        conn.as_mut(),
+        state.config.voice.session_silence_seconds,
+        limit,
+    )
+    .await?;
     let found = stale.len();
     // Each call ends in a transaction of its own, so one that fails leaves the others ended.
     for session in stale {
@@ -974,6 +964,36 @@ pub(super) async fn reap_silent_servers(
         .await?;
     }
     Ok(found)
+}
+
+/// At most `limit` calls on servers silent for `silence_seconds`, or found lost and not heard
+/// from since ([`reap_silent_servers`]).
+async fn silent_sessions(
+    conn: &mut AsyncPgConnection,
+    silence_seconds: u64,
+    limit: i64,
+) -> crate::Result<Vec<VoiceSession>> {
+    // One branch per way of being silent, each bounded by the server rows it reads (a few) and
+    // `voice_session_voice_server`. The cutoff is the database's clock, the one clock whichever
+    // API server runs the reaper.
+    Ok(diesel::sql_query(format!(
+        "SELECT {VOICE_SESSION_COLUMNS} FROM voice_session s \
+           JOIN voice_server v ON v.id = s.voice_server \
+           WHERE v.last_report_at < now() - make_interval(secs => $1) \
+         UNION \
+         SELECT {VOICE_SESSION_COLUMNS} FROM voice_session s \
+           JOIN voice_server v ON v.id = s.voice_server \
+           WHERE v.last_report_at IS NULL AND s.created_at < now() - make_interval(secs => $1) \
+         UNION \
+         SELECT {VOICE_SESSION_COLUMNS} FROM voice_session s \
+           JOIN voice_server v ON v.id = s.voice_server \
+           WHERE v.last_report_at <= v.lost_at_report \
+         LIMIT $2"
+    ))
+    .bind::<diesel::sql_types::Double, _>(silence_seconds as f64)
+    .bind::<diesel::sql_types::BigInt, _>(limit)
+    .load(conn)
+    .await?)
 }
 
 #[cfg(test)]
@@ -1067,6 +1087,60 @@ mod tests {
             suspended_until: None,
             lost_at_report: None,
         }
+    }
+
+    /// Runs against the database `DATABASE_URL` names, inside a transaction that is never
+    /// committed; without one it checks nothing. Each way of being silent is found, on either
+    /// side of the cutoff, and a server heard from since it was found lost is not.
+    #[tokio::test]
+    async fn the_calls_of_silent_and_lost_servers_are_found() {
+        use diesel_async::SimpleAsyncConnection;
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        let mut conn = crate::database::connect(&url).await.unwrap();
+        conn.begin_test_transaction().await.unwrap();
+        let community = Uuid::now_v7();
+        let mut setup = format!("INSERT INTO community (id, name) VALUES ('{community}', 'c');");
+        // (last report, found lost at, the call's start, whether it is found)
+        let cases = [
+            ("now() - interval '901 seconds'", "NULL", "now()", true),
+            ("now() - interval '899 seconds'", "NULL", "now()", false),
+            ("NULL", "NULL", "now() - interval '901 seconds'", true),
+            ("NULL", "NULL", "now() - interval '899 seconds'", false),
+            ("now()", "now()", "now()", true),
+            ("now()", "now() - interval '1 second'", "now()", false),
+        ];
+        let mut expected = Vec::new();
+        let mut made = Vec::new();
+        for (index, (reported, lost, started, found)) in cases.into_iter().enumerate() {
+            let (channel, server, session) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+            setup.push_str(&format!(
+                "INSERT INTO channel (id, community, name, ty, sort_index)
+                     VALUES ('{channel}', '{community}', 'v', 'voice', {index});
+                 INSERT INTO voice_server
+                     (id, name, url, capacity, created_at, last_report_at, lost_at_report)
+                     VALUES ('{server}', '{server}', 'https://voice.example.org', 5, now(),
+                             {reported}, {lost});
+                 INSERT INTO voice_session (id, channel, voice_server, created_at, had_company)
+                     VALUES ('{session}', '{channel}', '{server}', {started}, true);"
+            ));
+            made.push(session);
+            if found {
+                expected.push(session);
+            }
+        }
+        conn.batch_execute(&setup).await.unwrap();
+        let mut found: Vec<Uuid> = silent_sessions(&mut conn, 900, 10_000)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|session| session.id.0)
+            .filter(|id| made.contains(id))
+            .collect();
+        found.sort();
+        expected.sort();
+        assert_eq!(found, expected);
     }
 
     /// Found lost at its last report, a server counts as silent however recent that report,
