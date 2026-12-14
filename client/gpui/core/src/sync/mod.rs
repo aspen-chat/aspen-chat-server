@@ -921,16 +921,16 @@ impl Sync {
     }
 
     fn on_ready(&self, ready: Ready) {
-        self.0
-            .client
-            .clock()
-            .note(Some(&ready.server_time.to_rfc3339()), ready.received_at_ms);
+        self.0.client.clock().note(
+            ready.server_time.map(|time| time.to_rfc3339()).as_deref(),
+            ready.received_at_ms,
+        );
         // What ends by the server's clock waited for it, or was timed by it as it stood.
         self.schedule_mute_end();
         self.schedule_chosen_presence_end();
         let build_changed = {
             let mut state = self.0.state.borrow_mut();
-            state.catching_up = true;
+            state.catching_up = ready.catch_up_follows;
             let changed = state.web_client_build != ready.web_client_build;
             state.web_client_build = ready.web_client_build.clone();
             // A new connection is attended and active only once it says so again.

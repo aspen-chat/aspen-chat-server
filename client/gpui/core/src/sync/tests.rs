@@ -299,6 +299,30 @@ fn a_bootstrap_installs_what_it_read_then_the_replay_takes_it_live() {
 }
 
 #[test]
+fn an_older_deployments_ready_goes_live_with_no_caught_up_and_no_clock() {
+    // A deployment from before `replayComplete`, `catchUpFollows`, and `serverTime` writes no
+    // `caughtUp`: waiting for one would never go live.
+    let older = json!({ "type": "ready", "userId": ME, "resumed": false }).to_string();
+    let mut h = harness(
+        |_| None,
+        vec![Connection::open(vec![Incoming::Text(older)])],
+    );
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live);
+    assert_eq!(h.asked("/api/v1/users/@me"), 1);
+    assert!(h.sync.client().clock().heard());
+}
+
+#[test]
+fn a_ready_that_promises_a_caught_up_is_not_live_until_it_comes() {
+    let mut h = harness(|_| None, vec![Connection::open(vec![ready(true, None)])]);
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Connecting);
+}
+
+#[test]
 fn a_replay_that_may_lack_events_reads_again_and_holds_what_arrives_meanwhile() {
     // The rename arrives while the second read is in flight, whose answer was read before it:
     // applied at once, the read's older name would be laid over it.
