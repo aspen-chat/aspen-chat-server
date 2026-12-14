@@ -18,7 +18,9 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
-/// The most people one `users` question may name; the rest are not asked after.
+/// The most people one `users` question may name; the rest are not asked after. The TypeScript
+/// client reads it, and [`VIEW_FONTS`] and [`THEME_TOKENS`], from `spec/plugin_view_bridge.json`,
+/// which a test holds these to.
 pub const MAX_USERS_ASKED: usize = 100;
 
 /// Where the web client serves the stylesheet naming every face the app bundles, from the root
@@ -334,6 +336,15 @@ mod tests {
 
     fn id<T: serde::de::DeserializeOwned>(text: &str) -> T {
         serde_json::from_value(json!(text)).unwrap()
+    }
+
+    #[test]
+    fn the_bridge_names_what_the_typescript_client_does() {
+        let spec: Value =
+            serde_json::from_str(include_str!("../../../../spec/plugin_view_bridge.json")).unwrap();
+        assert_eq!(spec["themeTokens"], json!(THEME_TOKENS));
+        assert_eq!(spec["maxUsersAsked"], json!(MAX_USERS_ASKED));
+        assert_eq!(spec["viewFonts"], json!(VIEW_FONTS));
     }
 
     #[test]

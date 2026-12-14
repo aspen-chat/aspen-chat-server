@@ -13,11 +13,13 @@ import { Button } from "react-aria-components";
 import { useMe, usePluginKind, useSync } from "@/api/hooks";
 import { ChannelHeader } from "@/features/channels/ChannelHeader";
 import { secondaryButtonClass } from "@/features/invites/dialog";
+import { PLUGIN_VIEW_FRAME } from "@/features/layout/frames";
 import { channelLink, messageLink, useDomain } from "@/features/messages/links";
 import { useLanguageSetting, useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 import { facesUnder, type FaceFile } from "@/theme/fontLibrary";
 import { chosenAliases } from "@/theme/fonts";
+import bridge from "../../../../../../spec/plugin_view_bridge.json";
 import { VIEW_FONTS } from "../../../viewFonts";
 
 type Kind = PluginInfo["channelTypes"][number];
@@ -85,25 +87,11 @@ export function PluginChannelScreen({
   );
 }
 
-/** The app's colours by token, as a view's bridge hands them over (`spec/plugins.md`, Views). */
-const THEME_TOKENS = [
-  "surface",
-  "surface-raised",
-  "surface-sunken",
-  "surface-hover",
-  "ink",
-  "ink-muted",
-  "ink-faint",
-  "line",
-  "accent",
-  "accent-strong",
-  "accent-soft",
-  "accent-contrast",
-  "danger",
-  "danger-soft",
-  "online",
-  "away",
-] as const;
+/**
+ * The app's colours by token, as a view's bridge hands them over (`spec/plugins.md`, Views), the
+ * same in both clients (`spec/plugin_view_bridge.json`).
+ */
+const THEME_TOKENS = bridge.themeTokens;
 
 interface BridgeTheme {
   colors: Record<string, string>;
@@ -219,7 +207,7 @@ function useBridgeTheme(apiBase: string): BridgeTheme {
 }
 
 /** The most people one `users` question may name. */
-const MAX_USERS_ASKED = 100;
+const MAX_USERS_ASKED = bridge.maxUsersAsked;
 
 const isString = (value: unknown): value is string => typeof value === "string";
 
@@ -421,8 +409,7 @@ function PluginView({
       ref={frame}
       src={src}
       title={format(m.plugins.viewTitle, { channel: channel.name, plugin: plugin.name })}
-      sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
-      referrerPolicy="no-referrer"
+      {...PLUGIN_VIEW_FRAME}
       onLoad={() => {
         closePort();
         if (loaded.current === frameKey) {
