@@ -100,6 +100,9 @@ same commit, as with comments.
   permissions, building and signing it, the base app, and the desktop entry.
 - [`fonts.md`](docs/architecture/fonts.md): Inclusive Sans and Intel One Mono, the bundled Noto
   fallbacks and their regional Han order, emoji, and the user's own fonts.
+- [`gpui-client.md`](docs/architecture/gpui-client.md): the GPUI client in `gpui/`: its crates, what
+  it shares with the TypeScript client (the server's types, the catalogue, the palettes, the fonts,
+  and the vectors in `spec/`), and its forks.
 - [`icons.md`](docs/architecture/icons.md): the app's icons drawn from one mark by
   `scripts/export_icons.py`, and the icons inside the app.
 - [`ios-app.md`](docs/architecture/ios-app.md): the iOS project and its UI tests.
@@ -400,6 +403,46 @@ holds it in full, with the mechanisms behind it, under the heading linked.
 - A switch or table over a generated union names every member (`Record<Union, …>`, or a `default`
   that is `satisfies never`) and says what a value this build's types lack shows as, since a newer
   deployment may send one (`kindActions`, `channelGlyphKind`).
+
+## The GPUI client
+
+`gpui/` is a second client, written in Rust on GPUI, and a Cargo workspace of its own: it is not in
+the root workspace, so its commands run from `client/gpui`, and it builds with the toolchain
+`gpui/rust-toolchain.toml` pins. [The GPUI client](docs/architecture/gpui-client.md) describes its
+crates and what it shares with the TypeScript client. The root `AGENTS.md` applies to it as to the
+servers; the rules above that name React, Tailwind, or a browser API are the TypeScript client's.
+
+- **It reads files outside its workspace.** `aspen_client_api` is generated from `openapi.yaml` at
+  the repository root, so it builds only once `pnpm codegen:regen` (or `codegen`) has written the
+  schemas; `aspen_client_core` reads the catalogue in `packages/app/src/i18n/locales/`, `aspen_gpui`
+  the palettes in `packages/app/src/styles.css`, and its font test the Fontsource packages
+  `pnpm install` lays out. A change to any of them is a change to the GPUI client too.
+- **Shared behaviour is held by vectors.** A change to what the store keeps, how a message's
+  Markdown reads, or where a spoiler is changes the vector file in `spec/` (`spec/store/`,
+  `spec/markup/`, `spec/spoiler_vectors.json`) and both clients in the same commit.
+- **Its checks**, run from `client/gpui`, as CI's `gpui-client` job runs them:
+
+  ```sh
+  cargo fmt --all --check
+  cargo clippy --workspace --all-targets -- -D warnings
+  cargo clippy --target wasm32-unknown-unknown --workspace --exclude aspen-desktop -- -D warnings
+  cargo test --workspace
+  ```
+
+  The web build is linted without its tests, whose dependencies do not build for
+  `wasm32-unknown-unknown`, and without `aspen-desktop`, which is native alone. On Linux, GPUI needs
+  fontconfig, FreeType, and xkbcommon's development files (with its X11 half).
+
+- **The forks** in `gpui/forks/` are workspaces of their own, so `cargo test --workspace` does not
+  run their tests; run them from each fork's directory as `gpui/forks/README.md` says, with the
+  client's `Cargo.lock` copied in, whenever a fork changes. A fork changes as little as it can and
+  marks each change `Aspen fork:`.
+- **The screens driver.** `cargo run -p aspen_gpui --example screens -- <origin> <directory>`
+  registers two accounts on the deployment at `<origin>`, seeds a community between them, and saves
+  each screen it drives as a PNG, drawn by GPUI's offscreen renderer with no window. The deployment
+  must allow registration without an invite: a development deployment of your own, on ports of its
+  own (`http://127.0.0.1:<port>`). `--example register -- <origin>` seeds the same and prints the
+  account's name, for a driver outside Rust (the web build in a browser) to sign in with.
 
 ## Verification before handing work back
 

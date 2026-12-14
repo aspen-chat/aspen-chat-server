@@ -30,7 +30,8 @@ explicit direction.
 | `voice_server/`, `voice_media/`, `voice_protocol/`                  | The voice server, its media threads, and what it and the API server agree on                                                               |
 | `voice_client/`                                                     | The mobile call engine the iOS and Android apps run                                                                                        |
 | `bus/`, `limits/`, `metrics/`, `sockets/`, `tls/`, `config_values/` | Crates both servers share                                                                                                                  |
-| `client/`                                                           | Every client app, one pnpm workspace; see `client/AGENTS.md`                                                                               |
+| `client/`                                                           | The TypeScript client and its apps, one pnpm workspace; see `client/AGENTS.md`                                                             |
+| `client/gpui/`                                                      | The GPUI client, written in Rust, a Cargo workspace of its own; see `client/AGENTS.md`                                                     |
 | `plugins/`                                                          | The example plugins, each a workspace of its own                                                                                           |
 | `bench/`, `bench_protocol/`                                         | `aspen-bench`, the load test ([`bench/README.md`](bench/README.md))                                                                        |
 | `spec/`                                                             | What other programs must agree with: the federation and push protocols, the plugin interface, and the vector files both sides' tests run   |
@@ -896,8 +897,9 @@ whether a layout takes longer strings, and `ar-XB` sets each word right to left,
 right-to-left layout. The client has the same two (`client/packages/app/src/i18n/pseudo.ts`), and
 both pass `spec/pseudo_locale_vectors.json`. What a notification or an email digest hides as a
 spoiler is likewise what the client renders as one: both are written out by
-`app::message::notification::written_out`, and `notification::spoilers` and the client's
-`remarkSpoilers.ts` both pass `spec/spoiler_vectors.json`.
+`app::message::notification::written_out`, and `notification::spoilers`, the client's
+`remarkSpoilers.ts`, and the GPUI client's reading of a message (`client/gpui/markup`, whose
+`tests/vectors.rs` runs them) all pass `spec/spoiler_vectors.json`.
 
 ### Rules
 
