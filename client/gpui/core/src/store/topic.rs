@@ -179,4 +179,6 @@ pub(crate) enum Touched {
     Member(CommunityId, UserId),
     /// A channel's read state.
     Read(ChannelId),
+    /// A poll, and the caller's votes and write-ins on it.
+    Poll(PollId),
 }

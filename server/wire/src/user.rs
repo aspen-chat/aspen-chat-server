@@ -73,5 +73,16 @@ pub enum PresenceOverride {
 
 crate::wire_name_traits!(PresenceOverride);
 
+/// The status the user shows, to themself, while connected with an override in force.
+impl From<PresenceOverride> for UserOnlineStatus {
+    fn from(chosen: PresenceOverride) -> Self {
+        match chosen {
+            PresenceOverride::Invisible => UserOnlineStatus::Invisible,
+            PresenceOverride::Away => UserOnlineStatus::Away,
+            PresenceOverride::DoNotDisturb => UserOnlineStatus::DoNotDisturb,
+        }
+    }
+}
+
 #[cfg(feature = "database")]
 crate::text_sql_traits!(PresenceOverride);

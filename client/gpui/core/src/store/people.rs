@@ -354,8 +354,9 @@ impl RecordStore {
     }
 
     /// Everyone a record the store holds names, whom what shows that record reads: the caller,
-    /// the members sampled, the authors of messages and whoever they tag or name, those
-    /// reacting, owning a community, in a DM, blocked, and the caller's bots.
+    /// the members sampled, the authors of messages (those warnings are about among them) and
+    /// whoever they tag or name, those reacting or typing, owning a community or making a poll,
+    /// in a DM, blocked, and the caller's bots.
     fn named_users(&self) -> HashSet<UserId> {
         let mut named: HashSet<UserId> = self.blocked.iter().copied().collect();
         let from_message = |named: &mut HashSet<UserId>, message: &Message| {
@@ -370,16 +371,25 @@ impl RecordStore {
         for message in self.messages.values() {
             from_message(&mut named, message);
         }
+        for kept in self.warned.values() {
+            from_message(&mut named, &kept.message);
+        }
         for reactions in self.reactions.values() {
             for summary in reactions.values() {
                 named.extend(summary.users.iter().copied());
             }
+        }
+        for typing in self.typing.values() {
+            named.extend(typing.keys().copied());
         }
         for community in self.communities.values() {
             named.extend(community.owner);
         }
         for channel in self.channels.values() {
             named.extend(channel.recipients.iter().copied());
+        }
+        for poll in self.polls.values() {
+            named.insert(poll.created_by);
         }
         for user in self.users.values() {
             if self.owned_bot(user) {

@@ -1,0 +1,830 @@
+{
+  "cases": [
+    {
+      "name": "a held message a request answered is kept unless the stream told of it first",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "putHeldMessage": {
+            "message": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+              }
+            }
+          }
+        },
+        {"expectTouched": [{"held": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {
+            "query": "heldMessages",
+            "args": [{"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}],
+            "has": [
+              {
+                "message": {"id": "4e4e4e4e-4e4e-74e4-84e4-000000000001", "waiting": "preview"},
+                "failure": null,
+                "startsThreadOf": null
+              }
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "heldMessage",
+            "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000001"],
+            "has": {"message": {"content": "held"}}
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "heldMessageChanged",
+            "held": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000002",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                "waiting": "mana"
+              }
+            }
+          }
+        },
+        {
+          "putHeldMessage": {
+            "message": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000002",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+              }
+            }
+          }
+        },
+        {"expectTouched": []},
+        {
+          "expect": {
+            "query": "heldMessage",
+            "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000002"],
+            "has": {"message": {"waiting": "mana"}}
+          }
+        },
+        {
+          "expect": {
+            "query": "heldMessages",
+            "args": [{"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}],
+            "has": [
+              {"message": {"id": "4e4e4e4e-4e4e-74e4-84e4-000000000001"}},
+              {"message": {"id": "4e4e4e4e-4e4e-74e4-84e4-000000000002"}}
+            ]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "heldMessagePosted",
+            "held": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "message": "01900000-0000-7000-8000-000000000001"
+          }
+        },
+        {"expectTouched": [{"held": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {"query": "heldMessage", "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000001"], "is": null}
+        },
+        {
+          "putHeldMessage": {
+            "message": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+              }
+            }
+          }
+        },
+        {
+          "expect": {"query": "heldMessage", "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000001"], "is": null}
+        },
+        {
+          "event": {
+            "serverEvent": "heldMessageChanged",
+            "held": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                "waiting": "mana"
+              }
+            }
+          }
+        },
+        {
+          "expect": {"query": "heldMessage", "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000001"], "is": null}
+        }
+      ]
+    },
+    {
+      "name": "a held message dropped is kept with why, until the caller lets it go",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "putHeldMessage": {
+            "message": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+              }
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "heldMessageFailed",
+            "held": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "detail": "Too big."
+          }
+        },
+        {"expectTouched": [{"held": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {
+            "query": "heldMessage",
+            "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000001"],
+            "has": {"failure": "Too big."}
+          }
+        },
+        {
+          "putHeldMessage": {
+            "message": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000002",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+              }
+            }
+          }
+        },
+        {
+          "replaceHeldMessages": {
+            "messages": [
+              {
+                "$heldMessage": {
+                  "id": "4e4e4e4e-4e4e-74e4-84e4-000000000003",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "heldMessages",
+            "args": [{"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}],
+            "has": [
+              {"message": {"id": "4e4e4e4e-4e4e-74e4-84e4-000000000001"}, "failure": "Too big."},
+              {"message": {"id": "4e4e4e4e-4e4e-74e4-84e4-000000000003"}, "failure": null}
+            ]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "heldMessageChanged",
+            "held": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                "waiting": "mana"
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "heldMessage",
+            "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000001"],
+            "has": {"message": {"waiting": "preview"}}
+          }
+        },
+        {"forgetHeldMessage": {"id": "4e4e4e4e-4e4e-74e4-84e4-000000000001"}},
+        {"expectTouched": [{"held": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {"query": "heldMessage", "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000001"], "is": null}
+        },
+        {"forgetHeldMessage": {"id": "4e4e4e4e-4e4e-74e4-84e4-000000000001"}},
+        {"expectTouched": []},
+        {
+          "event": {
+            "serverEvent": "heldMessageCancelled",
+            "held": "4e4e4e4e-4e4e-74e4-84e4-000000000003",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+          }
+        },
+        {
+          "expect": {
+            "query": "heldMessages",
+            "args": [{"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}],
+            "is": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a dropped first reply whose thread went with it waits on the message the thread started from",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "ty": "thread",
+                    "parentChannel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "starterMessage": "01900000-0000-7000-8000-000000000001",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "putHeldMessage": {
+            "message": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"
+              }
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "heldMessageFailed",
+            "held": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+            "detail": "Gone."
+          }
+        },
+        {
+          "event": {"serverEvent": "channel", "type": "delete", "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"}
+        },
+        {
+          "expect": {
+            "query": "heldMessages",
+            "args": [{"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"}],
+            "is": []
+          }
+        },
+        {
+          "expect": {
+            "query": "heldMessages",
+            "args": [{"threadOf": "01900000-0000-7000-8000-000000000001"}],
+            "has": [
+              {
+                "message": {
+                  "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"
+                },
+                "failure": "Gone.",
+                "startsThreadOf": "01900000-0000-7000-8000-000000000001"
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "heldMessageChanged",
+            "held": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                "content": "changed"
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "heldMessage",
+            "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000001"],
+            "has": {"startsThreadOf": "01900000-0000-7000-8000-000000000001"}
+          }
+        }
+      ]
+    },
+    {
+      "name": "an edit waiting for mana goes with the message it edits",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "heldMessageChanged",
+            "held": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                "waiting": "mana",
+                "kind": "edit",
+                "target": "01900000-0000-7000-8000-000000000001"
+              }
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "heldMessageChanged",
+            "held": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000002",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                "waiting": "mana"
+              }
+            }
+          }
+        },
+        {
+          "event": {"serverEvent": "message", "type": "delete", "id": "01900000-0000-7000-8000-000000000001"}
+        },
+        {
+          "expect": {"query": "heldMessage", "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000001"], "is": null}
+        },
+        {
+          "expect": {
+            "query": "heldMessage",
+            "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000002"],
+            "has": {"message": {"id": "4e4e4e4e-4e4e-74e4-84e4-000000000002"}}
+          }
+        },
+        {
+          "putHeldMessage": {
+            "message": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+              }
+            }
+          }
+        },
+        {
+          "expect": {"query": "heldMessage", "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000001"], "is": null}
+        }
+      ]
+    },
+    {
+      "name": "a held message's files stay held while it names them",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "ingest": {
+            "included": {"attachments": [{"$attachment": {"id": "abababab-abab-7bab-8bab-000000000001"}}]}
+          }
+        },
+        {
+          "putHeldMessage": {
+            "message": {
+              "$heldMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                "attachments": ["abababab-abab-7bab-8bab-000000000001"]
+              }
+            }
+          }
+        },
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "attachment",
+            "args": ["abababab-abab-7bab-8bab-000000000001"],
+            "has": {"id": "abababab-abab-7bab-8bab-000000000001"}
+          }
+        }
+      ]
+    },
+    {
+      "name": "scheduled messages are listed soonest due first, and follow the stream",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "replaceScheduledMessages": {
+            "scheduled": [
+              {
+                "$scheduledMessage": {
+                  "id": "4e4e4e4e-4e4e-74e4-84e4-000000000003",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "sendAt": "2026-01-03T00:00:00Z"
+                }
+              },
+              {
+                "$scheduledMessage": {
+                  "id": "4e4e4e4e-4e4e-74e4-84e4-000000000002",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "sendAt": "2026-01-02T00:00:00Z"
+                }
+              },
+              {
+                "$scheduledMessage": {
+                  "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "sendAt": "2026-01-03T00:00:00Z"
+                }
+              }
+            ]
+          }
+        },
+        {"expectTouched": [{"scheduled": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {
+            "query": "scheduledMessages",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": [
+              {"id": "4e4e4e4e-4e4e-74e4-84e4-000000000002"},
+              {"id": "4e4e4e4e-4e4e-74e4-84e4-000000000001"},
+              {"id": "4e4e4e4e-4e4e-74e4-84e4-000000000003"}
+            ]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "scheduledMessageChanged",
+            "scheduled": {
+              "$scheduledMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000002",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                "sendAt": "2026-01-02T00:00:00Z"
+              }
+            }
+          }
+        },
+        {
+          "expectTouched": [
+            {"scheduled": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"},
+            {"scheduled": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"}
+          ]
+        },
+        {
+          "expect": {
+            "query": "scheduledMessages",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "has": [{"id": "4e4e4e4e-4e4e-74e4-84e4-000000000002"}]
+          }
+        },
+        {
+          "expect": {
+            "query": "scheduledMessage",
+            "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000002"],
+            "has": {"channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"}
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "heldMessageFailed",
+            "held": "4e4e4e4e-4e4e-74e4-84e4-000000000003",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "detail": "Too late."
+          }
+        },
+        {
+          "expect": {
+            "query": "scheduledMessage",
+            "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000003"],
+            "is": null
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "heldMessagePosted",
+            "held": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "message": "01900000-0000-7000-8000-000000000001"
+          }
+        },
+        {
+          "expect": {"query": "scheduledMessages", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "is": []}
+        },
+        {
+          "fillScheduledMessage": {
+            "scheduled": {
+              "$scheduledMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+              }
+            }
+          }
+        },
+        {"expectTouched": []},
+        {
+          "expect": {
+            "query": "scheduledMessage",
+            "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000001"],
+            "is": null
+          }
+        },
+        {
+          "fillScheduledMessage": {
+            "scheduled": {
+              "$scheduledMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000002",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                "content": "answered"
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "scheduledMessage",
+            "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000002"],
+            "has": {"content": "later"}
+          }
+        },
+        {
+          "fillScheduledMessage": {
+            "scheduled": {
+              "$scheduledMessage": {
+                "id": "4e4e4e4e-4e4e-74e4-84e4-000000000004",
+                "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"
+              }
+            }
+          }
+        },
+        {"expectTouched": [{"scheduled": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {
+            "query": "scheduledMessage",
+            "args": ["4e4e4e4e-4e4e-74e4-84e4-000000000004"],
+            "has": {"id": "4e4e4e4e-4e4e-74e4-84e4-000000000004"}
+          }
+        },
+        {"forgetScheduledMessage": {"id": "4e4e4e4e-4e4e-74e4-84e4-000000000004"}},
+        {"expectTouched": [{"scheduled": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {"replaceScheduledMessages": {"scheduled": []}},
+        {
+          "expect": {"query": "scheduledMessages", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": []}
+        }
+      ]
+    }
+  ]
+}

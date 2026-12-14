@@ -1,0 +1,1144 @@
+{
+  "cases": [
+    {
+      "name": "presence a read found is installed but for anyone the stream told of since",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ],
+              "users": [
+                {"$user": {"id": "11111111-1111-7111-8111-000000000002", "name": "user2"}},
+                {"$user": {"id": "11111111-1111-7111-8111-000000000003", "name": "user3"}}
+              ]
+            }
+          }
+        },
+        {"now": 1000},
+        {
+          "noteStatuses": {"statuses": [{"id": "11111111-1111-7111-8111-000000000002", "onlineStatus": "away"}]}
+        },
+        {"expectTouched": [{"user": "11111111-1111-7111-8111-000000000002"}]},
+        {
+          "expect": {
+            "query": "user",
+            "args": ["11111111-1111-7111-8111-000000000002"],
+            "has": {"onlineStatus": "away"}
+          }
+        },
+        {
+          "applyStatuses": {
+            "since": 500,
+            "statuses": [
+              {"id": "11111111-1111-7111-8111-000000000002", "onlineStatus": "offline"},
+              {"id": "11111111-1111-7111-8111-000000000003", "onlineStatus": "doNotDisturb"}
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "user",
+            "args": ["11111111-1111-7111-8111-000000000002"],
+            "has": {"onlineStatus": "away"}
+          }
+        },
+        {
+          "expect": {
+            "query": "user",
+            "args": ["11111111-1111-7111-8111-000000000003"],
+            "has": {"onlineStatus": "doNotDisturb"}
+          }
+        },
+        {
+          "applyStatuses": {
+            "since": 1500,
+            "statuses": [{"id": "11111111-1111-7111-8111-000000000002", "onlineStatus": "offline"}]
+          }
+        },
+        {
+          "expect": {
+            "query": "user",
+            "args": ["11111111-1111-7111-8111-000000000002"],
+            "has": {"onlineStatus": "offline"}
+          }
+        },
+        {
+          "applyStatuses": {"statuses": [{"id": "11111111-1111-7111-8111-000000000009", "onlineStatus": "online"}]}
+        },
+        {"expect": {"query": "user", "args": ["11111111-1111-7111-8111-000000000009"], "is": null}}
+      ]
+    },
+    {
+      "name": "presence the stream tells again unchanged touches nothing shown",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ],
+              "users": [{"$user": {"id": "11111111-1111-7111-8111-000000000002", "name": "user2"}}]
+            }
+          }
+        },
+        {
+          "noteStatuses": {"statuses": [{"id": "11111111-1111-7111-8111-000000000002", "onlineStatus": "online"}]}
+        },
+        {"expectTouched": []},
+        {
+          "expect": {
+            "query": "user",
+            "args": ["11111111-1111-7111-8111-000000000002"],
+            "has": {"onlineStatus": "online"}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a chosen presence shows at once as the caller's own status, and ends when its time is up",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"expect": {"query": "chosenPresence", "is": null}},
+        {"expect": {"query": "chosenPresenceEnd", "is": null}},
+        {
+          "setChosenPresence": {"chosen": {"presenceOverride": "doNotDisturb", "until": "2026-01-02T00:00:00Z"}}
+        },
+        {
+          "expect": {
+            "query": "chosenPresence",
+            "is": {"presenceOverride": "doNotDisturb", "until": "2026-01-02T00:00:00Z"}
+          }
+        },
+        {"expect": {"query": "doNotDisturb", "is": true}},
+        {"expect": {"query": "chosenPresenceEnd", "is": 1767312000000}},
+        {"expect": {"query": "me", "has": {"onlineStatus": "doNotDisturb"}}},
+        {"expireChosenPresence": {"now": 1767311999999}},
+        {"expectTouched": []},
+        {"expect": {"query": "doNotDisturb", "is": true}},
+        {"expireChosenPresence": {"now": 1767312000000}},
+        {"expectTouched": ["presence"]},
+        {"expect": {"query": "chosenPresence", "is": null}},
+        {"expect": {"query": "doNotDisturb", "is": false}},
+        {"expect": {"query": "me", "has": {"onlineStatus": "doNotDisturb"}}}
+      ]
+    },
+    {
+      "name": "a presence override chosen on another device is followed, and so is its end",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "event": {"serverEvent": "presenceOverrideChanged", "presenceOverride": "away", "until": null}
+        },
+        {"expect": {"query": "chosenPresence", "is": {"presenceOverride": "away", "until": null}}},
+        {"expect": {"query": "chosenPresenceEnd", "is": null}},
+        {"expect": {"query": "doNotDisturb", "is": false}},
+        {"expect": {"query": "me", "has": {"onlineStatus": "away"}}},
+        {"expireChosenPresence": {"now": 1767398400000}},
+        {"expect": {"query": "chosenPresence", "has": {"presenceOverride": "away"}}},
+        {
+          "event": {
+            "serverEvent": "presenceOverrideChanged",
+            "presenceOverride": "invisible",
+            "until": "2026-01-02T00:00:00Z"
+          }
+        },
+        {"expect": {"query": "me", "has": {"onlineStatus": "invisible"}}},
+        {
+          "event": {"serverEvent": "presenceOverrideChanged", "presenceOverride": null, "until": null}
+        },
+        {
+          "expectTouched": [
+            "presence",
+            {"user": "11111111-1111-7111-8111-000000000001"},
+            "me",
+            {"members": "cccccccc-cccc-7ccc-8ccc-000000000001"},
+            "people"
+          ]
+        },
+        {"expect": {"query": "chosenPresence", "is": null}},
+        {"expect": {"query": "me", "has": {"onlineStatus": "online"}}}
+      ]
+    },
+    {
+      "name": "who is typing is listed in the order they began, without the caller or anyone silenced",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ],
+              "users": [
+                {"$user": {"id": "11111111-1111-7111-8111-000000000002", "name": "user2"}},
+                {"$user": {"id": "11111111-1111-7111-8111-000000000003", "name": "user3"}},
+                {"$user": {"id": "11111111-1111-7111-8111-000000000004", "name": "user4"}}
+              ]
+            }
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000003",
+            "until": 5000
+          }
+        },
+        {"expectTouched": [{"typing": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "until": 5000
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000001",
+            "until": 5000
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000004",
+            "until": 5000
+          }
+        },
+        {
+          "expect": {
+            "query": "typers",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": [
+              "11111111-1111-7111-8111-000000000003",
+              "11111111-1111-7111-8111-000000000002",
+              "11111111-1111-7111-8111-000000000004"
+            ]
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000003",
+            "until": 8000
+          }
+        },
+        {
+          "expect": {
+            "query": "typers",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": [
+              "11111111-1111-7111-8111-000000000003",
+              "11111111-1111-7111-8111-000000000002",
+              "11111111-1111-7111-8111-000000000004"
+            ]
+          }
+        },
+        {"setBlocked": {"user": "11111111-1111-7111-8111-000000000004", "blocked": true}},
+        {
+          "expect": {
+            "query": "typers",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": ["11111111-1111-7111-8111-000000000003", "11111111-1111-7111-8111-000000000002"]
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "until": null
+          }
+        },
+        {"expectTouched": [{"typing": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {
+            "query": "typers",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": ["11111111-1111-7111-8111-000000000003"]
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "until": null
+          }
+        },
+        {"expectTouched": []},
+        {"expect": {"query": "typers", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": []}}
+      ]
+    },
+    {
+      "name": "silencing someone tells every channel anyone types in",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ],
+              "users": [
+                {"$user": {"id": "11111111-1111-7111-8111-000000000002", "name": "user2"}},
+                {"$user": {"id": "11111111-1111-7111-8111-000000000003", "name": "user3"}}
+              ]
+            }
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "until": 5000
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+            "user": "11111111-1111-7111-8111-000000000003",
+            "until": 5000
+          }
+        },
+        {"replaceBlocks": {"users": ["11111111-1111-7111-8111-000000000003"]}},
+        {
+          "expectTouched": [
+            {"block": "11111111-1111-7111-8111-000000000003"},
+            "blocks",
+            "silenced",
+            {"typing": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"},
+            {"typing": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"}
+          ]
+        },
+        {"expect": {"query": "typers", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": []}}
+      ]
+    },
+    {
+      "name": "typing runs out at its time",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ],
+              "users": [
+                {"$user": {"id": "11111111-1111-7111-8111-000000000002", "name": "user2"}},
+                {"$user": {"id": "11111111-1111-7111-8111-000000000003", "name": "user3"}}
+              ]
+            }
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "until": 1000
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+            "user": "11111111-1111-7111-8111-000000000003",
+            "until": 3000
+          }
+        },
+        {"expireTyping": {"now": 999}},
+        {"expectTouched": []},
+        {
+          "expect": {
+            "query": "typers",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": ["11111111-1111-7111-8111-000000000002"]
+          }
+        },
+        {"expireTyping": {"now": 1000}},
+        {"expectTouched": [{"typing": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {"expect": {"query": "typers", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "is": []}},
+        {
+          "expect": {
+            "query": "typers",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"],
+            "is": ["11111111-1111-7111-8111-000000000003"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a message from someone typing ends their typing",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ],
+              "users": [
+                {"$user": {"id": "11111111-1111-7111-8111-000000000002", "name": "user2"}},
+                {"$user": {"id": "11111111-1111-7111-8111-000000000003", "name": "user3"}}
+              ]
+            }
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "until": 5000
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000003",
+            "until": 5000
+          }
+        },
+        {
+          "event": {
+            "$message": {
+              "id": "01900000-0000-7000-8000-000000000002",
+              "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+              "author": "11111111-1111-7111-8111-000000000002",
+              "serverEvent": "message",
+              "type": "create"
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "typers",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": ["11111111-1111-7111-8111-000000000003"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "typing is forgotten everywhere with the connection that told of it",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                },
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+                    "name": "channel2",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ],
+              "users": [
+                {"$user": {"id": "11111111-1111-7111-8111-000000000002", "name": "user2"}},
+                {"$user": {"id": "11111111-1111-7111-8111-000000000003", "name": "user3"}}
+              ]
+            }
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "user": "11111111-1111-7111-8111-000000000002",
+            "until": 5000
+          }
+        },
+        {
+          "noteTyping": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002",
+            "user": "11111111-1111-7111-8111-000000000003",
+            "until": 5000
+          }
+        },
+        {"forgetTyping": {}},
+        {
+          "expectTouched": [
+            {"typing": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"},
+            {"typing": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"}
+          ]
+        },
+        {"expect": {"query": "typers", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "is": []}},
+        {"expect": {"query": "typers", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": []}}
+      ]
+    },
+    {
+      "name": "a channel's mana is shown until it is full again",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "noteMana": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "mana": {"$mana": {"level": 0, "max": 10, "recharge": 1, "at": 0, "serverAt": 100}}
+          }
+        },
+        {"expectTouched": [{"mana": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {
+            "query": "mana",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "is": {"level": 0, "max": 10, "recharge": 1, "at": 0, "serverAt": 100, "queued": false}
+          }
+        },
+        {"now": 9999},
+        {
+          "expect": {"query": "mana", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "has": {"level": 0}}
+        },
+        {"now": 10000},
+        {"expect": {"query": "mana", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "is": null}},
+        {"expect": {"query": "mana", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": null}}
+      ]
+    },
+    {
+      "name": "a mana frame older than the one held is dropped, and one as old is kept",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "noteMana": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "mana": {"$mana": {"level": 1000, "serverAt": 100}}
+          }
+        },
+        {
+          "noteMana": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "mana": {"$mana": {"level": 5000, "serverAt": 99}}
+          }
+        },
+        {"expectTouched": []},
+        {
+          "expect": {
+            "query": "mana",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {"level": 1000}
+          }
+        },
+        {
+          "noteMana": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "mana": {"$mana": {"level": 2000, "serverAt": 100, "queued": true}}
+          }
+        },
+        {
+          "expect": {
+            "query": "mana",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {"level": 2000, "queued": true}
+          }
+        }
+      ]
+    },
+    {
+      "name": "a channel that earns no mana back stays short of full",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "noteMana": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "mana": {"$mana": {"level": 0, "recharge": 0}}
+          }
+        },
+        {"now": 1767398400000},
+        {
+          "expect": {
+            "query": "mana",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"],
+            "has": {"recharge": 0}
+          }
+        }
+      ]
+    },
+    {
+      "name": "mana is kept for the channels told of last, and forgotten with the connection",
+      "steps": [
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001", "mana": {"$mana": {"serverAt": 1}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002", "mana": {"$mana": {"serverAt": 2}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000003", "mana": {"$mana": {"serverAt": 3}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000004", "mana": {"$mana": {"serverAt": 4}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000005", "mana": {"$mana": {"serverAt": 5}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000006", "mana": {"$mana": {"serverAt": 6}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000007", "mana": {"$mana": {"serverAt": 7}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000008", "mana": {"$mana": {"serverAt": 8}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000009", "mana": {"$mana": {"serverAt": 9}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000a", "mana": {"$mana": {"serverAt": 10}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000b", "mana": {"$mana": {"serverAt": 11}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000c", "mana": {"$mana": {"serverAt": 12}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000d", "mana": {"$mana": {"serverAt": 13}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000e", "mana": {"$mana": {"serverAt": 14}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-00000000000f", "mana": {"$mana": {"serverAt": 15}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000010", "mana": {"$mana": {"serverAt": 16}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000011", "mana": {"$mana": {"serverAt": 17}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000012", "mana": {"$mana": {"serverAt": 18}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000013", "mana": {"$mana": {"serverAt": 19}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000014", "mana": {"$mana": {"serverAt": 20}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000015", "mana": {"$mana": {"serverAt": 21}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000016", "mana": {"$mana": {"serverAt": 22}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000017", "mana": {"$mana": {"serverAt": 23}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000018", "mana": {"$mana": {"serverAt": 24}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000019", "mana": {"$mana": {"serverAt": 25}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-00000000001a", "mana": {"$mana": {"serverAt": 26}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-00000000001b", "mana": {"$mana": {"serverAt": 27}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-00000000001c", "mana": {"$mana": {"serverAt": 28}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-00000000001d", "mana": {"$mana": {"serverAt": 29}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-00000000001e", "mana": {"$mana": {"serverAt": 30}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-00000000001f", "mana": {"$mana": {"serverAt": 31}}}
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000020", "mana": {"$mana": {"serverAt": 32}}}
+        },
+        {
+          "noteMana": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "mana": {"$mana": {"level": 500, "serverAt": 40}}
+          }
+        },
+        {
+          "noteMana": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000021", "mana": {"$mana": {"serverAt": 33}}}
+        },
+        {
+          "expectTouched": [
+            {"mana": "aaaaaaaa-aaaa-7aaa-8aaa-000000000002"},
+            {"mana": "aaaaaaaa-aaaa-7aaa-8aaa-000000000021"}
+          ]
+        },
+        {"expect": {"query": "mana", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000002"], "is": null}},
+        {
+          "expect": {"query": "mana", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "has": {"level": 500}}
+        },
+        {
+          "expect": {
+            "query": "mana",
+            "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000003"],
+            "has": {"serverAt": 3}
+          }
+        },
+        {"forgetMana": {}},
+        {"expect": {"query": "mana", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "is": null}},
+        {"expect": {"query": "mana", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000021"], "is": null}}
+      ]
+    },
+    {
+      "name": "a channel's online count read before the stream told one is passed over",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {"query": "channelOnline", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "is": null}
+        },
+        {
+          "setChannelOnline": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001", "online": 5, "since": 100}
+        },
+        {"expectTouched": [{"channelOnline": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001"}]},
+        {
+          "expect": {"query": "channelOnline", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "is": 5}
+        },
+        {
+          "noteChannelOnline": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001", "online": 7, "at": 200}
+        },
+        {
+          "setChannelOnline": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001", "online": 3, "since": 150}
+        },
+        {"expectTouched": []},
+        {
+          "expect": {"query": "channelOnline", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "is": 7}
+        },
+        {
+          "setChannelOnline": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001", "online": 4, "since": 200}
+        },
+        {
+          "expect": {"query": "channelOnline", "args": ["aaaaaaaa-aaaa-7aaa-8aaa-000000000001"], "is": 4}
+        },
+        {
+          "noteChannelOnline": {"channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001", "online": 4, "at": 300}
+        },
+        {"expectTouched": []}
+      ]
+    }
+  ]
+}

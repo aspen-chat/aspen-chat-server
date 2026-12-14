@@ -21,27 +21,40 @@ mod access;
 mod channels;
 mod communities;
 mod events;
+mod held;
 mod ingest;
+mod kept;
+mod live;
 mod messages;
 mod people;
+mod polls;
 mod reads;
 mod recency;
 mod topic;
 
 pub use access::{CommunityAccess, DM_MODERATION, DM_PERMISSIONS, DM_READ_ONLY};
+pub use held::{HeldEntry, HeldPlace, held_in_place};
+pub use kept::FrequentEmojiEntry;
+pub use live::ChosenPresence;
 pub use messages::{EmojiReactions, MessageWindow, Reactions};
+pub use polls::Options;
 pub use reads::MuteInForce;
 pub use topic::{Missing, Topic};
 
-use aspen_client_api::{CategoryMute, ChannelMute, ReadState};
+use crate::mana::ChannelMana;
+use aspen_client_api::{
+    CategoryMute, ChannelMute, Icon, LinkedMessage, ReadState, ReviewedMessage,
+};
 use aspen_wire::deployment::DeploymentPermission;
+use aspen_wire::held::ScheduledMessage;
 use aspen_wire::message_enum::{
     Attachment, Category, CategoryOverride, Channel, ChannelOverride, Community, CustomEmoji,
-    Message, Role, User,
+    Message, Poll, Role, User,
 };
 use aspen_wire::notification_setting::NotificationLevel;
 use aspen_wire::{
-    AttachmentId, CategoryId, ChannelId, CommunityId, CustomEmojiId, MessageId, RoleId, UserId,
+    AttachmentId, CategoryId, ChannelId, CommunityId, CustomEmojiId, HeldMessageId, IconId,
+    MessageId, PollId, RoleId, SavedMessageId, UserId,
 };
 use indexmap::{IndexMap, IndexSet};
 use recency::Recency;
@@ -97,8 +110,9 @@ pub const THREADS_KEPT_MAX: usize = 1_000;
 /// Where a pass letting threads go past `THREADS_KEPT_MAX` stops, as `USERS_KEPT_AFTER_TRIM`.
 const THREADS_KEPT_AFTER_TRIM: usize = 900;
 /// The most kept of each kind of record read one at a time and named by nothing else: refusals
-/// (`mark_missing`) and channels removed. Past it the oldest go, but none something shows; what
-/// is let go is read again when shown.
+/// (`mark_missing`), what links find, icons, the messages warnings are about, channels removed,
+/// and held messages settled. Past it the oldest go, but none something shows; what is let go is
+/// read again when shown, or, for what guards a read in flight, long outlived the read.
 pub const ONE_AT_A_TIME_KEPT_MAX: usize = 1_000;
 /// How long the store remembers when an event last changed each record, and when it deleted
 /// each message, for judging reads: longer than any request stays in flight (the server answers
@@ -114,6 +128,8 @@ pub const TOUCHES_MAX: usize = 20_000;
 pub const REACTION_SUMMARY_USERS: usize = 4;
 /// How many arrivals `arrived_at`, and departures `departed_at`, remember.
 const MAX_ARRIVALS: usize = 200;
+/// The most channels whose mana the store keeps: those viewed lately while busy.
+const MANA_KEPT: usize = 32;
 
 /// The store's clock, in milliseconds since the epoch: when an event changed a record, when a
 /// message arrived. Tests pass a fake one.
@@ -130,10 +146,22 @@ pub struct RecordStore {
     channels: IndexMap<ChannelId, Channel>,
     categories: IndexMap<CategoryId, Category>,
     messages: HashMap<MessageId, Message>,
+    /// What the caller finds at each message another links to, as read, the oldest read first.
+    links: IndexMap<MessageId, LinkedMessage>,
+    /// The messages warnings are about, as the warnings show them, the oldest read first.
+    warned: IndexMap<MessageId, ReviewedMessage>,
     attachments: HashMap<AttachmentId, Attachment>,
     /// The attachments of messages forgotten or removed during the batch under way, which its end
     /// forgets too unless something still names or shows them (`forget_unnamed_attachments`).
     let_go: IndexSet<AttachmentId>,
+    /// The caller's held messages, in the order they were held.
+    held_messages: IndexMap<HeldMessageId, HeldEntry>,
+    /// Held messages posted or dropped, the oldest first, which a read answering after must not
+    /// bring back.
+    settled_held: IndexSet<HeldMessageId>,
+    scheduled_messages: IndexMap<HeldMessageId, ScheduledMessage>,
+    /// Icons read, the one put longest ago first.
+    icons: IndexMap<IconId, Icon>,
     /// The sample of members the server returns per community, in the order it listed them.
     members: HashMap<CommunityId, IndexSet<UserId>>,
     /// The reverse of `members`, for telling member lists of a change to someone in them.
@@ -141,6 +169,11 @@ pub struct RecordStore {
     reactions: HashMap<MessageId, Reactions>,
     /// Every community's own emoji.
     custom_emoji: IndexMap<CustomEmojiId, CustomEmoji>,
+    polls: HashMap<PollId, Poll>,
+    /// The options the caller voted for on each poll.
+    my_votes: HashMap<PollId, Options>,
+    /// The options the caller wrote in on each poll and that still stand.
+    my_write_ins: HashMap<PollId, Options>,
     read_states: IndexMap<ChannelId, ReadState>,
     /// Channels and threads marked unread, which the lists showing them leave unread rather
     /// than marking read as they show them, until opened again or posted in.
@@ -148,6 +181,8 @@ pub struct RecordStore {
     /// The caller's own setting of each channel: a mute, or kept unmuted in a muted category.
     mutes: IndexMap<ChannelId, ChannelMute>,
     category_mutes: IndexMap<CategoryId, CategoryMute>,
+    /// What the caller chose to show of their presence.
+    chosen_presence: Option<ChosenPresence>,
     /// The caller's notification settings per channel, community, and category.
     channel_levels: HashMap<ChannelId, NotificationLevel>,
     community_levels: HashMap<CommunityId, NotificationLevel>,
@@ -164,15 +199,34 @@ pub struct RecordStore {
     roles: IndexMap<RoleId, Role>,
     channel_overrides: IndexMap<(ChannelId, RoleId), ChannelOverride>,
     category_overrides: IndexMap<(CategoryId, RoleId), CategoryOverride>,
+    /// Each channel's pins, once read.
+    pins: HashMap<ChannelId, kept::Pins>,
+    /// The caller's saved messages: the save of each message saved.
+    saved: IndexMap<MessageId, SavedMessageId>,
     /// The threads the caller follows, every reply in which tells them.
     follows: HashSet<ChannelId>,
     /// How far the caller has read each thread whose position a read brought: kept apart from
     /// channels' read states, which say what is unread in the lists of channels.
     thread_reads: HashMap<ChannelId, MessageId>,
+    /// How many who may view each channel are online, once read or told.
+    channel_online: HashMap<ChannelId, u32>,
+    /// When the stream last told each channel's online count, by the store's clock, so a read
+    /// sent before it does not overwrite it.
+    channel_online_told_at: HashMap<ChannelId, i64>,
+    /// Who is typing in each channel, in the order they began, and until when by the store's
+    /// clock.
+    typing: IndexMap<ChannelId, IndexMap<UserId, i64>>,
+    /// Each channel's mana as last told, the one told longest ago first.
+    mana: IndexMap<ChannelId, ChannelMana>,
     /// When messages that arrived while the app was open came, for drawing them arriving.
     arrivals: IndexMap<MessageId, i64>,
     /// When messages deleted while the app was open went, for drawing them going.
     departures: IndexMap<MessageId, i64>,
+    /// The emoji the caller reacts with most in each community, and (`None`) in DMs.
+    frequent_emoji: HashMap<Option<CommunityId>, FrequentEmojiEntry>,
+    /// How many times the caller's own reactions changed, which reads of the frequent emoji
+    /// note as they start.
+    reaction_changes: u64,
     /// The roles each member holds in a community besides everyone's, as far as known.
     member_roles: HashMap<(CommunityId, UserId), Vec<RoleId>>,
     /// The nickname of each member known to have one in a community.
@@ -248,16 +302,26 @@ impl RecordStore {
             channels: IndexMap::new(),
             categories: IndexMap::new(),
             messages: HashMap::new(),
+            links: IndexMap::new(),
+            warned: IndexMap::new(),
             attachments: HashMap::new(),
             let_go: IndexSet::new(),
+            held_messages: IndexMap::new(),
+            settled_held: IndexSet::new(),
+            scheduled_messages: IndexMap::new(),
+            icons: IndexMap::new(),
             members: HashMap::new(),
             member_of: HashMap::new(),
             reactions: HashMap::new(),
             custom_emoji: IndexMap::new(),
+            polls: HashMap::new(),
+            my_votes: HashMap::new(),
+            my_write_ins: HashMap::new(),
             read_states: IndexMap::new(),
             unread_holds: HashSet::new(),
             mutes: IndexMap::new(),
             category_mutes: IndexMap::new(),
+            chosen_presence: None,
             channel_levels: HashMap::new(),
             community_levels: HashMap::new(),
             category_levels: HashMap::new(),
@@ -269,10 +333,18 @@ impl RecordStore {
             roles: IndexMap::new(),
             channel_overrides: IndexMap::new(),
             category_overrides: IndexMap::new(),
+            pins: HashMap::new(),
+            saved: IndexMap::new(),
             follows: HashSet::new(),
             thread_reads: HashMap::new(),
+            channel_online: HashMap::new(),
+            channel_online_told_at: HashMap::new(),
+            typing: IndexMap::new(),
+            mana: IndexMap::new(),
             arrivals: IndexMap::new(),
             departures: IndexMap::new(),
+            frequent_emoji: HashMap::new(),
+            reaction_changes: 0,
             member_roles: HashMap::new(),
             nicknames: HashMap::new(),
             deployment: IndexSet::new(),
@@ -356,6 +428,13 @@ impl RecordStore {
 
     /// Marks `topic` changed. Every write that touches runs inside a batch.
     fn touch(&mut self, topic: Topic) {
+        // Who is shown typing leaves out whoever is silenced.
+        if topic == Topic::Silenced {
+            let typing: Vec<ChannelId> = self.typing.keys().copied().collect();
+            for channel in typing {
+                self.dirty.insert(Topic::Typing(channel));
+            }
+        }
         self.dirty.insert(topic);
     }
 
@@ -416,14 +495,15 @@ impl RecordStore {
         });
     }
 
-    /// Forgets every refusal held, each record marked missing, so whatever shows one asks the
-    /// server again; for when the caller's access may have grown. A record installed forgets its
-    /// own mark as it comes.
+    /// Forgets every refusal held, each record marked missing and each link that found its
+    /// message unavailable, so whatever shows one asks the server again; for when the caller's
+    /// access may have grown. A record installed forgets its own mark as it comes.
     pub fn forget_refusals(&mut self) {
         self.batch(|store| {
             for missing in std::mem::take(&mut store.missing) {
                 store.touch(missing.topic());
             }
+            store.forget_unavailable_links();
         });
     }
 
@@ -517,6 +597,8 @@ impl RecordStore {
             for topic in shown {
                 store.touch(topic);
             }
+            // Whatever reads them next counts the caller's reactions afresh.
+            store.stale_frequent_emoji();
             let RecordStore {
                 now: _,
                 users,
@@ -525,16 +607,26 @@ impl RecordStore {
                 channels,
                 categories,
                 messages,
+                links,
+                warned,
                 attachments,
                 let_go,
+                held_messages,
+                settled_held,
+                scheduled_messages,
+                icons,
                 members,
                 member_of,
                 reactions,
                 custom_emoji,
+                polls,
+                my_votes,
+                my_write_ins,
                 read_states,
                 unread_holds,
                 mutes,
                 category_mutes,
+                chosen_presence,
                 channel_levels,
                 community_levels,
                 category_levels,
@@ -546,10 +638,18 @@ impl RecordStore {
                 roles,
                 channel_overrides,
                 category_overrides,
+                pins,
+                saved,
                 follows,
                 thread_reads,
+                channel_online,
+                channel_online_told_at,
+                typing,
+                mana,
                 arrivals,
                 departures,
+                frequent_emoji,
+                reaction_changes: _,
                 member_roles,
                 nicknames,
                 deployment,
@@ -585,16 +685,26 @@ impl RecordStore {
             channels.clear();
             categories.clear();
             messages.clear();
+            links.clear();
+            warned.clear();
             attachments.clear();
             let_go.clear();
+            held_messages.clear();
+            settled_held.clear();
+            scheduled_messages.clear();
+            icons.clear();
             members.clear();
             member_of.clear();
             reactions.clear();
             custom_emoji.clear();
+            polls.clear();
+            my_votes.clear();
+            my_write_ins.clear();
             read_states.clear();
             unread_holds.clear();
             mutes.clear();
             category_mutes.clear();
+            *chosen_presence = None;
             channel_levels.clear();
             community_levels.clear();
             category_levels.clear();
@@ -603,10 +713,17 @@ impl RecordStore {
             roles.clear();
             channel_overrides.clear();
             category_overrides.clear();
+            pins.clear();
+            saved.clear();
             follows.clear();
             thread_reads.clear();
+            channel_online.clear();
+            channel_online_told_at.clear();
+            typing.clear();
+            mana.clear();
             arrivals.clear();
             departures.clear();
+            frequent_emoji.clear();
             member_roles.clear();
             nicknames.clear();
             deployment.clear();
@@ -641,16 +758,26 @@ impl RecordStore {
             channels,
             categories,
             messages,
+            links,
+            warned,
             attachments,
             let_go,
+            held_messages,
+            settled_held,
+            scheduled_messages,
+            icons,
             members,
             member_of,
             reactions,
             custom_emoji,
+            polls,
+            my_votes,
+            my_write_ins,
             read_states,
             unread_holds,
             mutes,
             category_mutes,
+            chosen_presence: _,
             channel_levels,
             community_levels,
             category_levels,
@@ -662,10 +789,18 @@ impl RecordStore {
             roles,
             channel_overrides,
             category_overrides,
+            pins,
+            saved,
             follows,
             thread_reads,
+            channel_online,
+            channel_online_told_at,
+            typing,
+            mana,
             arrivals,
             departures,
+            frequent_emoji,
+            reaction_changes: _,
             member_roles,
             nicknames,
             deployment,
@@ -701,8 +836,14 @@ impl RecordStore {
             + channels.len()
             + categories.len()
             + messages.len()
+            + links.len()
+            + warned.len()
             + attachments.len()
             + let_go.len()
+            + held_messages.len()
+            + settled_held.len()
+            + scheduled_messages.len()
+            + icons.len()
             + members.len()
             + members.values().map(IndexSet::len).sum::<usize>()
             + member_of.len()
@@ -710,6 +851,11 @@ impl RecordStore {
             + reactions.len()
             + reactions.values().map(IndexMap::len).sum::<usize>()
             + custom_emoji.len()
+            + polls.len()
+            + my_votes.len()
+            + my_votes.values().map(Options::len).sum::<usize>()
+            + my_write_ins.len()
+            + my_write_ins.values().map(Options::len).sum::<usize>()
             + read_states.len()
             + unread_holds.len()
             + mutes.len()
@@ -723,10 +869,19 @@ impl RecordStore {
             + roles.len()
             + channel_overrides.len()
             + category_overrides.len()
+            + pins.len()
+            + pins.values().map(IndexMap::len).sum::<usize>()
+            + saved.len()
             + follows.len()
             + thread_reads.len()
+            + channel_online.len()
+            + channel_online_told_at.len()
+            + typing.len()
+            + typing.values().map(IndexMap::len).sum::<usize>()
+            + mana.len()
             + arrivals.len()
             + departures.len()
+            + frequent_emoji.len()
             + member_roles.len()
             + nicknames.len()
             + deployment.len()

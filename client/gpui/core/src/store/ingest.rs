@@ -7,7 +7,7 @@ use aspen_client_api::Included;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::message_enum::{Community, User};
-use aspen_wire::{CategoryId, ChannelId, CommunityId, MessageId, UserId};
+use aspen_wire::{CategoryId, ChannelId, CommunityId, MessageId, PollId, UserId};
 use indexmap::{IndexMap, IndexSet};
 use std::collections::HashSet;
 
@@ -44,7 +44,12 @@ impl RecordStore {
         self.my_user_id = Some(me.id);
         self.put_user(me);
         self.touch(Topic::Me);
-        // Phase B ports what else events keep current and a bootstrap reads afresh: pins, bans,
+        // Pins are kept current by events, some of which may have been missed; they are read
+        // afresh when next shown.
+        for channel in std::mem::take(&mut self.pins).into_keys() {
+            self.touch(Topic::Pins(channel));
+        }
+        // Phase B ports what else events keep current and a bootstrap reads afresh: bans,
         // server mutes, and the cursors of their lists.
         let listed: IndexSet<CommunityId> = communities.iter().map(|c| c.id).collect();
         let gone: Vec<CommunityId> = self
@@ -117,9 +122,23 @@ impl RecordStore {
             self.touch(Topic::Reactions(id));
         }
         self.reactions.clear();
-        // Phase B ports what else goes with the messages and calls: links, warned messages,
-        // annotations, community plugins, polls and votes, and calls and rings, which the
-        // bootstrap's own voice sessions and participants replace.
+        for id in std::mem::take(&mut self.links).into_keys() {
+            self.touch(Topic::Link(id));
+        }
+        for (id, kept) in std::mem::take(&mut self.warned) {
+            self.touch(Topic::Warned(id));
+            self.let_go_of_warned(kept);
+        }
+        let polls: Vec<PollId> = self.polls.keys().copied().collect();
+        for id in polls {
+            self.touch(Topic::Poll(id));
+        }
+        self.polls.clear();
+        self.my_votes.clear();
+        self.my_write_ins.clear();
+        // Phase B ports what else goes with the messages and calls: annotations, community
+        // plugins, and calls and rings, which the bootstrap's own voice sessions and
+        // participants replace.
     }
 
     /// Holds the records a sideloading read returned under `included`, each but those the stream
@@ -155,16 +174,17 @@ impl RecordStore {
             channels,
             communities: included_communities,
             custom_emoji,
-            // Phase B ports links, warned messages, annotations, the deployment's notification
-            // texts, polls and the caller's votes and write-ins, and calls and rings.
-            linked_messages: _,
+            linked_messages,
+            // Phase B ports annotations, and calls and rings.
             message_annotations: _,
             messages,
             notification_settings,
+            // The text a notification shows is read for that notification, from the response;
+            // the store holds none.
             notification_texts: _,
-            own_write_ins: _,
-            poll_votes: _,
-            polls: _,
+            own_write_ins,
+            poll_votes,
+            polls,
             // Reactions come by `set_reactions`, which knows which messages the read was of.
             reactions: _,
             read_states,
@@ -174,7 +194,7 @@ impl RecordStore {
             voice_participants: _,
             voice_rings: _,
             voice_sessions: _,
-            warned_messages: _,
+            warned_messages,
         } = included;
         let communities = communities.unwrap_or_else(|| {
             included_communities
@@ -202,6 +222,8 @@ impl RecordStore {
         for id in self.install_read(messages.unwrap_or_default(), since) {
             self.note_loose(id);
         }
+        self.put_links(linked_messages.unwrap_or_default());
+        self.put_warned(warned_messages.unwrap_or_default());
         for category in categories.into_iter().flatten() {
             if self.fresh(Touched::Category(category.id), since) {
                 self.put_category(category);
@@ -210,6 +232,7 @@ impl RecordStore {
         for attachment in attachments.into_iter().flatten() {
             self.put_attachment(attachment);
         }
+        self.install_polls(polls, poll_votes, own_write_ins, since);
         for state in read_states.into_iter().flatten() {
             let thread = self
                 .channels

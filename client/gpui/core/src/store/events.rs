@@ -1,7 +1,7 @@
 //! Applying the event stream's server events to what the store holds.
 
-use super::RecordStore;
 use super::topic::{Topic, Touched};
+use super::{ChosenPresence, RecordStore};
 use crate::notify_rules::is_dm;
 use aspen_client_api::{CategoryMute, ChannelMute, ReadState};
 use aspen_wire::channel::ChannelType;
@@ -104,18 +104,22 @@ impl RecordStore {
                 }
             }
             ServerEvent::Message(event) => self.apply_message(event),
-            ServerEvent::React(event) => match event {
-                // Phase B ports the caller's frequent emoji, which their own reactions make
-                // stale.
-                ReactEvent::Create(react) => {
-                    self.apply_reaction(react.message_id, react.emoji, react.user_id, true)
+            ServerEvent::React(event) => {
+                let (message, emoji, user, added) = match event {
+                    ReactEvent::Create(react) => {
+                        (react.message_id, react.emoji, react.user_id, true)
+                    }
+                    ReactEvent::Delete {
+                        message_id,
+                        emoji,
+                        user_id,
+                    } => (message_id, emoji, user_id, false),
+                };
+                self.apply_reaction(message, emoji, user, added);
+                if Some(user) == self.my_user_id {
+                    self.stale_frequent_emoji();
                 }
-                ReactEvent::Delete {
-                    message_id,
-                    emoji,
-                    user_id,
-                } => self.apply_reaction(message_id, emoji, user_id, false),
-            },
+            }
             ServerEvent::DeploymentAccessChanged { permissions } => {
                 self.put_deployment_permissions(&permissions)
             }
@@ -234,13 +238,35 @@ impl RecordStore {
                     self.touch(Topic::Attachment(attachment));
                 }
             }
-            // Phase B ports these: invites, polls and votes, pins, calls and rings, bans and
-            // server mutes, annotations, community plugins, held and scheduled messages, bulk
-            // bans, saves, the caller's chosen presence, and the commands bots offer.
+            ServerEvent::Poll(event) => self.apply_poll(event),
+            ServerEvent::PollVotesChanged {
+                poll,
+                options,
+                write_ins,
+            } => self.put_own_votes(poll, options, write_ins),
+            ServerEvent::Pin(event) => self.apply_pin(event),
+            ServerEvent::HeldMessagePosted { held, .. }
+            | ServerEvent::HeldMessageCancelled { held, .. } => self.held_message_settled(held),
+            ServerEvent::HeldMessageChanged { held } => self.held_message_changed(held),
+            ServerEvent::HeldMessageFailed { held, detail, .. } => {
+                self.held_message_failed(held, detail)
+            }
+            ServerEvent::ScheduledMessageChanged { scheduled } => {
+                self.put_scheduled_message(scheduled)
+            }
+            ServerEvent::SavedMessageChanged { message, saved } => self.set_saved(message, saved),
+            ServerEvent::PresenceOverrideChanged {
+                presence_override,
+                until,
+            } => self.put_chosen_presence(presence_override.map(|presence_override| {
+                ChosenPresence {
+                    presence_override,
+                    until,
+                }
+            })),
+            // Phase B ports these: invites, calls and rings, bans and server mutes, annotations,
+            // community plugins, bulk bans, and the commands bots offer.
             ServerEvent::Invite(_)
-            | ServerEvent::Poll(_)
-            | ServerEvent::PollVotesChanged { .. }
-            | ServerEvent::Pin(_)
             | ServerEvent::VoiceSession(_)
             | ServerEvent::VoiceParticipant(_)
             | ServerEvent::VoiceRing(_)
@@ -250,14 +276,7 @@ impl RecordStore {
             | ServerEvent::MessageAnnotation(_)
             | ServerEvent::UserAnnotation(_)
             | ServerEvent::CommunityPlugin(_)
-            | ServerEvent::HeldMessagePosted { .. }
-            | ServerEvent::HeldMessageCancelled { .. }
-            | ServerEvent::HeldMessageChanged { .. }
-            | ServerEvent::HeldMessageFailed { .. }
-            | ServerEvent::ScheduledMessageChanged { .. }
             | ServerEvent::BulkBanChanged { .. }
-            | ServerEvent::SavedMessageChanged { .. }
-            | ServerEvent::PresenceOverrideChanged { .. }
             | ServerEvent::BotCommandsChanged { .. } => {}
             ServerEvent::VoiceSessionEnded { .. } => {
                 // The reason is for whoever was in the call; the session's own delete follows.
@@ -435,7 +454,8 @@ impl RecordStore {
                 }
                 self.note_dm_activity(channel, id);
                 self.note_new_message(&message);
-                // Phase B ports who is typing, which a message posted ends for its author.
+                // Whoever posted has stopped typing it, whether or not they said so first.
+                self.put_typing(channel, message.author, None);
             }
             update @ MessageEvent::Update { .. } => {
                 let Some(mut message) = self.messages.get(&id).cloned() else {

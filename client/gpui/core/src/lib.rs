@@ -4,6 +4,7 @@
 
 pub mod i18n;
 pub mod identity;
+pub mod mana;
 pub mod net;
 pub mod notify_rules;
 pub mod store;

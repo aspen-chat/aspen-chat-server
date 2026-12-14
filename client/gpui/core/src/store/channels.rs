@@ -119,6 +119,9 @@ impl RecordStore {
             return;
         };
         let (community, dm) = (channel.community, is_dm(channel));
+        let starter = (channel.ty == ChannelType::Thread)
+            .then_some(channel.starter_message)
+            .flatten();
         self.touch_record(Touched::Channel(id));
         let threads: Vec<ChannelId> = self
             .channels
@@ -138,8 +141,9 @@ impl RecordStore {
         }
         self.set_following(id, false);
         self.remove_mute(id);
-        // Phase B ports the held first replies of a thread removed, which wait again on the
-        // message it started from.
+        if let Some(starter) = starter {
+            self.held_thread_removed(id, starter);
+        }
         self.channels.shift_remove(&id);
         self.threads.remove(&id);
         self.removed_channels.insert(id);
@@ -153,12 +157,19 @@ impl RecordStore {
             self.dm_activity.remove(&id);
             self.touch(Topic::Dms);
         }
-        // Phase B ports the channel's call, its pins, and the links into it, which go with it.
         if let Some(community) = community {
             self.touch(Topic::Channels(community));
         }
-        // No event reaches a channel the caller no longer has, so its messages no window holds
-        // go too, which the window's going below does not reach.
+        // What links into it found is no longer the caller's to see, which the removal of its
+        // messages below would otherwise tell as deleted.
+        self.links_lost(id);
+        // No pin events reach a channel the caller no longer has, so its pins are read afresh if
+        // it comes back.
+        if self.pins.remove(&id).is_some() {
+            self.touch(Topic::Pins(id));
+        }
+        // Nor are its messages that no window holds, which the window's going below does not
+        // reach.
         let loose: Vec<MessageId> = self
             .loose
             .keys()
@@ -367,16 +378,22 @@ impl RecordStore {
     // Threads
 
     /// Lets the threads put longest ago go past `THREADS_KEPT_MAX`, down to
-    /// `THREADS_KEPT_AFTER_TRIM`, but none a held message starts, shown, with a window, followed,
-    /// muted, or whose read position is held.
+    /// `THREADS_KEPT_AFTER_TRIM`, but none shown or holding anything of the caller's: followed,
+    /// muted, read, its messages or pins read, a message of theirs held in it, or started from a
+    /// message held, whose summary shows it. Unlike a removal this says nothing about the
+    /// server: one shown again is read again.
     pub(super) fn trim_threads(&mut self) {
         self.threads_over = false;
         let named: HashSet<ChannelId> = self
             .messages
             .values()
             .filter_map(|message| message.thread)
+            .chain(
+                self.held_messages
+                    .values()
+                    .map(|entry| entry.message.channel_id),
+            )
             .collect();
-        // Phase B ports what else keeps a thread: a held message in it, or its pins.
         let oldest_first: Vec<ChannelId> = self.threads.keys().copied().collect();
         for id in oldest_first {
             if self.threads.len() <= THREADS_KEPT_AFTER_TRIM {
@@ -389,12 +406,15 @@ impl RecordStore {
                 || self.follows.contains(&id)
                 || self.mutes.contains_key(&id)
                 || self.read_states.contains_key(&id)
-                || self.thread_reads.contains_key(&id);
+                || self.thread_reads.contains_key(&id)
+                || self.pins.contains_key(&id);
             if kept {
                 continue;
             }
             self.threads.remove(&id);
             let thread = self.channels.shift_remove(&id);
+            self.channel_online.remove(&id);
+            self.channel_online_told_at.remove(&id);
             self.touch(Topic::Channel(id));
             self.touch(Topic::ChannelAccess(id));
             if let Some(community) = thread.and_then(|thread| thread.community) {

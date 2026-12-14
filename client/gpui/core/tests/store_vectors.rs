@@ -3,13 +3,16 @@
 //! to it, and what its reads answer after each. A step or a read this runner does not know
 //! fails its case rather than passing over it.
 
-use aspen_client_api::{CategoryMute, ChannelMute, Included, NotificationSetting, ReadState};
+use aspen_client_api::{
+    CategoryMute, ChannelMute, Included, NotificationSetting, ReadState, SavedMessage,
+};
 use aspen_client_core::notify_rules::{ActivityView, UnreadPlace};
-use aspen_client_core::store::{CommunityAccess, Missing, RecordStore, Topic};
+use aspen_client_core::store::{CommunityAccess, HeldPlace, Missing, RecordStore, Topic};
 use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::message_enum::server_event::ServerEvent;
 use aspen_wire::message_enum::{Channel, Community, Message, UserCommunity};
 use aspen_wire::permissions::{Permissions, to_names};
+use aspen_wire::user::UserStatusRecord;
 use aspen_wire::{CategoryId, ChannelId, CommunityId, MessageId, UserId};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -256,6 +259,61 @@ fn apply(store: &mut RecordStore, write: &str, args: &Value) -> Outcome {
             since(args)?,
         ),
         "forgetUser" => store.forget_user(field(args, "user")?),
+        "applyStatuses" => store.apply_statuses(
+            &field::<Vec<UserStatusRecord>>(args, "statuses")?,
+            since(args)?,
+        ),
+        "noteStatuses" => store.note_statuses(&field::<Vec<UserStatusRecord>>(args, "statuses")?),
+        "setChosenPresence" => store.set_chosen_presence(field(args, "chosen")?),
+        "expireChosenPresence" => {
+            store.expire_chosen_presence(field(args, "now")?);
+        }
+        "noteTyping" => store.note_typing(
+            field(args, "channel")?,
+            field(args, "user")?,
+            field(args, "until")?,
+        ),
+        "expireTyping" => {
+            store.expire_typing(field(args, "now")?);
+        }
+        "forgetTyping" => store.forget_typing(),
+        "noteMana" => store.note_mana(field(args, "channel")?, field(args, "mana")?),
+        "forgetMana" => store.forget_mana(),
+        "setChannelOnline" => store.set_channel_online(
+            field(args, "channel")?,
+            field(args, "online")?,
+            field(args, "since")?,
+        ),
+        "noteChannelOnline" => store.note_channel_online(
+            field(args, "channel")?,
+            field(args, "online")?,
+            field(args, "at")?,
+        ),
+        "putIcon" => store.put_icon(field(args, "icon")?),
+        "replaceSaves" => store.replace_saves(&field::<Vec<SavedMessage>>(args, "saves")?),
+        "setPins" => store.set_pins(field(args, "channel")?, field(args, "pins")?),
+        "setFrequentEmoji" => store.set_frequent_emoji(
+            field(args, "community")?,
+            field(args, "emoji")?,
+            field(args, "asOf")?,
+        ),
+        "addPoll" => store.add_poll(field(args, "poll")?),
+        "setMyVote" => store.set_my_vote(
+            field(args, "poll")?,
+            field(args, "option")?,
+            field(args, "voted")?,
+        ),
+        "setMyWriteIn" => store.set_my_write_in(
+            field(args, "poll")?,
+            field(args, "option")?,
+            field(args, "mine")?,
+        ),
+        "putHeldMessage" => store.put_held_message(field(args, "message")?),
+        "replaceHeldMessages" => store.replace_held_messages(field(args, "messages")?),
+        "forgetHeldMessage" => store.forget_held_message(field(args, "id")?),
+        "fillScheduledMessage" => store.fill_scheduled_message(field(args, "scheduled")?),
+        "replaceScheduledMessages" => store.replace_scheduled_messages(field(args, "scheduled")?),
+        "forgetScheduledMessage" => store.forget_scheduled_message(field(args, "id")?),
         "clear" => store.clear(),
         unknown => return Err(format!("no step {unknown}")),
     }
@@ -321,6 +379,16 @@ fn arg<T: DeserializeOwned>(given: &[Value], index: usize) -> Result<T, String> 
 
 fn value<T: serde::Serialize>(answer: T) -> Result<Value, String> {
     serde_json::to_value(answer).map_err(|error| error.to_string())
+}
+
+/// A held message's place as the vectors write it, `{"channel": id}` or `{"threadOf": id}`.
+fn held_place(place: Option<&Value>) -> Result<HeldPlace, String> {
+    let (kind, id) = one_entry(place.ok_or("a held place")?)?;
+    match kind {
+        "channel" => Ok(HeldPlace::Channel(parse(id)?)),
+        "threadOf" => Ok(HeldPlace::ThreadOf(parse(id)?)),
+        unknown => Err(format!("no held place {unknown}")),
+    }
 }
 
 /// A set of permissions as its names, sorted, as both runners write it.
@@ -477,6 +545,27 @@ fn query(store: &RecordStore, name: &str, given: &[Value]) -> Result<Value, Stri
         "blockedDmPeer" => value(store.blocked_dm_peer(channel()?)),
         "systemDmPeer" => value(store.system_dm_peer(channel()?)),
         "silenced" => value(store.silenced(user()?)),
+        "chosenPresence" => value(store.chosen_presence()),
+        "doNotDisturb" => value(store.do_not_disturb()),
+        "chosenPresenceEnd" => value(store.chosen_presence_end()),
+        "typers" => value(store.typers(channel()?)),
+        "mana" => value(store.mana(channel()?)),
+        "channelOnline" => value(store.channel_online(channel()?)),
+        "linkedMessage" => value(store.linked_message(message()?)),
+        "warnedMessage" => value(store.warned_message(message()?)),
+        "icon" => value(store.icon(arg(given, 0)?)),
+        "saves" => value(store.saves()),
+        "isSaved" => value(store.is_saved(message()?)),
+        "pins" => value(store.pins(channel()?)),
+        "frequentEmoji" => value(store.frequent_emoji(arg(given, 0)?)),
+        "reactionChanges" => value(store.reaction_changes()),
+        "poll" => value(store.poll(arg(given, 0)?)),
+        "myVotes" => value(store.my_votes(arg(given, 0)?)),
+        "myWriteIns" => value(store.my_write_ins(arg(given, 0)?)),
+        "heldMessages" => value(store.held_messages(held_place(given.first())?)),
+        "heldMessage" => value(store.held_message(arg(given, 0)?)),
+        "scheduledMessages" => value(store.scheduled_messages(channel()?)),
+        "scheduledMessage" => value(store.scheduled_message(arg(given, 0)?)),
         unknown => Err(format!("no query {unknown}")),
     }
 }

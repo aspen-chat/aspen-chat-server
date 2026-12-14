@@ -230,6 +230,13 @@ function answer(store: RecordStore, query: string, args: Json[]): unknown {
       }));
     case "unreadPlaces":
       return sorted(store.unreadPlaces());
+    case "reactionChanges":
+      return store.reactionChanges;
+    case "myVotes":
+    case "myWriteIns":
+      return Array.from(store[query](a[0])).sort((x, y) => x - y);
+    case "heldMessages":
+      return store.heldMessages(heldPlace(a[0]));
     case "me":
     case "user":
     case "userNamed":
@@ -291,10 +298,40 @@ function answer(store: RecordStore, query: string, args: Json[]): unknown {
     case "blockedDmPeer":
     case "systemDmPeer":
     case "silenced":
+    case "chosenPresence":
+    case "doNotDisturb":
+    case "chosenPresenceEnd":
+    case "typers":
+    case "mana":
+    case "channelOnline":
+    case "linkedMessage":
+    case "warnedMessage":
+    case "icon":
+    case "saves":
+    case "isSaved":
+    case "pins":
+    case "frequentEmoji":
+    case "poll":
+    case "heldMessage":
+    case "scheduledMessages":
+    case "scheduledMessage":
       return (store[query] as (...args: never[]) => unknown)(...a);
     default:
       throw new Error(`no query ${query}`);
   }
+}
+
+/** A held message's place as the vectors write it, `{"channel": id}` or `{"threadOf": id}`. */
+function heldPlace(place: Json): string {
+  if (place !== null && typeof place === "object" && !Array.isArray(place)) {
+    if (typeof place.channel === "string") {
+      return place.channel;
+    }
+    if (typeof place.threadOf === "string") {
+      return `thread-of:${place.threadOf}`;
+    }
+  }
+  throw new Error(`no held place ${JSON.stringify(place)}`);
 }
 
 function accessOf(access: CommunityPermissions): unknown {
@@ -313,39 +350,55 @@ function plain(value: unknown): unknown {
 
 /** The arguments the writes take, each read as whatever the store's method takes. */
 type WriteArgument =
+  | "asOf"
+  | "at"
   | "atLatest"
   | "blocked"
   | "categories"
   | "categoryMutes"
   | "channel"
+  | "chosen"
   | "communities"
   | "community"
   | "deployment"
   | "dms"
   | "domain"
+  | "emoji"
   | "hasOlder"
   | "home"
+  | "icon"
   | "id"
   | "identities"
   | "included"
   | "kind"
+  | "mana"
   | "me"
   | "memberships"
   | "message"
   | "messages"
+  | "mine"
   | "mutes"
   | "nextCursor"
   | "now"
+  | "online"
   | "open"
+  | "option"
   | "permissions"
+  | "pins"
+  | "poll"
+  | "saves"
+  | "scheduled"
   | "settings"
   | "sortIndex"
   | "state"
+  | "statuses"
   | "summaries"
   | "thread"
   | "threads"
+  | "until"
   | "user"
-  | "users";
+  | "users"
+  | "voted";
 
 function write(store: RecordStore, name: string, args: JsonObject): void {
   const since: ReadOptions = args.since === undefined ? {} : { since: args.since as number };
@@ -450,6 +503,78 @@ function write(store: RecordStore, name: string, args: JsonObject): void {
       return;
     case "forgetUser":
       store.forgetUser(a.user);
+      return;
+    case "applyStatuses":
+      store.applyStatuses(a.statuses, since);
+      return;
+    case "noteStatuses":
+      store.noteStatuses(a.statuses);
+      return;
+    case "setChosenPresence":
+      store.setChosenPresence(a.chosen);
+      return;
+    case "expireChosenPresence":
+      store.expireChosenPresence(a.now);
+      return;
+    case "noteTyping":
+      store.noteTyping(a.channel, a.user, a.until);
+      return;
+    case "expireTyping":
+      store.expireTyping(a.now);
+      return;
+    case "forgetTyping":
+      store.forgetTyping();
+      return;
+    case "noteMana":
+      store.noteMana(a.channel, a.mana);
+      return;
+    case "forgetMana":
+      store.forgetMana();
+      return;
+    case "setChannelOnline":
+      store.setChannelOnline(a.channel, a.online, args.since as number);
+      return;
+    case "noteChannelOnline":
+      store.noteChannelOnline(a.channel, a.online, a.at);
+      return;
+    case "putIcon":
+      store.putIcon(a.icon);
+      return;
+    case "replaceSaves":
+      store.replaceSaves(a.saves);
+      return;
+    case "setPins":
+      store.setPins(a.channel, a.pins);
+      return;
+    case "setFrequentEmoji":
+      store.setFrequentEmoji(a.community, a.emoji, a.asOf);
+      return;
+    case "addPoll":
+      store.addPoll(a.poll);
+      return;
+    case "setMyVote":
+      store.setMyVote(a.poll, a.option, a.voted);
+      return;
+    case "setMyWriteIn":
+      store.setMyWriteIn(a.poll, a.option, a.mine);
+      return;
+    case "putHeldMessage":
+      store.putHeldMessage(a.message);
+      return;
+    case "replaceHeldMessages":
+      store.replaceHeldMessages(a.messages);
+      return;
+    case "forgetHeldMessage":
+      store.forgetHeldMessage(a.id);
+      return;
+    case "fillScheduledMessage":
+      store.fillScheduledMessage(a.scheduled);
+      return;
+    case "replaceScheduledMessages":
+      store.replaceScheduledMessages(a.scheduled);
+      return;
+    case "forgetScheduledMessage":
+      store.forgetScheduledMessage(a.id);
       return;
     case "clear":
       store.clear();

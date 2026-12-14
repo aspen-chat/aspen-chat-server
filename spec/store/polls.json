@@ -1,0 +1,708 @@
+{
+  "cases": [
+    {
+      "name": "a poll the caller opens is kept with no votes, unless the stream brought it first",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "addPoll": {
+            "poll": {
+              "$poll": {
+                "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+                "question": "Mine?",
+                "messageId": "01900000-0000-7000-8000-000000000001"
+              }
+            }
+          }
+        },
+        {"expectTouched": [{"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001"}]},
+        {
+          "expect": {
+            "query": "poll",
+            "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"],
+            "has": {"question": "Mine?"}
+          }
+        },
+        {"expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": []}},
+        {
+          "event": {
+            "$poll": {
+              "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000002",
+              "question": "Streamed",
+              "messageId": "01900000-0000-7000-8000-000000000002",
+              "serverEvent": "poll",
+              "type": "create"
+            }
+          }
+        },
+        {"setMyVote": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000002", "option": 1, "voted": true}},
+        {
+          "addPoll": {
+            "poll": {
+              "$poll": {
+                "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000002",
+                "question": "Answered",
+                "messageId": "01900000-0000-7000-8000-000000000002"
+              }
+            }
+          }
+        },
+        {"expectTouched": []},
+        {
+          "expect": {
+            "query": "poll",
+            "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000002"],
+            "has": {"question": "Streamed"}
+          }
+        },
+        {
+          "expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000002"], "is": [1]}
+        }
+      ]
+    },
+    {
+      "name": "a vote on a poll of one choice replaces the caller's last, and one of many adds to them",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "addPoll": {
+            "poll": {
+              "$poll": {
+                "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+                "messageId": "01900000-0000-7000-8000-000000000001"
+              }
+            }
+          }
+        },
+        {"setMyVote": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001", "option": 0, "voted": true}},
+        {"setMyVote": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001", "option": 1, "voted": true}},
+        {
+          "expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": [1]}
+        },
+        {"setMyVote": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001", "option": 1, "voted": true}},
+        {"expectTouched": []},
+        {"setMyVote": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001", "option": 1, "voted": false}},
+        {"expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": []}},
+        {
+          "addPoll": {
+            "poll": {
+              "$poll": {
+                "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000002",
+                "multipleChoice": true,
+                "messageId": "01900000-0000-7000-8000-000000000002"
+              }
+            }
+          }
+        },
+        {"setMyVote": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000002", "option": 1, "voted": true}},
+        {"setMyVote": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000002", "option": 0, "voted": true}},
+        {
+          "expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000002"], "is": [0, 1]}
+        },
+        {"setMyVote": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000003", "option": 2, "voted": true}},
+        {"setMyVote": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000003", "option": 0, "voted": true}},
+        {
+          "expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000003"], "is": [0, 2]}
+        }
+      ]
+    },
+    {
+      "name": "the caller's votes and write-ins follow their other devices",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "addPoll": {
+            "poll": {
+              "$poll": {
+                "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+                "multipleChoice": true,
+                "allowWriteIns": true,
+                "messageId": "01900000-0000-7000-8000-000000000001"
+              }
+            }
+          }
+        },
+        {
+          "setMyWriteIn": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001", "option": 2, "mine": true}
+        },
+        {"expectTouched": [{"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001"}]},
+        {
+          "expect": {"query": "myWriteIns", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": [2]}
+        },
+        {
+          "event": {
+            "serverEvent": "pollVotesChanged",
+            "poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+            "options": [2, 0],
+            "writeIns": [3, 2]
+          }
+        },
+        {"expectTouched": [{"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001"}]},
+        {
+          "expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": [0, 2]}
+        },
+        {
+          "expect": {"query": "myWriteIns", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": [2, 3]}
+        },
+        {
+          "setMyWriteIn": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001", "option": 3, "mine": false}
+        },
+        {
+          "expect": {"query": "myWriteIns", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": [2]}
+        }
+      ]
+    },
+    {
+      "name": "a poll's update merges into it, and a write-in removed takes the caller's votes on it",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "addPoll": {
+            "poll": {
+              "$poll": {
+                "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+                "multipleChoice": true,
+                "allowWriteIns": true,
+                "writeIns": [
+                  {
+                    "label": "three",
+                    "emoji": null,
+                    "author": "11111111-1111-7111-8111-000000000001"
+                  },
+                  {"label": "four", "emoji": null, "author": "11111111-1111-7111-8111-000000000003"}
+                ],
+                "messageId": "01900000-0000-7000-8000-000000000001"
+              }
+            }
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "pollVotesChanged",
+            "poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+            "options": [0, 2, 3],
+            "writeIns": [2]
+          }
+        },
+        {
+          "event": {
+            "serverEvent": "poll",
+            "type": "update",
+            "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+            "results": [
+              {"count": 1, "voters": null},
+              {"count": 0, "voters": null},
+              {"count": 1, "voters": null},
+              {"count": 1, "voters": null}
+            ]
+          }
+        },
+        {
+          "expect": {
+            "query": "poll",
+            "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"],
+            "has": {"results": [{"count": 1}, {"count": 0}, {"count": 1}, {"count": 1}]}
+          }
+        },
+        {
+          "expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": [0, 2, 3]}
+        },
+        {
+          "event": {
+            "serverEvent": "poll",
+            "type": "update",
+            "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+            "writeIns": [
+              null,
+              {"label": "four", "emoji": null, "author": "11111111-1111-7111-8111-000000000003"}
+            ]
+          }
+        },
+        {"expectTouched": [{"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001"}]},
+        {
+          "expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": [0, 3]}
+        },
+        {
+          "expect": {"query": "myWriteIns", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": []}
+        },
+        {
+          "event": {
+            "serverEvent": "poll",
+            "type": "update",
+            "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000009",
+            "question": "not held"
+          }
+        },
+        {"expect": {"query": "poll", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000009"], "is": null}}
+      ]
+    },
+    {
+      "name": "a poll ended goes with the caller's votes on it, and so does one whose message is deleted",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "addPoll": {
+            "poll": {
+              "$poll": {
+                "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+                "messageId": "01900000-0000-7000-8000-000000000001"
+              }
+            }
+          }
+        },
+        {"setMyVote": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001", "option": 0, "voted": true}},
+        {
+          "event": {"serverEvent": "poll", "type": "delete", "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001"}
+        },
+        {"expectTouched": [{"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001"}]},
+        {"expect": {"query": "poll", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": null}},
+        {"expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": []}},
+        {
+          "replaceWindow": {
+            "channel": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+            "messages": [
+              {
+                "$message": {
+                  "id": "01900000-0000-7000-8000-000000000002",
+                  "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                  "author": "11111111-1111-7111-8111-000000000002",
+                  "kind": "poll",
+                  "poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000002"
+                }
+              }
+            ],
+            "hasOlder": false,
+            "atLatest": true
+          }
+        },
+        {
+          "addPoll": {
+            "poll": {
+              "$poll": {
+                "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000002",
+                "messageId": "01900000-0000-7000-8000-000000000002"
+              }
+            }
+          }
+        },
+        {
+          "event": {"serverEvent": "message", "type": "delete", "id": "01900000-0000-7000-8000-000000000002"}
+        },
+        {"expect": {"query": "poll", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000002"], "is": null}}
+      ]
+    },
+    {
+      "name": "a read installs polls with the caller's votes and write-ins whole, but for one the stream changed since",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "addPoll": {
+            "poll": {
+              "$poll": {
+                "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+                "messageId": "01900000-0000-7000-8000-000000000001"
+              }
+            }
+          }
+        },
+        {"setMyVote": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001", "option": 1, "voted": true}},
+        {
+          "setMyWriteIn": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001", "option": 2, "mine": true}
+        },
+        {"now": 1000},
+        {
+          "event": {
+            "serverEvent": "pollVotesChanged",
+            "poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000003",
+            "options": [1],
+            "writeIns": []
+          }
+        },
+        {
+          "ingest": {
+            "since": 500,
+            "included": {
+              "polls": [
+                {
+                  "$poll": {
+                    "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+                    "question": "Read",
+                    "messageId": "01900000-0000-7000-8000-000000000001"
+                  }
+                },
+                {
+                  "$poll": {
+                    "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000002",
+                    "messageId": "01900000-0000-7000-8000-000000000002"
+                  }
+                },
+                {
+                  "$poll": {
+                    "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000003",
+                    "question": "Stale",
+                    "messageId": "01900000-0000-7000-8000-000000000003"
+                  }
+                }
+              ],
+              "pollVotes": [
+                {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000002", "option": 0},
+                {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000003", "option": 0},
+                {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000004", "option": 1}
+              ],
+              "ownWriteIns": [{"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000002", "option": 2}]
+            }
+          }
+        },
+        {
+          "expect": {
+            "query": "poll",
+            "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"],
+            "has": {"question": "Read"}
+          }
+        },
+        {"expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": []}},
+        {
+          "expect": {"query": "myWriteIns", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": []}
+        },
+        {
+          "expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000002"], "is": [0]}
+        },
+        {
+          "expect": {"query": "myWriteIns", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000002"], "is": [2]}
+        },
+        {"expect": {"query": "poll", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000003"], "is": null}},
+        {
+          "expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000003"], "is": [1]}
+        },
+        {
+          "expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000004"], "is": [1]}
+        },
+        {
+          "ingest": {
+            "included": {
+              "polls": [
+                {
+                  "$poll": {
+                    "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+                    "messageId": "01900000-0000-7000-8000-000000000001"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000002"], "is": [0]}
+        }
+      ]
+    },
+    {
+      "name": "a bootstrap forgets polls and the caller's votes",
+      "steps": [
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "addPoll": {
+            "poll": {
+              "$poll": {
+                "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+                "messageId": "01900000-0000-7000-8000-000000000001"
+              }
+            }
+          }
+        },
+        {"setMyVote": {"poll": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001", "option": 0, "voted": true}},
+        {
+          "bootstrap": {
+            "me": {"$user": {"id": "11111111-1111-7111-8111-000000000001", "name": "me"}},
+            "communities": [{"$community": {"id": "cccccccc-cccc-7ccc-8ccc-000000000001"}}],
+            "included": {
+              "channels": [
+                {
+                  "$channel": {
+                    "id": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+                    "name": "channel1",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001"
+                  }
+                }
+              ],
+              "roles": [
+                {
+                  "$role": {
+                    "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "everyone": true,
+                    "position": 0,
+                    "permissions": ["viewChannel", "sendMessages"]
+                  }
+                }
+              ],
+              "userCommunities": [
+                {
+                  "$membership": {
+                    "community": "cccccccc-cccc-7ccc-8ccc-000000000001",
+                    "user": "11111111-1111-7111-8111-000000000001",
+                    "roles": []
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {"expect": {"query": "poll", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": null}},
+        {"expect": {"query": "myVotes", "args": ["b0b0b0b0-b0b0-7b0b-8b0b-000000000001"], "is": []}}
+      ]
+    }
+  ]
+}

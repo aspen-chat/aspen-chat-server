@@ -7,6 +7,7 @@ use super::{
     REACTION_SUMMARY_USERS, RecordStore, WINDOW_MAX_MESSAGES, remember,
 };
 use aspen_client_api::ReactionSummary;
+use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::{Attachment, Message};
 use aspen_wire::{AttachmentId, ChannelId, MessageId, UserId};
 use indexmap::IndexMap;
@@ -246,7 +247,7 @@ impl RecordStore {
             self.unread_tags.remove(&id);
         }
         self.touch(Topic::Message(id));
-        // Phase B ports links found unavailable, which a message arriving reads again.
+        self.link_arrived(id);
     }
 
     /// Holds a read's messages, each but one the stream changed since the read began, whose
@@ -327,25 +328,34 @@ impl RecordStore {
     /// Forgets a message that fell out of its window, or that no window held, with its reactions
     /// and attachments (`forget_unnamed_attachments`). This says nothing about the server, as a
     /// deletion does: the message is read again when the window returns to it, or by whoever
-    /// shows it next.
+    /// shows it next. A link that found it readable is forgotten with it, to be read again too.
     pub(super) fn evict_message(&mut self, id: MessageId) {
         self.loose.remove(&id);
-        if let Some(message) = self.messages.remove(&id) {
+        let message = self.messages.remove(&id);
+        if let Some(message) = &message {
             self.touch(Topic::Message(id));
-            self.let_go.extend(message.attachments);
+            self.let_go.extend(message.attachments.iter().copied());
         }
         if self.reactions.remove(&id).is_some() {
             self.touch(Topic::Reactions(id));
         }
-        // Phase B ports what else goes with it: its annotations, a link that found it, and its
-        // poll.
+        // What was worked out for it, though there was nothing to say.
+        self.touch(Topic::Annotations(id));
+        self.touch(Topic::HeldThreadOf(id));
+        self.link_evicted(id);
+        // Its poll, unless shown apart from it, which reads it again with the caller's votes.
+        if let Some(poll) = message.and_then(|message| message.poll)
+            && !self.shown(&Topic::Poll(poll))
+        {
+            self.forget_poll(poll);
+        }
     }
 
     /// Removes a message the server deleted, remembering that it did (`removed_since`).
     pub(super) fn remove_message(&mut self, id: MessageId) {
         self.unread_tags.remove(&id);
-        // Phase B ports the held edit or echo of it, which goes with it, and the link to it,
-        // which finds it deleted.
+        self.held_target_removed(id);
+        self.link_deleted(id);
         let now = (self.now)();
         remember(&mut self.tombstones, id, now);
         let Some(message) = self.messages.remove(&id) else {
@@ -357,7 +367,12 @@ impl RecordStore {
         if self.reactions.remove(&id).is_some() {
             self.touch(Topic::Reactions(id));
         }
-        // Phase B ports its annotations and its poll, which deleting it ends.
+        // Deleting the message a poll is shown in ends the poll on the server too.
+        if message.kind == MessageKind::Poll
+            && let Some(poll) = message.poll
+        {
+            self.remove_poll(poll);
+        }
         if let Some(window) = self.windows.get_mut(&message.channel_id)
             && let Some(at) = window.ids.iter().position(|held| *held == id)
         {
@@ -458,8 +473,8 @@ impl RecordStore {
 
     /// Forgets the attachments let go of during the batch ending (`let_go`), but those a record
     /// still held names or something shows. One file may be named by several records: its
-    /// uploader may post it again. One forgotten is read again on demand by whatever shows it
-    /// next.
+    /// uploader may post it again, and a held or scheduled message names its files until it is
+    /// posted. One forgotten is read again on demand by whatever shows it next.
     pub(super) fn forget_unnamed_attachments(&mut self) {
         if self.let_go.is_empty() {
             return;
@@ -467,9 +482,25 @@ impl RecordStore {
         let named: HashSet<AttachmentId> = self
             .messages
             .values()
-            .flat_map(|message| message.attachments.iter().copied())
+            .flat_map(|message| &message.attachments)
+            .chain(
+                self.held_messages
+                    .values()
+                    .flat_map(|entry| &entry.message.attachments),
+            )
+            .chain(
+                self.scheduled_messages
+                    .values()
+                    .flat_map(|scheduled| &scheduled.attachments),
+            )
+            .chain(self.warned.values().flat_map(|kept| {
+                kept.message
+                    .attachments
+                    .iter()
+                    .chain(&kept.removed_attachments)
+            }))
+            .copied()
             .collect();
-        // Phase B ports the other records that name files: held, scheduled, and warned messages.
         for id in std::mem::take(&mut self.let_go) {
             if !named.contains(&id)
                 && !self.shown(&Topic::Attachment(id))

@@ -3,7 +3,8 @@
 //! and these what only a long session does.
 
 use super::*;
-use aspen_client_api::{Included, ReadState};
+use crate::testing::{record, record_json};
+use aspen_client_api::{Icon, Included, LinkedMessage, LinkedState, ReadState, ReviewedMessage};
 use aspen_wire::message_enum::server_event::{MessageEvent, ServerEvent, UserEvent};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -27,44 +28,55 @@ fn parse<T: serde::de::DeserializeOwned>(value: Value) -> T {
 }
 
 fn user(n: usize) -> User {
-    parse(json!({
-        "id": user_id(n), "onlineStatus": "online", "bot": false, "system": false,
-        "botOwner": null, "botPublic": false, "homeDomain": null, "homeId": null,
-        "nameHue": null, "plugin": null, "publicEmail": null, "icon": null,
-        "displayName": null, "pronouns": null, "bio": null, "status": null,
-        "name": format!("user{n}"),
-    }))
+    record(
+        "user",
+        json!({"id": user_id(n), "name": format!("user{n}")}),
+    )
 }
 
 fn channel(n: usize, fields: Value) -> Channel {
-    let mut record = json!({
-        "id": channel_id(n), "parentChannel": null, "starterMessage": null, "replyCount": 0,
-        "lastReplyAt": null, "recipients": [], "parentCategory": null, "name": format!("c{n}"),
-        "sortIndex": 0, "manaRecharge": null, "manaMax": null, "community": COMMUNITY,
-        "ty": "text", "pluginType": null,
-    });
-    merge(&mut record, fields);
-    parse(record)
+    let mut laid = json!({"id": channel_id(n), "name": format!("c{n}"), "community": COMMUNITY});
+    merge(&mut laid, fields);
+    record("channel", laid)
 }
 
 fn message(n: usize, channel: usize, fields: Value) -> Message {
-    let mut record = json!({
-        "id": message_id(n), "channelId": channel_id(channel), "author": user_id(2),
-        "timestamp": "2026-01-01T00:00:00Z", "editedAt": null, "linkPreviews": [],
-        "kind": "standard", "notifies": true, "poll": null, "thread": null, "echoOf": null,
-        "echo": null, "mentions": {"users": [], "roles": [], "everyone": false},
-        "callSeconds": null, "commandBot": null, "linkedMessages": [], "warning": null,
-        "growth": null, "alteredBy": [], "card": null, "content": "hi", "attachments": [],
-        "replyTo": null,
-    });
-    merge(&mut record, fields);
-    parse(record)
+    let mut laid = json!({"id": message_id(n), "channelId": channel_id(channel)});
+    merge(&mut laid, fields);
+    record("message", laid)
 }
 
 fn merge(record: &mut Value, fields: Value) {
     if let (Value::Object(record), Value::Object(fields)) = (record, fields) {
         record.extend(fields);
     }
+}
+
+fn poll_id(n: usize) -> String {
+    id("b0b0b0b0-b0b0-7b0b-8b0b", n)
+}
+fn held_id(n: usize) -> String {
+    id("4e4e4e4e-4e4e-74e4-84e4", n)
+}
+fn icon_id(n: usize) -> String {
+    id("1c0e1c0e-1c0e-71c0-81c0", n)
+}
+fn attachment_id(n: usize) -> String {
+    id("abababab-abab-7bab-8bab", n)
+}
+
+/// The stream's creation of poll `n`, shown in message `n`.
+fn poll_created(n: usize) -> ServerEvent {
+    let mut event = record_json(
+        "poll",
+        json!({"id": poll_id(n), "messageId": message_id(n), "channelId": channel_id(1)}),
+    );
+    merge(&mut event, json!({"serverEvent": "poll", "type": "create"}));
+    parse(event)
+}
+
+fn link(n: usize, state: &str) -> LinkedMessage {
+    parse(json!({"community": COMMUNITY, "id": message_id(n), "state": state}))
 }
 
 fn store() -> (RecordStore, Rc<Cell<i64>>) {
@@ -270,9 +282,15 @@ fn people_past_their_cap_go_but_none_named_or_shown() {
 }
 
 #[test]
-fn threads_past_their_cap_go_but_none_followed() {
+fn threads_past_their_cap_go_but_none_followed_pinned_or_holding_a_message() {
     let (mut store, _) = store();
     store.replace_follows(&[cid(1000)]);
+    store.set_pins(cid(1001), Vec::new());
+    store.put_held_message(record(
+        "heldMessage",
+        json!({"id": held_id(1), "channelId": channel_id(1002)}),
+    ));
+    store.set_channel_online(cid(1003), 4, 0);
     let threads: Vec<Channel> = (1000..1000 + THREADS_KEPT_MAX + 1)
         .map(|n| channel(n, json!({"ty": "thread", "parentChannel": channel_id(1)})))
         .collect();
@@ -288,10 +306,16 @@ fn threads_past_their_cap_go_but_none_followed() {
         store.channel(cid(1000)).is_some(),
         "a followed thread stays"
     );
+    assert!(store.channel(cid(1001)).is_some(), "a pinned thread stays");
     assert!(
-        store.channel(cid(1001)).is_none(),
+        store.channel(cid(1002)).is_some(),
+        "a thread holding a message stays"
+    );
+    assert!(
+        store.channel(cid(1003)).is_none(),
         "the oldest of the rest goes"
     );
+    assert_eq!(store.channel_online(cid(1003)), None, "with its count");
     assert!(store.channel(cid(1000 + THREADS_KEPT_MAX)).is_some());
 }
 
@@ -414,7 +438,22 @@ fn a_long_session_holds_no_more_than_a_short_one() {
                 },
                 None,
             );
-            store.apply_event(created(message(n, 1, json!({"author": user_id(100 + n)}))));
+            store.apply_event(created(message(
+                n,
+                1,
+                json!({"author": user_id(100 + n), "kind": "poll", "poll": poll_id(n)}),
+            )));
+            store.apply_event(poll_created(n));
+            store.note_typing(cid(1), uid(100 + n), Some(clock.get() + 3_000));
+            store.expire_typing(clock.get());
+            store.apply_event(parse(json!({
+                "serverEvent": "heldMessageChanged",
+                "held": record_json("heldMessage", json!({"id": held_id(n)})),
+            })));
+            store.apply_event(parse(json!({
+                "serverEvent": "heldMessagePosted", "held": held_id(n), "channel": channel_id(1),
+                "message": message_id(n),
+            })));
             if n % 10 == 0 {
                 store.apply_event(ServerEvent::Message(MessageEvent::Delete { id: mid(n) }));
             }
@@ -430,4 +469,239 @@ fn a_long_session_holds_no_more_than_a_short_one() {
         long <= short,
         "{long} entries after the long session, {short} after the short"
     );
+}
+
+#[test]
+fn a_message_evicted_takes_what_was_kept_for_it_but_a_poll_shown_apart() {
+    let (mut store, _) = store();
+    let page = |from: usize| -> Vec<Message> {
+        (from..from + 200)
+            .map(|n| message(n, 1, json!({"kind": "poll", "poll": poll_id(n)})))
+            .collect()
+    };
+    store.replace_window(cid(1), page(1000), true, true, None);
+    store.ingest(
+        Included {
+            linked_messages: Some(vec![link(1198, "available"), link(1199, "deleted")]),
+            ..Included::default()
+        },
+        None,
+    );
+    store.apply_event(poll_created(1198));
+    store.apply_event(poll_created(1199));
+    store.subscribe(Topic::Poll(parse(json!(poll_id(1199)))));
+    store.take_changes();
+    store.prepend_window(cid(1), page(800), true, None);
+    assert!(store.message(mid(1198)).is_none(), "the newest are let go");
+    let changes = store.take_changes();
+    assert!(changes.contains(&Topic::HeldThreadOf(mid(1198))));
+    assert!(changes.contains(&Topic::Annotations(mid(1198))));
+    assert!(
+        store.linked_message(mid(1198)).is_none(),
+        "a link that found it is read again"
+    );
+    assert_eq!(
+        store.linked_message(mid(1199)).map(|link| link.state),
+        Some(LinkedState::Deleted),
+        "a link that found it deleted stays"
+    );
+    assert!(store.poll(parse(json!(poll_id(1198)))).is_none());
+    assert!(
+        store.poll(parse(json!(poll_id(1199)))).is_some(),
+        "a poll shown apart from its message stays"
+    );
+}
+
+#[test]
+fn links_into_a_channel_removed_find_it_unavailable_though_no_window_held_it() {
+    let (mut store, _) = store();
+    store.ingest(
+        Included {
+            channels: Some(vec![channel(2, json!({}))]),
+            messages: Some(vec![message(5, 2, json!({}))]),
+            linked_messages: Some(vec![link(5, "available")]),
+            ..Included::default()
+        },
+        None,
+    );
+    store.apply_event(ServerEvent::Channel(
+        aspen_wire::message_enum::server_event::ChannelEvent::Delete { id: cid(2) },
+    ));
+    assert!(store.message(mid(5)).is_none());
+    assert_eq!(
+        store.linked_message(mid(5)).map(|link| link.state),
+        Some(LinkedState::Unavailable)
+    );
+}
+
+#[test]
+fn links_warned_messages_and_icons_past_their_cap_go_but_none_shown() {
+    let (mut store, _) = store();
+    store.subscribe(Topic::Link(mid(0)));
+    store.subscribe(Topic::Warned(mid(0)));
+    store.subscribe(Topic::Icon(parse(json!(icon_id(0)))));
+    let warned = |n: usize| -> ReviewedMessage {
+        parse(json!({
+            "deletedAt": null,
+            "message": record_json("message", json!({
+                "id": message_id(n), "attachments": [attachment_id(n)],
+            })),
+            "removedAttachments": [],
+        }))
+    };
+    // One shown and one more than the cap: the two oldest of the rest go.
+    for n in 0..=ONE_AT_A_TIME_KEPT_MAX + 1 {
+        store.ingest(
+            Included {
+                linked_messages: Some(vec![link(n, "deleted")]),
+                warned_messages: Some(vec![warned(n)]),
+                attachments: Some(vec![record("attachment", json!({"id": attachment_id(n)}))]),
+                ..Included::default()
+            },
+            None,
+        );
+        store.put_icon(record::<Icon>("icon", json!({"id": icon_id(n)})));
+    }
+    assert_eq!(store.links.len(), ONE_AT_A_TIME_KEPT_MAX);
+    assert_eq!(store.warned.len(), ONE_AT_A_TIME_KEPT_MAX);
+    assert_eq!(store.icons.len(), ONE_AT_A_TIME_KEPT_MAX);
+    assert!(store.linked_message(mid(0)).is_some(), "a shown link stays");
+    assert!(store.warned_message(mid(0)).is_some());
+    assert!(store.icon(parse(json!(icon_id(0)))).is_some());
+    assert!(
+        store.linked_message(mid(1)).is_none(),
+        "the oldest unshown goes"
+    );
+    assert!(store.warned_message(mid(1)).is_none());
+    assert!(store.icon(parse(json!(icon_id(1)))).is_none());
+    assert!(
+        store.attachment(parse(json!(attachment_id(1)))).is_none(),
+        "a warned message let go lets go of its files"
+    );
+    assert!(store.warned_message(mid(3)).is_some());
+    assert!(store.attachment(parse(json!(attachment_id(3)))).is_some());
+}
+
+#[test]
+fn an_icon_put_again_is_the_newest() {
+    let (mut store, _) = store();
+    for n in 0..ONE_AT_A_TIME_KEPT_MAX {
+        store.put_icon(record::<Icon>("icon", json!({"id": icon_id(n)})));
+    }
+    store.put_icon(record::<Icon>("icon", json!({"id": icon_id(0)})));
+    store.put_icon(record::<Icon>(
+        "icon",
+        json!({"id": icon_id(ONE_AT_A_TIME_KEPT_MAX)}),
+    ));
+    assert!(store.icon(parse(json!(icon_id(0)))).is_some());
+    assert!(store.icon(parse(json!(icon_id(1)))).is_none());
+}
+
+#[test]
+fn held_messages_settled_are_remembered_only_so_long() {
+    let (mut store, _) = store();
+    for n in 0..=ONE_AT_A_TIME_KEPT_MAX {
+        store.apply_event(parse(json!({
+            "serverEvent": "heldMessageCancelled", "held": held_id(n), "channel": channel_id(1),
+        })));
+    }
+    assert_eq!(store.settled_held.len(), ONE_AT_A_TIME_KEPT_MAX);
+    store.put_held_message(record("heldMessage", json!({"id": held_id(0)})));
+    store.put_held_message(record("heldMessage", json!({"id": held_id(1)})));
+    assert!(
+        store.held_message(parse(json!(held_id(0)))).is_some(),
+        "one settled long ago may come back"
+    );
+    assert!(store.held_message(parse(json!(held_id(1)))).is_none());
+}
+
+#[test]
+fn expiring_typing_tells_when_the_next_runs_out() {
+    let (mut store, _) = store();
+    assert_eq!(store.expire_typing(0), None);
+    store.note_typing(cid(1), uid(2), Some(1_000));
+    store.note_typing(cid(1), uid(3), Some(3_000));
+    store.note_typing(cid(2), uid(4), Some(2_000));
+    assert_eq!(store.expire_typing(999), Some(1_000));
+    assert_eq!(store.expire_typing(1_000), Some(2_000));
+    assert_eq!(store.expire_typing(2_500), Some(3_000));
+    assert_eq!(store.expire_typing(3_000), None);
+    assert!(store.typing.is_empty());
+}
+
+#[test]
+fn people_typing_making_polls_or_warned_about_are_kept_past_the_cap() {
+    let (mut store, _) = store();
+    store.note_typing(cid(1), uid(10), Some(i64::MAX));
+    let mut poll = record_json("poll", json!({"id": poll_id(1), "createdBy": user_id(11)}));
+    merge(&mut poll, json!({"serverEvent": "poll", "type": "create"}));
+    store.apply_event(parse(poll));
+    store.ingest(
+        Included {
+            warned_messages: Some(vec![parse(json!({
+                "deletedAt": null,
+                "message": record_json("message", json!({"author": user_id(12)})),
+                "removedAttachments": [],
+            }))]),
+            ..Included::default()
+        },
+        None,
+    );
+    let users: Vec<User> = (10..10 + USERS_KEPT_MAX + 10).map(user).collect();
+    store.ingest(
+        Included {
+            users: Some(users),
+            ..Included::default()
+        },
+        None,
+    );
+    assert!(store.user(uid(10)).is_some(), "someone typing stays");
+    assert!(store.user(uid(11)).is_some(), "a poll's maker stays");
+    assert!(
+        store.user(uid(12)).is_some(),
+        "a warned message's author stays"
+    );
+    assert!(store.user(uid(13)).is_none(), "the oldest of the rest goes");
+}
+
+#[test]
+fn clearing_leaves_what_a_new_store_holds() {
+    let (mut store, _) = store();
+    let community: CommunityId = parse(json!(COMMUNITY));
+    store.note_typing(cid(1), uid(2), Some(1_000));
+    store.note_mana(cid(1), parse(record_json("mana", json!({}))));
+    store.set_channel_online(cid(1), 3, 0);
+    store.note_channel_online(cid(1), 4, 1);
+    store.set_chosen_presence(Some(ChosenPresence {
+        presence_override: aspen_wire::user::PresenceOverride::Away,
+        until: None,
+    }));
+    store.put_icon(record::<Icon>("icon", json!({})));
+    store.replace_saves(&[parse(json!({"id": held_id(9), "message": message_id(1)}))]);
+    store.set_pins(cid(1), vec![record("pin", json!({}))]);
+    store.set_frequent_emoji(Some(community), vec!["👍".into()], 0);
+    store.apply_event(poll_created(1));
+    store.set_my_vote(parse(json!(poll_id(1))), 0, true);
+    store.set_my_write_in(parse(json!(poll_id(1))), 2, true);
+    store.put_held_message(record("heldMessage", json!({})));
+    store.fill_scheduled_message(record("scheduledMessage", json!({"id": held_id(2)})));
+    store.apply_event(parse(json!({
+        "serverEvent": "heldMessageCancelled", "held": held_id(3), "channel": channel_id(1),
+    })));
+    store.ingest(
+        Included {
+            linked_messages: Some(vec![link(1, "deleted")]),
+            warned_messages: Some(vec![parse(json!({
+                "deletedAt": null, "message": record_json("message", json!({})),
+                "removedAttachments": [],
+            }))]),
+            ..Included::default()
+        },
+        None,
+    );
+    store.clear();
+    store.take_changes();
+    let fresh = RecordStore::new(Rc::new(|| 0));
+    assert_eq!(store.held_size(), fresh.held_size());
+    assert_eq!(store.chosen_presence(), None);
 }

@@ -116,5 +116,82 @@
     "createdBy": null,
     "name": "wave",
     "icon": "1c0e1c0e-1c0e-71c0-81c0-000000000001"
+  },
+  "poll": {
+    "id": "b0b0b0b0-b0b0-7b0b-8b0b-000000000001",
+    "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+    "messageId": "01900000-0000-7000-8000-000000000001",
+    "createdBy": "11111111-1111-7111-8111-000000000002",
+    "createdAt": "2026-01-01T00:00:00Z",
+    "closesAt": "2026-01-08T00:00:00Z",
+    "closedAt": null,
+    "results": [
+      {
+        "count": 0,
+        "voters": null
+      },
+      {
+        "count": 0,
+        "voters": null
+      }
+    ],
+    "writeIns": [],
+    "question": "Which?",
+    "options": [
+      {
+        "label": "one",
+        "emoji": null
+      },
+      {
+        "label": "two",
+        "emoji": null
+      }
+    ],
+    "multipleChoice": false,
+    "allowWriteIns": false,
+    "anonymous": false
+  },
+  "pin": {
+    "messageId": "01900000-0000-7000-8000-000000000001",
+    "timestamp": "2026-01-01T00:00:00Z",
+    "sortIndex": 0
+  },
+  "heldMessage": {
+    "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+    "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+    "content": "held",
+    "attachments": [],
+    "echoToParent": false,
+    "replyTo": null,
+    "tagReplied": false,
+    "heldAt": "2026-01-01T00:00:00Z",
+    "waiting": "preview",
+    "kind": "message",
+    "target": null,
+    "awaitedUploads": false
+  },
+  "scheduledMessage": {
+    "id": "4e4e4e4e-4e4e-74e4-84e4-000000000001",
+    "channelId": "aaaaaaaa-aaaa-7aaa-8aaa-000000000001",
+    "content": "later",
+    "attachments": [],
+    "replyTo": null,
+    "tagReplied": false,
+    "sendAt": "2026-01-02T00:00:00Z",
+    "status": "scheduled",
+    "failure": null
+  },
+  "icon": {
+    "id": "1c0e1c0e-1c0e-71c0-81c0-000000000001",
+    "mimeType": "image/webp",
+    "downloadUrl": "https://files.example.com/icon.webp"
+  },
+  "mana": {
+    "level": 0,
+    "max": 10,
+    "recharge": 1,
+    "at": 0,
+    "serverAt": 0,
+    "queued": false
   }
 }
