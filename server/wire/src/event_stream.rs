@@ -156,8 +156,15 @@ impl EventStreamErrorCode {
 
 /// Frames the server sends.
 #[crate::sent]
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema, strum::EnumDiscriminants)]
 #[serde(tag = "type", rename_all = "camelCase")]
+// Each frame's type, named as its `type` tag, so a reader tells a frame of a type a newer
+// deployment added from one it cannot read.
+#[strum_discriminants(
+    name(ServerMessageKind),
+    derive(Hash, strum::VariantArray, strum::IntoStaticStr, strum::EnumString),
+    strum(serialize_all = "camelCase")
+)]
 pub enum ServerMessage<'a> {
     /// Acknowledges a successful `identify`. The replay follows, then `caughtUp`, then live
     /// events.
@@ -280,8 +287,10 @@ pub struct EventStreamProtocol {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+    use strum::VariantArray as _;
 
     #[test]
     fn the_frames_the_server_writes_read_back() {
@@ -325,6 +334,37 @@ mod tests {
         assert_eq!(code, EventStreamErrorCode::ServerBusy);
         assert_eq!(code.to_string(), "serverBusy");
         assert_eq!(code.close_code(), 1013);
+    }
+
+    /// The `const` of `tag` in each of a tagged enum's schemas.
+    pub(crate) fn tags(schema: schemars::Schema, tag: &str) -> BTreeSet<String> {
+        let schema = serde_json::to_value(schema).unwrap();
+        schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|variant| {
+                variant["properties"][tag]["const"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_frame_kind_is_named_as_its_tag() {
+        let kinds: BTreeSet<String> = ServerMessageKind::VARIANTS
+            .iter()
+            .map(|&kind| <&str>::from(kind).to_owned())
+            .collect();
+        assert_eq!(
+            kinds,
+            tags(schemars::schema_for!(ServerMessage<'static>), "type")
+        );
+        for &kind in ServerMessageKind::VARIANTS {
+            assert_eq!(<&str>::from(kind).parse::<ServerMessageKind>(), Ok(kind));
+        }
     }
 
     #[test]

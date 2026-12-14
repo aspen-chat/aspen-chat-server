@@ -12,6 +12,7 @@ mod clock;
 mod device;
 mod problem;
 mod session;
+pub mod stream;
 
 pub use client::{Client, ClientOptions, LoginOutcome, RATE_LIMIT_RETRY_MAX, SessionListener};
 pub use clock::{CLOCK_OFFSET_MAX_MS, ClockOffsetStore, MemoryClockOffsetStore, ServerClock};

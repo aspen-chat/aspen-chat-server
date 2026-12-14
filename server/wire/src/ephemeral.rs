@@ -14,8 +14,24 @@ pub const TYPING_REFRESH_SECONDS: u64 = 3;
 pub const TYPING_EXPIRY_SECONDS: u64 = 8;
 
 /// One thing the event stream tells of as it happens, in an `ephemeral` frame.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+    strum::EnumDiscriminants,
+)]
 #[serde(tag = "type", rename_all = "camelCase")]
+// Each event's kind, named as its `type` tag, so a reader tells an event of a kind a newer
+// deployment added from one it cannot read.
+#[strum_discriminants(
+    name(EphemeralEventKind),
+    derive(Hash, strum::VariantArray, strum::IntoStaticStr, strum::EnumString),
+    strum(serialize_all = "camelCase")
+)]
 pub enum EphemeralEvent {
     /// Someone is typing in a channel (`typing: true`), said again every 3 seconds while they
     /// go on and shown for 8 seconds after the last time, or has stopped (`typing: false`):
@@ -96,3 +112,21 @@ pub const PRESENCE_WINDOW_MILLIS: u64 = 1_000;
 /// The most users one connection may watch the presence of (`watchPresence`); a longer list is
 /// cut to this many, the first kept.
 pub const MAX_WATCHED_PRESENCE: usize = crate::limits::LIMITS.watched_presence as usize;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use strum::VariantArray as _;
+
+    #[test]
+    fn every_kind_is_named_as_its_tag() {
+        let kinds: std::collections::BTreeSet<String> = EphemeralEventKind::VARIANTS
+            .iter()
+            .map(|&kind| <&str>::from(kind).to_owned())
+            .collect();
+        assert_eq!(
+            kinds,
+            crate::event_stream::tests::tags(schemars::schema_for!(EphemeralEvent), "type")
+        );
+    }
+}
