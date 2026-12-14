@@ -3,6 +3,9 @@
 //! `gpui_platform_android` runs the activity's looper there and draws on its window.
 
 #[cfg(target_os = "android")]
+mod system_bars;
+
+#[cfg(target_os = "android")]
 use aspen_client_io::Io;
 #[cfg(target_os = "android")]
 use gpui_kit::*;
@@ -39,6 +42,7 @@ fn android_main(app: gpui_android::AndroidApp) {
                 cx.quit();
                 return;
             }
+            system_bars::follow_scheme(app, cx);
             gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
                 cx.new(|cx| aspen_gpui::Root::new(io, profile, window, cx))
             })

@@ -17,4 +17,5 @@ aspen_client_io = { path = "../io" }
 aspen_gpui = { path = "../app" }
 gpui-kit.workspace = true
 gpui_platform_android = { path = "../forks/gpui_platform_android" }
+jni = "0.22.4"
 log = "0.4"

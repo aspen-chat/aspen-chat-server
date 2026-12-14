@@ -537,6 +537,7 @@ dependencies = [
  "aspen_gpui",
  "gpui-kit",
  "gpui_platform_android",
+ "jni 0.22.4",
  "log",
 ]
 
