@@ -3,6 +3,7 @@
 
 mod age_gate;
 mod conversation;
+pub mod embed;
 mod failure;
 pub mod fonts;
 mod home;

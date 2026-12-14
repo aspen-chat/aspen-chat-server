@@ -616,10 +616,12 @@ dependencies = [
 name = "aspen_gpui"
 version = "0.1.0"
 dependencies = [
+ "aspen_browser_protocol",
  "aspen_client_api",
  "aspen_client_core",
  "aspen_client_io",
  "aspen_client_markup",
+ "aspen_embed_shell",
  "aspen_wire",
  "cssparser",
  "fastrand",
