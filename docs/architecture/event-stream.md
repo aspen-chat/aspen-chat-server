@@ -2,8 +2,9 @@
 
 The WebSocket event stream is served at `/api/v1/events` (`server/api/src/event_stream.rs`). It is
 not part of the OpenAPI document; `event_schema.json` describes every frame in both directions (root
-type `EventStreamProtocol`, with `ClientMessage` and `ServerMessage`). Which events reach which
-connection is [Event routing](event-routing/index.md).
+type `EventStreamProtocol`, with `ClientMessage` and `ServerMessage`), generated from the frame
+types in `aspen_wire::event_stream`, which the GPUI client reads and writes too. Which events reach
+which connection is [Event routing](event-routing/index.md).
 
 ## Identifying
 
