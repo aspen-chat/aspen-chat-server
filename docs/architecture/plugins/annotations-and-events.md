@@ -2,16 +2,19 @@
 
 ## Annotations
 
-| Record              | Published with                                                          | Read with                                                                                                                  |
-| ------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `messageAnnotation` | `EventScope::Message` (the message's channel, and its `Aspen-Channel`)  | `include=annotations` on message reads, as `included.messageAnnotations`, read only for messages the read already allowed. |
-| `userAnnotation`    | `EventScope::UserIn`: the person, and the communities where it is shown | `GET /users/{user}/annotations`, which the client reads again each time a view of the person opens.                        |
+| Record              | Published with                                                              | Read with                                                                                                                  |
+| ------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `messageAnnotation` | `EventScope::Message` (the message's channel, and its `Aspen-Channel`)      | `include=annotations` on message reads, as `included.messageAnnotations`, read only for messages the read already allowed. |
+| `userAnnotation`    | `EventScope::PluginNote`: the person, and the communities where it is shown | `GET /users/{user}/annotations`, which the client reads again each time a view of the person opens.                        |
 
 - There is one of each kind per plugin and subject.
 - Setting one again is an `update`.
 - A person's annotations are shown only in the communities of theirs where the plugin runs
   (`annotation::shown_in`: installed, and on everywhere or turned on there). They reach the person
-  and whoever shares one of those communities with them, and no one else.
+  and whoever shares one of those communities with them, and no one else. A bot may be in any number
+  of communities, so a note on one reaches its own subject in the request and those communities
+  through an `announceUser` job, a batch at a time, as any event about a bot does
+  ([Events about a user](../event-routing/publishing.md#events-about-a-user)).
 - `annotate-message` answers `notFound` when the plugin does not run in the message's channel, and
   in a route when the caller may not view that channel (`host::Call::notes_message`).
   `clear-message-annotation` checks the same, but also takes a note off a message deleted since it

@@ -16,6 +16,7 @@ use aspen_wire::message_enum::server_event::{
 };
 use aspen_wire::message_enum::{MessageAnnotation, UserAnnotation};
 pub use aspen_wire::plugin::annotation::Severity;
+use diesel::pg::Pg;
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
@@ -313,13 +314,15 @@ pub async fn clear_on_message(
 }
 
 /// The communities of `subject`'s where `plugin` runs (installed, and on everywhere or turned on
-/// there), which are where its annotations of them are shown. At most
-/// `[limits] max_communities_per_user`.
-pub async fn shown_in(
+/// there), which are where its annotations of them are shown: a query of their ids, or `None`
+/// when the plugin is not installed and they are shown nowhere. A person is in at most
+/// `[limits] max_communities_per_user`; a bot in any number, so whoever reads this for one
+/// bounds it (`profile_fanout` walks it a batch at a time).
+pub(crate) async fn shown_in(
     conn: &mut AsyncPgConnection,
     plugin: &str,
     subject: UserId,
-) -> crate::Result<Vec<CommunityId>> {
+) -> crate::Result<Option<community_user::BoxedQuery<'static, Pg, diesel::sql_types::Uuid>>> {
     use aspen_schema::community_plugin;
     let mode: Option<String> = aspen_schema::plugin::table
         .select(aspen_schema::plugin::mode)
@@ -328,24 +331,25 @@ pub async fn shown_in(
         .first(conn)
         .await
         .optional()?;
-    match mode {
-        None => Ok(Vec::new()),
-        Some(mode) if mode == super::Mode::Everywhere.to_string() => {
-            crate::events::memberships(conn, subject).await
-        }
-        Some(_) => Ok(community_user::table
-            .inner_join(
+    let Some(mode) = mode else {
+        return Ok(None);
+    };
+    let mut shown = community_user::table
+        .select(community_user::community)
+        .filter(community_user::user.eq(subject))
+        .filter(community_user::community.eq_any(crate::community::live()))
+        .into_boxed();
+    if mode != super::Mode::Everywhere.to_string() {
+        shown = shown.filter(
+            community_user::community.eq_any(
                 community_plugin::table
-                    .on(community_plugin::community.eq(community_user::community)),
-            )
-            .select(community_user::community)
-            .filter(community_user::user.eq(subject))
-            .filter(community_plugin::plugin.eq(plugin))
-            .filter(community_plugin::enabled)
-            .filter(community_user::community.eq_any(crate::community::live()))
-            .load(conn)
-            .await?),
+                    .select(community_plugin::community)
+                    .filter(community_plugin::plugin.eq(plugin.to_string()))
+                    .filter(community_plugin::enabled),
+            ),
+        );
     }
+    Ok(Some(shown))
 }
 
 /// Sets `plugin`'s annotation of its kind on `subject`'s profile, replacing one it set before,
@@ -367,8 +371,11 @@ pub async fn set_on_user(
                 .filter(user::id.eq(subject).and(user::deleted_at.is_null()))
                 .first::<UserId>(conn)
                 .await?;
-            let communities = shown_in(conn, plugin, subject).await?;
-            if communities.is_empty() {
+            let Some(shown) = shown_in(conn, plugin, subject).await? else {
+                return Err(diesel::result::Error::NotFound.into());
+            };
+            let shown_somewhere: Vec<CommunityId> = shown.limit(1).load(conn).await?;
+            if shown_somewhere.is_empty() {
                 return Err(diesel::result::Error::NotFound.into());
             }
             let others: i64 = user_annotation::table
@@ -435,9 +442,9 @@ pub async fn set_on_user(
             publish_event(
                 state,
                 conn,
-                EventScope::UserIn {
+                EventScope::PluginNote {
                     user: subject,
-                    communities,
+                    plugin: plugin.to_string(),
                 },
                 &ServerEvent::UserAnnotation(event),
             )
@@ -471,13 +478,12 @@ pub async fn clear_on_user(
             .await
             .optional()?;
             if let Some(id) = deleted {
-                let communities = shown_in(conn, plugin, subject).await?;
                 publish_event(
                     state,
                     conn,
-                    EventScope::UserIn {
+                    EventScope::PluginNote {
                         user: subject,
-                        communities,
+                        plugin: plugin.to_string(),
                     },
                     &ServerEvent::UserAnnotation(UserAnnotationEvent::Delete { id }),
                 )

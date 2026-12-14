@@ -44,8 +44,8 @@ described under [Claiming and classes](claiming.md#classes).
 | [`forgetIdentityProvider`](#forgetidentityprovider) | normal                                                             |                                                                | Deletes a removed identity provider's links.                                                                                                                                       |
 | [`takeDownCommunity`](#takedowncommunity)           | normal                                                             |                                                                | Bans a taken-down community's members and erases what it held.                                                                                                                     |
 | [`bulkBan`](#bulkban)                               | interactive                                                        |                                                                | Bans the accounts a bulk ban names.                                                                                                                                                |
-| [`announceUser`](#announceuser)                     | normal                                             |                                                                | Publishes an event about a bot to its communities.                                                                                                                                 |
-| [`retireBot`](#retirebot)                           | normal                                             |                                                                | Takes a deleted bot out of its communities.                                                                                                                                        |
+| [`announceUser`](#announceuser)                     | normal                                                             |                                                                | Publishes an event about a bot to its communities.                                                                                                                                 |
+| [`retireBot`](#retirebot)                           | normal                                                             |                                                                | Takes a deleted bot out of its communities.                                                                                                                                        |
 
 ## Polls, calls, and upkeep
 
@@ -265,9 +265,10 @@ stops. Each step writes its counts to the bulk ban's row and announces it to the
 
 ### `announceUser`
 
-Publishes one event about a bot, already published to its own subjects, to its communities, keyed by
-the bot and the event's id (`profile_fanout::step`): two hundred communities a step, in order of id.
-It waits while an older one about the same bot stands, so each community hears them in order. See
+Publishes one event about a bot, already published to its own subjects, to its communities (for a
+plugin's note on it, those where the plugin runs), keyed by the bot and the event's id
+(`profile_fanout::step`): two hundred communities a step, in order of id. It waits while an older
+one about the same bot stands, so each community hears them in order. See
 [Events about a user](../event-routing/publishing.md#events-about-a-user).
 
 ### `retireBot`

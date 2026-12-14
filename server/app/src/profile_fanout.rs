@@ -6,7 +6,9 @@
 //! (`community::MembershipCap::Exempt`), so an event about one reaches its own subject and its
 //! profile subject in the request, and its communities through an `announceUser` job saved in
 //! the same transaction, which publishes the same copy, with the same `Aspen-Event-Id`, to
-//! `BATCH` of them a step in order of id.
+//! `BATCH` of them a step in order of id. A plugin's note on a bot (`EventScope::PluginNote`)
+//! goes the same way, to those of its communities where the plugin runs
+//! (`plugin::annotation::shown_in`), as they stand at each step.
 //!
 //! Each event is a job of its own, keyed by the bot and the event's id (UUIDv7, so the keys of
 //! one bot's jobs sort as their events were made), and a job waits while an older one of the
@@ -46,6 +48,10 @@ pub(crate) async fn fans_out(conn: &mut AsyncPgConnection, user: UserId) -> crat
 #[serde(rename_all = "camelCase")]
 struct Announcement {
     user: UserId,
+    /// For a plugin's note, the plugin, whose communities alone it reaches; `None` for what
+    /// reaches every one of the user's.
+    #[serde(default)]
+    plugin: Option<String>,
     headers: Vec<(String, String)>,
     payload: String,
 }
@@ -64,16 +70,19 @@ fn key(user: UserId, event_id: &str) -> String {
 }
 
 /// Saves the job that publishes an event about `user`, already published to their own
-/// subjects with `headers` and `payload`, to each of their communities.
+/// subjects with `headers` and `payload`, to each of their communities, or for a note of
+/// `plugin`'s, each where it runs.
 pub(crate) async fn enqueue(
     conn: &mut AsyncPgConnection,
     user: UserId,
+    plugin: Option<String>,
     event_id: &str,
     headers: &aspen_bus::Headers,
     payload: &[u8],
 ) -> crate::Result<()> {
     let announcement = Announcement {
         user,
+        plugin,
         headers: headers
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))
@@ -147,8 +156,9 @@ pub async fn step(state: &GlobalServerContext, job: &Claimed) -> crate::Result<O
     .await
 }
 
-/// Publishes `announcement` to the next `batch` of its user's communities after `after`, in
-/// order of id, answering the last of them when there may be more.
+/// Publishes `announcement` to the next `batch` of its user's communities after `after` (those
+/// where its plugin runs, for a plugin's note), in order of id, answering the last of them when
+/// there may be more.
 async fn announce_next(
     publisher: &impl crate::events::Publishing,
     conn: &mut AsyncPgConnection,
@@ -156,13 +166,22 @@ async fn announce_next(
     after: Option<CommunityId>,
     batch: i64,
 ) -> crate::Result<Option<CommunityId>> {
-    let mut next = community_user::table
-        .select(community_user::community)
-        .filter(community_user::user.eq(announcement.user))
-        .filter(community_user::community.eq_any(crate::community::live()))
-        .order_by(community_user::community.asc())
-        .limit(batch)
-        .into_boxed();
+    let mut next = match &announcement.plugin {
+        // A plugin removed since is shown nowhere.
+        Some(plugin) => {
+            match crate::plugin::annotation::shown_in(conn, plugin, announcement.user).await? {
+                Some(shown) => shown,
+                None => return Ok(None),
+            }
+        }
+        None => community_user::table
+            .select(community_user::community)
+            .filter(community_user::user.eq(announcement.user))
+            .filter(community_user::community.eq_any(crate::community::live()))
+            .into_boxed(),
+    }
+    .order_by(community_user::community.asc())
+    .limit(batch);
     if let Some(after) = after {
         next = next.filter(community_user::community.gt(after));
     }
@@ -259,6 +278,7 @@ mod database_tests {
         let bus = TestBus::new().await;
         let announcement = Announcement {
             user: bot,
+            plugin: None,
             headers: vec![(
                 crate::events::EVENT_ID_HEADER.to_string(),
                 "the-event".to_string(),
@@ -301,6 +321,100 @@ mod database_tests {
         assert_eq!(reached, live, "each live community once, in order of id");
         assert!(!reached.contains(&gone));
         assert_eq!(steps, 3);
+    }
+
+    /// A plugin's note on a bot reaches, a batch at a time, the bot's communities where the
+    /// plugin is turned on, and none where it is turned off or that are deleted; a note of a
+    /// plugin removed since reaches none.
+    #[tokio::test]
+    async fn a_plugins_note_reaches_the_communities_where_it_runs() {
+        let Some(mut conn) = connect().await else {
+            return;
+        };
+        let bot = account(&mut conn, true).await;
+        let plugin = format!("org.example.fanout{}", uuid::Uuid::new_v4().simple());
+        conn.batch_execute(&format!(
+            "INSERT INTO plugin (id, version, manifest, mode, position)
+                 VALUES ('{plugin}', '1.0.0', '{{}}', 'optIn', 0)"
+        ))
+        .await
+        .unwrap();
+        let turn = |community: CommunityId, enabled: bool| {
+            format!(
+                "INSERT INTO community_plugin (community, plugin, enabled, settings)
+                     VALUES ('{}', '{plugin}', {enabled}, '{{}}')",
+                community.0
+            )
+        };
+        let mut running = Vec::new();
+        for _ in 0..3 {
+            let community = joined(&mut conn, bot, false).await;
+            conn.batch_execute(&turn(community, true)).await.unwrap();
+            running.push(community);
+        }
+        let off = joined(&mut conn, bot, false).await;
+        conn.batch_execute(&turn(off, false)).await.unwrap();
+        let elsewhere = joined(&mut conn, bot, false).await;
+        let gone = joined(&mut conn, bot, true).await;
+        conn.batch_execute(&turn(gone, true)).await.unwrap();
+        let bus = TestBus::new().await;
+        let announcement = Announcement {
+            user: bot,
+            plugin: Some(plugin.clone()),
+            headers: Vec::new(),
+            payload: "{}".to_string(),
+        };
+        let mut after = None;
+        while let Some(last) = announce_next(&bus, &mut conn, &announcement, after, 2)
+            .await
+            .unwrap()
+        {
+            after = Some(last);
+        }
+        let (mut read, held) = bus
+            .bus
+            .ordered(
+                crate::ASPEN_NATS_STREAM_NAME,
+                aspen_bus::Start::BySequence(0),
+            )
+            .await
+            .unwrap();
+        let mut reached = Vec::new();
+        for _ in 0..held {
+            let message = read.next().await.unwrap().unwrap();
+            match crate::events::subject_owner(&message.subject) {
+                Some(crate::events::SubjectOwner::Community(community)) => reached.push(community),
+                other => panic!("published to {other:?}"),
+            }
+        }
+        running.sort();
+        assert_eq!(
+            reached, running,
+            "each community where it runs once, in order"
+        );
+        assert!(![off, elsewhere, gone].iter().any(|c| reached.contains(c)));
+
+        conn.batch_execute(&format!(
+            "UPDATE plugin SET removed_at = now() WHERE id = '{plugin}'"
+        ))
+        .await
+        .unwrap();
+        let removed = TestBus::new().await;
+        assert_eq!(
+            announce_next(&removed, &mut conn, &announcement, None, 2)
+                .await
+                .unwrap(),
+            None
+        );
+        let (_, held) = removed
+            .bus
+            .ordered(
+                crate::ASPEN_NATS_STREAM_NAME,
+                aspen_bus::Start::BySequence(0),
+            )
+            .await
+            .unwrap();
+        assert_eq!(held, 0);
     }
 
     /// A job waits while an older one about the same bot stands, but not for one given up, nor

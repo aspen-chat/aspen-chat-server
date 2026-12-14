@@ -34,6 +34,9 @@ communities by an `announceUser` job (`app::profile_fanout`) saved in the same t
 
 - The job publishes the same payload with the same headers, `Aspen-Event-Id` included, to 200
   communities a step, in order of id, each step committing on its own.
+- A plugin's note on a bot (`EventScope::PluginNote`) goes the same way, to its own subject alone in
+  the request and, by the job, to those of its communities where the plugin runs as each step finds
+  them (`plugin::annotation::shown_in`); its profile subject gets no copy, as a person's does not.
 - Each event is a job of its own, keyed by the bot and the event's id, and waits while an older one
   about the same bot stands, so every community hears a bot's events in the order they were made.
 - A step's copies are noted as a request's are, so a step that rolls back after publishing is

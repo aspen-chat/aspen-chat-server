@@ -15,8 +15,9 @@ Every event is published on a NATS subject that names whose it is (`app::events`
   each recipient's user subject. A recipient who just left gets the update that removes them too.
 - An event about a user (`EventScope::UserEverywhere`) goes to each of their communities, to their
   own subject, and to their profile subject, one copy each; one for some of their communities alone
-  (`UserIn`, a plugin's note, or a bot's making and deletion for its owner with no communities at
-  all) goes to those and to their own subject; see [Publishing](publishing.md#events-about-a-user).
+  (`PluginNote`, a plugin's note, to those where the plugin runs; `UserIn`, a bot's deletion to a
+  batch of its communities, or its making and deletion for its owner with no communities at all)
+  goes to those and to their own subject; see [Publishing](publishing.md#events-about-a-user).
 - A thread belongs wherever its parent does.
 - Where a channel belongs is its `ChannelHome`. It never changes, and is cached while there is room
   (`events::ChannelHomes`, the 100,000 most used channels).

@@ -107,15 +107,21 @@ pub enum EventScope {
     /// About the user, for everyone who shares a community with them and for themself.
     UserEverywhere(UserId),
     /// About the user, for themself and for those who share one of `communities` with them,
-    /// and not for their DM partners: a plugin's note on a person, shown only where the plugin
-    /// runs, or with no communities at all, what one person alone is told of another (a bot's
-    /// making and deletion reach its owner this way). `communities` are the user's own: at most
-    /// `[limits] max_communities_per_user` for a person; for a bot, however many it is in where
-    /// a plugin notes it, and a batch of those it is leaving as it is deleted
-    /// (`bot_retirement`).
+    /// and not for their DM partners, or with no communities at all, what one person alone is
+    /// told of another (a bot's making and deletion reach its owner this way). `communities`
+    /// are the user's own: at most `[limits] max_communities_per_user` for a person, and for a
+    /// bot a batch of those it is leaving as it is deleted (`bot_retirement`).
     UserIn {
         user: UserId,
         communities: Vec<CommunityId>,
+    },
+    /// A plugin's note on the user, for themself and for those who share with them a community
+    /// where `plugin` runs (`plugin::annotation::shown_in`), and not for their DM partners. A
+    /// bot's communities are reached through a job, as `UserEverywhere`'s are
+    /// (`profile_fanout`), since a bot may be in any number of them.
+    PluginNote {
+        user: UserId,
+        plugin: String,
     },
 }
 
@@ -142,7 +148,9 @@ impl EventScope {
             | EventScope::CommunityOfInvite(_) => ScopeKind::Community,
             EventScope::Membership { .. } => ScopeKind::Membership,
             EventScope::User(_) => ScopeKind::User,
-            EventScope::UserEverywhere(_) | EventScope::UserIn { .. } => ScopeKind::UserEverywhere,
+            EventScope::UserEverywhere(_)
+            | EventScope::UserIn { .. }
+            | EventScope::PluginNote { .. } => ScopeKind::UserEverywhere,
         }
     }
 }
@@ -666,6 +674,20 @@ async fn subjects(
             .map(community_subject)
             .chain([user_subject(user)])
             .collect(),
+        // A person's are bounded by `max_communities_per_user`; a bot's go through a job
+        // (`send_event`) and are not read here.
+        EventScope::PluginNote { user, plugin } => {
+            let communities: Vec<CommunityId> =
+                match crate::plugin::annotation::shown_in(conn, &plugin, user).await? {
+                    Some(shown) => shown.load(conn).await?,
+                    None => Vec::new(),
+                };
+            communities
+                .into_iter()
+                .map(community_subject)
+                .chain([user_subject(user)])
+                .collect()
+        }
     })
 }
 
@@ -681,7 +703,8 @@ pub fn rechecks_of(event: &ServerEvent, scope: &EventScope) -> Vec<Recheck> {
     let scoped_user = match scope {
         EventScope::User(user)
         | EventScope::UserEverywhere(user)
-        | EventScope::UserIn { user, .. } => Some(*user),
+        | EventScope::UserIn { user, .. }
+        | EventScope::PluginNote { user, .. } => Some(*user),
         _ => None,
     };
     let scoped_community = match scope {
@@ -1217,12 +1240,19 @@ async fn send_event(
         EventScope::UserEverywhere(user)
             if crate::profile_fanout::fans_out(conn, *user).await? =>
         {
-            Some(*user)
+            Some((*user, None))
+        }
+        EventScope::PluginNote { user, plugin }
+            if crate::profile_fanout::fans_out(conn, *user).await? =>
+        {
+            Some((*user, Some(plugin.clone())))
         }
         _ => None,
     };
-    let subjects = match fanned_out {
-        Some(user) => vec![user_subject(user), profile_subject(user)],
+    let subjects = match &fanned_out {
+        // A note is shown where its plugin runs, not to those following the bot elsewhere.
+        Some((user, Some(_))) => vec![user_subject(*user)],
+        Some((user, None)) => vec![user_subject(*user), profile_subject(*user)],
         None => subjects(state, conn, scope).await?,
     };
     note(conn, &subjects, &rechecks).await;
@@ -1245,8 +1275,8 @@ async fn send_event(
             headers.insert(CREATOR_HEADER, creator.0.to_string());
         }
     }
-    if let Some(user) = fanned_out {
-        crate::profile_fanout::enqueue(conn, user, &event_id, &headers, &payload).await?;
+    if let Some((user, plugin)) = fanned_out {
+        crate::profile_fanout::enqueue(conn, user, plugin, &event_id, &headers, &payload).await?;
     }
     let mut sent = Vec::with_capacity(subjects.len());
     for subject in subjects {

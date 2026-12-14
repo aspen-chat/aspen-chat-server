@@ -29,14 +29,14 @@ chips straight.
 
 ## 1. Who can observe it, and by which routes?
 
-| What                          | Who                                                                         | Routes                                                                                                              |
-| ----------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| A message's annotations       | Whoever may read the message.                                               | Its channel's events, and message reads' sideloads.                                                                 |
-| A person's annotations        | The person, and whoever shares with them a community where the plugin runs. | `userAnnotation` events on those communities' subjects (`EventScope::UserIn`), and `GET /users/{user}/annotations`. |
-| A community's use of a plugin | Holders of Manage plugins.                                                  | `communityPlugin` events, and `GET /communities/{community}/plugins`.                                               |
-| A plugin's events             | Whoever its audience names.                                                 | As any event of that scope.                                                                                         |
-| What a plugin keeps           | As the caller may look.                                                     | Its routes.                                                                                                         |
-| The catalogue                 | Every signed-in user.                                                       | `GET /plugins`.                                                                                                     |
+| What                          | Who                                                                         | Routes                                                                                                                  |
+| ----------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| A message's annotations       | Whoever may read the message.                                               | Its channel's events, and message reads' sideloads.                                                                     |
+| A person's annotations        | The person, and whoever shares with them a community where the plugin runs. | `userAnnotation` events on those communities' subjects (`EventScope::PluginNote`), and `GET /users/{user}/annotations`. |
+| A community's use of a plugin | Holders of Manage plugins.                                                  | `communityPlugin` events, and `GET /communities/{community}/plugins`.                                                   |
+| A plugin's events             | Whoever its audience names.                                                 | As any event of that scope.                                                                                             |
+| What a plugin keeps           | As the caller may look.                                                     | Its routes.                                                                                                             |
+| The catalogue                 | Every signed-in user.                                                       | `GET /plugins`.                                                                                                         |
 
 ## 2. What decides it, and where is that checked?
 

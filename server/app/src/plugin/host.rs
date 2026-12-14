@@ -628,18 +628,21 @@ impl Call {
             && caller != id
         {
             use aspen_schema::community_user;
-            let shown = annotation::shown_in(conn, &self.plugin.id, id)
+            let Some(shown) = annotation::shown_in(conn, &self.plugin.id, id)
                 .await
-                .map_err(|e| self.fail(e))?;
-            let shared: bool = diesel::select(diesel::dsl::exists(
-                community_user::table
-                    .filter(community_user::user.eq(caller))
-                    .filter(community_user::community.eq_any(shown)),
-            ))
-            .get_result(conn)
-            .await
-            .map_err(|e| self.fail(e.into()))?;
-            if !shared {
+                .map_err(|e| self.fail(e))?
+            else {
+                return Err(wit::Error::NotFound);
+            };
+            let shared: Vec<CommunityId> = community_user::table
+                .select(community_user::community)
+                .filter(community_user::user.eq(caller))
+                .filter(community_user::community.eq_any(shown))
+                .limit(1)
+                .load(conn)
+                .await
+                .map_err(|e| self.fail(e.into()))?;
+            if shared.is_empty() {
                 return Err(wit::Error::NotFound);
             }
         }
