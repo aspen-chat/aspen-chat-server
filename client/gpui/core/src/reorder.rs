@@ -14,6 +14,14 @@ pub enum Side {
     On,
 }
 
+/// Which way a keyboard move takes a row: one place toward the start of its list, or toward the
+/// end. The keyboard's alternative to dragging, where a pointer drop names a [`Side`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Up,
+    Down,
+}
+
 /// The order of `ids` after moving `moved` to `side` of `target`. The moved items keep their
 /// relative order and land together; a drop by one of them, or by an item `ids` lacks, leaves
 /// the order alone.

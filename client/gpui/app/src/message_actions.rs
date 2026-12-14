@@ -173,12 +173,29 @@ pub fn menu(popup: PopupMenu, target: &Target, on_chosen: &OnChosen, sync: &Sync
         }
     };
     let (message, sync) = (target.message, sync.clone());
+    let unread_from = {
+        let store = sync.store();
+        store
+            .message(message)
+            .map(|held| held.channel_id)
+            .filter(|channel| target.actions.mark_unread && store.keeps_read_position(*channel))
+    };
+    let marking = sync.clone();
     popup
         .when(target.can_reply, |popup| {
             popup.item(
                 PopupMenuItem::new(tr::replies::reply())
                     .icon(Icon::ArrowBendUpLeft)
                     .on_click(chosen(Chosen::Reply)),
+            )
+        })
+        .when_some(unread_from, |popup, channel| {
+            popup.item(
+                PopupMenuItem::new(tr::mark_unread())
+                    .icon(Icon::EnvelopeSimple)
+                    .on_click(move |_, window, cx| {
+                        crate::unread::mark_unread(&marking, channel, Some(message), window, cx)
+                    }),
             )
         })
         .when(target.actions.edit, |popup| {

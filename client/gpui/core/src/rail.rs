@@ -4,7 +4,7 @@
 //! to the same answers.
 
 use crate::preferences::{FolderColor, RailFolder};
-use crate::reorder::Side;
+use crate::reorder::{Side, Step};
 use serde::Deserialize;
 
 /// What a rail key names a folder with, ahead of its id; no community's key can begin so.
@@ -340,6 +340,79 @@ pub fn ungroup_folder<T: RailEntry>(units: &[RailUnit<'_, T>], id: &str) -> Rail
     layout_of(&model)
 }
 
+/// The arrangement after moving the row keyed `key` one row up or down from the keyboard, or
+/// `None` where it can go no further. The rail is one list in which an open folder's communities
+/// follow its row, and a step crosses one row of it:
+///
+/// - a folder trades places with the folder or community beside it, carrying its communities;
+/// - a community among an open folder's trades places with the one beside it, and from the
+///   folder's first or last place steps out, to stand before or after the folder;
+/// - a community beside an open folder steps into it, as its last community from below and its
+///   first from above; beside a closed folder it steps past it, as a drop beside one does;
+/// - a folder left with one community goes, as [`move_in_rail`] has it.
+///
+/// Gathering communities into a new folder is left to dropping one on another.
+pub fn step_in_rail<T: RailEntry>(
+    units: &[RailUnit<'_, T>],
+    key: &str,
+    step: Step,
+) -> Option<RailLayout> {
+    let mut model = model(units);
+    let top = model.iter().position(|unit| unit.key() == key);
+    if folder_id_of(key).is_some() {
+        let at = top?;
+        let to = match step {
+            Step::Up => at.checked_sub(1)?,
+            Step::Down => Some(at + 1).filter(|to| *to < model.len())?,
+        };
+        model.swap(at, to);
+        return Some(layout_of(&model));
+    }
+    let moving = Unit::Community(key.to_owned());
+    match top {
+        Some(at) => {
+            let to = match step {
+                Step::Up => at.checked_sub(1)?,
+                Step::Down => Some(at + 1).filter(|to| *to < model.len())?,
+            };
+            match &mut model[to] {
+                Unit::Folder { folder, members } if folder.open => {
+                    match step {
+                        Step::Up => members.push(key.to_owned()),
+                        Step::Down => members.insert(0, key.to_owned()),
+                    }
+                    model.remove(at);
+                }
+                _ => model.swap(at, to),
+            }
+        }
+        None => {
+            let host = model.iter().position(|unit| match unit {
+                Unit::Folder { members, .. } => members.iter().any(|member| member == key),
+                Unit::Community(_) => false,
+            })?;
+            let members = model[host].members();
+            let index = members
+                .iter()
+                .position(|member| member == key)
+                .expect("the folder holds the key it was found by");
+            match step {
+                Step::Up if index > 0 => members.swap(index, index - 1),
+                Step::Down if index + 1 < members.len() => members.swap(index, index + 1),
+                Step::Up => {
+                    members.remove(index);
+                    model.insert(host, moving);
+                }
+                Step::Down => {
+                    members.remove(index);
+                    model.insert(host + 1, moving);
+                }
+            }
+        }
+    }
+    Some(layout_of(&dissolve_singles(model)))
+}
+
 /// Folders of one community or none give way to what they hold.
 fn dissolve_singles(model: Vec<Unit>) -> Vec<Unit> {
     model
@@ -492,6 +565,109 @@ mod tests {
                 assert_eq!(moved.unwrap().folders, folders(expected), "{name}");
             }
         }
+    }
+
+    /// The rail as `shape` writes it after stepping `key` from the arrangement `order` with
+    /// `folders`, each `(id, open, members)`; `None` where the step goes nowhere.
+    fn stepped(
+        order: &[&str],
+        folders: &[(&str, bool, &[&str])],
+        key: &str,
+        step: Step,
+    ) -> Option<String> {
+        let places = five_at_home();
+        let layout = RailLayout {
+            order: order.iter().map(|key| (*key).to_owned()).collect(),
+            folders: folders
+                .iter()
+                .map(|(id, open, members)| RailFolder {
+                    id: (*id).to_owned(),
+                    name: String::new(),
+                    color: FolderColor::Accent,
+                    open: *open,
+                    members: members.iter().map(|key| (*key).to_owned()).collect(),
+                })
+                .collect(),
+        };
+        let moved = step_in_rail(&arrange(&places, &layout), key, step)?;
+        Some(shape(&arrange(&places, &moved)))
+    }
+
+    #[test]
+    fn a_step_crosses_one_row() {
+        let flat = ["a", "b", "c", "d", "e"];
+        assert_eq!(
+            stepped(&flat, &[], "c", Step::Up).as_deref(),
+            Some("a c b d e")
+        );
+        assert_eq!(
+            stepped(&flat, &[], "c", Step::Down).as_deref(),
+            Some("a b d c e")
+        );
+        assert_eq!(stepped(&flat, &[], "a", Step::Up), None);
+        assert_eq!(stepped(&flat, &[], "e", Step::Down), None);
+        assert_eq!(stepped(&flat, &[], "z", Step::Down), None);
+
+        let open = ["a", "folder:f", "d", "e"];
+        let f: &[(&str, bool, &[&str])] = &[("f", true, &["b", "c"])];
+        // Into an open folder from either side, and back out of either end.
+        assert_eq!(
+            stepped(&open, f, "d", Step::Up).as_deref(),
+            Some("a [b c d]+ e")
+        );
+        assert_eq!(
+            stepped(&open, f, "a", Step::Down).as_deref(),
+            Some("[a b c]+ d e")
+        );
+        assert_eq!(
+            stepped(&open, f, "b", Step::Down).as_deref(),
+            Some("a [c b]+ d e")
+        );
+        assert_eq!(
+            stepped(&open, f, "c", Step::Up).as_deref(),
+            Some("a [c b]+ d e")
+        );
+        // Out of a folder of two, which goes, its other community standing where it stood.
+        assert_eq!(
+            stepped(&open, f, "b", Step::Up).as_deref(),
+            Some("a b c d e")
+        );
+        assert_eq!(
+            stepped(&open, f, "c", Step::Down).as_deref(),
+            Some("a b c d e")
+        );
+        // A folder moves whole.
+        assert_eq!(
+            stepped(&open, f, "folder:f", Step::Up).as_deref(),
+            Some("[b c]+ a d e")
+        );
+        assert_eq!(
+            stepped(&open, f, "folder:f", Step::Down).as_deref(),
+            Some("a d [b c]+ e")
+        );
+
+        // Past a closed folder.
+        let closed: &[(&str, bool, &[&str])] = &[("f", false, &["b", "c"])];
+        assert_eq!(
+            stepped(&open, closed, "d", Step::Up).as_deref(),
+            Some("a d [b c] e")
+        );
+        assert_eq!(
+            stepped(&open, closed, "a", Step::Down).as_deref(),
+            Some("[b c] a d e")
+        );
+
+        // Out of a folder of three, which stays.
+        let three: &[(&str, bool, &[&str])] = &[("f", true, &["b", "c", "d"])];
+        let order = ["a", "folder:f", "e"];
+        assert_eq!(
+            stepped(&order, three, "b", Step::Up).as_deref(),
+            Some("a b [c d]+ e")
+        );
+        assert_eq!(
+            stepped(&order, three, "d", Step::Down).as_deref(),
+            Some("a [b c]+ d e")
+        );
     }
 
     #[test]

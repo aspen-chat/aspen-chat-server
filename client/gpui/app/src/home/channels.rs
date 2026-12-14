@@ -1,0 +1,878 @@
+//! The channels of the community shown (`ChannelSidebar.tsx`): its top-level channels, then
+//! each category's under a heading that folds it away and back for the caller on all their
+//! devices. Folded, a category still lists the channel open, unread ones not muted, and voice
+//! channels with someone in the call. A channel unread is marked with the accent's outline, a
+//! muted one is dimmed and carries a bell, and a badge counts the unread messages that tag the
+//! reader (`aspen_client_core::channel_list::channel_row`).
+//!
+//! Each group is a list: the arrow keys move among its rows, and someone who may manage
+//! channels moves the row focused with Alt and an arrow ([`step_channel`]), or drags a row
+//! within its group or into another, which takes the group's category. A folded category's
+//! channels are placed among all of them, shown or not. A channel's menu and a category's open
+//! from a right click or their options buttons.
+
+use super::marks::{mention_badge, mute_bell};
+use super::rows::{RowKey, Rows, row_key};
+use super::{DragGhost, Home, with_menu};
+use crate::failure::say_failure;
+use crate::icons::{Icon, Weight};
+use crate::theme::ActiveTokens as _;
+use crate::unread::mark_unread;
+use aspen_client_core::channel_list::{
+    Arranged, ChannelRow, GlyphKind, channel_row, glyph_kind, group_channels, mute_text,
+    step_channel, visible_channels,
+};
+use aspen_client_core::i18n::tr;
+use aspen_client_core::reorder::{Side, insert, reorder};
+use aspen_client_core::store::{MuteInForce, RecordStore};
+use aspen_client_markup::links::channel_url;
+use aspen_wire::channel::ChannelType;
+use aspen_wire::permissions::Permissions;
+use aspen_wire::{CategoryId, ChannelId, CommunityId};
+use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{Icon as KitIcon, Sizable as _, WindowExt as _, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+#[derive(Default)]
+pub(super) struct ListState {
+    rows: Rows,
+    /// Where a channel held over the list would land.
+    drop_at: Option<ChannelDrop>,
+    /// The row or heading whose menu is open from its options button.
+    menu_open: Option<String>,
+}
+
+/// Where a channel held over the list would land: in a group, by one of its channels or, held
+/// over an empty group, at its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ChannelDrop {
+    group: Option<CategoryId>,
+    by: Option<(ChannelId, Side)>,
+}
+
+/// What a channel's row is dragged by.
+#[derive(Clone)]
+pub(super) struct ChannelDrag {
+    channel: ChannelId,
+    label: SharedString,
+}
+
+/// What a row shows of its channel.
+struct Listed {
+    id: ChannelId,
+    name: String,
+    ty: ChannelType,
+    row: ChannelRow,
+    current: bool,
+}
+
+struct Heading {
+    id: CategoryId,
+    name: String,
+    collapsed: bool,
+    mute: Option<MuteInForce>,
+}
+
+struct Group {
+    /// `None` for the community's top-level channels.
+    heading: Option<Heading>,
+    /// Every channel of the group, in order, those folded away among them.
+    all: Vec<ChannelId>,
+    shown: Vec<Listed>,
+    /// The top level beside categories, which says nothing when it is empty.
+    quiet: bool,
+}
+
+impl Group {
+    fn category(&self) -> Option<CategoryId> {
+        self.heading.as_ref().map(|heading| heading.id)
+    }
+
+    fn folded(&self) -> bool {
+        self.heading
+            .as_ref()
+            .is_some_and(|heading| heading.collapsed)
+    }
+}
+
+fn row_key_of(channel: ChannelId) -> String {
+    channel.0.to_string()
+}
+
+fn heading_key(category: CategoryId) -> String {
+    format!("category-{}", category.0)
+}
+
+/// The community's groups of channels, every channel in order and those each shows.
+fn groups(store: &RecordStore, community: CommunityId, open: Option<ChannelId>) -> Vec<Group> {
+    let channels = store.channels(community);
+    let categories = store.categories(community);
+    let grouped = group_channels(&channels, &categories);
+    let listed = |channel: &aspen_wire::message_enum::Channel| Listed {
+        id: channel.id,
+        name: channel.name.clone(),
+        ty: channel.ty,
+        row: channel_row(store, channel, open == Some(channel.id)),
+        current: open == Some(channel.id),
+    };
+    let mut groups = vec![Group {
+        heading: None,
+        all: grouped.top_level.iter().map(|channel| channel.id).collect(),
+        shown: grouped
+            .top_level
+            .iter()
+            .map(|channel| listed(channel))
+            .collect(),
+        quiet: !grouped.categories.is_empty(),
+    }];
+    for (category, inside) in &grouped.categories {
+        let collapsed = store.collapsed(category.id);
+        let shown = visible_channels(inside, collapsed, open, |channel| {
+            store.shown_when_collapsed(channel)
+        });
+        groups.push(Group {
+            heading: Some(Heading {
+                id: category.id,
+                name: category.name.clone(),
+                collapsed,
+                mute: store.category_mute(category.id).map(|mute| MuteInForce {
+                    until: mute.until,
+                    category: None,
+                }),
+            }),
+            all: inside.iter().map(|channel| channel.id).collect(),
+            shown: shown.iter().map(|channel| listed(channel)).collect(),
+            quiet: false,
+        });
+    }
+    groups
+}
+
+impl Home {
+    fn may_arrange(&self) -> bool {
+        self.community.is_some_and(|community| {
+            self.sync
+                .store()
+                .access(community)
+                .is_some_and(|access| access.has(Permissions::MANAGE_CHANNELS))
+        })
+    }
+
+    fn arrange(&mut self, arranged: Arranged, window: &mut Window, cx: &mut Context<Self>) {
+        let sync = self.sync.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            if let Err(error) = sync
+                .arrange_channels(&arranged.ordered, arranged.parent_category)
+                .await
+            {
+                let _ = cx.update(|window, cx| say_failure(&sync, &error, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn channel_dropped(&mut self, dragged: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drop) = self.list.drop_at.take() else {
+            return;
+        };
+        let Some(community) = self.community else {
+            return;
+        };
+        let all = groups(&self.sync.store(), community, self.channel)
+            .into_iter()
+            .find(|group| group.category() == drop.group)
+            .map(|group| group.all);
+        let Some(all) = all else {
+            return;
+        };
+        let ordered = match drop.by {
+            Some((target, side)) if all.contains(&dragged) => {
+                reorder(&all, &[dragged], &target, side)
+            }
+            Some((target, side)) => insert(&all, &[dragged], &target, side),
+            None => all
+                .iter()
+                .copied()
+                .filter(|channel| *channel != dragged)
+                .chain([dragged])
+                .collect(),
+        };
+        self.arrange(
+            Arranged {
+                ordered,
+                parent_category: drop.group,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn channels_key_down(
+        &mut self,
+        keys: &[String],
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(focused) = self.list.rows.focused(window) else {
+            return;
+        };
+        let Some(at) = keys.iter().position(|key| *key == focused) else {
+            return;
+        };
+        match row_key(&event.keystroke, at, keys.len()) {
+            Some(RowKey::Focus(to)) => self.list.rows.focus(&keys[to], window, cx),
+            Some(RowKey::Move(step)) => {
+                let Some(community) = self.community else {
+                    return;
+                };
+                if !self.may_arrange() {
+                    return;
+                }
+                let all: Vec<(Option<CategoryId>, Vec<ChannelId>)> =
+                    groups(&self.sync.store(), community, self.channel)
+                        .into_iter()
+                        .map(|group| (group.category(), group.all))
+                        .collect();
+                let channel = all
+                    .iter()
+                    .flat_map(|(_, channels)| channels)
+                    .find(|channel| row_key_of(**channel) == focused)
+                    .copied();
+                if let Some(arranged) =
+                    channel.and_then(|channel| step_channel(&all, channel, step))
+                {
+                    self.arrange(arranged, window, cx);
+                }
+            }
+            None => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn set_collapsed(
+        &mut self,
+        category: CategoryId,
+        collapsed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sync = self.sync.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            if let Err(error) = sync.set_category_collapsed(category, collapsed).await {
+                let _ = cx.update(|window, cx| say_failure(&sync, &error, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// A channel's menu. Mark unread, from its newest message by someone else, is offered on a
+    /// text channel or one a plugin shows that is read to its end, since marking one already
+    /// unread would read the rest; Copy link copies the link to share for it.
+    fn channel_menu(
+        &self,
+        channel: ChannelId,
+        name: &str,
+        ty: ChannelType,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        let sync = self.sync.clone();
+        let label = tr::mute::options(name);
+        let community = self.community;
+        move |popup, _, _| {
+            let markable = matches!(ty, ChannelType::Text | ChannelType::Plugin)
+                && sync.store().read_to_its_end(channel);
+            let link = channel_url(
+                sync.client().base_url(),
+                community
+                    .map(|community| community.0.to_string())
+                    .as_deref(),
+                &channel.0.to_string(),
+            );
+            let marking = sync.clone();
+            popup
+                .accessibility_label(label.clone())
+                .when(markable, |popup| {
+                    popup.item(
+                        PopupMenuItem::new(tr::mark_unread())
+                            .icon(Icon::EnvelopeSimple)
+                            .on_click(move |_, window, cx| {
+                                mark_unread(&marking, channel, None, window, cx)
+                            }),
+                    )
+                })
+                .when_some(link, |popup, link| {
+                    popup.item(
+                        PopupMenuItem::new(tr::reports::copy_link())
+                            .icon(Icon::Link)
+                            .on_click(move |_, window, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                                window.push_notification(
+                                    Notification::new().message(tr::reports::copied_link()),
+                                    cx,
+                                );
+                            }),
+                    )
+                })
+        }
+    }
+
+    /// A category's menu: fold it away or back, as its heading does, or every category of the
+    /// community at once; and mark its channels read, while one is unread.
+    fn category_menu(
+        &self,
+        category: CategoryId,
+        name: &str,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        let sync = self.sync.clone();
+        let label = tr::mute::options(name);
+        let community = self.community;
+        move |popup, _, cx| {
+            let (collapsed, channels, unread) = {
+                let store = sync.store();
+                let channels: Vec<ChannelId> = community
+                    .map(|community| {
+                        store
+                            .channels(community)
+                            .iter()
+                            .filter(|channel| channel.parent_category == Some(category))
+                            .map(|channel| channel.id)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let unread = channels.iter().any(|channel| store.unread(*channel));
+                (store.collapsed(category), channels, unread)
+            };
+            let (fold, all_in, all_out, read) =
+                (sync.clone(), sync.clone(), sync.clone(), sync.clone());
+            let every = move |sync: aspen_client_core::sync::Sync, collapsed: bool| {
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    let Some(community) = community else {
+                        return;
+                    };
+                    let sync = sync.clone();
+                    window
+                        .spawn(cx, async move |cx| {
+                            if let Err(error) = sync
+                                .set_all_categories_collapsed(community, collapsed)
+                                .await
+                            {
+                                let _ =
+                                    cx.update(|window, cx| say_failure(&sync, &error, window, cx));
+                            }
+                        })
+                        .detach();
+                }
+            };
+            popup
+                .accessibility_label(label.clone())
+                .item(
+                    PopupMenuItem::new(if collapsed {
+                        tr::context_menu::expand_category()
+                    } else {
+                        tr::context_menu::collapse_category()
+                    })
+                    .icon(caret(collapsed, cx))
+                    .on_click(move |_, window, cx| {
+                        let sync = fold.clone();
+                        window
+                            .spawn(cx, async move |cx| {
+                                if let Err(error) =
+                                    sync.set_category_collapsed(category, !collapsed).await
+                                {
+                                    let _ = cx.update(|window, cx| {
+                                        say_failure(&sync, &error, window, cx)
+                                    });
+                                }
+                            })
+                            .detach();
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new(tr::context_menu::collapse_all())
+                        .icon(Icon::ArrowsInLineVertical)
+                        .on_click(every(all_in, true)),
+                )
+                .item(
+                    PopupMenuItem::new(tr::context_menu::expand_all())
+                        .icon(Icon::ArrowsOutLineVertical)
+                        .on_click(every(all_out, false)),
+                )
+                .when(unread, |popup| {
+                    popup.item(
+                        PopupMenuItem::new(tr::context_menu::mark_read())
+                            .icon(Icon::CheckCircle)
+                            .on_click(move |_, window, cx| {
+                                let (sync, channels) = (read.clone(), channels.clone());
+                                window
+                                    .spawn(cx, async move |cx| {
+                                        if let Err(error) = sync.mark_channels_read(&channels).await
+                                        {
+                                            let _ = cx.update(|window, cx| {
+                                                say_failure(&sync, &error, window, cx)
+                                            });
+                                        }
+                                    })
+                                    .detach();
+                            }),
+                    )
+                })
+        }
+    }
+
+    /// The button that opens a row's or a heading's menu, for the keyboard, where there is no
+    /// right click. It shows while the pointer is over what it belongs to, while it or that has
+    /// the keyboard's focus, and while its menu is open.
+    fn options_button(
+        &self,
+        id: String,
+        name: &str,
+        group: SharedString,
+        shown: bool,
+        menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let label = tr::mute::options(name);
+        let open = self.list.menu_open.as_deref() == Some(id.as_str());
+        let home = cx.entity().downgrade();
+        Button::new(ElementId::Name(format!("options-{id}").into()))
+            .ghost()
+            .xsmall()
+            .icon(Icon::DotsThreeVertical)
+            .accessibility_label(label.clone())
+            .tooltip(label)
+            .when(!(shown || open), |button| button.opacity(0.))
+            .group_hover(group, |style| style.opacity(1.))
+            .dropdown_menu(menu)
+            .on_open_change(move |open, _, cx| {
+                let (open, id) = (*open, id.clone());
+                let _ = home.update(cx, |home, cx| {
+                    home.list.menu_open = open.then_some(id);
+                    cx.notify();
+                });
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn channel_list(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let groups = match self.community {
+            Some(community) => groups(&self.sync.store(), community, self.channel),
+            None => Vec::new(),
+        };
+        let arrange = self.may_arrange();
+        if !cx.has_active_drag() {
+            self.list.drop_at = None;
+        }
+        let keys: Vec<String> = groups
+            .iter()
+            .flat_map(|group| {
+                let heading = group
+                    .heading
+                    .as_ref()
+                    .map(|heading| heading_key(heading.id));
+                heading
+                    .into_iter()
+                    .chain(group.shown.iter().map(|listed| row_key_of(listed.id)))
+            })
+            .collect();
+        self.list.rows.retain(&keys);
+        let drawn: Vec<AnyElement> = groups
+            .into_iter()
+            .map(|group| self.group(group, arrange, window, cx))
+            .collect();
+        v_flex()
+            .id("channels")
+            .role(Role::Navigation)
+            .aria_label(tr::channels_label())
+            .flex_1()
+            .min_h_0()
+            .px_2()
+            .py_2()
+            .overflow_y_scroll()
+            .children(drawn)
+            .into_any_element()
+    }
+
+    fn group(
+        &mut self,
+        group: Group,
+        arrange: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tokens = cx.tokens();
+        let category = group.category();
+        let keys: Vec<String> = group
+            .shown
+            .iter()
+            .map(|listed| row_key_of(listed.id))
+            .collect();
+        let current = group
+            .shown
+            .iter()
+            .find(|listed| listed.current)
+            .map(|listed| row_key_of(listed.id));
+        let stop = self
+            .list
+            .rows
+            .stop(&keys, current.as_deref(), window)
+            .map(str::to_owned);
+        let label = match &group.heading {
+            Some(heading) => tr::category_channels_label(&heading.name),
+            None => tr::channels_label(),
+        };
+        let count = group.shown.len();
+        let empty = count == 0 && !group.folded();
+        let zone_lit = self
+            .list
+            .drop_at
+            .is_some_and(|drop| drop.group == category && drop.by.is_none());
+        let rows: Vec<AnyElement> = group
+            .shown
+            .iter()
+            .enumerate()
+            .map(|(at, listed)| {
+                let key = row_key_of(listed.id);
+                let focus = self
+                    .list
+                    .rows
+                    .handle(&key, stop.as_deref() == Some(key.as_str()), cx);
+                self.channel_row(listed, category, at, count, &focus, arrange, window, cx)
+            })
+            .collect();
+        let list_keys = keys.clone();
+        let list = v_flex()
+            .id(ElementId::Name(
+                format!(
+                    "channel-group-{}",
+                    category.map(|c| c.0.to_string()).unwrap_or_default()
+                )
+                .into(),
+            ))
+            .role(Role::ListBox)
+            .aria_label(label)
+            .gap_0p5()
+            .on_key_down(cx.listener(move |home, event: &KeyDownEvent, window, cx| {
+                home.channels_key_down(&list_keys, event, window, cx)
+            }))
+            .children(rows)
+            .when(empty && !group.quiet, |list| {
+                list.child(
+                    div()
+                        .rounded_md()
+                        .border_1()
+                        .border_dashed()
+                        .border_color(if zone_lit { tokens.accent } else { tokens.line })
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .text_color(tokens.ink_faint)
+                        .child(tr::empty_channel_group()),
+                )
+            })
+            .when(empty && group.quiet && arrange, |list| {
+                list.child(
+                    div()
+                        .mx_2()
+                        .h(px(6.))
+                        .rounded_full()
+                        .when(zone_lit, |strip| strip.bg(tokens.accent)),
+                )
+            })
+            .when(arrange && empty, |list| {
+                list.on_drag_move(cx.listener(
+                    move |home, event: &DragMoveEvent<ChannelDrag>, _, cx| {
+                        if !event.bounds.contains(&event.event.position) {
+                            return;
+                        }
+                        let at = Some(ChannelDrop {
+                            group: category,
+                            by: None,
+                        });
+                        if home.list.drop_at != at {
+                            home.list.drop_at = at;
+                            cx.notify();
+                        }
+                    },
+                ))
+                .on_drop(cx.listener(|home, drag: &ChannelDrag, window, cx| {
+                    home.channel_dropped(drag.channel, window, cx)
+                }))
+            });
+        match group.heading {
+            None => list.into_any_element(),
+            Some(heading) => v_flex()
+                .mt_3()
+                .child(self.heading(&heading, window, cx))
+                .child(list)
+                .into_any_element(),
+        }
+    }
+
+    fn heading(
+        &mut self,
+        heading: &Heading,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tokens = cx.tokens();
+        let (category, collapsed) = (heading.id, heading.collapsed);
+        let key = heading_key(category);
+        let group: SharedString = key.clone().into();
+        let focus = self.list.rows.handle(&key, true, cx);
+        let focused = focus.contains_focused(window, cx);
+        let bell = heading
+            .mute
+            .as_ref()
+            .map(|mute| mute_bell(format!("{key}-muted"), self.mute_text(mute).into(), cx));
+        let heading_element = h_flex_dir(cx)
+            .id(ElementId::Name(format!("{key}-heading").into()))
+            .items_center()
+            .gap_1()
+            .px_2()
+            .pb_1()
+            .test_support()
+            .group(group.clone())
+            .role(Role::Heading)
+            .aria_level(2)
+            .child(
+                h_flex_dir(cx)
+                    .id(ElementId::Name(key.clone().into()))
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tokens.ink_faint)
+                    .test_support()
+                    .track_focus(&focus)
+                    .role(Role::Button)
+                    .aria_label(heading.name.clone())
+                    .aria_expanded(!collapsed)
+                    .hover(|style| style.text_color(tokens.ink))
+                    .focus_visible(|style| style.border_1().border_color(tokens.accent))
+                    .on_click(cx.listener(move |home, _: &ClickEvent, window, cx| {
+                        home.set_collapsed(category, !collapsed, window, cx)
+                    }))
+                    .child(
+                        KitIcon::new(caret(collapsed, cx).weight(Weight::Bold))
+                            .size(px(10.))
+                            .flex_none(),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(heading.name.to_uppercase()),
+                    ),
+            )
+            .children(bell)
+            .child(self.options_button(
+                key.clone(),
+                &heading.name,
+                group,
+                focused,
+                self.category_menu(category, &heading.name),
+                cx,
+            ));
+        with_menu(
+            format!("{key}-heading"),
+            heading_element,
+            self.category_menu(category, &heading.name),
+        )
+    }
+
+    fn mute_text(&self, mute: &MuteInForce) -> String {
+        let io = self.io.clone();
+        mute_text(mute, |at| io.local_time(at))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn channel_row(
+        &mut self,
+        listed: &Listed,
+        group: Option<CategoryId>,
+        at: usize,
+        count: usize,
+        focus: &FocusHandle,
+        arrange: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tokens = cx.tokens();
+        let id = listed.id;
+        let key = row_key_of(id);
+        let row_group: SharedString = format!("channel-{key}").into();
+        let focused = focus.contains_focused(window, cx);
+        let drop_by = self
+            .list
+            .drop_at
+            .and_then(|drop| drop.by)
+            .filter(|(over, _)| *over == id)
+            .map(|(_, side)| side);
+        let ChannelRow {
+            marked,
+            dimmed,
+            mute,
+            tags,
+            accessible_name,
+        } = &listed.row;
+        let glyph = match glyph_kind(listed.ty) {
+            GlyphKind::Text => KitIcon::new(Icon::Hash).text_color(tokens.ink_faint),
+            GlyphKind::Voice => KitIcon::new(Icon::SpeakerHigh),
+            GlyphKind::Plugin => KitIcon::new(Icon::PuzzlePiece).text_color(tokens.ink_faint),
+            GlyphKind::Other => KitIcon::new(Icon::CircleDashed).text_color(tokens.ink_faint),
+        }
+        .size(px(16.))
+        .flex_none();
+        let bell = mute
+            .as_ref()
+            .map(|mute| mute_bell(format!("{key}-muted"), self.mute_text(mute).into(), cx));
+        let menu_button = self.options_button(
+            key.clone(),
+            &listed.name,
+            row_group.clone(),
+            focused,
+            self.channel_menu(id, &listed.name, listed.ty),
+            cx,
+        );
+        let label = h_flex_dir(cx)
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(6.))
+            .when(*marked, |label| {
+                label
+                    .mx(px(-7.))
+                    .my(px(-4.))
+                    .px(px(6.))
+                    .py(px(3.))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(tokens.accent)
+                    .bg(Hsla::from(tokens.accent).opacity(0.2))
+                    .text_color(tokens.ink)
+            })
+            .when(*dimmed, |label| label.text_color(tokens.ink_faint))
+            .child(glyph)
+            .child(div().min_w_0().truncate().child(listed.name.clone()))
+            .child(div().flex_1())
+            .children(mention_badge(i64::from(*tags), cx))
+            .children(bell)
+            .child(menu_button);
+        let line = drop_by.map(|side| {
+            div()
+                .absolute()
+                .left_2()
+                .right_2()
+                .h(px(2.))
+                .rounded_full()
+                .bg(tokens.accent)
+                .map(|line| match side {
+                    Side::Before => line.top(px(-2.)),
+                    Side::After | Side::On => line.bottom(px(-2.)),
+                })
+        });
+        let row = h_flex_dir(cx)
+            .id(ElementId::Name(format!("channel-{key}").into()))
+            .relative()
+            .items_center()
+            .gap(px(6.))
+            .rounded_md()
+            .px_2()
+            .py_1()
+            .cursor_pointer()
+            .text_color(tokens.ink_muted)
+            .when(listed.current, |row| {
+                row.bg(tokens.surface_hover)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(tokens.ink)
+            })
+            .test_support()
+            .group(row_group)
+            .track_focus(focus)
+            .role(Role::ListBoxOption)
+            .aria_label(accessible_name.clone())
+            .aria_selected(listed.current)
+            .aria_position_in_set(at + 1)
+            .aria_size_of_set(count)
+            .hover(|style| style.bg(tokens.surface_hover).text_color(tokens.ink))
+            .focus_visible(|style| {
+                style
+                    .border_1()
+                    .border_color(Hsla::from(tokens.accent).opacity(0.5))
+            })
+            .on_click(
+                cx.listener(move |home, _: &ClickEvent, window, cx| {
+                    home.open(Some(id), window, cx)
+                }),
+            )
+            .child(label)
+            .children(line)
+            .when(arrange, |row| {
+                let drag = ChannelDrag {
+                    channel: id,
+                    label: tr::drag_channel(&listed.name).into(),
+                };
+                row.on_drag(drag, |drag, _, _, cx| {
+                    let label = drag.label.clone();
+                    cx.new(|_| DragGhost::new(label))
+                })
+                .on_drag_move(cx.listener(
+                    move |home, event: &DragMoveEvent<ChannelDrag>, _, cx| {
+                        if !event.bounds.contains(&event.event.position) {
+                            return;
+                        }
+                        let dragged = event.drag(cx).channel;
+                        let middle = event.bounds.top() + event.bounds.size.height / 2.;
+                        let side = if event.event.position.y < middle {
+                            Side::Before
+                        } else {
+                            Side::After
+                        };
+                        let at = (dragged != id).then_some(ChannelDrop {
+                            group,
+                            by: Some((id, side)),
+                        });
+                        if home.list.drop_at != at {
+                            home.list.drop_at = at;
+                            cx.notify();
+                        }
+                    },
+                ))
+                .on_drop(cx.listener(|home, drag: &ChannelDrag, window, cx| {
+                    home.channel_dropped(drag.channel, window, cx)
+                }))
+            });
+        with_menu(
+            format!("channel-{key}"),
+            row,
+            self.channel_menu(id, &listed.name, listed.ty),
+        )
+    }
+}
+
+/// A category's caret: down while it is open, and pointing along the reading direction, to
+/// where its channels would follow, while it is collapsed.
+fn caret(collapsed: bool, cx: &App) -> Icon {
+    match (collapsed, LayoutDirection::global(cx).is_rtl()) {
+        (false, _) => Icon::CaretDown,
+        (true, false) => Icon::CaretRight,
+        (true, true) => Icon::CaretLeft,
+    }
+}
+
+/// A row whose first child sits at the start edge, which is the right one right to left.
+fn h_flex_dir(cx: &App) -> Div {
+    div().flex_row_dir(cx)
+}

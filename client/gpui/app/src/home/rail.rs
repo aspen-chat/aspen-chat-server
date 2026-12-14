@@ -1,0 +1,906 @@
+//! The narrow column of the caller's communities (`CommunityRail.tsx`, `RailFolder.tsx`), in the
+//! order they arranged them, gathered into folders as they chose (`aspen_client_core::rail`).
+//! Dropping one community on another makes a folder of the two, dropping one on a folder adds
+//! it, and a folder left with one community goes. A closed folder is a tile of its first four
+//! pictures that speaks for its communities: their unread mark, their tags, and the current
+//! one's ring; pressing it opens it in place, its communities standing on its tint below it.
+//! Its menu, from a right click or its options button, renames, tints, and ungroups it. The
+//! arrangement follows the account (`RAIL_ORDER` and `RAIL_FOLDERS`, written together), and
+//! the deployment keeps its share of the order as the order of the caller's memberships.
+//!
+//! The rail is one list: the arrow keys move among its rows, Alt with an arrow moves the row
+//! focused ([`step_in_rail`]), and Enter opens a community or opens and closes a folder.
+
+use super::marks::{mention_badge, unread_dot};
+use super::rows::{RowKey, Rows, row_key};
+use super::{DragGhost, Home, with_menu};
+use crate::avatar::{AvatarSize, avatar};
+use crate::failure::say_failure;
+use crate::icons::Icon;
+use crate::theme::ActiveTokens as _;
+use aspen_client_core::channel_list::{
+    PlaceMarks, RailMarks, folder_label, folder_marks, folder_name, place_label,
+    trimmed_folder_name,
+};
+use aspen_client_core::i18n::tr;
+use aspen_client_core::notify_rules::UnreadPlace;
+use aspen_client_core::preferences::{
+    AccountValue, FolderColor, RAIL_FOLDERS, RAIL_ORDER, RailFolder,
+};
+use aspen_client_core::rail::{
+    FolderChange, RailEntry, RailLayout, RailUnit, arrange, folder_id_of, folder_key, move_in_rail,
+    rail_key, sequence, step_in_rail, ungroup_folder, update_folder,
+};
+use aspen_client_core::reorder::Side;
+use aspen_client_core::store::RecordStore;
+use aspen_client_core::sync::Status;
+use aspen_wire::{CommunityId, IconId};
+use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::skeleton::Skeleton;
+use gpui_kit::component::{
+    Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+/// The rail's width, and its rows'.
+const RAIL_WIDTH: f32 = 64.;
+const ROW_WIDTH: f32 = 56.;
+/// A tile's corners: a folder's, and an open folder's band.
+const TILE_RADIUS: f32 = 16.;
+
+#[derive(Default)]
+pub(super) struct RailState {
+    rows: Rows,
+    /// The arrangement last saved, with the save's number, shown until the deployment answers.
+    moved: Option<(u64, RailLayout)>,
+    saves: u64,
+    /// Where what is held over the rail would land: by the row of that key, on which side.
+    drop_at: Option<(String, Side)>,
+    /// The folder whose menu is open from its options button.
+    menu_open: Option<String>,
+}
+
+/// What a row of the rail is dragged by.
+#[derive(Clone)]
+pub(super) struct RailDrag {
+    key: String,
+    label: SharedString,
+}
+
+struct Place {
+    id: CommunityId,
+    key: String,
+}
+
+impl RailEntry for Place {
+    fn rail_key(&self) -> String {
+        self.key.clone()
+    }
+}
+
+/// What the rail shows of one community.
+#[derive(Clone)]
+struct Shown {
+    id: CommunityId,
+    key: String,
+    name: String,
+    icon: Option<IconId>,
+    marks: PlaceMarks,
+}
+
+enum Row {
+    Community {
+        shown: Shown,
+        /// The open folder it stands in: its tint, and whether it is that folder's last.
+        band: Option<(FolderColor, bool)>,
+    },
+    Folder {
+        folder: RailFolder,
+        members: Vec<Shown>,
+        marks: PlaceMarks,
+        /// Whether it is closed over the community shown.
+        current: bool,
+    },
+}
+
+impl Row {
+    fn key(&self) -> String {
+        match self {
+            Row::Community { shown, .. } => shown.key.clone(),
+            Row::Folder { folder, .. } => folder_key(&folder.id),
+        }
+    }
+}
+
+/// A community's key on the rail. Every community here is on the deployment signed in to,
+/// which is the rail's home.
+fn key_of(community: CommunityId) -> String {
+    rail_key(None, &community.0.to_string())
+}
+
+fn places(store: &RecordStore) -> Vec<Place> {
+    store
+        .communities()
+        .iter()
+        .map(|community| Place {
+            id: community.id,
+            key: key_of(community.id),
+        })
+        .collect()
+}
+
+fn tint(color: FolderColor, cx: &App) -> Rgba {
+    let tokens = cx.tokens();
+    match color {
+        FolderColor::Accent => tokens.folder_accent,
+        FolderColor::Sky => tokens.folder_sky,
+        FolderColor::Violet => tokens.folder_violet,
+        FolderColor::Rose => tokens.folder_rose,
+        FolderColor::Amber => tokens.folder_amber,
+        FolderColor::Slate => tokens.folder_slate,
+    }
+}
+
+fn color_name(color: FolderColor) -> String {
+    match color {
+        FolderColor::Accent => tr::folders::colors::accent(),
+        FolderColor::Sky => tr::folders::colors::sky(),
+        FolderColor::Violet => tr::folders::colors::violet(),
+        FolderColor::Rose => tr::folders::colors::rose(),
+        FolderColor::Amber => tr::folders::colors::amber(),
+        FolderColor::Slate => tr::folders::colors::slate(),
+    }
+}
+
+impl Home {
+    /// The rail's arrangement: the one being saved, else the account's.
+    fn rail_layout(&self) -> RailLayout {
+        if let Some((_, moved)) = &self.rail.moved {
+            return moved.clone();
+        }
+        let preferences = self.sync.preferences();
+        RailLayout {
+            order: preferences.account(&RAIL_ORDER),
+            folders: preferences.account(&RAIL_FOLDERS),
+        }
+    }
+
+    /// What `change` makes of the rail as it stands.
+    fn rail_change(
+        &self,
+        change: impl FnOnce(&[RailUnit<'_, Place>]) -> Option<RailLayout>,
+    ) -> Option<RailLayout> {
+        let layout = self.rail_layout();
+        let store = self.sync.store();
+        let places = places(&store);
+        change(&arrange(&places, &layout))
+    }
+
+    fn rail_rows(&self) -> Vec<Row> {
+        let layout = self.rail_layout();
+        let store = self.sync.store();
+        let places = places(&store);
+        let marks = RailMarks::read(&store, store.do_not_disturb());
+        let shown = |place: &Place| {
+            let community = store.community(place.id);
+            Shown {
+                id: place.id,
+                key: place.key.clone(),
+                name: community.map(|c| c.name.clone()).unwrap_or_default(),
+                icon: community.and_then(|c| c.icon),
+                marks: marks.of(&store, UnreadPlace::Community(place.id)),
+            }
+        };
+        let mut rows = Vec::new();
+        for unit in arrange(&places, &layout) {
+            match unit {
+                RailUnit::Community(place) => rows.push(Row::Community {
+                    shown: shown(place),
+                    band: None,
+                }),
+                RailUnit::Folder { folder, entries } => {
+                    let members: Vec<Shown> = entries.iter().map(|place| shown(place)).collect();
+                    let each: Vec<PlaceMarks> = members.iter().map(|m| m.marks).collect();
+                    let current =
+                        !folder.open && members.iter().any(|m| Some(m.id) == self.community);
+                    let open = folder.open;
+                    let color = folder.color;
+                    rows.push(Row::Folder {
+                        marks: folder_marks(open, &each),
+                        folder,
+                        members: members.clone(),
+                        current,
+                    });
+                    if open {
+                        let last = members.len().saturating_sub(1);
+                        rows.extend(members.into_iter().enumerate().map(|(at, shown)| {
+                            Row::Community {
+                                shown,
+                                band: Some((color, at == last)),
+                            }
+                        }));
+                    }
+                }
+            }
+        }
+        rows
+    }
+
+    /// Shows `layout` at once and saves it to the account; `reordered` when the communities'
+    /// order changed, which the deployment then keeps too.
+    fn save_rail(
+        &mut self,
+        layout: RailLayout,
+        reordered: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.rail.saves += 1;
+        let save = self.rail.saves;
+        self.rail.moved = Some((save, layout.clone()));
+        let ordered: Option<Vec<CommunityId>> = reordered.then(|| {
+            let store = self.sync.store();
+            let places = places(&store);
+            let units = arrange(&places, &layout);
+            sequence(&units)
+                .iter()
+                .filter_map(|key| places.iter().find(|place| place.key == *key))
+                .map(|place| place.id)
+                .collect()
+        });
+        let sync = self.sync.clone();
+        cx.spawn_in(window, async move |home, cx| {
+            let values = [
+                AccountValue::new(&RAIL_ORDER, &layout.order),
+                AccountValue::new(&RAIL_FOLDERS, &layout.folders),
+            ];
+            let saved = sync.set_account_preferences(&values).await;
+            let reordered = match ordered {
+                Some(ordered) => sync.reorder_communities(&ordered).await,
+                None => Ok(()),
+            };
+            let _ = home.update_in(cx, |home, window, cx| {
+                if let Err(error) = saved.and(reordered) {
+                    say_failure(&home.sync, &error, window, cx);
+                }
+                if home.rail.moved.as_ref().is_some_and(|(at, _)| *at == save) {
+                    home.rail.moved = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn rail_dropped(&mut self, dragged: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((key, side)) = self.rail.drop_at.take() else {
+            return;
+        };
+        let moved = self.rail_change(|units| {
+            move_in_rail(units, dragged, &key, side, || {
+                uuid::Uuid::now_v7().to_string()
+            })
+        });
+        if let Some(layout) = moved {
+            self.save_rail(layout, true, window, cx);
+        }
+    }
+
+    fn toggle_folder(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let layout = self.rail_layout();
+        let Some(open) = layout.folders.iter().find(|f| f.id == id).map(|f| f.open) else {
+            return;
+        };
+        let change = FolderChange {
+            open: Some(!open),
+            ..FolderChange::default()
+        };
+        if let Some(layout) = self.rail_change(|units| Some(update_folder(units, id, &change))) {
+            self.save_rail(layout, false, window, cx);
+        }
+    }
+
+    fn change_folder(
+        &mut self,
+        id: &str,
+        change: FolderChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(layout) = self.rail_change(|units| Some(update_folder(units, id, &change))) {
+            self.save_rail(layout, false, window, cx);
+        }
+    }
+
+    fn ungroup(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(layout) = self.rail_change(|units| Some(ungroup_folder(units, id))) {
+            self.save_rail(layout, true, window, cx);
+        }
+    }
+
+    fn rail_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(focused) = self.rail.rows.focused(window) else {
+            return;
+        };
+        let keys: Vec<String> = self.rail_rows().iter().map(Row::key).collect();
+        let Some(at) = keys.iter().position(|key| *key == focused) else {
+            return;
+        };
+        match row_key(&event.keystroke, at, keys.len()) {
+            Some(RowKey::Focus(to)) => self.rail.rows.focus(&keys[to], window, cx),
+            Some(RowKey::Move(step)) => {
+                if let Some(layout) = self.rail_change(|units| step_in_rail(units, &focused, step))
+                {
+                    self.save_rail(layout, true, window, cx);
+                }
+            }
+            None => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// Asks for a folder's new name.
+    fn rename_folder(&mut self, folder: RailFolder, window: &mut Window, cx: &mut Context<Self>) {
+        let home = cx.entity().downgrade();
+        let rename = cx.new(|cx| RenameFolder::new(home, folder, window, cx));
+        // Enter in the name confirms the dialog, which saves through `on_ok`: the dialog holds
+        // the only handle to the view, so it is gone once the dialog closes.
+        window.open_dialog(cx, move |dialog, _, _| {
+            let saving = rename.clone();
+            dialog
+                .title(tr::folders::rename_heading())
+                .child(rename.clone())
+                .on_ok(move |_, window, cx| saving.update(cx, |rename, cx| rename.save(window, cx)))
+        });
+    }
+
+    /// A folder's menu: rename it, tint it, or ungroup it.
+    fn folder_menu(
+        &self,
+        folder: &RailFolder,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        let home = cx.entity().downgrade();
+        let folder = folder.clone();
+        move |popup, window, cx| {
+            let (rename, ungroup) = (home.clone(), home.clone());
+            let (renamed, ungrouped) = (folder.clone(), folder.id.clone());
+            let tints = home.clone();
+            let (id, chosen) = (folder.id.clone(), folder.color);
+            popup
+                .accessibility_label(tr::folders::options(folder_name(&folder)))
+                .item(
+                    PopupMenuItem::new(tr::folders::rename()).on_click(move |_, window, cx| {
+                        let folder = renamed.clone();
+                        let _ =
+                            rename.update(cx, |home, cx| home.rename_folder(folder, window, cx));
+                    }),
+                )
+                .submenu(tr::folders::color(), window, cx, move |menu, _, _| {
+                    FolderColor::ALL.into_iter().fold(menu, |menu, color| {
+                        let (home, id) = (tints.clone(), id.clone());
+                        menu.item(
+                            PopupMenuItem::new(color_name(color))
+                                .checked(color == chosen)
+                                .on_click(move |_, window, cx| {
+                                    let change = FolderChange {
+                                        color: Some(color),
+                                        ..FolderChange::default()
+                                    };
+                                    let _ = home.update(cx, |home, cx| {
+                                        home.change_folder(&id, change, window, cx)
+                                    });
+                                }),
+                        )
+                    })
+                })
+                .item(
+                    PopupMenuItem::new(tr::folders::ungroup()).on_click(move |_, window, cx| {
+                        let _ = ungroup.update(cx, |home, cx| home.ungroup(&ungrouped, window, cx));
+                    }),
+                )
+        }
+    }
+
+    pub(super) fn rail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let tokens = cx.tokens();
+        let rows = self.rail_rows();
+        let keys: Vec<String> = rows.iter().map(Row::key).collect();
+        self.rail.rows.retain(&keys);
+        if !cx.has_active_drag() {
+            self.rail.drop_at = None;
+        }
+        let current = self.community.map(key_of);
+        let stop = self
+            .rail
+            .rows
+            .stop(&keys, current.as_deref(), window)
+            .map(str::to_owned);
+        let count = rows.len();
+        let loading = count == 0 && self.sync.status() == Status::Bootstrapping;
+        let drawn: Vec<AnyElement> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(at, row)| {
+                let key = row.key();
+                let focus = self
+                    .rail
+                    .rows
+                    .handle(&key, stop.as_deref() == Some(key.as_str()), cx);
+                self.rail_row(row, at, count, &focus, current.as_deref(), window, cx)
+            })
+            .collect();
+        v_flex()
+            .id("rail")
+            .role(Role::Navigation)
+            .aria_label(tr::communities_label())
+            .w(px(RAIL_WIDTH))
+            .h_full()
+            .flex_none()
+            .items_center()
+            .py_3()
+            .overflow_y_scroll()
+            .bg(tokens.surface_rail)
+            .border_e(px(1.), cx)
+            .border_color(tokens.line)
+            .when(loading, |rail| {
+                rail.gap_2().children(
+                    (0..3).map(|_| Skeleton::new().size(px(48.)).flex_none().rounded_full()),
+                )
+            })
+            .child(
+                v_flex()
+                    .id("rail-list")
+                    .role(Role::ListBox)
+                    .aria_label(tr::communities_label())
+                    .items_center()
+                    .on_key_down(cx.listener(Self::rail_key_down))
+                    .children(drawn),
+            )
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rail_row(
+        &mut self,
+        row: Row,
+        at: usize,
+        count: usize,
+        focus: &FocusHandle,
+        current: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tokens = cx.tokens();
+        let key = row.key();
+        let ring_focus = focus.is_focused(window) && window.last_input_was_keyboard();
+        let drop_at = self
+            .rail
+            .drop_at
+            .as_ref()
+            .filter(|(over, _)| *over == key)
+            .map(|(_, side)| *side);
+        let (label, drag_label, selected, expanded) = match &row {
+            Row::Community { shown, .. } => (
+                place_label(&shown.name, shown.marks),
+                tr::drag_community(&shown.name),
+                current == Some(shown.key.as_str()),
+                None,
+            ),
+            Row::Folder {
+                folder,
+                members,
+                marks,
+                current,
+            } => (
+                folder_label(folder, members.len(), *marks),
+                tr::folders::drag(folder_name(folder)),
+                *current,
+                Some(folder.open),
+            ),
+        };
+        let tile = match &row {
+            Row::Community { shown, .. } => {
+                self.community_tile(shown, selected, ring_focus, drop_at == Some(Side::On), cx)
+            }
+            Row::Folder {
+                folder,
+                members,
+                marks,
+                current,
+            } => self.folder_tile(
+                folder,
+                members,
+                *marks,
+                *current,
+                ring_focus,
+                drop_at == Some(Side::On),
+                cx,
+            ),
+        };
+        let line = drop_at.filter(|side| *side != Side::On).map(|side| {
+            div()
+                .absolute()
+                .left(px((ROW_WIDTH - 48.) / 2.))
+                .w(px(48.))
+                .h(px(2.))
+                .rounded_full()
+                .bg(tokens.accent)
+                .map(|line| match side {
+                    Side::Before => line.top(px(-1.)),
+                    Side::After | Side::On => line.bottom(px(-1.)),
+                })
+        });
+        let (click_key, over_key) = (key.clone(), key.clone());
+        let drag = RailDrag {
+            key: key.clone(),
+            label: drag_label.into(),
+        };
+        let row_element = div()
+            .id(ElementId::Name(format!("rail-{key}").into()))
+            .relative()
+            .flex()
+            .justify_center()
+            .w(px(ROW_WIDTH))
+            .cursor_pointer()
+            .map(|element| match &row {
+                Row::Community { band: None, .. } => element.py_1(),
+                Row::Community {
+                    band: Some((color, last)),
+                    ..
+                } => element
+                    .pt_1()
+                    .bg(tint(*color, cx))
+                    .when(*last, |band| {
+                        band.pb_2()
+                            .rounded_bl(px(TILE_RADIUS))
+                            .rounded_br(px(TILE_RADIUS))
+                    })
+                    .when(!*last, |band| band.pb_1()),
+                Row::Folder { folder, .. } => element.pt_1().pb_1().when(folder.open, |band| {
+                    band.bg(tint(folder.color, cx))
+                        .rounded_tl(px(TILE_RADIUS))
+                        .rounded_tr(px(TILE_RADIUS))
+                }),
+            })
+            .test_support()
+            .group(SharedString::from(format!("rail-{key}")))
+            .track_focus(focus)
+            .role(Role::ListBoxOption)
+            .aria_label(label)
+            .aria_selected(selected)
+            .when_some(expanded, |row, open| row.aria_expanded(open))
+            .aria_position_in_set(at + 1)
+            .aria_size_of_set(count)
+            .on_click(cx.listener(move |home, _: &ClickEvent, window, cx| {
+                match folder_id_of(&click_key) {
+                    Some(id) => {
+                        let id = id.to_owned();
+                        home.toggle_folder(&id, window, cx);
+                    }
+                    None => {
+                        let community = home
+                            .sync
+                            .store()
+                            .communities()
+                            .iter()
+                            .find(|c| key_of(c.id) == click_key)
+                            .map(|c| c.id);
+                        if let Some(community) = community {
+                            home.choose_community(community, window, cx);
+                        }
+                    }
+                }
+            }))
+            .on_drag(drag, |drag, _, _, cx| {
+                let label = drag.label.clone();
+                cx.new(|_| DragGhost::new(label))
+            })
+            .on_drag_move(
+                cx.listener(move |home, event: &DragMoveEvent<RailDrag>, _, cx| {
+                    if !event.bounds.contains(&event.event.position) {
+                        return;
+                    }
+                    let dragged = event.drag(cx).key.clone();
+                    let height = f32::from(event.bounds.size.height).max(1.);
+                    let down = f32::from(event.event.position.y - event.bounds.top()) / height;
+                    let side = if dragged == over_key {
+                        None
+                    } else if folder_id_of(&dragged).is_some() {
+                        Some(if down < 0.5 {
+                            Side::Before
+                        } else {
+                            Side::After
+                        })
+                    } else if down < 0.25 {
+                        Some(Side::Before)
+                    } else if down > 0.75 {
+                        Some(Side::After)
+                    } else {
+                        Some(Side::On)
+                    };
+                    let at = side.map(|side| (over_key.clone(), side));
+                    if home.rail.drop_at != at {
+                        home.rail.drop_at = at;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_drop(cx.listener(move |home, drag: &RailDrag, window, cx| {
+                home.rail_dropped(&drag.key, window, cx);
+            }))
+            .child(tile)
+            .children(line);
+        match &row {
+            Row::Folder { folder, .. } => with_menu(
+                format!("rail-{key}"),
+                row_element,
+                self.folder_menu(folder, cx),
+            ),
+            Row::Community { .. } => row_element.into_any_element(),
+        }
+    }
+
+    fn community_tile(
+        &self,
+        shown: &Shown,
+        current: bool,
+        focused: bool,
+        drop_on: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let tokens = cx.tokens();
+        div()
+            .relative()
+            .flex_none()
+            .when(shown.marks.unread, |tile| tile.child(unread_dot(cx)))
+            .child(avatar(
+                &shown.name,
+                shown.icon,
+                AvatarSize::Lg,
+                &self.sync,
+                &self.pictures,
+                cx,
+            ))
+            .children(ring(current, focused, drop_on, true, tokens.accent))
+            .children(corner_badge(shown.marks.tags, cx))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn folder_tile(
+        &mut self,
+        folder: &RailFolder,
+        members: &[Shown],
+        marks: PlaceMarks,
+        current: bool,
+        focused: bool,
+        drop_on: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let tokens = cx.tokens();
+        let face = if folder.open {
+            div()
+                .size(px(48.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(TILE_RADIUS))
+                .bg(tint(folder.color, cx))
+                .child(
+                    KitIcon::new(Icon::FolderOpen)
+                        .size(px(22.))
+                        .text_color(tokens.ink_muted),
+                )
+        } else {
+            let pictures: Vec<AnyElement> = members
+                .iter()
+                .take(4)
+                .map(|member| {
+                    avatar(
+                        &member.name,
+                        member.icon,
+                        AvatarSize::Xs,
+                        &self.sync,
+                        &self.pictures,
+                        cx,
+                    )
+                })
+                .collect();
+            let mut pictures = pictures.into_iter();
+            let pair = |pictures: &mut std::vec::IntoIter<AnyElement>| {
+                div()
+                    .flex()
+                    .flex_row_dir(cx)
+                    .gap(px(2.))
+                    .children(pictures.by_ref().take(2))
+            };
+            div()
+                .size(px(48.))
+                .p(px(3.))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(2.))
+                .rounded(px(TILE_RADIUS))
+                .bg(tint(folder.color, cx))
+                .child(pair(&mut pictures))
+                .child(pair(&mut pictures))
+        };
+        let name = folder_name(folder);
+        let options = tr::folders::options(&name);
+        let menu_key = folder.id.clone();
+        let shown = focused || self.rail.menu_open.as_deref() == Some(folder.id.as_str());
+        let home = cx.entity().downgrade();
+        let button = Button::new(ElementId::Name(
+            format!("folder-options-{}", folder.id).into(),
+        ))
+        .ghost()
+        .xsmall()
+        .icon(Icon::DotsThree)
+        .accessibility_label(options.clone())
+        .tooltip(options)
+        .rounded_full()
+        .border_1()
+        .border_color(tokens.line)
+        .bg(tokens.surface_raised)
+        .when(!shown, |button| button.opacity(0.))
+        .group_hover(format!("rail-{}", folder_key(&folder.id)), |style| {
+            style.opacity(1.)
+        })
+        .dropdown_menu(self.folder_menu(folder, cx))
+        .on_open_change(move |open, _, cx| {
+            let (open, key) = (*open, menu_key.clone());
+            let _ = home.update(cx, |home, cx| {
+                home.rail.menu_open = open.then_some(key);
+                cx.notify();
+            });
+        });
+        div()
+            .relative()
+            .flex_none()
+            .when(marks.unread, |tile| tile.child(unread_dot(cx)))
+            .child(face)
+            .children(ring(current, focused, drop_on, false, tokens.accent))
+            .children(corner_badge(marks.tags, cx))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-4.))
+                    .inset_e(px(-4.), cx)
+                    .child(button),
+            )
+    }
+}
+
+/// The ring around a tile: the accent's, out from it, around the community shown, a drop
+/// target, and the row focused from the keyboard (fainter).
+fn ring(current: bool, focused: bool, drop_on: bool, round: bool, accent: Rgba) -> Option<Div> {
+    if !(current || focused || drop_on) {
+        return None;
+    }
+    let color = if current || drop_on {
+        Hsla::from(accent)
+    } else {
+        Hsla::from(accent).opacity(0.6)
+    };
+    Some(
+        div()
+            .absolute()
+            .top(px(-4.))
+            .left(px(-4.))
+            .size(px(56.))
+            .border_2()
+            .border_color(color)
+            .map(|ring| {
+                if round {
+                    ring.rounded_full()
+                } else {
+                    ring.rounded(px(TILE_RADIUS + 4.))
+                }
+            }),
+    )
+}
+
+/// The count of a tile's unread tags over its bottom end corner, ringed in the rail's colour.
+fn corner_badge(count: i64, cx: &App) -> Option<Div> {
+    let badge = mention_badge(count, cx)?;
+    Some(
+        div()
+            .absolute()
+            .bottom(px(-4.))
+            .inset_e(px(-4.), cx)
+            .rounded_full()
+            .border_2()
+            .border_color(cx.tokens().surface_rail)
+            .child(badge),
+    )
+}
+
+/// Names a folder; an empty name leaves it called by the plain word.
+struct RenameFolder {
+    home: WeakEntity<Home>,
+    folder: RailFolder,
+    input: Entity<InputState>,
+    _events: Subscription,
+}
+
+impl RenameFolder {
+    fn new(
+        home: WeakEntity<Home>,
+        folder: RailFolder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr::folders::untitled()));
+        input.update(cx, |input, cx| {
+            input.set_value(folder.name.clone(), window, cx);
+            input.focus(window, cx);
+        });
+        let events = cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify());
+        RenameFolder {
+            home,
+            folder,
+            input,
+            _events: events,
+        }
+    }
+
+    fn name(&self, cx: &App) -> String {
+        trimmed_folder_name(&self.input.read(cx).value()).to_owned()
+    }
+
+    /// Saves the name typed, answering whether there was a change to save, which is whether
+    /// the dialog closes.
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let name = self.name(cx);
+        if name == self.folder.name {
+            return false;
+        }
+        let change = FolderChange {
+            name: Some(name),
+            ..FolderChange::default()
+        };
+        let id = self.folder.id.clone();
+        let _ = self
+            .home
+            .update(cx, |home, cx| home.change_folder(&id, change, window, cx));
+        true
+    }
+}
+
+impl Render for RenameFolder {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let unchanged = self.name(cx) == self.folder.name;
+        v_flex()
+            .gap_3()
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(tr::folders::name_label()),
+                    )
+                    .child(Input::new(&self.input).aria_label(tr::folders::name_label())),
+            )
+            .child(
+                div().child(
+                    Button::new("rename-folder-save")
+                        .primary()
+                        .label(tr::folders::save())
+                        .disabled(unchanged)
+                        .on_click(cx.listener(|rename, _, window, cx| {
+                            if rename.save(window, cx) {
+                                window.close_dialog(cx);
+                            }
+                        })),
+                ),
+            )
+    }
+}

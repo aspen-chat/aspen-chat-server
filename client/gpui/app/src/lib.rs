@@ -2,9 +2,11 @@
 //! `aspen_client_core` and draw it; what they say is the shared catalogue's (`tr`).
 
 mod age_gate;
+mod avatar;
 mod conversation;
 mod failure;
 pub mod fonts;
+mod foot;
 mod home;
 pub mod icons;
 mod markdown;
@@ -17,6 +19,7 @@ mod server_form;
 mod sign_in;
 mod signed_out;
 pub mod theme;
+mod unread;
 mod welcome;
 
 pub use root::Root;

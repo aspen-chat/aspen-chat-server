@@ -7,10 +7,11 @@
 use crate::i18n::{self, LocalTime, tr};
 use crate::notify_rules::UnreadPlace;
 use crate::preferences::RailFolder;
+use crate::reorder::Step;
 use crate::store::{MuteInForce, RecordStore};
-use aspen_wire::ChannelId;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::{Category, Channel, Community};
+use aspen_wire::{CategoryId, ChannelId};
 use std::collections::{HashMap, HashSet};
 
 /// The mark a channel list draws beside a channel's name.
@@ -103,6 +104,61 @@ pub fn visible_channels<'a>(
         .filter(|channel| !folded || Some(channel.id) == current || shown_when_folded(channel.id))
         .copied()
         .collect()
+}
+
+/// One group of a community's channels as a move rearranges it: what `Sync::arrange_channels`
+/// takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arranged {
+    pub ordered: Vec<ChannelId>,
+    /// The group's category, `None` for the top level.
+    pub parent_category: Option<CategoryId>,
+}
+
+/// Where moving `channel` one place up or down from the keyboard puts it, among `groups`: each
+/// group's category (`None` for the top level) and every channel of it in order, those a folded
+/// category keeps out of view among them, as positions are worked out among all of them. It
+/// trades places with its neighbour in its group, and from a group's first or last place it
+/// steps into the group before, as its last channel, or the group after, as its first. `None`
+/// at either end of the list, or for a channel no group holds.
+pub fn step_channel(
+    groups: &[(Option<CategoryId>, Vec<ChannelId>)],
+    channel: ChannelId,
+    step: Step,
+) -> Option<Arranged> {
+    let (group, index) = groups
+        .iter()
+        .enumerate()
+        .find_map(|(group, (_, channels))| {
+            let index = channels.iter().position(|held| *held == channel)?;
+            Some((group, index))
+        })?;
+    let (category, channels) = &groups[group];
+    let within = match step {
+        Step::Up => index.checked_sub(1),
+        Step::Down => Some(index + 1).filter(|to| *to < channels.len()),
+    };
+    if let Some(to) = within {
+        let mut ordered = channels.clone();
+        ordered.swap(index, to);
+        return Some(Arranged {
+            ordered,
+            parent_category: *category,
+        });
+    }
+    let (category, channels) = match step {
+        Step::Up => &groups[group.checked_sub(1)?],
+        Step::Down => groups.get(group + 1)?,
+    };
+    let mut ordered = channels.clone();
+    match step {
+        Step::Up => ordered.push(channel),
+        Step::Down => ordered.insert(0, channel),
+    }
+    Some(Arranged {
+        ordered,
+        parent_category: *category,
+    })
 }
 
 /// How a channel's row in the list is drawn and named.
@@ -237,14 +293,15 @@ pub fn place_label(name: &str, marks: PlaceMarks) -> String {
     with_tags(name, marks.tags)
 }
 
+/// A folder's name as typed, without the space around it, as JavaScript's `trim`, which the
+/// TypeScript client calls on it, takes off.
+pub fn trimmed_folder_name(typed: &str) -> &str {
+    typed.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+}
+
 /// A folder's name as the rail shows it: the one it was given, or `Folder` while that is blank.
 pub fn folder_name(folder: &RailFolder) -> String {
-    // As JavaScript's `trim`, which the TypeScript client's `folderName` calls, takes off.
-    if folder
-        .name
-        .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-        .is_empty()
-    {
+    if trimmed_folder_name(&folder.name).is_empty() {
         tr::folders::untitled()
     } else {
         folder.name.clone()

@@ -1,0 +1,178 @@
+//! A pane beside the channel as wide as the reader last made it (`ResizablePane.tsx`). Its edge
+//! toward the channel is a separator: dragged, moved with the arrow keys (Shift for bigger
+//! steps), Home and End for the narrowest and widest, and a double click or Enter for the
+//! default. The width is kept on this device ([`PaneSizing`]) when a drag ends, not as it moves.
+
+use crate::theme::ActiveTokens as _;
+use aspen_client_core::i18n::tr;
+use aspen_client_core::preferences::PaneSizing;
+use aspen_client_core::sync::Sync;
+use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+/// How far an arrow key moves the edge, and with Shift.
+const STEP: f32 = 16.;
+const BIG_STEP: f32 = 64.;
+
+/// What a pane's edge is dragged by; the pane follows the pointer from where it was pressed
+/// ([`Pane::dragged`]).
+#[derive(Clone, Copy, Debug)]
+pub struct EdgeDrag;
+
+/// Nothing follows the pointer while an edge is dragged: the edge itself moves with it.
+pub struct NoPreview;
+
+impl Render for NoPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+/// One pane's width as the reader sets it.
+pub struct Pane {
+    sizing: PaneSizing,
+    focus: FocusHandle,
+    /// Where the pointer pressed the edge, and the width then, from which a drag measures.
+    grabbed: Option<(Pixels, f32)>,
+    /// The width while the edge is dragged, kept once the drag ends.
+    dragging: Option<f32>,
+}
+
+impl Pane {
+    pub fn new(sizing: PaneSizing, cx: &mut App) -> Pane {
+        Pane {
+            sizing,
+            focus: cx.focus_handle().tab_stop(true),
+            grabbed: None,
+            dragging: None,
+        }
+    }
+
+    /// The width the pane is drawn at, in pixels.
+    pub fn width(&self, sync: &Sync) -> f32 {
+        self.sizing.clamp(self.dragging.unwrap_or_else(|| {
+            self.sizing
+                .kept(&sync.preferences())
+                .unwrap_or(self.sizing.fallback)
+        }))
+    }
+
+    fn keep(&mut self, width: f32, sync: &Sync) {
+        sync.set_device_preference(&self.sizing.preference, &self.sizing.keeping(width));
+    }
+
+    /// Follows the pointer, now at `at`, during a drag of the edge; whether the width changed.
+    /// The pane is at the start of a row, so moving the edge toward the end widens it, which is
+    /// rightward left to right.
+    pub fn dragged(&mut self, at: Pixels, cx: &App) -> bool {
+        let Some((from, width)) = self.grabbed else {
+            return false;
+        };
+        let moved = f32::from(at - from);
+        let outward = if LayoutDirection::global(cx).is_rtl() {
+            -moved
+        } else {
+            moved
+        };
+        let width = self.sizing.clamp(width + outward);
+        let changed = self.dragging != Some(width);
+        self.dragging = Some(width);
+        changed
+    }
+
+    /// Keeps the width the drag ended at.
+    pub fn dropped(&mut self, sync: &Sync) {
+        self.grabbed = None;
+        if let Some(width) = self.dragging.take() {
+            self.keep(width, sync);
+        }
+    }
+
+    /// What a key pressed on the edge asks; whether it moved it.
+    fn key(&mut self, keystroke: &Keystroke, sync: &Sync, cx: &App) -> bool {
+        let modifiers = &keystroke.modifiers;
+        if modifiers.control || modifiers.platform || modifiers.alt {
+            return false;
+        }
+        let step = if modifiers.shift { BIG_STEP } else { STEP };
+        let rtl = LayoutDirection::global(cx).is_rtl();
+        let width = self.width(sync);
+        let next = match (keystroke.key.as_str(), rtl) {
+            ("right", false) | ("left", true) => width + step,
+            ("left", false) | ("right", true) => width - step,
+            ("home", _) => self.sizing.min,
+            ("end", _) => self.sizing.max,
+            ("enter", _) => self.sizing.fallback,
+            _ => return false,
+        };
+        self.keep(next, sync);
+        true
+    }
+
+    /// The separator along the pane's end edge, for a pane drawn in a `relative` element.
+    /// `this` reaches the pane where it is kept; `pane` names it. The view the pane is in follows
+    /// a drag of [`EdgeDrag`] with [`Pane::dragged`] and ends it with [`Pane::dropped`].
+    pub fn edge<V: 'static>(
+        &self,
+        pane: String,
+        sync: &Sync,
+        this: impl Fn(&mut V) -> &mut Pane + Clone + 'static,
+        window: &Window,
+        cx: &mut Context<V>,
+    ) -> AnyElement {
+        let width = self.width(sync);
+        let tokens = cx.tokens();
+        let lit = self.dragging.is_some() || self.focus.is_focused(window);
+        let lighter = Hsla::from(tokens.accent).opacity(0.6);
+        let (on_key, on_down) = (this.clone(), this);
+        let (key_sync, down_sync) = (sync.clone(), sync.clone());
+        div()
+            .id("pane-edge")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .inset_e(px(-4.), cx)
+            .w(px(8.))
+            .flex()
+            .justify_center()
+            .cursor(CursorStyle::ResizeColumn)
+            .test_support()
+            .group("pane-edge")
+            .track_focus(&self.focus)
+            .role(Role::Splitter)
+            .aria_orientation(Orientation::Vertical)
+            .aria_label(tr::layout::resize_pane(pane))
+            .aria_min_numeric_value(f64::from(self.sizing.min))
+            .aria_max_numeric_value(f64::from(self.sizing.max))
+            .aria_numeric_value(f64::from(width.round()))
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
+                if on_key(view).key(&event.keystroke, &key_sync, cx) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                    let pane = on_down(view);
+                    if event.click_count == 2 {
+                        pane.grabbed = None;
+                        pane.keep(pane.sizing.fallback, &down_sync);
+                        cx.notify();
+                    } else {
+                        pane.grabbed = Some((event.position.x, pane.width(&down_sync)));
+                    }
+                }),
+            )
+            .on_drag(EdgeDrag, |_, _, _, cx| cx.new(|_| NoPreview))
+            .child(
+                div()
+                    .w(px(2.))
+                    .h_full()
+                    .group_hover("pane-edge", |line| line.bg(lighter))
+                    .when(lit, |line| line.bg(tokens.accent)),
+            )
+            .into_any_element()
+    }
+}

@@ -215,6 +215,15 @@ pub const RAIL_ORDER: AccountPreference<Vec<String>> = Preference {
     scope: PhantomData,
 };
 
+/// Whether a message box turns emoticons typed in it into emoji (`:)` into 🙂). On unless the
+/// user turns it off, on every device they use.
+pub const EMOTICON_EMOJI: AccountPreference<bool> = Preference {
+    key: Cow::Borrowed("composing.emoticonEmoji"),
+    fallback: || true,
+    parse: Value::as_bool,
+    scope: PhantomData,
+};
+
 /// The tints a rail folder may take; `Accent` is the palette's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -567,61 +576,71 @@ mod tests {
         );
     }
 
-    /// The keys and tints are the TypeScript client's, read from its source.
+    /// Every preference this client defines is in the vectors both clients pass, as they
+    /// hold it.
     #[test]
-    fn the_rail_preferences_are_the_typescript_clients() {
-        let source = include_str!("../../../packages/protocol/src/preferences.ts");
-        let names: Vec<String> = FolderColor::ALL
-            .iter()
-            .map(|color| {
-                serde_json::to_value(color)
-                    .unwrap()
-                    .as_str()
-                    .unwrap()
-                    .to_owned()
-            })
-            .collect();
-        let declaration = format!(
-            "export const FOLDER_COLORS = [{}] as const;",
-            names
-                .iter()
-                .map(|name| format!("\"{name}\""))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        assert!(
-            source.lines().any(|line| line == declaration),
-            "preferences.ts no longer declares {declaration}"
-        );
-        for preference in [&RAIL_ORDER.key, &RAIL_FOLDERS.key] {
-            assert!(source.contains(&format!("  key: \"{preference}\",\n  scope: \"account\",")));
-        }
-        assert!(source.contains(&format!("const STORAGE_PREFIX = \"{STORAGE_PREFIX}\";")));
-    }
+    fn the_preferences_are_those_of_the_vectors() {
+        let vectors: Value =
+            serde_json::from_str(include_str!("../../../../spec/preference_vectors.json")).unwrap();
+        assert_eq!(vectors["storagePrefix"], STORAGE_PREFIX);
+        assert_eq!(vectors["folderColors"], json!(FolderColor::ALL));
 
-    /// The channel list's sizing is the TypeScript client's, read from its source.
-    #[test]
-    fn the_channel_lists_sizing_is_the_typescript_clients() {
-        let source = include_str!("../../../packages/app/src/features/layout/paneSizes.ts");
-        let declaration = format!(
-            "export const CHANNEL_LIST = paneSizing(\"channelList\", {}, {{",
-            CHANNEL_LIST.version
+        fn account<T: Serialize>(preference: &AccountPreference<T>) -> Value {
+            json!({
+                "key": preference.key,
+                "scope": "account",
+                "fallback": (preference.fallback)(),
+            })
+        }
+        let defined = [
+            ("RAIL_ORDER", account(&RAIL_ORDER)),
+            ("RAIL_FOLDERS", account(&RAIL_FOLDERS)),
+            ("EMOTICON_EMOJI", account(&EMOTICON_EMOJI)),
+        ];
+        let listed = vectors["preferences"].as_array().unwrap();
+        assert_eq!(
+            listed.len(),
+            defined.len(),
+            "every preference defined is listed"
         );
-        let at = source
-            .find(&declaration)
-            .unwrap_or_else(|| panic!("paneSizes.ts no longer declares {declaration}"));
-        let rest = &source[at..];
-        let end = rest.find("});").unwrap();
-        let body = &rest[..end];
-        assert!(body.contains(&format!("min: {},", CHANNEL_LIST.min)));
-        assert!(body.contains(&format!("max: {},", CHANNEL_LIST.max)));
-        assert!(body.contains("...CALL_BAR_WIDTH"));
-        assert!(source.contains(&format!(
-            "const CALL_BAR_WIDTH = {{ fallback: {}, coarseFallback: {} }};",
-            CHANNEL_LIST.fallback, CHANNEL_LIST.coarse_fallback
-        )));
-        assert!(source.contains("key: `layout.${key}.width`,"));
-        let key = CHANNEL_LIST.preference.key.as_ref();
-        assert_eq!(key, "layout.channelList.width");
+        for (name, definition) in defined {
+            let listed = listed
+                .iter()
+                .find(|listed| listed["name"] == name)
+                .unwrap_or_else(|| panic!("{name} is not in the vectors"));
+            for field in ["key", "scope", "fallback"] {
+                assert_eq!(listed[field], definition[field], "{name}'s {field}");
+            }
+        }
+
+        let panes = [("CHANNEL_LIST", &CHANNEL_LIST)];
+        let listed = vectors["panes"].as_array().unwrap();
+        assert_eq!(listed.len(), panes.len(), "every pane sized is listed");
+        for (name, sizing) in panes {
+            let listed = listed
+                .iter()
+                .find(|listed| listed["name"] == name)
+                .unwrap_or_else(|| panic!("{name} is not in the vectors"));
+            assert_eq!(
+                listed["key"],
+                sizing.preference.key.as_ref(),
+                "{name}'s key"
+            );
+            assert_eq!(listed["version"], sizing.version, "{name}'s version");
+            // Widths are numbers in JSON, whole or not, so they are compared as numbers.
+            let widths = [
+                ("fallback", sizing.fallback),
+                ("coarseFallback", sizing.coarse_fallback),
+                ("min", sizing.min),
+                ("max", sizing.max),
+            ];
+            for (field, width) in widths {
+                assert_eq!(
+                    listed[field].as_f64(),
+                    Some(f64::from(width)),
+                    "{name}'s {field}"
+                );
+            }
+        }
     }
 }

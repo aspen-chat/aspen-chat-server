@@ -289,3 +289,62 @@ fn a_closed_folder_speaks_for_its_communities_and_an_open_one_for_none() {
         "Games folder, open, 1 community"
     );
 }
+
+#[test]
+fn a_channel_steps_past_its_neighbour_and_across_the_ends_of_its_group() {
+    let kid = |n: usize| -> CategoryId { serde_json::from_value(json!(category_id(n))).unwrap() };
+    let groups = vec![
+        (None, vec![cid(1), cid(2)]),
+        (Some(kid(1)), vec![]),
+        (Some(kid(2)), vec![cid(3), cid(4)]),
+    ];
+    let arranged = |ordered: Vec<ChannelId>, parent_category: Option<CategoryId>| {
+        Some(Arranged {
+            ordered,
+            parent_category,
+        })
+    };
+    assert_eq!(
+        step_channel(&groups, cid(2), Step::Up),
+        arranged(vec![cid(2), cid(1)], None)
+    );
+    assert_eq!(
+        step_channel(&groups, cid(3), Step::Down),
+        arranged(vec![cid(4), cid(3)], Some(kid(2)))
+    );
+    // From an end into the group beside it, an empty one among them.
+    assert_eq!(
+        step_channel(&groups, cid(2), Step::Down),
+        arranged(vec![cid(2)], Some(kid(1)))
+    );
+    assert_eq!(
+        step_channel(&groups, cid(3), Step::Up),
+        arranged(vec![cid(3)], Some(kid(1)))
+    );
+    assert_eq!(step_channel(&groups, cid(1), Step::Up), None);
+    assert_eq!(step_channel(&groups, cid(4), Step::Down), None);
+    assert_eq!(step_channel(&groups, cid(9), Step::Down), None);
+}
+
+#[test]
+fn a_position_is_kept_where_there_is_a_read_state_or_a_thread() {
+    let mut store = store();
+    let included: Included = serde_json::from_value(json!({
+        "channels": [
+            channel(5, json!({})),
+            channel(6, json!({"ty": "thread", "parentChannel": channel_id(4)})),
+        ],
+    }))
+    .unwrap();
+    store.ingest(included, None);
+    assert!(store.keeps_read_position(cid(1)));
+    assert!(
+        store.keeps_read_position(cid(6)),
+        "a thread's is kept apart"
+    );
+    assert!(!store.keeps_read_position(cid(5)));
+    assert!(store.read_to_its_end(cid(4)));
+    assert!(!store.read_to_its_end(cid(1)), "it is unread");
+    assert!(!store.read_to_its_end(cid(5)), "it keeps no position");
+    assert!(!store.read_to_its_end(cid(6)));
+}
