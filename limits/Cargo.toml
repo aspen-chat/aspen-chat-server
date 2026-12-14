@@ -5,13 +5,21 @@ edition = "2024"
 license = "MPL-2.0"
 description = "Rate limit settings, the GCRA arithmetic, client addresses behind trusted proxies, and the device puzzle, shared by the API and voice servers and the benchmark."
 
+[features]
+default = ["rates"]
+# Everything but the puzzle. A client of the API, which needs only the puzzle, turns it off.
+rates = ["dep:ipnet", "dep:serde", "dep:aspen_bus", "dep:bytes", "dep:futures-util", "dep:serde_json", "dep:tokio", "dep:tracing"]
+
 [dependencies]
-ipnet = "2.12"
-serde = { version = "1.0.219", features = ["derive"] }
-aspen_bus = { version = "0.1.0", path = "../bus" }
-bytes = "1.10.1"
-futures-util = "0.3.31"
-serde_json = "1.0.140"
+ipnet = { version = "2.12", optional = true }
+serde = { version = "1.0.219", features = ["derive"], optional = true }
+aspen_bus = { version = "0.1.0", path = "../bus", optional = true }
+bytes = { version = "1.10.1", optional = true }
+futures-util = { version = "0.3.31", optional = true }
+serde_json = { version = "1.0.140", optional = true }
 sha2 = "0.10"
-tokio = { version = "1.44.2", features = ["macros", "rt", "sync", "time"] }
-tracing = "0.1.41"
+tokio = { version = "1.44.2", features = ["macros", "rt", "sync", "time"], optional = true }
+tracing = { version = "0.1.41", optional = true }
+
+[dev-dependencies]
+serde_json = "1.0.140"

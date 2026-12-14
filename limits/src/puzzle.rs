@@ -17,10 +17,43 @@ pub fn work(challenge: &[u8], nonce: u64) -> u32 {
 
 /// The first nonce that earns `bits` zero bits against `challenge`: about `2^bits` hashes.
 pub fn solve(challenge: &[u8], bits: u8) -> u64 {
-    let prefix = Sha256::new().chain_update(Sha256::digest(challenge));
-    (0..)
-        .find(|nonce| zero_bits(&prefix, *nonce) >= u32::from(bits))
-        .expect("some nonce solves the puzzle")
+    let mut search = Search::new(challenge, bits);
+    loop {
+        if let Some(nonce) = search.step(u64::MAX) {
+            return nonce;
+        }
+    }
+}
+
+/// [`solve`] a slice of nonces at a time, in the same order, for a solver that must stop
+/// between slices: one that yields to a page's event loop, or gives up past a time limit.
+pub struct Search {
+    prefix: Sha256,
+    bits: u32,
+    next: u64,
+}
+
+impl Search {
+    pub fn new(challenge: &[u8], bits: u8) -> Self {
+        Search {
+            prefix: Sha256::new().chain_update(Sha256::digest(challenge)),
+            bits: u32::from(bits),
+            next: 0,
+        }
+    }
+
+    /// Tries the next `count` nonces, returning the first that solves the puzzle.
+    pub fn step(&mut self, count: u64) -> Option<u64> {
+        let end = self.next.saturating_add(count);
+        while self.next < end {
+            let nonce = self.next;
+            self.next += 1;
+            if zero_bits(&self.prefix, nonce) >= self.bits {
+                return Some(nonce);
+            }
+        }
+        None
+    }
 }
 
 fn zero_bits(prefix: &Sha256, nonce: u64) -> u32 {
@@ -78,5 +111,21 @@ mod tests {
         let nonce = solve(challenge, 10);
         assert!(work(challenge, nonce) >= 10);
         assert!((0..nonce).all(|earlier| work(challenge, earlier) < 10));
+    }
+
+    #[test]
+    fn a_search_in_slices_finds_what_solve_finds() {
+        let challenge = b"challenge";
+        let nonce = solve(challenge, 10);
+        let mut search = Search::new(challenge, 10);
+        let mut slices = 0;
+        let found = loop {
+            slices += 1;
+            if let Some(found) = search.step(7) {
+                break found;
+            }
+        };
+        assert_eq!(found, nonce);
+        assert_eq!(slices, nonce / 7 + 1);
     }
 }
