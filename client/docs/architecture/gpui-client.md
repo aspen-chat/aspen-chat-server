@@ -69,6 +69,36 @@ the other's files or both run the same vectors.
   | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`          | `packages/app/src/api/ageGate.test.ts`                                                                |
   | `spec/typing_sentence_vectors.json`             | `core/src/composer/typing.rs`   | `packages/app/src/features/messages/typingSentence.test.ts`                                           |
   | `spec/emoticon_vectors.json`                    | `app/src/composer/emoticons.rs` | `packages/app/src/features/emoji/emoticons.test.ts`                                                   |
+  | `spec/media_vectors.json`                       | `core/src/media/tests.rs`       | `packages/app/src/features/messages/mediaVectors.test.ts`                                             |
+
+## What a message shows besides its text
+
+`core::media` sorts a message's attachments and link previews as `Attachments.tsx` and
+`MessageBody.tsx` do: pictures (three inline, then a tile opening the gallery), videos, text and
+code files, sounds, other files, and the pictures and cards of its links, each address checked by
+`core::safe_url` before anything is read or opened. `spec/media_vectors.json` holds the two clients
+to the same sorting, the same video players, and the same text files.
+
+`app::media` reads pictures through `io`'s network without credentials, decodes them off the UI
+thread with the `image` crate (formats GPUI's own images take; animation up to a bound, then the
+first frame), fits them within 4096 pixels a side, and keeps at most 1024 of them or 256 MiB, the
+least recently drawn given up first and its textures with it. A picture that fails is asked for
+again after 30 seconds. Rows waiting on a picture are laid out again when it arrives
+(`media::Waits`), so a picture of unknown size takes its own room once it is here.
+
+What differs from the TypeScript client:
+
+- **Blur.** GPUI has no blur, so a spoilered picture or poster is covered by a picture of itself
+  shrunk to 12 pixels and drawn large, which the renderer smooths; anything else is covered plainly.
+  What lies under a cover is drawn with no ids, so assistive technology hears only the button that
+  reveals it.
+- **Playing.** A video, and a link to a player the TypeScript client frames, open in the system's
+  browser; neither plays inline yet.
+- **Custom emoji in text.** GPUI's text takes no element among its words, so an emoji keeps a run of
+  no-break spaces, as wide as its box in the text's own face, and `custom_emoji::EmojiText` draws
+  its picture over them and reads the line out with its `:name:`.
+- **The web build** decodes on the page's one thread, and reads files from a storage that must
+  answer the page's origin with CORS.
 
 ## Forks
 

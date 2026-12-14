@@ -43,7 +43,7 @@ use aspen_wire::ephemeral::EphemeralEvent;
 use aspen_wire::held::HeldMessage;
 use aspen_wire::message_enum::Message;
 use aspen_wire::message_enum::server_event::{MessageEvent, ServerEvent};
-use aspen_wire::{ChannelId, CommunityId, MessageId, PollId, UserId};
+use aspen_wire::{AttachmentId, ChannelId, CommunityId, IconId, MessageId, PollId, UserId};
 use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::{AbortHandle, Abortable};
@@ -208,6 +208,8 @@ struct State {
     command_loads: HashMap<ChannelId, Load>,
     frequent_emoji_loads: HashMap<Option<CommunityId>, Load>,
     poll_loads: HashSet<PollId>,
+    attachment_loads: HashSet<AttachmentId>,
+    icon_loads: HashSet<IconId>,
 }
 
 impl Default for State {
@@ -256,6 +258,8 @@ impl Default for State {
             command_loads: HashMap::new(),
             frequent_emoji_loads: HashMap::new(),
             poll_loads: HashSet::new(),
+            attachment_loads: HashSet::new(),
+            icon_loads: HashSet::new(),
         }
     }
 }

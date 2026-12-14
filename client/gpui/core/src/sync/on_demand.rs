@@ -1,13 +1,13 @@
-//! Messages read one at a time, when a view needs one the store lacks: the message a reply
-//! answers, outside the window read with it.
+//! Records read one at a time, when a view needs one the store lacks: the message a reply
+//! answers, outside the window read with it, a file's record, an icon's.
 
 use super::Sync;
 use super::reads::ingest_message_read;
 use crate::net::Error;
 use crate::store::Missing;
 use aspen_client_api::operations::{self as ops, GetMessageQuery};
-use aspen_client_api::{MessageInclude, ProblemCode};
-use aspen_wire::MessageId;
+use aspen_client_api::{Included, MessageInclude, ProblemCode};
+use aspen_wire::{AttachmentId, IconId, MessageId};
 
 impl Sync {
     /// Reads one message into the store when it is not there yet, with its author, files,
@@ -61,5 +61,103 @@ impl Sync {
             })
         });
         Ok(())
+    }
+}
+
+impl Sync {
+    /// Fetches an attachment's record the store lacks, once: a message that arrives by event
+    /// names its files by id alone. One the deployment says is not there is marked missing,
+    /// which a view shows as unavailable; any other failure passes, and the next view that
+    /// needs the record asks again.
+    pub fn ensure_attachment(&self, attachment: AttachmentId) {
+        {
+            let store = self.store();
+            if store.attachment(attachment).is_some()
+                || store.missing(Missing::Attachment(attachment))
+            {
+                return;
+            }
+        }
+        if !self
+            .0
+            .state
+            .borrow_mut()
+            .attachment_loads
+            .insert(attachment)
+        {
+            return;
+        }
+        let generation = self.0.state.borrow().generation;
+        let sync = self.clone();
+        self.spawn(async move {
+            let since = sync.0.runtime.now_ms();
+            let read = sync.0.client.call(ops::get_attachment(&attachment)).await;
+            sync.0
+                .state
+                .borrow_mut()
+                .attachment_loads
+                .remove(&attachment);
+            if !sync.current(generation) {
+                return;
+            }
+            match read {
+                Ok(record) => sync.write(|store| {
+                    store.ingest(
+                        Included {
+                            attachments: Some(vec![record]),
+                            ..Default::default()
+                        },
+                        Some(since),
+                    )
+                }),
+                Err(error) if error.is(ProblemCode::NotFound) => {
+                    sync.write(|store| store.mark_missing(Missing::Attachment(attachment)))
+                }
+                Err(error) => log::info!("reading attachment {} failed: {error}", attachment.0),
+            }
+        });
+    }
+
+    /// Fetches an icon's record the store lacks, once, for a custom emoji or anyone else that
+    /// names it; as [`Sync::ensure_attachment`] for what fails.
+    pub fn ensure_icon(&self, icon: IconId) {
+        {
+            let store = self.store();
+            if store.icon(icon).is_some() || store.missing(Missing::Icon(icon)) {
+                return;
+            }
+        }
+        if !self.0.state.borrow_mut().icon_loads.insert(icon) {
+            return;
+        }
+        let generation = self.0.state.borrow().generation;
+        let sync = self.clone();
+        self.spawn(async move {
+            let read = sync.0.client.call(ops::get_icon(&icon)).await;
+            sync.0.state.borrow_mut().icon_loads.remove(&icon);
+            if !sync.current(generation) {
+                return;
+            }
+            match read {
+                Ok(record) => sync.write(|store| store.put_icon(record)),
+                Err(error) if error.is(ProblemCode::NotFound) => {
+                    sync.write(|store| store.mark_missing(Missing::Icon(icon)))
+                }
+                Err(error) => log::info!("reading icon {} failed: {error}", icon.0),
+            }
+        });
+    }
+
+    /// Takes a file off a message, as its author or a holder of Manage messages; the message's
+    /// update event brings what is left.
+    pub async fn remove_attachment(
+        &self,
+        message: MessageId,
+        attachment: AttachmentId,
+    ) -> Result<(), Error> {
+        self.0
+            .client
+            .call(ops::remove_attachment(&message, &attachment))
+            .await
     }
 }

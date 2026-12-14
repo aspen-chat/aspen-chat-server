@@ -101,6 +101,41 @@ pub trait Transport {
     fn send(&self, request: Request) -> LocalBoxFuture<'static, Result<Response, Unanswered>>;
 }
 
+/// What reading a file a deployment serves gave: as much of its body as was asked for.
+#[derive(Debug, Clone)]
+pub struct MediaRead {
+    pub status: u16,
+    /// The `Content-Type` it was served as.
+    pub content_type: Option<String>,
+    pub body: Vec<u8>,
+    /// Whether `body` is the whole of it: false when the read stopped at its limit or because
+    /// what had come was enough.
+    pub complete: bool,
+}
+
+impl MediaRead {
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+}
+
+/// Decides, after each piece of a file arrives, whether what has come is enough to stop.
+pub type Enough = Box<dyn FnMut(&[u8]) -> bool + Send>;
+
+/// Reads the files a deployment serves from its storage: pictures, the first lines of text
+/// files, icons. Given by the shell, as [`Transport`] is.
+pub trait MediaReader {
+    /// Reads `url` with no credentials and none of the client's headers, as a browser reads a
+    /// picture, a piece at a time: at most `max_bytes` of it, stopping sooner once `enough`
+    /// holds of what has come, and dropping the rest of the answer either way.
+    fn read_media(
+        &self,
+        url: String,
+        max_bytes: usize,
+        enough: Enough,
+    ) -> LocalBoxFuture<'static, Result<MediaRead, Unanswered>>;
+}
+
 /// Waiting and the device's clock, given by the shell (and by tests, which control both).
 pub trait Runtime {
     fn sleep(&self, duration: Duration) -> LocalBoxFuture<'static, ()>;

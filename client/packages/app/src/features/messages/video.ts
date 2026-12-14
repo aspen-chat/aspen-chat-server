@@ -4,7 +4,7 @@
  * half of that allowlist, so a client never frames a host the server did not vouch for even if
  * the server's list changes first.
  */
-const PLAYER_HOSTS: ReadonlySet<string> = new Set([
+export const PLAYER_HOSTS: ReadonlySet<string> = new Set([
   "www.youtube-nocookie.com",
   "player.vimeo.com",
   "geo.dailymotion.com",
@@ -30,7 +30,7 @@ const PLAYER_HOSTS: ReadonlySet<string> = new Set([
  * is added here, where the hostname is known. A shell loading the app from `file://` has no
  * hostname, and there the card shows without a player.
  */
-const NEEDS_PARENT: ReadonlySet<string> = new Set(["player.twitch.tv", "clips.twitch.tv"]);
+export const NEEDS_PARENT: ReadonlySet<string> = new Set(["player.twitch.tv", "clips.twitch.tv"]);
 
 /**
  * The URL to frame for a player the server sent, or `null` when it may not be framed here:

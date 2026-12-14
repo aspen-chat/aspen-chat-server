@@ -1,0 +1,123 @@
+//! What a reader does with a file a message holds (`mediaFile.ts`): saving it, putting a picture
+//! on the clipboard, copying its address, and opening it elsewhere. Each reads the file from the
+//! deployment's storage as a picture is read, without credentials, and says in a notification
+//! what went wrong when it does.
+
+use crate::media::Media;
+use aspen_client_core::i18n::tr;
+use aspen_client_io::{Io, SaveFailure};
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::*;
+use std::io::Cursor;
+
+/// The most of a picture read to be copied: a deployment's largest attachment.
+const MAX_COPIED_BYTES: usize = 256 << 20;
+
+/// Says `text` in a notification over the window.
+fn tell(text: String, window: &mut Window, cx: &mut App) {
+    window.push_notification(Notification::new().message(text), cx);
+}
+
+fn failure_text(failure: &SaveFailure) -> String {
+    match failure {
+        SaveFailure::Unreadable => tr::context_menu::unreadable_file(),
+        SaveFailure::Refused(status) => tr::context_menu::file_failed(format!("HTTP {status}")),
+        SaveFailure::Unwritten(reason) => tr::context_menu::file_failed(reason),
+    }
+}
+
+/// Saves the file at `url` under `name`: natively where the reader picks, starting in their
+/// downloads, and in a browser as its downloads are saved.
+pub fn save_from(io: &Io, url: String, name: String, window: &mut Window, cx: &mut App) {
+    let io = io.clone();
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let start = dirs::download_dir()
+            .or_else(std::env::home_dir)
+            .unwrap_or_default();
+        let picked = cx.prompt_for_new_path(&start, Some(&name));
+        window
+            .spawn(cx, async move |cx| {
+                let path = match picked.await {
+                    Ok(Ok(Some(path))) => path,
+                    Ok(Ok(None)) | Err(_) => return,
+                    Ok(Err(error)) => {
+                        let _ = cx.update(|window, cx| {
+                            tell(tr::context_menu::file_failed(error), window, cx)
+                        });
+                        return;
+                    }
+                };
+                if let Err(failure) = io.save_media(url, path).await {
+                    let _ = cx.update(|window, cx| tell(failure_text(&failure), window, cx));
+                }
+            })
+            .detach();
+    }
+    #[cfg(target_family = "wasm")]
+    window
+        .spawn(cx, async move |cx| {
+            if let Err(failure) = io.save_media(url, name).await {
+                let _ = cx.update(|window, cx| tell(failure_text(&failure), window, cx));
+            }
+        })
+        .detach();
+}
+
+/// Puts the picture at `url` on the clipboard as a PNG, the one picture type every clipboard
+/// takes.
+pub fn copy_picture(url: String, window: &mut Window, cx: &mut App) {
+    let reader = Media::global(cx).reader();
+    let background = cx.background_executor().clone();
+    window
+        .spawn(cx, async move |cx| {
+            // A picture past the limit is read in part, which fails to decode below.
+            let read = match reader
+                .read_media(url, MAX_COPIED_BYTES, Box::new(|_| false))
+                .await
+            {
+                Ok(read) if read.is_success() => read,
+                Ok(read) => {
+                    let failure = SaveFailure::Refused(read.status);
+                    let _ = cx.update(|window, cx| tell(failure_text(&failure), window, cx));
+                    return;
+                }
+                Err(_) => {
+                    let failure = SaveFailure::Unreadable;
+                    let _ = cx.update(|window, cx| tell(failure_text(&failure), window, cx));
+                    return;
+                }
+            };
+            let png = background.spawn(async move { as_png(&read.body) }).await;
+            let _ = cx.update(|window, cx| match png {
+                Ok(png) => {
+                    cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
+                        ImageFormat::Png,
+                        png,
+                    )));
+                    tell(tr::context_menu::copied_picture(), window, cx);
+                }
+                Err(error) => tell(tr::context_menu::file_failed(error), window, cx),
+            });
+        })
+        .detach();
+}
+
+/// `bytes`, a picture of any type this build decodes, as a PNG; what the decoder or encoder
+/// said otherwise.
+fn as_png(bytes: &[u8]) -> Result<Vec<u8>, image::ImageError> {
+    if image::guess_format(bytes)? == image::ImageFormat::Png {
+        return Ok(bytes.to_vec());
+    }
+    let picture = image::load_from_memory(bytes)?;
+    let mut png = Vec::new();
+    picture.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)?;
+    Ok(png)
+}
+
+/// Copies a file's address.
+pub fn copy_address(url: String, window: &mut Window, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(url));
+    tell(tr::context_menu::copied_address(), window, cx);
+}

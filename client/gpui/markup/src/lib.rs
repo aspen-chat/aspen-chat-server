@@ -10,9 +10,9 @@
 //! (`remarkBareLinks`), and [`after_text`] (`remarkAfterText`). [`draw`] makes of the tree what
 //! the app draws, as `Markdown.tsx` and the components it hands each node to do; [`links`] says
 //! where each link leads; [`mask_spoilers`] and [`spoilered_links`] answer what spoilers hide
-//! for the places a message is shown outside its body. What the message box reads of the text
-//! being written is here too: the `@` word at its caret ([`mentions::query_at`]) and the
-//! emoticons it turns into emoji ([`emoticons`]).
+//! for the places a message is shown outside its body; [`pictures`] finds the links that point
+//! at pictures. What the message box reads of the text being written is here too: the `@` word at
+//! its caret ([`mentions::query_at`]) and the emoticons it turns into emoji ([`emoticons`]).
 //!
 //! The two implementations share no code, so `spec/markup/` holds them together: texts and the
 //! trees both read them as, and links and where both say they lead. `spec/spoiler_vectors.json`
@@ -31,6 +31,7 @@ pub mod literal_links;
 pub mod markers;
 mod mask;
 pub mod mentions;
+pub mod pictures;
 pub mod reply_preview;
 pub mod spoilers;
 pub mod syntax;

@@ -1,6 +1,8 @@
 use crate::MAX_ANSWER_BYTES;
 use aspen_client_core::net::stream::{Connected, Connector, Incoming, Outgoing};
-use aspen_client_core::net::{Request, Response, Runtime, Transport, Unanswered};
+use aspen_client_core::net::{
+    Enough, MediaRead, MediaReader, Request, Response, Runtime, Transport, Unanswered,
+};
 use futures::channel::{mpsc, oneshot};
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt, Stream};
@@ -13,7 +15,9 @@ use std::time::Duration;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{BinaryType, CloseEvent, MessageEvent, RequestCredentials, RequestInit, WebSocket};
+use web_sys::{
+    BinaryType, CloseEvent, MessageEvent, RequestCredentials, RequestInit, RequestMode, WebSocket,
+};
 
 /// The browser's I/O. Holds nothing: each request and socket is the browser's own. Not `Copy`,
 /// so the code that holds one reads the same as it does for the native `Io`.
@@ -176,6 +180,123 @@ async fn read_body(answer: &web_sys::Response) -> Result<Vec<u8>, String> {
         let start = body.len();
         body.resize(start + chunk.length() as usize, 0);
         chunk.copy_to(&mut body[start..]);
+    }
+}
+
+impl Io {
+    /// Saves the file at `url` from a deployment's storage under `name`, as the browser saves a
+    /// download: read whole, without credentials, then handed over as a download of its own
+    /// (a link to storage's address would be opened rather than saved, since it is another
+    /// origin's).
+    pub fn save_media(
+        &self,
+        url: String,
+        name: String,
+    ) -> LocalBoxFuture<'static, Result<(), crate::SaveFailure>> {
+        async move { save_media(&url, &name).await }.boxed_local()
+    }
+}
+
+async fn save_media(url: &str, name: &str) -> Result<(), crate::SaveFailure> {
+    use crate::SaveFailure;
+    let unwritten = |value: JsValue| SaveFailure::Unwritten(said(value));
+    let init = RequestInit::new();
+    init.set_method("GET");
+    init.set_mode(RequestMode::Cors);
+    init.set_credentials(RequestCredentials::Omit);
+    let outgoing =
+        web_sys::Request::new_with_str_and_init(url, &init).map_err(|_| SaveFailure::Unreadable)?;
+    let window = window().map_err(SaveFailure::Unwritten)?;
+    let answer: web_sys::Response = JsFuture::from(window.fetch_with_request(&outgoing))
+        .await
+        .map_err(|_| SaveFailure::Unreadable)?
+        .dyn_into()
+        .map_err(unwritten)?;
+    if !answer.ok() {
+        return Err(SaveFailure::Refused(answer.status()));
+    }
+    let blob: web_sys::Blob = JsFuture::from(answer.blob().map_err(unwritten)?)
+        .await
+        .map_err(|_| SaveFailure::Unreadable)?
+        .dyn_into()
+        .map_err(unwritten)?;
+    let address = web_sys::Url::create_object_url_with_blob(&blob).map_err(unwritten)?;
+    let document = window
+        .document()
+        .ok_or_else(|| SaveFailure::Unwritten("this page has no document".into()))?;
+    let anchor: web_sys::HtmlAnchorElement = document
+        .create_element("a")
+        .map_err(unwritten)?
+        .unchecked_into();
+    anchor.set_href(&address);
+    anchor.set_download(name);
+    anchor.click();
+    let _ = web_sys::Url::revoke_object_url(&address);
+    Ok(())
+}
+
+impl MediaReader for Io {
+    fn read_media(
+        &self,
+        url: String,
+        max_bytes: usize,
+        enough: Enough,
+    ) -> LocalBoxFuture<'static, Result<MediaRead, Unanswered>> {
+        async move {
+            read_media(&url, max_bytes, enough)
+                .await
+                .map_err(|cause| Unanswered { cause })
+        }
+        .boxed_local()
+    }
+}
+
+/// Reads a file from a deployment's storage as `MediaReader::read_media` says: across origins,
+/// without credentials, which storage answers by letting any origin read what it serves.
+async fn read_media(url: &str, max_bytes: usize, mut enough: Enough) -> Result<MediaRead, String> {
+    let init = RequestInit::new();
+    init.set_method("GET");
+    init.set_mode(RequestMode::Cors);
+    init.set_credentials(RequestCredentials::Omit);
+    let outgoing = web_sys::Request::new_with_str_and_init(url, &init).map_err(said)?;
+    let answered = JsFuture::from(window()?.fetch_with_request(&outgoing))
+        .await
+        .map_err(said)?;
+    let answer: web_sys::Response = answered.dyn_into().map_err(said)?;
+    let content_type = answer.headers().get("content-type").ok().flatten();
+    let mut read = MediaRead {
+        status: answer.status(),
+        content_type,
+        body: Vec::new(),
+        complete: true,
+    };
+    let Some(stream) = answer.body().filter(|_| answer.ok()) else {
+        return Ok(read);
+    };
+    let reader: web_sys::ReadableStreamDefaultReader = stream.get_reader().unchecked_into();
+    loop {
+        let piece = JsFuture::from(reader.read()).await.map_err(said)?;
+        let done = Reflect::get(&piece, &"done".into()).map_err(said)?;
+        if done.as_bool() == Some(true) {
+            return Ok(read);
+        }
+        let chunk: Uint8Array = Reflect::get(&piece, &"value".into())
+            .map_err(said)?
+            .dyn_into()
+            .map_err(said)?;
+        let room = max_bytes - read.body.len();
+        let taken = (chunk.length() as usize).min(room);
+        let start = read.body.len();
+        read.body.resize(start + taken, 0);
+        chunk
+            .subarray(0, taken as u32)
+            .copy_to(&mut read.body[start..]);
+        if read.body.len() >= max_bytes || enough(&read.body) {
+            // The rest of the answer is not wanted.
+            let _ = reader.cancel();
+            read.complete = false;
+            return Ok(read);
+        }
     }
 }
 

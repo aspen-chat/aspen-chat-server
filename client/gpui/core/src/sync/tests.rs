@@ -1220,3 +1220,75 @@ fn a_message_deleted_leaves_the_store_at_once() {
     );
     assert!(h.sync.store().message(message_id()).is_none());
 }
+
+fn attachment_id() -> aspen_wire::AttachmentId {
+    serde_json::from_value(json!("1c0e1c0e-1c0e-71c0-81c0-0000000a0001")).unwrap()
+}
+
+fn icon_id() -> aspen_wire::IconId {
+    serde_json::from_value(json!("1c0e1c0e-1c0e-71c0-81c0-0000000c0001")).unwrap()
+}
+
+#[test]
+fn a_files_record_and_an_icons_are_read_once_when_asked_for_together() {
+    let attachment = format!("/api/v1/attachments/{}", attachment_id().0);
+    let icon = format!("/api/v1/icons/{}", icon_id().0);
+    let (asked_attachment, asked_icon) = (attachment.clone(), icon.clone());
+    let mut h = live(
+        move |request| {
+            let path = path(request);
+            if path == asked_attachment {
+                Some(json(
+                    200,
+                    record_json("attachment", json!({ "id": attachment_id() })),
+                ))
+            } else if path == asked_icon {
+                Some(json(200, record_json("icon", json!({ "id": icon_id() }))))
+            } else {
+                None
+            }
+        },
+        vec![],
+    );
+    h.sync.ensure_attachment(attachment_id());
+    h.sync.ensure_attachment(attachment_id());
+    h.sync.ensure_icon(icon_id());
+    h.sync.ensure_icon(icon_id());
+    h.run();
+    assert!(h.sync.store().attachment(attachment_id()).is_some());
+    assert!(h.sync.store().icon(icon_id()).is_some());
+    h.sync.ensure_attachment(attachment_id());
+    h.sync.ensure_icon(icon_id());
+    h.run();
+    assert_eq!(h.asked(&attachment), 1);
+    assert_eq!(h.asked(&icon), 1);
+}
+
+#[test]
+fn a_file_or_icon_gone_is_marked_missing_and_a_failure_is_asked_again() {
+    for (status, code, missing) in [(404, "notFound", true), (500, "internal", false)] {
+        let mut h = live(
+            move |request| {
+                let path = path(request);
+                (path.starts_with("/api/v1/attachments/") || path.starts_with("/api/v1/icons/"))
+                    .then(|| problem(status, code))
+            },
+            vec![],
+        );
+        h.sync.ensure_attachment(attachment_id());
+        h.sync.ensure_icon(icon_id());
+        h.run();
+        let store = h.sync.store();
+        assert_eq!(
+            store.missing(Missing::Attachment(attachment_id())),
+            missing,
+            "{code}"
+        );
+        assert_eq!(store.missing(Missing::Icon(icon_id())), missing, "{code}");
+        drop(store);
+        h.sync.ensure_attachment(attachment_id());
+        h.run();
+        let attachment = format!("/api/v1/attachments/{}", attachment_id().0);
+        assert_eq!(h.asked(&attachment), if missing { 1 } else { 2 }, "{code}");
+    }
+}

@@ -8,7 +8,7 @@ export const TEXT_PREVIEW_LINES = 20;
 export const TEXT_PREVIEW_MAX_BYTES = 32 * 1024;
 
 /** Text types outside `text/` that are read as text. */
-const TEXT_TYPES = new Set([
+export const TEXT_TYPES: ReadonlySet<string> = new Set([
   "application/json",
   "application/xml",
   "application/javascript",
@@ -40,7 +40,7 @@ const TEXT_TYPES = new Set([
  * files is none (`application/octet-stream`). Each is also the name its code is highlighted by,
  * which highlight.js resolves through its aliases (`rs`, `py`, `ts`) or leaves plain.
  */
-const TEXT_EXTENSIONS = new Set([
+export const TEXT_EXTENSIONS: ReadonlySet<string> = new Set([
   "txt",
   "text",
   "log",
@@ -167,10 +167,19 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 
 /** Extensions whose text is prose or data, shown as written without highlighting. */
-const PLAIN_EXTENSIONS = new Set(["txt", "text", "log", "csv", "tsv", "srt", "vtt", "env"]);
+export const PLAIN_EXTENSIONS: ReadonlySet<string> = new Set([
+  "txt",
+  "text",
+  "log",
+  "csv",
+  "tsv",
+  "srt",
+  "vtt",
+  "env",
+]);
 
 /** Whole names, without an extension, that name what their code is written in. */
-const NAMED_FILES: Readonly<Record<string, string>> = {
+export const NAMED_FILES: Readonly<Record<string, string>> = {
   dockerfile: "dockerfile",
   containerfile: "dockerfile",
   makefile: "makefile",

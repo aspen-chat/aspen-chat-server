@@ -1,0 +1,787 @@
+{
+  "description": "What a message carries besides its text, as both clients decide it: file names shown plain (client/packages/protocol/src/fileNames.ts), which files show their first lines and how (client/packages/app/src/features/messages/textPreview.ts), the addresses a deployment sends checked before use (client/packages/app/src/features/layout/safeUrl.ts), video players framed (video.ts), and link previews sorted into pictures and cards (linkPictures.ts). The GPUI client's are aspen_client_core::media and aspen_client_core::safe_url. Lists are each client's constants, compared whole; a value of null is none, and textLanguage's false is a file that is not text. mediaLoopback is media's answer where plain HTTP may reach this machine, as in a development build. linkPictures' previews have their pictures checked as media first, as a message's are drawn.",
+  "textFiles": {
+    "types": [
+      "application/json",
+      "application/xml",
+      "application/javascript",
+      "application/ecmascript",
+      "application/typescript",
+      "application/x-javascript",
+      "application/x-typescript",
+      "application/x-sh",
+      "application/x-shellscript",
+      "application/x-csh",
+      "application/x-perl",
+      "application/x-python",
+      "application/x-ruby",
+      "application/x-php",
+      "application/x-httpd-php",
+      "application/sql",
+      "application/toml",
+      "application/yaml",
+      "application/x-yaml",
+      "application/x-tex",
+      "application/x-latex",
+      "application/graphql",
+      "application/x-ndjson",
+      "application/jsonl"
+    ],
+    "extensions": [
+      "txt",
+      "text",
+      "log",
+      "md",
+      "markdown",
+      "rst",
+      "adoc",
+      "csv",
+      "tsv",
+      "json",
+      "jsonc",
+      "json5",
+      "jsonl",
+      "ndjson",
+      "yaml",
+      "yml",
+      "toml",
+      "ini",
+      "cfg",
+      "conf",
+      "properties",
+      "env",
+      "xml",
+      "html",
+      "htm",
+      "xhtml",
+      "svg",
+      "css",
+      "scss",
+      "sass",
+      "less",
+      "js",
+      "mjs",
+      "cjs",
+      "jsx",
+      "ts",
+      "mts",
+      "cts",
+      "tsx",
+      "vue",
+      "svelte",
+      "rs",
+      "go",
+      "c",
+      "h",
+      "cc",
+      "cpp",
+      "cxx",
+      "hpp",
+      "hh",
+      "hxx",
+      "m",
+      "mm",
+      "cs",
+      "fs",
+      "fsx",
+      "java",
+      "kt",
+      "kts",
+      "scala",
+      "groovy",
+      "gradle",
+      "swift",
+      "dart",
+      "py",
+      "pyi",
+      "rb",
+      "php",
+      "pl",
+      "pm",
+      "lua",
+      "r",
+      "jl",
+      "hs",
+      "ml",
+      "mli",
+      "ex",
+      "exs",
+      "erl",
+      "hrl",
+      "clj",
+      "cljs",
+      "lisp",
+      "el",
+      "scm",
+      "rkt",
+      "zig",
+      "nim",
+      "v",
+      "sv",
+      "vhd",
+      "vhdl",
+      "asm",
+      "s",
+      "sh",
+      "bash",
+      "zsh",
+      "fish",
+      "ps1",
+      "psm1",
+      "bat",
+      "cmd",
+      "sql",
+      "graphql",
+      "gql",
+      "proto",
+      "wit",
+      "wat",
+      "tex",
+      "bib",
+      "diff",
+      "patch",
+      "cmake",
+      "mk",
+      "nix",
+      "tf",
+      "hcl",
+      "dockerfile",
+      "gitignore",
+      "gitattributes",
+      "editorconfig",
+      "srt",
+      "vtt"
+    ],
+    "plainExtensions": ["txt", "text", "log", "csv", "tsv", "srt", "vtt", "env"],
+    "namedFiles": {
+      "dockerfile": "dockerfile",
+      "containerfile": "dockerfile",
+      "makefile": "makefile",
+      "gnumakefile": "makefile",
+      "cmakelists.txt": "cmake",
+      "gemfile": "ruby",
+      "rakefile": "ruby",
+      "justfile": "makefile",
+      "build.gradle": "gradle"
+    }
+  },
+  "playerHosts": [
+    "www.youtube-nocookie.com",
+    "player.vimeo.com",
+    "geo.dailymotion.com",
+    "www.dailymotion.com",
+    "streamable.com",
+    "fast.wistia.net",
+    "embed.ted.com",
+    "www.tiktok.com",
+    "player.twitch.tv",
+    "clips.twitch.tv",
+    "player.bilibili.com",
+    "player.youku.com",
+    "embed.nicovideo.jp",
+    "vk.com",
+    "rutube.ru",
+    "ok.ru",
+    "tv.naver.com",
+    "www.aparat.com"
+  ],
+  "needsParent": ["player.twitch.tv", "clips.twitch.tv"],
+  "plainFileName": [
+    {
+      "name": "photo.png",
+      "shown": "photo.png"
+    },
+    {
+      "name": "‮gnp.exe",
+      "shown": "gnp.exe"
+    },
+    {
+      "name": "a​b\u0000c⁦d⁩.txt",
+      "shown": "abcd.txt"
+    },
+    {
+      "name": "soft­hyphen﻿.md",
+      "shown": "softhyphen.md"
+    },
+    {
+      "name": "日本語 ファイル.txt",
+      "shown": "日本語 ファイル.txt"
+    },
+    {
+      "name": "مرحبا.png",
+      "shown": "مرحبا.png"
+    },
+    {
+      "name": "tab\tand\nline.txt",
+      "shown": "tabandline.txt"
+    }
+  ],
+  "textLanguage": [
+    {
+      "fileName": "main.rs",
+      "mimeType": "application/octet-stream",
+      "language": "rs"
+    },
+    {
+      "fileName": "notes.TXT",
+      "mimeType": "",
+      "language": null
+    },
+    {
+      "fileName": " Server.log ",
+      "mimeType": "text/plain",
+      "language": null
+    },
+    {
+      "fileName": "Dockerfile",
+      "mimeType": "",
+      "language": "dockerfile"
+    },
+    {
+      "fileName": "CMakeLists.txt",
+      "mimeType": "text/plain",
+      "language": "cmake"
+    },
+    {
+      "fileName": ".gitignore",
+      "mimeType": "",
+      "language": "gitignore"
+    },
+    {
+      "fileName": "README",
+      "mimeType": "text/plain; charset=utf-8",
+      "language": null
+    },
+    {
+      "fileName": "data",
+      "mimeType": "application/ld+json",
+      "language": null
+    },
+    {
+      "fileName": "feed.atom",
+      "mimeType": "application/atom+xml",
+      "language": "atom"
+    },
+    {
+      "fileName": "page.HTML",
+      "mimeType": "text/html",
+      "language": "html"
+    },
+    {
+      "fileName": "drawing.svg",
+      "mimeType": "image/svg+xml",
+      "language": "svg"
+    },
+    {
+      "fileName": "cat.png",
+      "mimeType": "image/png",
+      "language": false
+    },
+    {
+      "fileName": "archive.zip",
+      "mimeType": "application/zip",
+      "language": false
+    },
+    {
+      "fileName": "noextension",
+      "mimeType": "application/octet-stream",
+      "language": false
+    },
+    {
+      "fileName": "script",
+      "mimeType": "Application/JSON",
+      "language": null
+    }
+  ],
+  "headLines": [
+    {
+      "text": "a\r\nb\rc\n",
+      "complete": true,
+      "maxLines": 20,
+      "head": {
+        "text": "a\nb\nc",
+        "more": false
+      }
+    },
+    {
+      "text": "a\n",
+      "complete": false,
+      "maxLines": 20,
+      "head": {
+        "text": "a\n",
+        "more": true
+      }
+    },
+    {
+      "text": "",
+      "complete": true,
+      "maxLines": 20,
+      "head": {
+        "text": "",
+        "more": false
+      }
+    },
+    {
+      "text": "\n",
+      "complete": true,
+      "maxLines": 20,
+      "head": {
+        "text": "",
+        "more": false
+      }
+    },
+    {
+      "text": "1\n2\n3\n",
+      "complete": true,
+      "maxLines": 2,
+      "head": {
+        "text": "1\n2",
+        "more": true
+      }
+    },
+    {
+      "text": "1\n2\n",
+      "complete": true,
+      "maxLines": 2,
+      "head": {
+        "text": "1\n2",
+        "more": false
+      }
+    },
+    {
+      "text": "1\n\n",
+      "complete": true,
+      "maxLines": 20,
+      "head": {
+        "text": "1\n",
+        "more": false
+      }
+    }
+  ],
+  "safeUrls": [
+    {
+      "url": "https://Example.org/a b",
+      "webPage": "https://example.org/a%20b",
+      "messageLink": "https://example.org/a%20b",
+      "media": "https://example.org/a%20b",
+      "mediaLoopback": "https://example.org/a%20b"
+    },
+    {
+      "url": "http://example.org",
+      "webPage": "http://example.org/",
+      "messageLink": "http://example.org/",
+      "media": null,
+      "mediaLoopback": null
+    },
+    {
+      "url": "http://media.localhost:8000/a.png",
+      "webPage": "http://media.localhost:8000/a.png",
+      "messageLink": "http://media.localhost:8000/a.png",
+      "media": null,
+      "mediaLoopback": "http://media.localhost:8000/a.png"
+    },
+    {
+      "url": "http://127.0.0.1:8000/a.png",
+      "webPage": "http://127.0.0.1:8000/a.png",
+      "messageLink": "http://127.0.0.1:8000/a.png",
+      "media": null,
+      "mediaLoopback": "http://127.0.0.1:8000/a.png"
+    },
+    {
+      "url": "http://[::1]:8000/a.png",
+      "webPage": "http://[::1]:8000/a.png",
+      "messageLink": "http://[::1]:8000/a.png",
+      "media": null,
+      "mediaLoopback": "http://[::1]:8000/a.png"
+    },
+    {
+      "url": "HTTPS://MEDIA.EXAMPLE.ORG/Cat.PNG?x=1#y",
+      "webPage": "https://media.example.org/Cat.PNG?x=1#y",
+      "messageLink": "https://media.example.org/Cat.PNG?x=1#y",
+      "media": "https://media.example.org/Cat.PNG?x=1#y",
+      "mediaLoopback": "https://media.example.org/Cat.PNG?x=1#y"
+    },
+    {
+      "url": "mailto:a@example.org",
+      "webPage": null,
+      "messageLink": "mailto:a@example.org",
+      "media": null,
+      "mediaLoopback": null
+    },
+    {
+      "url": "javascript:alert(1)",
+      "webPage": null,
+      "messageLink": null,
+      "media": null,
+      "mediaLoopback": null
+    },
+    {
+      "url": "data:image/png;base64,AAAA",
+      "webPage": null,
+      "messageLink": null,
+      "media": null,
+      "mediaLoopback": null
+    },
+    {
+      "url": "file:///etc/passwd",
+      "webPage": null,
+      "messageLink": null,
+      "media": null,
+      "mediaLoopback": null
+    },
+    {
+      "url": "//example.org/a.png",
+      "webPage": null,
+      "messageLink": null,
+      "media": null,
+      "mediaLoopback": null
+    },
+    {
+      "url": "/a.png",
+      "webPage": null,
+      "messageLink": null,
+      "media": null,
+      "mediaLoopback": null
+    },
+    {
+      "url": "wss://example.org/a",
+      "webPage": null,
+      "messageLink": null,
+      "media": null,
+      "mediaLoopback": null
+    },
+    {
+      "url": "",
+      "webPage": null,
+      "messageLink": null,
+      "media": null,
+      "mediaLoopback": null
+    }
+  ],
+  "mailto": [
+    {
+      "address": "a@example.org",
+      "url": "mailto:a@example.org"
+    },
+    {
+      "address": "a@example.org?cc=b@example.org&subject=x",
+      "url": "mailto:a@example.org%3Fcc%3Db@example.org%26subject%3Dx"
+    },
+    {
+      "address": "a,b@x",
+      "url": "mailto:a%2Cb@x"
+    },
+    {
+      "address": "é@x",
+      "url": "mailto:%C3%A9@x"
+    },
+    {
+      "address": "o'neil.(x)!~*_-@x",
+      "url": "mailto:o'neil.(x)!~*_-@x"
+    }
+  ],
+  "playerSrc": [
+    {
+      "src": "https://www.youtube-nocookie.com/embed/abc?start=3",
+      "hostname": "chat.example.org",
+      "player": "https://www.youtube-nocookie.com/embed/abc?start=3"
+    },
+    {
+      "src": "https://PLAYER.VIMEO.COM/video/1",
+      "hostname": "chat.example.org",
+      "player": "https://player.vimeo.com/video/1"
+    },
+    {
+      "src": "http://www.youtube-nocookie.com/embed/abc",
+      "hostname": "chat.example.org",
+      "player": null
+    },
+    {
+      "src": "https://www.youtube.com/embed/abc",
+      "hostname": "chat.example.org",
+      "player": null
+    },
+    {
+      "src": "https://evil.example/player.twitch.tv",
+      "hostname": "chat.example.org",
+      "player": null
+    },
+    {
+      "src": "not a url",
+      "hostname": "chat.example.org",
+      "player": null
+    },
+    {
+      "src": "https://player.twitch.tv/?channel=x",
+      "hostname": "chat.example.org",
+      "player": "https://player.twitch.tv/?channel=x&parent=chat.example.org"
+    },
+    {
+      "src": "https://player.twitch.tv/?channel=x",
+      "hostname": "",
+      "player": null
+    },
+    {
+      "src": "https://clips.twitch.tv/embed?parent=a&clip=x&parent=b",
+      "hostname": "h.example",
+      "player": "https://clips.twitch.tv/embed?parent=h.example&clip=x"
+    }
+  ],
+  "linkPictures": [
+    {
+      "name": "a link to a picture waits for its preview",
+      "content": "https://a.example/cat.png",
+      "previews": [],
+      "pictures": [],
+      "cards": [],
+      "pictureOnly": false
+    },
+    {
+      "name": "the preview's picture stands for the link",
+      "content": "https://a.example/cat.png",
+      "previews": [
+        {
+          "url": "https://a.example/cat.png",
+          "title": null,
+          "description": null,
+          "siteName": null,
+          "imageUrl": "https://media.example.org/p1.webp",
+          "imageWidth": 10,
+          "imageHeight": 20,
+          "themeColor": null,
+          "video": null
+        }
+      ],
+      "pictures": [
+        {
+          "src": "https://media.example.org/p1.webp",
+          "name": "https://a.example/cat.png",
+          "width": 10,
+          "height": 20
+        }
+      ],
+      "cards": [],
+      "pictureOnly": true
+    },
+    {
+      "name": "a preview with no picture leaves the link a link, carded",
+      "content": "https://a.example/cat.png",
+      "previews": [
+        {
+          "url": "https://a.example/cat.png",
+          "title": "Cat",
+          "description": null,
+          "siteName": null,
+          "imageUrl": null,
+          "imageWidth": null,
+          "imageHeight": null,
+          "themeColor": null,
+          "video": null
+        }
+      ],
+      "pictures": [],
+      "cards": [
+        {
+          "url": "https://a.example/cat.png",
+          "imageUrl": null,
+          "spoilered": false
+        }
+      ],
+      "pictureOnly": false
+    },
+    {
+      "name": "a page the server found to be a picture joins the pictures",
+      "content": "look https://tenor.com/view/x",
+      "previews": [
+        {
+          "url": "https://tenor.com/view/x",
+          "title": null,
+          "description": null,
+          "siteName": null,
+          "imageUrl": "https://media.example.org/p2.webp",
+          "imageWidth": null,
+          "imageHeight": null,
+          "themeColor": null,
+          "video": null
+        }
+      ],
+      "pictures": [
+        {
+          "src": "https://media.example.org/p2.webp",
+          "name": "https://tenor.com/view/x",
+          "width": null,
+          "height": null
+        }
+      ],
+      "cards": [],
+      "pictureOnly": false
+    },
+    {
+      "name": "a link inside a spoiler is a covered card",
+      "content": "||https://a.example/cat.png||",
+      "previews": [
+        {
+          "url": "https://a.example/cat.png",
+          "title": null,
+          "description": null,
+          "siteName": null,
+          "imageUrl": "https://media.example.org/p1.webp",
+          "imageWidth": null,
+          "imageHeight": null,
+          "themeColor": null,
+          "video": null
+        }
+      ],
+      "pictures": [],
+      "cards": [
+        {
+          "url": "https://a.example/cat.png",
+          "imageUrl": "https://media.example.org/p1.webp",
+          "spoilered": true
+        }
+      ],
+      "pictureOnly": false
+    },
+    {
+      "name": "links match previews as serialized",
+      "content": "https://A.example/cat.png",
+      "previews": [
+        {
+          "url": "https://a.example/cat.png",
+          "title": null,
+          "description": null,
+          "siteName": null,
+          "imageUrl": "https://media.example.org/p1.webp",
+          "imageWidth": null,
+          "imageHeight": null,
+          "themeColor": null,
+          "video": null
+        }
+      ],
+      "pictures": [
+        {
+          "src": "https://media.example.org/p1.webp",
+          "name": "https://A.example/cat.png",
+          "width": null,
+          "height": null
+        }
+      ],
+      "cards": [],
+      "pictureOnly": true
+    },
+    {
+      "name": "a picture at an address no deployment may serve is none",
+      "content": "https://a.example/page",
+      "previews": [
+        {
+          "url": "https://a.example/page",
+          "title": "Page",
+          "description": null,
+          "siteName": null,
+          "imageUrl": "http://evil.example/x.png",
+          "imageWidth": null,
+          "imageHeight": null,
+          "themeColor": null,
+          "video": null
+        }
+      ],
+      "pictures": [],
+      "cards": [
+        {
+          "url": "https://a.example/page",
+          "imageUrl": null,
+          "spoilered": false
+        }
+      ],
+      "pictureOnly": false
+    },
+    {
+      "name": "one address twice is one picture",
+      "content": "https://a.example/cat.png https://a.example/cat.png",
+      "previews": [
+        {
+          "url": "https://a.example/cat.png",
+          "title": null,
+          "description": null,
+          "siteName": null,
+          "imageUrl": "https://media.example.org/p1.webp",
+          "imageWidth": null,
+          "imageHeight": null,
+          "themeColor": null,
+          "video": null
+        }
+      ],
+      "pictures": [
+        {
+          "src": "https://media.example.org/p1.webp",
+          "name": "https://a.example/cat.png",
+          "width": null,
+          "height": null
+        }
+      ],
+      "cards": [],
+      "pictureOnly": true
+    },
+    {
+      "name": "pictures and cards together, in order",
+      "content": "https://a.example/1.gif then https://b.example/news and https://a.example/2.jpg",
+      "previews": [
+        {
+          "url": "https://b.example/news",
+          "title": "News",
+          "description": "What happened",
+          "siteName": "B",
+          "imageUrl": "https://media.example.org/n.webp",
+          "imageWidth": null,
+          "imageHeight": null,
+          "themeColor": null,
+          "video": null
+        },
+        {
+          "url": "https://a.example/2.jpg",
+          "title": null,
+          "description": null,
+          "siteName": null,
+          "imageUrl": "https://media.example.org/2.webp",
+          "imageWidth": null,
+          "imageHeight": null,
+          "themeColor": null,
+          "video": null
+        },
+        {
+          "url": "https://a.example/1.gif",
+          "title": null,
+          "description": null,
+          "siteName": null,
+          "imageUrl": "https://media.example.org/1.webp",
+          "imageWidth": null,
+          "imageHeight": null,
+          "themeColor": null,
+          "video": null
+        }
+      ],
+      "pictures": [
+        {
+          "src": "https://media.example.org/1.webp",
+          "name": "https://a.example/1.gif",
+          "width": null,
+          "height": null
+        },
+        {
+          "src": "https://media.example.org/2.webp",
+          "name": "https://a.example/2.jpg",
+          "width": null,
+          "height": null
+        }
+      ],
+      "cards": [
+        {
+          "url": "https://b.example/news",
+          "imageUrl": "https://media.example.org/n.webp",
+          "spoilered": false
+        }
+      ],
+      "pictureOnly": false
+    }
+  ]
+}

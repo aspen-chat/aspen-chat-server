@@ -19,6 +19,18 @@ pub use web::Io;
 /// comes near it, so only a broken or hostile server is cut off.
 const MAX_ANSWER_BYTES: usize = 32 << 20;
 
+/// Why a file could not be saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveFailure {
+    /// Storage gave no answer, or would not let the app read it: a browser is refused a read
+    /// across origins that storage sends no `Access-Control-Allow-Origin` for.
+    Unreadable,
+    /// Storage answered with this status.
+    Refused(u16),
+    /// What was read could not be written where it was to go, for this reason.
+    Unwritten(String),
+}
+
 /// What the app keeps between runs, as this platform keeps it.
 pub struct Profile {
     /// What is no secret: the server last signed in to, device credentials.

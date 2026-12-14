@@ -1,8 +1,9 @@
 //! The reaction chips under a message (`ReactionChips` in the TypeScript client's
 //! `Reactions.tsx`): most popular first, at most `VISIBLE_REACTIONS`, then a chip counting the
 //! rest. A chip shows the emoji and how many reacted with it, names who in its tooltip, and adds
-//! or takes back the reader's own reaction when pressed.
+//! or takes back the reader's own reaction when pressed. A custom emoji shows its picture.
 
+use crate::custom_emoji::{Glyph, TEXT_BOX};
 use aspen_client_core::emoji::custom_id_of;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
@@ -26,11 +27,13 @@ pub struct Chips<'a> {
     /// Whether the reader may add reactions here; without it they may only take theirs back.
     pub can_react: bool,
     pub sync: &'a Sync,
+    /// Whether the deployment's files may be read over plain HTTP (`media_url`).
+    pub loopback: bool,
 }
 
 impl Chips<'_> {
     /// The chips of the message's reactions; `None` when it has none.
-    pub fn draw(&self) -> Option<AnyElement> {
+    pub fn draw(&self, cx: &App) -> Option<AnyElement> {
         let reactions = self.store.reactions(self.message)?;
         if reactions.is_empty() {
             return None;
@@ -43,7 +46,7 @@ impl Chips<'_> {
             .into_iter()
             .take(VISIBLE_REACTIONS)
             .enumerate()
-            .map(|(at, (emoji, reactions))| self.chip(at, emoji, reactions));
+            .map(|(at, (emoji, reactions))| self.chip(at, emoji, reactions, cx));
         Some(
             h_flex()
                 .id("reactions")
@@ -71,9 +74,24 @@ impl Chips<'_> {
         )
     }
 
-    fn chip(&self, at: usize, emoji: &str, reactions: &EmojiReactions) -> Button {
+    fn chip(&self, at: usize, emoji: &str, reactions: &EmojiReactions, cx: &App) -> Button {
         let store = self.store;
-        let named = emoji_name(emoji, store);
+        let glyph = custom_id_of(emoji)
+            .map(|id| Glyph::of(id, self.community, store, self.sync, self.loopback));
+        let named = match &glyph {
+            None => emoji.to_owned(),
+            Some(glyph) => glyph.spoken(),
+        };
+        // An emoji glyph is drawn as text; a custom emoji's picture in the box one takes in
+        // text this size (`text_sm`).
+        let shown = match &glyph {
+            None => named.clone().into_any_element(),
+            Some(glyph) => div()
+                .flex_none()
+                .size(rems(TEXT_BOX * 0.875))
+                .child(glyph.draw(cx))
+                .into_any_element(),
+        };
         let names = reactions
             .users
             .iter()
@@ -115,8 +133,7 @@ impl Chips<'_> {
             .child(
                 h_flex()
                     .gap_1()
-                    // A custom emoji's picture is not drawn yet: its name stands in.
-                    .child(named)
+                    .child(shown)
                     .child(reactions.count.to_string()),
             )
             .on_click(move |_, _, cx| {
@@ -133,15 +150,5 @@ impl Chips<'_> {
                 })
                 .detach();
             })
-    }
-}
-
-/// A reaction's emoji as spoken: the glyph, or a custom emoji's `:name:` (`useEmojiName`).
-fn emoji_name(emoji: &str, store: &RecordStore) -> String {
-    match custom_id_of(emoji) {
-        None => emoji.to_owned(),
-        Some(id) => store
-            .custom_emoji_by_id(id)
-            .map_or_else(tr::emoji::unknown, |custom| format!(":{}:", custom.name)),
     }
 }
