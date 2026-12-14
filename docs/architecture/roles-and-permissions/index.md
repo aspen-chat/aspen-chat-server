@@ -5,18 +5,20 @@ and channel and category overrides adjust channel permissions where they apply.
 
 ## Key files
 
-| Part                  | Where                                                                  |
-| --------------------- | ---------------------------------------------------------------------- |
-| Resolving permissions | `app::permissions` (`channel_access`, `in_category`, `require_member`) |
-| Managing roles        | `app::role`                                                            |
-| HTTP                  | `api::role`, `api::ban`                                                |
-| Bans                  | `app::ban`, table `community_ban`                                      |
-| Bulk bans             | `app::bulk_ban`, table `bulk_ban`                                      |
-| Visibility of lists   | `app::visibility::Visibility`                                          |
-| Client resolver       | `client/packages/protocol/src/permissions.ts`                          |
-| Shared test cases     | `spec/permission_vectors.json`                                         |
+| Part                  | Where                                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| Resolving permissions | `aspen_wire::permissions`, under `app::permissions` (`channel_access`, `in_category`, `require_member`) |
+| Managing roles        | `app::role`                                                                                             |
+| HTTP                  | `api::role`, `api::ban`                                                                                 |
+| Bans                  | `app::ban`, table `community_ban`                                                                       |
+| Bulk bans             | `app::bulk_ban`, table `bulk_ban`                                                                       |
+| Visibility of lists   | `app::visibility::Visibility`                                                                           |
+| TypeScript resolver   | `client/packages/protocol/src/permissions.ts`                                                           |
+| Shared test cases     | `spec/permission_vectors.json`                                                                          |
 
-Both resolvers run the cases in `spec/permission_vectors.json`. Change the three together.
+The server and the GPUI client resolve through `aspen_wire::permissions`; the TypeScript client has
+a resolver of its own. Both resolvers run the cases in `spec/permission_vectors.json`. Change the
+three together.
 
 ## Pages
 

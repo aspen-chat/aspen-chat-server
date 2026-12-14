@@ -6,7 +6,8 @@ overrides cannot name community permissions. Every other channel permission is d
 overrides as usual, so a holder posts, reacts, or joins a call in a channel only where the overrides
 leave them that permission.
 
-Code: `CommunityAccess::in_channel` (`app::permissions`) and its client twin
+Code: `aspen_wire::permissions::in_channel`, through which `CommunityAccess::in_channel`
+(`app::permissions`) and the GPUI client resolve, and the TypeScript client's twin
 `CommunityPermissions.inChannel` (`client/packages/protocol/src/permissions.ts`), which add View
 channel after both layers of overrides, as they do for a deployment moderator. The shared cases are
 in `spec/permission_vectors.json`.

@@ -1,15 +1,6 @@
-//! Who may do what in a community: roles, their permissions, and the per-channel overrides that
-//! adjust them.
-//!
-//! Every member holds the community's everyone role, and whichever others they are given. A
-//! member's permissions across the community are the union of their roles'. In a channel, the
-//! channel permissions among them are then adjusted twice, first by the overrides of the
-//! channel's category and then by the channel's own: at each step the everyone role's override
-//! applies first, and then those of the member's other roles together, denials before
-//! allowances, so an allowance for one of their roles wins over a denial for everyone. The
-//! owner holds every permission, and no override touches them. A member holding View all
-//! channels views every channel and category whatever the overrides say; every other channel
-//! permission is still decided by them.
+//! Who may do what in a community: the members' roles and the overrides of its channels and
+//! categories as the database holds them, resolved by `aspen_wire::permissions`, whose module
+//! says how roles and overrides combine.
 //!
 //! Roles are ranked by `position`, everyone's at 0. A member may manage, assign, or remove only
 //! what ranks below their own highest role, and may give a role or override only permissions
@@ -33,26 +24,12 @@ use aspen_schema::{
     category_override, channel, channel_override, community, community_member_role, community_role,
     community_user, dm_recipient, user as user_table,
 };
-pub use aspen_wire::permissions::{Permission, Permissions, from_names, to_names};
+pub use aspen_wire::permissions::{
+    MODERATION, MODERATOR_RANK, OWNER_RANK, Override, Permission, Permissions, RoleGrant,
+    from_names, to_names,
+};
 use diesel::prelude::*;
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
-
-/// A role as the resolver needs it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoleGrant {
-    pub id: RoleId,
-    pub position: i32,
-    pub permissions: Permissions,
-    pub everyone: bool,
-}
-
-/// One role's override in a channel or category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Queryable)]
-pub struct Override {
-    pub role: RoleId,
-    pub allow: Permissions,
-    pub deny: Permissions,
-}
 
 /// What a member, or a deployment moderator, may do across a community.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,20 +49,6 @@ pub struct CommunityAccess {
     pub member_permissions: Permissions,
 }
 
-/// The rank that decides whom a member may act on: the owner's is above every role's.
-pub const OWNER_RANK: i32 = i32::MAX;
-/// A deployment moderator's rank: above every role, below only the owner.
-pub const MODERATOR_RANK: i32 = i32::MAX - 1;
-
-/// What Moderate any community gives in every community: seeing everything, and the powers
-/// that take things away (deleting messages, attachments, reactions, and write-ins, removing
-/// members, and clearing nicknames). Renaming and deleting channels and communities are checked by name where they are
-/// done.
-pub const MODERATION: Permissions = Permissions::VIEW_CHANNEL
-    .union(Permissions::MANAGE_MESSAGES)
-    .union(Permissions::REMOVE_MEMBERS)
-    .union(Permissions::MANAGE_NICKNAMES);
-
 impl CommunityAccess {
     /// Resolves a member's permissions from the roles they hold.
     pub fn resolve(
@@ -94,15 +57,7 @@ impl CommunityAccess {
         owner: bool,
         roles: Vec<RoleGrant>,
     ) -> Self {
-        let permissions = if owner {
-            Permissions::all()
-        } else {
-            roles
-                .iter()
-                .map(|role| role.permissions)
-                .collect::<Permissions>()
-                .valid()
-        };
+        let permissions = aspen_wire::permissions::community_permissions(owner, &roles);
         CommunityAccess {
             user,
             community,
@@ -141,11 +96,7 @@ impl CommunityAccess {
     /// `OWNER_RANK` for the owner. Moderating the deployment does not make anyone harder to act
     /// on in a community.
     pub fn role_rank(&self) -> i32 {
-        if self.owner {
-            OWNER_RANK
-        } else {
-            self.roles.iter().map(|r| r.position).max().unwrap_or(0)
-        }
+        aspen_wire::permissions::role_rank(self.owner, &self.roles)
     }
 
     pub fn has(&self, permission: Permissions) -> bool {
@@ -194,35 +145,14 @@ impl CommunityAccess {
     /// Their permissions in a channel of the community, after the category's and then the
     /// channel's overrides.
     pub fn in_channel(&self, category: &[Override], channel: &[Override]) -> Permissions {
-        if self.owner {
-            return Permissions::all();
-        }
-        let mut permissions = self.permissions;
-        for layer in [category, channel] {
-            permissions = self.apply(permissions, layer);
-        }
-        // No override hides a channel from a moderator, or from a holder of View all channels.
-        if self.moderator || self.permissions.contains(Permissions::VIEW_ALL_CHANNELS) {
-            permissions |= Permissions::VIEW_CHANNEL;
-        }
-        permissions
-    }
-
-    fn apply(&self, permissions: Permissions, overrides: &[Override]) -> Permissions {
-        let everyone = self.roles.iter().find(|r| r.everyone).map(|r| r.id);
-        let mut permissions = permissions;
-        if let Some(o) = overrides.iter().find(|o| Some(o.role) == everyone) {
-            permissions =
-                (permissions & !(o.deny & Permissions::CHANNEL)) | (o.allow & Permissions::CHANNEL);
-        }
-        let (deny, allow) = overrides
-            .iter()
-            .filter(|o| Some(o.role) != everyone && self.roles.iter().any(|r| r.id == o.role))
-            .fold(
-                (Permissions::empty(), Permissions::empty()),
-                |(deny, allow), o| (deny | o.deny, allow | o.allow),
-            );
-        (permissions & !(deny & Permissions::CHANNEL)) | (allow & Permissions::CHANNEL)
+        aspen_wire::permissions::in_channel(
+            self.owner,
+            self.moderator,
+            self.permissions,
+            &self.roles,
+            category,
+            channel,
+        )
     }
 }
 

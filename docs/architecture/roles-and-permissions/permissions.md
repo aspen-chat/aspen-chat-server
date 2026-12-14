@@ -63,8 +63,9 @@ Channel permissions can also be allowed or denied per channel and per category.
 2. Give it a name in `Permission`.
 3. Add a localized `permission<Name>` string.
 4. Give it a place in the templates (see [Roles and ranking](roles-and-ranking.md#templates)).
-5. Change the client's resolver (`client/packages/protocol/src/permissions.ts`) and
-   `spec/permission_vectors.json` with the server's.
+5. Change the TypeScript client's resolver (`client/packages/protocol/src/permissions.ts`) and
+   `spec/permission_vectors.json` with `aspen_wire::permissions`, which the server and the GPUI
+   client share.
 
 ## Editing a message
 

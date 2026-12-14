@@ -1,5 +1,18 @@
-//! Community permissions: the set the database stores, and their names on the wire.
+//! Community permissions: the set the database stores, their names on the wire, and how a
+//! member's roles and the overrides of a channel and its category resolve into what they may do,
+//! which the server (`app::permissions`) and the GPUI client both resolve through.
+//!
+//! Every member holds the community's everyone role, and whichever others they are given. A
+//! member's permissions across the community are the union of their roles'. In a channel, the
+//! channel permissions among them are then adjusted twice, first by the overrides of the
+//! channel's category and then by the channel's own: at each step the everyone role's override
+//! applies first, and then those of the member's other roles together, denials before
+//! allowances, so an allowance for one of their roles wins over a denial for everyone. The
+//! owner holds every permission, and no override touches them. A member holding View all
+//! channels views every channel and category whatever the overrides say, as a deployment
+//! moderator does; every other channel permission is still decided by them.
 
+use crate::RoleId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -213,4 +226,102 @@ pub fn to_names(permissions: Permissions) -> Vec<Permission> {
 /// The names the API uses as a set of permissions.
 pub fn from_names(names: &[Permission]) -> Permissions {
     names.iter().map(|p| p.bits()).collect()
+}
+
+/// A role as the resolver needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleGrant {
+    pub id: RoleId,
+    pub position: i32,
+    pub permissions: Permissions,
+    pub everyone: bool,
+}
+
+/// One role's override in a channel or category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "database", derive(diesel::Queryable))]
+pub struct Override {
+    pub role: RoleId,
+    pub allow: Permissions,
+    pub deny: Permissions,
+}
+
+/// The rank that decides whom a member may act on: the owner's is above every role's.
+pub const OWNER_RANK: i32 = i32::MAX;
+/// A deployment moderator's rank: above every role, below only the owner.
+pub const MODERATOR_RANK: i32 = i32::MAX - 1;
+
+/// What Moderate any community gives in every community: seeing everything, and the powers
+/// that take things away (deleting messages, attachments, reactions, and write-ins, removing
+/// members, and clearing nicknames). Renaming and deleting channels and communities are checked
+/// by name where they are done.
+pub const MODERATION: Permissions = Permissions::VIEW_CHANNEL
+    .union(Permissions::MANAGE_MESSAGES)
+    .union(Permissions::REMOVE_MEMBERS)
+    .union(Permissions::MANAGE_NICKNAMES);
+
+/// What a member may do across a community by being in it: every permission for its owner,
+/// and otherwise what their roles allow together.
+pub fn community_permissions(owner: bool, roles: &[RoleGrant]) -> Permissions {
+    if owner {
+        Permissions::all()
+    } else {
+        roles
+            .iter()
+            .map(|role| role.permissions)
+            .collect::<Permissions>()
+            .valid()
+    }
+}
+
+/// A member's rank from what they are in the community alone: their highest role's position,
+/// or `OWNER_RANK` for the owner.
+pub fn role_rank(owner: bool, roles: &[RoleGrant]) -> i32 {
+    if owner {
+        OWNER_RANK
+    } else {
+        roles.iter().map(|r| r.position).max().unwrap_or(0)
+    }
+}
+
+/// A member's permissions in a channel, after its category's overrides and then its own.
+/// `permissions` are theirs across the community, what moderating the deployment adds among
+/// them, and `roles` every role they hold, everyone's included.
+pub fn in_channel(
+    owner: bool,
+    moderator: bool,
+    permissions: Permissions,
+    roles: &[RoleGrant],
+    category: &[Override],
+    channel: &[Override],
+) -> Permissions {
+    if owner {
+        return Permissions::all();
+    }
+    let mut resolved = permissions;
+    for layer in [category, channel] {
+        resolved = apply(roles, resolved, layer);
+    }
+    // No override hides a channel from a moderator, or from a holder of View all channels.
+    if moderator || permissions.contains(Permissions::VIEW_ALL_CHANNELS) {
+        resolved |= Permissions::VIEW_CHANNEL;
+    }
+    resolved
+}
+
+fn apply(roles: &[RoleGrant], permissions: Permissions, overrides: &[Override]) -> Permissions {
+    let everyone = roles.iter().find(|r| r.everyone).map(|r| r.id);
+    let mut permissions = permissions;
+    if let Some(o) = overrides.iter().find(|o| Some(o.role) == everyone) {
+        permissions =
+            (permissions & !(o.deny & Permissions::CHANNEL)) | (o.allow & Permissions::CHANNEL);
+    }
+    let (deny, allow) = overrides
+        .iter()
+        .filter(|o| Some(o.role) != everyone && roles.iter().any(|r| r.id == o.role))
+        .fold(
+            (Permissions::empty(), Permissions::empty()),
+            |(deny, allow), o| (deny | o.deny, allow | o.allow),
+        );
+    (permissions & !(deny & Permissions::CHANNEL)) | (allow & Permissions::CHANNEL)
 }
