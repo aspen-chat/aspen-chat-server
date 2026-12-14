@@ -1,0 +1,627 @@
+//! What the views ask the sync for: a channel's messages a window at a time, people the store
+//! lacks, a community read again, read positions reported, and messages sent.
+
+use super::{Status, Sync, WindowLoad};
+use crate::net::Error;
+use aspen_client_api::operations::{
+    self as ops, CreateMessageAnswer, GetCommunityQuery, ListChannelMessagesQuery,
+};
+use aspen_client_api::{CommunityInclude, HeldMessage, Included, MessageInclude, ReadStateUpdate};
+use aspen_wire::message_enum::Message;
+use aspen_wire::message_enum::request::MessageCreateRequest;
+use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
+use futures::FutureExt;
+use futures::future::{AbortHandle, Abortable, LocalBoxFuture};
+use std::time::Duration;
+
+/// How many messages a channel opens with.
+pub const MESSAGE_PAGE_SIZE: i32 = 50;
+/// How many messages each page of history adds.
+pub const HISTORY_PAGE_SIZE: i32 = 50;
+/// How many messages a window around one message holds on each side of it.
+pub const MESSAGE_AROUND_RADIUS: i32 = 25;
+/// How long read positions gather before they are reported, so reading down a busy channel
+/// sends one request rather than one per message.
+pub const READ_REPORT: Duration = Duration::from_secs(1);
+/// Across how long the reads of a community's access, asked for by events many members receive
+/// at once, are spread, so they do not all reach the deployment together.
+pub const ACCESS_RELOAD_SPREAD: Duration = Duration::from_secs(2);
+
+/// A message replied to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reply {
+    pub to: MessageId,
+    /// Whether the reply tags the one replied to.
+    pub tag: bool,
+}
+
+/// What became of a message sent.
+#[derive(Debug, Clone)]
+pub enum Sent {
+    Posted(Box<Message>),
+    /// The deployment holds it until what it waits for (its files, the channel's mana) comes.
+    Held(HeldMessage),
+}
+
+/// The read of a page of a channel's messages, its records installed.
+struct WindowRead {
+    messages: Vec<Message>,
+    /// When the read was sent, by the device's clock: what the store keeps when an event has
+    /// changed a record since.
+    since: i64,
+    more_before: bool,
+    more_after: bool,
+}
+
+impl Sync {
+    /// Loads the newest page of a channel, replacing whatever window is loaded.
+    pub fn load_latest(&self, channel: ChannelId) -> WindowLoad {
+        if let Some((_, load)) = self.0.state.borrow().latest_loads.get(&channel) {
+            return load.clone();
+        }
+        let sync = self.clone();
+        let id = self.next_load_id();
+        let load = async move {
+            let reading = sync.clone();
+            let result = sync
+                .load_window_after(
+                    channel,
+                    Box::new(move || {
+                        async move {
+                            let read = reading
+                                .read_messages(
+                                    channel,
+                                    ListChannelMessagesQuery {
+                                        limit: Some(MESSAGE_PAGE_SIZE),
+                                        ..Default::default()
+                                    },
+                                )
+                                .await?;
+                            reading.write(|store| {
+                                store.replace_window(
+                                    channel,
+                                    read.messages,
+                                    read.more_before,
+                                    true,
+                                    Some(read.since),
+                                )
+                            });
+                            Ok(())
+                        }
+                        .boxed_local()
+                    }),
+                )
+                .await;
+            let mut state = sync.0.state.borrow_mut();
+            if state
+                .latest_loads
+                .get(&channel)
+                .is_some_and(|(held, _)| *held == id)
+            {
+                state.latest_loads.remove(&channel);
+            }
+            result
+        }
+        .boxed_local()
+        .shared();
+        self.0
+            .state
+            .borrow_mut()
+            .latest_loads
+            .insert(channel, (id, load.clone()));
+        load
+    }
+
+    /// Extends the loaded window backwards by one page. Nothing without a window or older
+    /// messages.
+    pub fn load_older(&self, channel: ChannelId) -> WindowLoad {
+        let reading = self.clone();
+        self.load_window(
+            channel,
+            Box::new(move || {
+                async move {
+                    let oldest = {
+                        let store = reading.store();
+                        match store.messages(channel) {
+                            Some(window) if window.has_older => window.ids.first().copied(),
+                            _ => None,
+                        }
+                    };
+                    let Some(oldest) = oldest else {
+                        return Ok(());
+                    };
+                    let read = reading
+                        .read_messages(
+                            channel,
+                            ListChannelMessagesQuery {
+                                before: Some(oldest),
+                                limit: Some(HISTORY_PAGE_SIZE),
+                                ..Default::default()
+                            },
+                        )
+                        .await?;
+                    reading.write(|store| {
+                        store.prepend_window(
+                            channel,
+                            read.messages,
+                            read.more_before,
+                            Some(read.since),
+                        )
+                    });
+                    Ok(())
+                }
+                .boxed_local()
+            }),
+        )
+    }
+
+    /// Extends the loaded window forwards by one page, for a window that is not at the latest.
+    pub fn load_newer(&self, channel: ChannelId) -> WindowLoad {
+        let reading = self.clone();
+        self.load_window(
+            channel,
+            Box::new(move || {
+                async move {
+                    let newest = {
+                        let store = reading.store();
+                        match store.messages(channel) {
+                            Some(window) if !window.at_latest => window.ids.last().copied(),
+                            _ => None,
+                        }
+                    };
+                    let Some(newest) = newest else {
+                        return Ok(());
+                    };
+                    let read = reading
+                        .read_messages(
+                            channel,
+                            ListChannelMessagesQuery {
+                                after: Some(newest),
+                                limit: Some(HISTORY_PAGE_SIZE),
+                                ..Default::default()
+                            },
+                        )
+                        .await?;
+                    reading.write(|store| {
+                        store.append_window(
+                            channel,
+                            read.messages,
+                            !read.more_after,
+                            Some(read.since),
+                        )
+                    });
+                    Ok(())
+                }
+                .boxed_local()
+            }),
+        )
+    }
+
+    /// Loads the window around one message, for a link to it. It is not at the latest unless
+    /// the read shows nothing newer, so new messages are not appended to it; `load_latest`
+    /// brings the channel back to the present.
+    pub fn load_around(&self, channel: ChannelId, message: MessageId) -> WindowLoad {
+        let sync = self.clone();
+        async move {
+            let reading = sync.clone();
+            sync.load_window_after(
+                channel,
+                Box::new(move || {
+                    async move {
+                        let read = reading
+                            .read_messages(
+                                channel,
+                                ListChannelMessagesQuery {
+                                    around: Some(message),
+                                    limit: Some(MESSAGE_AROUND_RADIUS),
+                                    ..Default::default()
+                                },
+                            )
+                            .await?;
+                        reading.write(|store| {
+                            store.replace_window(
+                                channel,
+                                read.messages,
+                                read.more_before,
+                                !read.more_after,
+                                Some(read.since),
+                            )
+                        });
+                        Ok(())
+                    }
+                    .boxed_local()
+                }),
+            )
+            .await
+        }
+        .boxed_local()
+        .shared()
+    }
+
+    fn next_load_id(&self) -> u64 {
+        let mut state = self.0.state.borrow_mut();
+        state.load_ids += 1;
+        state.load_ids
+    }
+
+    /// Waits for every read of the channel's window on its way, then reads with `load`: a link
+    /// opened while history was loading would otherwise go nowhere.
+    async fn load_window_after(
+        &self,
+        channel: ChannelId,
+        load: Box<dyn FnOnce() -> LocalBoxFuture<'static, Result<(), Error>>>,
+    ) -> Result<(), Error> {
+        loop {
+            let pending = self
+                .0
+                .state
+                .borrow()
+                .window_loads
+                .get(&channel)
+                .map(|(_, load)| load.clone());
+            match pending {
+                Some(pending) => {
+                    let _ = pending.await;
+                }
+                None => break,
+            }
+        }
+        self.load_window(channel, load).await
+    }
+
+    /// Runs `load`, a read of the channel's window, unless one is on its way, which is handed
+    /// back in its place: pages asked for twice are read once.
+    fn load_window(
+        &self,
+        channel: ChannelId,
+        load: Box<dyn FnOnce() -> LocalBoxFuture<'static, Result<(), Error>>>,
+    ) -> WindowLoad {
+        if let Some((_, pending)) = self.0.state.borrow().window_loads.get(&channel) {
+            return pending.clone();
+        }
+        let generation = self.0.state.borrow().generation;
+        let id = self.next_load_id();
+        let sync = self.clone();
+        let promise = async move {
+            // A read sent while the connection's replay is still arriving would be installed
+            // over events that predate it; the replay is applied first.
+            sync.when_caught_up().await;
+            let result = if sync.current(generation) {
+                // A read `stop` left behind fails no one.
+                load().await.or_else(|error| {
+                    if sync.current(generation) {
+                        Err(error)
+                    } else {
+                        Ok(())
+                    }
+                })
+            } else {
+                Ok(())
+            };
+            let mut state = sync.0.state.borrow_mut();
+            if state
+                .window_loads
+                .get(&channel)
+                .is_some_and(|(held, _)| *held == id)
+            {
+                state.window_loads.remove(&channel);
+            }
+            result
+        }
+        .boxed_local()
+        .shared();
+        self.0
+            .state
+            .borrow_mut()
+            .window_loads
+            .insert(channel, (id, promise.clone()));
+        promise
+    }
+
+    /// Reads a page of a channel's messages with everything shown with them, storing what came
+    /// with them, and answers the messages for the window.
+    async fn read_messages(
+        &self,
+        channel: ChannelId,
+        mut query: ListChannelMessagesQuery,
+    ) -> Result<WindowRead, Error> {
+        query.include = Some(vec![
+            MessageInclude::Authors,
+            MessageInclude::Memberships,
+            MessageInclude::Attachments,
+            MessageInclude::Polls,
+            MessageInclude::Threads,
+            MessageInclude::Echoes,
+            MessageInclude::Reactions,
+            MessageInclude::Linked,
+            MessageInclude::Warnings,
+            MessageInclude::Annotations,
+        ]);
+        let since = self.0.runtime.now_ms();
+        let read = self
+            .0
+            .client
+            .call(ops::list_channel_messages(&channel, &query))
+            .await?;
+        let ids: Vec<MessageId> = read.data.iter().map(|message| message.id).collect();
+        let mut included = read.included;
+        let reactions = included.reactions.take().unwrap_or_default();
+        self.write(|store| {
+            store.batch(|store| {
+                ingest_message_read(store, included, since);
+                store.set_reactions(&ids, reactions, Some(since));
+            })
+        });
+        Ok(WindowRead {
+            messages: read.data,
+            since,
+            more_before: read.more_before,
+            more_after: read.more_after,
+        })
+    }
+
+    /// Fetches a person the store lacks, once. A message that arrives by event may be by someone
+    /// no member sample holds.
+    pub fn ensure_user(&self, user: UserId) {
+        {
+            let store = self.store();
+            if store.user(user).is_some() || store.missing(crate::store::Missing::User(user)) {
+                return;
+            }
+        }
+        if !self.0.state.borrow_mut().user_loads.insert(user) {
+            return;
+        }
+        let sync = self.clone();
+        let generation = self.0.state.borrow().generation;
+        self.spawn(async move {
+            let since = sync.0.runtime.now_ms();
+            let read = sync.0.client.call(ops::get_user(&user.0.to_string())).await;
+            sync.0.state.borrow_mut().user_loads.remove(&user);
+            if !sync.current(generation) {
+                return;
+            }
+            match read {
+                Ok(found) => sync.write(|store| {
+                    store.ingest(
+                        Included {
+                            users: Some(vec![found]),
+                            ..Default::default()
+                        },
+                        Some(since),
+                    )
+                }),
+                Err(error) if error.is(aspen_client_api::ProblemCode::NotFound) => {
+                    sync.write(|store| store.mark_missing(crate::store::Missing::User(user)))
+                }
+                // Passing; the next view that needs them asks again.
+                Err(_) => {}
+            }
+        });
+    }
+
+    /// Reads a community again, with everything its bootstrap reads.
+    pub async fn load_community(&self, community: CommunityId) -> Result<(), Error> {
+        let since = self.0.runtime.now_ms();
+        {
+            let mut state = self.0.state.borrow_mut();
+            state.community_reads_sent += 1;
+            let sent = state.community_reads_sent;
+            state.community_reads.insert(community, sent);
+        }
+        let read = self
+            .0
+            .client
+            .call(ops::get_community(
+                &community,
+                &GetCommunityQuery {
+                    include: Some(vec![
+                        CommunityInclude::Channels,
+                        CommunityInclude::Categories,
+                        CommunityInclude::Members,
+                        CommunityInclude::Voice,
+                        CommunityInclude::ReadStates,
+                        CommunityInclude::Mutes,
+                        CommunityInclude::Collapses,
+                        CommunityInclude::Roles,
+                        CommunityInclude::Notifications,
+                        CommunityInclude::Emoji,
+                    ]),
+                },
+            ))
+            .await?;
+        let mut included = read.included;
+        included
+            .communities
+            .get_or_insert_with(Vec::new)
+            .push(read.data);
+        self.write(|store| store.ingest(included, Some(since)));
+        Ok(())
+    }
+
+    /// Reads a community's access again, a little later and at a random point, unless it is
+    /// read meanwhile for another reason.
+    pub(super) fn schedule_access_reload(&self, community: CommunityId) {
+        let (generation, heard) = {
+            let mut state = self.0.state.borrow_mut();
+            if state.access_reloads.contains_key(&community) {
+                return;
+            }
+            let heard = state.community_reads_sent;
+            state.access_reloads.insert(community, heard);
+            (state.generation, heard)
+        };
+        let sync = self.clone();
+        let wait = ACCESS_RELOAD_SPREAD.mul_f64(self.0.runtime.random());
+        let sleep = self.0.runtime.sleep(wait);
+        self.spawn(async move {
+            sleep.await;
+            sync.0.state.borrow_mut().access_reloads.remove(&community);
+            if !sync.current(generation) {
+                return;
+            }
+            sync.write(|store| store.forget_refusals());
+            let read_since = sync
+                .0
+                .state
+                .borrow()
+                .community_reads
+                .get(&community)
+                .is_some_and(|sent| *sent > heard);
+            if !read_since && let Err(error) = sync.load_community(community).await {
+                log::warn!("reading community {} again failed: {error}", community.0);
+            }
+        });
+    }
+
+    /// Reads a channel's read state again, which only the deployment can work out.
+    pub(super) fn reload_read_state(&self, channel: ChannelId) {
+        let sync = self.clone();
+        let generation = self.0.state.borrow().generation;
+        self.spawn(async move {
+            let read = sync.0.client.call(ops::get_read_state(&channel)).await;
+            if let Ok(state) = read
+                && sync.current(generation)
+            {
+                sync.write(|store| store.put_read_state(state));
+            }
+        });
+    }
+
+    /// Reads a channel's state again while tags remain in it, since only the deployment knows
+    /// which.
+    pub(super) fn recount_tags(&self, channel: ChannelId) {
+        if self.store().mentions(channel) > 0 {
+            self.reload_read_state(channel);
+        }
+    }
+
+    /// Records that the caller has seen `channel` up to `message`: in the store at once, and to
+    /// the deployment after `READ_REPORT`, together with the others read meanwhile.
+    pub fn mark_read(&self, channel: ChannelId, message: MessageId) {
+        let moved = self.write(|store| {
+            store.release_unread_hold(channel);
+            let thread = store
+                .channel(channel)
+                .is_some_and(|channel| channel.ty == aspen_wire::channel::ChannelType::Thread);
+            if thread {
+                if store
+                    .thread_read(channel)
+                    .is_some_and(|read| message <= read)
+                {
+                    return false;
+                }
+                store.set_thread_read(channel, message);
+                return true;
+            }
+            match store.read_state(channel) {
+                Some(state) if message > state.last_read => {
+                    store.set_last_read(channel, message);
+                    true
+                }
+                _ => false,
+            }
+        });
+        if !moved {
+            return;
+        }
+        let start_timer = {
+            let mut state = self.0.state.borrow_mut();
+            state.unreported.insert(channel, message);
+            state.read_report.is_none()
+        };
+        if start_timer {
+            let (handle, registration) = AbortHandle::new_pair();
+            self.0.state.borrow_mut().read_report = Some(handle);
+            let sync = self.clone();
+            let sleep = self.0.runtime.sleep(READ_REPORT);
+            self.spawn(async move {
+                if Abortable::new(sleep, registration).await.is_ok() {
+                    sync.flush_reads();
+                }
+            });
+        }
+    }
+
+    /// Reports the read positions gathered, now.
+    pub fn flush_reads(&self) {
+        let reports = {
+            let mut state = self.0.state.borrow_mut();
+            if let Some(timer) = state.read_report.take() {
+                timer.abort();
+            }
+            std::mem::take(&mut state.unreported)
+        };
+        for (channel, message) in reports {
+            let sync = self.clone();
+            self.spawn(async move {
+                // A failed report is not tried again: the next message read reports a later
+                // position.
+                let reported = sync
+                    .0
+                    .client
+                    .call(ops::put_read_state(
+                        &channel,
+                        &ReadStateUpdate {
+                            last_read: Some(message),
+                            ..Default::default()
+                        },
+                    ))
+                    .await;
+                if reported.is_ok() {
+                    // Read partway, which tags remain is the deployment's to count.
+                    sync.recount_tags(channel);
+                }
+            });
+        }
+    }
+
+    /// Posts a message. The deployment may hold it rather than post it (`Sent::Held`).
+    pub async fn send_message(
+        &self,
+        channel: ChannelId,
+        content: String,
+        reply: Option<Reply>,
+    ) -> Result<Sent, Error> {
+        let request = MessageCreateRequest {
+            content,
+            attachments: Vec::new(),
+            reply_to: reply.map(|reply| reply.to),
+            tag_replied: reply.map(|reply| reply.tag),
+            echo_to_parent: None,
+            may_hold: Some(true),
+            await_uploads: None,
+        };
+        match self
+            .0
+            .client
+            .call(ops::create_message(&channel, &request))
+            .await?
+        {
+            CreateMessageAnswer::Status201(message) => {
+                self.write(|store| store.add_message(message.clone()));
+                Ok(Sent::Posted(Box::new(message)))
+            }
+            // The store keeps held messages in its phase B; until then the stream's
+            // `heldMessage` events are what the app has of it.
+            CreateMessageAnswer::Status202(held) => Ok(Sent::Held(held)),
+        }
+    }
+
+    /// Whether the sync may be read from: what it holds is current, or being caught up.
+    pub fn shows(&self) -> bool {
+        matches!(
+            self.status(),
+            Status::Connecting | Status::Live | Status::Reconnecting | Status::Resyncing
+        )
+    }
+}
+
+/// Takes in what a message read sideloaded. Its memberships say which roles the authors hold and
+/// what they are called there, for drawing their names; they are not the community's member
+/// sample, which they leave alone.
+fn ingest_message_read(store: &mut crate::store::RecordStore, mut included: Included, since: i64) {
+    let memberships = included.user_communities.take().unwrap_or_default();
+    store.ingest(included, Some(since));
+    store.note_memberships(memberships, Some(since));
+}

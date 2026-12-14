@@ -345,7 +345,14 @@ fn answer<T>(call: &Call<T>, response: Response) -> Result<T, Error> {
             cause: error.to_string(),
         })
     } else {
-        Err(Problem::read(&response.body).map_or(Error::Status(response.status), Error::Problem))
+        Err(
+            Problem::read(&response.body).map_or(Error::Status(response.status), |problem| {
+                Error::Problem(Problem {
+                    retry_after: response.retry_after(),
+                    ..problem
+                })
+            }),
+        )
     }
 }
 

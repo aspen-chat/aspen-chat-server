@@ -7,3 +7,6 @@ pub mod identity;
 pub mod net;
 pub mod notify_rules;
 pub mod store;
+pub mod sync;
+#[cfg(test)]
+mod testing;

@@ -1,91 +1,10 @@
 use super::*;
+use crate::testing::{Script, ScriptedTransport, Solved, TestRuntime, json, path, problem};
 use futures::FutureExt;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const ORIGIN: &str = "https://chat.example.org";
-
-/// Answers each request by `respond`, after yielding once, so requests sent together are in
-/// flight together as they are on a network.
-struct Script {
-    respond: Box<dyn Fn(&Request) -> Response>,
-    sent: RefCell<Vec<Request>>,
-}
-
-struct ScriptedTransport(Rc<Script>);
-
-impl Transport for ScriptedTransport {
-    fn send(&self, request: Request) -> LocalBoxFuture<'static, Result<Response, Unanswered>> {
-        let script = Rc::clone(&self.0);
-        async move {
-            yield_once().await;
-            let response = (script.respond)(&request);
-            script.sent.borrow_mut().push(request);
-            Ok(response)
-        }
-        .boxed_local()
-    }
-}
-
-async fn yield_once() {
-    let mut yielded = false;
-    futures::future::poll_fn(|cx| {
-        if yielded {
-            std::task::Poll::Ready(())
-        } else {
-            yielded = true;
-            cx.waker().wake_by_ref();
-            std::task::Poll::Pending
-        }
-    })
-    .await;
-}
-
-/// Sleeps not at all, noting each wait; its clock stands at `now`.
-#[derive(Default)]
-struct TestRuntime {
-    now: Cell<i64>,
-    slept: RefCell<Vec<Duration>>,
-}
-
-impl Runtime for TestRuntime {
-    fn sleep(&self, duration: Duration) -> LocalBoxFuture<'static, ()> {
-        self.slept.borrow_mut().push(duration);
-        futures::future::ready(()).boxed_local()
-    }
-
-    fn now_ms(&self) -> i64 {
-        self.now.get()
-    }
-
-    fn random(&self) -> f64 {
-        0.5
-    }
-}
-
-/// Answers at once with the nonce it holds.
-struct Solved(Option<u64>);
-
-impl PuzzleSolver for Solved {
-    fn solve(&self, _: Vec<u8>, _: u8) -> LocalBoxFuture<'static, Option<u64>> {
-        futures::future::ready(self.0).boxed_local()
-    }
-}
-
-fn json(status: u16, body: serde_json::Value) -> Response {
-    Response {
-        status,
-        headers: vec![("content-type".into(), "application/json".into())],
-        body: serde_json::to_vec(&body).unwrap(),
-    }
-}
-
-fn problem(status: u16, code: &str) -> Response {
-    json(
-        status,
-        serde_json::json!({ "code": code, "status": status, "title": "refused" }),
-    )
-}
 
 fn session(token: &str, expires: &str) -> Session {
     Session {
@@ -109,12 +28,8 @@ fn harness(
     solver: Rc<dyn PuzzleSolver>,
     respond: impl Fn(&Request) -> Response + 'static,
 ) -> Harness {
-    let script = Rc::new(Script {
-        respond: Box::new(respond),
-        sent: RefCell::default(),
-    });
-    let runtime = Rc::new(TestRuntime::default());
-    runtime.now.set(1_800_000_000_000);
+    let script = Script::new(respond);
+    let runtime = TestRuntime::new(1_800_000_000_000, 0.5);
     let sessions = MemorySessionStore::default();
     if let Some(held) = &held {
         sessions.save(held);
@@ -143,10 +58,6 @@ fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
         .iter()
         .find(|(held, _)| held == name)
         .map(|(_, value)| value.as_str())
-}
-
-fn path(request: &Request) -> &str {
-    request.url.strip_prefix(ORIGIN).unwrap()
 }
 
 const LATER: &str = "2030-01-01T00:00:00Z";
@@ -215,7 +126,7 @@ fn requests_refused_together_refresh_once_and_are_sent_again() {
     let h = harness(
         Some(session("old", LATER)),
         Rc::new(Solved(None)),
-        move |request| match path(request) {
+        move |request| match path(request).as_str() {
             "/api/v1/auth/token-refresh" => {
                 counted.set(counted.get() + 1);
                 json(
@@ -266,7 +177,7 @@ fn a_token_about_to_expire_is_refreshed_before_it_is_sent() {
     let h = harness(
         Some(session("old", "2027-01-15T08:00:30Z")),
         Rc::new(Solved(None)),
-        |request| match path(request) {
+        |request| match path(request).as_str() {
             "/api/v1/auth/token-refresh" => json(
                 200,
                 serde_json::json!({ "sessionToken": "new", "sessionTokenExpires": LATER }),
@@ -320,7 +231,7 @@ fn a_requirement_the_deployment_names_flags_the_session() {
 /// the first `stale` solutions as expired.
 fn device_deployment(bits: i64, stale: u32) -> impl Fn(&Request) -> Response {
     let refused = Cell::new(0);
-    move |request| match path(request) {
+    move |request| match path(request).as_str() {
         "/api/v1/auth/device-challenges" => json(
             201,
             serde_json::json!({ "challenge": "AAEC", "difficulty": bits, "expiresAt": LATER }),
@@ -406,7 +317,7 @@ fn a_puzzle_too_hard_or_too_slow_is_refused() {
 
 #[test]
 fn the_sliced_solver_finds_what_the_server_checks() {
-    let runtime: Rc<dyn Runtime> = Rc::new(TestRuntime::default());
+    let runtime: Rc<dyn Runtime> = TestRuntime::new(0, 0.5);
     let nonce = futures::executor::block_on(SlicedSolver(runtime).solve(b"c".to_vec(), 12));
     assert_eq!(nonce, Some(aspen_limits::puzzle::solve(b"c", 12)));
     let nonce = futures::executor::block_on(ThreadSolver.solve(b"c".to_vec(), 12));

@@ -528,6 +528,7 @@ dependencies = [
  "icu_plurals",
  "indexmap",
  "log",
+ "percent-encoding",
  "serde",
  "serde_json",
  "url",

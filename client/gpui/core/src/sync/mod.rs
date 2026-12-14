@@ -1,0 +1,922 @@
+//! Keeps a [`RecordStore`] in step with one deployment, as the TypeScript client's `AspenSync`
+//! does: reads what the caller holds from REST (the bootstrap), follows the event stream, and
+//! reads again whatever the stream cannot replay. The views read the store and are told which
+//! [`Topic`]s each write changed; they ask for more (a channel's window, a person) through this.
+//!
+//! Everything runs on the UI's thread. Work that waits (a read, the stream, a timer) runs on the
+//! [`Spawn`] the shell gives, and every piece of it checks the sync's generation when it resumes,
+//! so what `stop` left behind writes nothing.
+//!
+//! The store's phase B (held and scheduled messages, saves, plugins, the chosen presence, typing,
+//! presence and mana) is not read here yet: the store does not hold those records.
+
+mod reads;
+
+pub use reads::{
+    ACCESS_RELOAD_SPREAD, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS, MESSAGE_PAGE_SIZE, READ_REPORT,
+    Reply, Sent,
+};
+
+use crate::net::stream::{EventStream, Ready, StreamHandler, event_stream_url, reconnect_delay};
+use crate::net::{Client, Error, Runtime, Spawn, server_delay};
+use crate::store::{RecordStore, Topic};
+use aspen_client_api::operations::{
+    self as ops, ListBlocksQuery, ListDmsQuery, ListUserCommunitiesQuery,
+};
+use aspen_client_api::{BlockInclude, CommunityInclude, DmInclude};
+use aspen_wire::ephemeral::EphemeralEvent;
+use aspen_wire::message_enum::Message;
+use aspen_wire::message_enum::server_event::{MessageEvent, ServerEvent};
+use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
+use futures::FutureExt;
+use futures::channel::oneshot;
+use futures::future::{AbortHandle, Abortable, LocalBoxFuture, Shared};
+use std::cell::{Ref, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+/// How long the event stream replays on a new connection: what a bootstrap must have begun
+/// within for the replay to cover what it missed. The server's `EVENT_REPLAY_WINDOW`.
+pub const EVENT_REPLAY_WINDOW_MS: i64 = 60_000;
+/// A bootstrap that took longer than this before the stream connected may have missed events
+/// that fell out of the replay window, so it is redone once the stream is up: the fallback for a
+/// deployment whose `ready` does not say when its replay begins.
+const BOOTSTRAP_STALE_AFTER_MS: i64 = EVENT_REPLAY_WINDOW_MS - 10_000;
+/// How far before this sync's bootstrap began a connection's replay may begin and still be taken
+/// to cover it. Both are readings of the server's clock, the bootstrap's start through
+/// `ServerClock`, whose offset is late by the time `ready` took to arrive; this allows for that.
+const REPLAY_CLOCK_SLACK_MS: i64 = 5_000;
+/// How far a message's timestamp may fall before this sync's bootstrap and still be news to
+/// tell of (`on_arrival`), for the same reason.
+const NOTIFY_CLOCK_SLACK_MS: i64 = 5_000;
+/// How many DMs one read of the DM list asks for, the most the server lists at once.
+pub const DM_PAGE: i64 = 100;
+/// The least time between two activity reports; the event stream's `ACTIVITY_INTERVAL`, which
+/// ignores reports closer together.
+pub const ACTIVITY_INTERVAL_MS: i64 = 60_000;
+/// How long the server counts a connection as attended after its last `attending` frame
+/// (`ATTENDED_FOR`), and the least time between two (`ATTENDING_REFRESH`).
+pub const ATTENDED_FOR_MS: i64 = 60_000;
+pub const ATTENDING_REFRESH_MS: i64 = 15_000;
+/// The longest a reload after a failure waits, however many came before it.
+const MAX_RELOAD_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// Where the sync is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// `start` has not been called, or `stop` has.
+    Stopped,
+    /// Reading the initial state; nothing is held yet.
+    Bootstrapping,
+    /// What is held can be shown; the stream has not connected, or is still replaying what the
+    /// bootstrap may have missed.
+    Connecting,
+    /// What is held is current and the stream is connected.
+    Live,
+    /// The stream dropped; what is held is current as of its last event, and it reconnects.
+    Reconnecting,
+    /// The stream is back but could not replay the gap; what is held is read again.
+    Resyncing,
+    /// A bootstrap failed. [`Sync::last_error`] says why; `start` tries again, as a failure that
+    /// passes does by itself after a while.
+    Failed,
+}
+
+/// What the sync tells the views.
+pub trait SyncListener {
+    /// The store changed: these topics' answers may differ.
+    fn changed(&self, topics: &[Topic]);
+    /// [`Sync::status`] changed.
+    fn status(&self, status: Status);
+    /// A message arrived live, posted since the sync began: news, which the replay a connection
+    /// begins with is not.
+    fn arrived(&self, message: &Message, notifies: bool);
+}
+
+/// Keeps one deployment's [`RecordStore`] current; see the module's documentation.
+#[derive(Clone)]
+pub struct Sync(Rc<Inner>);
+
+struct Inner {
+    client: Client,
+    runtime: Rc<dyn Runtime>,
+    spawn: Spawn,
+    store: RefCell<RecordStore>,
+    stream: EventStream,
+    listener: RefCell<Option<Rc<dyn SyncListener>>>,
+    state: RefCell<State>,
+}
+
+/// A read of a channel's window, which those asking for it while it is on its way share.
+pub type WindowLoad = Shared<LocalBoxFuture<'static, Result<(), Error>>>;
+
+struct State {
+    status: Status,
+    last_error: Option<Error>,
+    generation: u64,
+    /// Events that arrived while a bootstrap was reading, applied once it is installed.
+    held: Option<Vec<ServerEvent>>,
+    /// When the last bootstrap began, by the device's clock.
+    bootstrapped_at: i64,
+    /// The connection is replaying what it missed; reads wait for it.
+    catching_up: bool,
+    caught_up_waiters: Vec<oneshot::Sender<()>>,
+    /// A connection made during a bootstrap could not replay everything since it began.
+    reread_wanted: bool,
+    reload_attempt: u32,
+    reload: Option<AbortHandle>,
+    stream_task: Option<AbortHandle>,
+    /// Each channel's read of its window on its way, by the number that tells it from the next.
+    window_loads: HashMap<ChannelId, (u64, WindowLoad)>,
+    latest_loads: HashMap<ChannelId, (u64, WindowLoad)>,
+    load_ids: u64,
+    user_loads: HashSet<UserId>,
+    /// Read positions to report, the newest per channel, sent together after `READ_REPORT`.
+    unreported: HashMap<ChannelId, MessageId>,
+    read_report: Option<AbortHandle>,
+    /// Communities whose access is to be read again, each with how many community reads had
+    /// been sent when it was asked for.
+    access_reloads: HashMap<CommunityId, u64>,
+    /// The number of the last community read sent for each community.
+    community_reads: HashMap<CommunityId, u64>,
+    community_reads_sent: u64,
+    last_activity_at: Option<i64>,
+    activity_reported_at: Option<i64>,
+    attended_at: Option<i64>,
+    attending_sent_at: Option<i64>,
+    web_client_build: Option<String>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State {
+            status: Status::Stopped,
+            last_error: None,
+            generation: 0,
+            held: None,
+            bootstrapped_at: 0,
+            catching_up: false,
+            caught_up_waiters: Vec::new(),
+            reread_wanted: false,
+            reload_attempt: 0,
+            reload: None,
+            stream_task: None,
+            window_loads: HashMap::new(),
+            latest_loads: HashMap::new(),
+            load_ids: 0,
+            user_loads: HashSet::new(),
+            unreported: HashMap::new(),
+            read_report: None,
+            access_reloads: HashMap::new(),
+            community_reads: HashMap::new(),
+            community_reads_sent: 0,
+            last_activity_at: None,
+            activity_reported_at: None,
+            attended_at: None,
+            attending_sent_at: None,
+            web_client_build: None,
+        }
+    }
+}
+
+/// The stream's handler, holding the sync weakly: the sync owns the stream.
+struct Handler(Weak<Inner>);
+
+impl Sync {
+    pub fn new(
+        client: Client,
+        runtime: Rc<dyn Runtime>,
+        connector: Rc<dyn crate::net::stream::Connector>,
+        spawn: Spawn,
+    ) -> Result<Sync, String> {
+        let url = event_stream_url(client.base_url())
+            .ok_or_else(|| format!("{} has no event stream address", client.base_url()))?;
+        let clock_runtime = runtime.clone();
+        let store = RecordStore::new(Rc::new(move || clock_runtime.now_ms()));
+        Ok(Sync(Rc::new_cyclic(|weak: &Weak<Inner>| {
+            let authenticating = client.clone();
+            let authenticate: crate::net::stream::Authenticate = Rc::new(move |force_refresh| {
+                let client = authenticating.clone();
+                async move { client.fresh_session_token(force_refresh).await }.boxed_local()
+            });
+            Inner {
+                stream: EventStream::new(
+                    url,
+                    connector,
+                    runtime.clone(),
+                    authenticate,
+                    Rc::new(Handler(weak.clone())),
+                ),
+                client,
+                runtime,
+                spawn,
+                store: RefCell::new(store),
+                listener: RefCell::new(None),
+                state: RefCell::new(State::default()),
+            }
+        })))
+    }
+
+    /// What the views are told by; one at a time, replacing any before.
+    pub fn listen(&self, listener: Rc<dyn SyncListener>) {
+        *self.0.listener.borrow_mut() = Some(listener);
+    }
+
+    pub fn client(&self) -> &Client {
+        &self.0.client
+    }
+
+    /// What is held, to read. Never hold it across a call into the sync, which may write.
+    pub fn store(&self) -> Ref<'_, RecordStore> {
+        self.0.store.borrow()
+    }
+
+    pub fn status(&self) -> Status {
+        self.0.state.borrow().status
+    }
+
+    pub fn last_error(&self) -> Option<Error> {
+        self.0.state.borrow().last_error.clone()
+    }
+
+    /// The web client build the deployment serves, as its `ready` last said.
+    pub fn web_client_build(&self) -> Option<String> {
+        self.0.state.borrow().web_client_build.clone()
+    }
+
+    /// Bootstraps, then connects the event stream. Safe to call again after `Failed`.
+    pub fn start(&self) {
+        let generation = {
+            let mut state = self.0.state.borrow_mut();
+            if !matches!(state.status, Status::Stopped | Status::Failed) {
+                return;
+            }
+            if let Some(reload) = state.reload.take() {
+                reload.abort();
+            }
+            state.generation += 1;
+            state.last_error = None;
+            state.generation
+        };
+        self.set_status(Status::Bootstrapping);
+        self.hold();
+        let sync = self.clone();
+        self.spawn(async move {
+            if sync.bootstrap(generation).await && sync.current(generation) {
+                if sync.0.stream.status() == crate::net::stream::Status::Open {
+                    sync.go_live();
+                } else {
+                    sync.set_status(Status::Connecting);
+                    sync.run_stream();
+                }
+            }
+        });
+    }
+
+    /// Disconnects and forgets what is held.
+    pub fn stop(&self) {
+        let waiters = {
+            let mut state = self.0.state.borrow_mut();
+            let generation = state.generation + 1;
+            let web_client_build = state.web_client_build.take();
+            for handle in [
+                state.reload.take(),
+                state.stream_task.take(),
+                state.read_report.take(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                handle.abort();
+            }
+            let waiters = std::mem::take(&mut state.caught_up_waiters);
+            *state = State {
+                generation,
+                web_client_build,
+                ..State::default()
+            };
+            waiters
+        };
+        drop(waiters);
+        self.write(|store| store.clear());
+        self.set_status(Status::Stopped);
+    }
+
+    fn current(&self, generation: u64) -> bool {
+        self.0.state.borrow().generation == generation
+    }
+
+    fn spawn(&self, work: impl std::future::Future<Output = ()> + 'static) {
+        (self.0.spawn)(work.boxed_local());
+    }
+
+    /// Runs `write` on the store, then tells the views what it changed. The store is not
+    /// borrowed while they are told, so they may read it.
+    fn write<R>(&self, write: impl FnOnce(&mut RecordStore) -> R) -> R {
+        let (result, topics) = {
+            let mut store = self.0.store.borrow_mut();
+            let result = write(&mut store);
+            (result, store.take_changes())
+        };
+        if !topics.is_empty() {
+            let listener = self.0.listener.borrow().clone();
+            if let Some(listener) = listener {
+                listener.changed(&topics);
+            }
+        }
+        result
+    }
+
+    fn set_status(&self, status: Status) {
+        {
+            let mut state = self.0.state.borrow_mut();
+            if state.status == status {
+                return;
+            }
+            state.status = status;
+        }
+        let listener = self.0.listener.borrow().clone();
+        if let Some(listener) = listener {
+            listener.status(status);
+        }
+    }
+
+    fn run_stream(&self) {
+        let (handle, registration) = AbortHandle::new_pair();
+        if let Some(old) = self.0.state.borrow_mut().stream_task.replace(handle) {
+            old.abort();
+        }
+        let weak = Rc::downgrade(&self.0);
+        self.spawn(async move {
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            // The stream holds the sync only weakly; this task holds it while it runs, and
+            // `stop` aborts it.
+            let _ = Abortable::new(inner.stream.run(), registration).await;
+        });
+    }
+
+    /// Holds the events that arrive from here on until a bootstrap installs what it read, so
+    /// none is applied beneath a read sent after it. Whoever begins a bootstrap holds before
+    /// handing it to the spawner: an event handled before the task first runs would otherwise
+    /// be overwritten by a read older than it.
+    fn hold(&self) {
+        self.0.state.borrow_mut().held.get_or_insert_with(Vec::new);
+    }
+
+    /// Reads the caller, their communities, and their DMs into the store. Whether it succeeded.
+    async fn bootstrap(&self, generation: u64) -> bool {
+        self.hold();
+        let started_at = self.0.runtime.now_ms();
+        match self.read_bootstrap().await {
+            Ok(read) => {
+                if !self.current(generation) {
+                    return false;
+                }
+                self.install_bootstrap(read);
+                let (held, reread) = {
+                    let mut state = self.0.state.borrow_mut();
+                    state.bootstrapped_at = started_at;
+                    state.reload_attempt = 0;
+                    (
+                        state.held.take().unwrap_or_default(),
+                        std::mem::take(&mut state.reread_wanted),
+                    )
+                };
+                for event in held {
+                    self.apply(event);
+                }
+                if reread {
+                    // A connection made meanwhile could not replay everything since this read
+                    // began.
+                    return Box::pin(self.bootstrap(generation)).await;
+                }
+                true
+            }
+            Err(error) => {
+                if !self.current(generation) {
+                    return false;
+                }
+                {
+                    let mut state = self.0.state.borrow_mut();
+                    state.held = None;
+                    state.last_error = Some(error.clone());
+                }
+                self.set_status(Status::Failed);
+                self.retry_later(&error);
+                false
+            }
+        }
+    }
+
+    /// Every read of the bootstrap, judged before any is installed. A deployment without one of
+    /// the optional reads has none of what it lists.
+    async fn read_bootstrap(&self) -> Result<BootstrapRead, Error> {
+        let client = &self.0.client;
+        let me = String::from("@me");
+        let (me, communities, dms, admin, blocks, follows, _profile) = futures::join!(
+            client.call(ops::get_user(&me)),
+            client.call(ops::list_user_communities(
+                &me,
+                &ListUserCommunitiesQuery {
+                    include: Some(vec![
+                        CommunityInclude::Channels,
+                        CommunityInclude::Categories,
+                        CommunityInclude::Members,
+                        CommunityInclude::Voice,
+                        CommunityInclude::ReadStates,
+                        CommunityInclude::Mutes,
+                        CommunityInclude::Collapses,
+                        CommunityInclude::Roles,
+                        CommunityInclude::Notifications,
+                        CommunityInclude::Emoji,
+                    ]),
+                },
+            )),
+            client.call(ops::list_dms(&ListDmsQuery {
+                include: Some(vec![
+                    DmInclude::Users,
+                    DmInclude::ReadStates,
+                    DmInclude::Mutes,
+                    DmInclude::Notifications,
+                    DmInclude::Voice,
+                ]),
+                cursor: None,
+                limit: Some(DM_PAGE),
+            })),
+            client.call(ops::get_admin_access()),
+            client.call(ops::list_blocks(&ListBlocksQuery {
+                include: Some(vec![BlockInclude::Users]),
+            })),
+            client.call(ops::read_follows()),
+            // Read with each bootstrap, so a deployment upgraded meanwhile is held to its own.
+            client.deployment_profile(),
+        );
+        Ok(BootstrapRead {
+            me: me?,
+            communities: communities?,
+            dms: dms?,
+            admin: optional(admin)?,
+            blocks: blocks?,
+            follows: optional(follows)?,
+        })
+    }
+
+    fn install_bootstrap(&self, read: BootstrapRead) {
+        let BootstrapRead {
+            me,
+            communities,
+            dms,
+            admin,
+            blocks,
+            follows,
+        } = read;
+        self.write(|store| {
+            store.batch(|store| {
+                let mut channel_mutes = communities
+                    .included
+                    .channel_mutes
+                    .clone()
+                    .unwrap_or_default();
+                channel_mutes.extend(dms.included.channel_mutes.clone().unwrap_or_default());
+                let category_mutes = communities
+                    .included
+                    .category_mutes
+                    .clone()
+                    .unwrap_or_default();
+                let mut settings = communities
+                    .included
+                    .notification_settings
+                    .clone()
+                    .unwrap_or_default();
+                settings.extend(
+                    dms.included
+                        .notification_settings
+                        .clone()
+                        .unwrap_or_default(),
+                );
+                let collapsed: Vec<_> = communities
+                    .included
+                    .category_collapses
+                    .iter()
+                    .flatten()
+                    .map(|collapse| collapse.category)
+                    .collect();
+                store.bootstrap(
+                    me,
+                    communities.data,
+                    communities.included,
+                    Some(admin.map(|admin| admin.permissions).unwrap_or_default()),
+                );
+                store.ingest(dms.included, None);
+                store.set_dms(dms.data, dms.next_cursor);
+                store.replace_mutes(channel_mutes, category_mutes);
+                store.replace_notification_settings(settings);
+                let blocked: Vec<UserId> = blocks.data.iter().map(|block| block.user).collect();
+                store.ingest(blocks.included, None);
+                store.replace_blocks(&blocked);
+                let followed: Vec<ChannelId> = follows
+                    .map(|follows| follows.data.iter().map(|follow| follow.thread).collect())
+                    .unwrap_or_default();
+                store.replace_follows(&followed);
+                store.replace_collapsed(&collapsed);
+            })
+        });
+    }
+
+    /// Bootstraps again later when what failed passes: no answer, or the deployment busy,
+    /// unavailable, or refusing for going too fast. The wait grows with each failure in a row,
+    /// spread as a reconnect's is, and is at least what the deployment's `Retry-After` asked.
+    /// Anything else waits for the person to try again.
+    fn retry_later(&self, error: &Error) {
+        let status = match error {
+            Error::Unreachable { .. } => 0,
+            Error::Problem(problem) => problem.status,
+            Error::Status(status) => *status,
+            Error::PuzzleRefused { .. } | Error::Malformed { .. } => return,
+        };
+        if !(status == 0 || status == 408 || status == 429 || status >= 500) {
+            return;
+        }
+        let attempt = {
+            let mut state = self.0.state.borrow_mut();
+            state.reload_attempt += 1;
+            state.reload_attempt - 1
+        };
+        let random = self.0.runtime.random();
+        let mut wait = reconnect_delay(attempt, random);
+        if let Some(retry_after) = error.retry_after() {
+            wait = wait.max(server_delay(retry_after, random));
+        }
+        let wait = wait.min(MAX_RELOAD_WAIT);
+        let (handle, registration) = AbortHandle::new_pair();
+        if let Some(old) = self.0.state.borrow_mut().reload.replace(handle) {
+            old.abort();
+        }
+        let sync = self.clone();
+        let sleep = self.0.runtime.sleep(wait);
+        self.spawn(async move {
+            if Abortable::new(sleep, registration).await.is_ok() {
+                sync.0.state.borrow_mut().reload = None;
+                sync.start();
+            }
+        });
+    }
+
+    /// Reads everything again, the stream's gap being more than it can replay. Nothing when a
+    /// read is already under way, whose events are held.
+    fn resync(&self) {
+        let generation = {
+            let state = self.0.state.borrow();
+            if state.status == Status::Stopped || state.held.is_some() {
+                return;
+            }
+            state.generation
+        };
+        self.set_status(Status::Resyncing);
+        self.hold();
+        let sync = self.clone();
+        self.spawn(async move {
+            if sync.bootstrap(generation).await {
+                // The stream may have dropped while the store was read, which changed no status
+                // then: it is reconnecting by itself, and its `ready` goes live.
+                if sync.0.stream.status() == crate::net::stream::Status::Open {
+                    sync.go_live();
+                } else {
+                    sync.set_status(Status::Reconnecting);
+                }
+            }
+        });
+    }
+
+    /// What is held is read and the stream connected: live, unless the stream is still replaying
+    /// what the bootstrap may have missed, which `caught_up` ends.
+    fn go_live(&self) {
+        let catching_up = self.0.state.borrow().catching_up;
+        self.set_status(if catching_up {
+            Status::Connecting
+        } else {
+            Status::Live
+        });
+    }
+
+    /// Resolves once the connection's replay is applied; at once when none is under way.
+    async fn when_caught_up(&self) {
+        let waiting = {
+            let mut state = self.0.state.borrow_mut();
+            if !state.catching_up {
+                return;
+            }
+            let (sender, receiver) = oneshot::channel();
+            state.caught_up_waiters.push(sender);
+            receiver
+        };
+        let _ = waiting.await;
+    }
+
+    fn release_caught_up(&self) {
+        let waiters = std::mem::take(&mut self.0.state.borrow_mut().caught_up_waiters);
+        for waiter in waiters {
+            let _ = waiter.send(());
+        }
+    }
+
+    /// Whether the replay this connection begins with may lack events the store missed, so
+    /// that it must be read again.
+    fn replay_may_lack(&self, ready: &Ready) -> bool {
+        if !ready.replay_complete {
+            return true;
+        }
+        let bootstrapped_at = self.0.state.borrow().bootstrapped_at;
+        match ready.replayed_since {
+            Some(since) => {
+                since.timestamp_millis()
+                    > self.0.client.clock().at(bootstrapped_at) - REPLAY_CLOCK_SLACK_MS
+            }
+            None => {
+                !ready.resumed
+                    && self.0.runtime.now_ms() - bootstrapped_at > BOOTSTRAP_STALE_AFTER_MS
+            }
+        }
+    }
+
+    fn on_ready(&self, ready: Ready) {
+        self.0
+            .client
+            .clock()
+            .note(Some(&ready.server_time.to_rfc3339()), ready.received_at_ms);
+        let build_changed = {
+            let mut state = self.0.state.borrow_mut();
+            state.catching_up = true;
+            let changed = state.web_client_build != ready.web_client_build;
+            state.web_client_build = ready.web_client_build.clone();
+            // A new connection is attended and active only once it says so again.
+            state.activity_reported_at = None;
+            state.attending_sent_at = None;
+            changed
+        };
+        self.report_activity();
+        self.report_attending();
+        if build_changed {
+            let status = self.status();
+            let listener = self.0.listener.borrow().clone();
+            if let Some(listener) = listener {
+                listener.status(status);
+            }
+        }
+        if self.status() == Status::Failed {
+            return;
+        }
+        let bootstrapping = self.0.state.borrow().held.is_some();
+        if self.replay_may_lack(&ready) {
+            if bootstrapping {
+                self.0.state.borrow_mut().reread_wanted = true;
+            } else {
+                self.resync();
+            }
+            return;
+        }
+        if bootstrapping {
+            // A bootstrap is in flight; whatever started it goes live once it lands.
+            return;
+        }
+        self.go_live();
+    }
+
+    fn on_caught_up(&self) {
+        self.0.state.borrow_mut().catching_up = false;
+        self.release_caught_up();
+        if self.status() == Status::Connecting {
+            self.set_status(Status::Live);
+        }
+    }
+
+    fn on_event(&self, event: ServerEvent) {
+        {
+            let mut state = self.0.state.borrow_mut();
+            if let Some(held) = state.held.as_mut() {
+                held.push(event);
+                return;
+            }
+        }
+        let created = match &event {
+            ServerEvent::Message(MessageEvent::Create(message)) => Some(message.id),
+            _ => None,
+        };
+        self.apply(event);
+        let Some(id) = created else {
+            return;
+        };
+        let since = {
+            let bootstrapped_at = self.0.state.borrow().bootstrapped_at;
+            self.0.client.clock().at(bootstrapped_at) - NOTIFY_CLOCK_SLACK_MS
+        };
+        let news = {
+            let store = self.0.store.borrow();
+            store.message(id).and_then(|message| {
+                (message.timestamp.timestamp_millis() >= since)
+                    .then(|| (message.clone(), store.notifies(message)))
+            })
+        };
+        if let Some((message, notifies)) = news {
+            let listener = self.0.listener.borrow().clone();
+            if let Some(listener) = listener {
+                listener.arrived(&message, notifies);
+            }
+        }
+    }
+
+    fn apply(&self, event: ServerEvent) {
+        let orphaned = match &event {
+            // Something the user's own subject told of may not have happened; everything held
+            // is read again.
+            ServerEvent::UserResync { .. } => {
+                self.resync();
+                return;
+            }
+            // A deleted message that was a channel's newest leaves the store unable to say what
+            // is newest now, so the channel's read state is read again.
+            ServerEvent::Message(MessageEvent::Delete { id }) => {
+                self.0.store.borrow().channels_last_messaged(*id)
+            }
+            _ => Vec::new(),
+        };
+        let resync_community = match &event {
+            ServerEvent::CommunityResync { community } => Some(*community),
+            _ => None,
+        };
+        let author = match &event {
+            ServerEvent::Message(MessageEvent::Create(message)) => Some(message.author),
+            _ => None,
+        };
+        let read_channel = match &event {
+            ServerEvent::ChannelRead { channel, .. } => Some(*channel),
+            _ => None,
+        };
+        self.write(|store| store.apply_event(event));
+        for channel in orphaned {
+            self.reload_read_state(channel);
+        }
+        if let Some(channel) = read_channel {
+            self.recount_tags(channel);
+        }
+        // Something announced about the community may not have happened; it is read again.
+        if let Some(community) = resync_community {
+            self.schedule_access_reload(community);
+        }
+        if let Some(author) = author {
+            self.ensure_user(author);
+        }
+    }
+
+    /// The user did something in the app. The deployment hears of it at most once every
+    /// `ACTIVITY_INTERVAL_MS`, which keeps them showing as online rather than away; activity
+    /// while the stream is down is reported when it comes back, if it is still recent.
+    pub fn note_activity(&self) {
+        self.0.state.borrow_mut().last_activity_at = Some(self.0.runtime.now_ms());
+        self.report_activity();
+    }
+
+    fn report_activity(&self) {
+        let now = self.0.runtime.now_ms();
+        let due = {
+            let state = self.0.state.borrow();
+            let recent = state
+                .last_activity_at
+                .is_some_and(|at| now - at < ACTIVITY_INTERVAL_MS);
+            let reported_lately = state
+                .activity_reported_at
+                .is_some_and(|at| now - at < ACTIVITY_INTERVAL_MS);
+            recent && !reported_lately
+        };
+        if due && self.0.stream.send_activity() {
+            self.0.state.borrow_mut().activity_reported_at = Some(now);
+        }
+    }
+
+    /// The user is in front of the app: shown, focused, and used just now.
+    pub fn note_attending(&self) {
+        self.0.state.borrow_mut().attended_at = Some(self.0.runtime.now_ms());
+        self.report_attending();
+    }
+
+    /// The app went to the background or lost focus.
+    pub fn note_not_attending(&self) {
+        let was = {
+            let mut state = self.0.state.borrow_mut();
+            state.attended_at = None;
+            state.attending_sent_at.take().is_some()
+        };
+        if was {
+            self.0.stream.send_attending(false);
+        }
+    }
+
+    fn report_attending(&self) {
+        let now = self.0.runtime.now_ms();
+        let due = {
+            let state = self.0.state.borrow();
+            let attending = state
+                .attended_at
+                .is_some_and(|at| now - at < ATTENDED_FOR_MS);
+            let sent_lately = state
+                .attending_sent_at
+                .is_some_and(|at| now - at < ATTENDING_REFRESH_MS);
+            attending && !sent_lately
+        };
+        if due && self.0.stream.send_attending(true) {
+            self.0.state.borrow_mut().attending_sent_at = Some(now);
+        }
+    }
+}
+
+struct BootstrapRead {
+    me: aspen_wire::message_enum::User,
+    communities: aspen_client_api::SideloadedListCommunity,
+    dms: aspen_client_api::SideloadedPageChannel,
+    admin: Option<aspen_client_api::AdminAccess>,
+    blocks: aspen_client_api::SideloadedListUserBlock,
+    follows: Option<aspen_client_api::ListedThreadFollow>,
+}
+
+/// A read a deployment may not have: its 404 is none of what it lists.
+fn optional<T>(read: Result<T, Error>) -> Result<Option<T>, Error> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(Error::Status(404)) => Ok(None),
+        Err(error) if error.problem().is_some_and(|problem| problem.status == 404) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+impl StreamHandler for Handler {
+    fn event(&self, event: ServerEvent) {
+        if let Some(inner) = self.0.upgrade() {
+            Sync(inner).on_event(event);
+        }
+    }
+
+    fn access_widened(&self, community: CommunityId) {
+        if let Some(inner) = self.0.upgrade() {
+            Sync(inner).schedule_access_reload(community);
+        }
+    }
+
+    fn ephemeral(&self, event: EphemeralEvent) {
+        // Typing, presence, and mana are the store's phase B; until it holds them, what is never
+        // kept changes nothing here.
+        let _ = event;
+    }
+
+    fn ready(&self, ready: Ready) {
+        if let Some(inner) = self.0.upgrade() {
+            Sync(inner).on_ready(ready);
+        }
+    }
+
+    fn caught_up(&self) {
+        if let Some(inner) = self.0.upgrade() {
+            Sync(inner).on_caught_up();
+        }
+    }
+
+    fn connection_lost(&self, reason: &str) {
+        log::info!("event stream lost: {reason}");
+        if let Some(inner) = self.0.upgrade() {
+            let sync = Sync(inner);
+            // A replay under way ended with the connection; the next starts afresh.
+            sync.0.state.borrow_mut().catching_up = false;
+            sync.release_caught_up();
+            if matches!(sync.status(), Status::Live | Status::Connecting) {
+                sync.set_status(Status::Reconnecting);
+            }
+        }
+    }
+
+    fn resync_required(&self) {
+        if let Some(inner) = self.0.upgrade() {
+            Sync(inner).resync();
+        }
+    }
+
+    fn invalid(&self, frame: &str, cause: &str) {
+        log::warn!("dropped an event frame this build should read ({cause}): {frame}");
+    }
+
+    fn enrollment_required(&self) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.client.notice_enrollment_required();
+        }
+    }
+
+    fn verification_required(&self) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.client.notice_verification_required();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

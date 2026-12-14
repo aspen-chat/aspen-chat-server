@@ -27,6 +27,8 @@ pub struct Problem {
     pub detail: Option<String>,
     /// The password rule a refused password breaks (`passwordRequirementsNotMet`).
     pub requirement: Option<PasswordRequirement>,
+    /// How long the answer's `Retry-After` asked to wait before asking again.
+    pub retry_after: Option<std::time::Duration>,
 }
 
 impl Problem {
@@ -59,6 +61,7 @@ impl Problem {
             requirement: wire
                 .requirement
                 .and_then(|value| serde_json::from_value(value).ok()),
+            retry_after: None,
         })
     }
 }
@@ -91,6 +94,11 @@ impl Error {
     /// and no Problem is not.
     pub fn is(&self, code: ProblemCode) -> bool {
         matches!(self, Error::Problem(problem) if problem.code.is(code))
+    }
+
+    /// How long the deployment asked to wait before asking again, when it refused with a wait.
+    pub fn retry_after(&self) -> Option<std::time::Duration> {
+        self.problem().and_then(|problem| problem.retry_after)
     }
 
     pub fn problem(&self) -> Option<&Problem> {

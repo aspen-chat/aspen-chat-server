@@ -1,64 +1,10 @@
 use super::*;
+use crate::testing::{Connection, Scripted, TestRuntime};
 use futures::FutureExt;
 use std::cell::RefCell;
-use std::collections::VecDeque;
 
 const COMMUNITY: &str = "0190f0a0-0000-7000-8000-0000000000c1";
 const USER: &str = "0190f0a0-0000-7000-8000-000000000001";
-
-/// Sleeps not at all, noting each wait; spreads nothing (`random` is 1).
-#[derive(Default)]
-struct TestRuntime {
-    slept: RefCell<Vec<Duration>>,
-}
-
-impl Runtime for TestRuntime {
-    fn sleep(&self, duration: Duration) -> LocalBoxFuture<'static, ()> {
-        self.slept.borrow_mut().push(duration);
-        futures::future::ready(()).boxed_local()
-    }
-
-    fn now_ms(&self) -> i64 {
-        1_800_000_000_000
-    }
-
-    fn random(&self) -> f64 {
-        1.0
-    }
-}
-
-#[derive(Default)]
-struct Sent(RefCell<Vec<String>>);
-
-impl Outgoing for Sent {
-    fn send(&self, text: String) -> bool {
-        self.0.borrow_mut().push(text);
-        true
-    }
-
-    fn close(&self) {}
-}
-
-/// Gives each connection the next script of frames, and refuses once the scripts run out.
-struct Scripted {
-    scripts: RefCell<VecDeque<Vec<Incoming>>>,
-    sent: RefCell<Vec<Rc<Sent>>>,
-}
-
-impl Connector for Scripted {
-    fn connect(&self, _url: String) -> LocalBoxFuture<'static, Result<Connected, String>> {
-        let Some(script) = self.scripts.borrow_mut().pop_front() else {
-            return futures::future::ready(Err("no more".to_owned())).boxed_local();
-        };
-        let outgoing = Rc::new(Sent::default());
-        self.sent.borrow_mut().push(Rc::clone(&outgoing));
-        futures::future::ready(Ok(Connected {
-            outgoing,
-            incoming: futures::stream::iter(script).boxed_local(),
-        }))
-        .boxed_local()
-    }
-}
 
 #[derive(Default)]
 struct Heard(RefCell<Vec<String>>);
@@ -134,11 +80,8 @@ struct Run {
 /// is none.
 fn run(scripts: Vec<Vec<Incoming>>, tokens: usize) -> Run {
     let heard = Rc::new(Heard::default());
-    let connector = Rc::new(Scripted {
-        scripts: RefCell::new(scripts.into()),
-        sent: RefCell::default(),
-    });
-    let runtime = Rc::new(TestRuntime::default());
+    let connector = Scripted::new(scripts.into_iter().map(Connection::ending));
+    let runtime = TestRuntime::new(1_800_000_000_000, 1.0);
     let refreshes = Rc::new(RefCell::new(Vec::new()));
     let asked = Rc::clone(&refreshes);
     let authenticate: Authenticate = Rc::new(move |force_refresh| {
