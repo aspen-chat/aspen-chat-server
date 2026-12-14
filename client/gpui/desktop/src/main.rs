@@ -1,4 +1,4 @@
-//! The GPUI client for Linux, macOS, and Windows.
+//! The GPUI client for Linux, macOS, Windows, and iOS.
 
 use aspen_client_io::Io;
 use gpui_kit::*;
@@ -19,7 +19,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    gpui_kit::application()
+    application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
@@ -38,4 +38,14 @@ fn main() {
             .detach_and_log_err(cx);
             cx.activate(true);
         });
+}
+
+#[cfg(not(target_os = "ios"))]
+fn application() -> Application {
+    gpui_kit::application()
+}
+
+#[cfg(target_os = "ios")]
+fn application() -> Application {
+    Application::with_platform(gpui_platform_ios::current_platform(false))
 }
