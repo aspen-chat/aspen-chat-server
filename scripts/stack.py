@@ -625,7 +625,7 @@ class Stack(Deployment):
         (self.work / "aspen.toml").write_text(
             f'public_url = "{scheme}://{self.public_host}:{p.api}"\n'
             f'database_url = "{self.database_url}"\n'
-            f'nats_url = "nats://127.0.0.1:{p.nats}"\n'
+            f"nats_url = {json.dumps(self.nats_urls())}\n"
             'nats_auth_token = "aspen_test"\n'
             f'valkey_url = "{self.valkey_url}"\n'
             f"{self.settings}"
@@ -641,7 +641,7 @@ class Stack(Deployment):
         if self.voice_id:
             (self.work / "voice_server.toml").write_text(
                 f'id = "{self.voice_id}"\n'
-                f'nats_url = "nats://127.0.0.1:{p.nats}"\n'
+                f"nats_url = {json.dumps(self.nats_urls())}\n"
                 'nats_auth_token = "aspen_test"\n'
                 f'listen_addr = "127.0.0.1:{p.voice}"\n'
                 "media_threads = 2\n"
@@ -655,6 +655,10 @@ class Stack(Deployment):
                 "[metrics]\n"
                 f'listen_addr = "127.0.0.1:{p.voice_metrics}"\n'
             )
+
+    def nats_urls(self) -> list[str]:
+        """The addresses both servers are given for NATS."""
+        return [f"nats://127.0.0.1:{self.ports.nats}"]
 
     def nats_arguments(self) -> list[str]:
         """What `docker run` takes after the container's name and its client port: the image and

@@ -158,7 +158,8 @@ impl GlobalServerContext {
                     config.nats.tls.as_ref(),
                     &client,
                 );
-                let bus = aspen_bus::Bus::Nats(aspen_bus::Nats::new(client));
+                let bus =
+                    aspen_bus::Bus::Nats(aspen_bus::Nats::replicated(client, config.nats.replicas));
                 let mut valkey_config = fred::prelude::Config::from_url(&config.valkey_url)
                     .map_err(aspen_ephemeral::Error::from)?;
                 // A `rediss://` URL alone trusts the system's authorities; `check_valkey` refused

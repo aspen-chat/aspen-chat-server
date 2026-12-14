@@ -32,10 +32,11 @@ release (`release`).
 - The baseline build script on x86-64 for both architectures, and `scripts/smoke_servers.py` against
   both builds, the ARM one on an arm64 runner, each kept as an artifact
   ([Builds for other machines](builds-for-other-machines.md)).
-- `scripts/check_permissions.py`, `scripts/check_nats_memory.py`, `scripts/check_mana.py`, and
-  `scripts/check_calls.py` run against the debug servers, each on a runner of its own, the first
-  split across three (`--shard`) and building and installing the example plugins, the last calling
-  between Chromium and Firefox through Playwright ([Checks](checks.md)).
+- `scripts/check_permissions.py`, `scripts/check_nats_memory.py` with `scripts/check_mana.py` and
+  `scripts/check_nats_cluster.py`, and `scripts/check_calls.py` run against the debug servers, each
+  on a runner of its own, the first split across three (`--shard`) and building and installing the
+  example plugins, the last calling between Chromium and Firefox through Playwright
+  ([Checks](checks.md)).
 - `scripts/dev_federation.py up --start-services`, `check`, and `scripts/dev_push.py` against the
   debug servers.
 - Ultra Lite's debug build run through the permissions and calls checks too (`--ul`), and through

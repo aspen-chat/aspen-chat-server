@@ -26,7 +26,9 @@ pub struct VoiceServerConfig {
     /// Lets the server start with a token secret anyone may know, for a development machine.
     #[serde(default)]
     pub development: bool,
-    pub nats_url: String,
+    /// NATS's address, or a cluster's servers' addresses, as the API servers' `nats_url`.
+    #[serde(deserialize_with = "aspen_config_values::list")]
+    pub nats_url: Vec<String>,
     /// How this server signs in to NATS: a user of its own (`[nats_user]`), allowed only this
     /// server's subjects, or the deployment's token, which lets it do anything the API servers
     /// can. Exactly one is given.
@@ -797,7 +799,10 @@ mod tests {
             &[
                 ("id", r#""0193d1f2-7c3e-7a40-9b8e-4a1c2d3e4f50""#),
                 ("name", r#""voice-1""#),
-                ("nats_url", r#""nats://nats.internal:4222""#),
+                (
+                    "nats_url",
+                    r#"["nats://nats-1.internal:4222", "nats://nats-2.internal:4222"]"#,
+                ),
                 ("listen_addr", r#""0.0.0.0:9000""#),
                 ("nats_password", r#""a-nats-password""#),
                 ("trusted_proxies", r#"["10.0.0.0/24", "10.0.1.0/24"]"#),

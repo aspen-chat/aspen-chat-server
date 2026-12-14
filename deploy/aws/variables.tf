@@ -110,7 +110,7 @@ variable "email" {
 }
 
 variable "nats" {
-  description = "The NATS task's CPU units and memory in MiB. Five eighths of the memory is JetStream's to reserve for the event and voice report streams, which ask for 1152 MiB together unless the deployment settings say otherwise."
+  description = "Each NATS server's CPU units and memory in MiB, alike for the three. Five eighths of the memory is JetStream's to reserve for the event and voice report streams, which ask for 1152 MiB together unless the deployment settings say otherwise."
   type = object({
     cpu    = optional(number, 512)
     memory = optional(number, 2048)

@@ -19,10 +19,11 @@ resource "random_uuid" "voice" {
 }
 
 locals {
-  public_url       = "https://${var.domain}"
-  nats_host        = "${aws_service_discovery_service.nats.name}.${aws_service_discovery_private_dns_namespace.this.name}"
-  nats_url         = "nats://${local.nats_host}:4222"
-  nats_monitor_url = "http://${local.nats_host}:8222"
+  public_url = "https://${var.domain}"
+  # Every server of the cluster, so a client reaches it while any one is replaced. The streams'
+  # sizes are read from one server's limit, which every server shares.
+  nats_url         = [for node in local.nats_nodes : "nats://${local.nats_host[node]}:4222"]
+  nats_monitor_url = "http://${local.nats_host["nats-1"]}:8222"
 
   # The load balancer's nodes take addresses in the public subnets, and are the only proxies
   # the security groups let reach either server.
@@ -39,6 +40,7 @@ locals {
       nats_url         = local.nats_url
       nats_password    = random_password.nats_server.result
       nats_monitor_url = local.nats_monitor_url
+      nats_replicas    = length(local.nats_nodes)
       trusted_proxies  = local.trusted_proxies
       s3_endpoint      = "https://s3.${var.region}.amazonaws.com"
       media_url        = module.media.public_base_url
@@ -66,10 +68,16 @@ locals {
     }, { rtc_more = "", more = "" }))
   }
 
-  nats_conf = templatefile("${path.module}/../templates/nats.conf.tftpl", {
-    tls     = ""
-    listen  = jsonencode("0.0.0.0:4222")
-    monitor = jsonencode("0.0.0.0:8222")
+  nats_conf = { for node in local.nats_nodes : node => templatefile("${path.module}/../templates/nats.conf.tftpl", {
+    server_name    = jsonencode(node)
+    tls            = ""
+    listen         = jsonencode("0.0.0.0:4222")
+    monitor        = jsonencode("0.0.0.0:8222")
+    cluster_name   = jsonencode(var.name)
+    cluster_listen = jsonencode("0.0.0.0:6222")
+    # Every server, this one too, which NATS recognises as itself.
+    routes         = jsonencode([for host in values(local.nats_host) : "nats-route://route:${random_password.nats_route.result}@${host}:6222"])
+    route_password = jsonencode(random_password.nats_route.result)
     # NATS reads the machine's memory, not its container's, so it is told what it may reserve.
     max_memory_store_bytes = floor(var.nats.memory * 5 / 8) * 1024 * 1024
     server_password        = jsonencode(random_password.nats_server.result)
@@ -80,16 +88,21 @@ locals {
         id       = random_uuid.voice[name].result
       })
     ])
-  })
+  }) }
 
   configs = merge(
-    { aspen-toml = local.aspen_toml, nats-conf = local.nats_conf, database-password = random_password.database.result },
+    { aspen-toml = local.aspen_toml, database-password = random_password.database.result },
+    { for node, conf in local.nats_conf : "nats-conf-${node}" => conf },
     { for name, toml in local.voice_server_toml : "voice-${name}" => toml },
   )
 }
 
 resource "aws_secretsmanager_secret" "config" {
-  for_each    = toset(concat(["aspen-toml", "nats-conf", "database-password"], [for name in keys(var.voice_servers) : "voice-${name}"]))
+  for_each = toset(concat(
+    ["aspen-toml", "database-password"],
+    [for node in local.nats_nodes : "nats-conf-${node}"],
+    [for name in keys(var.voice_servers) : "voice-${name}"],
+  ))
   name_prefix = "${var.name}/${each.key}-"
 }
 

@@ -21,6 +21,8 @@ pub struct Nats(pub(crate) Arc<Connection>);
 pub(crate) struct Connection {
     client: async_nats::Client,
     pub(crate) jetstream: jetstream::Context,
+    /// How many of NATS's servers keep each stream and bucket this connection makes.
+    replicas: usize,
 }
 
 fn failed(doing: &'static str) -> impl FnOnce(BoxError) -> Error {
@@ -38,9 +40,23 @@ const ORDERED_BATCH_BYTES: i64 = 8 * 1024 * 1024;
 const ORDERED_EXPIRES: Duration = Duration::from_secs(5);
 
 impl Nats {
+    /// The bus over `client`, making each stream and bucket on one NATS server.
     pub fn new(client: async_nats::Client) -> Self {
+        Self::replicated(client, 1)
+    }
+
+    /// The bus over `client`, keeping each stream it makes or changes on `replicas` of a NATS
+    /// cluster's servers, and each bucket it makes. A bucket made with fewer is raised to
+    /// `replicas` as this bus opens it, and one with more left as it is, so a process that
+    /// shares the bucket without knowing the cluster's size (a voice server, `aspen-bench`)
+    /// never lowers what the API servers raised.
+    pub fn replicated(client: async_nats::Client, replicas: usize) -> Self {
         let jetstream = jetstream::new(client.clone());
-        Self(Arc::new(Connection { client, jetstream }))
+        Self(Arc::new(Connection {
+            client,
+            jetstream,
+            replicas: replicas.max(1),
+        }))
     }
 
     pub(crate) fn connected(&self) -> bool {
@@ -108,7 +124,7 @@ impl Nats {
         let info = self
             .0
             .jetstream
-            .create_or_update_stream(stream_config(&config))
+            .create_or_update_stream(stream_config(&config, self.0.replicas))
             .await
             .map_err(|e| match e.kind() {
                 jetstream::context::CreateStreamErrorKind::JetStream(refusal)
@@ -276,6 +292,7 @@ impl Nats {
 
     pub(crate) async fn bucket(&self, config: BucketConfig) -> Result<Bucket> {
         if let Ok(store) = self.0.jetstream.get_key_value(&config.name).await {
+            self.raise_replicas(&store.stream_name).await?;
             return Ok(Bucket::Nats(Box::new(store)));
         }
         let BucketConfig {
@@ -290,11 +307,28 @@ impl Nats {
                 description,
                 history: 1,
                 max_age: max_age.unwrap_or_default(),
+                num_replicas: self.0.replicas,
                 ..Default::default()
             })
             .await
             .map(|store| Bucket::Nats(Box::new(store)))
             .map_err(|e| failed("opening a bucket")(boxed(e)))
+    }
+
+    /// Raises the stream `name` (a bucket's) to this bus's replicas when it has fewer.
+    async fn raise_replicas(&self, name: &str) -> Result<()> {
+        let stream = self.stream(name).await?;
+        let mut config = stream.cached_info().config.clone();
+        if config.num_replicas >= self.0.replicas {
+            return Ok(());
+        }
+        config.num_replicas = self.0.replicas;
+        self.0
+            .jetstream
+            .update_stream(config)
+            .await
+            .map(|_| ())
+            .map_err(|e| failed("raising a bucket's replicas")(boxed(e)))
     }
 }
 
@@ -370,7 +404,7 @@ fn stream_message(message: &jetstream::Message) -> Option<Result<StreamMessage>>
     }))
 }
 
-fn stream_config(config: &StreamConfig) -> stream::Config {
+fn stream_config(config: &StreamConfig, replicas: usize) -> stream::Config {
     let StreamConfig {
         name,
         subjects,
@@ -397,6 +431,7 @@ fn stream_config(config: &StreamConfig) -> stream::Config {
         max_bytes: i64::try_from(*max_bytes).unwrap_or(i64::MAX),
         max_messages: max_messages.map_or(-1, |most| i64::try_from(most).unwrap_or(i64::MAX)),
         discard: stream::DiscardPolicy::Old,
+        num_replicas: replicas,
         consumer_limits: consumer_limits.map(|limits| stream::ConsumerLimits {
             max_ack_pending: limits.max_ack_pending,
             inactive_threshold: limits.inactive_threshold,

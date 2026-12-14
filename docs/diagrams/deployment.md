@@ -174,7 +174,7 @@ flowchart TB
         a_api["API servers"]
         a_voice["A machine per voice server"]
         a_pg[("RDS PostgreSQL")]
-        a_rest[("NATS task, ElastiCache Valkey, S3")]
+        a_rest[("NATS cluster of three tasks, ElastiCache Valkey and its replica, S3")]
         lb --> a_api & a_voice
         a_api --> a_pg & a_rest
         a_voice --> a_rest

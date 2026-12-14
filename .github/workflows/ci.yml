@@ -376,10 +376,10 @@ jobs:
           --ul-postgres "$(python3 scripts/package_ul.py --arch x86_64 --postgres-only)"
 
   nats-and-mana:
-    name: NATS memory and channel mana
+    name: NATS memory, the NATS cluster, and channel mana
     needs: servers
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/debug-servers
@@ -387,6 +387,8 @@ jobs:
         run: python3 scripts/check_nats_memory.py --bin target/debug --start-services
       - name: Channel mana spends, queues, drains by rank, and tells viewers
         run: python3 scripts/check_mana.py --bin target/debug
+      - name: Events keep their order and replay while each server of a NATS cluster is replaced
+        run: python3 scripts/check_nats_cluster.py --bin target/debug
 
   # Calls between Chromium and Chromium, and Chromium and Firefox, made by the client's own call
   # code through the voice server: the full deployment's, and the one within Ultra Lite.

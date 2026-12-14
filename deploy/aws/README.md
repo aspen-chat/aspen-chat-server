@@ -8,17 +8,17 @@ account, so expect to fix things the first time.
 
 ## What it makes
 
-| Part of the deployment                                  | On AWS                                                                                                                  |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| API servers, private workers                            | Fargate tasks behind an Application Load Balancer, which holds the certificate                                          |
-| Voice servers                                           | One EC2 machine each, with an Elastic IP and an IPv6 address of its own for media; signalling through the load balancer |
-| PostgreSQL                                              | RDS, reached over TLS with its certificate checked                                                                      |
-| Valkey                                                  | ElastiCache, with a password, TLS, and no eviction                                                                      |
-| NATS                                                    | One Fargate task, with a user for the API servers and one for each voice server                                         |
-| Object storage                                          | A private S3 bucket, which the servers reach as their task role; uploads go to it directly                              |
-| The storage's read path                                 | CloudFront at `media.<domain>`, which may read the four public prefixes only                                            |
-| `aspen.toml`, `voice_server.toml`, NATS's configuration | Written from [`templates/`](templates) into Secrets Manager, each readable by its own kind of task alone                |
-| Migrations, registering voice servers                   | A task run during each `tofu apply`, before servers are replaced                                                        |
+| Part of the deployment                                  | On AWS                                                                                                                                                  |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| API servers, private workers                            | Fargate tasks behind an Application Load Balancer, which holds the certificate                                                                          |
+| Voice servers                                           | One EC2 machine each, with an Elastic IP and an IPv6 address of its own for media; signalling through the load balancer                                 |
+| PostgreSQL                                              | RDS, reached over TLS with its certificate checked                                                                                                      |
+| Valkey                                                  | ElastiCache, with a password, TLS, and no eviction, and a replica in another zone that takes over when the primary fails                                |
+| NATS                                                    | A JetStream cluster of three Fargate tasks, each keeping every stream, replaced one at a time; a user for the API servers and one for each voice server |
+| Object storage                                          | A private S3 bucket, which the servers reach as their task role; uploads go to it directly                                                              |
+| The storage's read path                                 | CloudFront at `media.<domain>`, which may read the four public prefixes only                                                                            |
+| `aspen.toml`, `voice_server.toml`, NATS's configuration | Written from [`templates/`](templates) into Secrets Manager, each readable by its own kind of task alone                                                |
+| Migrations, registering voice servers                   | A task run during each `tofu apply`, before servers are replaced                                                                                        |
 
 Nothing but the load balancer (80 and 443) and the voice servers' media and file transfer ports is
 open to the internet. All of them, and the read path, answer over IPv4 and IPv6, and the servers
@@ -193,9 +193,6 @@ zone again, and `sudo systemctl start aspen-ul` on its machine.
 - **TLS to NATS.** NATS is reached in plaintext inside the private network, and both servers warn
   about it at startup.
 - **Metrics.** Both servers' Prometheus endpoints stay on loopback, unscraped.
-- **More than one NATS.** Its one task stops before the next starts, and until that one is up every
-  write fails, since each waits for NATS to acknowledge its event before it commits; no event is
-  delivered either.
 - **Voice servers elsewhere.** They are in the deployment's region.
 - **Backups of the bucket.** RDS keeps seven days of backups. The bucket has no versioning or
   replication ([Backups](../../docs/operators/backups.md)).
@@ -211,4 +208,5 @@ tofu test
 
 `tofu test` needs no AWS account. [`tests/plan.tftest.hcl`](tests/plan.tftest.hcl) checks what a
 mistake would open or break silently: the ports open to the internet, the proxies the servers
-believe, the read path's prefixes, and Valkey's eviction.
+believe, the read path's prefixes, Valkey's eviction and replica, and how NATS's three servers are
+named, routed, and replaced.

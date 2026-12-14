@@ -28,9 +28,20 @@ Why [NATS memory](nats-memory.md) works as it does.
 - The monitoring port needs no credentials of its own and is plain HTTP, so it is the smaller thing
   to ask of an operator. It has no authentication, which is why the operator guide keeps it on the
   deployment's own network.
-- In a NATS cluster each server has a limit of its own, and the port named is one server's. A stream
-  NATS placed on another server is sized to a limit that is not its own, and NATS's refusal is what
+- In a NATS cluster each server has a limit of its own, and the port named is one server's. With
+  `[nats] replicas` at the cluster's size, as `deploy/aws` runs it, every server keeps every stream
+  and the servers are alike, so one server's figures are every server's. With fewer replicas a
+  stream NATS placed elsewhere is sized to a limit that is not its own, and NATS's refusal is what
   catches one too large.
+
+## A replica on every server
+
+A deployment's NATS is a cluster so that losing or replacing a server loses nothing: each stream
+keeps a replica on every server (`[nats] replicas`, `aspen_bus::Nats::replicated`), and stays whole
+while a majority of them is up. The replicas stay in memory, as the streams are: what a stream holds
+is a minute of events, which a server that comes back empty copies from the others in moments, and a
+file store would make every acknowledged publish, which each write's transaction waits for, wait on
+a disk too. The cost is that each server reserves every stream's whole size.
 
 ## The voice reports' share
 

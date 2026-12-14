@@ -116,7 +116,7 @@ pub fn nats_options(
 /// encrypted when every address in `nats_url` names `tls://` or `wss://`, `[nats.tls]` requires
 /// it, or the NATS server requires it, which async-nats then obeys.
 pub fn warn_if_nats_unencrypted(
-    nats_url: &str,
+    nats_url: &[String],
     tls: Option<&TlsFiles>,
     client: &async_nats::Client,
 ) {
@@ -130,7 +130,7 @@ pub fn warn_if_nats_unencrypted(
     let remote = addresses.iter().any(|address| !is_loopback(address.host()));
     if !encrypted && remote {
         tracing::warn!(
-            nats_url,
+            ?nats_url,
             "NATS is reached without TLS, so its password and every event cross the network \
              readable; name it with tls:// or give [nats.tls]"
         );

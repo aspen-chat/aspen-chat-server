@@ -24,6 +24,9 @@ voice servers' reports until an API server has applied them.
   in `aspen.toml`: see [NATS memory](../configuration/services.md#nats-memory).
 - To choose the sizes yourself, see
   [the deployment settings](../configuration/deployment-settings.md#nats-memory).
+- One NATS server loses the streams when it restarts: every write fails until it is back, and
+  connected apps reload. To keep them, run a cluster of three: see
+  [A NATS cluster](../configuration/services.md#a-nats-cluster).
 
 ## Valkey
 

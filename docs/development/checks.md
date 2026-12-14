@@ -8,6 +8,7 @@ The scripts that check built servers end to end, against deployments they start 
 | [`smoke_servers.py`](#smoke-test)                  | Both servers start, sign someone in, draw a preview, and hold a call                                               |
 | [`check_permissions.py`](#access-and-held-state)   | Changes to access reach everything already open                                                                    |
 | [`check_nats_memory.py`](#nats-memory)             | The NATS streams are sized to their settings and NATS's memory                                                     |
+| [`check_nats_cluster.py`](#a-nats-cluster)         | Events keep their order and replay while each server of a NATS cluster is replaced                                 |
 | [`check_mana.py`](#channel-mana)                   | Channel mana, end to end                                                                                           |
 | [`check_calls.py`](#calls-in-browsers)             | Calls between real browsers                                                                                        |
 | [`check_mobile_call.py`](#the-mobile-call-engine)  | The mobile call engine on a simulator, an emulator, or a phone                                                     |
@@ -98,6 +99,22 @@ scripts/check_nats_memory.py --bin target/debug
 It runs a deployment whose NATS has a memory limit and a monitoring port, sets sizes from the
 dashboard and the terminal, asks for one NATS has no room for, and restarts NATS with another limit
 and no streams.
+
+## A NATS cluster
+
+Check that a deployment on a JetStream cluster of three servers, as `deploy/aws` runs it, keeps its
+events through a rolling update:
+
+```
+scripts/check_nats_cluster.py --bin target/debug
+```
+
+It runs the three NATS servers in containers on a Docker network of their own, gives both servers
+all three addresses and `[nats] replicas = 3`, and checks that both streams and every bucket are
+kept on all three. Then, with an event stream open, it replaces each server in turn with an empty
+one, posting messages before, while it is down, and once it has caught up, and checks that the open
+stream received every message once, in order, with rising sequences, and that a connection resuming
+from before the last replacement is replayed exactly what the open one received since.
 
 ## Channel mana
 

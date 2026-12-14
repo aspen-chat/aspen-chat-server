@@ -22,7 +22,7 @@ resource "terraform_data" "release" {
 
   depends_on = [
     aws_db_instance.this,
-    aws_ecs_service.nats,
+    module.nats_3,
     aws_vpc_security_group_ingress_rule.internal,
     aws_vpc_security_group_egress_rule.all,
     aws_route_table_association.public,
