@@ -395,7 +395,7 @@ class CallTelecom(
         }
         call.control = control
         call.following = scope.launch { followMute(control) }
-        routes.attach(control)
+        routes.attach(control, callsManager(context).getAvailableStartingCallEndpoints())
         val endWanted = call.endWanted
         if (endWanted != null) {
             disconnect(call, endWanted)

@@ -167,9 +167,10 @@ class AspenCallPluginTest {
         assertTrue(connected.getJSONObject("grants").getBoolean("speak"))
         assertTrue(connected.getLong("revision") > joining.getLong("revision"))
 
-        // The routes are Telecom's for the call: moving to the loudspeaker shows in the `routes`
-        // events and in Telecom's current endpoint; the earpiece again where there is one.
-        val routes = untilRoutes("Telecom lists the call's routes", 15) { it.getJSONArray("routes").length() > 0 }
+        // The routes are the call's (Telecom's, or the device's until Telecom lists them): moving
+        // to the loudspeaker shows in the `routes` events and in the current route Telecom
+        // confirms; the earpiece again where there is one.
+        val routes = untilRoutes("the call's routes are listed", 15) { it.getJSONArray("routes").length() > 0 }
         val kinds = kindsOf(routes)
         assertTrue("the loudspeaker is a route: $kinds", kinds.contains("loudspeaker"))
         run("setRoute", JSONObject().put("kind", "loudspeaker"))

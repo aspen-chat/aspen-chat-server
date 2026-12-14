@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 /**
@@ -24,13 +25,22 @@ import kotlinx.coroutines.launch
  * never through `AudioManager` beside it, which would fight Telecom for the same device.
  *
  * `CallTelecom` attaches the control scope of each call it adds, and detaches it when the call
- * ends, when the list is empty again. A kind chosen (`select`) is kept for the call as `chosen`:
- * asked before Telecom lists the call's endpoints, as the app asks as a call starts, it is applied
- * once they arrive, and a kind asked later is applied at once; Telecom's own moves afterwards (a
- * headset connected) stand, and `clear` or the call's end forgets the choice. While the route is
- * the earpiece the proximity sensor turns the screen off at the ear
- * (`PROXIMITY_SCREEN_OFF_WAKE_LOCK`), as the phone app does. Listeners hear of every change on
- * the main thread.
+ * ends, when the list is empty again. Telecom tells a call its endpoints only when its audio state
+ * changes, and Android 14's Telecom drops what it tells before it has handed the call's control
+ * over: a call whose sound stays where it started (a phone with nothing plugged in or paired, which
+ * no one moves) may never hear them. Until Telecom lists the call's endpoints, then, the list is
+ * the device's, as core-telecom reads them for a call about to start
+ * (`CallsManager.getAvailableStartingCallEndpoints`), typed and identified alike, which Telecom
+ * takes a request for by type; and the current route is the one Telecom last confirmed moving
+ * the call to, until Telecom names one itself. Telecom's own list and current endpoint replace
+ * them as they arrive, for the rest of the call.
+ *
+ * A kind chosen (`select`) is kept for the call as `chosen`: asked before any route is listed, as
+ * the app asks as a call starts, it is applied once they are, and a kind asked later is applied at
+ * once; Telecom's own moves afterwards (a headset connected) stand, and `clear` or the call's end
+ * forgets the choice. While the route is the earpiece the proximity sensor turns the screen off at
+ * the ear (`PROXIMITY_SCREEN_OFF_WAKE_LOCK`), as the phone app does. Listeners hear of every change
+ * on the main thread.
  */
 class CallRoutes(context: Context) {
     enum class Kind {
@@ -78,10 +88,16 @@ class CallRoutes(context: Context) {
     private var control: CallControlScope? = null
     /** The collections of the call's endpoints, cancelled on `detach`. */
     private var following: List<Job> = emptyList()
+    /** Telecom's endpoints for the call; empty until Telecom lists them. */
     private var available: List<CallEndpointCompat> = emptyList()
+    /** The device's endpoints, listed while Telecom has listed none. */
+    private var device: List<CallEndpointCompat> = emptyList()
+    /** Telecom's current endpoint, or, until Telecom names one, the one it confirmed a move to. */
     private var current: CallEndpointCompat? = null
+    /** Whether Telecom has named the call's current endpoint itself. */
+    private var currentNamed = false
     private val listeners = ArrayList<Listener>()
-    /** The kind chosen for the call, and whether it still waits for Telecom's endpoints to be applied. */
+    /** The kind chosen for the call, and whether it is still to be applied once routes are listed. */
     private var wanted: Kind? = null
     private var wantedPending = false
 
@@ -93,30 +109,34 @@ class CallRoutes(context: Context) {
     val chosen: Kind?
         get() = synchronized(lock) { wanted }
 
-    /** The routes of the call Telecom holds, in Telecom's order (headset, Bluetooth, speaker, earpiece); none outside a call. */
+    /**
+     * The routes of the call Telecom holds, Telecom's or, until it lists them, the device's, in
+     * Telecom's order (headset, Bluetooth, speaker, earpiece); none outside a call.
+     */
     val routes: List<Route>
-        get() = synchronized(lock) { routesOf(available, current) }
+        get() = synchronized(lock) { routesOf(listed(), current) }
 
     /** The kind the call plays through now, or `null` outside a call. */
     val currentKind: Kind?
         get() = synchronized(lock) { current?.let(Kind::of) }
 
     /**
-     * Chooses `kind` for the call and asks Telecom to move the call to its first route. Before
-     * Telecom has listed the call's endpoints the choice is kept and applied once it does
-     * (`true`); with them listed, `false` when none is of that kind, and the choice is not kept.
-     * Listeners hear the choice at once (`chosen`), and the move itself as the current route
-     * changes; a move Telecom refuses is logged.
+     * Chooses `kind` for the call and asks Telecom to move the call to its first route. Before any
+     * route is listed the choice is kept and applied once one is (`true`); with them listed,
+     * `false` when none is of that kind, and the choice is not kept. Listeners hear the choice at
+     * once (`chosen`), and the move itself as the current route changes; a move Telecom refuses is
+     * logged.
      */
     fun select(kind: Kind): Boolean {
         var request: Pair<CallControlScope?, CallEndpointCompat>? = null
         var kept = true
         update {
-            if (available.isEmpty()) {
+            val listed = listed()
+            if (listed.isEmpty()) {
                 wanted = kind
                 wantedPending = true
             } else {
-                val endpoint = available.firstOrNull { Kind.of(it) == kind }
+                val endpoint = listed.firstOrNull { Kind.of(it) == kind }
                 if (endpoint == null) {
                     kept = false
                 } else {
@@ -145,24 +165,37 @@ class CallRoutes(context: Context) {
         }
     }
 
+    /**
+     * Asks Telecom to move the call to `endpoint`. Telecom answers a move to where the call already
+     * plays with success and tells the call nothing, so a move it confirms is the current route
+     * while it has named none itself.
+     */
     private fun move(control: CallControlScope, endpoint: CallEndpointCompat, kind: Kind) {
         scope.launch {
-            val result = control.requestEndpointChange(endpoint)
-            if (result is CallControlResult.Error) {
-                Log.w(TAG, "Telecom would not move the call to $kind: error ${result.errorCode}")
+            when (val result = control.requestEndpointChange(endpoint)) {
+                is CallControlResult.Success -> update {
+                    if (this@CallRoutes.control === control && !currentNamed) {
+                        current = endpoint
+                    }
+                }
+                is CallControlResult.Error -> Log.w(TAG, "Telecom would not move the call to $kind: error ${result.errorCode}")
             }
         }
     }
 
-    /** Applies a choice made before Telecom listed the endpoints, once, as they arrive. Under `lock`. */
+    /** The routes listed for the call: Telecom's, or the device's until Telecom lists its own. Under `lock`. */
+    private fun listed(): List<CallEndpointCompat> = available.ifEmpty { device }
+
+    /** Applies a choice made before any route was listed, once, as they are. Under `lock`. */
     private fun applyWanted() {
         val kind = wanted
         val control = control
-        if (!wantedPending || kind == null || control == null || available.isEmpty()) {
+        val listed = listed()
+        if (!wantedPending || kind == null || control == null || listed.isEmpty()) {
             return
         }
         wantedPending = false
-        val endpoint = available.firstOrNull { Kind.of(it) == kind }
+        val endpoint = listed.firstOrNull { Kind.of(it) == kind }
         if (endpoint == null) {
             wanted = null
             return
@@ -174,33 +207,52 @@ class CallRoutes(context: Context) {
     fun listen(listener: Listener): Subscription {
         val now = synchronized(lock) {
             listeners.add(listener)
-            routesOf(available, current)
+            routesOf(listed(), current)
         }
         main.post { listener.changed(now) }
         return Subscription(listener)
     }
 
     /**
-     * Follows the endpoints of the call `control` holds, until `detach`. The collections run in a
-     * scope of this component's, not the control scope's, which a collection left running would
-     * keep open after the call is disconnected.
+     * Follows the endpoints of the call `control` holds, until `detach`, and `device`, the
+     * device's endpoints (`CallsManager.getAvailableStartingCallEndpoints`), until Telecom lists
+     * the call's own. The collections run in a scope of this component's, not the control
+     * scope's, which a collection left running would keep open after the call is disconnected.
      */
-    internal fun attach(control: CallControlScope) {
+    internal fun attach(control: CallControlScope, device: Flow<List<CallEndpointCompat>>) {
+        // Set before the collections start, so their first values find the call to apply a choice to.
+        synchronized(lock) { this.control = control }
+        val listing = scope.launch {
+            device.collect { endpoints ->
+                update {
+                    this@CallRoutes.device = endpoints
+                    applyWanted()
+                }
+            }
+        }
         val following = listOf(
+            listing,
             scope.launch {
                 control.availableEndpoints.collect { endpoints ->
                     update {
                         available = endpoints
                         applyWanted()
                     }
+                    if (endpoints.isNotEmpty()) {
+                        listing.cancel()
+                    }
                 }
             },
-            scope.launch { control.currentCallEndpoint.collect { endpoint -> update { current = endpoint } } },
+            scope.launch {
+                control.currentCallEndpoint.collect { endpoint ->
+                    update {
+                        current = endpoint
+                        currentNamed = true
+                    }
+                }
+            },
         )
-        synchronized(lock) {
-            this.control = control
-            this.following = following
-        }
+        synchronized(lock) { this.following = following }
     }
 
     internal fun detach() {
@@ -211,7 +263,9 @@ class CallRoutes(context: Context) {
         update {
             control = null
             available = emptyList()
+            device = emptyList()
             current = null
+            currentNamed = false
             wanted = null
             wantedPending = false
         }
@@ -220,7 +274,7 @@ class CallRoutes(context: Context) {
     private fun update(change: () -> Unit) {
         val (routes, atEar, told) = synchronized(lock) {
             change()
-            Triple(routesOf(available, current), current?.let(Kind::of) == Kind.EARPIECE, listeners.toList())
+            Triple(routesOf(listed(), current), current?.let(Kind::of) == Kind.EARPIECE, listeners.toList())
         }
         holdProximity(atEar)
         main.post {

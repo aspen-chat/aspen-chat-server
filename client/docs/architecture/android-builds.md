@@ -99,7 +99,7 @@ engine) where Android allows:
 | `CallService.kt`          | The foreground service and the call notifications                                           | A service of the kinds `phoneCall` and `microphone` for the call's length, `camera` while the call's camera is on (Video below), and `mediaProjection` while the screen is shared (Sharing the screen below), posting a `CallStyle` notification (the call's name, In a call, the system's Hang up, a tap back into the app) as it starts; the incoming call's notification (`showIncoming`), whose actions and whose full-screen intent's screen come back to it, so `answer`, `decline`, and `hangUp` run on one path                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `CallRinger.kt`           | The ringtone and vibration of an incoming call                                              | The system's default ringtone looped and the ring vibration pattern, both as the ringtone usage, so the ringer mode, Do Not Disturb, and Vibrate for calls apply as they do to the phone's own calls; Telecom rings for no call an app manages itself. See Rings below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `IncomingCallActivity.kt` | The incoming call screen                                                                    | Opened by the incoming call notification's full-screen intent over the lock screen, turning the screen on; the caller and the deployment, Answer and Decline through `CallService`; follows `CallTelecom.listen`, and after an answer on a locked phone stays as the call's screen until the phone is unlocked. See Rings below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `CallRoutes.kt`           | Where the call plays                                                                        | Telecom's endpoints for the call, each with a kind from its type; selection by kind through `requestEndpointChange`, kept as the call's `chosen` kind and applied once Telecom lists the endpoints; the proximity sensor while the route is the earpiece                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `CallRoutes.kt`           | Where the call plays                                                                        | Telecom's endpoints for the call, or the device's until Telecom lists them, each with a kind from its type; selection by kind through `requestEndpointChange`, kept as the call's `chosen` kind and applied once routes are listed; the proximity sensor while the route is the earpiece                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `CallVideo.kt`            | Where video is drawn                                                                        | A container behind the web view with one `SurfaceViewRenderer` per hole the page reports, each drawing its surface's track; see Video below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `CallCamera.kt`           | The camera                                                                                  | `Camera2Enumerator`'s capturer into one `VideoSource` and track for the process, listed with each camera's facing, moved between cameras with the track kept; see Video below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `CallScreen.kt`           | The share                                                                                   | The screen through `ScreenCapturerAndroid` on the media projection the user consented to, as a video track and, with other apps' sound captured from their playback, an audio track of a factory of the share's own, sent on the capture connection; see Sharing the screen below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -183,13 +183,28 @@ reads `AudioManager`'s devices, so it answers before a call too. Selection is by
 through Telecom's `requestEndpointChange`, never `AudioManager.setCommunicationDevice` beside
 Telecom, which would fight it for the device. While the current route is the earpiece a
 `PROXIMITY_SCREEN_OFF_WAKE_LOCK` is held, so the screen turns off at the ear. Listeners hear of
-every change on the main thread; outside a call the list is empty. A kind chosen before Telecom
-lists the call's endpoints, as the app chooses as a call starts, is kept (`chosen`) and applied once
-they arrive; Telecom's own moves afterwards stand, and `clear` or the call's end forgets it. The
-app's Speaker button reaches it through the plugin's `setRoute` and `clearRoute`, and reads the list
-through `routes` (`voice/native-calls.md`, Where the call plays); the web view's own audio has no
-route of its own. The endpoints Telecom offers before a call (`getAvailableStartingCallEndpoints`),
-for a Speaker button shown before joining, are not read yet.
+every change on the main thread; outside a call the list is empty. A kind chosen before any route is
+listed, as the app chooses as a call starts, is kept (`chosen`) and applied once they are; Telecom's
+own moves afterwards stand, and `clear` or the call's end forgets it. The app's Speaker button
+reaches it through the plugin's `setRoute` and `clearRoute`, and reads the list through `routes`
+(`voice/native-calls.md`, Where the call plays); the web view's own audio has no route of its own.
+
+Telecom tells a call its endpoints, its current one, and its mute state only when its audio state
+changes, and Android 14's Telecom drops what it tells a transactional call before handing the call's
+control over (`addCall`'s answer): its audio route state machine runs on a thread of its own, which
+can announce the new call's audio state before the call has its callback, and nothing is told again
+until the audio state changes (moving the call where it already plays changes nothing), so a call
+whose sound stays where it started never hears its endpoints. The system's log shows it as
+`CallEndpointController: onCallAudioStateChanged` before `TransactionalServiceWrapper: oACC` with no
+`hEC: [onAvailableCallEndpointsChanged]` for the call after. Later Telecom keeps what it would have
+told and tells it as the callback arrives (`cacheCallAudioCallbacks`), but Android 14 phones keep
+their Telecom. So until Telecom lists the call's endpoints, `CallRoutes` lists the device's, as
+core-telecom reads them for a call about to start (`getAvailableStartingCallEndpoints`, the same
+types and the same identifiers its calls' endpoints take), and Telecom takes a move to one of them
+by its type; the current route is the one Telecom last confirmed moving the call to, until Telecom
+names one itself. A Bluetooth device listed this way cannot be moved to until Telecom lists it,
+since Telecom finds a Bluetooth endpoint by its own identifier. Telecom's list and current endpoint
+replace the device's as they arrive, and the device's are no longer followed.
 
 ### Sounds
 
@@ -369,15 +384,15 @@ be, which the browser accepts `relayOnly` and hashes alike, both routes read fro
 that it checks the system's side: Telecom holds the call as outgoing (`dialing`) and then active,
 and `dumpsys telecom` (run through the instrumentation's shell) names the call by the id Telecom
 gave it; the call's service runs in the foreground with its `CallStyle` notification posted, and the
-audio mode is the communication mode; the routes are Telecom's endpoints, each with a kind, one
-current, and selecting the loudspeaker (and the earpiece again, where the device has one) moves the
-call there; and leaving ends Telecom's call, stops the service, takes the notification down, empties
-the routes, and gives the audio mode back. What the browser must hear is what the device's
-microphone carried, which the device's own `media-source` statistics tell: sound, when a tone is
-played to it, or silence, as on an emulator whose host audio never reaches it. Through it all it
-watches the call's sounds (`CallSounds.listen`): the joining is played as the engine connects and
-again as the browser joins, each transfer's acceptance as its link begins and its completion as the
-file arrives whole, the leaving as the call is left, and those alone, since a socket taken back
+audio mode is the communication mode; the routes are listed, each with a kind, at most one current,
+and selecting the loudspeaker (and the earpiece again, where the device has one) moves the call
+there on Telecom's word; and leaving ends Telecom's call, stops the service, takes the notification
+down, empties the routes, and gives the audio mode back. What the browser must hear is what the
+device's microphone carried, which the device's own `media-source` statistics tell: sound, when a
+tone is played to it, or silence, as on an emulator whose host audio never reaches it. Through it
+all it watches the call's sounds (`CallSounds.listen`): the joining is played as the engine connects
+and again as the browser joins, each transfer's acceptance as its link begins and its completion as
+the file arrives whole, the leaving as the call is left, and those alone, since a socket taken back
 within the grace keeps the call connected and is no loss (the new socket's frames, read through the
 test's `WatchedSocket`, say the `resume` was presented and answered `ready`, and no snapshot showed
 `rejoining`), each a `MediaPlayer` playing as the cue is given, and for the first the system's own
@@ -389,11 +404,11 @@ through the bridge's web view, as the app's `NativeCall` does. From the page it 
 snapshot (the engine's JSON, idle, revision 0, of its origin) and the empty routes of no call, has
 malformed commands refused by name, joins the channel through the plugin and watches the `joining`
 and `connected` snapshots reach the page, moves the call to the loudspeaker (and the earpiece again,
-where the device has one) and watches the `routes` events say so as Telecom's current endpoint
-changes, clears the choice, mutes and unmutes, and then drives the video: `cameras()` lists the
-emulator's cameras with their facings, `startCamera` opens the front one and the snapshot shows the
-camera among `sources`, a hole reported with `setTiles` for its track has its shape come back as a
-`shape` event and its surface view laid out at the hole's rectangle in device pixels and drawing
+where the device has one) and watches the `routes` events say so as the current route Telecom
+confirms changes, clears the choice, mutes and unmutes, and then drives the video: `cameras()` lists
+the emulator's cameras with their facings, `startCamera` opens the front one and the snapshot shows
+the camera among `sources`, a hole reported with `setTiles` for its track has its shape come back as
+a `shape` event and its surface view laid out at the hole's rectangle in device pixels and drawing
 (`onFirstFrameRendered`), `switchCamera` moves to the back one, a second participant from the
 browser turns its camera on and `setWatched` has the snapshot show its track, whose hole hears its
 shape and draws too, the activity enters the picture-in-picture mode on it (`enterPictureInPicture`,
@@ -418,37 +433,43 @@ phone crashed on, Sharing the screen below; the emulator runs the same order and
 factory goes and the call outlives the share), and the dialog declined rejects the call with
 `denied`; then it leaves: the snapshots arrive in revision order with none twice, a fresh `state()`
 is the latest published, the renewed session token is kept, and the routes empty again.
-`androidTest`'s `CallRingsTest` feeds `PushHandler` a `call` pointer encrypted to a key it writes
-into the push state, as the messaging service would, and checks that within five seconds the
-incoming call's notification is posted with its full-screen intent and Telecom holds the call as
-ringing; then, standing in for the deployment's event stream (a WebSocket server of the standard
-library's sockets), it takes the ring watch's `identify`, answers `ready`, and sends the ring's
-`voiceRing` `delete`, after which the call is gone and the notification with it; between, it sends
-the notification's full-screen intent itself, as the system would for a locked phone, and checks the
-incoming call screen is resumed naming the caller and the deployment, that the ringtone plays
-meanwhile, and that the ring's end closes the screen and stops it; a push that does not decrypt
-rings nothing. It needs no deployment and runs with the rest of `connectedDebugAndroidTest`.
-`scripts/check_mobile_call.py --platform android` at the repository's root runs `CallEngineTest` and
-`AspenCallPluginTest` end to end, with the same deployment and browser the iOS check uses: a
-deployment of its own serving the call page (`client/packages/protocol/calls/`), `adb reverse` so
-the emulator reaches the API server, the voice server, and the script's helper at its own loopback
-(plain HTTP there, as a development build allows; media goes to the voice server's announced address
-over the network), Chromium as the second participant with a tone WAV as its microphone and its fake
-camera (`calls/second.ts`, which the script's helper drives: showing video, the camera on and off,
-and a frame of someone's camera sampled), and `gradlew connectedDebugAndroidTest` on these tests
-alone, judging their JUnit reports (every class ran, none failed or erred, and none skipped but the
-trailing test, which skips itself outside `--record-trailing`) and that each printed its own line,
-with every `adb` and Gradle command pinned to the device's serial (`ANDROID_SERIAL`), so whatever
-else is attached, a phone beside the emulator or an emulator beside the phone, is never touched;
-`--only <class>` runs one of them (or several, repeated) against the same deployment, for one test's
-failure without the others' minutes before it. The device's log of the run, its crash buffer
-included, is left as `target/mobile-call/logcat.txt`, so a native crash's tombstone is there to
-symbolize (`ndk-stack -sym` with the unstripped `libjingle_peerconnection_so.so` of the WebRTC
-build, `lib.unstripped/` under its architecture's output directory). With `--avd` it starts the
-emulator headless, recording the machine's microphone (`-allow-host-audio`, without which the
-emulator records silence); the emulator's PulseAudio backend does not start against PipeWire's
-server (``Could not init `pa' audio driver``), so there its microphone is silent. What the browser
-is to hear of the device's microphone is the script's to say (`ASPEN_CALL_MICROPHONE`, from its
+`androidTest`'s `CallRoutesTest` holds `CallRoutes` to a stand-in control scope whose Telecom lists
+nothing until the test makes it: the device's endpoints are the routes, a kind chosen before any is
+listed is asked once they are, a move Telecom confirms makes its route current and one it refuses
+does not, a confirmation no longer moves the current route once Telecom has named one, Telecom's
+list replaces the device's for the rest of the call, and the call's end empties them, which no run
+against the system's Telecom can choose the order of. `CallRingsTest` feeds `PushHandler` a `call`
+pointer encrypted to a key it writes into the push state, as the messaging service would, and checks
+that within five seconds the incoming call's notification is posted with its full-screen intent and
+Telecom holds the call as ringing; then, standing in for the deployment's event stream (a WebSocket
+server of the standard library's sockets), it takes the ring watch's `identify`, answers `ready`,
+and sends the ring's `voiceRing` `delete`, after which the call is gone and the notification with
+it; between, it sends the notification's full-screen intent itself, as the system would for a locked
+phone, and checks the incoming call screen is resumed naming the caller and the deployment, that the
+ringtone plays meanwhile, and that the ring's end closes the screen and stops it; a push that does
+not decrypt rings nothing. It needs no deployment and runs with the rest of
+`connectedDebugAndroidTest`. `scripts/check_mobile_call.py --platform android` at the repository's
+root runs `CallEngineTest` and `AspenCallPluginTest` end to end, with the same deployment and
+browser the iOS check uses: a deployment of its own serving the call page
+(`client/packages/protocol/calls/`), `adb reverse` so the emulator reaches the API server, the voice
+server, and the script's helper at its own loopback (plain HTTP there, as a development build
+allows; media goes to the voice server's announced address over the network), Chromium as the second
+participant with a tone WAV as its microphone and its fake camera (`calls/second.ts`, which the
+script's helper drives: showing video, the camera on and off, and a frame of someone's camera
+sampled), and `gradlew connectedDebugAndroidTest` on these tests alone, judging their JUnit reports
+(every class ran, none failed or erred, and none skipped but the trailing test, which skips itself
+outside `--record-trailing`) and that each printed its own line, with every `adb` and Gradle command
+pinned to the device's serial (`ANDROID_SERIAL`), so whatever else is attached, a phone beside the
+emulator or an emulator beside the phone, is never touched; `--only <class>` runs one of them (or
+several, repeated) against the same deployment, for one test's failure without the others' minutes
+before it. The device's log of the run, its crash buffer included, is left as
+`target/mobile-call/logcat.txt`, so a native crash's tombstone is there to symbolize
+(`ndk-stack -sym` with the unstripped `libjingle_peerconnection_so.so` of the WebRTC build,
+`lib.unstripped/` under its architecture's output directory). With `--avd` it starts the emulator
+headless, recording the machine's microphone (`-allow-host-audio`, without which the emulator
+records silence); the emulator's PulseAudio backend does not start against PipeWire's server
+(``Could not init `pa' audio driver``), so there its microphone is silent. What the browser is to
+hear of the device's microphone is the script's to say (`ASPEN_CALL_MICROPHONE`, from its
 `--microphone`): `silent` on an emulator, where the test checks the device's own source measured
 silence and the browser heard silence; `live` on a phone, whose microphone hears the room, where the
 test checks that the browser received and decoded the phone's packets and reports the level it

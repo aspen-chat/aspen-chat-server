@@ -345,11 +345,13 @@ class CallEngineTest {
             assertTrue("the notification is the service's", notice.notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0)
             assertTrue("the notification stays", notice.notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
 
-            // The routes are Telecom's endpoints, typed; the loudspeaker is among them on any
-            // phone, and asking for it makes it the current one.
-            val routes = awaitValue("Telecom lists the call's routes", 10) { call.routes.routes.takeIf { it.isNotEmpty() } }
+            // The routes are Telecom's endpoints, typed, or the device's until Telecom lists them
+            // (as Android 14's Telecom may never do for a call whose sound stays put), when none is
+            // current until Telecom confirms a move; the loudspeaker is among them on any phone,
+            // and asking for it makes it the current one, on Telecom's word.
+            val routes = awaitValue("the call's routes are listed", 10) { call.routes.routes.takeIf { it.isNotEmpty() } }
             assertTrue("every route has a kind: $routes", routes.all { it.kind != CallRoutes.Kind.OTHER })
-            assertEquals("one route is current: $routes", 1, routes.count { it.current })
+            assertTrue("at most one route is current: $routes", routes.count { it.current } <= 1)
             assertTrue("the loudspeaker is a route: $routes", routes.any { it.kind == CallRoutes.Kind.SPEAKER })
             assertTrue(call.routes.select(CallRoutes.Kind.SPEAKER))
             awaitTrue("the call moves to the loudspeaker", 10) { call.routes.currentKind == CallRoutes.Kind.SPEAKER }
