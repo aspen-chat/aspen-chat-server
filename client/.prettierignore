@@ -7,6 +7,9 @@ pnpm-lock.yaml
 packages/protocol/src/generated
 packages/desktop/native/capture/target
 gpui/target
+gpui/targets
+# Written by `gpui/icons/icons.py`, whose JSON is the format it keeps.
+gpui/icons/manifest.json
 # The OBS Project's release as `fetch:libobs` lays it out, which `check-libobs.mjs` holds to be
 # exactly as published.
 packages/desktop/native/libobs/
