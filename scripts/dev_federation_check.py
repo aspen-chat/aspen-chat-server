@@ -234,6 +234,51 @@ def check_standing() -> None:
     restart(BETA)
 
 
+def check_refusals(admin: str) -> None:
+    """Alpha tells beta at once, by a `refused` notice, when its answer about one of its users
+    there becomes `refused`: they are banned at alpha, they stop using beta, or alpha's emigration
+    gate closes to beta. Beta asks about each of them only hourly, and they signed in moments
+    ago, so only the notice ends their sessions there within seconds."""
+    stamp = int(time.time())
+    beta_path = f"/admin/federation/deployments/{urllib.parse.quote(BETA.domain, safe='')}"
+    terminal(ALPHA, "admin", "allow", "banUsers")
+    taken = notices_taken(BETA)
+
+    banned = sign_in(ALPHA, f"alphabanned{stamp}")
+    banned_id = api(ALPHA, "GET", "/users/@me", token=banned)["id"]
+    status, visit = sign_in_abroad(assertion_for(banned))
+    expect(status == 200 and abroad_alive(visit["sessionToken"]), "alpha's user to be banned signs in at beta")
+    api(ALPHA, "PUT", f"/admin/users/{banned_id}/ban", {}, token=admin, expect=(201,))
+    expect(signed_out_soon(visit["sessionToken"]), "a ban at alpha ends their session at beta within moments")
+    api(ALPHA, "DELETE", f"/admin/users/{banned_id}/ban", token=admin, expect=(204,))
+    banned = api(ALPHA, "POST", "/auth/login", {"username": f"alphabanned{stamp}", "password": PASSWORD})["sessionToken"]
+    status, visit = sign_in_abroad(assertion_for(banned))
+    expect(status == 200 and abroad_alive(visit["sessionToken"]), "once the ban is lifted they sign in at beta again")
+    time.sleep(3)
+    expect(abroad_alive(visit["sessionToken"]), "and no notice sent before ends the new session")
+
+    leaver = sign_in(ALPHA, f"alphaleft{stamp}")
+    status, left = sign_in_abroad(assertion_for(leaver))
+    expect(status == 200 and abroad_alive(left["sessionToken"]), "alpha's user who will leave beta signs in there")
+    api(ALPHA, "DELETE", f"/users/@me/foreign-deployments/{urllib.parse.quote(BETA.domain, safe='')}",
+        token=leaver, expect=(204,))
+    expect(signed_out_soon(left["sessionToken"]), "leaving beta at alpha ends their session at beta within moments")
+
+    traveller = sign_in(ALPHA, f"alphagated{stamp}")
+    status, gated = sign_in_abroad(assertion_for(traveller))
+    expect(status == 200 and abroad_alive(gated["sessionToken"]), "alpha's traveller signs in at beta")
+    api(ALPHA, "DELETE", f"{beta_path}/lists/usersEmigrationAllow", token=admin, expect=(204,))
+    try:
+        expect(signed_out_soon(gated["sessionToken"]),
+               "taking beta off alpha's emigration allow list ends the traveller's session at beta within moments")
+    finally:
+        api(ALPHA, "PUT", f"{beta_path}/lists/usersEmigrationAllow", token=admin, expect=(201,))
+    status, gated = sign_in_abroad(assertion_for(traveller))
+    expect(status == 200 and abroad_alive(gated["sessionToken"]),
+           "back on the allow list, the traveller signs in at beta again")
+    expect(notices_taken(BETA) >= taken + 3, "beta took alpha's three refusals as notices")
+
+
 def check_gates_live(traveller: str) -> None:
     """Beta's administrator closes beta's immigration gate from the dashboard while one of alpha's
     users is signed in there: their session ends at once, signing in is refused, and opening the
@@ -382,6 +427,7 @@ def check_abroad(admin: str) -> None:
 
     check_dms_abroad(traveller)
     check_standing()
+    check_refusals(admin)
 
     check_gates_live(traveller)
 

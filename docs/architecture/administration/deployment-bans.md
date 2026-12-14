@@ -57,8 +57,9 @@ A ban stands from when it is made until it ends (`user_ban::BANNED_SQL`).
 - Any token still held resolves to no one.
 - Bot tokens resolve to no one while the bot is banned itself or its owner is
   (`user_ban::shut_out`). The bot keeps its tokens, and they work again once the ban is lifted.
-- Other deployments asking after them are told `refused` (see
-  [Standing](../federation/standing.md)).
+- The other deployments they and their bots use are sent a `refused` notice, which ends their
+  sessions there, and are told `refused` when they ask after them (see
+  [Standing](../federation/standing.md#refusal)).
 - They stay in their communities, so their name and what they posted still show.
 
 ## Logging and the directory

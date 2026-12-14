@@ -159,6 +159,9 @@ pub enum JobKind {
     /// Banning the accounts a bulk ban names, from a community or the deployment, as a ban of
     /// each one person would (`app::bulk_ban`).
     BulkBan,
+    /// Telling the deployments the emigration gates no longer admit that this deployment's
+    /// users there are refused (`app::federation::notices`).
+    TellRefused,
 }
 
 crate::wire_name_traits!(JobKind);

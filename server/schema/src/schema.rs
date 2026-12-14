@@ -1008,6 +1008,7 @@ diesel::table! {
         domain -> Text,
         first_used_at -> Timestamptz,
         last_used_at -> Timestamptz,
+        refused_at -> Nullable<Timestamptz>,
     }
 }
 

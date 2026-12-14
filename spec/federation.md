@@ -45,6 +45,12 @@ too, are described by those two.
     - `accountDeleted`: sent by a home to every deployment its user used; the account is gone, and
       each retires its user. Since it only takes away, a deployment takes it from any home whose key
       it has pinned, whatever its gates now say of that home.
+    - `refused`: sent by a home to a deployment its user used when its standing answer about them
+      there becomes `refused` (they were banned, stopped using it, or the home's gates no longer let
+      them use it); the receiver ends their sessions at once, as it would on hearing `refused` in an
+      answer. A home sends it only while it is still true when sent. It is taken from any home whose
+      key is pinned, as `accountDeleted` is. A home need not send it, and a receiver that does not
+      know it ignores it: the standing answer says the same within about an hour.
   - `aspen-standing-request+jwt`: a deployment asks one home, POSTing `{"request": "…"}` to
     `https://{home}/api/v1/federation/standing`, about that home's users signed in to it (by their
     ids at home, at most 128, so that the request and its answer each fit in a statement), about
@@ -56,7 +62,8 @@ too, are described by those two.
     `refused` of anyone else, whether or not they have an account, so an answer tells the asker
     nothing about accounts it was never given. An asker ends the sessions of a user it hears
     `refused`, or a standing it does not know, of; retires one it hears `gone` of; and ends the
-    sessions of users whose home it has not reached for a day.
+    sessions of users whose home it has not reached for a day. An asker may ask about users with no
+    session there too, so that one whose deletion notice was lost is retired in time.
 
 A deployment hosts a DM only while starting it with at least one of its own users in it; it may go
 on after they leave. Everyone in it therefore has an account on the host, and the host's own rules

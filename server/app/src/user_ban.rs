@@ -4,9 +4,10 @@
 //! to the bots they own, which act for them; while the ban stands, signing in is refused with
 //! `deploymentBanned` and the reason they were given, a bot's token is refused though kept,
 //! whether the bot or its owner is banned (`shut_out`), so lifting the ban restores it, and
-//! other deployments asking
-//! after them are told they are no longer in good standing (`app::federation::standing`). Their
-//! memberships stay, so their name and what they posted still show.
+//! the other deployments they use are told they are refused there (a `refused` notice,
+//! `app::federation::notices`), as they are told when asking after them
+//! (`app::federation::standing`). Their memberships stay, so their name and what they posted
+//! still show.
 //!
 //! A ban takes Ban users and ranks by deployment roles: only someone whose highest role is below
 //! the banner's, never the banner themselves or the system account. It may carry a reason, an
@@ -275,8 +276,11 @@ pub(crate) async fn ban_one(
         .filter(user::bot_owner.eq(target).and(user::deleted_at.is_null()))
         .load(conn)
         .await?;
+    // The other deployments they and their bots use end their sessions there too.
+    let accounts: Vec<UserId> = std::iter::once(target).chain(bots).collect();
+    crate::federation::notices::queue_refused(conn, &accounts).await?;
     let at = crate::login::database_clock(conn).await?;
-    for account in std::iter::once(target).chain(bots) {
+    for account in accounts {
         crate::message::held::drop_held_by(
             conn,
             account,
