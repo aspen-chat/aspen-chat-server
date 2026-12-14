@@ -65,12 +65,17 @@ release (`release`).
   `spec/markup/`, and `spec/spoiler_vectors.json`.
 - The GPUI client (`client/gpui`, `gpui-client`), a workspace of its own: `cargo fmt --check`,
   `cargo clippy -- -D warnings` on Linux and for `wasm32-unknown-unknown` (every crate but
-  `aspen-desktop`, without the tests, whose dependencies do not build there), and its tests, then
-  each fork's tests from the fork's own directory with the client's lockfile copied in
-  (`client/gpui/forks/README.md`). Its API crate is generated from the `openapi.yaml` the `servers`
-  job writes, and its tests read the Fontsource packages `pnpm install --ignore-scripts` lays out in
-  `client/`. GPUI's Linux platform needs fontconfig, FreeType, and xkbcommon with its X11 half,
-  which the job installs with apt.
+  `aspen-desktop` and the browser helper `aspen-browser`, without the tests, whose dependencies do
+  not build there), and its tests, then each fork's tests from the fork's own directory with the
+  client's lockfile copied in (`client/gpui/forks/README.md`). Its API crate is generated from the
+  `openapi.yaml` the `servers` job writes, and its tests read the Fontsource packages
+  `pnpm install --ignore-scripts` lays out in `client/`. GPUI's Linux platform needs fontconfig,
+  FreeType, and xkbcommon with its X11 half, which the job installs with apt. The browser helper
+  links CEF: its build downloads CEF's binary distribution into `CEF_PATH`, which the job caches by
+  the `cef` release `client/gpui/browser/Cargo.toml` pins, and builds CEF's C++ wrapper with CMake
+  and Ninja; apt installs Ninja and the libraries `libcef.so` links, and the job lets unprivileged
+  processes make user namespaces (`kernel.apparmor_restrict_unprivileged_userns=0`), which Ubuntu
+  24.04 forbids and Chromium's sandbox, under which the helper's tests run, needs.
 - Google's WebRTC built from source for Android on `ubuntu-24.04` and for iOS on `macos-26` by
   `scripts/webrtc_build.py` at the milestone it pins, in a job per platform (`webrtc-android`,
   `webrtc-ios`) that the Android and iOS jobs wait for, the archive and the framework fetched from
