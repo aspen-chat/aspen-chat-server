@@ -6,6 +6,12 @@ license.workspace = true
 publish.workspace = true
 description = "The GPUI client for Linux, macOS, Windows, and iOS."
 
+[features]
+# Compiles the iOS build's Metal shaders when the app starts rather than when it is built, so a
+# machine without Xcode's Metal Toolchain can build it for the simulator. Shipping builds leave it
+# off and precompile them.
+runtime-shaders = ["gpui_platform_ios/runtime_shaders"]
+
 [dependencies]
 aspen_client_io = { path = "../io" }
 aspen_gpui = { path = "../app" }
