@@ -3,16 +3,21 @@
 //! React. Where the two clients must agree, a vector file in `spec/` holds both to the same cases.
 
 pub mod age_gate;
+pub mod channel_list;
 pub mod emoji;
 pub mod groups;
 pub mod i18n;
 pub mod identity;
+pub mod initials;
 pub mod layout;
 pub mod mana;
 pub mod message_actions;
 pub mod net;
 pub mod new_messages;
 pub mod notify_rules;
+pub mod preferences;
+pub mod rail;
+pub mod reorder;
 pub mod signed_out;
 pub mod store;
 pub mod sync;

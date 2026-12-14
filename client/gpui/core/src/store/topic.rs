@@ -136,6 +136,9 @@ pub enum Topic {
     FrequentEmoji(Option<CommunityId>),
     /// How many people who may view a channel are online.
     ChannelOnline(ChannelId),
+    /// One of the caller's preferences, by its key: the account's or this install's. Told by
+    /// the sync, which holds them apart from the store.
+    Preference(String),
 }
 
 /// A record fetched on demand whose absence the server can tell, so that whatever waits for it

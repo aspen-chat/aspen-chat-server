@@ -1,0 +1,65 @@
+{
+  "description": "The channel a community opens at, which the TypeScript client (src/features/channels/landing.ts) and the GPUI client (aspen_client_core::channel_list::landing_channel) both pass: the community's default channel when it is among the channels the reader holds, and otherwise the first text channel in the list's order. `community` is null before the community's record is known; `landing` is null when the community opens at no channel.",
+  "cases": [
+    {
+      "name": "opens the default channel",
+      "community": { "defaultChannel": "0193a000-0000-7000-8000-000000000003" },
+      "channels": [
+        { "id": "0193a000-0000-7000-8000-000000000001", "ty": "voice" },
+        { "id": "0193a000-0000-7000-8000-000000000002", "ty": "text" },
+        { "id": "0193a000-0000-7000-8000-000000000003", "ty": "text" }
+      ],
+      "landing": "0193a000-0000-7000-8000-000000000003"
+    },
+    {
+      "name": "opens a default channel of another kind",
+      "community": { "defaultChannel": "0193a000-0000-7000-8000-000000000001" },
+      "channels": [
+        { "id": "0193a000-0000-7000-8000-000000000001", "ty": "voice" },
+        { "id": "0193a000-0000-7000-8000-000000000002", "ty": "text" }
+      ],
+      "landing": "0193a000-0000-7000-8000-000000000001"
+    },
+    {
+      "name": "opens the first text channel when the default is one the reader does not hold",
+      "community": { "defaultChannel": "0193a000-0000-7000-8000-000000000009" },
+      "channels": [
+        { "id": "0193a000-0000-7000-8000-000000000001", "ty": "voice" },
+        { "id": "0193a000-0000-7000-8000-000000000002", "ty": "text" },
+        { "id": "0193a000-0000-7000-8000-000000000003", "ty": "text" }
+      ],
+      "landing": "0193a000-0000-7000-8000-000000000002"
+    },
+    {
+      "name": "opens the first text channel without a default",
+      "community": { "defaultChannel": null },
+      "channels": [
+        { "id": "0193a000-0000-7000-8000-000000000001", "ty": "voice" },
+        { "id": "0193a000-0000-7000-8000-000000000004", "ty": "plugin" },
+        { "id": "0193a000-0000-7000-8000-000000000002", "ty": "text" }
+      ],
+      "landing": "0193a000-0000-7000-8000-000000000002"
+    },
+    {
+      "name": "opens the first text channel before the community is known",
+      "community": null,
+      "channels": [
+        { "id": "0193a000-0000-7000-8000-000000000001", "ty": "voice" },
+        { "id": "0193a000-0000-7000-8000-000000000002", "ty": "text" }
+      ],
+      "landing": "0193a000-0000-7000-8000-000000000002"
+    },
+    {
+      "name": "opens nothing without a text channel",
+      "community": { "defaultChannel": null },
+      "channels": [{ "id": "0193a000-0000-7000-8000-000000000001", "ty": "voice" }],
+      "landing": null
+    },
+    {
+      "name": "opens nothing in a community with no channels",
+      "community": { "defaultChannel": "0193a000-0000-7000-8000-000000000001" },
+      "channels": [],
+      "landing": null
+    }
+  ]
+}

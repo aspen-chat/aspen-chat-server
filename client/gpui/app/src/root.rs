@@ -7,7 +7,7 @@ use crate::theme::{self, Choices, Look};
 use aspen_client_core::age_gate::{AgeSignal, Gate, gate_after, store_age_answer};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{
-    self, Client, Runtime, SessionVault, Spawn, VaultBackend, VaultOpening,
+    self, Client, Runtime, SessionVault, Spawn, Storage, VaultBackend, VaultOpening,
 };
 use aspen_client_core::signed_out::StartingServer;
 use aspen_client_io::{Io, Profile};
@@ -174,9 +174,13 @@ impl Root {
             self.profile.page_origin.clone(),
         );
         self.screen = match saved.starting_server() {
-            StartingServer::Known(server) if saved.has_session() => {
-                Self::home(self.io.clone(), saved.client(server), window, cx)
-            }
+            StartingServer::Known(server) if saved.has_session() => Self::home(
+                self.io.clone(),
+                self.profile.storage.clone(),
+                saved.client(server),
+                window,
+                cx,
+            ),
             StartingServer::Known(_) | StartingServer::Ask | StartingServer::InsecurePage(_) => {
                 Self::signed_out(&saved, window, cx)
             }
@@ -190,7 +194,13 @@ impl Root {
             &signed_out,
             window,
             |root, _, SignedIn(client), window, cx| {
-                root.screen = Self::home(root.io.clone(), client.clone(), window, cx);
+                root.screen = Self::home(
+                    root.io.clone(),
+                    root.profile.storage.clone(),
+                    client.clone(),
+                    window,
+                    cx,
+                );
                 cx.notify();
             },
         );
@@ -200,7 +210,15 @@ impl Root {
         }
     }
 
-    fn home(io: Io, client: Client, window: &mut Window, cx: &mut Context<Self>) -> Screen {
+    /// The deployment `client` signed in to; `storage` is the install's, where its device
+    /// preferences are kept.
+    fn home(
+        io: Io,
+        storage: Rc<dyn Storage>,
+        client: Client,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Screen {
         let (ended, mut ends) = mpsc::unbounded();
         let session = client.subscribe(Rc::new(move |session| {
             if session.is_none() {
@@ -217,7 +235,7 @@ impl Root {
             }
         });
         Screen::Home {
-            home: cx.new(|cx| Home::new(io, client, window, cx)),
+            home: cx.new(|cx| Home::new(io, storage, client, window, cx)),
             _session: session,
             _ended: ended,
         }

@@ -5,7 +5,7 @@ use crate::conversation::Conversation;
 use crate::failure::failure_text;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
-use aspen_client_core::net::{Client, Spawn};
+use aspen_client_core::net::{Client, Spawn, Storage};
 use aspen_client_core::store::{RecordStore, Topic};
 use aspen_client_core::sync::{Status, Sync, SyncListener};
 use aspen_client_io::Io;
@@ -54,11 +54,23 @@ pub struct Home {
 }
 
 impl Home {
-    pub fn new(io: Io, client: Client, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        io: Io,
+        storage: Rc<dyn Storage>,
+        client: Client,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let executor = cx.foreground_executor().clone();
         let spawn: Spawn = Rc::new(move |future| executor.spawn(future).detach());
-        let sync = Sync::new(client, Rc::new(io.clone()), Rc::new(io.clone()), spawn)
-            .expect("a deployment signed in to has an http or https origin");
+        let sync = Sync::new(
+            client,
+            Rc::new(io.clone()),
+            Rc::new(io.clone()),
+            spawn,
+            storage,
+        )
+        .expect("a deployment signed in to has an http or https origin");
         let (sender, mut notes) = mpsc::unbounded();
         sync.listen(Rc::new(Notes(sender)));
         let notes = cx.spawn_in(window, async move |home, cx| {

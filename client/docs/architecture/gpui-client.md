@@ -57,16 +57,26 @@ the other's files or both run the same vectors.
   `icons::tests` read the TypeScript sources and fail when the icons it imports or draws, the ones
   it mirrors in right-to-left text (`Icon::mirrored_in_rtl`), or its Phosphor release differ from
   the manifest.
+- **The preferences.** `core::preferences` keeps the TypeScript client's `PreferenceStore` keys, in
+  its shapes and under its storage prefix, so either client reads what the other wrote: the account
+  scope on the deployment, read with the bootstrap and again on `userPreferencesChanged` when that
+  is newer than what is held, and the device scope in the profile's storage. Its tests read
+  `packages/protocol/src/preferences.ts` and `packages/app/src/features/layout/paneSizes.ts` and
+  fail when the rail's keys and folder tints or the channel list's sizing differ.
 - **The vectors.** Each file in `spec/` below is run by a test on each side, so neither changes what
   it does without the other:
 
-  | Vectors                                         | The GPUI client               | The TypeScript client                                                                                 |
-  | ----------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
-  | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs` | `packages/protocol/test/storeVectors.test.ts`                                                         |
-  | `spec/markup/`                                  | `markup/tests/vectors.rs`     | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
-  | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`     | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
-  | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`     | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
-  | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`        | `packages/app/src/api/ageGate.test.ts`                                                                |
+  | Vectors                                         | The GPUI client                  | The TypeScript client                                                                                 |
+  | ----------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
+  | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`    | `packages/protocol/test/storeVectors.test.ts`                                                         |
+  | `spec/markup/`                                  | `markup/tests/vectors.rs`        | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
+  | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`        | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
+  | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`        | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
+  | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`           | `packages/app/src/api/ageGate.test.ts`                                                                |
+  | `spec/rail_order_vectors.json`                  | `core/src/rail.rs`               | `packages/app/src/features/communities/railOrder.test.ts`                                             |
+  | `spec/reorder_vectors.json`                     | `core/src/reorder.rs`            | `packages/app/src/features/layout/reorder.test.ts`                                                    |
+  | `spec/initials_vectors.json`                    | `core/src/initials.rs`           | `packages/app/src/features/communities/initials.test.ts`                                              |
+  | `spec/landing_vectors.json`                     | `core/src/channel_list/tests.rs` | `packages/app/src/features/channels/landing.test.ts`                                                  |
 
 ## Forks
 

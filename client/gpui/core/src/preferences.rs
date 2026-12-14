@@ -1,0 +1,627 @@
+//! User preferences, as the TypeScript client's `PreferenceStore` (`packages/protocol/src/
+//! preferences.ts`) keeps them, under the same keys and in the same shapes, so either client
+//! reads what the other wrote.
+//!
+//! A preference belongs to the install ([`Device`]), kept in the platform's storage under
+//! [`STORAGE_PREFIX`], or to the user ([`Account`]), kept on their deployment, where each of
+//! their devices reads it and a change on one reaches the others through the event stream
+//! (`userPreferencesChanged`, which `Sync` follows). Its scope is part of its type, so a device
+//! preference cannot be sent to the deployment nor an account one written to storage.
+//!
+//! Values are JSON. Each definition parses what was kept into its type; a value that does not
+//! parse reads as the definition's fallback, so a stale or foreign entry never surprises the
+//! code reading it.
+
+use crate::net::Storage;
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use serde_json::{Map, Value};
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::marker::PhantomData;
+use std::rc::Rc;
+
+/// What every device preference's storage key begins with: the TypeScript client's prefix in
+/// web storage, so a page of either client on one origin reads the other's.
+pub const STORAGE_PREFIX: &str = "aspen.preference.";
+
+/// The scope of preferences kept by this install.
+#[derive(Debug, Clone, Copy)]
+pub struct Device;
+
+/// The scope of preferences kept on the user's deployment, the same on each of their devices.
+#[derive(Debug, Clone, Copy)]
+pub struct Account;
+
+/// One preference: where it is kept (`S`, [`Device`] or [`Account`]), under what key, what it
+/// reads as when nothing usable is kept, and how a kept value is read.
+pub struct Preference<T, S> {
+    /// Stable and namespaced (`rail.order`); the storage key after [`STORAGE_PREFIX`] for a
+    /// device preference, the deployment's key for an account one.
+    pub key: Cow<'static, str>,
+    pub fallback: fn() -> T,
+    /// The value kept, or `None` when it is not one this build can read.
+    pub parse: fn(&Value) -> Option<T>,
+    pub scope: PhantomData<S>,
+}
+
+pub type DevicePreference<T> = Preference<T, Device>;
+pub type AccountPreference<T> = Preference<T, Account>;
+
+impl<T, S> Preference<T, S> {
+    /// The value `raw` holds, or the fallback when there is none or it does not parse.
+    fn read(&self, raw: Option<&Value>) -> T {
+        raw.and_then(|raw| (self.parse)(raw))
+            .unwrap_or_else(|| (self.fallback)())
+    }
+}
+
+/// An account preference with a value for it, for [`PreferenceStore::patch`], which writes
+/// several in one request.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccountValue {
+    pub key: String,
+    pub value: Value,
+}
+
+impl AccountValue {
+    pub fn new<T: Serialize>(preference: &AccountPreference<T>, value: &T) -> AccountValue {
+        AccountValue {
+            key: preference.key.to_string(),
+            value: serde_json::to_value(value).expect("a preference's value is JSON"),
+        }
+    }
+}
+
+/// Every preference held: this install's, read from its storage when first asked for, and the
+/// account's, as the deployment last answered. Each change answers the keys whose values it
+/// changed, which `Sync` tells the views as `Topic::Preference`.
+pub struct PreferenceStore {
+    storage: Rc<dyn Storage>,
+    /// Device values read or written this run, by key: `None` for a key with nothing usable
+    /// kept. Writes land here first, so a value holds for the run when storage refuses it.
+    device: RefCell<HashMap<String, Option<Value>>>,
+    account: Map<String, Value>,
+    /// When the account's preferences were last written, as the deployment said; `None` before
+    /// they are read, and when the user has written none.
+    updated_at: Option<DateTime<Utc>>,
+    account_loaded: bool,
+}
+
+impl PreferenceStore {
+    pub fn new(storage: Rc<dyn Storage>) -> PreferenceStore {
+        PreferenceStore {
+            storage,
+            device: RefCell::new(HashMap::new()),
+            account: Map::new(),
+            updated_at: None,
+            account_loaded: false,
+        }
+    }
+
+    pub fn device<T>(&self, preference: &DevicePreference<T>) -> T {
+        let key = preference.key.as_ref();
+        let mut device = self.device.borrow_mut();
+        let raw = device.entry(key.to_owned()).or_insert_with(|| {
+            self.storage
+                .get(&format!("{STORAGE_PREFIX}{key}"))
+                .and_then(|kept| serde_json::from_str(&kept).ok())
+        });
+        preference.read(raw.as_ref())
+    }
+
+    /// Whether the account preferences have been read since sign-in; until they are, each
+    /// reads as its fallback.
+    pub fn account_loaded(&self) -> bool {
+        self.account_loaded
+    }
+
+    pub fn account<T>(&self, preference: &AccountPreference<T>) -> T {
+        preference.read(self.account.get(preference.key.as_ref()))
+    }
+
+    /// When the account preferences held were written, as the deployment said.
+    pub fn updated_at(&self) -> Option<DateTime<Utc>> {
+        self.updated_at
+    }
+
+    /// Keeps `value` on this install; the key, when its value changed.
+    pub fn set_device<T: Serialize>(
+        &self,
+        preference: &DevicePreference<T>,
+        value: &T,
+    ) -> Option<String> {
+        let key = preference.key.to_string();
+        let value = serde_json::to_value(value).expect("a preference's value is JSON");
+        let before = self
+            .device
+            .borrow_mut()
+            .insert(key.clone(), Some(value.clone()));
+        self.storage
+            .set(&format!("{STORAGE_PREFIX}{key}"), &value.to_string());
+        (before != Some(Some(value))).then_some(key)
+    }
+
+    /// Holds the account preferences the deployment answered with, replacing those held; the
+    /// keys whose values changed. Answering with what is held changes nothing, so an
+    /// announcement of a write this device made, or one read twice, is told to no one.
+    pub fn replace_account(
+        &mut self,
+        values: Map<String, Value>,
+        updated_at: Option<DateTime<Utc>>,
+    ) -> Vec<String> {
+        let changed = changed_keys(&self.account, &values);
+        self.account = values;
+        self.updated_at = updated_at;
+        self.account_loaded = true;
+        changed
+    }
+
+    /// Forgets the account's preferences, as at sign-out; this install's stay. The keys that
+    /// changed.
+    pub fn clear_account(&mut self) -> Vec<String> {
+        let changed = changed_keys(&self.account, &Map::new());
+        self.account = Map::new();
+        self.updated_at = None;
+        self.account_loaded = false;
+        changed
+    }
+
+    /// Whether the deployment's announcement of a write at `written` tells of preferences newer
+    /// than those held, which are then read again.
+    pub fn stale_at(&self, written: DateTime<Utc>) -> bool {
+        !self.account_loaded || self.updated_at.is_none_or(|held| held < written)
+    }
+
+    /// The request body writing `values` together: a JSON Merge Patch of the account's
+    /// preferences, so no reader, here or on another device, sees some written without the
+    /// rest.
+    pub fn patch(values: &[AccountValue]) -> Map<String, Value> {
+        values
+            .iter()
+            .map(|entry| (entry.key.clone(), entry.value.clone()))
+            .collect()
+    }
+}
+
+/// The keys whose values differ between `before` and `after`, in sorted order.
+fn changed_keys(before: &Map<String, Value>, after: &Map<String, Value>) -> Vec<String> {
+    let mut keys: Vec<String> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|key| before.get(*key) != after.get(*key))
+        .cloned()
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+fn strings(raw: &Value) -> Option<Vec<String>> {
+    raw.as_array()?
+        .iter()
+        .map(|entry| entry.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// How the user arranged the community rail, across every deployment they use: each entry's
+/// rail key ([`crate::rail::rail_key`]), a folder as `folder:{id}`. Communities it does not name
+/// follow those it does.
+pub const RAIL_ORDER: AccountPreference<Vec<String>> = Preference {
+    key: Cow::Borrowed("rail.order"),
+    fallback: Vec::new,
+    parse: strings,
+    scope: PhantomData,
+};
+
+/// The tints a rail folder may take; `Accent` is the palette's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FolderColor {
+    Accent,
+    Sky,
+    Violet,
+    Rose,
+    Amber,
+    Slate,
+}
+
+impl FolderColor {
+    /// Every tint, in the order the folder menu offers them.
+    pub const ALL: [FolderColor; 6] = [
+        FolderColor::Accent,
+        FolderColor::Sky,
+        FolderColor::Violet,
+        FolderColor::Rose,
+        FolderColor::Amber,
+        FolderColor::Slate,
+    ];
+}
+
+/// A folder of communities on the rail. `members` are rail keys, in the folder's order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RailFolder {
+    pub id: String,
+    /// What the user called it; empty until they name it.
+    pub name: String,
+    pub color: FolderColor,
+    /// Whether it is unfolded in the rail, which follows the account like the rest.
+    pub open: bool,
+    pub members: Vec<String>,
+}
+
+/// Reads the folders a client wrote: what a newer client added to a folder is ignored, a tint
+/// this build does not know reads as the accent, and an entry that is not a folder is dropped.
+fn folders(raw: &Value) -> Option<Vec<RailFolder>> {
+    let entries = raw.as_array()?;
+    Some(
+        entries
+            .iter()
+            .filter_map(|entry| {
+                let entry = entry.as_object()?;
+                let id = entry.get("id")?.as_str()?.to_owned();
+                let members = strings(entry.get("members")?)?;
+                Some(RailFolder {
+                    id,
+                    name: entry
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    color: entry
+                        .get("color")
+                        .and_then(|color| serde_json::from_value(color.clone()).ok())
+                        .unwrap_or(FolderColor::Accent),
+                    open: entry.get("open") == Some(&Value::Bool(true)),
+                    members,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The user's folders of communities on the rail, written with [`RAIL_ORDER`] in one request.
+pub const RAIL_FOLDERS: AccountPreference<Vec<RailFolder>> = Preference {
+    key: Cow::Borrowed("rail.folders"),
+    fallback: Vec::new,
+    parse: folders,
+    scope: PhantomData,
+};
+
+/// A pane's width as this install keeps it, with the pane's layout version: a width kept under
+/// another version is set aside for the default, so an update that changes a pane enough to
+/// need it resets that pane alone by raising its version.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct PaneWidth {
+    pub version: u32,
+    pub width: f32,
+}
+
+fn pane_width(raw: &Value) -> Option<PaneWidth> {
+    let kept = raw.as_object()?;
+    let version = u32::try_from(kept.get("version")?.as_u64()?).ok()?;
+    let width = kept.get("width")?.as_f64()?;
+    width.is_finite().then_some(PaneWidth {
+        version,
+        width: width as f32,
+    })
+}
+
+/// A pane whose width the reader sets by dragging its edge, as the TypeScript client's
+/// `paneSizes.ts` sizes it, in pixels.
+pub struct PaneSizing {
+    pub preference: DevicePreference<Option<PaneWidth>>,
+    pub version: u32,
+    pub fallback: f32,
+    /// The default width under a coarse pointer, whose larger targets may need more room.
+    pub coarse_fallback: f32,
+    pub min: f32,
+    pub max: f32,
+}
+
+impl PaneSizing {
+    /// `width` within the pane's bounds, in whole pixels.
+    pub fn clamp(&self, width: f32) -> f32 {
+        width.clamp(self.min, self.max).round()
+    }
+
+    /// The width kept for the pane, if one was kept under its version.
+    pub fn kept(&self, preferences: &PreferenceStore) -> Option<f32> {
+        preferences
+            .device(&self.preference)
+            .filter(|kept| kept.version == self.version)
+            .map(|kept| self.clamp(kept.width))
+    }
+
+    /// What keeps `width` for the pane, clamped.
+    pub fn keeping(&self, width: f32) -> Option<PaneWidth> {
+        Some(PaneWidth {
+            version: self.version,
+            width: self.clamp(width),
+        })
+    }
+}
+
+/// The channel list, and the DM list in its place: as roomy as the call bar's row of buttons.
+pub const CHANNEL_LIST: PaneSizing = PaneSizing {
+    preference: Preference {
+        key: Cow::Borrowed("layout.channelList.width"),
+        fallback: || None,
+        parse: |raw| pane_width(raw).map(Some),
+        scope: PhantomData,
+    },
+    version: 1,
+    fallback: 312.,
+    coarse_fallback: 352.,
+    min: 200.,
+    max: 440.,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::MemoryStorage;
+    use serde_json::json;
+
+    fn values(value: Value) -> Map<String, Value> {
+        value.as_object().unwrap().clone()
+    }
+
+    const THEME: AccountPreference<String> = Preference {
+        key: Cow::Borrowed("look.theme"),
+        fallback: || "light".to_owned(),
+        parse: |raw| {
+            raw.as_str()
+                .filter(|theme| ["light", "dark"].contains(theme))
+                .map(str::to_owned)
+        },
+        scope: PhantomData,
+    };
+
+    const VOLUME: DevicePreference<f64> = Preference {
+        key: Cow::Borrowed("voice.volume.bob"),
+        fallback: || 1.,
+        parse: |raw| raw.as_f64().filter(|volume| (0. ..=2.).contains(volume)),
+        scope: PhantomData,
+    };
+
+    #[test]
+    fn device_preferences_are_kept_in_the_installs_storage_across_stores() {
+        let storage = Rc::new(MemoryStorage::default());
+        let first = PreferenceStore::new(storage.clone());
+        assert_eq!(first.device(&VOLUME), 1.);
+        assert_eq!(
+            first.set_device(&VOLUME, &1.75),
+            Some("voice.volume.bob".to_owned())
+        );
+        assert_eq!(first.set_device(&VOLUME, &1.75), None, "nothing changed");
+        assert_eq!(
+            storage.get("aspen.preference.voice.volume.bob").as_deref(),
+            Some("1.75")
+        );
+        let second = PreferenceStore::new(storage);
+        assert_eq!(second.device(&VOLUME), 1.75);
+    }
+
+    #[test]
+    fn what_does_not_parse_reads_as_the_fallback() {
+        let storage = Rc::new(MemoryStorage::default());
+        storage.set("aspen.preference.voice.volume.bob", "not json");
+        assert_eq!(PreferenceStore::new(storage.clone()).device(&VOLUME), 1.);
+        storage.set("aspen.preference.voice.volume.bob", "3");
+        assert_eq!(PreferenceStore::new(storage).device(&VOLUME), 1.);
+    }
+
+    /// A storage that keeps nothing, as a browser refusing web storage: a value still holds for
+    /// the run.
+    struct Refusing;
+
+    impl Storage for Refusing {
+        fn get(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn set(&self, _: &str, _: &str) {}
+        fn remove(&self, _: &str) {}
+    }
+
+    #[test]
+    fn a_device_value_holds_for_the_run_when_storage_keeps_nothing() {
+        let store = PreferenceStore::new(Rc::new(Refusing));
+        store.set_device(&VOLUME, &0.5);
+        assert_eq!(store.device(&VOLUME), 0.5);
+    }
+
+    #[test]
+    fn account_preferences_read_as_the_deployment_answered_and_are_forgotten_at_sign_out() {
+        let mut store = PreferenceStore::new(Rc::new(MemoryStorage::default()));
+        assert!(!store.account_loaded());
+        assert_eq!(store.account(&THEME), "light");
+        let written = "2026-12-14T10:00:00Z".parse().unwrap();
+        let changed = store.replace_account(
+            values(json!({ "look.theme": "dark", "look.other": "x" })),
+            Some(written),
+        );
+        assert_eq!(changed, ["look.other", "look.theme"]);
+        assert!(store.account_loaded());
+        assert_eq!(store.account(&THEME), "dark");
+        assert_eq!(store.updated_at(), Some(written));
+        assert_eq!(store.clear_account(), ["look.other", "look.theme"]);
+        assert_eq!(store.account(&THEME), "light");
+        assert!(!store.account_loaded());
+    }
+
+    #[test]
+    fn answering_with_what_is_held_changes_nothing() {
+        let mut store = PreferenceStore::new(Rc::new(MemoryStorage::default()));
+        let written = "2026-12-14T10:00:00Z".parse().unwrap();
+        store.replace_account(values(json!({ "look.theme": "dark" })), Some(written));
+        let again = store.replace_account(values(json!({ "look.theme": "dark" })), Some(written));
+        assert!(again.is_empty());
+        let removed = store.replace_account(Map::new(), Some(written));
+        assert_eq!(removed, ["look.theme"]);
+    }
+
+    #[test]
+    fn an_announcement_is_read_only_when_it_is_newer_than_what_is_held() {
+        let mut store = PreferenceStore::new(Rc::new(MemoryStorage::default()));
+        let earlier = "2026-12-14T10:00:00Z".parse().unwrap();
+        let later = "2026-12-14T10:00:01Z".parse().unwrap();
+        assert!(store.stale_at(earlier), "nothing read yet");
+        store.replace_account(Map::new(), None);
+        assert!(store.stale_at(earlier), "nothing written when read");
+        store.replace_account(Map::new(), Some(later));
+        assert!(!store.stale_at(earlier));
+        assert!(!store.stale_at(later));
+        assert!(store.stale_at("2026-12-14T10:00:02Z".parse().unwrap()));
+    }
+
+    #[test]
+    fn several_account_values_are_one_patch() {
+        let folder = RailFolder {
+            id: "f".into(),
+            name: String::new(),
+            color: FolderColor::Accent,
+            open: false,
+            members: vec!["a".into(), "b".into()],
+        };
+        let patch = PreferenceStore::patch(&[
+            AccountValue::new(&RAIL_ORDER, &vec!["folder:f".to_owned(), "c".to_owned()]),
+            AccountValue::new(&RAIL_FOLDERS, &vec![folder.clone()]),
+        ]);
+        assert_eq!(
+            Value::Object(patch.clone()),
+            json!({
+                "rail.order": ["folder:f", "c"],
+                "rail.folders": [
+                    { "id": "f", "name": "", "color": "accent", "open": false, "members": ["a", "b"] }
+                ],
+            })
+        );
+        let mut store = PreferenceStore::new(Rc::new(MemoryStorage::default()));
+        store.replace_account(patch, None);
+        assert_eq!(store.account(&RAIL_ORDER), ["folder:f", "c"]);
+        assert_eq!(store.account(&RAIL_FOLDERS), [folder]);
+    }
+
+    #[test]
+    fn rail_folders_read_what_they_know_of_each_folder_and_drop_what_is_not_one() {
+        let read = (RAIL_FOLDERS.parse)(&json!([
+            { "id": "f", "name": "Games", "color": "rose", "open": true, "members": ["a"], "pinned": true },
+            { "id": "g", "color": "tartan", "members": ["b"] },
+            { "id": "h", "members": "not a list" },
+            "not a folder",
+            null,
+        ]));
+        assert_eq!(
+            read,
+            Some(vec![
+                RailFolder {
+                    id: "f".into(),
+                    name: "Games".into(),
+                    color: FolderColor::Rose,
+                    open: true,
+                    members: vec!["a".into()],
+                },
+                RailFolder {
+                    id: "g".into(),
+                    name: String::new(),
+                    color: FolderColor::Accent,
+                    open: false,
+                    members: vec!["b".into()],
+                },
+            ])
+        );
+        assert_eq!((RAIL_FOLDERS.parse)(&json!({ "not": "a list" })), None);
+        assert_eq!((RAIL_ORDER.parse)(&json!(["a", 1])), None);
+    }
+
+    #[test]
+    fn a_pane_width_kept_under_another_version_is_set_aside() {
+        let storage = Rc::new(MemoryStorage::default());
+        let store = PreferenceStore::new(storage.clone());
+        assert_eq!(CHANNEL_LIST.kept(&store), None);
+        store.set_device(&CHANNEL_LIST.preference, &CHANNEL_LIST.keeping(1000.));
+        assert_eq!(
+            storage
+                .get("aspen.preference.layout.channelList.width")
+                .as_deref(),
+            Some(r#"{"version":1,"width":440.0}"#)
+        );
+        assert_eq!(CHANNEL_LIST.kept(&store), Some(440.));
+        storage.set(
+            "aspen.preference.layout.channelList.width",
+            r#"{"version":0,"width":300}"#,
+        );
+        assert_eq!(
+            CHANNEL_LIST.kept(&PreferenceStore::new(storage.clone())),
+            None
+        );
+        storage.set(
+            "aspen.preference.layout.channelList.width",
+            r#"{"version":1,"width":250}"#,
+        );
+        assert_eq!(
+            CHANNEL_LIST.kept(&PreferenceStore::new(storage)),
+            Some(250.)
+        );
+    }
+
+    /// The keys and tints are the TypeScript client's, read from its source.
+    #[test]
+    fn the_rail_preferences_are_the_typescript_clients() {
+        let source = include_str!("../../../packages/protocol/src/preferences.ts");
+        let names: Vec<String> = FolderColor::ALL
+            .iter()
+            .map(|color| {
+                serde_json::to_value(color)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        let declaration = format!(
+            "export const FOLDER_COLORS = [{}] as const;",
+            names
+                .iter()
+                .map(|name| format!("\"{name}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        assert!(
+            source.lines().any(|line| line == declaration),
+            "preferences.ts no longer declares {declaration}"
+        );
+        for preference in [&RAIL_ORDER.key, &RAIL_FOLDERS.key] {
+            assert!(source.contains(&format!("  key: \"{preference}\",\n  scope: \"account\",")));
+        }
+        assert!(source.contains(&format!("const STORAGE_PREFIX = \"{STORAGE_PREFIX}\";")));
+    }
+
+    /// The channel list's sizing is the TypeScript client's, read from its source.
+    #[test]
+    fn the_channel_lists_sizing_is_the_typescript_clients() {
+        let source = include_str!("../../../packages/app/src/features/layout/paneSizes.ts");
+        let declaration = format!(
+            "export const CHANNEL_LIST = paneSizing(\"channelList\", {}, {{",
+            CHANNEL_LIST.version
+        );
+        let at = source
+            .find(&declaration)
+            .unwrap_or_else(|| panic!("paneSizes.ts no longer declares {declaration}"));
+        let rest = &source[at..];
+        let end = rest.find("});").unwrap();
+        let body = &rest[..end];
+        assert!(body.contains(&format!("min: {},", CHANNEL_LIST.min)));
+        assert!(body.contains(&format!("max: {},", CHANNEL_LIST.max)));
+        assert!(body.contains("...CALL_BAR_WIDTH"));
+        assert!(source.contains(&format!(
+            "const CALL_BAR_WIDTH = {{ fallback: {}, coarseFallback: {} }};",
+            CHANNEL_LIST.fallback, CHANNEL_LIST.coarse_fallback
+        )));
+        assert!(source.contains("key: `layout.${key}.width`,"));
+        let key = CHANNEL_LIST.preference.key.as_ref();
+        assert_eq!(key, "layout.channelList.width");
+    }
+}
