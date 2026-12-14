@@ -1,7 +1,6 @@
 //! Background jobs as the dashboard and the terminal name them: what kind of work each is, and
 //! how soon it must be done (`app::jobs`).
 
-use diesel::{AsExpression, FromSqlRow};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -75,12 +74,14 @@ impl JobClass {
     Deserialize,
     ToSchema,
     JsonSchema,
-    FromSqlRow,
-    AsExpression,
     strum::VariantArray,
 )]
 #[serde(rename_all = "camelCase")]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum JobKind {
     /// Deleting the messages a ban's deletion window covers.
     DeleteMessagesBy,
@@ -170,6 +171,7 @@ pub enum JobKind {
 }
 
 crate::wire_name_traits!(JobKind);
+#[cfg(feature = "database")]
 crate::text_sql_traits!(JobKind);
 
 impl JobKind {

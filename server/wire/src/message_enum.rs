@@ -1153,6 +1153,33 @@ mod tests {
     use super::request::{CommunityUpdateRequest, MessageCreateRequest};
     use super::server_event::{CommunityEvent, MessageEvent, ReactEvent, ServerEvent};
 
+    /// `ServerEventKind` names each kind as its `serverEvent` tag, which the event's schema
+    /// says serde writes, so a kind read from a header or a tag parses as the event's own.
+    #[test]
+    fn every_kind_is_named_as_its_tag() {
+        use super::server_event::ServerEventKind;
+        use strum::VariantArray as _;
+        let schema = serde_json::to_value(schemars::schema_for!(ServerEvent)).unwrap();
+        let tags: std::collections::BTreeSet<&str> = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|variant| {
+                variant["properties"]["serverEvent"]["const"]
+                    .as_str()
+                    .unwrap()
+            })
+            .collect();
+        let kinds: std::collections::BTreeSet<&str> = ServerEventKind::VARIANTS
+            .iter()
+            .map(|&kind| kind.into())
+            .collect();
+        assert_eq!(kinds, tags);
+        for &kind in ServerEventKind::VARIANTS {
+            assert_eq!(<&str>::from(kind).parse::<ServerEventKind>(), Ok(kind));
+        }
+    }
+
     /// Events are internally tagged twice: `serverEvent` names the entity, `type` names the
     /// operation, and the record's own fields sit beside them at the top level.
     #[test]

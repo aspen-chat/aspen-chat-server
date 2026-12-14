@@ -66,7 +66,7 @@ metrics = "0.24"
 aspen_previews = { version = "0.1.0", path = "../previews" }
 aspen_schema = { version = "0.1.0", path = "../schema" }
 aspen_locale = { version = "0.1.0", path = "../locale" }
-aspen_wire = { version = "0.1.0", path = "../wire" }
+aspen_wire = { version = "0.1.0", path = "../wire", features = ["database"] }
 aspen_plugin_runtime = { version = "0.1.0", path = "../plugin_runtime" }
 aspen_outbound = { version = "0.1.0", path = "../outbound" }
 aspen_database = { version = "0.1.0", path = "../database" }

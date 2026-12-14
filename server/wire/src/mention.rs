@@ -1,27 +1,17 @@
 //! Who a message tags.
 
 use crate::{RoleId, UserId};
-use diesel::sql_types::Jsonb;
-use diesel::{AsExpression, FromSqlRow};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// Who a message tags, as far as its author was allowed to: these are the tags that count.
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    ToSchema,
-    JsonSchema,
-    FromSqlRow,
-    AsExpression,
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Jsonb)
 )]
-#[diesel(sql_type = Jsonb)]
 #[serde(rename_all = "camelCase")]
 pub struct Mentions {
     /// Members tagged by name, in the order first tagged.
@@ -38,4 +28,5 @@ impl Mentions {
     }
 }
 
+#[cfg(feature = "database")]
 crate::jsonb_sql_traits!(Mentions);

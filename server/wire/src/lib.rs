@@ -1,6 +1,8 @@
 //! What the API server and its clients exchange, as `message_gen` makes it from
 //! `message_enum`: the records, the request bodies, and the server events, with the IDs and the
-//! types the records hold, and how each is stored in the database.
+//! types the records hold, and, with the `database` feature, how each is stored in the database.
+//! Without it the crate needs no database library, so a client of the API (`voice_client`,
+//! `aspen_bench`) decodes the same types the server writes.
 
 // `message_gen` names what it needs from this crate as `::aspen_wire::…`, which then resolves
 // here as it does in every crate that uses its attributes.
@@ -8,16 +10,20 @@ extern crate self as aspen_wire;
 
 // The catalogue `t!` reads, which `aspen_locale` holds.
 use aspen_locale::{_rust_i18n_try_translate, t};
-use diesel::deserialize::FromSql;
-use diesel::pg::sql_types::Uuid as PgUuid;
-use diesel::pg::{Pg, PgValue};
-use diesel::serialize::ToSql;
-use diesel::sql_types::Uuid as DieselUuid;
-use diesel::{AsExpression, FromSqlRow, QueryId};
+#[cfg(feature = "database")]
+use diesel::{
+    deserialize::FromSql,
+    pg::sql_types::Uuid as PgUuid,
+    pg::{Pg, PgValue},
+    serialize::ToSql,
+    sql_types::Uuid as DieselUuid,
+};
 use heck::ToKebabCase;
 use serde::{Deserialize, Deserializer, Serialize};
+#[cfg(feature = "database")]
 use std::error::Error as StdError;
 use std::fmt::{Display, Formatter};
+#[cfg(feature = "database")]
 use std::result::Result as StdResult;
 
 /// Every REST route and the event stream live under this prefix. Bumping the version means a
@@ -168,14 +174,15 @@ macro_rules! id_type {
             Deserialize,
             Serialize,
             Hash,
-            FromSqlRow,
-            QueryId,
-            AsExpression,
             utoipa::ToSchema,
             schemars::JsonSchema,
         )]
         #[serde(transparent)]
-        #[diesel(sql_type = PgUuid)]
+        #[cfg_attr(
+                            feature = "database",
+                            derive(diesel::FromSqlRow, diesel::QueryId, diesel::AsExpression),
+                            diesel(sql_type = PgUuid)
+                        )]
         pub struct $type_name(pub uuid::Uuid);
 
         // A new ID is a fresh one, never a default.
@@ -198,12 +205,14 @@ macro_rules! id_type {
             }
         }
 
+        #[cfg(feature = "database")]
         impl FromSql<DieselUuid, Pg> for $type_name {
             fn from_sql(v: PgValue) -> StdResult<Self, Box<dyn StdError + Send + Sync + 'static>> {
                 uuid::Uuid::from_sql(v).map(|u| $type_name(u))
             }
         }
 
+        #[cfg(feature = "database")]
         impl ToSql<DieselUuid, Pg> for $type_name {
             fn to_sql<'b>(
                 &'b self,

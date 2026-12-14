@@ -12,6 +12,14 @@ community's permissions attached to the event.
 | `Aspen-Requires` | Events that need a community permission besides membership                                              | The permission.                                                                            |
 | `Aspen-Creator`  | With `Aspen-Requires`                                                                                   | One member who receives the event anyway.                                                  |
 | `Aspen-Event-Id` | Every copy of an event about a user                                                                     | See [Publishing](publishing.md#events-about-a-user).                                       |
+| `Aspen-Event`    | Every event                                                                                             | Nothing: it names the event's kind, its `serverEvent` tag (below).                         |
+
+`publish_event` sets `Aspen-Event` from the event's `ServerEventKind`, which `message_gen` generates
+with `ServerEvent` and `aspen_wire`'s tests hold to the `serverEvent` tags serde writes. The feed
+reads the kind (`events::kind_in`), from the header or, for an event without one as an older server
+publishes, from the payload's tag read whole (`events::kind_of`), never by searching its text, which
+may carry JSON of a plugin's making. It matches the kind by name and parses further only the kinds
+it reads (a membership, a DM, a change to the model, an end of the stream).
 
 A header that restricts who receives an event (`Aspen-Channel`, `Aspen-Category`, `Aspen-Requires`)
 and that this server cannot read, such as a permission a newer server on the same stream names, is
@@ -25,11 +33,13 @@ The dispatcher holds an `app::visibility::CommunityModel` of each community a lo
 reads.
 
 - It holds the owner, role permissions, each channel's category, and the overrides.
-- It is loaded with the first connection that needs it.
+- It is loaded with the first connection that needs it; a connection registering while it is held
+  loads none.
 - The dispatcher applies the events that change it, in stream order.
 - It attaches the model as it then stands to each of the community's events.
 - A shard decides each reader's view from that model and the roles the reader holds. It follows
-  those roles from the reader's own `userCommunity` events.
+  those roles from the reader's own `userCommunity` events, and keeps each reader's sorted
+  (`HeldRoles`), so readers holding the same roles share one decision for each event.
 
 ## Events that change who may view a channel
 

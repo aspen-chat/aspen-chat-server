@@ -7,11 +7,11 @@ description = "What the API server and its clients exchange: the message_gen rec
 
 [dependencies]
 aspen_locale = { version = "0.1.0", path = "../locale" }
-aspen_schema = { version = "0.1.0", path = "../schema" }
+aspen_schema = { version = "0.1.0", path = "../schema", optional = true }
 bitflags = "2.13.2"
 clap = { version = "4.5.37", optional = true }
 chrono = { version = "0.4.41", features = ["serde"] }
-diesel = { version = "2.2.10", features = ["uuid", "chrono", "postgres", "serde_json"] }
+diesel = { version = "2.2.10", features = ["uuid", "chrono", "postgres", "serde_json"], optional = true }
 heck = "0.5.0"
 message_gen = { path = "../../message_gen" }
 rust-i18n = "3.1.5"
@@ -27,3 +27,6 @@ uuid = { version = "1.16.0", features = ["serde", "v7"] }
 [features]
 # `clap::ValueEnum` for the names the terminal takes, as the operator commands do.
 clap = ["dep:clap"]
+# Diesel's traits for storing the types in PostgreSQL, which the server needs and a client of
+# the API does not.
+database = ["dep:diesel", "dep:aspen_schema"]

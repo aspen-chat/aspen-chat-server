@@ -4,7 +4,6 @@
 //! `aspen_federation_core::policy` re-export each from where they use it, and add what needs
 //! their state: the gates' policy, the plugins, this build's version.
 
-use diesel::{AsExpression, FromSqlRow};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -14,23 +13,14 @@ use utoipa::ToSchema;
 /// A deployment's name: a DNS name of at least two labels, in lowercase, with `:port` when it
 /// is served on a port other than 443. It is never an IP address, since a deployment's
 /// certificate and identity belong to a name.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    ToSchema,
-    FromSqlRow,
-    AsExpression,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
 #[serde(try_from = "String", into = "String")]
 #[schema(value_type = String, example = "chat.example.org")]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub struct Domain(String);
 
 #[derive(Debug, thiserror::Error)]
@@ -147,6 +137,7 @@ impl From<Domain> for String {
     }
 }
 
+#[cfg(feature = "database")]
 crate::text_sql_traits!(Domain);
 
 impl JsonSchema for Domain {
@@ -165,21 +156,13 @@ impl JsonSchema for Domain {
 }
 
 /// How a deployment came to be known.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    ToSchema,
-    JsonSchema,
-    FromSqlRow,
-    AsExpression,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum Origin {
     /// Added from the Administration Dashboard.
     Administrator,
@@ -190,6 +173,7 @@ pub enum Origin {
 }
 
 crate::wire_name_traits!(Origin);
+#[cfg(feature = "database")]
 crate::text_sql_traits!(Origin);
 
 /// The protocol version this deployment speaks, the newest it knows.
@@ -299,11 +283,13 @@ pub enum ListKind {
     ToSchema,
     JsonSchema,
     strum::VariantArray,
-    FromSqlRow,
-    AsExpression,
 )]
 #[serde(rename_all = "camelCase")]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum FederationList {
     UsersEmigrationAllow,
     UsersEmigrationBlock,
@@ -320,6 +306,7 @@ pub enum FederationList {
 }
 
 crate::wire_name_traits!(FederationList);
+#[cfg(feature = "database")]
 crate::text_sql_traits!(FederationList);
 
 impl FederationList {
@@ -354,7 +341,7 @@ impl FederationList {
 }
 
 /// Who may cross between this deployment and another, as the gates and its lists decide now.
-#[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Admission {
     /// This deployment's users may use it.

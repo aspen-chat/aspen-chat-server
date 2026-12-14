@@ -63,8 +63,8 @@
 
 use crate::context::GlobalServerContext;
 use crate::events::{
-    CATEGORY_HEADER, CHANNEL_HEADER, CREATOR_HEADER, REQUIRES_HEADER, SubjectOwner, memberships,
-    subject_owner,
+    CATEGORY_HEADER, CHANNEL_HEADER, CREATOR_HEADER, EVENT_HEADER, REQUIRES_HEADER, SubjectOwner,
+    kind_in, memberships, subject_owner,
 };
 use crate::mana::live::MANA_SUBJECT;
 use crate::permissions::{Permission, Permissions};
@@ -72,14 +72,16 @@ use crate::typing::{Audience, EphemeralEvent, Relay, TYPING_SUBJECT};
 use crate::visibility::{CommunityModel, ModelChange, member_roles};
 use crate::{ASPEN_NATS_STREAM_NAME, CategoryId, ChannelId, CommunityId, RoleId, UserId};
 use aspen_bus::{Bus, Ordered, Start};
+use aspen_wire::message_enum::server_event::{
+    ChannelEvent, ServerEvent, ServerEventKind, UserCommunityEvent,
+};
 use chrono::{DateTime, Utc};
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use futures_util::StreamExt;
-use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -133,7 +135,7 @@ pub struct FeedEvent {
     /// and whether it was joined.
     membership: Option<(CommunityId, bool)>,
     /// On a user's own subject, the roles they now hold in a community besides everyone's.
-    roles: Option<(CommunityId, Vec<RoleId>)>,
+    roles: Option<(CommunityId, HeldRoles)>,
     /// On a user's own subject, whether they now moderate the deployment, and so view every
     /// channel of the communities they read.
     moderator: Option<bool>,
@@ -302,7 +304,7 @@ pub enum StreamEnd {
 }
 
 /// The sign-ins a `signInsEnded` event ends, by `app::login::sign_in_id`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct EndedSignIns {
     /// The one sign-in that ended; without it, every one but `kept` did.
     ended: Option<String>,
@@ -396,6 +398,9 @@ pub struct EventFeed {
     /// registration reads from the database after looking here, it reads after everything up
     /// to this was published (`Register::read_after`).
     seen: Arc<AtomicU64>,
+    /// The communities the dispatcher holds models of, whose models a registration need not
+    /// load.
+    held: Held,
     queue_size: usize,
     /// How many streams each user and each client address hold open here, against the caps.
     pub caps: StreamCaps,
@@ -491,7 +496,7 @@ struct Register {
     user: UserId,
     sign_in: SignIn,
     communities: Vec<CommunityId>,
-    roles: HashMap<CommunityId, Vec<RoleId>>,
+    roles: HashMap<CommunityId, HeldRoles>,
     moderator: bool,
     /// The DM partners whose profiles the connection follows, as the database had them.
     following: Following,
@@ -557,6 +562,7 @@ impl EventFeed {
             unregister,
             next_id: Arc::new(AtomicU64::new(0)),
             seen: Arc::new(AtomicU64::new(0)),
+            held: Held::default(),
             queue_size: 1,
             caps: StreamCaps::new(&Default::default()),
         }
@@ -583,6 +589,7 @@ impl EventFeed {
             .collect();
         let held: Arc<[mpsc::Sender<ShardCommand>]> = shards.clone().into();
         let seen = Arc::new(AtomicU64::new(0));
+        let models_held = Held::default();
         tokio::spawn(dispatch(
             bus,
             shards,
@@ -590,6 +597,7 @@ impl EventFeed {
             registrations_rx,
             unregister_rx,
             seen.clone(),
+            models_held.clone(),
         ));
         Self {
             registrations,
@@ -597,6 +605,7 @@ impl EventFeed {
             unregister,
             next_id: Arc::new(AtomicU64::new(0)),
             seen,
+            held: models_held,
             // A catch-up and the `CaughtUp` after it are queued together before the connection
             // reads anything.
             queue_size: queue_size.max(2),
@@ -627,7 +636,7 @@ impl EventFeed {
 /// they follow.
 struct Read {
     communities: Vec<CommunityId>,
-    roles: HashMap<CommunityId, Vec<RoleId>>,
+    roles: HashMap<CommunityId, HeldRoles>,
     models: HashMap<CommunityId, CommunityModel>,
     moderator: bool,
     following: Following,
@@ -635,12 +644,20 @@ struct Read {
 
 impl Read {
     /// Reads it on a connection that goes back to the pool before the dispatcher is waited
-    /// on, so a crowd of reconnections waiting their turn holds none.
+    /// on, so a crowd of reconnections waiting their turn holds none. Only the models the
+    /// dispatcher lacks are read: a model it lets go of before the registration reaches it is
+    /// asked for again (`Outcome::Load`).
     async fn of(state: &GlobalServerContext, user: UserId) -> crate::Result<Read> {
         let mut conn = state.connection_pool.get().await?;
         let communities = memberships(conn.as_mut(), user).await?;
-        let roles = member_roles(conn.as_mut(), user, &communities).await?;
-        let models = CommunityModel::load(conn.as_mut(), &communities).await?;
+        let roles = member_roles(conn.as_mut(), user, &communities)
+            .await?
+            .into_iter()
+            .map(|(community, roles)| (community, roles.into()))
+            .collect();
+        let models =
+            CommunityModel::load(conn.as_mut(), &state.event_feed.held.lacking(&communities))
+                .await?;
         let moderator = crate::deployment::is_moderator(conn.as_mut(), user).await?;
         let cap = state.config.limits.max_followed_dm_partners;
         let mut following = Following::new(cap);
@@ -720,14 +737,14 @@ pub async fn subscribe(
             }
             Outcome::Load(missing) => {
                 // The dispatcher let go of the models it was handed that no other connection
-                // reads, so the next attempt brings every one it may lack, not the missing
-                // alone.
+                // reads, so the next attempt brings every one it lacks, not the missing alone.
                 let mut wanted = read.communities.clone();
                 wanted.extend(
                     missing
                         .into_iter()
                         .filter(|c| !read.communities.contains(c)),
                 );
+                let wanted = feed.held.lacking(&wanted);
                 let mut conn = state
                     .connection_pool
                     .get()
@@ -896,97 +913,6 @@ async fn recent_dms(
     Ok(grouped)
 }
 
-/// What an event on a user's own subject says of a DM of theirs, read without parsing the rest
-/// of it: a DM or group DM made, or one whose people changed, with its people as it leaves them.
-fn own_dm_change(payload: &str) -> Option<DmChange> {
-    if !payload.contains("\"recipients\"") {
-        return None;
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Glance {
-        server_event: String,
-        #[serde(rename = "type")]
-        kind: String,
-        id: Option<ChannelId>,
-        ty: Option<crate::channel::ChannelType>,
-        recipients: Option<Vec<UserId>>,
-    }
-    let glance: Glance = serde_json::from_str(payload).ok()?;
-    if glance.server_event != "channel" {
-        return None;
-    }
-    use crate::channel::ChannelType;
-    match (glance.kind.as_str(), glance.ty) {
-        ("create", Some(ChannelType::Dm | ChannelType::GroupDm)) | ("update", None) => {
-            Some(DmChange {
-                channel: glance.id?,
-                recipients: glance.recipients?,
-            })
-        }
-        _ => None,
-    }
-}
-
-/// What an event on `user`'s own subject changes about their memberships, read without parsing
-/// the rest of it: a membership made or ended (the community, and whether it was joined), and
-/// the roles they now hold in it besides everyone's.
-#[allow(clippy::type_complexity)]
-fn own_membership(
-    payload: &str,
-    user: UserId,
-) -> (
-    Option<(CommunityId, bool)>,
-    Option<(CommunityId, Vec<RoleId>)>,
-) {
-    if !payload.contains("\"userCommunity\"") {
-        return (None, None);
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Glance {
-        server_event: String,
-        #[serde(rename = "type")]
-        kind: Option<String>,
-        user: Option<UserId>,
-        community: Option<CommunityId>,
-        roles: Option<Vec<RoleId>>,
-    }
-    let Ok(glance) = serde_json::from_str::<Glance>(payload) else {
-        return (None, None);
-    };
-    if glance.server_event != "userCommunity" || glance.user != Some(user) {
-        return (None, None);
-    }
-    let Some(community) = glance.community else {
-        return (None, None);
-    };
-    let membership = match glance.kind.as_deref() {
-        Some("create") => Some((community, true)),
-        Some("delete") => Some((community, false)),
-        _ => None,
-    };
-    (membership, glance.roles.map(|roles| (community, roles)))
-}
-
-/// Whether an event on a user's own subject says they now moderate the deployment, or no
-/// longer do, parsed only for an event of that kind.
-fn moderation_change(kind: Option<&str>, payload: &str) -> Option<bool> {
-    if kind != Some("deploymentAccessChanged") {
-        return None;
-    }
-    #[derive(Deserialize)]
-    struct Glance {
-        permissions: Vec<crate::deployment::DeploymentPermission>,
-    }
-    let glance: Glance = serde_json::from_str(payload).ok()?;
-    Some(
-        glance
-            .permissions
-            .contains(&crate::deployment::DeploymentPermission::ModerateCommunities),
-    )
-}
-
 /// Whether `event`, of a community's, may reach `user` holding `roles` there: they hold the
 /// permission it requires, if any, or made what it is about; and it names no channel, or they
 /// may view the one it names, by `model` or, for an event that changes who may, by the model
@@ -998,7 +924,7 @@ fn may_read(
     event: &FeedEvent,
     model: Option<&CommunityModel>,
     user: UserId,
-    roles: Option<&Vec<RoleId>>,
+    roles: Option<&HeldRoles>,
     moderator: bool,
 ) -> bool {
     if moderator {
@@ -1010,8 +936,7 @@ fn may_read(
     if event.requires.is_none() && event.channel.is_none() && event.category.is_none() {
         return true;
     }
-    let none = Vec::new();
-    let roles = roles.unwrap_or(&none);
+    let roles = roles.map_or(&[][..], |roles| &roles.0);
     let Some(model) = model else {
         return false;
     };
@@ -1081,6 +1006,12 @@ impl Retained {
     /// what is held from now.
     fn vouch_since(&mut self, since: Instant) {
         self.holds_since = self.holds_since.min(since);
+    }
+
+    /// How far back from `now` every event published is held, at most `MAX_EVENT_AGE`.
+    fn coverage(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.holds_since)
+            .min(MAX_EVENT_AGE)
     }
 
     /// When the retained window begins, if that is later than `MAX_EVENT_AGE` before `now`: a
@@ -1461,12 +1392,26 @@ fn catch_up(
     Ok((events, caught_up, complete))
 }
 
+/// The roles a member holds in a community besides everyone's, sorted and without repeats, so
+/// that readers holding the same roles in any order share one decision in `Routes::route`,
+/// which borrows them as its key.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct HeldRoles(Vec<RoleId>);
+
+impl From<Vec<RoleId>> for HeldRoles {
+    fn from(mut roles: Vec<RoleId>) -> Self {
+        roles.sort_unstable();
+        roles.dedup();
+        HeldRoles(roles)
+    }
+}
+
 /// What a connection reads: its user's communities, the roles they hold in each besides
 /// everyone's, whether they moderate the deployment, and whose profiles it follows.
 #[derive(Clone)]
 struct Reading {
     communities: HashSet<CommunityId>,
-    roles: HashMap<CommunityId, Vec<RoleId>>,
+    roles: HashMap<CommunityId, HeldRoles>,
     moderator: bool,
     following: Following,
 }
@@ -1474,7 +1419,7 @@ struct Reading {
 /// Applies what an event on the user's own subject changes about their memberships and roles.
 fn apply_membership(
     reading: &mut HashSet<CommunityId>,
-    roles: &mut HashMap<CommunityId, Vec<RoleId>>,
+    roles: &mut HashMap<CommunityId, HeldRoles>,
     event: &FeedEvent,
 ) {
     match event.membership {
@@ -1497,7 +1442,7 @@ struct Connection {
     sign_in: SignIn,
     communities: HashSet<CommunityId>,
     /// The roles the user holds in each community besides everyone's.
-    roles: HashMap<CommunityId, Vec<RoleId>>,
+    roles: HashMap<CommunityId, HeldRoles>,
     /// Whether the user moderates the deployment.
     moderator: bool,
     /// The DM partners whose profile events it receives.
@@ -1597,7 +1542,7 @@ impl Routes {
         let readers = readers.clone();
         // Readers holding the same roles see the same; each set is decided once, apart from the
         // one who made what the event is about.
-        let mut decided: HashMap<(bool, bool, Vec<RoleId>), bool> = HashMap::new();
+        let mut decided: HashMap<(bool, bool, &[RoleId]), bool> = HashMap::new();
         let mut slow = Vec::new();
         for id in &readers {
             let Some(connection) = self.connections.get(id) else {
@@ -1625,13 +1570,10 @@ impl Routes {
             {
                 let model = event.access.get().map(Arc::as_ref);
                 let roles = connection.roles.get(&community);
-                // Sorted, so the same roles held in another order share a decision.
-                let mut held = roles.cloned().unwrap_or_default();
-                held.sort_unstable();
                 let key = (
                     connection.moderator || model.is_some_and(|m| m.is_owner(connection.user)),
                     event.creator == Some(connection.user),
-                    held,
+                    roles.map_or(&[][..], |roles| &roles.0),
                 );
                 let visible = *decided.entry(key).or_insert_with(|| {
                     may_read(event, model, connection.user, roles, connection.moderator)
@@ -1894,25 +1836,12 @@ async fn reopen(bus: &Bus, start: Start) -> (Ordered, u64) {
     }
 }
 
-/// An event's kind: its payload's own `serverEvent`, at the top. Searching the text for the tag
-/// would not do, since an event may carry JSON of someone else's making (a plugin event's
-/// `payload`) with any tag inside it, and the kinds read here end streams.
-fn server_event_of(payload: &str) -> Option<String> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Tag {
-        server_event: String,
-    }
-    serde_json::from_str::<Tag>(payload)
-        .ok()
-        .map(|tag| tag.server_event)
-}
-
 /// What an event's payload tells the feed itself, by whose subject it is on: each field is
 /// the [`FeedEvent`] field of its name.
+#[derive(Default)]
 struct Glanced {
     membership: Option<(CommunityId, bool)>,
-    roles: Option<(CommunityId, Vec<RoleId>)>,
+    roles: Option<(CommunityId, HeldRoles)>,
     moderator: Option<bool>,
     dm: Option<DmChange>,
     change: Option<ModelChange>,
@@ -1924,74 +1853,194 @@ struct Glanced {
 }
 
 impl Glanced {
-    /// Reads `payload`, a serialized `ServerEvent` published on `owner`'s subject. The tags
-    /// and fields it looks for are the wire's names, which the tests hold it to by reading
-    /// serialized events.
-    fn read(owner: SubjectOwner, payload: &str) -> Glanced {
-        let kind = server_event_of(payload);
-        let kind = kind.as_deref();
-        let (membership, roles, moderator, dm, change) = match owner {
-            SubjectOwner::User(user) => {
-                let (membership, roles) = own_membership(payload, user);
-                (
-                    membership,
-                    roles,
-                    moderation_change(kind, payload),
-                    own_dm_change(payload),
-                    None,
-                )
+    /// Reads `payload`, a serialized `ServerEvent` of the kind `kind` (`events::kind_in`)
+    /// published on `owner`'s subject. Each kind is decided by name, and only those that tell
+    /// the feed more than their kind are decoded, each as its own entity's events. One this
+    /// build cannot decode, as a newer server may publish, tells it nothing more.
+    fn read(owner: SubjectOwner, kind: Option<ServerEventKind>, payload: &str) -> Glanced {
+        let Some(kind) = kind else {
+            return Glanced::default();
+        };
+        match owner {
+            SubjectOwner::Community(_) => Glanced {
+                change: ModelChange::read(kind, payload),
+                resync: kind == ServerEventKind::CommunityResync,
+                ..Glanced::default()
+            },
+            SubjectOwner::User(user) => Glanced::own(user, kind, payload).unwrap_or_default(),
+            // A resync of a user is announced on their own subject, not their profile's, and
+            // nothing a profile subject carries changes what a connection reads.
+            SubjectOwner::Profile(_) => Glanced::default(),
+        }
+    }
+
+    /// What an event on `user`'s own subject tells the feed: a membership of theirs made or
+    /// ended and the roles they now hold there, a DM of theirs made or whose people changed,
+    /// whether they now moderate the deployment, an end of their sign-ins or a ban, a change to
+    /// their email account, and a resync of them.
+    fn own(user: UserId, kind: ServerEventKind, payload: &str) -> Option<Glanced> {
+        use crate::deployment::DeploymentPermission;
+        use ServerEventKind as K;
+        let none = Glanced::default();
+        // A kind with no events of its own type is decoded whole, as the variant it names.
+        let whole = || serde_json::from_str::<ServerEvent>(payload).ok();
+        Some(match kind {
+            K::UserCommunity => Glanced::membership(user, serde_json::from_str(payload).ok()?),
+            K::Channel => Glanced::dm(serde_json::from_str(payload).ok()?),
+            K::DeploymentAccessChanged => {
+                let ServerEvent::DeploymentAccessChanged { permissions } = whole()? else {
+                    return None;
+                };
+                Glanced {
+                    moderator: Some(
+                        permissions.contains(&DeploymentPermission::ModerateCommunities),
+                    ),
+                    ..none
+                }
             }
-            SubjectOwner::Profile(_) => (None, None, None, None, None),
-            SubjectOwner::Community(_) => (None, None, None, None, ModelChange::read(payload)),
-        };
-        let own = matches!(owner, SubjectOwner::User(_));
-        let sign_ins = (own && kind == Some("signInsEnded"))
-            .then(|| serde_json::from_str::<EndedSignIns>(payload).ok())
-            .flatten();
-        let ends_at = (own && matches!(kind, Some("signInsEnded" | "accountBanned")))
-            .then(|| {
-                #[derive(Deserialize)]
-                struct Ending {
-                    at: Option<DateTime<Utc>>,
+            K::SignInsEnded => {
+                let ServerEvent::SignInsEnded { ended, kept, at } = whole()? else {
+                    return None;
+                };
+                Glanced {
+                    ends: Some(StreamEnd::SignedOut),
+                    sign_ins: Some(EndedSignIns { ended, kept }),
+                    ends_at: Some(at),
+                    ..none
                 }
-                serde_json::from_str::<Ending>(payload).ok()
-            })
-            .flatten()
-            .and_then(|ending| ending.at);
-        let ends = if own && kind == Some("accountBanned") {
-            Some(StreamEnd::Banned)
-        } else if sign_ins.is_some() {
-            Some(StreamEnd::SignedOut)
-        } else {
-            None
-        };
-        let resync = match owner {
-            SubjectOwner::Community(_) => kind == Some("communityResync"),
-            SubjectOwner::User(_) => kind == Some("userResync"),
-            // A resync of a user is announced on their own subject, not their profile's.
-            SubjectOwner::Profile(_) => false,
-        };
-        let email_unverified = (own && kind == Some("emailAccountChanged"))
-            .then(|| {
-                #[derive(Deserialize)]
-                struct Changed {
-                    unverified: bool,
+            }
+            K::AccountBanned => {
+                let ServerEvent::AccountBanned { at, .. } = whole()? else {
+                    return None;
+                };
+                Glanced {
+                    ends: Some(StreamEnd::Banned),
+                    ends_at: Some(at),
+                    ..none
                 }
-                serde_json::from_str::<Changed>(payload).ok()
-            })
-            .flatten()
-            .map(|changed| changed.unverified);
+            }
+            K::EmailAccountChanged => {
+                let ServerEvent::EmailAccountChanged { unverified, .. } = whole()? else {
+                    return None;
+                };
+                Glanced {
+                    email_unverified: Some(unverified),
+                    ..none
+                }
+            }
+            K::UserResync => Glanced {
+                resync: true,
+                ..none
+            },
+            // What tells the feed nothing beyond its kind; a community's resync is on its own
+            // subject.
+            K::CommunityResync
+            | K::User
+            | K::UserPreferencesChanged
+            | K::SecurityChanged
+            | K::ChannelRead
+            | K::ChannelMarkedUnread
+            | K::AttachmentPreviewed
+            | K::AttachmentChanged
+            | K::HeldMessagePosted
+            | K::HeldMessageFailed
+            | K::HeldMessageCancelled
+            | K::HeldMessageChanged
+            | K::ScheduledMessageChanged
+            | K::BulkBanChanged
+            | K::ReportsChanged
+            | K::CategoryCollapseChanged
+            | K::BotCommandsChanged
+            | K::BotCommandInvoked
+            | K::UserBlockChanged
+            | K::ForeignDmJoined
+            | K::ChannelMuteChanged
+            | K::CategoryMuteChanged
+            | K::PresenceOverrideChanged
+            | K::NotificationSettingChanged
+            | K::SavedMessageChanged
+            | K::ThreadFollowChanged
+            | K::PollVotesChanged
+            | K::ForeignDeploymentsChanged
+            | K::Message
+            | K::Poll
+            | K::Pin
+            | K::React
+            | K::Category
+            | K::Community
+            | K::CustomEmoji
+            | K::Role
+            | K::ChannelOverride
+            | K::CategoryOverride
+            | K::VoiceSession
+            | K::VoiceParticipant
+            | K::VoiceRing
+            | K::VoiceSessionEnded
+            | K::VoiceSpeaking
+            | K::CommunityBan
+            | K::VoiceMute
+            | K::MessageAnnotation
+            | K::UserAnnotation
+            | K::CommunityPlugin
+            | K::PluginNotice
+            | K::PluginEvent
+            | K::Invite => none,
+        })
+    }
+
+    /// What a membership event on `user`'s own subject tells the feed: one of theirs made or
+    /// ended, and the roles they now hold there.
+    fn membership(user: UserId, event: UserCommunityEvent) -> Glanced {
+        let none = Glanced::default();
+        match event {
+            UserCommunityEvent::Create(membership) if membership.user == user => Glanced {
+                membership: Some((membership.community, true)),
+                roles: Some((membership.community, membership.roles.into())),
+                ..none
+            },
+            UserCommunityEvent::Update {
+                community,
+                user: member,
+                roles,
+                ..
+            } if member == user => Glanced {
+                roles: roles.map(|roles| (community, roles.into())),
+                ..none
+            },
+            UserCommunityEvent::Delete {
+                community,
+                user: member,
+            } if member == user => Glanced {
+                membership: Some((community, false)),
+                ..none
+            },
+            // Someone else's membership, as a community's subject carries it.
+            UserCommunityEvent::Create(_)
+            | UserCommunityEvent::Update { .. }
+            | UserCommunityEvent::Delete { .. } => none,
+        }
+    }
+
+    /// What a channel event on a user's own subject tells the feed: a DM of theirs made, or
+    /// whose people changed.
+    fn dm(event: ChannelEvent) -> Glanced {
+        use crate::channel::ChannelType;
+        let dm = match event {
+            ChannelEvent::Create(channel) => {
+                matches!(channel.ty, ChannelType::Dm | ChannelType::GroupDm).then_some(DmChange {
+                    channel: channel.id,
+                    recipients: channel.recipients,
+                })
+            }
+            ChannelEvent::Update { id, recipients, .. } => recipients.map(|recipients| DmChange {
+                channel: id,
+                recipients,
+            }),
+            ChannelEvent::Delete { .. } => None,
+        };
         Glanced {
-            membership,
-            roles,
-            moderator,
             dm,
-            change,
-            ends,
-            sign_ins,
-            ends_at,
-            resync,
-            email_unverified,
+            ..Glanced::default()
         }
     }
 }
@@ -2039,6 +2088,8 @@ fn read(message: &aspen_bus::StreamMessage) -> Result<(FeedEvent, u64), Skipped>
             return Err(skipped);
         }
     };
+    let headers = &message.headers;
+    let kind = kind_in(headers.get(EVENT_HEADER), payload.get());
     let Glanced {
         membership,
         roles,
@@ -2050,8 +2101,7 @@ fn read(message: &aspen_bus::StreamMessage) -> Result<(FeedEvent, u64), Skipped>
         ends_at,
         resync,
         email_unverified,
-    } = Glanced::read(owner, payload.get());
-    let headers = &message.headers;
+    } = Glanced::read(owner, kind, payload.get());
     let channel = restricting::<uuid::Uuid>(headers, CHANNEL_HEADER);
     let category = restricting::<uuid::Uuid>(headers, CATEGORY_HEADER);
     let requires = restricting::<Permission>(headers, REQUIRES_HEADER);
@@ -2120,11 +2170,85 @@ fn read(message: &aspen_bus::StreamMessage) -> Result<(FeedEvent, u64), Skipped>
     ))
 }
 
+/// Which communities the dispatcher holds a model of, as registrations read it before reading
+/// the database, so that a reconnect storm loads each model once rather than once a
+/// connection. Written by the dispatcher alone, through [`HeldModels`].
+#[derive(Clone, Default)]
+struct Held(Arc<RwLock<HashSet<CommunityId>>>);
+
+impl Held {
+    /// Those of `communities` whose models the dispatcher lacks.
+    fn lacking(&self, communities: &[CommunityId]) -> Vec<CommunityId> {
+        let held = self.0.read().unwrap_or_else(|e| e.into_inner());
+        communities
+            .iter()
+            .filter(|c| !held.contains(c))
+            .copied()
+            .collect()
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, HashSet<CommunityId>> {
+        self.0.write().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// The dispatcher's models, by community. Every model taken in or let go of is shown in its
+/// [`Held`] in the same call, so the two never differ.
+#[derive(Default)]
+struct HeldModels {
+    by_community: HashMap<CommunityId, Arc<CommunityModel>>,
+    shown: Held,
+}
+
+impl HeldModels {
+    /// No models, shown through `shown`, which is emptied.
+    fn showing(shown: Held) -> Self {
+        shown.write().clear();
+        HeldModels {
+            by_community: HashMap::new(),
+            shown,
+        }
+    }
+
+    fn get(&self, community: CommunityId) -> Option<&Arc<CommunityModel>> {
+        self.by_community.get(&community)
+    }
+
+    fn get_mut(&mut self, community: CommunityId) -> Option<&mut Arc<CommunityModel>> {
+        self.by_community.get_mut(&community)
+    }
+
+    fn contains(&self, community: CommunityId) -> bool {
+        self.by_community.contains_key(&community)
+    }
+
+    fn insert(&mut self, community: CommunityId, model: Arc<CommunityModel>) {
+        self.shown.write().insert(community);
+        self.by_community.insert(community, model);
+    }
+
+    fn remove(&mut self, community: CommunityId) {
+        self.shown.write().remove(&community);
+        self.by_community.remove(&community);
+    }
+
+    fn retain(&mut self, mut keep: impl FnMut(&CommunityId) -> bool) {
+        let mut shown = self.shown.write();
+        self.by_community.retain(|community, _| {
+            let kept = keep(community);
+            if !kept {
+                shown.remove(community);
+            }
+            kept
+        });
+    }
+}
+
 /// The dispatcher's account of which communities its connections read, so that it holds a
 /// model for each and only those.
 #[derive(Default)]
 struct Models {
-    models: HashMap<CommunityId, Arc<CommunityModel>>,
+    models: HeldModels,
     /// For a community whose model was adopted after a retained change to who views a channel
     /// or category there, the newest such event's sequence: the snapshot already reflected it,
     /// so the events before it carry a model newer than their moment, and a catch-up through
@@ -2139,6 +2263,14 @@ struct Models {
 }
 
 impl Models {
+    /// No models, shown to registrations through `held`.
+    fn showing(held: Held) -> Self {
+        Models {
+            models: HeldModels::showing(held),
+            ..Self::default()
+        }
+    }
+
     /// Takes `snapshot` as `community`'s model unless one is held already, bringing it up to
     /// date with every retained event of the community and attaching to each one routed
     /// without a model the model as it stood there, so a catch-up judges it by the permissions
@@ -2151,7 +2283,7 @@ impl Models {
     /// happened and is not applied: the snapshot, read after the resync, is attached to its
     /// event as it is, and noted in `adopted_over` as one the snapshot already reflects.
     fn adopt(&mut self, retained: &Retained, community: CommunityId, snapshot: CommunityModel) {
-        if self.models.contains_key(&community) {
+        if self.models.contains(community) {
             return;
         }
         let mut model = Arc::new(snapshot);
@@ -2188,7 +2320,7 @@ impl Models {
     }
 
     fn forget(&mut self, community: CommunityId) {
-        self.models.remove(&community);
+        self.models.remove(community);
         self.adopted_over.remove(&community);
     }
 
@@ -2196,10 +2328,10 @@ impl Models {
     fn release_unread(&mut self) {
         let readers = &self.readers;
         self.models
-            .retain(|community, _| readers.get(community).is_some_and(|n| *n > 0));
+            .retain(|community| readers.get(community).is_some_and(|n| *n > 0));
         let models = &self.models;
         self.adopted_over
-            .retain(|community, _| models.contains_key(community));
+            .retain(|community, _| models.contains(*community));
     }
 
     fn read(&mut self, community: CommunityId) {
@@ -2255,7 +2387,7 @@ impl Models {
                 resync
             }
             SubjectOwner::Community(community) => {
-                if let Some(model) = self.models.get_mut(&community) {
+                if let Some(model) = self.models.get_mut(community) {
                     apply_and_attach(model, event);
                 }
                 Vec::new()
@@ -2283,7 +2415,7 @@ impl Models {
                         if communities.remove(&community) {
                             self.unread(community);
                         }
-                    } else if self.models.contains_key(&community) {
+                    } else if self.models.contains(community) {
                         if communities.insert(community) {
                             self.read(community);
                         }
@@ -2356,7 +2488,7 @@ fn relayed_events(payload: &[u8], models: &Models) -> Vec<FeedEvent> {
             community,
             governing,
         } => {
-            let Some(model) = models.models.get(&community) else {
+            let Some(model) = models.models.get(community) else {
                 return Vec::new();
             };
             let event = FeedEvent::ephemeral(
@@ -2429,12 +2561,13 @@ async fn dispatch(
     mut registrations: mpsc::Receiver<Register>,
     mut unregister: mpsc::UnboundedReceiver<u64>,
     seen: Arc<AtomicU64>,
+    held: Held,
 ) {
     let window_start = || Start::ByTime(time::OffsetDateTime::now_utc() - MAX_EVENT_AGE);
     let started = Instant::now();
     let (mut messages, pending) = reopen(&bus, window_start()).await;
     let mut retained = Retained::with_cap(retained_bytes);
-    let mut models = Models::default();
+    let mut models = Models::showing(held.clone());
     let shard = |id: u64| &shards[(id % shards.len() as u64) as usize];
     // Connections wait until the retained window is loaded, or the deadline passes.
     let mut loaded = pending == 0;
@@ -2499,7 +2632,7 @@ async fn dispatch(
                     }
                     retained.clear();
                     // The models missed the changes too; every connection registers afresh.
-                    models = Models::default();
+                    models = Models::showing(held.clone());
                 }
                 match event {
                     Some(mut event) => {
@@ -2532,7 +2665,7 @@ async fn dispatch(
                 let adopting = registration
                     .models
                     .keys()
-                    .filter(|community| !models.models.contains_key(community))
+                    .filter(|community| !models.models.contains(**community))
                     .copied();
                 // A position ahead of the stream is from before the stream was made again,
                 // and says nothing of this one.
@@ -2574,10 +2707,13 @@ async fn dispatch(
                     continue;
                 }
                 let reads = reading_after(&initial, &own, user);
+                // The registration brought only the models it saw were lacking, so one let go of
+                // since, of a community it reads now or read as its catch-up begins, is asked
+                // for again.
                 let missing: Vec<CommunityId> = reads
                     .communities
-                    .iter()
-                    .filter(|c| !models.models.contains_key(c))
+                    .union(&initial.communities)
+                    .filter(|c| !models.models.contains(**c))
                     .copied()
                     .collect();
                 if !missing.is_empty() {
@@ -2624,7 +2760,7 @@ async fn dispatch(
                 };
                 let held = passed
                     .iter()
-                    .filter_map(|c| models.models.get(c).map(|m| (*c, m.clone())))
+                    .filter_map(|c| models.models.get(*c).map(|m| (*c, m.clone())))
                     .collect();
                 let models_complete = models.vouch_for(&passed, after);
                 models.register(registration.id, user, reads.communities.clone());
@@ -2664,6 +2800,8 @@ async fn dispatch(
                     .set(retained.order.len() as f64);
                 metrics::gauge!(aspen_metrics::api::EVENT_FEED_RETAINED_BYTES)
                     .set(retained.bytes as f64);
+                metrics::gauge!(aspen_metrics::api::EVENT_FEED_RETAINED_SECONDS)
+                    .set(retained.coverage(Instant::now()).as_secs_f64());
             }
         }
     }
@@ -2735,9 +2873,11 @@ mod tests {
         events.iter().map(|e| e.sequence).collect()
     }
 
-    /// What the feed reads of `event` as it is published on `owner`'s subject.
+    /// What the feed reads of `event` as it is published on `owner`'s subject, with its kind
+    /// named in `EVENT_HEADER` as `publish_event` names it.
     fn glanced(owner: SubjectOwner, event: &ServerEvent) -> Glanced {
-        Glanced::read(owner, &serde_json::to_string(event).unwrap())
+        let payload = serde_json::to_string(event).unwrap();
+        Glanced::read(owner, Some(ServerEventKind::from(event)), &payload)
     }
 
     #[test]
@@ -2756,7 +2896,7 @@ mod tests {
         ));
         let read = glanced(own, &join);
         assert_eq!(read.membership, Some((community, true)));
-        assert_eq!(read.roles, Some((community, Vec::new())));
+        assert_eq!(read.roles, Some((community, Vec::new().into())));
         let leave = ServerEvent::UserCommunity(UserCommunityEvent::Delete { community, user });
         let read = glanced(own, &leave);
         assert_eq!(read.membership, Some((community, false)));
@@ -2774,7 +2914,7 @@ mod tests {
         });
         let read = glanced(own, &promoted);
         assert_eq!(read.membership, None);
-        assert_eq!(read.roles, Some((community, vec![role])));
+        assert_eq!(read.roles, Some((community, vec![role].into())));
         let read = glanced(own, &ServerEvent::UserResync { user });
         assert_eq!((read.membership, read.roles), (None, None));
     }
@@ -2949,7 +3089,7 @@ mod tests {
         let model = Arc::new(two_channels(community, open, hidden, moderator));
         let own = SubjectOwner::User(user);
         let mut granted = plain(3, own, None);
-        granted.roles = Some((community, vec![moderator]));
+        granted.roles = Some((community, vec![moderator].into()));
         let mut retained = Retained::default();
         for e in [
             in_channel(1, community, open, &model),
@@ -2963,7 +3103,7 @@ mod tests {
         // The database, read at connect, already showed the role given.
         let reading = || Reading {
             communities: HashSet::from([community]),
-            roles: HashMap::from([(community, vec![moderator])]),
+            roles: HashMap::from([(community, vec![moderator].into())]),
             moderator: false,
             following: Following::default(),
         };
@@ -3420,9 +3560,9 @@ mod tests {
         let mut resync = plain(1, SubjectOwner::Community(community), None);
         resync.resync = true;
         assert_eq!(models.follow(&mut resync), vec![1]);
-        assert!(!models.models.contains_key(&community));
+        assert!(!models.models.contains(community));
         // The other community is still read, by the connection that stays.
-        assert!(models.models.contains_key(&other));
+        assert!(models.models.contains(other));
         assert_eq!(models.readers.get(&other), Some(&1));
     }
 
@@ -3443,7 +3583,7 @@ mod tests {
         dropped.sort();
         assert_eq!(dropped, vec![1, 2]);
         // The community is still read, by the other user's connection.
-        assert!(models.models.contains_key(&community));
+        assert!(models.models.contains(community));
         assert_eq!(models.readers.get(&community), Some(&1));
     }
 
@@ -3461,7 +3601,7 @@ mod tests {
         let role = RoleId::new();
         let own = SubjectOwner::User(user);
         let mut granted = plain(3, own, None);
-        granted.roles = Some((kept, vec![role]));
+        granted.roles = Some((kept, vec![role].into()));
         let mut promoted = plain(4, own, None);
         promoted.moderator = Some(true);
         let mut retained = Retained::default();
@@ -3574,7 +3714,7 @@ mod tests {
         let mut models = Models::default();
         let snapshot = two_channels_with(community, open, hidden, moderator, everyone);
         models.adopt(&retained, community, snapshot);
-        let model = &models.models[&community];
+        let model = models.models.get(community).unwrap();
         assert!(model.can_view(member, &[], open));
         // What follows the resync is applied as ever.
         assert!(!model.can_view(member, &[], other));
@@ -3837,7 +3977,7 @@ mod tests {
                 user: moderator_user,
                 sign_in: SignIn::default(),
                 communities: HashSet::from([community]),
-                roles: HashMap::from([(community, vec![moderator])]),
+                roles: HashMap::from([(community, vec![moderator].into())]),
                 moderator: false,
                 following: Following::default(),
                 deliveries: moderator_tx,
@@ -3857,7 +3997,7 @@ mod tests {
         assert_eq!(received(&mut moderator_rx), vec![1, 2]);
         // Losing the role, by their own event, ends what it showed them.
         let mut demoted = plain(3, SubjectOwner::User(moderator_user), None);
-        demoted.roles = Some((community, Vec::new()));
+        demoted.roles = Some((community, Vec::new().into()));
         routes.route(&Arc::new(demoted));
         routes.route(&in_channel(4, community, hidden, &model));
         assert_eq!(received(&mut moderator_rx), vec![3]);
@@ -3892,7 +4032,7 @@ mod tests {
             (
                 4,
                 moderator_user,
-                HashMap::from([(community, vec![moderator])]),
+                HashMap::from([(community, vec![moderator].into())]),
                 1,
                 both.clone(),
             ),
@@ -3993,7 +4133,7 @@ mod tests {
         let mut join = plain(2, SubjectOwner::User(user), Some((unmodelled, true)));
         assert_eq!(models.follow(&mut join), vec![7]);
         // The resynced connection no longer counts as a reader, so its model goes.
-        assert!(models.models.is_empty());
+        assert!(models.models.by_community.is_empty());
     }
 
     #[test]
@@ -4105,7 +4245,7 @@ mod tests {
                     user,
                     sign_in: SignIn::default(),
                     communities: HashSet::from([community]),
-                    roles: HashMap::from([(community, roles)]),
+                    roles: HashMap::from([(community, roles.into())]),
                     moderator: false,
                     following: Following::default(),
                     deliveries: tx,
@@ -4479,6 +4619,18 @@ mod tests {
     }
 
     #[test]
+    fn the_window_covers_from_what_it_holds_since_up_to_the_streams_minute() {
+        let now = Instant::now();
+        let mut retained = Retained {
+            holds_since: now - Duration::from_secs(20),
+            ..Retained::default()
+        };
+        assert_eq!(retained.coverage(now), Duration::from_secs(20));
+        retained.vouch_since(now - MAX_EVENT_AGE * 2);
+        assert_eq!(retained.coverage(now), MAX_EVENT_AGE);
+    }
+
+    #[test]
     fn a_short_window_says_where_it_begins() {
         let mut retained = Retained::default();
         let now = Instant::now();
@@ -4551,6 +4703,130 @@ mod tests {
         };
         let payload = serde_json::to_string(&event).unwrap();
         assert!(payload.contains(r#""serverEvent":"communityResync""#));
-        assert_eq!(server_event_of(&payload).as_deref(), Some("pluginEvent"));
+        assert_eq!(
+            crate::events::kind_of(&payload),
+            Some(ServerEventKind::PluginEvent)
+        );
+    }
+
+    /// Registers a connection of `user`'s reading `communities` with the dispatcher, bringing
+    /// `models`, as `subscribe` does after reading the database.
+    async fn register(
+        feed: &EventFeed,
+        id: u64,
+        user: UserId,
+        communities: Vec<CommunityId>,
+        models: HashMap<CommunityId, CommunityModel>,
+    ) -> (Outcome, mpsc::Receiver<Delivery>) {
+        let (deliveries, received) = mpsc::channel(8);
+        let (outcome, answer) = oneshot::channel();
+        feed.registrations
+            .send(Register {
+                id,
+                user,
+                sign_in: SignIn::default(),
+                communities,
+                roles: HashMap::new(),
+                moderator: false,
+                following: Following::default(),
+                models,
+                read_after: AtomicU64::load(&feed.seen, Ordering::Acquire),
+                resume_after: None,
+                deliveries,
+                outcome,
+            })
+            .await
+            .unwrap();
+        (answer.await.unwrap(), received)
+    }
+
+    #[tokio::test]
+    async fn a_second_registration_reading_the_same_community_loads_no_model() {
+        let bus = Bus::Memory(aspen_bus::Memory::new(None));
+        bus.create_or_update_stream(stream_config(1 << 20))
+            .await
+            .unwrap();
+        let feed = EventFeed::start(bus, 8, 2, 0, StreamCaps::new(&Default::default()));
+        let community = CommunityId::new();
+        assert_eq!(feed.held.lacking(&[community]), vec![community]);
+        let (first, _first_rx) = register(
+            &feed,
+            1,
+            UserId::new(),
+            vec![community],
+            HashMap::from([(community, CommunityModel::new(community))]),
+        )
+        .await;
+        assert!(matches!(first, Outcome::Registered { .. }));
+        // What `Read::of` loads for the next connection reading it: nothing.
+        assert!(feed.held.lacking(&[community]).is_empty());
+        let (second, _second_rx) =
+            register(&feed, 2, UserId::new(), vec![community], HashMap::new()).await;
+        assert!(matches!(second, Outcome::Registered { .. }));
+        // Once nobody reads it the model goes, and a registration bringing none is asked for it.
+        feed.unregister.send(1).unwrap();
+        feed.unregister.send(2).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while feed.held.lacking(&[community]).is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the model let go of within five seconds");
+        let (third, _third_rx) =
+            register(&feed, 3, UserId::new(), vec![community], HashMap::new()).await;
+        assert!(matches!(third, Outcome::Load(missing) if missing == vec![community]));
+    }
+
+    /// A stream message of `event` on `subject`, with its kind in `EVENT_HEADER` as
+    /// `publish_event` names it when `kind` is given.
+    fn delivered(
+        subject: String,
+        event: &ServerEvent,
+        kind: Option<&str>,
+    ) -> aspen_bus::StreamMessage {
+        let mut headers = aspen_bus::Headers::new();
+        if let Some(kind) = kind {
+            headers.insert(EVENT_HEADER, kind);
+        }
+        aspen_bus::StreamMessage {
+            subject,
+            headers,
+            payload: serde_json::to_vec(event).unwrap().into(),
+            sequence: 1,
+            published: time::OffsetDateTime::now_utc(),
+            pending: 0,
+            delivered: 1,
+        }
+    }
+
+    #[test]
+    fn an_events_kind_is_read_from_its_header_or_without_one_from_its_payload() {
+        let user = UserId::new();
+        let community = CommunityId::new();
+        let leave = ServerEvent::UserCommunity(UserCommunityEvent::Delete { community, user });
+        let subject = crate::events::user_subject(user);
+        for kind in [Some("userCommunity"), None] {
+            let (event, _) = read(&delivered(subject.clone(), &leave, kind))
+                .ok()
+                .unwrap();
+            assert_eq!(event.membership, Some((community, false)));
+        }
+        // The header decides which kinds are parsed: one naming another kind is not read as a
+        // membership, whatever its payload holds.
+        let (event, _) = read(&delivered(subject.clone(), &leave, Some("message")))
+            .ok()
+            .unwrap();
+        assert_eq!(event.membership, None);
+        // Nor is a plugin's event carrying a membership's words in its payload.
+        let carried = ServerEvent::PluginEvent {
+            plugin: "example".into(),
+            kind: "anything".into(),
+            channel: None,
+            community: None,
+            payload: serde_json::to_value(&leave).unwrap(),
+        };
+        let (event, _) = read(&delivered(subject, &carried, None)).ok().unwrap();
+        assert_eq!(event.membership, None);
     }
 }

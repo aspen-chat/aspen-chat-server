@@ -3,7 +3,6 @@
 use crate::t;
 use crate::user::CustomStatus;
 use crate::{CommunityId, IconId, MessageId, UserId};
-use diesel::{AsExpression, FromSqlRow};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -35,19 +34,12 @@ pub enum ProfileAspect {
 crate::wire_name_traits!(ProfileAspect);
 
 /// A profile as a report found it.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    ToSchema,
-    JsonSchema,
-    FromSqlRow,
-    AsExpression,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Jsonb)
 )]
-#[diesel(sql_type = diesel::sql_types::Jsonb)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileSnapshot {
     pub name: String,
@@ -59,24 +51,18 @@ pub struct ProfileSnapshot {
     pub pronouns: Option<String>,
 }
 
+#[cfg(feature = "database")]
 crate::jsonb_sql_traits!(ProfileSnapshot);
 
 /// What a moderator's warning is about: the person warned, and the message reported, or their
 /// profile as the reports found it with the aspects they named. The message is shown to the
 /// people of the warning's DM even once deleted.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    ToSchema,
-    JsonSchema,
-    FromSqlRow,
-    AsExpression,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Jsonb)
 )]
-#[diesel(sql_type = diesel::sql_types::Jsonb)]
 #[serde(rename_all = "camelCase")]
 pub struct Warning {
     pub subject: UserId,
@@ -89,6 +75,7 @@ pub struct Warning {
     pub nickname: Option<NicknameSnapshot>,
 }
 
+#[cfg(feature = "database")]
 crate::jsonb_sql_traits!(Warning);
 
 /// A nickname a warning is about, with the community it was chosen in, named as it was when the
@@ -115,12 +102,14 @@ pub struct NicknameSnapshot {
     Deserialize,
     ToSchema,
     JsonSchema,
-    FromSqlRow,
-    AsExpression,
     strum::VariantArray,
 )]
 #[serde(rename_all = "camelCase")]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum BuiltinCategory {
     Spam,
     Harassment,
@@ -134,6 +123,7 @@ pub enum BuiltinCategory {
 }
 
 crate::wire_name_traits!(BuiltinCategory);
+#[cfg(feature = "database")]
 crate::text_sql_traits!(BuiltinCategory);
 
 impl BuiltinCategory {

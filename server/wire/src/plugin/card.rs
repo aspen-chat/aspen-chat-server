@@ -3,25 +3,17 @@
 use super::PluginText;
 use crate::UserId;
 use chrono::{DateTime, Utc};
-use diesel::{AsExpression, FromSqlRow};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// What a message of a plugin's account shows beneath its text.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    ToSchema,
-    JsonSchema,
-    FromSqlRow,
-    AsExpression,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Jsonb)
 )]
-#[diesel(sql_type = diesel::sql_types::Jsonb)]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
     /// The plugin whose card it is, whose catalogue its text is drawn from.
@@ -32,6 +24,7 @@ pub struct Card {
     pub buttons: Vec<CardButton>,
 }
 
+#[cfg(feature = "database")]
 crate::jsonb_sql_traits!(Card);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]

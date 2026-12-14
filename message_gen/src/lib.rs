@@ -175,9 +175,14 @@ pub fn message_enum_source(
                         let attrs = &spec.field.attrs;
                         let ident = spec.ident();
                         let ty = &spec.field.ty;
+                        // A nullable field's `null` is a change to it, which an absent one is not.
+                        let read = is_option(ty).then(|| {
+                            quote!(#[serde(default, deserialize_with = "::aspen_wire::double_option")])
+                        });
                         quote! {
                             #(#attrs)*
                             #[serde(skip_serializing_if = "Option::is_none")]
+                            #read
                             #ident: Option<#ty>
                         }
                     });
@@ -202,7 +207,7 @@ pub fn message_enum_source(
                 #variant_ident(#event_variant_ident)
             });
             event_variant_types.push(quote! {
-                #[derive(Debug, Clone, ::serde::Serialize, ::schemars::JsonSchema)]
+                #[derive(Debug, Clone, ::serde::Serialize, ::serde::Deserialize, ::schemars::JsonSchema)]
                 #[serde(rename_all = "camelCase")]
                 #[serde(tag = "type")]
                 pub enum #event_variant_ident {
@@ -224,7 +229,14 @@ pub fn message_enum_source(
         // Structure definition for use in associations (pub fields so app layer can construct these)
         record_types.push(quote! {
             #(#variant_docs)*
-            #[derive(Debug, Clone, ::serde::Serialize, ::utoipa::ToSchema, ::schemars::JsonSchema)]
+            #[derive(
+                Debug,
+                Clone,
+                ::serde::Serialize,
+                ::serde::Deserialize,
+                ::utoipa::ToSchema,
+                ::schemars::JsonSchema,
+            )]
             #[serde(rename_all = "camelCase")]
             pub struct #variant_ident {
                 #(#record_fields,)*
@@ -262,9 +274,23 @@ pub fn message_enum_source(
 
             #(#event_variant_types)*
 
-            #[derive(Debug, Clone, ::serde::Serialize, ::schemars::JsonSchema)]
+            #[derive(
+                Debug,
+                Clone,
+                ::serde::Serialize,
+                ::serde::Deserialize,
+                ::schemars::JsonSchema,
+                ::strum::EnumDiscriminants,
+            )]
             #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
             #[serde(tag = "serverEvent")]
+            // Each event's kind, named as its `serverEvent` tag, which a reader can match on
+            // with no wildcard before decoding the event itself.
+            #[strum_discriminants(
+                name(ServerEventKind),
+                derive(Hash, ::strum::VariantArray, ::strum::IntoStaticStr, ::strum::EnumString),
+                strum(serialize_all = "camelCase")
+            )]
             pub enum ServerEvent {
                 #(#event_variants),*
             }

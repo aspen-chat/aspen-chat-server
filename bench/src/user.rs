@@ -28,9 +28,12 @@ use crate::profile::{Behaviour, Profile};
 use crate::stats::Recorder;
 use aspen_bench_protocol::Manifest;
 use aspen_bench_protocol::words;
+use aspen_wire::message_enum::server_event::{MessageEvent, PollEvent, ServerEvent};
 use futures_util::{SinkExt, StreamExt};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
+use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -1726,83 +1729,75 @@ impl User {
             return;
         }
         recorder.count("events", 1);
-        // The user's own messages held for their channel's mana and dropped after all; those
-        // posted are measured by their delivery.
-        if text.contains("\"serverEvent\":\"heldMessageFailed\"") {
-            let raided = self
-                .world
-                .raided
-                .lock()
-                .expect("raided lock")
-                .map(|(c, _)| c);
-            let channel = serde_json::from_str::<Value>(text).ok().and_then(|frame| {
-                frame["event"]["channel"]
-                    .as_str()
-                    .and_then(|s| s.parse::<Uuid>().ok())
-            });
-            recorder.count(
-                match (
-                    raided.is_some() && channel == raided,
-                    self.state.raiding.load(Ordering::Relaxed),
-                ) {
-                    (true, true) => "raid:dropped",
-                    (true, false) => "raided:dropped",
-                    (false, _) => "held_dropped",
-                },
-                1,
-            );
-            return;
-        }
-        // The sequence comes right after the type; it is cheap to read without parsing.
-        if let Some(sequence) = text
-            .find("\"sequence\":")
-            .map(|at| &text[at + 11..])
-            .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
-            .and_then(|digits| digits.parse::<u64>().ok())
-        {
-            self.state
-                .last_sequence
-                .fetch_max(sequence, Ordering::Relaxed);
-        }
-        // Only these are parsed, which keeps a generator playing many users light.
-        let message = text.contains("\"serverEvent\":\"message\"");
-        let created = text.contains("\"type\":\"create\"");
-        let poll_created = created && text.contains("\"serverEvent\":\"poll\"");
-        let thread_started =
-            message && text.contains("\"type\":\"update\"") && text.contains("\"thread\":\"");
-        if !(message && created || poll_created || thread_started) {
-            return;
-        }
-        let Ok(frame) = serde_json::from_str::<Value>(text) else {
+        let Ok(EventFrame { sequence, event }) = serde_json::from_str::<EventFrame>(text) else {
             return;
         };
-        let event = &frame["event"];
-        let uuid = |field: &str| event[field].as_str().and_then(|s| s.parse::<Uuid>().ok());
-        if poll_created {
-            if let (Some(poll), Some(options)) = (uuid("id"), event["options"].as_array()) {
-                remember(
-                    &self.state.polls,
-                    (poll, u32::try_from(options.len()).unwrap_or(0)),
+        self.state
+            .last_sequence
+            .fetch_max(sequence, Ordering::Relaxed);
+        let Ok(Tag { server_event }) = serde_json::from_str::<Tag>(event.get()) else {
+            return;
+        };
+        // Only these kinds are decoded, which keeps a generator playing many users light.
+        let message = match &*server_event {
+            // The user's own messages held for their channel's mana and dropped after all; those
+            // posted are measured by their delivery.
+            "heldMessageFailed" => {
+                let Ok(ServerEvent::HeldMessageFailed { channel, .. }) =
+                    serde_json::from_str::<ServerEvent>(event.get())
+                else {
+                    return;
+                };
+                let raided = self
+                    .world
+                    .raided
+                    .lock()
+                    .expect("raided lock")
+                    .map(|(c, _)| c);
+                recorder.count(
+                    match (
+                        raided == Some(channel.0),
+                        self.state.raiding.load(Ordering::Relaxed),
+                    ) {
+                        (true, true) => "raid:dropped",
+                        (true, false) => "raided:dropped",
+                        (false, _) => "held_dropped",
+                    },
+                    1,
                 );
+                return;
             }
-            return;
-        }
-        if thread_started {
-            if let Some(thread) = uuid("thread") {
-                remember(&self.state.threads, thread);
+            "poll" => {
+                match serde_json::from_str::<PollEvent>(event.get()) {
+                    Ok(PollEvent::Create(poll)) => remember(
+                        &self.state.polls,
+                        (poll.id.0, u32::try_from(poll.options.len()).unwrap_or(0)),
+                    ),
+                    Ok(PollEvent::Update { .. } | PollEvent::Delete { .. }) | Err(_) => {}
+                }
+                return;
             }
-            return;
-        }
-        let (Some(id), Some(channel)) = (uuid("id"), uuid("channelId")) else {
-            return;
+            "message" => match serde_json::from_str::<MessageEvent>(event.get()) {
+                Ok(MessageEvent::Create(message)) => message,
+                Ok(MessageEvent::Update {
+                    thread: Some(Some(thread)),
+                    ..
+                }) => {
+                    remember(&self.state.threads, thread.0);
+                    return;
+                }
+                Ok(MessageEvent::Update { .. } | MessageEvent::Delete { .. }) | Err(_) => return,
+            },
+            _ => return,
         };
-        if uuid("author") != Some(self.world.manifest.users[self.index as usize].id) {
+        let (id, channel) = (message.id.0, message.channel_id.0);
+        if message.author.0 != self.world.manifest.users[self.index as usize].id {
             remember(&self.state.seen, (id, channel));
             if self.viewing() == Some(channel) {
                 self.read(channel, id);
             }
         }
-        let Some((kind, sender, sent_ns)) = read_marker(text) else {
+        let Some((kind, sender, sent_ns)) = read_marker(&message.content) else {
             return;
         };
         if self.state.ready_ns.load(Ordering::Relaxed) > sent_ns {
@@ -1815,6 +1810,21 @@ impl User {
             recorder.latency_micros(delivery_metric(kind), micros);
         }
     }
+}
+
+/// An event frame of the stream, its event left undecoded until its kind says it is wanted.
+#[derive(Deserialize)]
+struct EventFrame<'a> {
+    sequence: u64,
+    #[serde(borrow)]
+    event: &'a RawValue,
+}
+
+/// An event's kind, its `serverEvent` tag.
+#[derive(Deserialize)]
+struct Tag<'a> {
+    #[serde(rename = "serverEvent", borrow)]
+    server_event: std::borrow::Cow<'a, str>,
 }
 
 /// The id of the message a posting was answered with, when it was posted (`201`). A posting the

@@ -28,6 +28,10 @@
 use crate::api::{API_PREFIX, Credentials};
 use crate::signalling::{InsecureAddress, signalling_url};
 use crate::transport::{Http, HttpRequest, Received, SocketFactory};
+use aspen_wire::message_enum::server_event::{
+    ServerEvent, VoiceParticipantEvent, VoiceRingEvent, VoiceSessionEvent,
+};
+use aspen_wire::{UserId, VoiceSessionId};
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
@@ -398,7 +402,7 @@ impl Watch {
                 }
                 Frame::Event { sequence, event } => {
                     self.last_sequence = Some(sequence);
-                    if let Some(end) = self.ring_ended_by(&event) {
+                    if let Some(end) = self.ring_ended_by(event) {
                         socket.close();
                         return Connection::Ended(end);
                     }
@@ -445,31 +449,85 @@ impl Watch {
         Connection::Ended(RingEnd::TimedOut)
     }
 
-    /// What one event says of the ring: its end, when it is of this ring and ends it.
-    fn ring_ended_by(&self, event: &Value) -> Option<RingEnd> {
-        let field = |name: &str| {
-            event
-                .get(name)
-                .and_then(Value::as_str)
-                .and_then(|text| Uuid::parse_str(text).ok())
-        };
-        let change = event.get("type").and_then(Value::as_str);
-        match event.get("serverEvent").and_then(Value::as_str)? {
-            "voiceParticipant" if change == Some("create") => {
-                (field("session") == Some(self.ring.session) && field("user") == self.user)
+    /// What one event says of the ring: its end, when it is of this ring and ends it. An event
+    /// this build cannot read, as a newer deployment may send, says nothing of it.
+    fn ring_ended_by(&self, event: Value) -> Option<RingEnd> {
+        let event: ServerEvent = serde_json::from_value(event).ok()?;
+        let session = VoiceSessionId(self.ring.session);
+        let mine = |user: UserId| self.user == Some(user.0);
+        match event {
+            ServerEvent::VoiceParticipant(VoiceParticipantEvent::Create(participant)) => {
+                (participant.session == session && mine(participant.user))
                     .then_some(RingEnd::AnsweredElsewhere)
             }
-            "voiceRing" if change == Some("delete") => {
-                (field("session") == Some(self.ring.session) && field("user") == self.user)
-                    .then_some(RingEnd::Declined)
+            ServerEvent::VoiceRing(VoiceRingEvent::Delete {
+                session: rung,
+                user,
+            }) => (rung == session && mine(user)).then_some(RingEnd::Declined),
+            ServerEvent::VoiceSession(VoiceSessionEvent::Delete { id })
+            | ServerEvent::VoiceSessionEnded { id, .. } => {
+                (id == session).then_some(RingEnd::CallEnded)
             }
-            "voiceSession" if change == Some("delete") => {
-                (field("id") == Some(self.ring.session)).then_some(RingEnd::CallEnded)
-            }
-            "voiceSessionEnded" => {
-                (field("id") == Some(self.ring.session)).then_some(RingEnd::CallEnded)
-            }
-            _ => None,
+            // What says nothing of whether the ring goes on.
+            ServerEvent::VoiceParticipant(
+                VoiceParticipantEvent::Update { .. } | VoiceParticipantEvent::Delete { .. },
+            )
+            | ServerEvent::VoiceRing(VoiceRingEvent::Create(_))
+            | ServerEvent::VoiceSession(VoiceSessionEvent::Create(_))
+            | ServerEvent::User(_)
+            | ServerEvent::UserPreferencesChanged { .. }
+            | ServerEvent::EmailAccountChanged { .. }
+            | ServerEvent::SecurityChanged { .. }
+            | ServerEvent::ChannelRead { .. }
+            | ServerEvent::ChannelMarkedUnread { .. }
+            | ServerEvent::AttachmentPreviewed { .. }
+            | ServerEvent::AttachmentChanged { .. }
+            | ServerEvent::HeldMessagePosted { .. }
+            | ServerEvent::HeldMessageFailed { .. }
+            | ServerEvent::HeldMessageCancelled { .. }
+            | ServerEvent::HeldMessageChanged { .. }
+            | ServerEvent::ScheduledMessageChanged { .. }
+            | ServerEvent::BulkBanChanged { .. }
+            | ServerEvent::CommunityResync { .. }
+            | ServerEvent::UserResync { .. }
+            | ServerEvent::SignInsEnded { .. }
+            | ServerEvent::DeploymentAccessChanged { .. }
+            | ServerEvent::AccountBanned { .. }
+            | ServerEvent::ReportsChanged { .. }
+            | ServerEvent::CategoryCollapseChanged { .. }
+            | ServerEvent::BotCommandsChanged { .. }
+            | ServerEvent::BotCommandInvoked { .. }
+            | ServerEvent::UserBlockChanged { .. }
+            | ServerEvent::ForeignDmJoined { .. }
+            | ServerEvent::ChannelMuteChanged { .. }
+            | ServerEvent::CategoryMuteChanged { .. }
+            | ServerEvent::PresenceOverrideChanged { .. }
+            | ServerEvent::NotificationSettingChanged { .. }
+            | ServerEvent::SavedMessageChanged { .. }
+            | ServerEvent::ThreadFollowChanged { .. }
+            | ServerEvent::PollVotesChanged { .. }
+            | ServerEvent::ForeignDeploymentsChanged { .. }
+            | ServerEvent::Message(_)
+            | ServerEvent::Poll(_)
+            | ServerEvent::Pin(_)
+            | ServerEvent::React(_)
+            | ServerEvent::Channel(_)
+            | ServerEvent::Category(_)
+            | ServerEvent::Community(_)
+            | ServerEvent::CustomEmoji(_)
+            | ServerEvent::Role(_)
+            | ServerEvent::ChannelOverride(_)
+            | ServerEvent::CategoryOverride(_)
+            | ServerEvent::UserCommunity(_)
+            | ServerEvent::VoiceSpeaking { .. }
+            | ServerEvent::CommunityBan(_)
+            | ServerEvent::VoiceMute(_)
+            | ServerEvent::MessageAnnotation(_)
+            | ServerEvent::UserAnnotation(_)
+            | ServerEvent::CommunityPlugin(_)
+            | ServerEvent::PluginNotice { .. }
+            | ServerEvent::PluginEvent { .. }
+            | ServerEvent::Invite(_) => None,
         }
     }
 

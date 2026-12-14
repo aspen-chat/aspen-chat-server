@@ -1,6 +1,5 @@
 //! What a user says they are up to, and whether they are online.
 
-use diesel::{AsExpression, FromSqlRow};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -49,21 +48,14 @@ pub struct UserStatusRecord {
 /// What a user may choose to show of their presence in place of what their connections say
 /// (`app::presence_override`).
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    Deserialize,
-    Serialize,
-    ToSchema,
-    schemars::JsonSchema,
-    FromSqlRow,
-    AsExpression,
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, ToSchema, schemars::JsonSchema,
 )]
 #[serde(rename_all = "camelCase")]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum PresenceOverride {
     /// Offline to everyone else while connected.
     Invisible,
@@ -76,4 +68,5 @@ pub enum PresenceOverride {
 
 crate::wire_name_traits!(PresenceOverride);
 
+#[cfg(feature = "database")]
 crate::text_sql_traits!(PresenceOverride);

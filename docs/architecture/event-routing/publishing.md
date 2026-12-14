@@ -67,12 +67,16 @@ Operator commands that change what someone may do (`admin`, `communities set-own
    `custom_event` ([`message_gen`](../../development/message-gen.md#entity-level-annotations)).
 2. Give it an arm in `expected_kind`, the kind of scope it is published with, and in
    `app::events::rechecks_of`, whether it changes who may be in a call or what they may do there.
-   Neither match has a wildcard, so the server does not build until both are decided.
+   Neither match has a wildcard, so the server does not build until both are decided. Nor do the
+   readers of the stream, which match its kind (`ServerEventKind`, generated with the event) by name
+   and decode only the kinds they act on: `ModelChange::read`, the event feed's `Glanced::own`, and
+   the plugin observers' `Seen::read`, as well as `voice_client`'s ring watch, which matches the
+   decoded event.
 3. Publish it with `publish_event` inside the transaction that makes the change, to a scope that
    reaches everyone who holds the record (What a client already holds stays in step, in
    `AGENTS.md`).
 4. When it can change who may view a channel or category, `ModelChange::read` (`app::visibility`)
-   reads it, so the event feed's community model follows it
+   decodes it, so the event feed's community model follows it
    ([The community model](visibility.md#the-community-model)).
 5. In the client, `RecordStore.applyEvent` (`client/packages/protocol/src/store.ts`) gains a case
    for it, with the children a deletion takes, after the client's code is regenerated

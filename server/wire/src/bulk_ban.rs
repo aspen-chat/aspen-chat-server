@@ -10,21 +10,14 @@ use utoipa::ToSchema;
 /// Why a bulk ban passes over someone its window picked, as a ban of that one person would
 /// refuse them, or as a bulk ban leaves alone those banned already.
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    ToSchema,
-    schemars::JsonSchema,
-    diesel::FromSqlRow,
-    diesel::AsExpression,
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
 )]
 #[serde(rename_all = "camelCase")]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum BulkBanSkip {
     /// The banner themself.
     Caller,
@@ -41,6 +34,7 @@ pub enum BulkBanSkip {
 }
 
 crate::wire_name_traits!(BulkBanSkip);
+#[cfg(feature = "database")]
 crate::text_sql_traits!(BulkBanSkip);
 
 /// Someone a bulk ban's window picks: who, when they joined the community (or, from the
@@ -56,21 +50,14 @@ pub struct BulkBanCandidate {
 
 /// How a bulk ban stands.
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    ToSchema,
-    schemars::JsonSchema,
-    diesel::FromSqlRow,
-    diesel::AsExpression,
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
 )]
 #[serde(rename_all = "camelCase")]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[cfg_attr(
+    feature = "database",
+    derive(diesel::FromSqlRow, diesel::AsExpression),
+    diesel(sql_type = diesel::sql_types::Text)
+)]
 pub enum BulkBanStatus {
     /// Its job is banning the accounts it names, a batch at a time.
     Running,
@@ -85,6 +72,7 @@ pub enum BulkBanStatus {
 }
 
 crate::wire_name_traits!(BulkBanStatus);
+#[cfg(feature = "database")]
 crate::text_sql_traits!(BulkBanStatus);
 
 /// A bulk ban as its banner's apps follow it: `bulkBanChanged` carries it as it is asked for,

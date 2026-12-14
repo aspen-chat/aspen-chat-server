@@ -59,7 +59,9 @@ flowchart LR
 - `message_gen` turns the one enum in `server/wire/src/message_enum.rs` into each entity's record,
   request bodies, and server events, so `aspen_wire` is where the server and its clients agree.
 - `aspen_wire` names `aspen_schema` for the SQL traits of the types it stores (`wire_name_traits!`
-  and the rest), which is why the schema sits beneath it rather than only beneath `app`.
+  and the rest), which is why the schema sits beneath it rather than only beneath `app`. Those
+  traits are its `database` feature, which `app` turns on; the bench and `voice_client` read the
+  events without it, so neither builds Diesel.
 - `aspen_previews` names the SVG renderer's crate without its `render` feature, for the protocol
   alone (arguments, exit codes, the pixels it writes, and `fit`); the renderer is the program
   `aspen-svg-render`, which it runs ([Every binary](#every-binary)).
@@ -99,6 +101,7 @@ flowchart TB
     bus["aspen_bus<br/>the message bus: subjects,<br/>streams, buckets"]
     config_values["aspen_config_values<br/>lists and tables in settings"]
     bench_protocol["aspen_bench_protocol<br/>seeding and suspension messages"]
+    wire["aspen_wire<br/>the events, without their database impls"]
 
     chat --> app & voice_protocol & limits & bus & metrics & sockets & bench_protocol
     chat -- "through aspen_api,<br/>for its schema" --> voice_client
@@ -106,10 +109,10 @@ flowchart TB
     app --> database & voice_protocol & tls & bus & config_values & bench_protocol
     voice_server --> voice_protocol & voice_media & limits & bus & metrics & sockets & tls & config_values
     migrate --> database & search_text
-    bench --> voice_protocol & voice_media & limits & bus & metrics & bench_protocol
+    bench --> voice_protocol & voice_media & limits & bus & metrics & bench_protocol & wire
     voice_media --> voice_protocol & sockets & str0m
     svg_render --> resvg & seccompiler
-    voice_client --> voice_protocol
+    voice_client --> voice_protocol & wire
     voice_protocol --> limits
     limits --> bus
     database --> metrics
@@ -129,12 +132,13 @@ flowchart TB
   workspace it is built on. See [SVGs](../architecture/attachment-previews/svgs.md).
 - `voice_client` is the call engine the mobile apps run natively, shared by both: it drives each
   platform's WebRTC, HTTP, and WebSockets through interfaces the iOS and Android layers implement,
-  and speaks `voice_protocol`'s signalling frames to the voice server, which is why it depends on
-  that crate alone. The apps link it through its Swift and Kotlin bindings (its `uniffi-bindgen`
-  binary, behind the `bindgen` feature, generates those). The API server depends on it only for the
-  JSON Schema of the snapshot the apps' web views read of it (`call_bridge_schema.json`), which it
-  serves under `/meta`; so that this builds no FFI library into the server, the crate declares only
-  the `lib` crate type, and the apps' builds ask for `staticlib` or `cdylib` by name.
+  and speaks `voice_protocol`'s signalling frames to the voice server, and reads the API server's
+  events as `aspen_wire` writes them, which is why it depends on those two crates alone. The apps
+  link it through its Swift and Kotlin bindings (its `uniffi-bindgen` binary, behind the `bindgen`
+  feature, generates those). The API server depends on it only for the JSON Schema of the snapshot
+  the apps' web views read of it (`call_bridge_schema.json`), which it serves under `/meta`; so that
+  this builds no FFI library into the server, the crate declares only the `lib` crate type, and the
+  apps' builds ask for `staticlib` or `cdylib` by name.
 - `aspen-migrate` needs the database connection, and `aspen_search_text` for the migration that
   found the words of every message written before `search_text` existed, at the version the server
   finds them with; its migrations are its own (`migrate/src/migrations/`), and `aspen_schema` is
@@ -142,7 +146,8 @@ flowchart TB
 - `aspen-bench` drives a deployment through its public API and the voice servers, and reads both
   servers' metrics by the names `aspen_metrics` gives them. The population it plans is written into
   the database by `aspen-chat-server bench seed`; `aspen_bench_protocol` is the plan and the
-  manifest the two exchange. See [Benchmarking](../architecture/benchmarking.md).
+  manifest the two exchange. It decodes the events it acts on as `aspen_wire`'s types. See
+  [Benchmarking](../architecture/benchmarking.md).
 
 ## Outside the workspace
 
