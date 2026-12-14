@@ -18,8 +18,10 @@ use voice_protocol::control::{
 pub struct Reporter {
     bus: aspen_bus::Bus,
     reports: Reports,
-    /// Told each time the connection to the bus comes back after being lost.
-    reconnected: Arc<Notify>,
+    /// Told whenever the API servers may have missed reports, for a snapshot to repair what
+    /// they missed: the connection to the bus came back after being lost, or the stream took a
+    /// report again after refusing one.
+    repair: Arc<Notify>,
 }
 
 /// Reports waiting to be published, which one task publishes in the order they were sent.
@@ -37,8 +39,8 @@ impl Reports {
     }
 
     /// Sends one report, after every report sent before it. A report the stream does not take
-    /// is logged rather than returned: the next snapshot repairs what it would have changed,
-    /// and the call itself must go on.
+    /// is logged rather than returned: a snapshot, sent once the stream takes reports again,
+    /// repairs what it would have changed, and the call itself must go on.
     pub fn report(&self, report: VoiceReport) {
         self.report_with(|| vec![report]);
     }
@@ -113,16 +115,20 @@ impl Reporter {
     pub fn new(link: Link, server: Uuid) -> Self {
         let Link { bus, reconnected } = link;
         let (reports, mut waiting) = Reports::new();
-        let stream = bus.clone();
+        let publisher = Publisher {
+            bus: bus.clone(),
+            refused: Arc::new(AtomicBool::new(false)),
+            repair: Arc::clone(&reconnected),
+        };
         tokio::spawn(async move {
             while let Some(report) = waiting.recv().await {
-                publish(&stream, &report.subject(server), &report).await;
+                publisher.publish(&report.subject(server), &report).await;
             }
         });
         Self {
             bus,
             reports,
-            reconnected,
+            repair: reconnected,
         }
     }
 
@@ -152,7 +158,7 @@ impl Reporter {
     }
 
     /// Reports the snapshot `snapshot` makes every `SNAPSHOT_INTERVAL_SECONDS`, and each time
-    /// the connection to the bus comes back, forever. The first waits a full interval: a server
+    /// the API servers may have missed reports (`repair`), forever. The first waits a full interval: a server
     /// that has just started holds no calls, and the calls it held before are ended by their
     /// people rejoining, which carries them on here.
     pub fn spawn_snapshots(self, snapshot: impl Fn() -> Vec<VoiceReport> + Send + 'static) {
@@ -163,7 +169,7 @@ impl Reporter {
             loop {
                 tokio::select! {
                     _ = interval.tick() => {}
-                    () = self.reconnected.notified() => {}
+                    () = self.repair.notified() => {}
                 }
                 self.reports.report_with(&snapshot);
             }
@@ -212,30 +218,111 @@ impl Reporter {
     }
 }
 
-/// Publishes one report to the stream. Its place in the stream is fixed once it is sent, so the
-/// stream's acknowledgement is awaited apart, keeping the next report from waiting on it.
-async fn publish(bus: &aspen_bus::Bus, subject: &str, report: &VoiceReport) {
-    let payload = match serde_json::to_vec(report) {
-        Ok(payload) => payload,
-        Err(e) => {
-            error!(error = e.to_string(), "voice report did not serialize");
-            return;
+/// What publishes the reports to the stream, in the order they are queued.
+struct Publisher {
+    bus: aspen_bus::Bus,
+    /// Whether the stream refused a report since it last took one.
+    refused: Arc<AtomicBool>,
+    repair: Arc<Notify>,
+}
+
+impl Publisher {
+    /// Publishes one report to the stream. Its place in the stream is fixed once it is sent, so
+    /// the stream's acknowledgement is awaited apart, keeping the next report from waiting on
+    /// it. A report refused (the stream has no leader while a NATS cluster replaces the server
+    /// that led it, or the connection was lost) asks for a snapshot when the stream next takes
+    /// one, rather than at the next interval.
+    async fn publish(&self, subject: &str, report: &VoiceReport) {
+        let payload = match serde_json::to_vec(report) {
+            Ok(payload) => payload,
+            Err(e) => {
+                error!(error = e.to_string(), "voice report did not serialize");
+                return;
+            }
+        };
+        match self
+            .bus
+            .publish_to_stream(subject, aspen_bus::Headers::new(), payload.into())
+            .await
+        {
+            Ok(acknowledgement) => {
+                let refused = Arc::clone(&self.refused);
+                let repair = Arc::clone(&self.repair);
+                tokio::spawn(async move {
+                    match acknowledgement.await {
+                        Ok(_) => {
+                            if refused.swap(false, Ordering::Relaxed) {
+                                repair.notify_one();
+                            }
+                        }
+                        Err(e) => {
+                            refused.store(true, Ordering::Relaxed);
+                            warn!(
+                                error = e.to_string(),
+                                "the report stream did not take a voice report"
+                            );
+                        }
+                    }
+                });
+            }
+            Err(e) => {
+                self.refused.store(true, Ordering::Relaxed);
+                warn!(error = e.to_string(), "voice report was not sent");
+            }
         }
-    };
-    match bus
-        .publish_to_stream(subject, aspen_bus::Headers::new(), payload.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A report the stream refuses brings a snapshot as soon as the stream takes one again,
+    /// long before the next interval.
+    #[tokio::test]
+    async fn a_refused_report_brings_a_snapshot_once_the_stream_takes_reports() {
+        let bus = aspen_bus::Bus::Memory(aspen_bus::Memory::new(None));
+        let server = Uuid::now_v7();
+        let reporter = Reporter::new(Link::new(bus.clone()), server);
+        let (snapshots, mut snapshotted) = mpsc::unbounded_channel();
+        reporter.clone().spawn_snapshots(move || {
+            let _ = snapshots.send(());
+            Vec::new()
+        });
+        let load = || VoiceReport::Load {
+            server,
+            participants: 0,
+        };
+
+        // No stream takes reports yet, as while a NATS cluster elects the stream's leader.
+        reporter.reports().report(load());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(snapshotted.try_recv().is_err(), "no snapshot while refused");
+
+        bus.create_or_update_stream(aspen_bus::StreamConfig {
+            name: voice_protocol::control::REPORT_STREAM.to_string(),
+            subjects: vec![format!(
+                "{}.>",
+                voice_protocol::control::REPORT_SUBJECT_ROOT
+            )],
+            retention: aspen_bus::Retention::Limits,
+            storage: aspen_bus::Storage::Memory,
+            max_age: Duration::from_secs(60),
+            max_bytes: 1024 * 1024,
+            max_messages: None,
+            consumer_limits: None,
+        })
         .await
-    {
-        Ok(acknowledgement) => {
-            tokio::spawn(async move {
-                if let Err(e) = acknowledgement.await {
-                    warn!(
-                        error = e.to_string(),
-                        "the report stream did not take a voice report"
-                    );
-                }
-            });
-        }
-        Err(e) => warn!(error = e.to_string(), "voice report was not sent"),
+        .unwrap();
+        reporter.reports().report(load());
+        tokio::time::timeout(Duration::from_secs(5), snapshotted.recv())
+            .await
+            .expect("a snapshot once the stream took a report")
+            .unwrap();
+
+        // Taken without a refusal before it, a report brings none.
+        reporter.reports().report(load());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(snapshotted.try_recv().is_err(), "one snapshot per refusal");
     }
 }
