@@ -30,7 +30,8 @@ pub use device::{
 pub use problem::{Code, Error, Problem, failure_text};
 pub use session::{MemorySessionStore, Session, SessionStore};
 pub use storage::{
-    MemoryStorage, SERVER_URL_KEY, Storage, StorageDeviceCredentialStore, StorageSessionStore,
+    MemoryStorage, SERVER_URL_KEY, Storage, StorageClockOffsetStore, StorageDeviceCredentialStore,
+    StorageSessionStore,
 };
 pub use vault::{SESSION_KEY, SessionVault, Spawn, VaultBackend, VaultOpening, VaultRead};
 
