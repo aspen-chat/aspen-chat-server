@@ -89,7 +89,7 @@ fn problem(status: u16, code: &str) -> Response {
 
 fn session(token: &str, expires: &str) -> Session {
     Session {
-        user_id: "0190f0a0-0000-7000-8000-000000000001".into(),
+        user_id: serde_json::from_str(r#""0190f0a0-0000-7000-8000-000000000001""#).unwrap(),
         refresh_token: "refresh".into(),
         session_token: token.into(),
         session_token_expires: expires.into(),
@@ -435,8 +435,39 @@ fn a_stored_clock_offset_is_trusted_within_thirty_days() {
 
 #[test]
 fn a_stored_session_reads_as_the_typescript_client_wrote_it() {
-    let written = r#"{"userId":"u","refreshToken":"r","sessionToken":"s","sessionTokenExpires":"2030-01-01T00:00:00Z","twoFactorEnrollmentRequired":true}"#;
+    let written = r#"{"userId":"0190f0a0-0000-7000-8000-000000000001","refreshToken":"r","sessionToken":"s","sessionTokenExpires":"2030-01-01T00:00:00Z","twoFactorEnrollmentRequired":true}"#;
     let read: Session = serde_json::from_str(written).unwrap();
     assert!(read.two_factor_enrollment_required && !read.email_verification_required);
     assert_eq!(serde_json::to_string(&read).unwrap(), written);
+}
+
+#[test]
+fn a_typed_address_becomes_an_origin() {
+    let normal = |input: &str, loopback: bool| normalize_server_url(input, loopback);
+    assert_eq!(
+        normal(" chat.example.org/some/path ", false).as_deref(),
+        Ok("https://chat.example.org")
+    );
+    assert_eq!(
+        normal("HTTPS://Chat.Example.org:8443/", false).as_deref(),
+        Ok("https://chat.example.org:8443")
+    );
+    assert_eq!(
+        normal("http://chat.example.org", true),
+        Err(ServerAddressError::Insecure)
+    );
+    assert_eq!(
+        normal("http://localhost:8000", true).as_deref(),
+        Ok("http://localhost:8000")
+    );
+    assert_eq!(
+        normal("localhost:8000", false).as_deref(),
+        Ok("https://localhost:8000")
+    );
+    assert_eq!(
+        normal("ftp://example.org", false),
+        Err(ServerAddressError::Invalid)
+    );
+    assert_eq!(normal("", false), Err(ServerAddressError::Invalid));
+    assert_eq!(normal("exa mple", false), Err(ServerAddressError::Invalid));
 }

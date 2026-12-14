@@ -1,3 +1,4 @@
+use aspen_wire::UserId;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 
@@ -9,7 +10,7 @@ use std::cell::RefCell;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
-    pub user_id: String,
+    pub user_id: UserId,
     pub refresh_token: String,
     pub session_token: String,
     /// RFC 3339, by the deployment's clock.

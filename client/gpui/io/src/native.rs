@@ -1,0 +1,242 @@
+use aspen_client_core::net::stream::{Connected, Connector, Incoming, Outgoing};
+use aspen_client_core::net::{Request, Response, Runtime, Transport, Unanswered};
+use futures::channel::{mpsc, oneshot};
+use futures::future::LocalBoxFuture;
+use futures::{FutureExt, SinkExt, StreamExt};
+use rustls_platform_verifier::BuilderVerifierExt;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+
+/// The most of an answer's body that is read; past it the request fails. Nothing the API answers
+/// comes near it, so only a broken or hostile server is cut off.
+const MAX_ANSWER_BYTES: usize = 32 << 20;
+/// The largest frame the event stream takes. Its frames are events, a few kilobytes each.
+const MAX_FRAME_BYTES: usize = 4 << 20;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long an answer may stall between reads before the request fails as unanswered.
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// HTTP, WebSockets, timers, and the clock, on a tokio runtime of two threads. Cloning gives
+/// another handle to the same runtime.
+#[derive(Clone)]
+pub struct Io {
+    runtime: Arc<tokio::runtime::Runtime>,
+    http: reqwest::Client,
+    tls: Arc<rustls::ClientConfig>,
+}
+
+impl Io {
+    pub fn new() -> Result<Io, String> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("aspen-io")
+            .enable_all()
+            .build()
+            .map_err(|error| format!("could not start the I/O runtime: {error}"))?;
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(READ_TIMEOUT)
+            .build()
+            .map_err(|error| format!("could not make the HTTP client: {error}"))?;
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .and_then(|builder| builder.with_platform_verifier())
+            .map_err(|error| format!("could not set up TLS: {error}"))?
+            .with_no_client_auth();
+        Ok(Io {
+            runtime: Arc::new(runtime),
+            http,
+            tls: Arc::new(tls),
+        })
+    }
+
+    /// Runs `work` on the runtime; the future answers once it has, and dropping it stops the work.
+    fn run<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> impl Future<Output = Option<T>> + 'static {
+        let task = AbortOnDrop(self.runtime.spawn(work));
+        async move {
+            let mut task = task;
+            (&mut task.0).await.ok()
+        }
+    }
+}
+
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+impl Transport for Io {
+    fn send(&self, request: Request) -> LocalBoxFuture<'static, Result<Response, Unanswered>> {
+        let http = self.http.clone();
+        let sending = self.run(async move {
+            let method = reqwest::Method::from_bytes(request.method.as_str().as_bytes())
+                .expect("an HTTP method's name is a method");
+            let mut builder = http.request(method, &request.url);
+            for (name, value) in request.headers {
+                builder = builder.header(name, value);
+            }
+            if let Some(body) = request.body {
+                builder = builder.body(body);
+            }
+            let unanswered = |error: reqwest::Error| Unanswered {
+                cause: error.to_string(),
+            };
+            let mut response = builder.send().await.map_err(unanswered)?;
+            let status = response.status().as_u16();
+            let headers = response
+                .headers()
+                .iter()
+                .filter_map(|(name, value)| {
+                    Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+                })
+                .collect();
+            let mut body = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(unanswered)? {
+                if body.len() + chunk.len() > MAX_ANSWER_BYTES {
+                    return Err(Unanswered {
+                        cause: format!("the answer is longer than {MAX_ANSWER_BYTES} bytes"),
+                    });
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(Response {
+                status,
+                headers,
+                body,
+            })
+        });
+        async move {
+            sending.await.unwrap_or_else(|| {
+                Err(Unanswered {
+                    cause: "the request's task ended".into(),
+                })
+            })
+        }
+        .boxed_local()
+    }
+}
+
+impl Runtime for Io {
+    fn sleep(&self, duration: Duration) -> LocalBoxFuture<'static, ()> {
+        // Made within the runtime, whose timer it needs.
+        self.run(async move { tokio::time::sleep(duration).await })
+            .map(|_| ())
+            .boxed_local()
+    }
+
+    fn now_ms(&self) -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| {
+                i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+            })
+    }
+
+    fn random(&self) -> f64 {
+        fastrand::f64()
+    }
+}
+
+/// The sending half of a WebSocket the runtime runs; dropping it ends the connection.
+struct Socket {
+    frames: mpsc::UnboundedSender<Message>,
+    _task: AbortOnDrop<()>,
+}
+
+impl Outgoing for Socket {
+    fn send(&self, text: String) -> bool {
+        self.frames.unbounded_send(Message::text(text)).is_ok()
+    }
+
+    fn close(&self) {
+        let _ = self.frames.unbounded_send(Message::Close(None));
+    }
+}
+
+impl Connector for Io {
+    fn connect(&self, url: String) -> LocalBoxFuture<'static, Result<Connected, String>> {
+        let (arrived, incoming) = mpsc::unbounded::<Incoming>();
+        let (frames, mut outgoing) = mpsc::unbounded::<Message>();
+        let (opened, opening) = oneshot::channel::<Result<(), String>>();
+        let tls = Arc::clone(&self.tls);
+        let task = self.runtime.spawn(async move {
+            let config = WebSocketConfig::default()
+                .max_message_size(Some(MAX_FRAME_BYTES))
+                .max_frame_size(Some(MAX_FRAME_BYTES));
+            let connected = tokio_tungstenite::connect_async_tls_with_config(
+                url,
+                Some(config),
+                true,
+                Some(tokio_tungstenite::Connector::Rustls(tls)),
+            )
+            .await;
+            let socket = match connected {
+                Ok((socket, _)) => socket,
+                Err(error) => {
+                    let _ = opened.send(Err(error.to_string()));
+                    return;
+                }
+            };
+            if opened.send(Ok(())).is_err() {
+                return;
+            }
+            let (mut write, mut read) = socket.split();
+            // A writer whose socket failed waits for the reader, which sees the failure too and
+            // ends the connection.
+            let writing = async move {
+                while let Some(frame) = outgoing.next().await {
+                    if write.send(frame).await.is_err() {
+                        break;
+                    }
+                }
+                futures::future::pending::<()>().await;
+            };
+            let reading = async move {
+                let closed = loop {
+                    match read.next().await {
+                        Some(Ok(Message::Text(text))) => {
+                            let _ = arrived.unbounded_send(Incoming::Text(text.to_string()));
+                        }
+                        Some(Ok(Message::Close(frame))) => {
+                            break frame.map_or((1005, String::new()), |frame| {
+                                (u16::from(frame.code), frame.reason.to_string())
+                            });
+                        }
+                        // Pings are answered by tungstenite; the stream sends no binary frames.
+                        Some(Ok(_)) => {}
+                        Some(Err(error)) => break (1006, error.to_string()),
+                        None => break (1006, String::new()),
+                    }
+                };
+                let (code, reason) = closed;
+                let _ = arrived.unbounded_send(Incoming::Closed { code, reason });
+            };
+            futures::pin_mut!(writing, reading);
+            futures::future::select(reading, writing).await;
+        });
+        let task = AbortOnDrop(task);
+        async move {
+            match opening.await {
+                Ok(Ok(())) => Ok(Connected {
+                    outgoing: std::rc::Rc::new(Socket {
+                        frames,
+                        _task: task,
+                    }),
+                    incoming: incoming.boxed_local(),
+                }),
+                Ok(Err(reason)) => Err(reason),
+                Err(_) => Err("the connection's task ended".into()),
+            }
+        }
+        .boxed_local()
+    }
+}

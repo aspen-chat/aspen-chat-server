@@ -14,7 +14,9 @@ mod problem;
 mod session;
 pub mod stream;
 
-pub use client::{Client, ClientOptions, LoginOutcome, RATE_LIMIT_RETRY_MAX, SessionListener};
+pub use client::{
+    Client, ClientOptions, LoginOutcome, RATE_LIMIT_RETRY_MAX, SessionListener, Subscription,
+};
 pub use clock::{CLOCK_OFFSET_MAX_MS, ClockOffsetStore, MemoryClockOffsetStore, ServerClock};
 #[cfg(not(target_family = "wasm"))]
 pub use device::ThreadSolver;
@@ -118,6 +120,44 @@ pub fn securely_reached(url: &url::Url, loopback_plain_text: bool) -> bool {
         "http" | "ws" => loopback_plain_text && url.host().is_some_and(is_loopback),
         _ => false,
     }
+}
+
+/// Why an address typed for a deployment was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerAddressError {
+    /// It is no web address.
+    Invalid,
+    /// It is not reached over HTTPS ([`securely_reached`]).
+    Insecure,
+}
+
+/// The origin a typed deployment address names, as the client's base URL: `https://` added when
+/// no scheme is given, any path dropped. The TypeScript client's `normalizeServerUrl`.
+pub fn normalize_server_url(
+    input: &str,
+    loopback_plain_text: bool,
+) -> Result<String, ServerAddressError> {
+    let trimmed = input.trim();
+    let has_scheme = trimmed.split_once("://").is_some_and(|(scheme, _)| {
+        let mut chars = scheme.chars();
+        chars
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic())
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    });
+    let written = if has_scheme {
+        trimmed.to_owned()
+    } else {
+        format!("https://{trimmed}")
+    };
+    let url = url::Url::parse(&written).map_err(|_| ServerAddressError::Invalid)?;
+    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
+        return Err(ServerAddressError::Invalid);
+    }
+    if !securely_reached(&url, loopback_plain_text) {
+        return Err(ServerAddressError::Insecure);
+    }
+    Ok(url.origin().ascii_serialization())
 }
 
 fn is_loopback(host: url::Host<&str>) -> bool {

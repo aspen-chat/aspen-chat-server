@@ -1,1 +1,9 @@
+//! The GPUI client's views. They read and change the client's state through
+//! `aspen_client_core` and draw it; what they say is the shared catalogue's (`tr`).
 
+mod failure;
+mod home;
+mod root;
+mod sign_in;
+
+pub use root::Root;

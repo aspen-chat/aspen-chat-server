@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["api", "core", "app", "desktop"]
+members = ["api", "core", "io", "app", "desktop"]
 
 [workspace.package]
 edition = "2024"
@@ -8,5 +8,6 @@ license = "MPL-2.0"
 publish = false
 
 [workspace.dependencies]
-gpui = "=0.3.0"
-gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
+# GPUI Kit (Apache-2.0): GPUI 0.3.0, which it pins, and its controls. Its threaded web build stays
+# off: the web build is single-threaded, so it can embed cross-origin frames without COOP and COEP.
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }

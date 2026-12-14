@@ -199,7 +199,7 @@ impl Client {
                 two_factor_enrollment_required,
                 user_id,
             } => LoginOutcome::SignedIn(self.adopt(Session {
-                user_id: user_id.to_string(),
+                user_id,
                 refresh_token,
                 session_token,
                 session_token_expires: session_token_expires.to_rfc3339(),
@@ -232,7 +232,7 @@ impl Client {
             ))
             .await?;
         Ok(self.adopt(Session {
-            user_id: signed_in.user_id.to_string(),
+            user_id: signed_in.user_id,
             refresh_token: signed_in.refresh_token,
             session_token: signed_in.session_token,
             session_token_expires: signed_in.session_token_expires.to_rfc3339(),

@@ -1,0 +1,26 @@
+[package]
+name = "aspen_client_io"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "What the GPUI client's core is given to reach a deployment with: HTTP, WebSockets, timers, and the clock, on a small tokio runtime natively."
+
+[dependencies]
+aspen_client_core = { path = "../core" }
+fastrand = "2"
+futures = "0.3"
+log = "0.4"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+reqwest = { version = "0.13.2", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "system-proxy"] }
+# The provider reqwest's `rustls` uses, so the event stream trusts what requests do.
+rustls = { version = "0.23.26", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+rustls-platform-verifier = "0.6.2"
+tokio = { version = "1.44.2", features = ["rt-multi-thread", "time", "net"] }
+tokio-tungstenite = { version = "0.28.0", features = ["rustls-tls-native-roots"] }
+
+[dev-dependencies]
+aspen_client_api = { path = "../api" }
+aspen_wire = { path = "../../../server/wire" }
+serde_json = "1"

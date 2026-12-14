@@ -1,28 +1,29 @@
-use gpui::{App, Bounds, Context, Window, WindowOptions, div, prelude::*, px, rgb, size};
+//! The GPUI client for Linux, macOS, and Windows.
 
-struct Hello;
-
-impl Render for Hello {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .bg(rgb(0x202020))
-            .text_color(rgb(0xffffff))
-            .child("Aspen – مرحبا – 你好")
-    }
-}
+use aspen_client_io::Io;
+use gpui_kit::*;
 
 fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(600.), px(400.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let io = match Io::new() {
+        Ok(io) => io,
+        Err(error) => {
+            log::error!("{error}");
+            std::process::exit(1);
+        }
+    };
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(720.)), cx)),
                 ..Default::default()
-            },
-            |_, cx| cx.new(|_| Hello),
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+            };
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.new(|cx| aspen_gpui::Root::new(io, window, cx))
+            })
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
 }
