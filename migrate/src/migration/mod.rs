@@ -198,7 +198,9 @@ mod tests {
 
     /// Deleting (or `SET NULL`ing) a row checks every foreign key naming its table by looking up
     /// the referencing column, which without an index it leads reads the whole referencing
-    /// table. The index's leading columns are the key's, in any order; a partial index counts.
+    /// table. The index's leading columns are the key's, in any order. A partial index counts
+    /// only when the check's own lookup (`col = $1`) implies its predicate, which is
+    /// `col IS NOT NULL` of one of the key's columns and nothing else.
     #[tokio::test]
     async fn every_foreign_key_leads_an_index() {
         use diesel_async::RunQueryDsl;
@@ -217,7 +219,13 @@ mod tests {
                        AND (pg_index.indkey::int2[])[0:cardinality(key.conkey) - 1]
                            @> key.conkey
                        AND (pg_index.indkey::int2[])[0:cardinality(key.conkey) - 1]
-                           <@ key.conkey)
+                           <@ key.conkey
+                       AND (pg_index.indpred IS NULL OR EXISTS (
+                            SELECT 1 FROM unnest(key.conkey) AS column_number (attnum)
+                              JOIN pg_attribute ON pg_attribute.attrelid = key.conrelid
+                                               AND pg_attribute.attnum = column_number.attnum
+                             WHERE pg_get_expr(pg_index.indpred, pg_index.indrelid)
+                                   = format('(%I IS NOT NULL)', pg_attribute.attname))))
               ORDER BY 1, 2",
         )
         .load(&mut conn)

@@ -1,3 +1,7 @@
+DROP INDEX report_case_subject;
+DROP INDEX custom_emoji_community;
+DROP INDEX notification_setting_user;
+DROP INDEX message_author;
 DROP INDEX newsletter_post_sent_by;
 DROP INDEX newsletter_post_author;
 DROP INDEX plugin_notice_user;

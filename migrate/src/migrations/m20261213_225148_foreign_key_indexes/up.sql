@@ -1,8 +1,10 @@
 -- Every foreign key's referencing column leads an index, so deleting (or `SET NULL`ing) the row
 -- it references finds the rows that name it without reading the whole table. A column that is
 -- null on most rows gets a partial index of the rows that name something, which the foreign key's
--- own check (`WHERE column = $1`) implies. `aspen_migrate`'s
--- `every_foreign_key_leads_an_index` refuses a foreign key added without one.
+-- own check (`WHERE column = $1`) implies. A partial index of some other predicate
+-- (`deleted_at IS NULL`) is no use to that check, so a column with only such an index gets a full
+-- one too. `aspen_migrate`'s `every_foreign_key_leads_an_index` refuses a foreign key added
+-- without one.
 
 CREATE INDEX user_banned_by ON "user" (banned_by) WHERE banned_by IS NOT NULL;
 CREATE INDEX community_owner ON community (owner);
@@ -35,3 +37,7 @@ CREATE INDEX plugin_notice_plugin ON plugin_notice (plugin);
 CREATE INDEX plugin_notice_user ON plugin_notice ("user");
 CREATE INDEX newsletter_post_author ON newsletter_post (author);
 CREATE INDEX newsletter_post_sent_by ON newsletter_post (sent_by);
+CREATE INDEX message_author ON message (author);
+CREATE INDEX notification_setting_user ON notification_setting ("user");
+CREATE INDEX custom_emoji_community ON custom_emoji (community);
+CREATE INDEX report_case_subject ON report_case (subject);
