@@ -2235,8 +2235,9 @@ impl Call {
     /// content and the track of each received one are read anew here, after the answer, which is
     /// when the platform's receiver carries what the section now says. A source whose section the
     /// server took away (its grant gone) is forgotten. Each received track arrives at the platform
-    /// in its stream (`{user}-camera` for a voice slot and camera, `{user}-share` for a screen and
-    /// its sound), which the peer connection tells it of itself; nothing of that passes here.
+    /// in its stream (`{user}-camera` for a camera and the slot of its owner's voice while it is
+    /// watched, `slot-N` for any other slot, `{user}-share` for a screen and its sound), which the
+    /// peer connection tells it of itself; nothing of that passes here.
     async fn sections_applied(&mut self, sections: Vec<Section>, peer: &Peer) {
         let Some(live) = &mut self.live else {
             return;

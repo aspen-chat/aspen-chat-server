@@ -14,7 +14,7 @@
 use crate::connection::{Connection, Want};
 use crate::keyframe::is_keyframe;
 use crate::levels::{INTERVAL, Levels};
-use crate::net::{self, Listener, Stream};
+use crate::net::{self, Listener, Stream, StreamReadiness};
 use crate::sender_clock::SenderClock;
 use crate::{CallId, Command, Event, Events, Failure, MediaConfig, ParticipantId};
 use std::cmp::Reverse;
@@ -23,7 +23,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixDatagram;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 use str0m::format::Codec;
@@ -103,6 +103,9 @@ impl Drop for RaiseOnDrop {
 pub struct Handle {
     commands: mpsc::Sender<Command>,
     waker: UnixDatagram,
+    /// How many participants the thread holds, as it last counted them, and calls placed on it
+    /// since whose first participant it has not yet seated (`Media::assign`).
+    pub participants: Arc<AtomicUsize>,
 }
 
 impl Handle {
@@ -125,14 +128,26 @@ impl Handle {
         waker.set_nonblocking(true)?;
         woken.set_nonblocking(true)?;
         let (commands, received) = mpsc::channel();
-        let thread = Thread::new(config.clone(), listeners, woken, received);
+        let participants = Arc::new(AtomicUsize::new(0));
+        let thread = Thread::new(
+            config.clone(),
+            listeners,
+            woken,
+            received,
+            StreamReadiness::new()?,
+            Arc::clone(&participants),
+        );
         std::thread::Builder::new()
             .name(format!("aspen-media-{index}"))
             .spawn(move || {
                 let _raise = RaiseOnDrop(stopped);
                 thread.run();
             })?;
-        Ok(Self { commands, waker })
+        Ok(Self {
+            commands,
+            waker,
+            participants,
+        })
     }
 
     pub fn send(&self, command: Command) -> bool {
@@ -159,17 +174,26 @@ fn thread_allocated_bytes() -> Option<u64> {
 }
 
 type SourceKey = (ParticipantId, MediaSource);
+/// How packets reach a connection: the protocol, the local address, and the client's.
+type AddressKey = (Protocol, SocketAddr, SocketAddr);
 /// The sections a connection should hold.
 type Wanted = Vec<Want>;
 
-/// The most audio a section holds for a new occupant while the offer that moves the section into
-/// its stream is answered: a second, at 20 ms a packet. What comes before is dropped; what is held
-/// is sent on once the answer comes, a round trip later than it would have been.
+/// The most audio a section holds for its occupant while the offer that moves the section into
+/// another stream (its occupant's camera's, or its own) is answered: a second, at 20 ms a packet.
+/// What comes before is dropped; what is held is sent on once the answer comes, a round trip later
+/// than it would have been.
 const HELD_AUDIO_PACKETS: usize = 50;
 
-/// The stream a receiver plays a person's voice and camera in.
+/// The stream a receiver plays a person's camera in, and their voice while it watches the camera.
 fn camera_stream(user: Uuid) -> String {
     format!("{user}-camera")
+}
+
+/// The stream an audio slot is in while its occupant's camera is not watched: its own, so that a
+/// new occupant takes it over with no offer.
+fn slot_stream(slot: u8) -> String {
+    format!("slot-{slot}")
 }
 
 /// The stream a receiver plays a person's share, its picture and its sound, in.
@@ -419,18 +443,47 @@ fn send_on(
     }
 }
 
+/// `Thread::mark`, on the two fields it changes, for a caller that holds others borrowed.
+fn mark_in(marked: &mut Vec<bool>, dirty: &mut Vec<usize>, index: usize) {
+    if marked.len() <= index {
+        marked.resize(index + 1, false);
+    }
+    if !std::mem::replace(&mut marked[index], true) {
+        dirty.push(index);
+    }
+}
+
 struct Thread {
     config: MediaConfig,
     listeners: Vec<Listener>,
     woken: UnixDatagram,
     commands: mpsc::Receiver<Command>,
     streams: Vec<Option<Stream>>,
+    /// Places in `streams` that hold no stream.
+    free_streams: Vec<usize>,
+    open_streams: usize,
+    next_serial: u64,
+    /// Unidentified streams in the order they were accepted, by place and serial: the next to
+    /// expire, and the one a full thread lets go for a new stream. An entry whose stream has
+    /// identified or gone since is passed over.
+    unidentified: VecDeque<(usize, u64)>,
+    unidentified_from: HashMap<net::Source, usize>,
+    /// What `wait` hands `ppoll`, kept from pass to pass.
+    pollfds: Vec<libc::pollfd>,
+    readiness: StreamReadiness,
+    /// `participants.len()`, for the rooms to place new calls by (`Media::assign`).
+    counted: Arc<AtomicUsize>,
+    /// The streams the last wait found ready, with what it found, so a pass reads and writes
+    /// only those: a thread holding thousands of idle streams spends nothing on them.
+    ready_streams: Vec<(usize, u64, libc::c_short)>,
     tcp_by_peer: HashMap<SocketAddr, usize>,
     conns: Vec<Option<Connection>>,
     /// The timeout each connection last put on the heap, so an unchanged one is not pushed again.
     queued: Vec<Option<Instant>>,
     reported: Vec<bool>,
-    by_addr: HashMap<(Protocol, SocketAddr, SocketAddr), usize>,
+    by_addr: HashMap<AddressKey, usize>,
+    /// The keys of `by_addr` each connection holds, so one removed takes exactly those.
+    paired: Vec<Vec<AddressKey>>,
     by_ufrag: HashMap<String, usize>,
     timers: BinaryHeap<Reverse<(Instant, usize)>>,
     participants: HashMap<ParticipantId, Participant>,
@@ -448,18 +501,30 @@ impl Thread {
         listeners: Vec<Listener>,
         woken: UnixDatagram,
         commands: mpsc::Receiver<Command>,
+        readiness: StreamReadiness,
+        counted: Arc<AtomicUsize>,
     ) -> Self {
         Self {
+            counted,
             config,
             listeners,
             woken,
             commands,
             streams: Vec::new(),
+            free_streams: Vec::new(),
+            open_streams: 0,
+            next_serial: 0,
+            unidentified: VecDeque::new(),
+            unidentified_from: HashMap::new(),
+            pollfds: Vec::new(),
+            readiness,
+            ready_streams: Vec::new(),
             tcp_by_peer: HashMap::new(),
             conns: Vec::new(),
             queued: Vec::new(),
             reported: Vec::new(),
             by_addr: HashMap::new(),
+            paired: Vec::new(),
             by_ufrag: HashMap::new(),
             timers: BinaryHeap::new(),
             participants: HashMap::new(),
@@ -635,6 +700,7 @@ impl Thread {
                 self.conns.push(None);
                 self.queued.push(None);
                 self.reported.push(false);
+                self.paired.push(Vec::new());
                 self.conns.len() - 1
             }
         };
@@ -649,7 +715,11 @@ impl Thread {
         if let Some(conn) = self.conns[index].take() {
             self.by_ufrag.remove(&conn.ufrag);
         }
-        self.by_addr.retain(|_, at| *at != index);
+        for key in std::mem::take(&mut self.paired[index]) {
+            if self.by_addr.get(&key) == Some(&index) {
+                self.by_addr.remove(&key);
+            }
+        }
         self.queued[index] = None;
     }
 
@@ -680,6 +750,8 @@ impl Thread {
                 clock: None,
             },
         );
+        self.counted
+            .store(self.participants.len(), Ordering::Relaxed);
         let entry = self.calls.entry(call).or_default();
         entry.participants.push(participant);
         entry.by_user.insert(user, participant);
@@ -691,6 +763,8 @@ impl Thread {
         let Some(p) = self.participants.remove(&participant) else {
             return;
         };
+        self.counted
+            .store(self.participants.len(), Ordering::Relaxed);
         self.remove_connection(p.conn);
         if let Some(capture) = p.capture {
             self.remove_connection(capture);
@@ -915,13 +989,45 @@ impl Thread {
         };
         let mut call = Vec::new();
         let mut capture = Vec::new();
-        let user_of = |id: &ParticipantId| self.participants.get(id).map(|o| o.user);
+        let members = self.calls.get(&p.call);
+        let owner_of = |user: &Uuid| {
+            members
+                .and_then(|c| c.by_user.get(user))
+                .and_then(|id| self.participants.get(id))
+        };
+        let watched_camera = |user: Uuid| {
+            p.watch.contains(&(user, MediaSource::Camera))
+                && owner_of(&user).is_some_and(|o| o.sending.contains_key(&MediaSource::Camera))
+        };
+        let offered = self.conns[p.conn].as_ref();
+        let stream_now = |slot: u8| {
+            offered?
+                .sections
+                .iter()
+                .find(|s| s.content == SectionContent::AudioSlot { slot })?
+                .stream
+                .clone()
+        };
         for (slot, occupant) in p.slots.iter().enumerate() {
-            // In its occupant's stream, which their camera shares; an empty slot keeps its own.
+            let slot = slot as u8;
+            // A watched camera's stream holds its owner's slot, so their voice plays in sync
+            // with it, and a slot moved there for a camera no longer watched stays while its
+            // occupant does; every other slot is in a stream of its own, and changes occupant
+            // with only `Event::Slots`.
+            let occupant = occupant.and_then(|id| self.participants.get(&id).map(|o| o.user));
+            let stream = match occupant {
+                Some(user)
+                    if watched_camera(user)
+                        || stream_now(slot).as_deref() == Some(camera_stream(user).as_str()) =>
+                {
+                    camera_stream(user)
+                }
+                Some(_) | None => slot_stream(slot),
+            };
             call.push(Want {
                 kind: MediaKind::Audio,
-                content: SectionContent::AudioSlot { slot: slot as u8 },
-                stream: occupant.as_ref().and_then(user_of).map(camera_stream),
+                content: SectionContent::AudioSlot { slot },
+                stream: Some(stream),
             });
         }
         for source in SOURCES {
@@ -938,12 +1044,8 @@ impl Thread {
                 }
             }
         }
-        let members = self.calls.get(&p.call);
         for &(user, source) in &p.watch {
-            let Some(owner) = members
-                .and_then(|c| c.by_user.get(&user))
-                .and_then(|id| self.participants.get(id))
-            else {
+            let Some(owner) = owner_of(&user) else {
                 continue;
             };
             if !owner.sending.contains_key(&source) || source.kind() != MediaKind::Video {
@@ -1126,11 +1228,11 @@ impl Thread {
     ///
     /// A participant has as many slots as there are other microphones it hears, up to
     /// `audio_slots`, and never fewer than it had or than one: each section costs its connection
-    /// on every poll whether or not it carries anything, so a call of six holds five. A slot is
-    /// told of (`Event::Slots`) before the offer that gives it its occupant, which moves the slot
-    /// into the occupant's stream, so a receiver plays their voice in sync with their camera;
-    /// nothing of the occupant is sent on it until that offer is answered (what comes meanwhile
-    /// is held), so a receiver also knows whose voice it is before any arrives.
+    /// on every poll whether or not it carries anything, so a call of six holds five. A new
+    /// occupant is told of (`Event::Slots`) before anything of theirs is sent on the slot. A slot
+    /// in a stream of its own carries them at once; one that must move into the stream of their
+    /// watched camera, or out of a camera's stream into its own (`wanted`), does so by offer, and
+    /// carries nothing of theirs until that offer is answered (what comes meanwhile is held).
     fn assign_slots(&mut self, call: CallId) {
         let Some(members) = self.calls.get(&call).map(|c| c.participants.clone()) else {
             return;
@@ -1221,14 +1323,16 @@ impl Thread {
                 if let SectionContent::AudioSlot { slot } = out.content
                     && assignments.iter().any(|a| a.slot == slot)
                 {
+                    // Starts over on the new occupant, rebased; what was held is the last one's.
                     out.source = None;
+                    out.held.clear();
                 }
             }
             p.tell(Event::Slots {
                 participant: receiver,
                 assignments,
             });
-            // Offers the slots their occupants' streams, and routes to them once answered.
+            // Routes the slots to their occupants, offering any that move stream.
             self.settle(receiver);
         }
     }
@@ -1286,12 +1390,16 @@ impl Thread {
             }
         }
         let limit = Duration::from_secs(net::TCP_UNIDENTIFIED_SECONDS);
-        for index in 0..self.streams.len() {
-            if self.streams[index]
-                .as_ref()
-                .is_some_and(|s| !s.identified && now.duration_since(s.accepted_at) > limit)
-            {
-                self.drop_stream(index);
+        while let Some(&(index, serial)) = self.unidentified.front() {
+            match self.unidentified_stream(index, serial) {
+                Some(stream) if now.duration_since(stream.accepted_at) <= limit => break,
+                Some(_) => {
+                    self.unidentified.pop_front();
+                    self.drop_stream(index);
+                }
+                None => {
+                    self.unidentified.pop_front();
+                }
             }
         }
     }
@@ -1326,52 +1434,125 @@ impl Thread {
                         break;
                     }
                 };
-                if self.streams.iter().flatten().count() >= net::MAX_TCP_STREAMS {
+                // Dropping a stream refused closes it.
+                let source = net::Source::of(peer);
+                if self.unidentified_from.get(&source).copied().unwrap_or(0)
+                    >= net::MAX_UNIDENTIFIED_PER_SOURCE
+                {
                     continue;
                 }
-                let Ok(stream) = Stream::new(stream, peer, listener) else {
+                if self.open_streams >= net::MAX_TCP_STREAMS && !self.evict_unidentified() {
+                    continue;
+                }
+                let Ok(stream) = Stream::new(stream, peer, listener, self.next_serial) else {
                     continue;
                 };
-                let index = match self.streams.iter().position(Option::is_none) {
-                    Some(free) => free,
-                    None => {
-                        self.streams.push(None);
-                        self.streams.len() - 1
-                    }
-                };
+                self.next_serial += 1;
+                let serial = stream.serial;
+                let index = self.free_streams.pop().unwrap_or_else(|| {
+                    self.streams.push(None);
+                    self.streams.len() - 1
+                });
+                if let Err(e) = self.readiness.add(&stream, index) {
+                    tracing::warn!("media TCP stream not watched: {e}");
+                    self.free_streams.push(index);
+                    continue;
+                }
                 self.streams[index] = Some(stream);
+                self.open_streams += 1;
                 self.tcp_by_peer.insert(peer, index);
+                *self.unidentified_from.entry(source).or_default() += 1;
+                self.unidentified.push_back((index, serial));
+                // Entries of streams that identified or went wait their turn at the front;
+                // past this many they are swept out, so the queue stays within a bound.
+                if self.unidentified.len() > 2 * net::MAX_TCP_STREAMS {
+                    let streams = &self.streams;
+                    self.unidentified.retain(|&(index, serial)| {
+                        streams[index]
+                            .as_ref()
+                            .is_some_and(|s| s.serial == serial && !s.identified)
+                    });
+                }
             }
         }
     }
 
+    /// The stream at `index`, if it is still the unidentified one of `serial`.
+    fn unidentified_stream(&self, index: usize, serial: u64) -> Option<&Stream> {
+        self.streams
+            .get(index)?
+            .as_ref()
+            .filter(|s| s.serial == serial && !s.identified)
+    }
+
+    /// Lets the oldest unidentified stream go, for a full thread to take a new one; `false`
+    /// when every stream has identified.
+    fn evict_unidentified(&mut self) -> bool {
+        while let Some((index, serial)) = self.unidentified.pop_front() {
+            if self.unidentified_stream(index, serial).is_some() {
+                self.drop_stream(index);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Reads and writes the streams the last wait found ready, and only those.
     fn receive_tcp(&mut self) {
-        for index in 0..self.streams.len() {
-            let Some(stream) = self.streams[index].as_mut() else {
+        for (index, serial, revents) in std::mem::take(&mut self.ready_streams) {
+            let Some(stream) = self.streams[index].as_mut().filter(|s| s.serial == serial) else {
                 continue;
             };
+            if revents & libc::POLLOUT != 0 && stream.flush().is_err() {
+                self.drop_stream(index);
+                continue;
+            }
+            if revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) == 0 {
+                continue;
+            }
             let mut packets = Vec::new();
             let result = stream.receive(&mut |packet| packets.push(packet.to_vec()));
             let (peer, local) = (stream.peer, self.listeners[stream.listener].tcp_local);
             for packet in packets {
-                if self.dispatch(Protocol::Tcp, local, peer, &packet)
-                    && let Some(stream) = self.streams[index].as_mut()
-                {
-                    stream.identified = true;
+                if self.dispatch(Protocol::Tcp, local, peer, &packet) {
+                    self.identified(index, serial);
                 }
             }
             if result.is_err() {
                 self.drop_stream(index);
-            } else if let Some(stream) = self.streams[index].as_mut()
-                && stream.flush().is_err()
-            {
-                self.drop_stream(index);
+            }
+        }
+    }
+
+    /// A connection took one of the stream's packets: it no longer counts against its source.
+    fn identified(&mut self, index: usize, serial: u64) {
+        let Some(stream) = self.streams[index]
+            .as_mut()
+            .filter(|s| s.serial == serial && !s.identified)
+        else {
+            return;
+        };
+        stream.identified = true;
+        let source = net::Source::of(stream.peer);
+        self.forget_unidentified(source);
+    }
+
+    fn forget_unidentified(&mut self, source: net::Source) {
+        if let Some(count) = self.unidentified_from.get_mut(&source) {
+            *count -= 1;
+            if *count == 0 {
+                self.unidentified_from.remove(&source);
             }
         }
     }
 
     fn drop_stream(&mut self, index: usize) {
         if let Some(stream) = self.streams[index].take() {
+            self.open_streams -= 1;
+            self.free_streams.push(index);
+            if !stream.identified {
+                self.forget_unidentified(net::Source::of(stream.peer));
+            }
             self.tcp_by_peer.remove(&stream.peer);
             self.by_addr.remove(&(
                 Protocol::Tcp,
@@ -1417,6 +1598,12 @@ impl Thread {
                     return false;
                 }
                 self.by_addr.insert(key, index);
+                // Keys since taken by another connection, or by none, go as one is added, so
+                // a connection that moves network again and again holds only its own.
+                let by_addr = &self.by_addr;
+                let paired = &mut self.paired[index];
+                paired.retain(|key| by_addr.get(key) == Some(&index));
+                paired.push(key);
                 index
             }
         };
@@ -1480,11 +1667,13 @@ impl Thread {
             .unwrap_or(now + MAX_SLEEP)
             .min(self.next_tick)
             .min(now + MAX_SLEEP);
-        let mut fds = vec![libc::pollfd {
+        let fds = &mut self.pollfds;
+        fds.clear();
+        fds.push(libc::pollfd {
             fd: self.woken.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
-        }];
+        });
         for listener in &self.listeners {
             for fd in [listener.udp.as_raw_fd(), listener.tcp.as_raw_fd()] {
                 fds.push(libc::pollfd {
@@ -1494,18 +1683,11 @@ impl Thread {
                 });
             }
         }
-        for stream in self.streams.iter().flatten() {
-            let mut events = libc::POLLIN;
-            if stream.wants_write() {
-                events |= libc::POLLOUT;
-            }
-            fds.push(libc::pollfd {
-                fd: stream.stream.as_raw_fd(),
-                events,
-                revents: 0,
-            });
-        }
-        sleep_on(&mut fds, next.saturating_duration_since(now));
+        let first_stream = fds.len();
+        self.readiness.poll_fds(&self.streams, fds);
+        sleep_on(fds, next.saturating_duration_since(now));
+        self.readiness
+            .ready(&self.streams, &fds[first_stream..], &mut self.ready_streams);
     }
 
     // --- Connections ------------------------------------------------------------------------
@@ -1577,12 +1759,7 @@ impl Thread {
 
     /// Notes that connection `index` has something to send, for `flush_dirty`.
     fn mark(&mut self, index: usize) {
-        if self.marked.len() <= index {
-            self.marked.resize(index + 1, false);
-        }
-        if !std::mem::replace(&mut self.marked[index], true) {
-            self.dirty.push(index);
-        }
+        mark_in(&mut self.marked, &mut self.dirty, index);
     }
 
     fn flush_dirty(&mut self) {
@@ -1660,18 +1837,27 @@ impl Thread {
             payload: packet.payload.clone(),
             wallclock,
         };
-        let Some(routes) = self.routes.get(&key).cloned() else {
+        // Borrowed beside what each route changes, never copied: this runs for every packet.
+        let Self {
+            routes,
+            participants,
+            conns,
+            marked,
+            dirty,
+            ..
+        } = self;
+        let Some(routes) = routes.get(&key) else {
             return;
         };
         let now = Instant::now();
         let mut want_keyframe = false;
         for route in routes {
-            let Some(receiver) = self.participants.get_mut(&route.receiver) else {
+            let Some(receiver) = participants.get_mut(&route.receiver) else {
                 continue;
             };
             let (deafened, on_hold) = (receiver.deafened, receiver.on_hold);
             let target = receiver.conn;
-            let answered = self.conns[target].as_ref().map_or(0, |c| c.answered);
+            let answered = conns[target].as_ref().map_or(0, |c| c.answered);
             let Some(out) = receiver.outs.get_mut(&route.mid) else {
                 continue;
             };
@@ -1689,11 +1875,11 @@ impl Thread {
                 }
                 continue;
             }
-            let Some(target_conn) = self.conns[target].as_mut() else {
+            let Some(target_conn) = conns[target].as_mut() else {
                 continue;
             };
             match send_on(out, target_conn, route.mid, &forwarded, now) {
-                Sent::Written => self.mark(target),
+                Sent::Written => mark_in(marked, dirty, target),
                 Sent::WantsKeyframe => want_keyframe = true,
                 Sent::Not => {}
             }

@@ -279,7 +279,7 @@ async fn open_microphone(media: &voice_media::Media, peer: &mut Peer) -> String 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_slot_moves_to_who_speaks_on_a_stream_of_theirs() {
+async fn a_slot_moves_to_who_speaks_with_no_offer() {
     // One slot, two microphones: Bob's first, then Cat's once she speaks and he does not.
     let media = media(1);
     let call = call();
@@ -293,8 +293,6 @@ async fn a_slot_moves_to_who_speaks_on_a_stream_of_theirs() {
     }
     let bob_mid = open_microphone(&media, &mut bob).await;
     bob.send_audio(&bob_mid, Some(-100));
-    // Every client answers its offers as they come, as a browser does: Cat's slot moves to
-    // Bob's stream too, and an offer left unanswered fails its connection.
     let bob_user = bob.user;
     tokio::join!(
         ann.until(
@@ -317,6 +315,13 @@ async fn a_slot_moves_to_who_speaks_on_a_stream_of_theirs() {
         Some(&Some(bob.user)),
         "Bob keeps it while neither speaks"
     );
+    let slot_mid = ann.mid_of(&SectionContent::AudioSlot { slot: 0 }).unwrap();
+    assert_eq!(
+        stream_of(&ann, &slot_mid).as_deref(),
+        Some("slot-0"),
+        "a slot whose occupant's camera is not watched is in its own stream"
+    );
+    let offers_before = offers(&ann);
     tokio::time::sleep(Duration::from_millis(300)).await;
     cat.send_audio(&cat_mid, Some(-10));
     ann.until(&media, WAIT, |e| {
@@ -329,11 +334,9 @@ async fn a_slot_moves_to_who_speaks_on_a_stream_of_theirs() {
         Some(&Some(cat.user)),
         "the slot carries Cat now"
     );
-    // Cat is sent on the slot once Ann has answered the offer that moves it to her stream; what
-    // she said meanwhile follows at once.
     ann.settle(&media).await;
+    assert_eq!(offers(&ann), offers_before, "told by `slots` alone");
 
-    let slot_mid = ann.mid_of(&SectionContent::AudioSlot { slot: 0 }).unwrap();
     let heard: Vec<_> = ann
         .drain()
         .into_iter()
@@ -347,21 +350,121 @@ async fn a_slot_moves_to_who_speaks_on_a_stream_of_theirs() {
         .expect("Cat heard on the slot");
     assert!(switch > 0 && heard[..switch].iter().all(|p| p.csrc == vec![bob_ssrc]));
     assert!(heard[switch..].iter().all(|p| p.csrc == vec![cat_ssrc]));
-    // Each speaker on an SSRC of their own, which a browser makes a receive stream for in the
-    // speaker's stream, numbered without a gap or repeat.
-    let (bobs, cats) = heard.split_at(switch);
-    assert!(bobs.iter().all(|p| p.ssrc == bobs[0].ssrc));
-    assert!(cats.iter().all(|p| p.ssrc == cats[0].ssrc));
-    assert_ne!(bobs[0].ssrc, cats[0].ssrc, "a new SSRC for the new speaker");
-    for stretch in [bobs, cats] {
-        for pair in stretch.windows(2) {
-            assert_eq!(
-                pair[1].seq,
-                pair[0].seq + 1,
-                "no gap or repeat in the numbering"
-            );
-        }
+    // One SSRC throughout, numbered on without a gap or repeat across the change.
+    assert!(heard.iter().all(|p| p.ssrc == heard[0].ssrc));
+    for pair in heard.windows(2) {
+        assert_eq!(
+            pair[1].seq,
+            pair[0].seq + 1,
+            "no gap or repeat in the numbering"
+        );
     }
+}
+
+/// Offers a peer has been given on its call connection.
+fn offers(peer: &Peer) -> usize {
+    peer.log
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                Event::Offer {
+                    connection: voice_protocol::signal::ConnectionKind::Call,
+                    ..
+                }
+            )
+        })
+        .count()
+}
+
+/// Watching a speaker's camera moves their slot into the camera's stream in the offer that adds
+/// the camera; stopping leaves it there until the slot changes occupant, when it goes back to a
+/// stream of its own by offer, carrying the new occupant only once that offer is answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn watching_a_speakers_camera_moves_their_slot_into_its_stream() {
+    let media = media(1);
+    let call = call();
+    let mut ann = Peer::join(&media, call, 1);
+    let mut bob = Peer::join(&media, call, 2);
+    let mut cat = Peer::join(&media, call, 3);
+    for peer in [&mut ann, &mut bob, &mut cat] {
+        peer.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+            .await
+            .unwrap();
+    }
+    let bob_mid = open_microphone(&media, &mut bob).await;
+    bob.send_audio(&bob_mid, Some(-10));
+    send(
+        &media,
+        Command::Send {
+            participant: bob.id,
+            source: MediaSource::Camera,
+            external: false,
+        },
+    );
+    bob.settle(&media).await;
+    let camera_mid = bob.mid_of(&sending(MediaSource::Camera)).unwrap();
+    bob.send_video(&camera_mid);
+    let cat_mid = open_microphone(&media, &mut cat).await;
+    cat.send_audio(&cat_mid, Some(-100));
+    tokio::join!(ann.settle(&media), bob.settle(&media), cat.settle(&media));
+    assert_eq!(ann.slots.get(&0), Some(&Some(bob.user)));
+    let slot_mid = ann.mid_of(&SectionContent::AudioSlot { slot: 0 }).unwrap();
+    assert_eq!(stream_of(&ann, &slot_mid).as_deref(), Some("slot-0"));
+
+    let offers_before = offers(&ann);
+    send(
+        &media,
+        Command::Watch {
+            participant: ann.id,
+            video: vec![(bob.user, MediaSource::Camera)],
+        },
+    );
+    ann.settle(&media).await;
+    let bob_camera = format!("{}-camera", bob.user);
+    let video = ann
+        .mid_of(&SectionContent::Video {
+            user: bob.user,
+            source: MediaSource::Camera,
+        })
+        .expect("Bob's camera");
+    assert_eq!(offers(&ann), offers_before + 1, "one offer for both");
+    assert_eq!(stream_of(&ann, &video), Some(bob_camera.clone()));
+    assert_eq!(stream_of(&ann, &slot_mid), Some(bob_camera.clone()));
+
+    // Stopping leaves the slot in Bob's stream while he holds it.
+    send(
+        &media,
+        Command::Watch {
+            participant: ann.id,
+            video: vec![],
+        },
+    );
+    ann.settle(&media).await;
+    assert_eq!(stream_of(&ann, &slot_mid), Some(bob_camera));
+
+    // Cat takes the slot: it goes back to its own stream by offer, and carries her once answered.
+    let offers_before = offers(&ann);
+    bob.send_audio(&bob_mid, Some(-100));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    cat.send_audio(&cat_mid, Some(-10));
+    ann.until(&media, WAIT, |e| {
+        matches!(e, Event::Slots { assignments, .. } if assignments.iter().any(|a| a.slot == 0))
+    })
+    .await
+    .expect("the slot moves to Cat");
+    ann.settle(&media).await;
+    assert_eq!(ann.slots.get(&0), Some(&Some(cat.user)));
+    assert_eq!(offers(&ann), offers_before + 1);
+    assert_eq!(stream_of(&ann, &slot_mid).as_deref(), Some("slot-0"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let cat_ssrc = cat.ssrc(&cat_mid).await.unwrap();
+    assert!(
+        ann.drain()
+            .iter()
+            .any(|p| p.mid == slot_mid && p.csrc == vec![cat_ssrc]),
+        "Ann hears Cat on the slot"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1006,4 +1109,169 @@ async fn one_silenced_reaches_no_slot_of_who_silenced_them() {
         bob.drain().iter().any(|p| p.csrc == vec![ann_ssrc]),
         "Bob hears Ann"
     );
+}
+
+/// The TCP port the media thread's offers to `peer` name.
+fn tcp_port(peer: &Peer) -> u16 {
+    peer.log
+        .iter()
+        .find_map(|e| match e {
+            Event::Offer { sdp, .. } => sdp
+                .lines()
+                .find(|l| l.starts_with("a=candidate:") && l.contains(" tcp "))
+                .and_then(|l| l.split(' ').nth(5))
+                .and_then(|port| port.parse().ok()),
+            _ => None,
+        })
+        .expect("an offer naming a TCP candidate")
+}
+
+/// Opens a TCP stream to the media thread from loopback address `source`.
+async fn stream_from(source: u8, port: u16) -> tokio::net::TcpStream {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket
+        .bind(std::net::SocketAddr::from(([127, 0, 0, source], 0)))
+        .unwrap();
+    socket
+        .connect(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+        .await
+        .unwrap()
+}
+
+/// Whether the media thread closed `stream` within a moment.
+async fn closed(stream: &mut tokio::net::TcpStream) -> bool {
+    use tokio::io::AsyncReadExt;
+    let mut byte = [0u8; 1];
+    matches!(
+        tokio::time::timeout(Duration::from_millis(500), stream.read(&mut byte)).await,
+        Ok(Ok(0) | Err(_))
+    )
+}
+
+/// How late Ann's voice reaches `listener` over two seconds, at the 95th percentile, in
+/// milliseconds: each packet against the time its RTP timestamp says it was sent, relative to the
+/// earliest, so what the thread adds to the sender's own pacing.
+async fn lateness(listener: &mut Peer) -> f64 {
+    listener.drain();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let heard: Vec<_> = listener
+        .drain()
+        .into_iter()
+        .filter(|p| p.audio_level == Some(-20))
+        .collect();
+    assert!(heard.len() > 80, "heard {} packets", heard.len());
+    let first = &heard[0];
+    let late: Vec<f64> = heard
+        .iter()
+        .map(|p| {
+            let sent = f64::from(p.timestamp.wrapping_sub(first.timestamp)) / 48_000.0;
+            p.at.duration_since(first.at).as_secs_f64() - sent
+        })
+        .collect();
+    let earliest = late.iter().copied().fold(f64::INFINITY, f64::min);
+    let mut late: Vec<f64> = late.iter().map(|l| (l - earliest) * 1000.0).collect();
+    late.sort_by(f64::total_cmp);
+    late[late.len() * 95 / 100]
+}
+
+/// A thread holding as many idle TCP streams as it takes, which never identify, forwards as
+/// promptly as it did without them; one source more than its share is refused; and a caller over
+/// TCP still gets in, in place of the oldest idle stream.
+#[tokio::test(flavor = "multi_thread")]
+async fn thousands_of_idle_streams_hold_up_no_one() {
+    let sources = voice_media::MAX_TCP_STREAMS / voice_media::MAX_UNIDENTIFIED_PER_SOURCE;
+    let media = media(16);
+    let call = call();
+    let mut ann = Peer::join(&media, call, 1);
+    let mut bob = Peer::join(&media, call, 2);
+    for peer in [&mut ann, &mut bob] {
+        peer.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+            .await
+            .unwrap();
+    }
+    // Her voice, and her screen, which Bob watches: every packet of it is a pass of the thread.
+    let ann_mid = open_microphone(&media, &mut ann).await;
+    send(
+        &media,
+        Command::Send {
+            participant: ann.id,
+            source: MediaSource::Screen,
+            external: false,
+        },
+    );
+    ann.settle(&media).await;
+    let screen = ann.mid_of(&sending(MediaSource::Screen)).unwrap();
+    ann.send_video(&screen);
+    ann.send_audio(&ann_mid, Some(-20));
+    send(
+        &media,
+        Command::Watch {
+            participant: bob.id,
+            video: vec![(ann.user, MediaSource::Screen)],
+        },
+    );
+    tokio::join!(ann.settle(&media), bob.settle(&media));
+    let unburdened = lateness(&mut bob).await;
+
+    let port = tcp_port(&ann);
+    let mut idle = Vec::new();
+    for source in 2..2 + sources as u8 {
+        for _ in 0..voice_media::MAX_UNIDENTIFIED_PER_SOURCE {
+            idle.push(stream_from(source, port).await);
+        }
+    }
+    let mut one_too_many = stream_from(2, port).await;
+    assert!(
+        closed(&mut one_too_many).await,
+        "a source past its share of unidentified streams is refused"
+    );
+    assert!(!closed(&mut idle[0]).await, "the streams held are open");
+    let burdened = lateness(&mut bob).await;
+    assert!(
+        burdened < unburdened + 2.0,
+        "95% of packets within {burdened:.1} ms holding idle streams, {unburdened:.1} ms without"
+    );
+
+    // A caller over TCP takes the oldest idle stream's place.
+    let mut cat = Peer::join_over_tcp(&media, call, 3);
+    cat.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+        .await
+        .expect("Cat connects over TCP to a full thread");
+    assert!(
+        closed(&mut idle[0]).await,
+        "the oldest idle stream gave up its place"
+    );
+    tokio::join!(ann.settle(&media), cat.settle(&media));
+    cat.drain();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(cat.drain().len() > 10, "Cat hears Ann over TCP");
+}
+
+/// A new call goes to the thread holding the fewest participants, counting each call placed
+/// before its thread has seated anyone, so a burst of calls spreads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_call_goes_to_the_emptiest_thread() {
+    let media = voice_media::Media::start(voice_media::MediaConfig {
+        addresses: vec![voice_media::MediaAddress {
+            ip: "127.0.0.1".parse().unwrap(),
+            announced: None,
+        }],
+        first_port: 0,
+        threads: 2,
+        audio_slots: 16,
+        max_watched_video: 25,
+    })
+    .unwrap();
+    assert_eq!(media.assign(), 0, "both empty: the first");
+    // Three seated on thread 0, as the test peers are.
+    let call = call();
+    let mut peers: Vec<Peer> = (1..=3).map(|id| Peer::join(&media, call, id)).collect();
+    for peer in &mut peers {
+        peer.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+            .await
+            .unwrap();
+    }
+    // Thread 1 takes each new call until it counts as many as thread 0, then they alternate.
+    let placed: Vec<usize> = (0..5).map(|_| media.assign()).collect();
+    assert_eq!(placed, vec![1, 1, 1, 0, 1]);
 }

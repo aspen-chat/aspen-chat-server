@@ -54,9 +54,10 @@ The server is the only side that offers. Whatever the client wants changed is a 
   (given twice, or late) is let be, and the outstanding offer still stands.
 - An offer unanswered for `ANSWER_TIMEOUT` (ten seconds), or an answer that cannot be applied, fails
   the connection.
-- Each section names the stream it belongs to (its `a=msid`). A person's audio slot and camera are
-  in `{user}-camera`, a screen and its sound in `{user}-share`, and a browser plays the audio and
-  video of one stream in sync.
+- Each section names the stream it belongs to (its `a=msid`). A person's camera is in
+  `{user}-camera`, with their audio slot while the client watches it, a screen and its sound in
+  `{user}-share`, and any other audio slot in `slot-N`. A browser plays the audio and video of one
+  stream in sync.
 - A section no longer wanted goes inactive and stays, idle, until the next want of the same kind and
   direction takes it over, so a connection holds no more sections than it has needed at once, and an
   offer does not grow as people watch and stop watching.
@@ -139,13 +140,17 @@ What a client receives is bounded whatever the size of the call, so an offer's s
   gives up its slot at once. An occupant stays in its slot while it is among those chosen, so a slot
   changes speaker only to make room.
 - Nobody the client silenced (`silence`) is given one of its slots.
-- `slots` tells the client whom each slot now carries, those that changed, and is sent before the
-  offer that moves a slot into its new occupant's stream. The client plays a slot at the volume it
-  gives that person.
-- A slot is in its occupant's `{user}-camera` stream, so their voice plays in sync with their
-  camera. A new occupant moves it there by offer, on new SSRCs. Nothing of theirs is sent on the
-  slot until that offer is answered; what they said meanwhile is held, up to a second
-  (`HELD_AUDIO_PACKETS`), and follows the answer at once.
+- `slots` tells the client whom each slot now carries, those that changed, before anything of a new
+  occupant is sent on it. The client plays a slot at the volume it gives that person.
+- A slot whose occupant's camera the client watches is in that camera's `{user}-camera` stream, so
+  their voice plays in sync with it. Every other slot is in a stream of its own, `slot-N`, and
+  changes occupant with `slots` alone: no offer, the same SSRC, sequence numbers running on.
+- Watching a camera moves its owner's slot into the camera's stream in the offer that adds the
+  camera. Stopping leaves the slot there until its occupant changes, when the slot goes back to
+  `slot-N` by offer.
+- A slot that moves stream does so on new SSRCs, and nothing of its occupant is sent on it until
+  that offer is answered; what they said meanwhile is held, up to a second (`HELD_AUDIO_PACKETS`),
+  and follows the answer at once.
 - Each packet carries the speaker's SSRC as its CSRC for clients that read contributing sources.
 
 ### Video by watching
@@ -298,7 +303,7 @@ A socket that closes without `leave` leaves its participant in the call for `RES
 ## Rooms
 
 A call is a room: on one media thread, created with the first participant and closed with the last.
-Each step is reported. Calls are given to media threads round robin.
+Each step is reported. A new call goes to the media thread holding the fewest participants.
 
 - Two joins that start a channel's call at once share the room the first of them made.
 - A room closes the moment its last participant leaves. Whoever arrives while it is still being torn

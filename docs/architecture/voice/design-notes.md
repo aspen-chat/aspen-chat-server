@@ -75,6 +75,15 @@ Why the voice pieces are shaped as they are. The how is in the [voice pages](ind
   changes nothing when nothing was lost. Acknowledged commands would need a reply from the voice
   server and a retry on each API server for every command in flight.
   ([Snapshots](snapshots.md#what-the-api-server-does-with-it))
+- **`Grant` and `Mute` carry the database's statement time of their read, and the voice server keeps
+  the newest.** Two rechecks of one participant race across API servers and NATS, and a revoked
+  grant overtaken by the grant it revoked would stand until the next snapshot. The database's clock,
+  not an API server's, stamps them, since the reads are ordered by its snapshots; one snapshot per
+  recheck makes the stamp describe everything the command says. Commands that only end something
+  (`Kick`, `Close`, `EndSignIns`) need none. ([Rechecks](rechecks.md#commands-in-order))
+- **A call's commands run in order on a queue of its own.** A task per command let a mute and an
+  unmute sent in that order land the other way round. A queue per call keeps one slow call (a close
+  telling hundreds) from holding up the others.
 
 ## Server selection
 
@@ -222,8 +231,26 @@ Why the voice pieces are shaped as they are. The how is in the [voice pages](ind
 - **Each UDP socket asks for 4 MiB of buffer each way, and the server warns when it gets less.**
   Every connection on a thread shares the socket, and the evaluation dropped DTLS handshakes at
   about 1,200 connections on the kernel's default 208 KiB.
+- **A pass touches only the TCP streams its wait found ready, and on Linux waits on them through
+  epoll.** Reading and flushing every stream on every pass made a thread holding a few thousand idle
+  streams, which anyone can open, spend a millisecond or more on each packet it forwarded. Polling
+  4,096 idle streams directly still cost the kernel about half a millisecond a pass, and more to
+  sleep on them, which put 4 to 5 ms on a voice's 95th percentile; behind one epoll descriptor they
+  put nothing measurable. Elsewhere (a development Mac) each stream is polled.
+- **Unidentified TCP streams are capped per source generously, and a full thread lets its oldest go
+  rather than refuse.** A carrier NAT puts many callers behind one IPv4 address, so a tight cap
+  would turn real callers away; an attacker is let hold more instead, 256 a source, a sixteenth of a
+  thread. However many sources hold streams that never identify, a new one takes the oldest's place,
+  so a caller is never refused for them; it only has to identify, which takes a round trip, before a
+  few thousand newer streams push it out in turn. IPv6 counts by /64, which one subscriber holds
+  whole.
 - **A call lives on one media thread.** Forwarding never crosses threads, so a packet's path takes
   no lock.
+- **A new call goes to the thread with the fewest participants, and never moves.** Placing calls in
+  turn put a new call beside a call of hundreds as readily as on an idle thread. A participant count
+  is a rough measure of a thread's work (video costs more than voice), and rough is enough: moving a
+  call would renegotiate everyone in it onto another port, and a server under its capacity always
+  has a thread with room, so the API server is told nothing more.
 - **Resends may be half of what a stream sends.** Over a lossy, slow link a receiver asks again for
   packets whose resends are still on their way, and str0m's default cap (resends at most 15% of a
   stream's bytes) dropped most of what such a link needed: through a relay losing 5% each way with
@@ -274,15 +301,19 @@ Why the voice pieces are shaped as they are. The how is in the [voice pages](ind
 - **`slots` says whom each slot carries, and clients attribute by it.** libwebrtc's C++ API has
   contributing sources, but neither its Android nor its iOS layer exposes them. The packets carry
   the speaker's SSRC as their CSRC all the same, for clients that read it.
-- **A slot changes occupant by offer, into the occupant's stream.** Their voice must play in sync
-  with their camera (see [Sync and silencing](#sync-and-silencing)), which a browser does only for
-  tracks of one stream; the cost is a renegotiation per change of speaker, which happens only once
-  more microphones are in the call than slots. In a call of forty
+- **A slot is in a stream of its own, unless its occupant's camera is watched.** A voice must play
+  in sync with its camera (see [Sync and silencing](#sync-and-silencing)), which a browser does only
+  for tracks of one stream, so a watched camera's stream holds its owner's slot. Moving a slot
+  between streams takes an offer, so keeping every slot in its occupant's stream, watched or not,
+  would make every change of speaker one: measured in a call of forty
   (`voice_media/tests/slot_churn.rs`), three speaking at once with a new one every two seconds cost
-  each listener 22 offers a minute of 16 KB each, about 48 kbit/s of signalling; twenty speaking at
-  once, four changing each second, cost 66 a minute, the most one outstanding offer at a time
-  allows, about 140 kbit/s. An offer deflates to about a ninth of its size, so signalling is
-  compressed (below).
+  each listener 22 offers a minute of 16 KB each, and twenty speaking at once, four changing each
+  second, 66 a minute, the most one outstanding offer at a time allows. A slot of its own (`slot-N`)
+  changes occupant with `slots` alone, so only watching someone, and a slot moved for a camera
+  changing occupant, renegotiate; with no camera watched those patterns cost no offer at all, which
+  `slot_churn.rs` holds. Starting to watch folds the slot's move into the offer that adds the
+  camera. Stopping leaves the slot in the camera's stream until its occupant changes, since moving
+  it back would be an offer that buys nothing.
 - **Signalling is compressed, by the WebSocket rather than in the frames.** permessage-deflate is
   negotiated by every browser and web view on its own, so no client and no frame changes, and the
   realistic call above costs a listener about 5 kbit/s. Neither axum's WebSocket nor tungstenite has
@@ -305,9 +336,9 @@ Sync is a correctness requirement: a person's voice with their camera, and a sha
 its sound, play in step wherever the media carries what synchronizing them needs.
 
 - **A browser synchronizes only tracks of one stream, so each section names its stream.** A person's
-  slot and camera are in `{user}-camera`, a share's picture and sound in `{user}-share`. The two
-  pairs are apart because a game capture's picture and sound come from the desktop helper on a
-  connection and clock of their own, not with the camera.
+  camera, and their slot while it is watched, are in `{user}-camera`, a share's picture and sound in
+  `{user}-share`. The two pairs are apart because a game capture's picture and sound come from the
+  desktop helper on a connection and clock of their own, not with the camera.
   ([Signalling](signalling.md#offers-and-answers))
 - **A section moved into another stream is sent on new SSRCs.** libwebrtc (Chromium, and the engine
   Firefox and the phones use) puts a receive stream into a sync group when it makes it for an SSRC,
@@ -331,10 +362,10 @@ its sound, play in step wherever the media carries what synchronizing them needs
   come gives the report no RTP time at all. Pairing on the first report's arrival placed every
   quicker packet in the future, and Chromium then either made no estimate or settled tens of seconds
   off.
-- **A new slot occupant's audio is held until the answer, up to a second.** The slot carries the old
-  speaker until the client knows it moved, and dropping what the new one says meanwhile would cut
-  the start of what they say; a second covers an answer's round trip on the worst networks a call
-  works over.
+- **A slot's occupant's audio is held until the answer that moves the slot's stream, up to a
+  second.** Nothing of theirs is sent on the slot until the client knows its new stream, and
+  dropping what they say meanwhile would cut the start of it; a second covers an answer's round trip
+  on the worst networks a call works over.
 - **The desktop helper stamps every track it sends on one capture clock.** Its game picture and
   sound are encoded on threads of their own; stamping each frame with the instant it is sent would
   put each encoder's delay between them.
