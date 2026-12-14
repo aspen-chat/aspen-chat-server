@@ -52,8 +52,7 @@ Statements from elsewhere, notices and assertions alike, are verified in one pla
 7. a common protocol version.
 
 Senders are contacted as [The directory](directory.md#verifying-a-statement-from-a-stranger)
-describes. Which senders are accepted for each notice is in
-[Standing](standing.md#account-deletion).
+describes. Which senders are accepted for each notice is in [Standing](standing.md#refusal).
 
 ## One person across deployments
 

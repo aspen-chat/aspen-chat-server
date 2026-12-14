@@ -149,4 +149,5 @@ pub static MIGRATIONS: &[&dyn Migration] = &[
     &migrations::m20261209_021933_view_all_channels_permission::M,
     &migrations::m20261213_201125_composite_federation_keys::M,
     &migrations::m20261213_225148_foreign_key_indexes::M,
+    &migrations::m20261213_225522_user_foreign_deployment_refused::M,
 ];

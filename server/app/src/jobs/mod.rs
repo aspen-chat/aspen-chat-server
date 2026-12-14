@@ -518,6 +518,7 @@ async fn step(state: &GlobalServerContext, job: &Claimed) -> crate::Result<Outco
         JobKind::TakeDownCommunity => crate::community_takedown::step(state, job).await,
         JobKind::DeliverNotice => crate::federation::notices::deliver_step(state, job).await,
         JobKind::BulkBan => crate::bulk_ban::step(state, job).await,
+        JobKind::TellRefused => crate::federation::notices::tell_refused_step(state, job).await,
     }
 }
 

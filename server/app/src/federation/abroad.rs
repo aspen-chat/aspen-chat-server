@@ -216,7 +216,12 @@ pub async fn issue(
                     user_foreign_deployment::domain,
                 ))
                 .do_update()
-                .set(user_foreign_deployment::last_used_at.eq(diesel::dsl::now))
+                .set((
+                    user_foreign_deployment::last_used_at.eq(diesel::dsl::now),
+                    // Signed in there again, they are no longer refused there, so a later
+                    // refusal tells it again (`notices::queue_refused`).
+                    user_foreign_deployment::refused_at.eq(None::<DateTime<Utc>>),
+                ))
                 .returning(diesel::dsl::sql::<diesel::sql_types::Bool>("xmax = 0"))
                 .get_result(conn.as_mut())
                 .await?;
@@ -271,8 +276,9 @@ pub async fn foreign_deployments(
 }
 
 /// Forgets that `user_id` uses `domain`, telling their other devices
-/// (`foreignDeploymentsChanged`) so they sign out there. Their account there is untouched.
-/// Forgetting one they never used is not an error, and tells nobody.
+/// (`foreignDeploymentsChanged`) so they sign out there, and `domain` that they are refused
+/// there (`notices::queue_left`), so their sessions there end too. Their account there is
+/// untouched. Forgetting one they never used is not an error, and tells nobody.
 pub async fn forget_foreign_deployment(
     state: &GlobalServerContext,
     user_id: UserId,
@@ -281,14 +287,18 @@ pub async fn forget_foreign_deployment(
     let mut conn = state.connection_pool.get().await?;
     conn.transaction(|conn| {
         async move {
-            let gone = diesel::delete(
+            let gone: Option<Option<DateTime<Utc>>> = diesel::delete(
                 user_foreign_deployment::table
                     .filter(user_foreign_deployment::user.eq(user_id))
                     .filter(user_foreign_deployment::domain.eq(domain.as_str())),
             )
-            .execute(conn.as_mut())
-            .await?;
-            if gone > 0 {
+            .returning(user_foreign_deployment::refused_at)
+            .get_result(conn.as_mut())
+            .await
+            .optional()?;
+            if let Some(told_at) = gone {
+                crate::federation::notices::queue_left(conn.as_mut(), user_id, domain, told_at)
+                    .await?;
                 publish_event(
                     state,
                     conn.as_mut(),

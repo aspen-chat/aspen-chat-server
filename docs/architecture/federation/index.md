@@ -25,8 +25,8 @@ Five phases build it, and all five are built:
   `spec/federation.md`.
 - [DMs across deployments and notices](dms-and-notices.md): hosting a DM, `dmJoined`, and verifying
   statements (phase four).
-- [Standing, deletion, and bans](standing.md): the standing check, `accountDeleted`, and banning
-  foreign users (phase five).
+- [Standing, deletion, and bans](standing.md): the standing check, `accountDeleted` and `refused`
+  notices, and banning foreign users (phase five).
 - [Design notes](design-notes.md): why it works this way.
 
 ## Key files

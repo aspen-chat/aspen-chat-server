@@ -11,6 +11,7 @@ the settings; see [Deployment settings](../administration/deployment-settings.md
 | Lists                 | `FederationList`, `directory::lists_of`, `directory::set_listed` |
 | Host matching         | `Domain::blocked_by`                                             |
 | Signing out on change | `standing::shut_out_step`, run by the `shutOut` job              |
+| Telling on change     | `notices::tell_refused_step`, run by the `tellRefused` job       |
 
 ## Gates
 
@@ -81,6 +82,17 @@ Each change saves with it a job (`shutOut`, urgent; see [Jobs](../jobs/index.md)
   the job.
 
 The standing check would otherwise do so at its next pass (see [Standing](standing.md)).
+
+The same changes to an emigration gate or its shared list, or to the lists, also tell the
+deployments the gates no longer let this deployment's users use that its users there are refused, so
+those deployments end their sessions at once (see [Standing](standing.md#refusal)). Each saves with
+it a job (`tellRefused`, urgent), whose steps (`notices::tell_refused_step`):
+
+- decide per deployment, from the gates as the settings' row holds them, stepping through the
+  deployments in use sixty-four at a time;
+- mark a hundred users at a time told (`user_foreign_deployment.refused_at`) and queue a `refused`
+  notice for each;
+- pass over those told already, who stay marked until they sign in there again.
 
 ## The standing pass job
 

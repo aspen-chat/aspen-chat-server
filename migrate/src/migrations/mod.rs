@@ -149,3 +149,4 @@ pub mod m20261207_033233_bulk_bans;
 pub mod m20261209_021933_view_all_channels_permission;
 pub mod m20261213_201125_composite_federation_keys;
 pub mod m20261213_225148_foreign_key_indexes;
+pub mod m20261213_225522_user_foreign_deployment_refused;

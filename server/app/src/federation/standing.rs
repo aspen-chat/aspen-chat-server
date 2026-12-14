@@ -1,23 +1,26 @@
 //! Whether the users from elsewhere signed in here are still in good standing at home. About
 //! every `[federation] standing_interval_seconds`, this deployment asks each home, in one signed
 //! request per home (`aspen-standing-request+jwt`, POSTed to `/api/v1/federation/standing`),
-//! about its users with a session here, and the home answers with a signed statement
-//! (`aspen-standing+jwt`) saying, for each:
+//! about its users with a session here, and, with the room a pass has left, those without one
+//! ([`Pool`]), and the home answers with a signed statement (`aspen-standing+jwt`) saying, for
+//! each:
 //! - `good`: the account exists and its home still lets it use this deployment; it is confirmed.
 //! - `gone`: the account was deleted; its user here is retired.
 //! - `refused`: its home no longer lets it use this deployment (the user left it, the home's
-//!   emigration gate closed to it, or the home banned them, `app::user_ban`); its sessions here
-//!   end, and it may sign in again if that changes.
+//!   emigration gate closed to it, or the home banned them or a bot's owner, `app::user_ban`);
+//!   its sessions here end ([`refuse`]), and it may sign in again if that changes. A home says
+//!   so at once too, by a `refused` notice (`app::federation::notices`), which this deployment
+//!   acts on as on this answer.
 //!
 //! A home answers only for users who signed in at the asker (`user_foreign_deployment`), and
 //! says `refused` of anyone else, so an answer reveals nothing of accounts the asker was never
-//! given.
+//! given ([`standings_at`]).
 //!
 //! A standing this deployment does not know it takes as `refused`. Sessions also end when this
 //! deployment's own immigration gate no longer admits the home, at once when the gate or a list
 //! changes ([`shut_out`]) and at each pass; when the home is suspended for presenting a key
-//! nothing vouches for, at once ([`shut_out_home`]) and at each pass; and when the home has gone
-//! unreached for `standing_grace_seconds`.
+//! nothing vouches for, at once ([`shut_out`] given the home) and at each pass; and when the
+//! home has gone unreached for `standing_grace_seconds`.
 //!
 //! Each pass is a recurring job ([`pass_step`]), so one server does it at a time, while any gate is
 //! open. It reads again the documents of the deployments in use that a gate admits
@@ -162,44 +165,18 @@ pub async fn answer(state: &GlobalServerContext, token: &str) -> crate::Result<S
     // in a statement; the rest go unanswered, which the asker takes as no news of them.
     let asked: Vec<Uuid> = claims.users.into_iter().take(MAX_USERS).collect();
     let mut conn = state.connection_pool.get().await?;
-    // Only users who signed in at the asker are answered for, so an answer tells the asker
-    // nothing of an account it was never given: whether it exists, was deleted, or is banned.
-    // Everyone else is `refused`, whatever is true of them, which is also what one who left
-    // the asker is.
-    let found: Vec<(UserId, bool, bool, bool)> = user::table
-        .select((
-            user::id,
-            user::bot,
-            user::deleted_at.is_not_null(),
-            crate::user_ban::banned(),
-        ))
-        .filter(user::id.eq_any(&asked))
-        .filter(user::home_domain.is_null())
-        .filter(diesel::dsl::exists(
-            user_foreign_deployment::table
-                .filter(user_foreign_deployment::user.eq(user::id))
-                .filter(user_foreign_deployment::domain.eq(from.as_str())),
-        ))
-        .load(&mut conn)
-        .await?;
-    let policy = state.settings().federation;
+    let standings = standings_at(
+        &mut conn,
+        &state.settings().federation,
+        &from,
+        &lists,
+        &asked,
+    )
+    .await?;
     let users = asked
         .into_iter()
-        .map(|sub| {
-            let standing = match found.iter().find(|(id, ..)| id.0 == sub) {
-                None => Standing::Refused,
-                Some((_, _, true, _)) => Standing::Gone,
-                Some((_, bot, false, banned)) => {
-                    let subject = if *bot { Subject::Bots } else { Subject::Users };
-                    if !banned && admits(&policy, subject, Direction::Emigration, &lists) {
-                        Standing::Good
-                    } else {
-                        Standing::Refused
-                    }
-                }
-            };
-            UserStanding { sub, standing }
-        })
+        .zip(standings)
+        .map(|(sub, standing)| UserStanding { sub, standing })
         .collect();
     let now = Utc::now();
     sign(
@@ -215,6 +192,55 @@ pub async fn answer(state: &GlobalServerContext, token: &str) -> crate::Result<S
         },
     )
     .await
+}
+
+/// What this deployment says to `to`, a deployment on `lists` here, of each of `asked`, ids of
+/// its own users, in order: what a standing answer says, and what decides whether a `refused`
+/// notice is still true when it is delivered (`notices::deliver_step`), so the two never differ.
+///
+/// Only users who signed in at `to` are answered for, so an answer tells `to` nothing of an
+/// account it was never given: whether it exists, was deleted, or is banned. Everyone else is
+/// `refused`, whatever is true of them, which is also what one who left `to` is. A user shut
+/// out here (banned, or a bot whose owner is banned, `user_ban::shut_out`) is `refused`, as is
+/// one the emigration gate no longer lets use `to`.
+pub(crate) async fn standings_at(
+    conn: &mut AsyncPgConnection,
+    policy: &FederationPolicy,
+    to: &Domain,
+    lists: &[FederationList],
+    asked: &[Uuid],
+) -> crate::Result<Vec<Standing>> {
+    let found: Vec<(UserId, bool, bool, bool)> = user::table
+        .select((
+            user::id,
+            user::bot,
+            user::deleted_at.is_not_null(),
+            crate::user_ban::shut_out(),
+        ))
+        .filter(user::id.eq_any(asked))
+        .filter(user::home_domain.is_null())
+        .filter(diesel::dsl::exists(
+            user_foreign_deployment::table
+                .filter(user_foreign_deployment::user.eq(user::id))
+                .filter(user_foreign_deployment::domain.eq(to.as_str())),
+        ))
+        .load(conn)
+        .await?;
+    Ok(asked
+        .iter()
+        .map(|sub| match found.iter().find(|(id, ..)| id.0 == *sub) {
+            None => Standing::Refused,
+            Some((_, _, true, _)) => Standing::Gone,
+            Some((_, bot, false, shut_out)) => {
+                let subject = if *bot { Subject::Bots } else { Subject::Users };
+                if !shut_out && admits(policy, subject, Direction::Emigration, lists) {
+                    Standing::Good
+                } else {
+                    Standing::Refused
+                }
+            }
+        })
+        .collect())
 }
 
 // ---------------------------------------------------------------------------
@@ -432,28 +458,41 @@ async fn refresh_documents(
     Ok(())
 }
 
-/// A foreign user with a session here, due to be asked about.
+/// A foreign user due to be asked about.
 struct Due {
     id: UserId,
     home_id: Uuid,
     bot: bool,
     confirmed_at: Option<DateTime<Utc>>,
+    /// Whether they had a session here when the pass chose them ([`Pool`]): only then is there
+    /// anything for a refusal, or the grace running out, to end.
+    session: bool,
+}
+
+/// Which foreign users a pass chooses among. Those with a session here come first, since they
+/// can act here; what a pass has room for after them asks about those without one, so that a
+/// deleted or refused account whose notice never arrived is caught in time, though nobody can
+/// act as them until their home signs them in again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pool {
+    Session,
+    Sessionless,
 }
 
 /// The due users of the home named by the SQL expression `$home`, at most `$limit` of them, as
-/// `id, home_id, bot, home_confirmed_at`: those never confirmed, then those confirmed before
-/// `$due` (the pass's due time), longest ago first. Each branch walks `user_home_confirmed` from
-/// the home's first due user, so it reads no further than the users it returns and those of
-/// them without a session.
+/// `id, home_id, bot, home_confirmed_at`, of `$pool` (`session` or `sessionless`): those never
+/// confirmed, then those confirmed before `$due` (the pass's due time), longest ago first. Each
+/// branch walks `user_home_confirmed` from the home's first due user, so it reads no further
+/// than the users it returns and those of them in the other pool.
 macro_rules! due_of_home {
-    ($home:literal, $due:literal, $limit:literal) => {
+    ($home:literal, $due:literal, $limit:literal, $pool:ident) => {
         concat!(
             "SELECT d.id, d.home_id, d.bot, d.home_confirmed_at FROM (",
             "(SELECT u.id, u.home_id, u.bot, u.home_confirmed_at, 0 AS tier FROM \"user\" u",
             " WHERE u.home_domain = ",
             $home,
             " AND u.deleted_at IS NULL AND u.home_confirmed_at IS NULL AND ",
-            due_of_home!(@session),
+            due_of_home!(@ $pool),
             " LIMIT ",
             $limit,
             ") UNION ALL (SELECT u.id, u.home_id, u.bot, u.home_confirmed_at, 1 AS tier",
@@ -462,7 +501,7 @@ macro_rules! due_of_home {
             " AND u.deleted_at IS NULL AND u.home_confirmed_at < ",
             $due,
             " AND ",
-            due_of_home!(@session),
+            due_of_home!(@ $pool),
             " ORDER BY u.home_confirmed_at LIMIT ",
             $limit,
             ")) d ORDER BY d.tier, d.home_confirmed_at LIMIT ",
@@ -472,31 +511,59 @@ macro_rules! due_of_home {
     (@session) => {
         "EXISTS (SELECT 1 FROM refresh_token r WHERE r.\"user\" = u.id AND r.expires > CURRENT_TIMESTAMP)"
     };
+    (@sessionless) => {
+        "NOT EXISTS (SELECT 1 FROM refresh_token r WHERE r.\"user\" = u.id AND r.expires > CURRENT_TIMESTAMP)"
+    };
 }
 
-/// The homes with users due, the one whose user has been due longest first, at most
-/// [`MAX_HOMES_PER_PASS`]. The homes are found by stepping from one to the next through
-/// `user_home_confirmed`, one probe per home, rather than reading every foreign user.
-const DUE_HOMES_SQL: &str = concat!(
-    "WITH RECURSIVE homes AS (",
-    "(SELECT u.home_domain FROM \"user\" u WHERE u.home_domain IS NOT NULL",
-    " AND u.deleted_at IS NULL ORDER BY u.home_domain LIMIT 1)",
-    " UNION ALL SELECT (SELECT u.home_domain FROM \"user\" u",
-    " WHERE u.home_domain > homes.home_domain AND u.deleted_at IS NULL",
-    " ORDER BY u.home_domain LIMIT 1) FROM homes WHERE homes.home_domain IS NOT NULL)",
-    " SELECT h.home_domain AS home FROM homes h CROSS JOIN LATERAL (",
-    due_of_home!("h.home_domain", "$1", "1"),
-    ") oldest WHERE h.home_domain IS NOT NULL",
-    " ORDER BY oldest.home_confirmed_at NULLS FIRST, h.home_domain LIMIT $2"
-);
+/// The homes with users of `$pool` due, the one whose user has been due longest first, at most
+/// `$2`. The homes are found by stepping from one to the next through `user_home_confirmed`,
+/// one probe per home, rather than reading every foreign user.
+macro_rules! due_homes_sql {
+    ($pool:ident) => {
+        concat!(
+            "WITH RECURSIVE homes AS (",
+            "(SELECT u.home_domain FROM \"user\" u WHERE u.home_domain IS NOT NULL",
+            " AND u.deleted_at IS NULL ORDER BY u.home_domain LIMIT 1)",
+            " UNION ALL SELECT (SELECT u.home_domain FROM \"user\" u",
+            " WHERE u.home_domain > homes.home_domain AND u.deleted_at IS NULL",
+            " ORDER BY u.home_domain LIMIT 1) FROM homes WHERE homes.home_domain IS NOT NULL)",
+            " SELECT h.home_domain AS home FROM homes h CROSS JOIN LATERAL (",
+            due_of_home!("h.home_domain", "$1", "1", $pool),
+            ") oldest WHERE h.home_domain IS NOT NULL",
+            " ORDER BY oldest.home_confirmed_at NULLS FIRST, h.home_domain LIMIT $2"
+        )
+    };
+}
 
-/// The due users of each of `$1` (domains), at most `$3` of each.
-const DUE_USERS_SQL: &str = concat!(
-    "SELECT h.home, d.id, d.home_id, d.bot, d.home_confirmed_at",
-    " FROM unnest($1::text[]) AS h(home) CROSS JOIN LATERAL (",
-    due_of_home!("h.home", "$2", "$3"),
-    ") d"
-);
+/// The due users of `$pool` of each of `$1` (domains), at most the matching `$3` (counts) of
+/// each.
+macro_rules! due_users_sql {
+    ($pool:ident) => {
+        concat!(
+            "SELECT h.home, d.id, d.home_id, d.bot, d.home_confirmed_at",
+            " FROM unnest($1::text[], $3::bigint[]) AS h(home, most) CROSS JOIN LATERAL (",
+            due_of_home!("h.home", "$2", "h.most", $pool),
+            ") d"
+        )
+    };
+}
+
+impl Pool {
+    fn homes_sql(self) -> &'static str {
+        match self {
+            Pool::Session => due_homes_sql!(session),
+            Pool::Sessionless => due_homes_sql!(sessionless),
+        }
+    }
+
+    fn users_sql(self) -> &'static str {
+        match self {
+            Pool::Session => due_users_sql!(session),
+            Pool::Sessionless => due_users_sql!(sessionless),
+        }
+    }
+}
 
 #[derive(QueryableByName)]
 struct DueHome {
@@ -518,52 +585,179 @@ struct DueRow {
     home_confirmed_at: Option<DateTime<Utc>>,
 }
 
-/// The users a pass asks about, by home: at most [`MAX_DUE_PER_PASS`], shared evenly among the
-/// homes with users due (at most [`MAX_HOMES_PER_PASS`] of them, those due longest first), so a
-/// home whose users stay due, because it leaves them out of its answers or never answers, takes
-/// no more of a pass than any other home, and every home's users are asked about in turn.
+/// How many times a pool's due users are read: once for every home's even share, and again
+/// for each handing on of what homes left of theirs to those that filled theirs. Each read
+/// reads at most the pass's room, and what is still unused after the last is left to the next
+/// pool, or to the next pass.
+const SHARE_ROUNDS: usize = 4;
+
+/// The users a pass asks about, by home: at most [`MAX_DUE_PER_PASS`], those with a session
+/// here first and then, with the room left, those without one ([`Pool`]). Within each pool the
+/// room is shared evenly among the homes with users due (at most [`MAX_HOMES_PER_PASS`] of
+/// them, those due longest first), so a home whose users stay due, because it leaves them out
+/// of its answers or never answers, takes no more of a pass than any other home, and what a
+/// home leaves of its share is handed on to those with users still due. For users without a
+/// session, who have nothing to end, a home that may not be asked ([`askable`]) is passed over.
 async fn due_users(
     conn: &mut AsyncPgConnection,
     due_before: DateTime<Utc>,
+    policy: &FederationPolicy,
 ) -> crate::Result<HashMap<Domain, Vec<Due>>> {
-    use diesel::sql_types::{Array, BigInt, Text, Timestamptz};
-    let homes: Vec<DueHome> = diesel::sql_query(DUE_HOMES_SQL)
-        .bind::<Timestamptz, _>(due_before)
-        .bind::<BigInt, _>(MAX_HOMES_PER_PASS)
-        .load(conn)
-        .await?;
-    if homes.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let share = share_per_home(homes.len());
-    let homes: Vec<String> = homes
-        .into_iter()
-        .map(|home| home.home.as_str().to_owned())
-        .collect();
-    let rows: Vec<DueRow> = diesel::sql_query(DUE_USERS_SQL)
-        .bind::<Array<Text>, _>(&homes)
-        .bind::<Timestamptz, _>(due_before)
-        .bind::<BigInt, _>(share)
-        .load(conn)
-        .await?;
     let mut by_home: HashMap<Domain, Vec<Due>> = HashMap::new();
-    for row in rows {
-        if let Some(home_id) = row.home_id {
-            by_home.entry(row.home).or_default().push(Due {
-                id: UserId(row.id),
-                home_id,
-                bot: row.bot,
-                confirmed_at: row.home_confirmed_at,
-            });
+    let mut room = MAX_DUE_PER_PASS;
+    for pool in [Pool::Session, Pool::Sessionless] {
+        if room <= 0 {
+            break;
+        }
+        let taken = due_in(conn, pool, due_before, room, policy).await?;
+        for (home, users) in taken {
+            room -= i64::try_from(users.len()).unwrap_or(i64::MAX);
+            by_home.entry(home).or_default().extend(users);
         }
     }
     Ok(by_home)
 }
 
-/// How many due users a pass takes of each of `homes` homes: an even share of
-/// [`MAX_DUE_PER_PASS`], and at least one.
-fn share_per_home(homes: usize) -> i64 {
-    (MAX_DUE_PER_PASS / i64::try_from(homes.max(1)).unwrap_or(i64::MAX)).max(1)
+/// At most `room` due users of `pool`, by home, shared as [`due_users`] says.
+async fn due_in(
+    conn: &mut AsyncPgConnection,
+    pool: Pool,
+    due_before: DateTime<Utc>,
+    room: i64,
+    policy: &FederationPolicy,
+) -> crate::Result<HashMap<Domain, Vec<Due>>> {
+    use diesel::sql_types::{Array, BigInt, Text, Timestamptz};
+    let mut homes: Vec<Domain> = diesel::sql_query(pool.homes_sql())
+        .bind::<Timestamptz, _>(due_before)
+        .bind::<BigInt, _>(MAX_HOMES_PER_PASS)
+        .load::<DueHome>(conn)
+        .await?
+        .into_iter()
+        .map(|home| home.home)
+        .collect();
+    if pool == Pool::Sessionless {
+        homes = askable(conn, policy, homes).await?;
+    }
+    // Every home chosen is given at least one, so with less room than homes, the homes due
+    // longest take it.
+    homes.truncate(usize::try_from(room).unwrap_or(0));
+    let mut taken: HashMap<Domain, Vec<Due>> = HashMap::new();
+    // Each home's limit at the next read, for the homes that may have more due than they have
+    // been given, in the order they were chosen in.
+    let mut asking: Vec<(Domain, i64)> = homes
+        .iter()
+        .map(|home| (home.clone(), share_of(room, homes.len())))
+        .collect();
+    for _ in 0..SHARE_ROUNDS {
+        if asking.is_empty() {
+            break;
+        }
+        let (names, limits): (Vec<String>, Vec<i64>) = asking
+            .iter()
+            .map(|(home, limit)| (home.as_str().to_owned(), *limit))
+            .unzip();
+        let rows: Vec<DueRow> = diesel::sql_query(pool.users_sql())
+            .bind::<Array<Text>, _>(&names)
+            .bind::<Timestamptz, _>(due_before)
+            .bind::<Array<BigInt>, _>(&limits)
+            .load(conn)
+            .await?;
+        // Each read of a home reads its users afresh, from its first due, so what it returns
+        // replaces what the home was given.
+        let mut read: HashMap<Domain, Vec<Due>> = HashMap::new();
+        for row in rows {
+            let users = read.entry(row.home).or_default();
+            if let Some(home_id) = row.home_id {
+                users.push(Due {
+                    id: UserId(row.id),
+                    home_id,
+                    bot: row.bot,
+                    confirmed_at: row.home_confirmed_at,
+                    session: pool == Pool::Session,
+                });
+            }
+        }
+        // A home that filled its limit may have more due; one that did not has none.
+        asking.retain(|(home, limit)| {
+            let users = read.remove(home).unwrap_or_default();
+            let filled = i64::try_from(users.len()).unwrap_or(i64::MAX) >= *limit;
+            taken.insert(home.clone(), users);
+            filled
+        });
+        let used: i64 = taken
+            .values()
+            .map(|users| i64::try_from(users.len()).unwrap_or(i64::MAX))
+            .sum();
+        asking = hand_on(room - used, asking, |home| {
+            taken
+                .get(home)
+                .map_or(0, |users| i64::try_from(users.len()).unwrap_or(i64::MAX))
+        });
+    }
+    taken.retain(|_, users| !users.is_empty());
+    Ok(taken)
+}
+
+/// Hands `left` of a pass's room on to `filled`, the homes that filled their limits, in the
+/// order they were chosen in: each gets an even part, the first few one more for what does not
+/// divide evenly, added to what it has (`has`). Returns those whose limit rose, with their new
+/// limits; none when nothing is left.
+fn hand_on(
+    left: i64,
+    filled: Vec<(Domain, i64)>,
+    has: impl Fn(&Domain) -> i64,
+) -> Vec<(Domain, i64)> {
+    if left <= 0 || filled.is_empty() {
+        return Vec::new();
+    }
+    let homes = i64::try_from(filled.len()).unwrap_or(i64::MAX);
+    let (part, extra) = (left / homes, left % homes);
+    filled
+        .into_iter()
+        .zip(0..)
+        .map(|((home, _), i)| {
+            let more = part + i64::from(i < extra);
+            let limit = has(&home) + more;
+            (home, limit, more)
+        })
+        .filter(|(_, _, more)| *more > 0)
+        .map(|(home, limit, _)| (home, limit))
+        .collect()
+}
+
+/// Those of `homes` this deployment would ask about their users: neither suspended nor shut
+/// out by every immigration gate.
+async fn askable(
+    conn: &mut AsyncPgConnection,
+    policy: &FederationPolicy,
+    homes: Vec<Domain>,
+) -> crate::Result<Vec<Domain>> {
+    if homes.is_empty() {
+        return Ok(homes);
+    }
+    let lists = lists_of(conn, &homes).await?;
+    let suspended: Vec<Domain> = federated_deployment::table
+        .select(federated_deployment::domain)
+        .filter(federated_deployment::domain.eq_any(&homes))
+        .filter(federated_deployment::offered_key.is_not_null())
+        .load(conn)
+        .await?;
+    Ok(homes
+        .into_iter()
+        .filter(|home| {
+            let on = lists.get(home).map(Vec::as_slice).unwrap_or_default();
+            !suspended.contains(home)
+                && [Subject::Users, Subject::Bots]
+                    .into_iter()
+                    .any(|subject| admits(policy, subject, Direction::Immigration, on))
+        })
+        .collect())
+}
+
+/// How many due users a pass takes of each of `homes` homes at first: an even share of `room`,
+/// and at least one.
+fn share_of(room: i64, homes: usize) -> i64 {
+    (room / i64::try_from(homes.max(1)).unwrap_or(i64::MAX)).max(1)
 }
 
 /// What one pass knows of every home, read once for them all.
@@ -588,8 +782,9 @@ async fn confirm_users(state: &GlobalServerContext, backoff: &mut Backoff) -> cr
     };
     let due_before = Utc::now()
         - Duration::seconds(i64::try_from(config.standing_interval_seconds).unwrap_or(i64::MAX));
+    let policy = state.settings().federation;
     let mut conn = state.connection_pool.get().await?;
-    let by_home = due_users(&mut conn, due_before).await?;
+    let by_home = due_users(&mut conn, due_before, &policy).await?;
     if by_home.is_empty() {
         return Ok(());
     }
@@ -609,7 +804,7 @@ async fn confirm_users(state: &GlobalServerContext, backoff: &mut Backoff) -> cr
         state,
         here,
         key,
-        policy: state.settings().federation,
+        policy,
         lists,
         suspended,
         until: tokio::time::Instant::now() + CONFIRM_BUDGET,
@@ -646,7 +841,8 @@ async fn confirm_users(state: &GlobalServerContext, backoff: &mut Backoff) -> cr
 }
 
 /// Confirms `home`'s users here: those this deployment's own gate no longer admits, or all of
-/// them when the home is suspended, have their sessions ended; the rest are asked about when
+/// them when the home is suspended, have their sessions ended, if they have any, and are not
+/// asked about; the rest are asked about when
 /// `ask` says the home may be tried now, and are otherwise taken as unreached. Returns whether
 /// the home answered, or `None` when it was not asked: it may not be tried yet, or the pass ran
 /// out of time before its first request. No connection is held while the home is asked, nor for
@@ -673,6 +869,7 @@ async fn confirm_home(
         };
         !suspended && admits(&context.policy, subject, Direction::Immigration, on)
     });
+    let closed: Vec<Due> = closed.into_iter().filter(|due| due.session).collect();
     if !closed.is_empty() {
         let mut conn = state.connection_pool.get().await?;
         for due in &closed {
@@ -738,9 +935,9 @@ async fn confirm_home(
     Ok(asked.then_some(reached))
 }
 
-/// Ends the sessions of those of `home`'s users who have gone unconfirmed for longer than
-/// `standing_grace_seconds`, for a home that did not answer, was not asked, or answered without
-/// naming them.
+/// Ends the sessions of those of `home`'s users with a session here who have gone unconfirmed
+/// for longer than `standing_grace_seconds`, for a home that did not answer, was not asked, or
+/// answered without naming them. Those without one have nothing to end, and stay due.
 async fn unreached(
     state: &GlobalServerContext,
     conn: &mut AsyncPgConnection,
@@ -751,7 +948,7 @@ async fn unreached(
         i64::try_from(state.config.federation.standing_grace_seconds).unwrap_or(i64::MAX),
     );
     for due in users {
-        if due.confirmed_at.is_none_or(|at| at < Utc::now() - grace) {
+        if due.session && due.confirmed_at.is_none_or(|at| at < Utc::now() - grace) {
             let id = due.id;
             conn.transaction(|conn| async move { end_stay(state, conn, id).await }.scope_boxed())
                 .await?;
@@ -811,14 +1008,19 @@ async fn apply(
     answer: StandingAnswer,
 ) -> crate::Result<()> {
     let said: HashMap<Uuid, Standing> = answer.users.iter().map(|u| (u.sub, u.standing)).collect();
-    // Those in good standing are confirmed together, in one statement.
-    let good: Vec<UserId> = asked
+    // Those in good standing, and those refused who have no session to end, are recorded as
+    // answered for together, in one statement.
+    let answered: Vec<UserId> = asked
         .iter()
-        .filter(|due| said.get(&due.home_id) == Some(&Standing::Good))
+        .filter(|due| match said.get(&due.home_id) {
+            Some(Standing::Good) => true,
+            Some(Standing::Refused | Standing::Unknown) => !due.session,
+            Some(Standing::Gone) | None => false,
+        })
         .map(|due| due.id)
         .collect();
-    if !good.is_empty() {
-        diesel::update(user::table.filter(user::id.eq_any(&good)))
+    if !answered.is_empty() {
+        diesel::update(user::table.filter(user::id.eq_any(&answered)))
             .set(user::home_confirmed_at.eq(diesel::dsl::now))
             .execute(conn)
             .await?;
@@ -845,14 +1047,11 @@ async fn apply(
                 retired.finish(state).await;
                 tracing::info!(%home, user = %due.id.0, "retired a user their home says is gone");
             }
-            Standing::Refused | Standing::Unknown => {
-                let id = due.id;
-                conn.transaction(|conn| {
-                    async move { end_stay(state, conn, id).await }.scope_boxed()
-                })
-                .await?;
+            Standing::Refused | Standing::Unknown if due.session => {
+                refuse(state, conn, due.id).await?;
                 tracing::info!(%home, user = %due.id.0, "ended the sessions of a user their home no longer lets be here");
             }
+            Standing::Refused | Standing::Unknown => {}
         }
     }
     Ok(())
@@ -967,6 +1166,30 @@ pub async fn shut_out_step(
     })
 }
 
+/// Takes a foreign user's home at its word that they may no longer be here: ends their
+/// sessions here ([`end_stay`]) and records the answer (`user.home_confirmed_at`, which orders
+/// who is asked about next), in one transaction, so a failed announcement leaves them due as
+/// they were. Their home signs them in here again only once it lets them be here. Those a pass
+/// knew to have no session are recorded with the rest of its answers instead (`apply`).
+pub(crate) async fn refuse(
+    state: &impl Publishing,
+    conn: &mut AsyncPgConnection,
+    user: UserId,
+) -> crate::Result<()> {
+    conn.transaction(|conn| {
+        async move {
+            end_stay(state, conn, user).await?;
+            diesel::update(user::table.find(user))
+                .set(user::home_confirmed_at.eq(diesel::dsl::now))
+                .execute(conn)
+                .await?;
+            Ok(())
+        }
+        .scope_boxed()
+    })
+    .await
+}
+
 /// Ends a foreign user's sessions here, closing their event streams, and takes them out of
 /// their calls. Run inside a transaction: the revocation is announced to the open streams
 /// before it commits, so a failed announcement rolls it back and the user stays due for the
@@ -1053,11 +1276,47 @@ mod tests {
 
     #[test]
     fn every_home_gets_a_share_of_a_pass() {
-        assert_eq!(share_per_home(1), MAX_DUE_PER_PASS);
-        assert_eq!(share_per_home(2), MAX_DUE_PER_PASS / 2);
+        assert_eq!(share_of(MAX_DUE_PER_PASS, 1), MAX_DUE_PER_PASS);
+        assert_eq!(share_of(MAX_DUE_PER_PASS, 2), MAX_DUE_PER_PASS / 2);
         let most = usize::try_from(MAX_HOMES_PER_PASS).unwrap();
-        assert!(share_per_home(most) >= 1);
-        assert!(share_per_home(most) * MAX_HOMES_PER_PASS <= MAX_DUE_PER_PASS);
+        assert!(share_of(MAX_DUE_PER_PASS, most) >= 1);
+        assert!(share_of(MAX_DUE_PER_PASS, most) * MAX_HOMES_PER_PASS <= MAX_DUE_PER_PASS);
+        assert_eq!(share_of(0, 3), 1);
+    }
+
+    #[test]
+    fn what_is_left_is_handed_on_to_the_homes_that_filled_their_share() {
+        let home = |name: &str| Domain::parse(name).unwrap();
+        let (a, b, c) = (home("a.test"), home("b.test"), home("c.test"));
+        let has = |domain: &Domain| if *domain == a { 10 } else { 20 };
+        // Seven left among three: two each, and the first one more.
+        let handed = hand_on(
+            7,
+            vec![(a.clone(), 10), (b.clone(), 20), (c.clone(), 20)],
+            has,
+        );
+        assert_eq!(
+            handed,
+            vec![(a.clone(), 13), (b.clone(), 22), (c.clone(), 22)]
+        );
+        // Fewer left than homes: only the first get one more, and the rest are not read again.
+        let handed = hand_on(2, vec![(a.clone(), 10), (b.clone(), 20), (c, 20)], has);
+        assert_eq!(handed, vec![(a.clone(), 11), (b, 21)]);
+        assert!(hand_on(0, vec![(a.clone(), 10)], has).is_empty());
+        assert!(hand_on(-3, vec![(a.clone(), 10)], has).is_empty());
+        assert!(hand_on(5, Vec::new(), has).is_empty());
+    }
+
+    /// A policy whose users' and bots' immigration gates are open.
+    fn open_immigration() -> FederationPolicy {
+        let open = crate::federation::MigrationRules {
+            immigration: crate::federation::Gate::Open,
+            ..Default::default()
+        };
+        FederationPolicy {
+            users: open,
+            bots: open,
+        }
     }
 
     /// Runs against the database `DATABASE_URL` names, inside a transaction that is never
@@ -1091,16 +1350,149 @@ mod tests {
         )
         .await
         .unwrap();
-        let due = due_users(&mut conn, Utc::now() - Duration::hours(1))
-            .await
-            .unwrap();
+        let due = due_users(
+            &mut conn,
+            Utc::now() - Duration::hours(1),
+            &open_immigration(),
+        )
+        .await
+        .unwrap();
         let of = |home: &str| due.get(&Domain::parse(home).unwrap()).map_or(0, Vec::len);
         assert_eq!(of("kind.standing.test"), 3);
-        let hostile = of("hostile.standing.test");
+        // What the kind home left of its share is handed on, so the pass is full.
+        assert_eq!(of("hostile.standing.test"), MAX_DUE_PER_PASS as usize - 3);
+    }
+
+    /// Runs against the database `DATABASE_URL` names, inside a transaction that is never
+    /// committed; without one it checks nothing.
+    #[tokio::test]
+    async fn shares_are_handed_on_and_what_is_left_asks_about_users_without_a_session() {
+        use diesel_async::SimpleAsyncConnection;
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        let mut conn = crate::database::connect(&url).await.unwrap();
+        conn.begin_test_transaction().await.unwrap();
+        // Three homes with users signed in: one with few due, two with more than an even share
+        // of a pass and less than the whole, and a fourth whose users have no session, some of
+        // them confirmed too recently to be due. A home this deployment does not admit (on its
+        // immigration block list) has users without a session too.
+        conn.batch_execute(
+            r#"INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at, home_domain,
+                 home_id, home_confirmed_at)
+             SELECT gen_random_uuid(), d.prefix || g, '', now(), now(), d.domain,
+                 gen_random_uuid(), now() - interval '2 days'
+             FROM (VALUES ('few.share.test', 'f', 10), ('many.share.test', 'm', 2000),
+                          ('more.share.test', 'o', 2600)) AS d(domain, prefix, n)
+             CROSS JOIN LATERAL generate_series(1, d.n) g;
+             INSERT INTO refresh_token (token, expires, "user", verified_at, method)
+             SELECT 'share-' || id, now() + interval '1 day', id, now(), 'password'
+             FROM "user" WHERE home_domain LIKE '%.share.test';
+             INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at, home_domain,
+                 home_id, home_confirmed_at)
+             SELECT gen_random_uuid(), 's' || g, '', now(), now(), 'idle.share.test',
+                 gen_random_uuid(),
+                 CASE WHEN g <= 600 THEN now() - interval '3 days' ELSE now() END
+             FROM generate_series(1, 700) g;
+             INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at, home_domain,
+                 home_id, home_confirmed_at)
+             SELECT gen_random_uuid(), 'b' || g, '', now(), now(), 'blocked.share.test',
+                 gen_random_uuid(), now() - interval '9 days'
+             FROM generate_series(1, 50) g;
+             INSERT INTO federated_deployment (domain, origin) VALUES ('blocked.share.test', 'administrator');
+             INSERT INTO federation_list_entry (domain, list)
+             VALUES ('blocked.share.test', 'usersImmigrationBlock'),
+                    ('blocked.share.test', 'botsImmigrationBlock');"#,
+        )
+        .await
+        .unwrap();
+        let block = crate::federation::MigrationRules {
+            immigration: crate::federation::Gate::BlockList,
+            ..Default::default()
+        };
+        let policy = FederationPolicy {
+            users: block,
+            bots: block,
+        };
+        let due = due_users(&mut conn, Utc::now() - Duration::hours(1), &policy)
+            .await
+            .unwrap();
+        let of = |home: &str| {
+            due.get(&Domain::parse(home).unwrap())
+                .map_or(0, |users| users.len())
+        };
+        // Every user with a session is due, 4,610 of them, and fits; the 390 left go to those
+        // without one.
+        assert_eq!(of("few.share.test"), 10);
+        assert_eq!(of("many.share.test"), 2000);
+        assert_eq!(of("more.share.test"), 2600);
+        assert_eq!(of("idle.share.test"), 390);
+        assert_eq!(of("blocked.share.test"), 0);
+        let session = |home: &str| due[&Domain::parse(home).unwrap()].iter().all(|d| d.session);
+        assert!(session("more.share.test"));
         assert!(
-            hostile > 0 && hostile <= MAX_DUE_PER_PASS as usize / 2,
-            "{hostile}"
+            !due[&Domain::parse("idle.share.test").unwrap()]
+                .iter()
+                .any(|d| d.session)
         );
+    }
+
+    /// Runs against the database `DATABASE_URL` names, inside a transaction that is never
+    /// committed; without one it checks nothing.
+    #[tokio::test]
+    async fn a_home_refuses_the_banned_their_bots_those_who_left_and_those_shut_out() {
+        use diesel_async::SimpleAsyncConnection;
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        let mut conn = crate::database::connect(&url).await.unwrap();
+        conn.begin_test_transaction().await.unwrap();
+        let [good, banned, bot, left, deleted, stranger, ended] =
+            std::array::from_fn::<Uuid, 7, _>(|_| Uuid::new_v4());
+        conn.batch_execute(&format!(
+            r#"INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at, banned_at,
+                 banned_until, deleted_at) VALUES
+                 ('{good}', 'stand-good', '', now(), now(), NULL, NULL, NULL),
+                 ('{banned}', 'stand-banned', '', now(), now(), now(), NULL, NULL),
+                 ('{left}', 'stand-left', '', now(), now(), NULL, NULL, NULL),
+                 ('{deleted}', 'stand-deleted', '', now(), now(), NULL, NULL, now()),
+                 ('{ended}', 'stand-ended', '', now(), now(), now() - interval '2 days',
+                   now() - interval '1 day', NULL);
+               INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at, bot,
+                 bot_owner) VALUES ('{bot}', 'stand-bot', '', now(), now(), true, '{banned}');
+               INSERT INTO user_foreign_deployment ("user", domain)
+                 SELECT id, 'asker.stand.test' FROM "user"
+                 WHERE id IN ('{good}', '{banned}', '{bot}', '{deleted}', '{ended}');"#
+        ))
+        .await
+        .unwrap();
+        let asker = Domain::parse("asker.stand.test").unwrap();
+        let open = crate::federation::MigrationRules {
+            emigration: crate::federation::Gate::Open,
+            ..Default::default()
+        };
+        let policy = FederationPolicy {
+            users: open,
+            bots: open,
+        };
+        let asked = [good, banned, bot, left, deleted, stranger, ended];
+        let said = standings_at(&mut conn, &policy, &asker, &[], &asked)
+            .await
+            .unwrap();
+        use Standing::{Gone, Good, Refused};
+        assert_eq!(
+            said,
+            vec![Good, Refused, Refused, Refused, Gone, Refused, Good]
+        );
+        // The gate closed to it for people refuses them, and not bots.
+        let closed = FederationPolicy {
+            users: crate::federation::MigrationRules::default(),
+            bots: open,
+        };
+        let said = standings_at(&mut conn, &closed, &asker, &[], &[good, ended])
+            .await
+            .unwrap();
+        assert_eq!(said, vec![Refused, Refused]);
     }
 
     #[test]

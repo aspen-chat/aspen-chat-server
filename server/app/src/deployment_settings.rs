@@ -721,10 +721,11 @@ fn validate(settings: &DeploymentSettings) -> crate::Result<()> {
 }
 
 /// Brings what is already open in line with a change that has committed, by saving the jobs that
-/// do it (see `app::jobs`): every call rechecked, when file transfers were turned on or off,
-/// and the sessions of users from elsewhere ended, when an immigration gate or the list it reads
-/// changed. A failure to save one is logged; the next change, join, or standing check brings
-/// them in line.
+/// do it (see `app::jobs`): every call rechecked, when file transfers were turned on or off;
+/// the sessions of users from elsewhere ended, when an immigration gate or the list it reads
+/// changed; and the deployments an emigration gate no longer admits told this deployment's
+/// users there are refused, when one or the list it reads changed. A failure to save one is
+/// logged; the next change, join, or standing check brings them in line.
 async fn after_change(
     conn: &mut AsyncPgConnection,
     before: &DeploymentSettings,
@@ -752,6 +753,14 @@ async fn after_change(
         && let Err(e) = crate::federation::standing::shut_out(conn, None).await
     {
         tracing::error!("could not sign out the users a closed gate no longer admits: {e}");
+    }
+    let emigration = |policy: &FederationPolicy| {
+        [&policy.users, &policy.bots].map(|rules| (rules.emigration, rules.shared_list))
+    };
+    if emigration(&before.federation) != emigration(&after.federation)
+        && let Err(e) = crate::federation::notices::queue_tell_refused(conn).await
+    {
+        tracing::error!("could not tell the deployments a closed gate no longer admits: {e}");
     }
 }
 
