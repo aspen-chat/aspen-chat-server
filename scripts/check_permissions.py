@@ -792,6 +792,59 @@ def calls(world: World, check: Checks) -> None:
     world.as_owner("DELETE", f"/communities/{world.community}/bans/{world.member['id']}")
 
 
+def lost_voice_servers(world: World, check: Checks) -> None:
+    say("a call whose voice server stops, named unreachable by one of its people")
+    stack = world.stack
+    if not isinstance(stack, deployments.Stack):
+        # aspen-ul's voice server is within it, so it cannot stop while the API answers.
+        say("skipped: the voice server cannot stop on its own in aspen-ul")
+        return
+    room = world.channel("lost", ty="voice")
+    wait_for("a voice server offer",
+             lambda: stack.status("POST", f"/channels/{room}/voice/join", {}, world.member["token"]) == 200, 90)
+    offered = stack.api("POST", f"/channels/{room}/voice/join", {}, world.member["token"])
+    server = offered["candidates"][0]["id"]
+    call = join(stack, offered["token"])
+    check("the member joins a call", frame_of(call, "ready") is not None)
+
+    def recorded() -> list[dict]:
+        read = stack.api("GET", f"/communities/{world.community}?include=voice", token=world.owner["token"])
+        return [s for s in read.get("included", {}).get("voiceSessions", []) if s["channel"] == room]
+
+    wait_for("the call to be recorded", lambda: bool(recorded()), 30)
+    session = recorded()[0]["id"]
+    check("an offer the member reads carries how long to wait out a server that answers",
+          isinstance(offered.get("offerSilenceSeconds"), int), offered)
+    world.stream.gather(0.5)
+    named = stack.api("POST", f"/channels/{room}/voice/join?unreachable={server}", {}, world.member["token"])
+    got = world.stream.gather(2.0)
+    check("naming a voice server that answers its probes ends nothing",
+          named.get("session", {}).get("id") == session and not of(got, "voiceSessionEnded")
+          and [s["id"] for s in recorded()] == [session], (named, got))
+    # Killed, so it says nothing of its calls as it goes, as a machine that fails does not.
+    for process, log in stack.processes:
+        if log.name.startswith("voice") and process.poll() is None:
+            process.kill()
+            process.wait(timeout=30)
+    call.close()
+    check("a server killed ends nothing of itself", not of(world.stream.gather(2.0), "voiceSessionEnded"))
+    named = stack.status("POST", f"/channels/{room}/voice/join?unreachable={server}", {}, world.member["token"])
+    got = world.stream.gather(2.0)
+    check("naming one that does not answer ends its call as lost, for the open stream",
+          bool(of(got, "voiceSessionEnded", id=session, reason="serverLost"))
+          and bool(of(got, "voiceSession", type="delete", id=session)), (named, got))
+    check("announcing none of its people one by one", not of(got, "voiceParticipant"), got)
+    check("and a fresh read finds no call", recorded() == [])
+    check("nor is the server offered any more",
+          stack.status("POST", f"/channels/{room}/voice/join", {}, world.member["token"]) != 200)
+    restarted = stack._spawn([str(stack.bins / "voice_server")], "voice-again.log")
+    stack._wait_serving("the voice server", f"http://127.0.0.1:{stack.ports.voice}/health", restarted, 60)
+    wait_for("the voice server to be offered again once it reports",
+             lambda: stack.status("POST", f"/channels/{room}/voice/join", {}, world.member["token"]) == 200, 60)
+    check("it is offered again once it reports",
+          stack.api("POST", f"/channels/{room}/voice/join", {}, world.member["token"])["candidates"][0]["id"] == server)
+
+
 def attachments(world: World, check: Checks) -> None:
     say("an attachment, before it is sent and after")
     stack = world.stack
@@ -4731,7 +4784,7 @@ def view_all_channels(world: World, check: Checks) -> None:
 
 SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_and_categories, hidden_categories, hidden_managers,
              role_grants, view_all_channels,
-             poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, attachments,
+             poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, lost_voice_servers, attachments,
              operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, channel_online, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
              passkeys, security_changes, patches_that_change_nothing,
              nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, bot_transfers, moderator_ranks, ban_deletions, standing_bans, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
