@@ -224,6 +224,43 @@ async fn a_memory_request_is_answered_at_its_inbox_prefix() {
 }
 
 both!(
+    a_request_unanswered_in_time_or_heard_by_no_one_is_no_answer,
+    |bus: Bus| async move {
+        let within = Duration::from_millis(300);
+        let subject = unique("probe");
+        let nobody = bus
+            .request_within(subject.clone(), Bytes::new(), within)
+            .await;
+        assert!(matches!(nobody, Err(Error::NoAnswer(ref s)) if *s == subject));
+        let mut silent = bus.subscribe(subject.clone()).await.unwrap();
+        bus.flush().await.unwrap();
+        let started = std::time::Instant::now();
+        let unanswered = bus
+            .request_within(subject.clone(), Bytes::new(), within)
+            .await;
+        assert!(matches!(unanswered, Err(Error::NoAnswer(_))));
+        assert!(started.elapsed() >= within);
+        assert!(next(&mut silent).await.reply.is_some());
+        drop(silent);
+        let mut asked = bus.subscribe(subject.clone()).await.unwrap();
+        bus.flush().await.unwrap();
+        let answerer = bus.clone();
+        tokio::spawn(async move {
+            let request = asked.next().await.unwrap();
+            answerer
+                .publish(request.reply.unwrap(), Bytes::from_static(b"here"))
+                .await
+                .unwrap();
+        });
+        let answered = bus
+            .request_within(subject, Bytes::new(), Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(answered.payload, "here");
+    }
+);
+
+both!(
     a_stream_numbers_what_it_takes_and_lets_the_oldest_go,
     |bus: Bus| async move {
         let name = unique("limits");

@@ -211,6 +211,15 @@ impl Memory {
     }
 
     pub(crate) async fn request(&self, subject: String, payload: Bytes) -> Result<Message> {
+        self.request_within(subject, payload, REQUEST_TIMEOUT).await
+    }
+
+    pub(crate) async fn request_within(
+        &self,
+        subject: String,
+        payload: Bytes,
+        within: Duration,
+    ) -> Result<Message> {
         let inbox = format!(
             "{}.{}",
             self.inbox_prefix,
@@ -218,18 +227,18 @@ impl Memory {
         );
         let mut answers = self.subscribe(inbox.clone(), None).await?;
         let asked = self.deliver(Message {
-            subject,
+            subject: subject.clone(),
             reply: Some(inbox),
             headers: Headers::new(),
             payload,
         });
         if !asked {
-            return Err(failed("asking", "no one answers that subject"));
+            return Err(Error::NoAnswer(subject));
         }
-        match tokio::time::timeout(REQUEST_TIMEOUT, answers.next()).await {
+        match tokio::time::timeout(within, answers.next()).await {
             Ok(Some(answer)) => Ok(answer),
             Ok(None) => Err(failed("asking", "the answer's subscription ended")),
-            Err(_) => Err(failed("asking", "no answer came in time")),
+            Err(_) => Err(Error::NoAnswer(subject)),
         }
     }
 
