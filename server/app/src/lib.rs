@@ -101,6 +101,8 @@ pub mod server_secret;
 pub mod signed_token;
 pub mod stream_admission;
 pub mod system_account;
+#[cfg(test)]
+mod test_transaction;
 pub mod thread;
 pub mod thread_follow;
 pub mod two_factor;

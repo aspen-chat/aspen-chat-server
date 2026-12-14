@@ -292,21 +292,31 @@ pub(crate) async fn may_post(
 ) -> Result<(Channel, ChannelAccess), crate::Error> {
     let target = hold_channel(conn, channel_id).await?;
     if let Some(community) = target.community.as_ref().map(MaybeLoaded::id).copied() {
-        // A deployment moderator may post without a membership to hold.
-        community_user::table
-            .select(community_user::user)
-            .filter(
-                community_user::community
-                    .eq(community)
-                    .and(community_user::user.eq(author)),
-            )
-            .for_key_share()
-            .first::<UserId>(conn)
-            .await
-            .optional()?;
+        hold_membership(conn, community, author).await?;
     }
     let access = may_send_in(state, conn, author, &target).await?;
     Ok((target, access))
+}
+
+/// Holds `author`'s membership of `community` `FOR KEY SHARE` until the transaction ends, as
+/// [`may_post`] does; nothing to hold for a deployment moderator who posts without one.
+pub(crate) async fn hold_membership(
+    conn: &mut AsyncPgConnection,
+    community: crate::CommunityId,
+    author: UserId,
+) -> crate::Result<()> {
+    community_user::table
+        .select(community_user::user)
+        .filter(
+            community_user::community
+                .eq(community)
+                .and(community_user::user.eq(author)),
+        )
+        .for_key_share()
+        .first::<UserId>(conn)
+        .await
+        .optional()?;
+    Ok(())
 }
 
 /// Checks that `author` may say they are typing in `channel_id` (`app::typing`), which takes what

@@ -586,13 +586,32 @@ pub async fn add_member(
     roles: &[RoleId],
     cap: MembershipCap,
 ) -> crate::Result<message_enum::UserCommunity> {
-    within_cap(
+    let membership = insert_member(
+        state,
         conn,
         user,
+        community,
+        roles,
         cap,
         state.config.limits.max_communities_per_user,
     )
     .await?;
+    crate::user_status::list_in_community(state, user, community);
+    Ok(membership)
+}
+
+/// What [`add_member`] does in the database, `most` being the most communities a user may
+/// belong to.
+async fn insert_member(
+    publisher: &impl crate::events::Publishing,
+    conn: &mut AsyncPgConnection,
+    user: UserId,
+    community: CommunityId,
+    roles: &[RoleId],
+    cap: MembershipCap,
+    most: u32,
+) -> crate::Result<message_enum::UserCommunity> {
+    within_cap(conn, user, cap, most).await?;
     // Every way in passes here, so a deleted community refuses them all. The row is held until
     // the membership commits, so a deletion running beside it waits and is announced after it.
     community::table
@@ -638,7 +657,6 @@ pub async fn add_member(
             .execute(conn)
             .await?;
     }
-    crate::user_status::list_in_community(state, user, community);
     let membership = message_enum::UserCommunity {
         community,
         user,
@@ -648,7 +666,7 @@ pub async fn add_member(
     };
     let event = ServerEvent::UserCommunity(UserCommunityEvent::Create(membership.clone()));
     crate::publish_event(
-        state,
+        publisher,
         conn,
         EventScope::Membership { community, user },
         &event,
@@ -1655,5 +1673,336 @@ mod database_tests {
             List::Members,
             &("ada", id(1))
         )));
+    }
+}
+
+/// What joining, banning, posting, and adding a bot hold against each other, each checked with
+/// two connections whose transactions interleave. The rows are committed, since the other
+/// connection must see them, and removed at the end.
+#[cfg(test)]
+mod race_tests {
+    use super::*;
+    use crate::events::TestBus;
+    use diesel_async::SimpleAsyncConnection;
+    use std::sync::Arc;
+
+    /// How long a statement that should be waiting on a lock is given to show it is not.
+    const WAIT: std::time::Duration = std::time::Duration::from_millis(300);
+
+    /// A community its owner, `banner`, belongs to, with its default roles and a text channel;
+    /// `person`, a member when `member` is true; and a bot `banner` owns, in no community.
+    struct Stage {
+        url: String,
+        banner: UserId,
+        person: UserId,
+        bot: UserId,
+        community: CommunityId,
+        channel: crate::ChannelId,
+    }
+
+    impl Stage {
+        async fn new(member: bool) -> Option<Self> {
+            let url = crate::database::test_database_url()?;
+            let mut conn = crate::database::connect(&url).await.unwrap();
+            let stage = Stage {
+                url,
+                banner: UserId::new(),
+                person: UserId::new(),
+                bot: UserId::new(),
+                community: CommunityId::new(),
+                channel: crate::ChannelId::new(),
+            };
+            conn.batch_execute(&format!(
+                r#"INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at, bot, bot_owner)
+                     VALUES ('{banner}', 'r{banner}', '', now(), now(), false, NULL),
+                            ('{person}', 'r{person}', '', now(), now(), false, NULL),
+                            ('{bot}', 'r{bot}', '', now(), now(), true, '{banner}');
+                 INSERT INTO community (id, name, owner) VALUES ('{community}', 'c', '{banner}');
+                 INSERT INTO community_user ("user", community) VALUES ('{banner}', '{community}');
+                 INSERT INTO channel (id, community, name, ty, sort_index)
+                     VALUES ('{channel}', '{community}', 'general', 'text', 0);"#,
+                banner = stage.banner.0,
+                person = stage.person.0,
+                bot = stage.bot.0,
+                community = stage.community.0,
+                channel = stage.channel.0,
+            ))
+            .await
+            .unwrap();
+            crate::role::create_default_roles(&mut conn, stage.community)
+                .await
+                .unwrap();
+            if member {
+                conn.batch_execute(&format!(
+                    r#"INSERT INTO community_user ("user", community) VALUES ('{}', '{}')"#,
+                    stage.person.0, stage.community.0
+                ))
+                .await
+                .unwrap();
+            }
+            Some(stage)
+        }
+
+        async fn connect(&self) -> AsyncPgConnection {
+            crate::database::connect(&self.url).await.unwrap()
+        }
+
+        /// Whether `user` belongs to the community, as committed.
+        async fn belongs(&self, user: UserId) -> bool {
+            let mut conn = self.connect().await;
+            membership_of(&mut conn, user, self.community)
+                .await
+                .unwrap()
+                .is_some()
+        }
+
+        async fn remove(self) {
+            let mut conn = self.connect().await;
+            conn.batch_execute(&format!(
+                r#"DELETE FROM job WHERE kind = 'deleteMessagesBy' AND payload::text LIKE '%{person}%';
+                 DELETE FROM moderation_log WHERE community = '{community}';
+                 DELETE FROM message WHERE channel = '{channel}';
+                 DELETE FROM community_member_role WHERE community = '{community}';
+                 DELETE FROM community_user WHERE community = '{community}';
+                 DELETE FROM channel WHERE id = '{channel}';
+                 DELETE FROM community WHERE id = '{community}';
+                 DELETE FROM "user" WHERE id IN ('{bot}', '{person}', '{banner}');"#,
+                person = self.person.0,
+                bot = self.bot.0,
+                banner = self.banner.0,
+                community = self.community.0,
+                channel = self.channel.0,
+            ))
+            .await
+            .unwrap();
+        }
+    }
+
+    /// Bans `stage.person` as `stage.banner` on `conn`, inside the transaction open there.
+    async fn ban(
+        bus: &TestBus,
+        conn: &mut AsyncPgConnection,
+        stage_banner: UserId,
+        community: CommunityId,
+        person: UserId,
+        delete_messages_seconds: Option<u32>,
+    ) -> crate::Result<crate::ban::Banned> {
+        let access = crate::permissions::community_access(conn, stage_banner, community)
+            .await?
+            .expect("the banner owns the community");
+        crate::ban::ban_with(
+            bus,
+            conn,
+            &access,
+            person,
+            None,
+            None,
+            delete_messages_seconds,
+        )
+        .await
+    }
+
+    /// A ban made while a join is under way waits for it, and ends the membership it made.
+    #[tokio::test]
+    async fn a_ban_waits_for_a_join_under_way_and_ends_it() {
+        let Some(stage) = Stage::new(false).await else {
+            return;
+        };
+        let bus = Arc::new(TestBus::new().await);
+        let mut joining = stage.connect().await;
+        crate::test_transaction::begin(&mut joining).await;
+        insert_member(
+            &*bus,
+            &mut joining,
+            stage.person,
+            stage.community,
+            &[],
+            MembershipCap::Enforced,
+            500,
+        )
+        .await
+        .unwrap();
+        let banning = tokio::spawn({
+            let (mut conn, bus) = (stage.connect().await, bus.clone());
+            let (banner, community, person) = (stage.banner, stage.community, stage.person);
+            async move {
+                crate::test_transaction::begin(&mut conn).await;
+                let banned = ban(&bus, &mut conn, banner, community, person, None).await;
+                crate::test_transaction::commit(&mut conn).await;
+                banned
+            }
+        });
+        tokio::time::sleep(WAIT).await;
+        let waited = !banning.is_finished();
+        crate::test_transaction::commit(&mut joining).await;
+        let banned = banning.await.unwrap();
+        let belongs = stage.belongs(stage.person).await;
+        stage.remove().await;
+        assert!(waited, "the ban did not wait for the join");
+        banned.unwrap();
+        assert!(!belongs, "the join made during the ban outlived it");
+    }
+
+    /// A join begun while a ban is being made waits for it, and is then refused.
+    #[tokio::test]
+    async fn a_join_waits_for_a_ban_under_way_and_is_refused() {
+        let Some(stage) = Stage::new(false).await else {
+            return;
+        };
+        let bus = Arc::new(TestBus::new().await);
+        let mut banning = stage.connect().await;
+        crate::test_transaction::begin(&mut banning).await;
+        ban(
+            &bus,
+            &mut banning,
+            stage.banner,
+            stage.community,
+            stage.person,
+            None,
+        )
+        .await
+        .unwrap();
+        let joining = tokio::spawn({
+            let (mut conn, bus) = (stage.connect().await, bus.clone());
+            let (community, person) = (stage.community, stage.person);
+            async move {
+                crate::test_transaction::begin(&mut conn).await;
+                let joined = insert_member(
+                    &*bus,
+                    &mut conn,
+                    person,
+                    community,
+                    &[],
+                    MembershipCap::Enforced,
+                    500,
+                )
+                .await;
+                crate::test_transaction::rollback(&mut conn).await;
+                joined
+            }
+        });
+        tokio::time::sleep(WAIT).await;
+        let waited = !joining.is_finished();
+        crate::test_transaction::commit(&mut banning).await;
+        let joined = joining.await.unwrap();
+        stage.remove().await;
+        assert!(waited, "the join did not wait for the ban");
+        assert!(
+            matches!(joined, Err(crate::Error::Banned { .. })),
+            "the join was not refused: {joined:?}"
+        );
+    }
+
+    /// A message being posted when its author is banned with a deletion window holds the ban's
+    /// end of the membership until it commits, and the window then takes it in.
+    #[tokio::test]
+    async fn a_message_posted_during_a_ban_is_in_its_deletion_window() {
+        let Some(stage) = Stage::new(true).await else {
+            return;
+        };
+        let bus = Arc::new(TestBus::new().await);
+        let mut posting = stage.connect().await;
+        crate::test_transaction::begin(&mut posting).await;
+        crate::message::hold_membership(&mut posting, stage.community, stage.person)
+            .await
+            .unwrap();
+        posting
+            .batch_execute(&format!(
+                r#"INSERT INTO message (id, channel, author, content, timestamp)
+                     VALUES ('{id}', '{channel}', '{person}', 'during the ban', now())"#,
+                id = crate::MessageId::new().0,
+                channel = stage.channel.0,
+                person = stage.person.0,
+            ))
+            .await
+            .unwrap();
+        let banning = tokio::spawn({
+            let (mut conn, bus) = (stage.connect().await, bus.clone());
+            let (banner, community, person) = (stage.banner, stage.community, stage.person);
+            async move {
+                crate::test_transaction::begin(&mut conn).await;
+                let banned = ban(&bus, &mut conn, banner, community, person, Some(3600)).await;
+                crate::test_transaction::commit(&mut conn).await;
+                banned
+            }
+        });
+        tokio::time::sleep(WAIT).await;
+        let waited = !banning.is_finished();
+        crate::test_transaction::commit(&mut posting).await;
+        let banned = banning.await.unwrap();
+        stage.remove().await;
+        assert!(waited, "ending the membership did not wait for the message");
+        assert_eq!(banned.unwrap().deleted_messages, 1);
+    }
+
+    /// A bot's addition holds the community first and, being exempt from the cap, takes no lock
+    /// on the bot's row that conflicts with the one a join counting toward the cap holds there
+    /// (`FOR NO KEY UPDATE`, before the community's). So the two never wait on each other in a
+    /// circle: the addition goes ahead while the join waits on the community, and the join then
+    /// finds the bot already a member.
+    #[tokio::test]
+    async fn a_bots_addition_and_its_own_join_do_not_deadlock() {
+        let Some(stage) = Stage::new(false).await else {
+            return;
+        };
+        let bus = Arc::new(TestBus::new().await);
+        let mut adding = stage.connect().await;
+        crate::test_transaction::begin(&mut adding).await;
+        // As the bot's role does (`role::insert_role`), before the membership.
+        hold_for_count(&mut adding, stage.community).await.unwrap();
+        let joining = tokio::spawn({
+            let (mut conn, bus) = (stage.connect().await, bus.clone());
+            let (community, bot) = (stage.community, stage.bot);
+            async move {
+                crate::test_transaction::begin(&mut conn).await;
+                let joined = insert_member(
+                    &*bus,
+                    &mut conn,
+                    bot,
+                    community,
+                    &[],
+                    MembershipCap::Enforced,
+                    500,
+                )
+                .await;
+                crate::test_transaction::rollback(&mut conn).await;
+                joined
+            }
+        });
+        tokio::time::sleep(WAIT).await;
+        let join_waited = !joining.is_finished();
+        let added = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            insert_member(
+                &*bus,
+                &mut adding,
+                stage.bot,
+                stage.community,
+                &[],
+                MembershipCap::Exempt(CapExemption::Bot),
+                500,
+            ),
+        )
+        .await;
+        crate::test_transaction::commit(&mut adding).await;
+        let joined = joining.await.unwrap();
+        let belongs = stage.belongs(stage.bot).await;
+        stage.remove().await;
+        assert!(join_waited, "the join did not wait for the community");
+        assert!(
+            matches!(added, Ok(Ok(_))),
+            "the addition waited on the join: {added:?}"
+        );
+        assert!(belongs);
+        assert!(
+            matches!(
+                joined,
+                Err(crate::Error::Diesel(diesel::result::Error::DatabaseError(
+                    diesel::result::DatabaseErrorKind::UniqueViolation,
+                    _
+                )))
+            ),
+            "the join ended otherwise than finding the bot a member: {joined:?}"
+        );
     }
 }

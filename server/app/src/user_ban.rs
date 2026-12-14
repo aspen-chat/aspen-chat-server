@@ -484,20 +484,20 @@ mod database_tests {
         let (mut setup, person, banner) = accounts(&url).await;
         let bus = Arc::new(TestBus::new().await);
         let mut signing_in = crate::database::connect(&url).await.unwrap();
-        signing_in.batch_execute("BEGIN").await.unwrap();
+        crate::test_transaction::begin(&mut signing_in).await;
         sign_in(&mut signing_in, person).await.unwrap();
         let banning = tokio::spawn({
             let (url, bus) = (url.clone(), bus.clone());
             async move {
                 let mut conn = crate::database::connect(&url).await.unwrap();
-                conn.batch_execute("BEGIN").await.unwrap();
+                crate::test_transaction::begin(&mut conn).await;
                 ban(&bus, &mut conn, banner, person).await;
-                conn.batch_execute("COMMIT").await.unwrap();
+                crate::test_transaction::commit(&mut conn).await;
             }
         });
         tokio::time::sleep(WAIT).await;
         let waited = !banning.is_finished();
-        signing_in.batch_execute("COMMIT").await.unwrap();
+        crate::test_transaction::commit(&mut signing_in).await;
         banning.await.unwrap();
         let live = live_sign_ins(&mut setup, person).await;
         remove(setup, [person, banner]).await;
@@ -514,26 +514,25 @@ mod database_tests {
         let (mut setup, person, banner) = accounts(&url).await;
         let bus = TestBus::new().await;
         let mut banning = crate::database::connect(&url).await.unwrap();
-        banning.batch_execute("BEGIN").await.unwrap();
+        crate::test_transaction::begin(&mut banning).await;
         ban(&bus, &mut banning, banner, person).await;
         let signing_in = tokio::spawn({
             let url = url.clone();
             async move {
                 let mut conn = crate::database::connect(&url).await.unwrap();
-                conn.batch_execute("BEGIN").await.unwrap();
+                crate::test_transaction::begin(&mut conn).await;
                 let outcome = sign_in(&mut conn, person).await;
-                let end = if outcome.is_ok() {
-                    "COMMIT"
+                if outcome.is_ok() {
+                    crate::test_transaction::commit(&mut conn).await;
                 } else {
-                    "ROLLBACK"
-                };
-                conn.batch_execute(end).await.unwrap();
+                    crate::test_transaction::rollback(&mut conn).await;
+                }
                 outcome
             }
         });
         tokio::time::sleep(WAIT).await;
         let waited = !signing_in.is_finished();
-        banning.batch_execute("COMMIT").await.unwrap();
+        crate::test_transaction::commit(&mut banning).await;
         let outcome = signing_in.await.unwrap();
         let live = live_sign_ins(&mut setup, person).await;
         remove(setup, [person, banner]).await;
@@ -564,9 +563,9 @@ mod database_tests {
             .unwrap();
         let before = admit_sign_in(&mut setup, bot).await;
         let bus = TestBus::new().await;
-        setup.batch_execute("BEGIN").await.unwrap();
+        crate::test_transaction::begin(&mut setup).await;
         ban(&bus, &mut setup, banner, owner).await;
-        setup.batch_execute("COMMIT").await.unwrap();
+        crate::test_transaction::commit(&mut setup).await;
         let after = admit_sign_in(&mut setup, bot).await;
         setup
             .batch_execute(&format!(r#"DELETE FROM "user" WHERE id = '{}'"#, bot.0))

@@ -54,8 +54,12 @@ Each addition counts inside its transaction with the community's row held
 A user belongs to at most `[limits] max_communities_per_user` communities (500 by default), deleted
 ones aside. Every caller of `app::community::add_member` says whether the addition counts
 (`MembershipCap`): joining by invite, joining through a registration invite, and making a community
-are counted, with the user's row held, so two of one person's joins at once take turns too. It holds
-the user's row before anything holds a community's, the order every way in takes the two.
+are counted, with the user's row held (`FOR NO KEY UPDATE`), so two of one person's joins at once
+take turns too. It holds the user's row before anything holds a community's, the order every way in
+takes the two. Adding a bot may hold the community first (to count the role it is given), but takes
+no lock on the bot's row beyond its membership's reference, which a join's hold allows, so a bot
+joining by invite at the same moment waits on the community rather than deadlocking, as a test in
+`app::community` holds.
 
 Bots and plugins' principals are exempt (`CapExemption`), since a bot serves many communities as no
 person does, and `add_member` refuses an exemption for anyone but a bot. What is about a bot reaches
