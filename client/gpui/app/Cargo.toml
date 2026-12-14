@@ -15,9 +15,6 @@ gpui-kit.workspace = true
 log = "0.4"
 url = "2"
 
-[build-dependencies]
-wuff = "0.2.10"
-
 [dev-dependencies]
 aspen_client_api = { path = "../api" }
 fastrand = "2"
@@ -25,3 +22,5 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 gpui_renderer_wgpu = "=0.3.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1"
+ttf-parser = "0.25"
+wuff = "0.2.10"

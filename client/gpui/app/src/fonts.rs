@@ -1,5 +1,6 @@
-//! Aspen's text and code faces, bundled into every build (`build.rs`), and the theme set to them,
-//! as the TypeScript client sets `--font-sans` and `--font-mono`.
+//! Aspen's text and code faces, bundled into every build, and the theme set to them, as the
+//! TypeScript client sets `--font-sans` and `--font-mono`. The faces are google/fonts' whole
+//! variable files (`client/gpui/fonts/`, fetched by `faces.py`), one per family and slant.
 
 use gpui_kit::App;
 use gpui_kit::component::Theme;
@@ -7,12 +8,16 @@ use std::borrow::Cow;
 
 /// The family of Aspen's text face.
 pub const TEXT_FAMILY: &str = "Inclusive Sans";
-/// The family of Aspen's code face, as the variable face names itself: for its default instance,
-/// the lightest, though it draws every weight.
-pub const CODE_FAMILY: &str = "Intel One Mono Light";
+/// The family of Aspen's code face.
+pub const CODE_FAMILY: &str = "Intel One Mono";
 
-/// Every slice of both faces, upright and italic, as TrueType.
-const FACES: &[&[u8]] = &include!(concat!(env!("OUT_DIR"), "/faces.rs"));
+/// Both faces, upright and italic.
+const FACES: [&[u8]; 4] = [
+    include_bytes!("../../fonts/inclusivesans/InclusiveSans[wght].ttf"),
+    include_bytes!("../../fonts/inclusivesans/InclusiveSans-Italic[wght].ttf"),
+    include_bytes!("../../fonts/intelonemono/IntelOneMono[wght].ttf"),
+    include_bytes!("../../fonts/intelonemono/IntelOneMono-Italic[wght].ttf"),
+];
 
 /// Adds the faces to the text system and sets the theme's families to them. Called before any
 /// window opens: GPUI panics on the first line it lays out in a family it cannot find.
@@ -30,23 +35,76 @@ pub fn install(cx: &mut App) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{PlatformTextSystem, font};
+    use gpui_kit::{FontRun, PlatformTextSystem, font, px};
     use gpui_renderer_wgpu::CosmicTextSystem;
+    use std::path::Path;
 
     /// Without the system's fonts, as on the web, where a missing family is a panic.
     #[test]
-    fn both_families_resolve_from_the_bundled_faces_alone() {
-        let text_system = CosmicTextSystem::new_without_system_fonts(TEXT_FAMILY);
+    fn both_families_draw_from_the_bundled_faces_alone() {
+        draws(CosmicTextSystem::new_without_system_fonts(TEXT_FAMILY));
+    }
+
+    /// With the system's fonts, as on Linux, where text a family's face cannot draw is drawn in
+    /// another family without a word.
+    #[test]
+    fn both_families_draw_beside_the_systems_fonts() {
+        draws(CosmicTextSystem::new("Noto Sans"));
+    }
+
+    /// Text in each family, Latin with its diacritics and Vietnamese among it, is shaped by that
+    /// family's own face, never a fallback.
+    fn draws(text_system: CosmicTextSystem) {
         text_system
             .add_fonts(FACES.iter().map(|face| Cow::Borrowed(*face)).collect())
             .unwrap();
-        let names = text_system.all_font_names();
+        let text = "Sign in 0O1lI Māori Łódź Tiếng Việt";
         for family in [TEXT_FAMILY, CODE_FAMILY] {
-            assert!(
-                names.iter().any(|name| name == family),
-                "{family} in {names:?}"
+            let id = text_system.font_id(&font(family)).unwrap();
+            let line = text_system.layout_line(
+                text,
+                px(16.),
+                &[FontRun {
+                    len: text.len(),
+                    font_id: id,
+                }],
             );
-            text_system.font_id(&font(family)).unwrap();
+            for run in &line.runs {
+                assert_eq!(
+                    run.font_id, id,
+                    "{family} drew part of {text:?} in another face"
+                );
+            }
         }
+    }
+
+    /// The TypeScript client draws the same releases, from Fontsource's slices of google/fonts'
+    /// files; a bumped Fontsource package fails here until `faces.py` fetches its release.
+    #[test]
+    fn the_faces_are_the_release_the_typescript_client_bundles() {
+        let fontsource = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/app/node_modules/@fontsource-variable");
+        let slices = [
+            "inclusive-sans/files/inclusive-sans-latin-wght-normal.woff2",
+            "inclusive-sans/files/inclusive-sans-latin-wght-italic.woff2",
+            "intel-one-mono/files/intel-one-mono-latin-wght-normal.woff2",
+            "intel-one-mono/files/intel-one-mono-latin-wght-italic.woff2",
+        ];
+        for (face, slice) in FACES.iter().zip(slices) {
+            let woff2 = std::fs::read(fontsource.join(slice))
+                .unwrap_or_else(|e| panic!("{slice}: {e}. Run `pnpm install` in client/."));
+            let slice_face = wuff::decompress_woff2(&woff2).unwrap();
+            assert_eq!(version(face), version(&slice_face), "{slice}");
+        }
+    }
+
+    /// The face's version string (name ID 5).
+    fn version(face: &[u8]) -> String {
+        let face = ttf_parser::Face::parse(face, 0).unwrap();
+        face.names()
+            .into_iter()
+            .find(|name| name.name_id == ttf_parser::name_id::VERSION && name.is_unicode())
+            .and_then(|name| name.to_string())
+            .expect("a version string")
     }
 }

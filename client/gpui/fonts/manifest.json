@@ -1,0 +1,13 @@
+{
+  "comment": "Written by client/gpui/fonts/faces.py; do not edit.",
+  "repository": "google/fonts",
+  "commit": "189a7fb1f8fa4bb14506848006e874175bbfc65f",
+  "files": {
+    "inclusivesans/InclusiveSans[wght].ttf": "52ae5fdb8eda45633f1e9817ebdb07d8075c89081d51204f16f78394608a5c4e",
+    "inclusivesans/InclusiveSans-Italic[wght].ttf": "1b94e7bc731a3d91e358bff9f9253ccef36012e214c0ba64661741fa44494b2e",
+    "inclusivesans/OFL.txt": "0690e0819628a20c5ee68388a7bae621e5c3e53be57276169decd00111d8f2cf",
+    "intelonemono/IntelOneMono[wght].ttf": "e5354cc14c6f9299c06a81b76760a5d2a20cee56466b88d6b6fc6aa295694779",
+    "intelonemono/IntelOneMono-Italic[wght].ttf": "9f93248b7f85aa3c21d3edcce4477048151f84f173bb88be2246b9f231946d85",
+    "intelonemono/OFL.txt": "a25ddac0bdf238c47e731b9a772ce896ae62ddfc0dfba82da3cae196d0fa3d18"
+  }
+}
