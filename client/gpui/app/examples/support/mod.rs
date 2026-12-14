@@ -1,6 +1,8 @@
 //! What the examples share: accounts on a running deployment to sign in with, and a community
 //! with some history to show.
 
+pub mod drive;
+
 use aspen_client_api::operations;
 use aspen_client_api::operations::CreateMessageAnswer;
 use aspen_client_core::net::{

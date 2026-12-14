@@ -5,20 +5,23 @@
 //! invite. A development build only, since the address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "what the drivers share serves each driver's part of the app; this one's is not all"
+)]
 mod support;
 
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{MemoryStorage, Storage, VaultBackend, VaultRead};
+use aspen_client_core::net::{MemoryStorage, Storage};
 use aspen_client_io::{Io, Profile};
-use aspen_gpui::Root;
-use futures::future::LocalBoxFuture;
-use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::*;
-use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use support::drive::{
+    Kept, Refusing, answer_yes, click_label, hover_newest, linger, open, save, settle, type_into,
+};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -30,23 +33,7 @@ fn main() {
     let other = support::register(&io, &origin);
     let seeded = support::seed_community(&io, &origin, &name, &other);
 
-    let mut cx = HeadlessAppContext::with_platform(
-        Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("Noto Sans")),
-        Arc::new(aspen_gpui::icons::Assets::default()),
-        || {
-            gpui_kit::platform::current_headless_renderer()
-                .map(|renderer| renderer.map(|renderer| renderer as _))
-        },
-    );
-    // The network answers on its own threads, in real time.
-    cx.allow_parking();
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        aspen_gpui::fonts::install(cx).unwrap();
-        // Motion is timed on the executor's clock, which stands still here, so a dialog would
-        // stay faded out; with motion reduced, each screen is captured as it settles.
-        cx.set_reduce_motion(true);
-    });
+    let mut cx = support::drive::app();
     // Nothing is kept past the drive: no keyring, no files. A second window over the same
     // storage and vault stands for the app opened again.
     let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::default());
@@ -267,137 +254,4 @@ fn main() {
         window.try_find_by_label(&tr::sign_in()).is_some()
     });
     save(&mut cx, window, &directory, "signed-out");
-}
-
-/// Answers yes to the age question `window` asks.
-fn answer_yes(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-    settle(cx, window, |window| {
-        window
-            .try_find_by_label(&tr::age_gate::question())
-            .is_some()
-    });
-    click_label(cx, window, &tr::age_gate::yes());
-}
-
-/// Opens a window of the app over `profile`.
-fn open(cx: &mut HeadlessAppContext, io: &Io, profile: Profile) -> AnyWindowHandle {
-    cx.open_window(size(px(1100.), px(720.)), |window, cx| {
-        let root = cx.new(|cx| Root::new(io.clone(), profile, window, cx));
-        cx.new(|cx| base::Root::new(root, window, cx))
-    })
-    .unwrap()
-    .into()
-}
-
-/// Saved sign-ins kept in memory, read by every window opened over it.
-#[derive(Default)]
-struct Kept(RefCell<Option<String>>);
-
-impl VaultBackend for Kept {
-    fn read(&self) -> LocalBoxFuture<'static, VaultRead> {
-        let read = VaultRead::Ok(self.0.borrow().clone());
-        Box::pin(async move { read })
-    }
-
-    fn write(&self, contents: String) -> LocalBoxFuture<'static, bool> {
-        *self.0.borrow_mut() = Some(contents);
-        Box::pin(async { true })
-    }
-}
-
-/// A device with no secure storage.
-struct Refusing;
-
-impl VaultBackend for Refusing {
-    fn read(&self) -> LocalBoxFuture<'static, VaultRead> {
-        Box::pin(async { VaultRead::Unavailable })
-    }
-
-    fn write(&self, _: String) -> LocalBoxFuture<'static, bool> {
-        Box::pin(async { false })
-    }
-}
-
-fn click_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    cx.update_window(window, |_, window, cx| {
-        let element = window.find_by_label(label);
-        click(window, &element, cx);
-    })
-    .unwrap();
-}
-
-/// Puts the pointer over the newest message of `channel`, the row just above its message box, so
-/// its actions show.
-fn hover_newest(cx: &mut HeadlessAppContext, window: AnyWindowHandle, channel: &str) {
-    cx.update_window(window, |_, window, cx| {
-        let composer = window
-            .find_by_label(&tr::message_placeholder(channel))
-            .bounds();
-        let over = point(composer.center().x, composer.origin.y - px(40.));
-        window.pointer_move(over, None, cx);
-    })
-    .unwrap();
-    settle(cx, window, |window| {
-        window
-            .try_find_by_label(&tr::more_message_actions())
-            .is_some()
-    });
-}
-
-/// Focuses the input labelled `label` and types `text` into it.
-fn type_into(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, text: &str) {
-    cx.update_window(window, |_, window, cx| {
-        let input = window.find_by_label(label);
-        click(window, &input, cx);
-        window.input(text, cx);
-    })
-    .unwrap();
-}
-
-/// Clicks the middle of `element`, found by its label, since controls of one kind share their
-/// element ids.
-fn click(window: &mut Window, element: &ElementSnapshot, cx: &mut App) {
-    let center = element.bounds().center();
-    window.pointer_move(center, None, cx);
-    window.pointer_down(center, MouseButton::Left, cx);
-    window.pointer_up(center, MouseButton::Left, cx);
-}
-
-/// Runs the app, real time passing, until `done` holds of a rendered frame.
-fn settle(
-    cx: &mut HeadlessAppContext,
-    window: AnyWindowHandle,
-    mut done: impl FnMut(&mut Window) -> bool,
-) {
-    let started = Instant::now();
-    loop {
-        cx.run_until_parked();
-        let ready = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                done(window)
-            })
-            .unwrap();
-        if ready {
-            return;
-        }
-        assert!(
-            started.elapsed() < Duration::from_secs(60),
-            "the screen did not settle"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// Runs the app, real time passing, for `duration`: for what arrives with no sign to wait on.
-fn linger(cx: &mut HeadlessAppContext, window: AnyWindowHandle, duration: Duration) {
-    let started = Instant::now();
-    settle(cx, window, |_| started.elapsed() >= duration);
-}
-
-fn save(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path, name: &str) {
-    let image = cx.capture_screenshot(window).unwrap();
-    let path = directory.join(format!("{name}.png"));
-    image.save(&path).unwrap();
-    println!("saved {}", path.display());
 }
