@@ -216,4 +216,7 @@ for a thread's.
 A finger held down is left to the touch screen: a message's long press opens its sheet
 (`MessageActionSheet`), rows have their options buttons, and a person's card has a button that opens
 their menu (`MoreActions`, without Profile, which is where it is). Nothing here opens on a long
-press.
+press. Where a long press opens something (a message's sheet, a picture's, a file's, or a link's
+menu), it calls `tookLongPress` as it takes (`src/features/messages/longPress.ts`): the finger's
+lift is then no tap, which the browser would otherwise raise on whatever opened under it, focusing a
+quick reaction of a sheet still sliding up and clicking it.

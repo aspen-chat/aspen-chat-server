@@ -1,3 +1,4 @@
+import type { EphemeralEvent, ServerEvent } from "@aspen/protocol";
 import type { Request, Route } from "@playwright/test";
 import type { administration } from "./administration";
 import type { lunch } from "./poll";
@@ -7,8 +8,8 @@ import type { lunch } from "./poll";
  * and is never kept (`ephemeral` frames), keeps every frame the client sent after `identify`,
  * and can drop the connection.
  */
-export type Publish = ((event: Record<string, unknown>) => void) & {
-  ephemeral?: (event: Record<string, unknown>) => void;
+export type Publish = ((event: ServerEvent) => void) & {
+  ephemeral?: (event: EphemeralEvent) => void;
   sent?: Record<string, unknown>[];
   drop?: () => void;
 };

@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { general, me, settleAnimations, signInToWorld } from "./world";
+import { general, me, messageCreated, settleAnimations, signInToWorld } from "./world";
 
 /**
  * Sending a message while its file is still uploading, against the stubbed world: the message
@@ -219,25 +219,15 @@ test("a message sent while its file uploads waits in the list until it is posted
   await expect.poll(() => world?.calls.at(-1)).toBe("confirm");
   await expect(row.getByText("Uploaded", { exact: true })).toBeVisible();
   publish({ serverEvent: "heldMessagePosted", held: heldId, channel: general, message: messageId });
-  publish({
-    serverEvent: "message",
-    type: "create",
-    id: messageId,
-    channelId: general,
-    author: me,
-    content: "the notes from **today**",
-    timestamp: new Date().toISOString(),
-    editedAt: null,
-    attachments: [attachmentId],
-    linkPreviews: [],
-    linkedMessages: [],
-    alteredBy: [],
-    kind: "standard",
-    poll: null,
-    thread: null,
-    echoOf: null,
-    mentions: { users: [], roles: [], everyone: false },
-  });
+  publish(
+    messageCreated({
+      id: messageId,
+      channelId: general,
+      author: me,
+      content: "the notes from **today**",
+      attachments: [attachmentId],
+    }),
+  );
   await expect(row).toHaveCount(0);
   await expect(page.locator("article").filter({ hasText: "the notes from today" })).toHaveCount(1);
 });

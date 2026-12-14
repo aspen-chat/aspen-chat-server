@@ -1,3 +1,4 @@
+import { compareIds } from "../../../../protocol/src/order";
 import {
   dm,
   dmMessages,
@@ -124,9 +125,7 @@ export function messageRoutes({
                 ? [...dms, ...generalMessages, ...threadReplies]
                 : [...dms, ...replies];
         return {
-          data: held
-            .filter((m) => m.author !== me)
-            .sort((a, b) => String(b.id).localeCompare(String(a.id))),
+          data: held.filter((m) => m.author !== me).sort((a, b) => compareIds(b.id, a.id)),
           included: { users, channels: [threadRecord, dmRecord] },
           nextCursor: null,
         };

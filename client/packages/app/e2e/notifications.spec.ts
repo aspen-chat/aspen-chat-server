@@ -1,5 +1,6 @@
+import type { Schemas } from "@aspen/protocol";
 import { expect, test, type Page } from "@playwright/test";
-import { bob, community, me, roadmap, signInToWorld, type Publish } from "./world";
+import { bob, community, me, messageCreated, type Publish, roadmap, signInToWorld } from "./world";
 
 /**
  * Notification settings and what they bring, against the stubbed world: a channel's menu sets
@@ -48,6 +49,8 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+type Message = Schemas["Message"];
+
 let sent = 900;
 
 /** A new message by Bob in #roadmap, as the stream announces it. Returns its id. */
@@ -55,30 +58,20 @@ function post(
   publish: Publish,
   content: string,
   tags: string[] = [],
-  record: Record<string, unknown> = {},
+  record: Partial<Message> = {},
 ): string {
   sent += 1;
   const id = `0190f0a0-0000-7000-8001-${String(sent).padStart(12, "0")}`;
-  publish({
-    serverEvent: "message",
-    type: "create",
-    id,
-    channelId: roadmap,
-    author: bob,
-    content,
-    timestamp: new Date().toISOString(),
-    editedAt: null,
-    linkPreviews: [],
-    linkedMessages: [],
-    alteredBy: [],
-    kind: "standard",
-    poll: null,
-    thread: null,
-    echoOf: null,
-    attachments: [],
-    mentions: { users: tags, roles: [], everyone: false },
-    ...record,
-  });
+  publish(
+    messageCreated({
+      id,
+      channelId: roadmap,
+      author: bob,
+      content,
+      mentions: { users: tags, roles: [], everyone: false },
+      ...record,
+    }),
+  );
   return id;
 }
 

@@ -1,7 +1,45 @@
+import type { EphemeralEvent, Schemas, ServerEvent, ServerMessage } from "@aspen/protocol";
 import type { Page } from "@playwright/test";
 import { LIMITS } from "../../protocol/src/generated/limits";
 
 export const uuid = "0190f0a0-0000-7000-8000-000000000001";
+
+/**
+ * The event stream's answer to `identify` for `userId`: live from here, so nothing is replayed
+ * and no `caughtUp` follows. Typed as the generated `ServerMessage`, so a field the stream
+ * gains fails the typecheck here rather than the client's schema check in every spec.
+ */
+export function readyFrame(userId: string): string {
+  const frame: ServerMessage = {
+    type: "ready",
+    userId,
+    resumed: false,
+    replayComplete: true,
+    replayedSince: null,
+    catchUpFollows: false,
+    serverTime: new Date().toISOString(),
+    webClientBuild: null,
+  };
+  return JSON.stringify(frame);
+}
+
+/** An `event` frame at `sequence`, published without an event id and widening nobody's access. */
+export function eventFrame(sequence: number, event: ServerEvent): string {
+  const frame: ServerMessage = {
+    type: "event",
+    sequence,
+    event,
+    eventId: null,
+    widensAccess: null,
+  };
+  return JSON.stringify(frame);
+}
+
+/** An `ephemeral` frame: what happens and is never kept, such as someone typing. */
+export function ephemeralFrame(event: EphemeralEvent): string {
+  const frame: ServerMessage = { type: "ephemeral", event };
+  return JSON.stringify(frame);
+}
 
 /** A completed sign-in, as `POST /auth/login` and the second-factor step answer it. */
 export function signedIn(status: "signedIn" | null = "signedIn"): string {
@@ -39,7 +77,7 @@ export async function stubAuthMethods(
 
 /**
  * How the server presents itself on the sign-in screen (`GET /deployment`), with the limits a
- * deployment of this build enforces. Registered after `stubAuthMethods`, it replaces the empty
+ * deployment of this build enforces, at the page's own origin. Registered after `stubAuthMethods`, it replaces the empty
  * profile that gives.
  */
 export async function stubDeploymentProfile(
@@ -49,13 +87,18 @@ export async function stubDeploymentProfile(
     icon: { id: string; mimeType: string; downloadUrl: string } | null;
   },
 ): Promise<void> {
-  await page.route("**/api/v1/deployment", (route) =>
-    route.fulfill({
+  await page.route("**/api/v1/deployment", (route) => {
+    const answer: Schemas["DeploymentProfile"] = {
+      ...profile,
+      limits: LIMITS,
+      webClientUrl: new URL(route.request().url()).origin,
+    };
+    return route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ ...profile, limits: LIMITS }),
-    }),
-  );
+      body: JSON.stringify(answer),
+    });
+  });
 }
 
 /**
@@ -96,15 +139,7 @@ export async function stubSignedInBackend(page: Page, name: string): Promise<voi
         frame !== null &&
         (frame as { type?: unknown }).type === "identify"
       ) {
-        ws.send(
-          JSON.stringify({
-            type: "ready",
-            userId: uuid,
-            resumed: false,
-            replayComplete: true,
-            catchUpFollows: false,
-          }),
-        );
+        ws.send(readyFrame(uuid));
       }
     });
   });

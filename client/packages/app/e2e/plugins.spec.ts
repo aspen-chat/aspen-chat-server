@@ -5,6 +5,7 @@ import {
   community,
   dm,
   general,
+  messageCreated,
   organiserRoleWith,
   ownText,
   roadmap,
@@ -88,7 +89,7 @@ test("a plugin's note on a message shows beneath it, and says which plugin said 
   await openGeneral(page);
   const own = page.locator("article").filter({ hasText: ownText }).last();
   await expect(own).toBeVisible();
-  const id = await own.getAttribute("data-message-id");
+  const id = (await own.getAttribute("data-message-id")) ?? "";
   publish({
     serverEvent: "messageAnnotation",
     type: "create",
@@ -113,25 +114,15 @@ test("a plugin's note on a message shows beneath it, and says which plugin said 
 test("a message a plugin changed says so, naming the plugin", async ({ page }) => {
   const { publish } = await withFilter(page);
   await openGeneral(page);
-  publish({
-    serverEvent: "message",
-    type: "create",
-    id: "0190f0a0-0000-7000-8001-0000000009c0",
-    channelId: general,
-    author: bob,
-    content: "**** it, the van is late",
-    timestamp: new Date().toISOString(),
-    editedAt: null,
-    linkPreviews: [],
-    linkedMessages: [],
-    alteredBy: [PLUGIN],
-    kind: "standard",
-    poll: null,
-    thread: null,
-    echoOf: null,
-    attachments: [],
-    mentions: { users: [], roles: [], everyone: false },
-  });
+  publish(
+    messageCreated({
+      id: "0190f0a0-0000-7000-8001-0000000009c0",
+      channelId: general,
+      author: bob,
+      content: "**** it, the van is late",
+      alteredBy: [PLUGIN],
+    }),
+  );
   const changed = page.locator("article").filter({ hasText: "the van is late" });
   await expect(changed).toContainText("(changed by Word filter)");
 });
@@ -327,6 +318,7 @@ test("a channel of a plugin's kind shows its page, which reaches the app only by
   // plugin's do not.
   publish({
     serverEvent: "pluginEvent",
+    community,
     plugin: BOARDS,
     channel: roadmap,
     kind: "elsewhere",
@@ -334,6 +326,7 @@ test("a channel of a plugin's kind shows its page, which reaches the app only by
   });
   publish({
     serverEvent: "pluginEvent",
+    community,
     plugin: PLUGIN,
     channel: BOARD,
     kind: "other",
@@ -341,6 +334,7 @@ test("a channel of a plugin's kind shows its page, which reaches the app only by
   });
   publish({
     serverEvent: "pluginEvent",
+    community,
     plugin: BOARDS,
     channel: BOARD,
     kind: "changed",
@@ -415,39 +409,28 @@ test("a card on a plugin's message shows its fields, and its button calls the pl
   await openGeneral(page);
   const id = "0190f0a0-0000-7000-8001-0000000009e0";
   const at = "2026-11-02T18:30:00Z";
-  publish({
-    serverEvent: "message",
-    type: "create",
-    id,
-    channelId: general,
-    author: BOARDS_PRINCIPAL,
-    content: "A new event",
-    timestamp: new Date().toISOString(),
-    editedAt: null,
-    linkPreviews: [],
-    linkedMessages: [],
-    alteredBy: [],
-    kind: "standard",
-    poll: null,
-    thread: null,
-    echoOf: null,
-    attachments: [],
-    mentions: { users: [], roles: [], everyone: false },
-    card: {
-      plugin: BOARDS,
-      title: { key: "meetup" },
-      fields: [
-        { label: { key: "when" }, value: { type: "time", at } },
-        { label: { key: "going" }, value: { type: "count", count: 1200 } },
-        { label: { key: "host" }, value: { type: "person", user: bob } },
-        {
-          label: { key: "details" },
-          value: { type: "link", url: "https://example.org/agenda", text: { key: "agenda" } },
-        },
-      ],
-      buttons: [{ id: "rsvp", label: { key: "rsvp" }, style: "primary" }],
-    },
-  });
+  publish(
+    messageCreated({
+      id,
+      channelId: general,
+      author: BOARDS_PRINCIPAL,
+      content: "A new event",
+      card: {
+        plugin: BOARDS,
+        title: { key: "meetup" },
+        fields: [
+          { label: { key: "when" }, value: { type: "time", at } },
+          { label: { key: "going" }, value: { type: "count", count: 1200 } },
+          { label: { key: "host" }, value: { type: "person", user: bob } },
+          {
+            label: { key: "details" },
+            value: { type: "link", url: "https://example.org/agenda", text: { key: "agenda" } },
+          },
+        ],
+        buttons: [{ id: "rsvp", label: { key: "rsvp" }, style: "primary" }],
+      },
+    }),
+  );
   const card = page.getByRole("region", { name: "Meetup" });
   await expect(card).toBeVisible();
   await expect(card.locator(`time[datetime="${at}"]`)).toBeVisible();

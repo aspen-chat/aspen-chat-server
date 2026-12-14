@@ -22,7 +22,12 @@ here rather than in unit tests; CI runs the Chromium desktop and phone projects.
 
 Specs that need a signed-in account with communities, channels, a thread, and a DM sign in to the
 stubbed world in `e2e/world.ts` (its records, sub-worlds, and routes are under `e2e/world/`), which
-refuses any request it does not answer with a Problem naming it.
+refuses any request it does not answer with a Problem naming it. Its messages, roles, channels, and
+deployment profiles, the event stream's frames (`readyFrame`, `eventFrame`, and `ephemeralFrame` in
+`e2e/stubs.ts`), and every event a spec publishes are typed as the generated wire types, and its
+limits are the generated `LIMITS`, so a field the wire gains fails the typecheck rather than the
+client's schema check at run time. A spec announces a new message with `messageCreated`, which fills
+in what it does not name.
 
 ## Running it
 

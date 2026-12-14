@@ -69,6 +69,8 @@ test("a card opened in a community lists the member's roles, and gives and takes
     position: 1,
     permissions: [],
     everyone: false,
+    hue: null,
+    bot: null,
   });
   card = await openCard(page, "Helper");
   roles = card.getByRole("region", { name: "Roles" });
