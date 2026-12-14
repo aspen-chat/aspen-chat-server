@@ -2042,7 +2042,7 @@ def security_changes(world: World, check: Checks) -> None:
 
 
 def patches_that_change_nothing(world: World, check: Checks) -> None:
-    say("patches that change nothing: an empty one, or one naming only fields the server does not know")
+    say("patches that change nothing: an empty one, or one naming only fields the server does not know or keeps")
     stack = world.stack
     owner = world.owner["token"]
     stack.command("admin", "grant", world.owner["name"])
@@ -2086,6 +2086,29 @@ def patches_that_change_nothing(world: World, check: Checks) -> None:
         for body in ({}, {"aFieldNoServerKnows": True}):
             status, text = stack.request("PATCH", path, body, owner)
             check(f"{what} patched with {json.dumps(body)} is answered", status == 200, (status, text[:300]))
+    # A permanent field is one the update request does not list, so it is ignored as an unknown
+    # one is: answered with the record as it stands, and unchanged when read afresh.
+    permanent = {
+        "a profile's name": (paths["a profile"], "name", f"renamed{world.run}"),
+        "a bot's name": (f"/users/{made['a bot']['id']}", "name", f"renamedbot{world.run}"),
+        "a channel's community": (paths["a channel"], "community", str(uuid.uuid4())),
+        "a channel's type": (paths["a channel"], "ty", "voice"),
+        "a message's files": (paths["a message"], "attachments", [str(uuid.uuid4())]),
+    }
+    for what, (path, field, value) in permanent.items():
+        before = world.as_owner("GET", path)
+        before = before.get("data", before)
+        check(f"{what} is held before it is patched", field in before and before[field] != value, before)
+        status, text = stack.request("PATCH", path, {field: value}, owner)
+        answered = json.loads(text) if status == 200 else {}
+        check(f"{what} patched is answered with the record as it stands",
+              status == 200 and answered.get(field) == before[field], (status, text[:300]))
+        after = world.as_owner("GET", path)
+        after = after.get("data", after)
+        check(f"{what} patched is unchanged", after.get(field) == before[field], (before[field], after.get(field)))
+    # The scenarios after this one count the jobs that post scheduled messages.
+    check("the scheduled message is deleted",
+          stack.status("DELETE", paths["a scheduled message"], token=owner) == 204)
     stack.command("admin", "revoke", world.owner["name"])
 
 
@@ -4190,10 +4213,13 @@ def sent_files(world: World, check: Checks) -> None:
                         {"content": "look", "attachments": [file]}, member["token"])["id"]
     retouch = f"/messages/{message}/attachments/{file}"
     world.stream.gather(0.5)
-    check("an edit that gives files is refused, not ignored",
-          stack.status("PATCH", f"/messages/{message}", {"content": "look", "attachments": []},
-                       member["token"]) == 400)
-    check("and one giving no files is not",
+    # `attachments` is no field of an edit, so it is ignored as any field the request lacks.
+    status, text = stack.request("PATCH", f"/messages/{message}", {"content": "look", "attachments": []},
+                                 member["token"])
+    check("an edit that gives files is taken", status == 200, (status, text[:300]))
+    files = stack.api("GET", f"/messages/{message}", token=member["token"])["data"]["attachments"]
+    check("and leaves the files as they were", files == [file], files)
+    check("as does one giving no files",
           stack.status("PATCH", f"/messages/{message}", {"content": "look here"}, member["token"]) == 200)
     check("someone else may not describe the author's file",
           stack.status("PATCH", retouch, {"description": "theirs"}, world.owner["token"]) == 403)
@@ -4235,8 +4261,9 @@ def invite_codes(world: World, check: Checks) -> None:
 def usernames(world: World, check: Checks) -> None:
     say("a username, which nobody changes once the account is made")
     stack, member = world.stack, world.member
-    check("a profile change giving a username is refused, not ignored",
-          stack.status("PATCH", "/users/@me", {"name": f"renamed{world.run}"}, member["token"]) == 400)
+    # `name` is no field of a profile change, so it is ignored as any field the request lacks.
+    check("a profile change giving a username is taken",
+          stack.status("PATCH", "/users/@me", {"name": f"renamed{world.run}"}, member["token"]) == 200)
     check("and the name stands",
           stack.api("GET", "/users/@me", token=member["token"])["name"] == member["name"])
     check("while the rest of the profile changes",

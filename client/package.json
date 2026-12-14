@@ -11,17 +11,18 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "prepare": "pnpm --filter @aspen/protocol codegen",
+    "prepare": "pnpm --filter @aspen/protocol codegen -- --warn-stale",
     "codegen": "pnpm --filter @aspen/protocol codegen",
     "codegen:regen": "pnpm --filter @aspen/protocol codegen -- --regen",
-    "dev": "pnpm --filter @aspen/app dev",
-    "dev:desktop": "pnpm --filter @aspen/desktop dev",
+    "codegen:check": "pnpm --filter @aspen/protocol codegen -- --check",
+    "dev": "pnpm codegen:check && pnpm --filter @aspen/app dev",
+    "dev:desktop": "pnpm codegen:check && pnpm --filter @aspen/desktop dev",
     "build": "pnpm codegen && pnpm -r --filter './packages/*' build",
     "typecheck": "pnpm codegen && pnpm -r --filter './packages/*' typecheck",
     "lint": "eslint .",
     "format": "node scripts/prettier.mjs --write",
     "format:check": "node scripts/prettier.mjs --check",
-    "test": "pnpm -r --filter './packages/*' test",
+    "test": "pnpm codegen:check && pnpm -r --filter './packages/*' test",
     "e2e": "pnpm --filter @aspen/app e2e",
     "e2e:docker": "scripts/e2e-docker.sh"
   },

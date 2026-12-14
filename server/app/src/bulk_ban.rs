@@ -48,7 +48,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 /// The most accounts one bulk ban names.
-pub const MAX_ACCOUNTS: usize = 1000;
+pub const MAX_ACCOUNTS: usize = aspen_wire::limits::LIMITS.bulk_ban_accounts as usize;
 /// How many accounts one step of the job bans: each ban is a few statements and an event or
 /// two of its own.
 const BATCH: usize = 50;

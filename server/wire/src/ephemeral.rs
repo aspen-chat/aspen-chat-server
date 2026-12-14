@@ -76,4 +76,4 @@ pub const PRESENCE_WINDOW_MILLIS: u64 = 1_000;
 
 /// The most users one connection may watch the presence of (`watchPresence`); a longer list is
 /// cut to this many, the first kept.
-pub const MAX_WATCHED_PRESENCE: usize = 500;
+pub const MAX_WATCHED_PRESENCE: usize = crate::limits::LIMITS.watched_presence as usize;

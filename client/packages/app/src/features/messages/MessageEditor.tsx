@@ -11,7 +11,8 @@ import { useEmojiCompletion } from "@/features/emoji/useEmojiCompletion";
 import { useEmoticons } from "@/features/emoji/useEmoticons";
 import { decodePicked, encodePicked, trimPicked, usePickedText } from "@/features/messages/picks";
 import { useTagging } from "@/features/mentions/useTagging";
-import { MESSAGE_MAX_CHARS, messageLength } from "@/features/messages/messageLength";
+import { messageLength } from "@/features/messages/messageLength";
+import { useLimits } from "@/features/auth/deploymentProfile";
 import { MessageLengthNote } from "@/features/messages/MessageLengthNote";
 import {
   AttachmentDescriptionButton,
@@ -79,7 +80,8 @@ export function MessageEditor({
     encodeCustomEmoji(text, emoji.custom),
   );
   const length = messageLength(content);
-  const tooLong = length > MESSAGE_MAX_CHARS;
+  const limits = useLimits();
+  const tooLong = limits !== undefined && length > limits.messageChars;
 
   async function save() {
     if (content.length === 0 || tooLong || saving) {
@@ -186,7 +188,7 @@ export function MessageEditor({
           className="message-box-text max-h-40 w-full resize-none rounded-md border border-line bg-surface-raised px-3 py-2 outline-none field-sizing-content focus:border-accent focus:ring-2 focus:ring-accent/30"
         />
       </TextField>
-      <MessageLengthNote length={length} />
+      <MessageLengthNote length={length} max={limits?.messageChars} />
       {attachments.length > 0 && <EditedFiles messageId={messageId} ids={attachments} />}
       {error !== null && (
         <p role="alert" className="text-sm text-danger">

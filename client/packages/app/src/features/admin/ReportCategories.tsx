@@ -16,12 +16,9 @@ import {
 import { secondaryButtonClass } from "@/features/invites/dialog";
 import { Skeleton } from "@/features/layout/Skeleton";
 import { Tooltip } from "@/features/layout/Tooltip";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
-
-/** The longest name and description a category takes, as the server counts them. */
-const NAME_MAX = 64;
-const DESCRIPTION_MAX = 200;
 
 /**
  * The categories people report in, for holders of Manage report categories: the built-in ones,
@@ -238,12 +235,13 @@ function CategoryFields({
   onDescription: (description: string) => void;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   return (
     <div className="grid gap-2 sm:grid-cols-2">
       <TextField
         value={name}
         onChange={onName}
-        maxLength={NAME_MAX}
+        {...limitProp("maxLength", limits?.reportCategoryNameChars)}
         isRequired
         className={fieldClass}
       >
@@ -253,7 +251,7 @@ function CategoryFields({
       <TextField
         value={description}
         onChange={onDescription}
-        maxLength={DESCRIPTION_MAX}
+        {...limitProp("maxLength", limits?.reportCategoryDescriptionChars)}
         className={fieldClass}
       >
         <Label className={labelClass}>{m.reports.descriptionLabel}</Label>

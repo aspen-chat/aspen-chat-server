@@ -51,6 +51,7 @@ import { copyText } from "@/features/layout/clipboard";
 import { InviteQr } from "@/features/qr/InviteQr";
 import { useShareUrl } from "@/features/qr/shareLinks";
 import { DialogHeading } from "@/features/layout/DialogHeading";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { format, type Messages } from "@/i18n/messages";
 import { CopyIdButton } from "@/features/layout/CopyId";
@@ -61,10 +62,6 @@ const EXPIRIES: readonly { key: keyof Messages["admin"]["expiry"]; seconds: numb
   { key: "week", seconds: 7 * 86_400 },
   { key: "month", seconds: 30 * 86_400 },
 ];
-
-/** The most accounts one invite may create, as the server's `MAX_USES`. */
-const MAX_USES = 1000;
-const MAX_NOTE_CHARS = 200;
 
 const smallButtonClass =
   "tap-target inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-ink-muted outline-none " +
@@ -289,6 +286,7 @@ const NO_COMMUNITY = "none";
 
 function CreateInvite({ onCreated }: { onCreated: (code: string) => void }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   // A dual invite's community invite is the caller's own, so only communities where they may
   // make invites are offered.
@@ -335,7 +333,7 @@ function CreateInvite({ onCreated }: { onCreated: (code: string) => void }) {
             setUses(Number.isNaN(value) ? 1 : value);
           }}
           minValue={1}
-          maxValue={MAX_USES}
+          {...limitProp("maxValue", limits?.registrationInviteUses)}
           className={fieldClass}
         >
           <Label className={labelClass}>{m.admin.uses}</Label>
@@ -366,7 +364,7 @@ function CreateInvite({ onCreated }: { onCreated: (code: string) => void }) {
         <TextField
           value={note}
           onChange={setNote}
-          maxLength={MAX_NOTE_CHARS}
+          {...limitProp("maxLength", limits?.registrationInviteNoteChars)}
           className={fieldClass}
         >
           <Label className={labelClass}>{m.admin.note}</Label>

@@ -24,9 +24,9 @@ use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 
 /// How long a reason may be, in characters.
-pub const REASON_MAX_CHARS: usize = 512;
+pub const REASON_MAX_CHARS: usize = aspen_wire::limits::LIMITS.ban_reason_chars as usize;
 /// The shortest ban, in seconds; anything shorter is a removal.
-pub const MIN_SECONDS: u32 = 60;
+pub const MIN_SECONDS: u32 = aspen_wire::limits::LIMITS.ban_min_seconds;
 /// How far back a ban may delete the person's messages: the last hour, or the last day.
 pub const DELETE_WINDOWS_SECONDS: [u32; 2] = [3_600, 86_400];
 

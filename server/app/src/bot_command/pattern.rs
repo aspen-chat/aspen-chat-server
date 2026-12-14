@@ -14,7 +14,7 @@ use regex_syntax::ast::{self, Ast};
 use std::borrow::Cow;
 
 /// The longest a pattern may be, in characters.
-pub const MAX_PATTERN_CHARS: usize = 256;
+pub const MAX_PATTERN_CHARS: usize = aspen_wire::limits::LIMITS.bot_command_pattern_chars as usize;
 /// What a pattern's compiled program may use, in bytes, which keeps any pattern quick to
 /// check. A Unicode class such as `\w` takes about 50 KiB each time it is written or repeated
 /// by a count, so this leaves room for some dozens of them.

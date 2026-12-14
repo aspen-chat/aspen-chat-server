@@ -519,6 +519,7 @@ enum MessageEnumSource {
         #[message_gen(id)]
         id: ChannelId,
         parent_category: Option<CategoryId>,
+        #[message_gen(permanent)]
         community: Option<CommunityId>,
         // A community channel's is trimmed, from 1 to 100 characters
         // (`app::community::MAX_NAME_CHARS`); a thread's or DM's is empty.

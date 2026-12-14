@@ -85,8 +85,10 @@ the mobile call engine's `cargo run -p voice_client --bin call-bridge-schema` wr
 
 All of them are gitignored. The client's code generator reads them from the repository root and can
 get them itself: from CI's `schemas` artifact, through a signed-in GitHub CLI, when the Rust code is
-as it was at a commit CI built, and otherwise by running the generators. `client/AGENTS.md`, under
-The server contract is generated, says which of its commands to run when.
+as it was at a commit CI built, and otherwise by running the generators, and records which servers'
+code they describe (`schemas_fingerprint.json`), so the client's scripts stop on schemas a pull or
+an edit left stale. `client/AGENTS.md`, under The server contract is generated, says which of its
+commands to run when.
 
 Every API server also serves each of them, made by the same functions from its own build, under
 `/api/v1/meta`, beside `version` (the commit it was built from, which `ASPEN_BUILD_COMMIT` and

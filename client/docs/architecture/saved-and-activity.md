@@ -158,8 +158,8 @@ Showing the feed marks nothing read.
 - Every unread entry and unread message has a Mark read button (`AspenSync.markRead`). On a message
   it moves the channel's position up to that message.
 - Mark all read, on the Unread tab, marks every channel the filter shows and every thread read so
-  far (`AspenSync.markManyRead`, `READ_REPORTS_MAX` positions to a request), then reads the threads
-  again, since more may wait behind those read.
+  far (`AspenSync.markManyRead`, as many positions to a request as the deployment takes, its
+  `readPositionsPerRequest`), then reads the threads again, since more may wait behind those read.
 
 In the other tabs a message after the reader's position where it was said carries an unread dot. The
 position is a channel's, or a thread's own (`useLastRead`).

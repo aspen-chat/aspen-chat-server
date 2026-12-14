@@ -51,8 +51,8 @@ are for its readers alone.
   `CreateRequest` but not `UpdateRequest`.
 - `#[message_gen(permanent = "server_mutable")]` — As above, but the server may still change the
   field (`User.name`, which a moderator's reset renames; `Message.attachments`, which taking a file
-  off changes), so the `Update` server event carries it. A request that still gives such a field is
-  refused rather than ignored, with `api::extract::refusing`.
+  off changes), so the `Update` server event carries it. An update request that gives a permanent
+  field ignores it, as it ignores every field it does not list.
 - `#[message_gen(server_authoritative)]` — Server controls this field entirely. Clients cannot set
   or modify it (e.g., timestamps, author IDs).
 - `#[message_gen(server_authoritative = "mutable")]` — As above, but the server may change the field

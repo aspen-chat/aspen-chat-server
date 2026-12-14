@@ -182,7 +182,7 @@ pub(crate) async fn attachments_of_many(
 }
 
 /// The most attachments one message may carry, whoever sends it.
-pub const MAX_ATTACHMENTS: usize = 50;
+pub const MAX_ATTACHMENTS: usize = aspen_wire::limits::LIMITS.message_attachments as usize;
 
 /// The most messages one channel keeps pinned.
 pub const MAX_PINS: i64 = 250;
@@ -538,7 +538,7 @@ async fn made(
 /// The longest a message's text may be, in characters (Unicode scalar values, as Rust counts
 /// `char`s, not bytes): what anyone writes, a plugin rewrites, or a command's text comes to.
 /// Clients hold their composer to it too.
-pub const MAX_CONTENT_CHARS: usize = 10_000;
+pub const MAX_CONTENT_CHARS: usize = aspen_wire::limits::LIMITS.message_chars as usize;
 
 /// Refuses text longer than [`MAX_CONTENT_CHARS`].
 pub fn check_content(content: &str) -> crate::Result<()> {

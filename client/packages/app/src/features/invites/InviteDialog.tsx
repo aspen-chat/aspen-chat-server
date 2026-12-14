@@ -46,13 +46,11 @@ import { InviteQr } from "@/features/qr/InviteQr";
 import { useShareUrl } from "@/features/qr/shareLinks";
 import { copyText } from "@/features/layout/clipboard";
 import { DialogHeading } from "@/features/layout/DialogHeading";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { useDateFormat } from "@/i18n/format";
 import { format } from "@/i18n/messages";
 import { CopyIdButton } from "@/features/layout/CopyId";
-
-/** The longest code someone may choose for an invite, as the server's `INVITE_CODE_LENGTH`. */
-const MAX_CODE_CHARS = 16;
 
 /** How long a new invite stays valid, as a key into the `expiry` messages. */
 const EXPIRY_OPTIONS = {
@@ -113,9 +111,6 @@ export function InviteModal({
   );
 }
 
-/** The most accounts one dual invite may make, as the server's `MAX_USES`. */
-const MAX_DUAL_USES = 1000;
-
 /**
  * Lists a community's invites with copy, QR code, a new expiry, and revoke, and creates new
  * ones. Without Manage invites the server lists only the caller's own, a new one's code is
@@ -124,6 +119,7 @@ const MAX_DUAL_USES = 1000;
  */
 export function InviteManager({ communityId }: { communityId: string }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const me = useMe();
   const invites = useInvites(communityId);
@@ -230,7 +226,7 @@ export function InviteManager({ communityId }: { communityId: string }) {
                   setDualUses(Number.isNaN(value) ? 1 : value);
                 }}
                 minValue={1}
-                maxValue={MAX_DUAL_USES}
+                {...limitProp("maxValue", limits?.registrationInviteUses)}
                 className="flex w-24 flex-col gap-1"
               >
                 <Label className={labelClass}>{m.qr.dualUses}</Label>
@@ -245,13 +241,13 @@ export function InviteManager({ communityId }: { communityId: string }) {
             <TextField
               value={code}
               onChange={setCode}
-              maxLength={MAX_CODE_CHARS}
+              {...limitProp("maxLength", limits?.inviteCodeChars)}
               className="flex flex-col gap-1"
             >
               <Label className={labelClass}>{m.customInviteCode}</Label>
               <Input className={inputClass + " font-mono"} />
               <Text slot="description" className="text-xs text-ink-muted">
-                {m.customInviteCodeHint}
+                {limits && format(m.customInviteCodeHint, { max: limits.inviteCodeChars })}
               </Text>
             </TextField>
           )}

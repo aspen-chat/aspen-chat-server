@@ -70,7 +70,7 @@ const ACCEPT_SECONDS: i64 = 60;
 /// giver's confirmation, then the receiver's), so no second scan can take it.
 const TAKEN_SECONDS: i64 = CONFIRM_SECONDS + ACCEPT_SECONDS + CLAIM_SECONDS;
 /// The longest name a device may give itself, in characters.
-pub const MAX_DEVICE_NAME_CHARS: usize = 64;
+pub const MAX_DEVICE_NAME_CHARS: usize = aspen_wire::limits::LIMITS.device_name_chars as usize;
 /// The letters of a user code: RFC 8628's base-20 alphabet, the consonants but `Y`. Without
 /// vowels a code spells no word, and has no `O` or `I` to mistake for a digit.
 pub const CODE_ALPHABET: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";

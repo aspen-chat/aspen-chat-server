@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 
 /// The most people a group DM holds, its creator included. Every message in a DM is published
 /// once per recipient, so this bounds a DM's publishing cost.
-pub const MAX_RECIPIENTS: usize = 10;
+pub const MAX_RECIPIENTS: usize = aspen_wire::limits::LIMITS.dm_recipients as usize;
 
 /// The `dm_key` of the one-to-one DM between two people: their ids in order, so the pair has
 /// one key whichever of them starts it.
@@ -550,7 +550,6 @@ async fn publish_recipients(
         &ServerEvent::Channel(ChannelEvent::Update {
             id: dm,
             parent_category: None,
-            community: None,
             name: None,
             sort_index: None,
             reply_count: None,

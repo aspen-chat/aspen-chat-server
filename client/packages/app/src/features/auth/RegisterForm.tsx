@@ -4,11 +4,12 @@ import { Button, FieldError, Form, Input, Label, Text, TextField } from "react-a
 import { useAspenClient } from "@/api/context";
 import { useAuthMethods } from "@/features/auth/authMethods";
 import { formString } from "@/forms";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { failureText } from "./failureText";
 import { format } from "@/i18n/messages";
 import { fieldClass, inputClass, labelClass, linkButtonClass, primaryButtonClass } from "./styles";
-import { PASSWORD_MIN_LENGTH } from "@/features/auth/password";
+import { passwordHint, shortPassword } from "@/features/auth/password";
 import { LoadingLabel, Skeleton } from "@/features/layout/Skeleton";
 import { ChoiceCheckbox } from "@/features/layout/choices";
 import { useEmailPolicy } from "@/features/email/policy";
@@ -29,6 +30,7 @@ export function RegisterForm({
   initialInvite?: string | undefined;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   const client = useAspenClient();
   const methods = useAuthMethods();
   const inviteRequired = methods?.registrationInviteRequired === true;
@@ -61,8 +63,9 @@ export function RegisterForm({
     setConfirmError(null);
     setError(null);
     const address = askEmail ? email.trim() : "";
-    if (password.length < PASSWORD_MIN_LENGTH) {
-      setPasswordError(m.passwordHint);
+    const short = shortPassword(m, password, limits);
+    if (short !== null) {
+      setPasswordError(short);
       return;
     }
     if (password !== confirm) {
@@ -162,7 +165,7 @@ export function RegisterForm({
           setUsernameError(null);
         }}
         isRequired
-        maxLength={32}
+        {...limitProp("maxLength", limits?.usernameChars)}
         autoComplete="username"
         isInvalid={usernameError !== null}
         className={fieldClass}
@@ -214,7 +217,7 @@ export function RegisterForm({
         <Input className={inputClass} />
         {passwordError === null ? (
           <Text slot="description" className="text-sm text-ink-muted">
-            {m.passwordHint}
+            {passwordHint(m, limits)}
           </Text>
         ) : (
           <FieldError className="text-sm text-danger">{passwordError}</FieldError>

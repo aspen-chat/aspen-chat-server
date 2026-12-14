@@ -455,7 +455,6 @@ async fn publish_summary(
         &ServerEvent::Channel(ChannelEvent::Update {
             id: thread,
             parent_category: None,
-            community: None,
             name: None,
             sort_index: None,
             reply_count: Some(count),

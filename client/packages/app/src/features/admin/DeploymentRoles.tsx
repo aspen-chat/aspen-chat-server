@@ -25,6 +25,7 @@ import { useUniformHeight } from "@/features/layout/useUniformHeight";
 import { Tooltip } from "@/features/layout/Tooltip";
 import { HuePicker } from "@/features/users/HuePicker";
 import { RoleSwatch } from "@/features/users/RoleSwatch";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 import { LoadingLabel, Skeleton } from "@/features/layout/Skeleton";
@@ -202,6 +203,7 @@ function DeploymentRoleEditor({
   onDeleted: () => void;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const [name, setName] = useState(role.name);
   const [permissions, setPermissions] = useState<ReadonlySet<DeploymentPermission>>(
@@ -247,7 +249,7 @@ function DeploymentRoleEditor({
         value={name}
         onChange={setName}
         isDisabled={!editable}
-        maxLength={64}
+        {...limitProp("maxLength", limits?.deploymentRoleNameChars)}
         className={fieldClass}
       >
         <Label className={labelClass}>{m.roles.nameLabel}</Label>

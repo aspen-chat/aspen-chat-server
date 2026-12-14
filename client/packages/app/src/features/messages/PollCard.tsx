@@ -35,9 +35,8 @@ import {
 } from "@/features/invites/dialog";
 import { LoadingLabel, Skeleton } from "@/features/layout/Skeleton";
 import { Tooltip } from "@/features/layout/Tooltip";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import {
-  MAX_OPTION_CHARS,
-  MAX_WRITE_INS,
   optionName,
   pollChoices,
   pollOpen,
@@ -97,8 +96,13 @@ function LoadedPollCard({ poll }: { poll: Poll }) {
   const now = usePollNow(poll, useSync().clock);
   const open = pollOpen(poll, now);
   const total = poll.results.reduce((sum, r) => sum + r.count, 0);
+  const limits = useLimits();
   const canWriteIn =
-    open && poll.allowWriteIns && myWriteIns.size === 0 && poll.writeIns.length < MAX_WRITE_INS;
+    open &&
+    poll.allowWriteIns &&
+    myWriteIns.size === 0 &&
+    limits !== undefined &&
+    poll.writeIns.length < limits.pollWriteIns;
   // Its creator, and anyone who may manage messages here, may close it before its deadline.
   const canClose = open && (me?.id === poll.createdBy || moderate);
 
@@ -260,6 +264,7 @@ function ChoiceRow({ poll, choice, open }: { poll: Poll; choice: PollChoice; ope
  */
 function WriteInField({ pollId }: { pollId: string }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const [label, setLabel] = useState("");
   const [pending, setPending] = useState(false);
@@ -293,7 +298,7 @@ function WriteInField({ pollId }: { pollId: string }) {
         <TextField
           value={label}
           onChange={setLabel}
-          maxLength={MAX_OPTION_CHARS}
+          {...limitProp("maxLength", limits?.pollOptionChars)}
           aria-label={m.poll.writeIn}
           className="min-w-0 flex-1"
         >

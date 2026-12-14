@@ -54,7 +54,7 @@ use uuid::Uuid;
 /// The most messages one search returns.
 pub const MAX_RESULTS: u32 = 50;
 /// The longest search text accepted, in characters.
-pub const MAX_TEXT_CHARS: usize = 200;
+pub const MAX_TEXT_CHARS: usize = aspen_wire::limits::LIMITS.search_text_chars as usize;
 
 /// Something a message may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

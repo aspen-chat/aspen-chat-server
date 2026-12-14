@@ -28,7 +28,7 @@ use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use std::collections::HashMap;
 
 /// The longest a role's name may be, in characters.
-pub const MAX_ROLE_NAME_CHARS: usize = 64;
+pub const MAX_ROLE_NAME_CHARS: usize = aspen_wire::limits::LIMITS.role_name_chars as usize;
 
 #[derive(Debug, Clone, Queryable, Selectable, Insertable)]
 #[diesel(table_name = community_role)]

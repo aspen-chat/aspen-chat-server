@@ -18,10 +18,8 @@ import {
 } from "@/features/auth/styles";
 import { documentNames } from "@/features/documents/documents";
 import { secondaryButtonClass } from "@/features/invites/dialog";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
-
-/** The longest document, in characters, as the server's `deployment_document::MAX_CHARS`. */
-const MAX_CHARS = 65_536;
 
 /**
  * The deployment's Privacy Policy and Terms of Use, for holders of Manage deployment settings:
@@ -82,6 +80,7 @@ function DocumentEditor({
   reload: () => void;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const [body, setBody] = useState(saved ?? "");
   const [busy, setBusy] = useState(false);
@@ -117,7 +116,7 @@ function DocumentEditor({
           setBody(value);
           setStatus(null);
         }}
-        maxLength={MAX_CHARS}
+        {...limitProp("maxLength", limits?.deploymentDocumentChars)}
         className={fieldClass}
       >
         <Label className={labelClass}>{title}</Label>

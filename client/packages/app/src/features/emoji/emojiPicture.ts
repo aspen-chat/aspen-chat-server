@@ -1,12 +1,11 @@
 /**
  * A custom emoji's picture as the server takes it: a PNG, JPEG, WebP, or GIF of at most
- * `EMOJI_MAX_PX` on a side and `EMOJI_MAX_BYTES`. A still picture larger than that is scaled
- * down here, to a PNG; a GIF cannot be rescaled without losing its frames, so one too large is
- * refused with what to do.
+ * `EMOJI_MAX_PX` on a side, the size emoji are shown at, and the deployment's
+ * `Limits.customEmojiBytes`. A still picture larger than that is scaled down here, to a PNG; a
+ * GIF cannot be rescaled without losing its frames, so one too large is refused with what to do.
  */
 
 export const EMOJI_MAX_PX = 128;
-export const EMOJI_MAX_BYTES = 256 * 1024;
 export const EMOJI_TYPES: readonly string[] = [
   "image/png",
   "image/jpeg",
@@ -19,7 +18,7 @@ export type PictureProblem = "type" | "size" | "gifTooLarge";
 
 export type PreparedPicture = { blob: Blob; mimeType: string } | { problem: PictureProblem };
 
-export async function prepareEmojiPicture(file: File): Promise<PreparedPicture> {
+export async function prepareEmojiPicture(file: File, maxBytes: number): Promise<PreparedPicture> {
   if (!EMOJI_TYPES.includes(file.type)) {
     return { problem: "type" };
   }
@@ -30,11 +29,9 @@ export async function prepareEmojiPicture(file: File): Promise<PreparedPicture> 
       if (!fits) {
         return { problem: "gifTooLarge" };
       }
-      return file.size <= EMOJI_MAX_BYTES
-        ? { blob: file, mimeType: file.type }
-        : { problem: "size" };
+      return file.size <= maxBytes ? { blob: file, mimeType: file.type } : { problem: "size" };
     }
-    if (fits && file.size <= EMOJI_MAX_BYTES) {
+    if (fits && file.size <= maxBytes) {
       return { blob: file, mimeType: file.type };
     }
     const scale = Math.min(1, EMOJI_MAX_PX / Math.max(bitmap.width, bitmap.height));
@@ -49,7 +46,7 @@ export async function prepareEmojiPicture(file: File): Promise<PreparedPicture> 
     const blob = await new Promise<Blob | null>((resolve) => {
       canvas.toBlob(resolve, "image/png");
     });
-    if (blob === null || blob.size > EMOJI_MAX_BYTES) {
+    if (blob === null || blob.size > maxBytes) {
       return { problem: "size" };
     }
     return { blob, mimeType: "image/png" };

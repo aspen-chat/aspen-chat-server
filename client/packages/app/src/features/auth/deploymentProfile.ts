@@ -1,4 +1,4 @@
-import type { AspenClient, DeploymentProfile } from "@aspen/protocol";
+import type { AspenClient, DeploymentProfile, Limits } from "@aspen/protocol";
 import { useEffect, useState } from "react";
 import { useAspenClient } from "@/api/context";
 
@@ -58,16 +58,23 @@ function known(client: AspenClient): DeploymentProfile | undefined {
 }
 
 /**
+ * A profile as a component is shown it: one read or served, or, when a read fails with none
+ * known, the empty one, which says nothing beyond where the deployment is.
+ */
+export type ShownProfile =
+  DeploymentProfile | Pick<DeploymentProfile, "displayName" | "icon" | "webClientUrl">;
+
+/**
  * The deployment's profile, read afresh each time a component using it mounts. Until the read
  * answers it is the profile last read from that server, or the one the page was served with,
  * and `undefined` when there is neither; a failed read keeps what is known, or is empty.
  */
-export function useDeploymentProfile(): DeploymentProfile | undefined {
+export function useDeploymentProfile(): ShownProfile | undefined {
   const client = useAspenClient();
-  const [read, setRead] = useState<{ server: string; profile: DeploymentProfile } | undefined>();
+  const [read, setRead] = useState<{ server: string; profile: ShownProfile } | undefined>();
   useEffect(() => {
     let current = true;
-    const settle = (profile: DeploymentProfile) => {
+    const settle = (profile: ShownProfile) => {
       if (current) {
         setRead({ server: client.baseUrl, profile });
       }
@@ -87,4 +94,31 @@ export function useDeploymentProfile(): DeploymentProfile | undefined {
     };
   }, [client]);
   return read?.server === client.baseUrl ? read.profile : known(client);
+}
+
+/**
+ * The limits on what the deployment's requests may carry, which forms and uploads are held to:
+ * those of its profile (`useDeploymentProfile`), or those its client last read, and `undefined`
+ * until either is known. Without them a form holds back nothing the server would refuse, and
+ * whatever needs a count to act on waits for them.
+ */
+export function useLimits(): Limits | undefined {
+  const client = useAspenClient();
+  const profile = useDeploymentProfile();
+  return (
+    (profile !== undefined && "limits" in profile ? profile.limits : null) ??
+    client.knownLimits ??
+    undefined
+  );
+}
+
+/**
+ * A field's bound (`maxLength`, `minValue`, `maxValue`) from the deployment's limits, to spread
+ * onto it: nothing while the limit is not known, which leaves the field unbounded.
+ */
+export function limitProp<K extends string>(
+  prop: K,
+  limit: number | undefined,
+): Partial<Record<K, number>> {
+  return limit === undefined ? {} : ({ [prop]: limit } as Partial<Record<K, number>>);
 }

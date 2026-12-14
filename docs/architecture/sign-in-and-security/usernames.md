@@ -32,9 +32,9 @@ The system account's name, and names that look like it, are reserved separately
 ## Changing a username
 
 Nobody changes their own username, or their bot's: it is chosen when the account is made. The
-profile update (`PATCH /users/{user}`) does not take `name`, and a request giving it is refused with
-`validation` (`usernameFixed`) rather than ignored (`api::extract::refusing`). The server alone
-renames, announcing it as the user's `update` (`User.name` is `permanent = "server_mutable"`):
+profile update (`PATCH /users/{user}`) does not take `name`, and ignores it, as every update ignores
+a field its request does not list. The server alone renames, announcing it as the user's `update`
+(`User.name` is `permanent = "server_mutable"`):
 
 - A moderator resolving a report of a profile resets the name to a placeholder (`app::report`,
   through `app::user::apply_profile_update`'s `rename`).

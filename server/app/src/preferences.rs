@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 
 /// The most the object may take when serialised. Enough for hundreds of settings; a client
 /// that stores more than that is storing the wrong thing.
-pub const MAX_PREFERENCES_BYTES: usize = 16 * 1024;
+pub const MAX_PREFERENCES_BYTES: usize = aspen_wire::limits::LIMITS.preferences_bytes as usize;
 
 #[derive(Debug, Clone, Queryable, Selectable, Insertable)]
 #[diesel(table_name = user_preferences)]

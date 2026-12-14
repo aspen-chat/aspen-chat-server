@@ -129,15 +129,14 @@ impl Loadable for User {
     }
 }
 
-/// Longest username accepted at registration. Long enough for any reasonable handle, short
-/// enough to render in member lists without truncation.
-pub const USERNAME_MAX_LENGTH: usize = 32;
+/// Longest username accepted at registration.
+pub const USERNAME_MAX_LENGTH: usize = aspen_wire::limits::LIMITS.username_chars as usize;
 /// Profile bounds. A display name is shown wherever the username would be, so it shares the
 /// username's limit; a status is one line; a bio is a short paragraph.
-pub const DISPLAY_NAME_MAX_CHARS: usize = USERNAME_MAX_LENGTH;
-pub const PRONOUNS_MAX_CHARS: usize = 40;
-pub const BIO_MAX_CHARS: usize = 1000;
-pub const STATUS_MAX_CHARS: usize = 200;
+pub const DISPLAY_NAME_MAX_CHARS: usize = aspen_wire::limits::LIMITS.display_name_chars as usize;
+pub const PRONOUNS_MAX_CHARS: usize = aspen_wire::limits::LIMITS.pronouns_chars as usize;
+pub const BIO_MAX_CHARS: usize = aspen_wire::limits::LIMITS.bio_chars as usize;
+pub const STATUS_MAX_CHARS: usize = aspen_wire::limits::LIMITS.status_chars as usize;
 
 /// Checks a profile field that must be non-blank and short enough when set; `None` clears it.
 fn validate_profile_text(

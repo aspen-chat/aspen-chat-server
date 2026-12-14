@@ -269,7 +269,8 @@ in turn, from the start of the line.
 The stream tells of others only in channels the app says it shows typing for:
 
 1. `useTypers` registers its channel with `AspenSync.watchTyping` while it is used.
-2. Sync sends the open set as a `viewing` frame on every change and every `ready`.
+2. Sync sends the open set as a `viewing` frame on every change and every `ready`, the latest opened
+   first and at most the deployment's `viewingChannels` (`Limits`).
 
 What it tells is kept in `RecordStore.typers` (topic `typing:<channelId>`):
 
@@ -373,10 +374,10 @@ images and would take the web view's pastes and drops as well.
 
 ## Message length
 
-| Limit                       | Value                                                       | Where                                                                                          |
-| --------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Text length                 | `MESSAGE_MAX_CHARS` (10,000) characters, the server's limit | `messageLength.ts`                                                                             |
-| Nesting of quotes and lists | 32 levels                                                   | `app::message::MAX_NESTING` on the server; `markdownLimits.ts` renders beyond it as plain text |
+| Limit                       | Value                                                 | Where                                                                                          |
+| --------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Text length                 | The deployment's `messageChars` characters (`Limits`) | `messageLength.ts`, `MessageLengthNote.tsx`                                                    |
+| Nesting of quotes and lists | 32 levels                                             | `app::message::MAX_NESTING` on the server; `markdownLimits.ts` renders beyond it as plain text |
 
 ### Counting length
 

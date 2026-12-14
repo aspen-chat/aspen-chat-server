@@ -9,4 +9,5 @@
 /voice_server.toml
 /voice_signal_schema.json
 /call_bridge_schema.json
+/schemas_fingerprint.json
 __pycache__/

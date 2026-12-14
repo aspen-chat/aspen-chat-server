@@ -21,14 +21,12 @@ import { Tooltip } from "@/features/layout/Tooltip";
 import { DialogHeading } from "@/features/layout/DialogHeading";
 import { ProfilePopover } from "@/features/users/ProfileCard";
 import { displayNameOf } from "@/features/users/profile";
+import { useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 import { useOnePane } from "@/features/layout/useMediaQuery";
 import { useDomain, dmsLink } from "@/features/messages/links";
 import { PersonName } from "@/features/users/PersonName";
-
-/** The most people a group DM holds, the caller included; the server's `MAX_RECIPIENTS`. */
-export const MAX_DM_PEOPLE = 10;
 
 const iconButtonClass =
   "rounded-md p-1 text-ink-muted outline-none hover:bg-surface-hover hover:text-ink pressed:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent/50";
@@ -43,6 +41,7 @@ export function DmHeader({ channel }: { channel: Channel }) {
   const onePane = useOnePane();
   const Heading = onePane ? "h1" : "h2";
   const m = useMessages();
+  const limits = useLimits();
   const domain = useDomain();
   const sync = useSync();
   const title = useDmTitle(channel);
@@ -79,7 +78,8 @@ export function DmHeader({ channel }: { channel: Channel }) {
             confirmLabel={m.dms.add}
             pendingLabel={m.dms.adding}
             exclude={channel.recipients}
-            max={MAX_DM_PEOPLE - channel.recipients.length}
+            // Nobody is added before the deployment says how many a group DM holds.
+            max={Math.max(0, (limits?.dmRecipients ?? 0) - channel.recipients.length)}
             onConfirm={async (ids) => {
               for (const id of ids) {
                 await sync.addDmRecipient(channel.id, id);

@@ -52,14 +52,12 @@ import { ChoiceCheckbox } from "@/features/layout/choices";
 import { DialogHeading } from "@/features/layout/DialogHeading";
 import { useUnsavedChanges } from "@/features/layout/unsavedChanges";
 import { UnsavedChangesGuard } from "@/features/layout/UnsavedChangesGuard";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { format, type Messages } from "@/i18n/messages";
 import { LoadingLabel, Skeleton } from "@/features/layout/Skeleton";
 import { problemText } from "@/api/problemText";
 import { settingAnchor } from "@/features/settings-search/anchor";
-
-/** The longest note kept on a deployment, as the server's `MAX_NOTE_CHARS`. */
-const MAX_NOTE_CHARS = 200;
 
 const smallButtonClass =
   "tap-target inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-ink-muted outline-none " +
@@ -428,6 +426,7 @@ function CopyFingerprint({ fingerprint }: { fingerprint: string }) {
 /** Adds a deployment and contacts it at once, saying what came of it. */
 function AddDeployment({ onAdded }: { onAdded: () => void }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const [domain, setDomain] = useState("");
   const [note, setNote] = useState("");
@@ -489,7 +488,7 @@ function AddDeployment({ onAdded }: { onAdded: () => void }) {
         <TextField
           value={note}
           onChange={setNote}
-          maxLength={MAX_NOTE_CHARS}
+          {...limitProp("maxLength", limits?.federationNoteChars)}
           className={fieldClass}
         >
           <Label className={labelClass}>{m.federation.note}</Label>
@@ -905,6 +904,7 @@ function NoteForm({
   close: () => void;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const [text, setText] = useState(deployment.note ?? "");
   const [saving, setSaving] = useState(false);
@@ -938,7 +938,7 @@ function NoteForm({
       <TextField
         value={text}
         onChange={setText}
-        maxLength={MAX_NOTE_CHARS}
+        {...limitProp("maxLength", limits?.federationNoteChars)}
         autoFocus
         className={fieldClass}
       >

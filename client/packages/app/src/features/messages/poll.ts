@@ -1,11 +1,6 @@
 import type { Poll, PollOption } from "@aspen/protocol";
 import { format, type Messages } from "@/i18n/messages";
 
-/** The longest option or written-in answer the server accepts, in characters. */
-export const MAX_OPTION_CHARS = 100;
-/** The most answers voters may write in to one poll, removed ones included. */
-export const MAX_WRITE_INS = 25;
-
 /** One answer a poll offers, at the index votes name it by. */
 export interface PollChoice {
   index: number;

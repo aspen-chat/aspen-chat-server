@@ -16,6 +16,7 @@ export {
   type AuthMethods,
   type PublishedDocument,
   type DeploymentProfile,
+  type Limits,
   type DeviceLink,
   type DocumentKind,
   type DeviceLinkAccount,
@@ -282,7 +283,6 @@ export {
   type PollMade,
   EVENT_REPLAY_WINDOW_MS,
   MESSAGE_AROUND_RADIUS,
-  MESSAGE_AROUND_RADIUS_MAX,
   HISTORY_PAGE_SIZE,
   MESSAGE_PAGE_SIZE,
   type AspenSyncOptions,
@@ -372,11 +372,9 @@ export {
 } from "./push";
 export {
   MEMBER_SEARCH_PAGE,
-  PRESENCE_BATCH,
   PRESENCE_POLL_MS,
   PRESENCE_READ_MS,
   WATCH_ACK_TIMEOUT_MS,
-  MAX_WATCHED_PRESENCE,
   READ_REPORT_MS,
   REACTORS_PAGE,
   VOTERS_PAGE,
@@ -531,7 +529,7 @@ export {
   type ForeignDeployment,
 } from "./deployments";
 export { CLIENT_PROTOCOL, commonVersion, supports, type Protocol } from "./protocol";
-export { ATTACHMENT_DESCRIPTION_MAX_CHARS, type AttachmentChange } from "./upload";
+export { type AttachmentChange } from "./upload";
 export {
   AttachmentUploads,
   browserUploadTransport,

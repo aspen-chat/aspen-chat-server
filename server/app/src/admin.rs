@@ -125,7 +125,7 @@ pub async fn current_totals(conn: &mut AsyncPgConnection) -> crate::Result<Total
 }
 
 /// The longest name search, in characters, longer than any name it could match a part of.
-pub const MAX_SEARCH_CHARS: usize = 100;
+pub const MAX_SEARCH_CHARS: usize = aspen_wire::limits::LIMITS.directory_search_chars as usize;
 
 /// The fewest characters a search finds anywhere in a name; a shorter one finds names that
 /// start with it. A trigram index (`pg_trgm`) finds a part of a name only from three

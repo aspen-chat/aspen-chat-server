@@ -1,6 +1,6 @@
 /**
  * The times a message may be scheduled for, and the ones the schedule dialog offers outright.
- * The bounds mirror the server's `app::message::scheduled`, so the form refuses what it would.
+ * The bounds are the deployment's (`Limits`), so the form refuses what the server would.
  */
 
 import {
@@ -9,10 +9,17 @@ import {
   getLocalTimeZone,
   toCalendarDateTime,
 } from "@internationalized/date";
+import type { Limits } from "@aspen/protocol";
 import { format, type Messages } from "@/i18n/messages";
 
-export const MIN_AHEAD_MS = 60 * 1000;
-export const MAX_AHEAD_MS = 730 * 24 * 60 * 60 * 1000;
+/** How far ahead a message may be scheduled, as the deployment's limits say. */
+export type ScheduleBounds = Pick<Limits, "scheduledMinAheadSeconds" | "scheduledMaxAheadSeconds">;
+
+/** Why a time cannot be scheduled for, with the bound it is past. */
+export interface TimeProblem {
+  readonly kind: "tooSoon" | "tooFar";
+  readonly bounds: ScheduleBounds;
+}
 
 /** How a time a message is scheduled for is written wherever one is shown. */
 export const SCHEDULED_TIME_FORMAT: Intl.DateTimeFormatOptions = {
@@ -63,18 +70,30 @@ export function toDate(value: CalendarDateTime): Date {
   return value.toDate(getLocalTimeZone());
 }
 
-/** Why `at` cannot be scheduled for as of `now`, if it cannot. */
-export function timeProblem(at: Date, now: Date): "tooSoon" | "tooFar" | null {
-  const ahead = at.getTime() - now.getTime();
-  if (ahead < MIN_AHEAD_MS) {
-    return "tooSoon";
+/**
+ * Why `at` cannot be scheduled for as of `now`, if it cannot; none while the deployment's bounds
+ * are not known, which the server then holds it to.
+ */
+export function timeProblem(
+  at: Date,
+  now: Date,
+  bounds: ScheduleBounds | undefined,
+): TimeProblem | null {
+  if (bounds === undefined) {
+    return null;
   }
-  return ahead > MAX_AHEAD_MS ? "tooFar" : null;
+  const ahead = at.getTime() - now.getTime();
+  if (ahead < bounds.scheduledMinAheadSeconds * 1000) {
+    return { kind: "tooSoon", bounds };
+  }
+  return ahead > bounds.scheduledMaxAheadSeconds * 1000 ? { kind: "tooFar", bounds } : null;
 }
 
 /** What a time out of bounds (`timeProblem`) is refused with, wherever one is. */
-export function describeTimeProblem(m: Messages, problem: "tooSoon" | "tooFar"): string {
-  return problem === "tooSoon"
-    ? format(m.scheduled.tooSoon, { minutes: MIN_AHEAD_MS / 60_000 })
-    : format(m.scheduled.tooFar, { years: Math.floor(MAX_AHEAD_MS / (365 * 86_400_000)) });
+export function describeTimeProblem(m: Messages, { kind, bounds }: TimeProblem): string {
+  return kind === "tooSoon"
+    ? format(m.scheduled.tooSoon, { minutes: Math.ceil(bounds.scheduledMinAheadSeconds / 60) })
+    : format(m.scheduled.tooFar, {
+        years: Math.floor(bounds.scheduledMaxAheadSeconds / (365 * 86_400)),
+      });
 }

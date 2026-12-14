@@ -386,7 +386,7 @@ pub async fn read_community_channels(
 }
 
 /// Upper bound on the number of messages a single read returns.
-pub const MAX_MESSAGES_QUERIED: u32 = 200;
+pub const MAX_MESSAGES_QUERIED: u32 = aspen_wire::limits::LIMITS.messages_per_read;
 
 /// Which slice of a channel's history to read. Message ids are UUIDv7 and therefore sort
 /// chronologically, so every window is a keyset range over the id column.
@@ -584,7 +584,6 @@ pub async fn read_channel_pins(
 #[diesel(check_for_backend(diesel::pg::Pg))]
 pub struct ChannelChangeset {
     pub parent_category: Option<Option<CategoryId>>,
-    pub community: Option<Option<CommunityId>>,
     pub name: Option<String>,
     pub sort_index: Option<i32>,
     pub mana_recharge: Option<Option<i32>>,
@@ -597,14 +596,12 @@ impl ChannelChangeset {
     pub fn is_empty(&self) -> bool {
         let Self {
             parent_category,
-            community,
             name,
             sort_index,
             mana_recharge,
             mana_max,
         } = self;
         parent_category.is_none()
-            && community.is_none()
             && name.is_none()
             && sort_index.is_none()
             && mana_recharge.is_none()
@@ -663,7 +660,6 @@ pub async fn update_channel(
             let (community, access) = managed_channel(state, conn.as_mut(), caller, id).await?;
             let changes = ChannelChangeset {
                 parent_category: command.parent_category,
-                community: command.community,
                 name: command.name.clone(),
                 sort_index: command.sort_index,
                 mana_recharge: command.mana_recharge.map(|n| n.map(stored)),
@@ -679,7 +675,6 @@ pub async fn update_channel(
             }
             // A deployment moderator may rename a channel, and do nothing else to it here.
             let rename_only = command.parent_category.is_none()
-                && command.community.is_none()
                 && command.sort_index.is_none()
                 && command.mana_recharge.is_none()
                 && command.mana_max.is_none();
@@ -696,9 +691,6 @@ pub async fn update_channel(
                     command.name.clone(),
                 )
                 .await?;
-            }
-            if command.community.is_some_and(|c| c != Some(community)) {
-                return Err(crate::Error::Validation(t!("channelCommunityFixed")));
             }
             if let Some(Some(category)) = command.parent_category {
                 ensure_category_of(conn.as_mut(), &access, category, community).await?;
@@ -722,7 +714,6 @@ pub async fn update_channel(
                 &ServerEvent::Channel(ChannelEvent::Update {
                     id,
                     parent_category: command.parent_category,
-                    community: command.community,
                     name: command.name,
                     sort_index: command.sort_index,
                     reply_count: None,

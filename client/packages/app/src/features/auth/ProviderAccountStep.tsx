@@ -5,6 +5,7 @@ import { useAspenClient } from "@/api/context";
 import { useEmailPolicy } from "@/features/email/policy";
 import { ChoiceCheckbox } from "@/features/layout/choices";
 import { formString } from "@/forms";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { failureText } from "./failureText";
 import { format } from "@/i18n/messages";
@@ -35,6 +36,7 @@ export function ProviderAccountStep({
   onCancel: () => void;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   const client = useAspenClient();
   const policy = useEmailPolicy();
   const [pending, setPending] = useState(false);
@@ -139,7 +141,7 @@ export function ProviderAccountStep({
         }}
         isRequired
         autoFocus
-        maxLength={32}
+        {...limitProp("maxLength", limits?.usernameChars)}
         autoComplete="username"
         isInvalid={usernameError !== null}
         className={fieldClass}

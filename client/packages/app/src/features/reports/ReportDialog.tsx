@@ -39,11 +39,9 @@ import { DialogHeading } from "@/features/layout/DialogHeading";
 import { Skeleton } from "@/features/layout/Skeleton";
 import { toast } from "@/features/layout/toast";
 import { PROFILE_ASPECTS } from "@/features/users/profileAspects";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
-
-/** The longest explanation a report takes, as the server counts it. */
-const EXPLANATION_MAX = 1000;
 
 /** What is being reported: a message, someone's profile, or a member's nickname in a community. */
 export type ReportTarget =
@@ -77,6 +75,7 @@ export function ReportModal({
  */
 function ReportForm({ target, close }: { target: ReportTarget; close: () => void }) {
   const m = useMessages();
+  const limits = useLimits();
   const sync = useSync();
   const [categories, setCategories] = useState<readonly ReportCategory[] | null>(null);
   const [category, setCategory] = useState<string | null>(null);
@@ -224,7 +223,7 @@ function ReportForm({ target, close }: { target: ReportTarget; close: () => void
       <TextField
         value={explanation}
         onChange={setExplanation}
-        maxLength={EXPLANATION_MAX}
+        {...limitProp("maxLength", limits?.reportExplanationChars)}
         isRequired={explanationRequired}
         className={fieldClass}
       >
@@ -232,7 +231,11 @@ function ReportForm({ target, close }: { target: ReportTarget; close: () => void
           {explanationRequired ? m.reports.explanationRequiredLabel : m.reports.explanationLabel}
         </Label>
         <TextArea rows={3} className={inputClass + " max-h-48 resize-none field-sizing-content"} />
-        <p className={hintClass}>{m.reports.explanationHint}</p>
+        {limits && (
+          <p className={hintClass}>
+            {format(m.reports.explanationHint, { max: limits.reportExplanationChars })}
+          </p>
+        )}
       </TextField>
       {error !== null && (
         <p role="alert" className={alertClass}>

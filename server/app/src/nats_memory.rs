@@ -33,7 +33,7 @@ use voice_protocol::control::REPORT_STREAM;
 const MIB: u64 = 1 << 20;
 
 /// The least a stream may be set to hold, in MiB, and the least an automatic one is given.
-pub const MIN_STREAM_MIB: u32 = 16;
+pub const MIN_STREAM_MIB: u32 = aspen_wire::limits::LIMITS.nats_stream_min_mib;
 
 /// What an automatic events stream holds where NATS's limit cannot be read.
 pub const FALLBACK_EVENTS: u64 = 1024 * MIB;

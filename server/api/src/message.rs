@@ -811,8 +811,8 @@ pub async fn get_message(
 }
 
 /// Edits the caller's own message's text. New text takes Send messages (Send messages in
-/// threads in a thread); clearing it does not. An edit changes no file: a request giving
-/// `attachments` is refused with `validation`. A file is taken off with
+/// threads in a thread); clearing it does not. An edit changes no file: `attachments` is not a
+/// field of the request, and is ignored. A file is taken off with
 /// `DELETE /messages/{message}/attachments/{attachment}`, and its description and spoiler mark
 /// changed with `PATCH` there.
 #[utoipa::path(
@@ -820,12 +820,11 @@ pub async fn get_message(
     path = "/messages/{message}",
     tag = TAG_MESSAGES,
     params(("message" = MessageId, Path)),
-    request_body = MessageUpdateRequest,
     security(("bearerAuth" = [])),
     responses(
         (status = OK, description = "Edited; or, when the edit changes nothing, the message as it stands", body = Message),
         (status = ACCEPTED, description = "Waiting: the channel is busy, and an edit that lengthens the message waits its turn for the channel's mana", body = HeldMessage),
-        (status = BAD_REQUEST, description = "`validation`: the text is too long, or the request gives `attachments`", body = Problem),
+        (status = BAD_REQUEST, description = "`validation`: the text is too long", body = Problem),
         (status = UNAUTHORIZED, body = Problem),
         (status = FORBIDDEN, description = "`forbidden`: a permission this needs is missing; `blocked`: a block stands between the two people of this one-to-one DM", body = Problem),
         (status = NOT_FOUND, body = Problem),
@@ -837,10 +836,8 @@ pub async fn update_message(
     State(state): State<GlobalServerContext>,
     SessionUser { user, .. }: SessionUser,
     Path(message): Path<MessageId>,
-    Json(body): Json<serde_json::Value>,
+    Json(request): Json<MessageUpdateRequest>,
 ) -> ApiResult<Response> {
-    let request: MessageUpdateRequest =
-        crate::extract::refusing(body, "attachments", t!("messageFilesFixed"))?;
     Ok(
         match app::message::update_message(&state, user.id, message, request.into(), None).await? {
             app::message::Edited::Done(m) => Json(Message::from(*m)).into_response(),

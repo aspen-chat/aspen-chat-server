@@ -40,6 +40,7 @@ pub mod federation;
 pub mod held;
 pub mod identity_provider;
 pub mod job;
+pub mod limits;
 pub mod link_preview;
 pub mod mention;
 pub mod message;

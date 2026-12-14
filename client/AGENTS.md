@@ -37,8 +37,15 @@ Which command to run:
   it writes all four schemas afresh, from CI's `schemas` artifact when the Rust code is as it was at
   a commit CI built and otherwise by running the generators through cargo, then generates from them.
   Then fix whatever stops compiling.
-- **`pnpm codegen`** (which `pnpm install` runs) generates from the schemas already at the root,
-  getting only those missing; it never notices that one present is stale.
+- **`pnpm codegen`** generates from the schemas already at the root, getting only those missing.
+
+Whatever writes the schemas records beside them which servers' code they describe
+(`schemas_fingerprint.json`: the newest commit that changed the servers and a hash of their
+uncommitted changes, `packages/protocol/scripts/serverFingerprint.ts`). `pnpm dev`, `test`, `build`,
+and `typecheck` compare it with the checkout's first and stop on a difference, saying to run
+`pnpm codegen:regen`; nothing regenerates on its own. `pnpm install` only warns, so an install never
+fails on it. Schemas written some other way (the generators run by hand) have no record, and stop
+them too. CI compares nothing: each of its jobs generates from the schemas its own run wrote.
 
 ## Architecture reference
 

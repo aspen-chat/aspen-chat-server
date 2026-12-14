@@ -341,7 +341,6 @@ pub async fn delete_category(
                             ServerEvent::Channel(ChannelEvent::Update {
                                 id: channel,
                                 parent_category: Some(None),
-                                community: None,
                                 name: None,
                                 sort_index: None,
                                 reply_count: None,

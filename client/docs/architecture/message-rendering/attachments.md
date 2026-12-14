@@ -225,8 +225,8 @@ each reader reveals it.
 A picture or video may carry a description, in its uploader's words, for readers who cannot see it.
 
 - It is the attachment record's `description`. Blank is none.
-- At most `ATTACHMENT_DESCRIPTION_MAX_CHARS` (1500 characters), the server's
-  `app::attachment::DESCRIPTION_MAX_CHARS`.
+- At most the deployment's `attachmentDescriptionChars` characters (`Limits`), which the server
+  enforces as `app::attachment::DESCRIPTION_MAX_CHARS`.
 
 ### Where it shows
 

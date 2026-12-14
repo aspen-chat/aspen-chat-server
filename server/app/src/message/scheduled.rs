@@ -36,9 +36,11 @@ use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 
 /// The soonest a message may be scheduled for, from now.
-pub const MIN_AHEAD: TimeDelta = TimeDelta::minutes(1);
+pub const MIN_AHEAD: TimeDelta =
+    TimeDelta::seconds(aspen_wire::limits::LIMITS.scheduled_min_ahead_seconds as i64);
 /// The furthest ahead a message may be scheduled for.
-pub const MAX_AHEAD: TimeDelta = TimeDelta::days(730);
+pub const MAX_AHEAD: TimeDelta =
+    TimeDelta::seconds(aspen_wire::limits::LIMITS.scheduled_max_ahead_seconds as i64);
 /// The most scheduled messages one author may have at once, failed ones among them.
 pub const MAX_PER_AUTHOR: i64 = 100;
 /// How long a failed scheduled message is kept for its author before it is deleted.

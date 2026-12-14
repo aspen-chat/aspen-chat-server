@@ -45,4 +45,4 @@ pub use policy::{
 /// Where a deployment publishes its [`DeploymentDocument`].
 pub const WELL_KNOWN_PATH: &str = "/.well-known/aspen";
 /// The longest note an administrator may keep on a deployment, in characters.
-pub const MAX_NOTE_CHARS: usize = 200;
+pub const MAX_NOTE_CHARS: usize = aspen_wire::limits::LIMITS.federation_note_chars as usize;

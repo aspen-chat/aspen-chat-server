@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   localDateTime,
-  MAX_AHEAD_MS,
   quickTimes,
   timeProblem,
   toDate,
+  type ScheduleBounds,
 } from "@/features/messages/scheduleTimes";
 
 describe("quickTimes", () => {
@@ -43,15 +43,25 @@ describe("the date field's values", () => {
 
 describe("timeProblem", () => {
   const now = new Date(2026, 10, 5, 12, 0, 0);
+  const bounds: ScheduleBounds = {
+    scheduledMinAheadSeconds: 60,
+    scheduledMaxAheadSeconds: 730 * 86_400,
+  };
+  const farthest = bounds.scheduledMaxAheadSeconds * 1000;
+  const kind = (at: Date) => timeProblem(at, now, bounds)?.kind ?? null;
 
-  it("refuses under a minute ahead and over two years", () => {
-    expect(timeProblem(new Date(now.getTime() + 30_000), now)).toBe("tooSoon");
-    expect(timeProblem(new Date(now.getTime() - 1), now)).toBe("tooSoon");
-    expect(timeProblem(new Date(now.getTime() + MAX_AHEAD_MS + 1), now)).toBe("tooFar");
+  it("refuses under the deployment's least ahead and over its most", () => {
+    expect(kind(new Date(now.getTime() + 30_000))).toBe("tooSoon");
+    expect(kind(new Date(now.getTime() - 1))).toBe("tooSoon");
+    expect(kind(new Date(now.getTime() + farthest + 1))).toBe("tooFar");
   });
 
   it("takes anything between", () => {
-    expect(timeProblem(new Date(now.getTime() + 60_000), now)).toBeNull();
-    expect(timeProblem(new Date(now.getTime() + MAX_AHEAD_MS), now)).toBeNull();
+    expect(kind(new Date(now.getTime() + 60_000))).toBeNull();
+    expect(kind(new Date(now.getTime() + farthest))).toBeNull();
+  });
+
+  it("refuses nothing before the deployment's bounds are known", () => {
+    expect(timeProblem(new Date(now.getTime() - 1), now, undefined)).toBeNull();
   });
 });

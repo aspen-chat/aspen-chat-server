@@ -31,6 +31,15 @@ The profile is a display name and an icon.
   relying party's name, each built as it is used.
 - The icon goes to `NULL` when its icon row is deleted.
 
+`GET /deployment` answers, beside the profile, `limits`: every limit on what a request may carry,
+held once in `aspen_wire::limits::LIMITS`, which the server enforces through the constants each
+module reads from it (`scripts/check_lockstep.py limits-enforced` fails on a field nothing reads),
+and which clients hold their forms and uploads to rather than keeping copies, since each deployment
+may run another version. The client reads them with the profile (`AspenClient.limits`), and again
+whenever its sync reads its state whole. They are fixed by the server's build, so they change only
+when a deployment is upgraded; until a client reads them again, the server refuses what the new ones
+refuse, as it would anything past a limit.
+
 ## Endpoints
 
 | Endpoint                       | What it does                                                                                                                                                                | Permission                 |

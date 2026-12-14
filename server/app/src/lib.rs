@@ -127,6 +127,7 @@ pub use error::PasswordRequirement;
 pub use error::Result;
 
 // The helper macros and IDs are `aspen_wire`'s, named here as they always are.
+pub use aspen_wire::limits;
 pub use aspen_wire::{
     AnnotationId, AttachmentId, BulkBanId, CategoryId, ChannelId, CommunityId, CustomEmojiId,
     DeploymentRoleId, FederationKeyId, HeldMessageId, IconId, IdentityProviderId,

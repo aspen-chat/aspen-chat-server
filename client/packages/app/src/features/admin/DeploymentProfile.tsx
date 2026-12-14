@@ -16,12 +16,11 @@ import {
 } from "@/features/auth/styles";
 import { secondaryButtonClass } from "@/features/invites/dialog";
 import { IconPicker } from "@/features/media/IconPicker";
+import { limitProp, useLimits } from "@/features/auth/deploymentProfile";
 import { useMessages } from "@/i18n/context";
+import { format } from "@/i18n/messages";
 import { mediaUrl } from "@/features/layout/safeUrl";
 import { settingAnchor } from "@/features/settings-search/anchor";
-
-/** The longest display name, as the server's `DISPLAY_NAME_MAX_CHARS`. */
-const DISPLAY_NAME_MAX_CHARS = 64;
 
 /**
  * How the deployment presents itself, for holders of Manage deployment settings: the display
@@ -126,6 +125,7 @@ function DisplayNameForm({
   update: (change: DeploymentProfileUpdateRequest, fail: (e: string) => void) => Promise<boolean>;
 }) {
   const m = useMessages();
+  const limits = useLimits();
   const [name, setName] = useState(saved);
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
@@ -152,14 +152,14 @@ function DisplayNameForm({
           setName(value);
           setDone(false);
         }}
-        maxLength={DISPLAY_NAME_MAX_CHARS}
+        {...limitProp("maxLength", limits?.deploymentDisplayNameChars)}
         className={fieldClass}
         {...settingAnchor("admin.profile.displayName")}
       >
         <Label className={labelClass}>{m.admin.displayName}</Label>
         <Input className={inputClass} />
         <Text slot="description" className={hintClass}>
-          {m.admin.displayNameHint}
+          {limits && format(m.admin.displayNameHint, { max: limits.deploymentDisplayNameChars })}
         </Text>
       </TextField>
       {error !== null && (
