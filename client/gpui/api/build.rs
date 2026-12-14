@@ -178,9 +178,62 @@ fn generate_types(
     space
         .add_root_schema(root)
         .expect("typify takes the component schemas");
-    space
+    let types = space
         .to_stream()
-        .expect("typify writes the component schemas")
+        .expect("typify writes the component schemas");
+    let mut file: syn::File = syn::parse2(types).expect("typify's code parses");
+    syn::visit_mut::VisitMut::visit_file_mut(&mut AbsentLists, &mut file);
+    quote!(#file)
+}
+
+/// Gives each optional list its absence back. Typify writes a property that is not required and
+/// holds an array as a `Vec` that defaults to empty, but the API tells absent from empty: a
+/// sideload's key is present exactly when the caller asked for it (`Included`), and a store
+/// replaces what it holds of a relationship only when the read brought that relationship. So such
+/// a field is `Option<Vec<_>>`, `None` when the key was absent.
+struct AbsentLists;
+
+impl syn::visit_mut::VisitMut for AbsentLists {
+    fn visit_field_mut(&mut self, field: &mut syn::Field) {
+        let is_vec = matches!(
+            &field.ty,
+            syn::Type::Path(path) if path.path.segments.last().is_some_and(|last| last.ident == "Vec")
+        );
+        if !is_vec {
+            return;
+        }
+        let mut optional = false;
+        for attribute in &mut field.attrs {
+            if !attribute.path().is_ident("serde") {
+                continue;
+            }
+            let mut metas = attribute
+                .parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .expect("typify's serde attributes parse");
+            for meta in &mut metas {
+                let syn::Meta::NameValue(pair) = meta else {
+                    continue;
+                };
+                let skips_empty = pair.path.is_ident("skip_serializing_if")
+                    && matches!(
+                        &pair.value,
+                        syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(text), .. })
+                            if text.value() == "::std::vec::Vec::is_empty"
+                    );
+                if skips_empty {
+                    pair.value = syn::parse_quote!("::std::option::Option::is_none");
+                    optional = true;
+                }
+            }
+            *attribute = syn::parse_quote!(#[serde(#metas)]);
+        }
+        if optional {
+            let ty = &field.ty;
+            field.ty = syn::parse_quote!(::std::option::Option<#ty>);
+        }
+    }
 }
 
 /// The Rust type a parameter's or body's schema names.

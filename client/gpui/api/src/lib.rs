@@ -102,3 +102,17 @@ pub fn percent_encode(text: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    /// A sideload's key is present exactly when the caller asked for it, so a list left out
+    /// reads as `None` and an empty one as empty.
+    #[test]
+    fn an_absent_list_is_not_an_empty_one() {
+        let absent: crate::Included = serde_json::from_str("{}").unwrap();
+        assert!(absent.user_communities.is_none());
+        let empty: crate::Included = serde_json::from_str(r#"{"userCommunities":[]}"#).unwrap();
+        assert_eq!(empty.user_communities.map(|list| list.len()), Some(0));
+        assert_eq!(serde_json::to_string(&absent).unwrap(), "{}");
+    }
+}
