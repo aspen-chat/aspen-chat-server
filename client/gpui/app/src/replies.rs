@@ -1,24 +1,22 @@
-//! Replies: the line above a reply naming the message it answers (`ReplyLine.tsx`), and the bar
-//! over the message box while what is written there replies to one (`ReplyBar.tsx`).
+//! Replies: the line above a reply naming the message it answers (`ReplyLine.tsx`). The bar over
+//! the message box while what is written there replies to one is the box's
+//! (`composer::reply_bar`).
 
 use crate::icons::Icon;
 use aspen_client_api::LinkedState;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::store::{Missing, RecordStore};
-use aspen_client_core::sync::Reply;
 use aspen_client_markup::reply_preview::{decode_custom_emoji, decode_tags, reply_preview};
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::{CommunityId, MessageId, UserId};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme, Icon as Glyph, Sizable as _, StyledExt as _, h_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
-/// What the line says of the message a reply answers.
-enum Original<'a> {
+/// What is said of the message a reply answers.
+pub(crate) enum Original<'a> {
     Shown(&'a Message),
     Deleted,
     /// Gone where the reader cannot follow: its channel is no longer theirs to read.
@@ -27,7 +25,7 @@ enum Original<'a> {
 }
 
 impl<'a> Original<'a> {
-    fn of(id: MessageId, store: &'a RecordStore) -> Original<'a> {
+    pub(crate) fn of(id: MessageId, store: &'a RecordStore) -> Original<'a> {
         match store.linked_message(id).map(|link| link.state) {
             Some(LinkedState::Deleted) => return Original::Deleted,
             Some(LinkedState::Unavailable) => return Original::Unavailable,
@@ -43,7 +41,7 @@ impl<'a> Original<'a> {
 
 /// How a person is named where `community`'s nicknames hold; `None` while their record has not
 /// arrived.
-fn person_name(
+pub(crate) fn person_name(
     user: UserId,
     community: Option<CommunityId>,
     store: &RecordStore,
@@ -58,8 +56,6 @@ fn person_name(
 }
 
 pub type OnJump = Rc<dyn Fn(MessageId, &mut Window, &mut App)>;
-pub type OnTag = Rc<dyn Fn(bool, &mut Window, &mut App)>;
-pub type OnCancel = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Above `reply`, the message it answers: its author's initial and name (with `@` before it when
 /// the reply tagged them), and a line of its text, which jumps to it when pressed. A bend from
@@ -234,79 +230,4 @@ fn preview(message: &Message, community: Option<CommunityId>, store: &RecordStor
             }),
         }
     })
-}
-
-/// Over the message box while what is written there replies to a message: whom it replies to,
-/// whether it tags them (offered where the reader may tag members and the message is someone
-/// else's), and a way to stop replying, as Escape in the box does too. A message deleted
-/// meanwhile is said to be, since sending would be refused.
-pub struct Bar<'a> {
-    pub reply: Reply,
-    pub community: Option<CommunityId>,
-    pub store: &'a RecordStore,
-    /// Whether the reader may tag members where they are writing.
-    pub may_tag: bool,
-    pub on_tag: OnTag,
-    pub on_cancel: OnCancel,
-}
-
-impl Bar<'_> {
-    pub fn draw(self, cx: &App) -> AnyElement {
-        let theme = cx.theme();
-        let store = self.store;
-        let original = Original::of(self.reply.to, store);
-        let author = match &original {
-            Original::Shown(message) => Some(message.author),
-            Original::Deleted | Original::Unavailable | Original::Loading => None,
-        };
-        let name = author
-            .and_then(|author| person_name(author, self.community, store))
-            .unwrap_or_else(tr::unknown_user);
-        let said = match original {
-            Original::Deleted | Original::Unavailable => tr::replies::target_deleted(),
-            Original::Shown(_) | Original::Loading => tr::replies::replying_to_name(&name),
-        };
-        let taggable =
-            self.may_tag && author.is_some_and(|author| Some(author) != store.my_user_id());
-        let tag = self.reply.tag;
-        let tag_label = tr::replies::tag_author(&name);
-        let (on_tag, on_cancel) = (self.on_tag, self.on_cancel);
-        h_flex()
-            .items_center()
-            .gap_2()
-            .pl_2()
-            .rounded_md()
-            .bg(theme.muted)
-            .text_sm()
-            .text_color(theme.muted_foreground)
-            .child(Glyph::new(Icon::ArrowBendUpLeft).small())
-            .child(div().flex_1().min_w_0().truncate().child(said))
-            .when(taggable, |bar| {
-                bar.child(
-                    Button::new("reply-tag")
-                        .ghost()
-                        .xsmall()
-                        .icon(Icon::At)
-                        .label(if tag {
-                            tr::replies::tag_on()
-                        } else {
-                            tr::replies::tag_off()
-                        })
-                        .toggled(tag)
-                        .accessibility_label(tag_label.clone())
-                        .tooltip(tag_label)
-                        .on_click(move |_, window, cx| on_tag(!tag, window, cx)),
-                )
-            })
-            .child(
-                Button::new("reply-cancel")
-                    .ghost()
-                    .xsmall()
-                    .icon(Icon::X)
-                    .accessibility_label(tr::replies::cancel())
-                    .tooltip(tr::replies::cancel())
-                    .on_click(move |_, window, cx| on_cancel(window, cx)),
-            )
-            .into_any_element()
-    }
 }

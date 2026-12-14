@@ -445,6 +445,9 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   must allow registration without an invite: a development deployment of your own, on ports of its
   own (`http://127.0.0.1:<port>`). `--example register -- <origin>` seeds the same and prints the
   account's name, for a driver outside Rust (the web build in a browser) to sign in with.
+  `--example composer -- <origin> <directory>` drives the message box the same way, as a member who
+  does not own the community, with the owner typing from a session of its own, and checks what the
+  deployment holds after each send.
 
 ## Verification before handing work back
 

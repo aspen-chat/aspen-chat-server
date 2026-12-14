@@ -1,0 +1,286 @@
+//! A channel's mana while it is busy (`ManaBar`, the server's `app::mana`): a thin bar along the
+//! top of the typing line, labelled at the line's end, shown once the channel's mana falls below
+//! `MANA_SHOW_BELOW` of its maximum and kept until it is full again, and whenever anything waits
+//! for the mana (`queued`), when the label says the channel's priority queue is in force. Beside
+//! the label, "View top senders" opens who spent most of the channel's mana in the past hour
+//! (`TopSendersDialog`). Between the levels the server tells, it is drawn rising steadily,
+//! `MANA_FRAME_MS` apart, judged on this device's clock. It lies over the line rather than taking
+//! room of its own, so the conversation never moves when it comes or goes.
+
+use super::Composer;
+use crate::failure::failure_text;
+use aspen_client_api::ManaSender;
+use aspen_client_core::i18n::tr;
+use aspen_client_core::identity::shown_name;
+use aspen_client_core::mana::{ChannelMana, MANA_FRAME_MS, MANA_SHOW_BELOW};
+use aspen_client_core::sync::Sync;
+use aspen_wire::ChannelId;
+use gpui_kit::component::{ActiveTheme, StyledExt as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::time::Duration;
+
+/// How often the top senders are read again while their list is open, as the server sums them
+/// at most this often.
+const SENDERS_REFRESH: Duration = Duration::from_secs(5);
+
+/// Whether the bar shows, and what redraws it while it fills.
+#[derive(Default)]
+pub struct Bar {
+    shown: bool,
+    frames: Option<Task<()>>,
+}
+
+impl Bar {
+    /// The bar for `mana` at `now`, or nothing while it does not show. While the pool fills, the
+    /// box is redrawn `MANA_FRAME_MS` apart.
+    pub fn draw(
+        &mut self,
+        mana: Option<ChannelMana>,
+        now: i64,
+        channel: ChannelId,
+        sync: &Sync,
+        cx: &mut Context<Composer>,
+    ) -> Option<AnyElement> {
+        let drawn = mana.map(|mana| (mana, mana.drawn_at(now), i64::from(mana.max) * 1000));
+        let filling = drawn.filter(|(_, level, max)| level < max);
+        let Some((mana, level, max)) = filling else {
+            self.shown = false;
+            self.frames = None;
+            return None;
+        };
+        // Shown once below the threshold, and kept until full, so it does not flicker.
+        if (level as f64) < max as f64 * MANA_SHOW_BELOW || mana.queued {
+            self.shown = true;
+        }
+        if !self.shown {
+            self.frames = None;
+            return None;
+        }
+        if self.frames.is_none() {
+            self.frames = Some(cx.spawn(async move |composer, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_secs_f64(MANA_FRAME_MS / 1000.))
+                        .await;
+                    if composer.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        let share = (level as f64 / max as f64).clamp(0., 1.);
+        let percent = (share * 100.).round();
+        let label = if mana.queued {
+            tr::mana::depleted()
+        } else {
+            tr::mana::label()
+        };
+        let theme = cx.theme();
+        let (sync, opening) = (sync.clone(), channel);
+        // Over the typing line: GPUI places an absolute element against its parent, not against
+        // the nearest one positioned, so the layer covers the line for the bar and label to
+        // be placed in.
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .child(
+                    div()
+                        .id("mana")
+                        .role(Role::Meter)
+                        .aria_label(label.clone())
+                        .aria_min_numeric_value(0.)
+                        .aria_max_numeric_value(100.)
+                        .aria_numeric_value(percent)
+                        .aria_value(tr::mana::value(percent))
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h_1()
+                        .bg(theme.border)
+                        .child(div().h_full().w(relative(share as f32)).bg(theme.primary))
+                        .test_support(),
+                )
+                .child(
+                    h_flex()
+                        .absolute()
+                        .top_1()
+                        .bottom_0()
+                        .right_0()
+                        .items_center()
+                        .gap_3()
+                        .pl_2()
+                        .pr_4()
+                        .bg(theme.muted)
+                        // A step under the typing line's text, as `text-sm` is under the
+                        // TypeScript client's message text, so it fits below the bar.
+                        .text_xs()
+                        .line_height(rems(1.))
+                        .child(
+                            div()
+                                .when(mana.queued, |text| {
+                                    text.font_semibold().text_color(theme.danger)
+                                })
+                                .when(!mana.queued, |text| text.text_color(theme.muted_foreground))
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .id("mana-top-senders")
+                                .role(Role::Link)
+                                .aria_label(tr::mana::top_senders())
+                                .cursor_pointer()
+                                .text_color(theme.link)
+                                .hover(|link| link.underline())
+                                .on_click(move |_, window, cx| {
+                                    open_top_senders(sync.clone(), opening, window, cx)
+                                })
+                                .child(tr::mana::top_senders())
+                                .test_support(),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+/// Opens who spent most of `channel`'s mana in the past hour, the most first, read again every
+/// `SENDERS_REFRESH` while open. It stays open when the bar goes.
+fn open_top_senders(sync: Sync, channel: ChannelId, window: &mut Window, cx: &mut App) {
+    let heading = tr::mana::top_senders_heading(
+        sync.store()
+            .channel(channel)
+            .map(|channel| channel.name.clone())
+            .unwrap_or_default(),
+    );
+    let senders = cx.new(|cx| TopSenders::new(sync, channel, cx));
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog.title(heading.clone()).child(senders.clone())
+    });
+}
+
+struct TopSenders {
+    sync: Sync,
+    senders: Option<Vec<ManaSender>>,
+    error: Option<String>,
+    _reading: Task<()>,
+}
+
+impl TopSenders {
+    fn new(sync: Sync, channel: ChannelId, cx: &mut Context<Self>) -> Self {
+        let reader = sync.clone();
+        let reading = cx.spawn(async move |senders, cx| {
+            loop {
+                let read = reader.top_mana_senders(channel).await;
+                let gone = senders
+                    .update(cx, |senders, cx| {
+                        match read {
+                            Ok(read) => {
+                                senders.senders = Some(read);
+                                senders.error = None;
+                            }
+                            Err(error) => {
+                                senders.error =
+                                    Some(failure_text(&error, senders.sync.client().base_url()));
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .is_err();
+                if gone {
+                    break;
+                }
+                cx.background_executor().timer(SENDERS_REFRESH).await;
+            }
+        });
+        TopSenders {
+            sync,
+            senders: None,
+            error: None,
+            _reading: reading,
+        }
+    }
+}
+
+impl Render for TopSenders {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let store = self.sync.store();
+        let list = match &self.senders {
+            None => div()
+                .id("top-senders-loading")
+                .role(Role::Status)
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(tr::mana::top_senders_loading())
+                .test_support()
+                .into_any_element(),
+            Some(senders) if senders.is_empty() => div()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(tr::mana::top_senders_none())
+                .into_any_element(),
+            Some(senders) => v_flex()
+                .id("top-senders")
+                .role(Role::List)
+                .aria_label(tr::mana::top_senders())
+                .max_h(rems(24.))
+                .overflow_y_scroll()
+                .children(senders.iter().enumerate().map(|(at, sender)| {
+                    let name = store
+                        .user(sender.user)
+                        .map(|user| shown_name(user).to_owned())
+                        .unwrap_or_else(tr::mana::unknown_sender);
+                    h_flex()
+                        .id(("top-sender", at))
+                        .role(Role::ListItem)
+                        .items_center()
+                        .gap_3()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .child(
+                            div()
+                                .w_8()
+                                .flex_none()
+                                .text_right()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child((at + 1).to_string()),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(tr::mana::spent(sender.mana)),
+                        )
+                }))
+                .test_support()
+                .into_any_element(),
+        };
+        v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(tr::mana::top_senders_hint()),
+            )
+            .children(self.error.clone().map(|error| {
+                div()
+                    .id("top-senders-failed")
+                    .role(Role::Alert)
+                    .text_sm()
+                    .text_color(theme.danger)
+                    .child(error)
+            }))
+            .child(list)
+    }
+}

@@ -3,9 +3,10 @@
 
 use crate::conversation::Conversation;
 use crate::failure::failure_text;
+use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
-use aspen_client_core::net::{Client, Spawn};
+use aspen_client_core::net::{Client, Spawn, Storage};
 use aspen_client_core::store::{RecordStore, Topic};
 use aspen_client_core::sync::{Status, Sync, SyncListener};
 use aspen_client_io::Io;
@@ -45,6 +46,8 @@ impl SyncListener for Notes {
 pub struct Home {
     sync: Sync,
     io: Io,
+    /// What the caller wrote in each channel's box and did not send, kept on this device.
+    drafts: Drafts,
     /// The community shown; `None` before the bootstrap names any, or when the caller belongs
     /// to none.
     community: Option<CommunityId>,
@@ -54,7 +57,13 @@ pub struct Home {
 }
 
 impl Home {
-    pub fn new(io: Io, client: Client, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        io: Io,
+        storage: Rc<dyn Storage>,
+        client: Client,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let executor = cx.foreground_executor().clone();
         let spawn: Spawn = Rc::new(move |future| executor.spawn(future).detach());
         let sync = Sync::new(client, Rc::new(io.clone()), Rc::new(io.clone()), spawn)
@@ -80,6 +89,7 @@ impl Home {
         Home {
             sync,
             io,
+            drafts: Drafts::new(storage),
             community: None,
             conversation: None,
             signing_out: None,
@@ -154,8 +164,8 @@ impl Home {
         }
         self.conversation = channel.map(|channel| {
             let sync = self.sync.clone();
-            let io = self.io.clone();
-            cx.new(|cx| Conversation::new(sync, io, channel, window, cx))
+            let (io, drafts) = (self.io.clone(), self.drafts.clone());
+            cx.new(|cx| Conversation::new(sync, io, drafts, channel, window, cx))
         });
         cx.notify();
     }
