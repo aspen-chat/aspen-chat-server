@@ -153,8 +153,7 @@ pub fn resolve(choice: &str, platform: &[String]) -> Resolved {
     } else {
         vec![locale.clone(), language.to_owned()]
     };
-    let direction = if language == MIRRORED || RIGHT_TO_LEFT.contains(&primary(language).as_str())
-    {
+    let direction = if language == MIRRORED || RIGHT_TO_LEFT.contains(&primary(language).as_str()) {
         Direction::RightToLeft
     } else {
         Direction::LeftToRight
@@ -266,14 +265,8 @@ fn plural_rules(locale: &Locale, kind: PluralRuleType) -> PluralRules {
 pub fn show(resolved: Resolved) {
     let english = ENGLISH_TEMPLATES.with(Rc::clone);
     let own = match resolved.language {
-        ACCENTED => english
-            .iter()
-            .map(|(k, v)| (*k, accented(v)))
-            .collect(),
-        MIRRORED => english
-            .iter()
-            .map(|(k, v)| (*k, mirrored(v)))
-            .collect(),
+        ACCENTED => english.iter().map(|(k, v)| (*k, accented(v))).collect(),
+        MIRRORED => english.iter().map(|(k, v)| (*k, mirrored(v))).collect(),
         ENGLISH => HashMap::new(),
         tag => CATALOGUES
             .iter()
@@ -413,9 +406,9 @@ impl Shown {
                     let Some(Value::Number(number)) = value(name) else {
                         return Err("a plural was given no number");
                     };
-                    let exact = options.iter().find(|(selector, _)| {
-                        matches!(selector, Selector::Exact(n) if n == number)
-                    });
+                    let exact = options.iter().find(
+                        |(selector, _)| matches!(selector, Selector::Exact(n) if n == number),
+                    );
                     let form = exact.or_else(|| {
                         let category = self.category(number - offset, *ordinal, own);
                         let name = category_name(category);

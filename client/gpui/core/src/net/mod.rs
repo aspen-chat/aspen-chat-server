@@ -1,0 +1,131 @@
+//! The client's side of one deployment's REST API: what carries a request ([`Transport`]), what
+//! waits and reads the clock ([`Runtime`]), the session and device credential a request presents,
+//! the deployment's clock, and the [`Client`] that puts them together, as the TypeScript client's
+//! `AspenClient` does.
+//!
+//! Everything here runs on one thread, the UI's: futures are not `Send`, and state is shared
+//! through `Rc`. A shell gives the I/O: a native shell sends requests on a runtime of its own
+//! and hands each answer back, and the web build sends them with the browser's `fetch`.
+
+mod client;
+mod clock;
+mod device;
+mod problem;
+mod session;
+
+pub use client::{Client, ClientOptions, LoginOutcome, RATE_LIMIT_RETRY_MAX, SessionListener};
+pub use clock::{CLOCK_OFFSET_MAX_MS, ClockOffsetStore, MemoryClockOffsetStore, ServerClock};
+#[cfg(not(target_family = "wasm"))]
+pub use device::ThreadSolver;
+pub use device::{
+    DEVICE_HEADER, DeviceCredentialStore, MAX_PUZZLE_BITS, MemoryDeviceCredentialStore,
+    PUZZLE_TIME_LIMIT, PuzzleRefusal, PuzzleSolver, RENEWAL_HEADER, SlicedSolver,
+};
+pub use problem::{Code, Error, Problem};
+pub use session::{MemorySessionStore, Session, SessionStore};
+
+pub use aspen_client_api::Method;
+use futures::future::LocalBoxFuture;
+use std::time::Duration;
+
+/// Path prefix of every REST route and the event stream; the server's `api::API_PREFIX`.
+pub const API_PREFIX: &str = "/api/v1";
+
+/// One HTTP request, whole.
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub method: Method,
+    /// Absolute, query included.
+    pub url: String,
+    /// Names in lower case.
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
+}
+
+impl Request {
+    /// Sets `name` (lower case) to `value`, replacing any value it had.
+    pub fn set_header(&mut self, name: &str, value: String) {
+        self.headers.retain(|(held, _)| held != name);
+        self.headers.push((name.to_owned(), value));
+    }
+}
+
+/// One HTTP answer, its body read whole.
+#[derive(Debug, Clone)]
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Response {
+    /// The first value of the header `name`, matched without regard to case.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(held, _)| held.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+
+    /// How long `Retry-After` asks to wait, when it asks for a wait. The server gives seconds.
+    pub fn retry_after(&self) -> Option<Duration> {
+        let seconds: f64 = self.header("retry-after")?.trim().parse().ok()?;
+        (seconds.is_finite() && seconds > 0.0).then(|| Duration::from_secs_f64(seconds))
+    }
+}
+
+/// Why a request got no answer at all: the network, the name, TLS, or the server failed before
+/// any HTTP response arrived. An answer, however unwelcome, is never this.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unanswered {
+    /// What the transport said, for logs.
+    pub cause: String,
+}
+
+/// Sends requests. A native shell's sends each on a runtime of its own and hands the answer back
+/// to the UI thread; the web build's uses `fetch`.
+pub trait Transport {
+    fn send(&self, request: Request) -> LocalBoxFuture<'static, Result<Response, Unanswered>>;
+}
+
+/// Waiting and the device's clock, given by the shell (and by tests, which control both).
+pub trait Runtime {
+    fn sleep(&self, duration: Duration) -> LocalBoxFuture<'static, ()>;
+    /// The device's clock, in milliseconds since the Unix epoch.
+    fn now_ms(&self) -> i64;
+    /// A number in `[0, 1)`, for spreading retries.
+    fn random(&self) -> f64;
+}
+
+/// How long to wait when the server said to wait at least `retry_after`: that, and anywhere up
+/// to as long again, so those it turned away together come back spread out. The TypeScript
+/// client's `serverDelayMs`.
+pub fn server_delay(retry_after: Duration, random: f64) -> Duration {
+    retry_after.mul_f64(1.0 + random.clamp(0.0, 1.0))
+}
+
+/// Whether plain `http:` and `ws:` may reach this machine's own addresses, as a development
+/// build allows, whose server runs there. Every other address is reached over `https:` and
+/// `wss:` only.
+pub fn securely_reached(url: &url::Url, loopback_plain_text: bool) -> bool {
+    match url.scheme() {
+        "https" | "wss" => true,
+        "http" | "ws" => loopback_plain_text && url.host().is_some_and(is_loopback),
+        _ => false,
+    }
+}
+
+fn is_loopback(host: url::Host<&str>) -> bool {
+    match host {
+        url::Host::Domain(name) => name == "localhost" || name.ends_with(".localhost"),
+        url::Host::Ipv4(address) => address.is_loopback(),
+        url::Host::Ipv6(address) => address.is_loopback(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

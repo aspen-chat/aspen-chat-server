@@ -3,3 +3,4 @@
 //! React. Where the two clients must agree, a vector file in `spec/` holds both to the same cases.
 
 pub mod i18n;
+pub mod net;

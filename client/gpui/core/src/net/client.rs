@@ -1,0 +1,690 @@
+use super::device::{
+    DEVICE_HEADER, DeviceCredentialStore, MAX_PUZZLE_BITS, PUZZLE_TIME_LIMIT, PuzzleRefusal,
+    PuzzleSolver, RENEWAL_HEADER,
+};
+use super::{
+    ClockOffsetStore, Error, Method, Problem, Request, Response, Runtime, ServerClock, Session,
+    SessionStore, Transport, securely_reached, server_delay,
+};
+use crate::i18n;
+use aspen_client_api::{
+    Call, DeploymentProfile, DeviceChallenge, DeviceCredential, DeviceCredentialRequest,
+    LoginRequest, LoginResult, LogoutRequest, ProblemCode, SecondFactorMethod, SecondFactorRequest,
+    TokenRefreshRequest, TokenRefreshResponse, TypedSecondFactor, operations,
+};
+use aspen_wire::limits::Limits;
+use base64::Engine;
+use futures::FutureExt;
+use futures::future::{Either, LocalBoxFuture, Shared};
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+/// A read the deployment refuses for going too fast is tried once more after the `Retry-After`
+/// it gives, if that is at most this long; a longer wait, or a refused write, is the caller's.
+pub const RATE_LIMIT_RETRY_MAX: Duration = Duration::from_secs(5);
+
+/// How long before it expires a session token is refreshed rather than presented.
+const REFRESH_LEEWAY_MS: i64 = 60_000;
+
+pub type SessionListener = Rc<dyn Fn(Option<&Session>)>;
+
+/// What a [`Client`] is built from.
+pub struct ClientOptions {
+    /// The deployment's origin, `https://chat.example.org`.
+    pub base_url: String,
+    /// Whether plain `http:` may reach this machine's own addresses, as a development build
+    /// allows (`securely_reached`).
+    pub loopback_plain_text: bool,
+    pub transport: Rc<dyn Transport>,
+    pub runtime: Rc<dyn Runtime>,
+    pub sessions: Box<dyn SessionStore>,
+    pub devices: Box<dyn DeviceCredentialStore>,
+    /// Without one the deployment's clock starts each run from the device's own.
+    pub clock: Option<Box<dyn ClockOffsetStore>>,
+    pub solver: Rc<dyn PuzzleSolver>,
+}
+
+/// How a password sign-in ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LoginOutcome {
+    /// Signed in, and the session stored.
+    SignedIn(Session),
+    /// The account signs in with a second factor too: finish with
+    /// [`Client::complete_second_factor`] or a passkey, presenting `ticket`.
+    SecondFactorRequired {
+        ticket: String,
+        methods: Vec<SecondFactorMethod>,
+    },
+}
+
+/// Everything a shell needs to talk to one deployment: requests that carry the session token
+/// and refresh it, or a device credential when signed out, and the session's life around them.
+/// The TypeScript client's `AspenClient`, which this follows step for step. Cloning gives
+/// another handle to the same client.
+#[derive(Clone)]
+pub struct Client(Rc<Inner>);
+
+struct Inner {
+    base_url: String,
+    transport: Rc<dyn Transport>,
+    runtime: Rc<dyn Runtime>,
+    sessions: Box<dyn SessionStore>,
+    devices: Box<dyn DeviceCredentialStore>,
+    solver: Rc<dyn PuzzleSolver>,
+    clock: ServerClock,
+    /// The session as last read from or written to `sessions`.
+    session: RefCell<Option<Session>>,
+    listeners: RefCell<Vec<(u64, SessionListener)>>,
+    next_listener: Cell<u64>,
+    /// The refresh in flight, shared so that requests refused together refresh once.
+    refreshing: RefCell<Option<Shared<LocalBoxFuture<'static, bool>>>>,
+    /// The device credential being earned, shared so that requests refused together solve one
+    /// puzzle.
+    earning: RefCell<Option<Shared<LocalBoxFuture<'static, Earning>>>>,
+    /// The deployment's limits as its profile last gave them.
+    limits: Cell<Option<Limits>>,
+}
+
+/// How earning a device credential ended. `Failed` holds the answer to the step that failed,
+/// which callers are given in place of the refusal that sent them to earn one: it says what went
+/// wrong (the deployment busy, too many asked of it), where the refusal only says a credential
+/// was needed.
+#[derive(Clone)]
+enum Earning {
+    Earned,
+    Refused(PuzzleRefusal),
+    Failed(Response),
+    Error(Error),
+}
+
+/// Unregisters a session listener when dropped.
+#[must_use = "the listener is unregistered when this is dropped"]
+pub struct Subscription {
+    client: Weak<Inner>,
+    id: u64,
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        if let Some(inner) = self.client.upgrade() {
+            inner
+                .listeners
+                .borrow_mut()
+                .retain(|(id, _)| *id != self.id);
+        }
+    }
+}
+
+impl Client {
+    /// Refuses a deployment not reached over HTTPS (`securely_reached`), naming the address.
+    pub fn new(options: ClientOptions) -> Result<Client, String> {
+        let parsed = url::Url::parse(&options.base_url).map_err(|_| options.base_url.clone())?;
+        if !securely_reached(&parsed, options.loopback_plain_text) {
+            return Err(options.base_url);
+        }
+        let session = options.sessions.load();
+        Ok(Client(Rc::new(Inner {
+            base_url: options.base_url.trim_end_matches('/').to_owned(),
+            transport: options.transport,
+            runtime: options.runtime,
+            sessions: options.sessions,
+            devices: options.devices,
+            solver: options.solver,
+            clock: ServerClock::new(options.clock),
+            session: RefCell::new(session),
+            listeners: RefCell::default(),
+            next_listener: Cell::new(0),
+            refreshing: RefCell::default(),
+            earning: RefCell::default(),
+            limits: Cell::default(),
+        })))
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.0.base_url
+    }
+
+    /// This deployment's clock, which every time it stamped is judged against.
+    pub fn clock(&self) -> &ServerClock {
+        &self.0.clock
+    }
+
+    /// The deployment's time now, in milliseconds since the epoch.
+    pub fn server_now_ms(&self) -> i64 {
+        self.0.clock.at(self.0.runtime.now_ms())
+    }
+
+    pub fn session(&self) -> Option<Session> {
+        self.0.session.borrow().clone()
+    }
+
+    /// Calls `listener` with the session each time it changes, until the subscription drops.
+    pub fn subscribe(&self, listener: SessionListener) -> Subscription {
+        let id = self.0.next_listener.get();
+        self.0.next_listener.set(id + 1);
+        self.0.listeners.borrow_mut().push((id, listener));
+        Subscription {
+            client: Rc::downgrade(&self.0),
+            id,
+        }
+    }
+
+    /// Sends `call` as the signed-in user, or as this device when signed out, and reads its
+    /// answer.
+    pub async fn call<T>(&self, call: Call<T>) -> Result<T, Error> {
+        let request = self.0.request(&call);
+        let response = self.0.authenticated(request).await?;
+        answer(&call, response)
+    }
+
+    /// Signs in with a password. An account with two-factor sign-in on is not signed in yet:
+    /// the outcome carries the ticket to finish with.
+    pub async fn login(&self, username: &str, password: &str) -> Result<LoginOutcome, Error> {
+        let result = self
+            .call(operations::login(
+                &Default::default(),
+                &LoginRequest {
+                    username: username.to_owned(),
+                    password: password.to_owned(),
+                },
+            ))
+            .await?;
+        Ok(match result {
+            LoginResult::Variant0 {
+                refresh_token,
+                session_token,
+                session_token_expires,
+                status: _,
+                two_factor_enrollment_required,
+                user_id,
+            } => LoginOutcome::SignedIn(self.adopt(Session {
+                user_id: user_id.to_string(),
+                refresh_token,
+                session_token,
+                session_token_expires: session_token_expires.to_rfc3339(),
+                two_factor_enrollment_required,
+                email_verification_required: false,
+            })),
+            LoginResult::Variant1 {
+                methods,
+                status: _,
+                ticket,
+            } => LoginOutcome::SecondFactorRequired { ticket, methods },
+        })
+    }
+
+    /// Finishes a password sign-in with an authenticator code or a recovery code.
+    pub async fn complete_second_factor(
+        &self,
+        ticket: &str,
+        method: TypedSecondFactor,
+        code: &str,
+    ) -> Result<Session, Error> {
+        let signed_in = self
+            .call(operations::login_second_factor(
+                &Default::default(),
+                &SecondFactorRequest {
+                    ticket: ticket.to_owned(),
+                    method,
+                    code: code.to_owned(),
+                },
+            ))
+            .await?;
+        Ok(self.adopt(Session {
+            user_id: signed_in.user_id.to_string(),
+            refresh_token: signed_in.refresh_token,
+            session_token: signed_in.session_token,
+            session_token_expires: signed_in.session_token_expires.to_rfc3339(),
+            two_factor_enrollment_required: signed_in.two_factor_enrollment_required,
+            email_verification_required: false,
+        }))
+    }
+
+    /// Stores the credentials of a completed sign-in, however it was made.
+    pub fn adopt(&self, session: Session) -> Session {
+        self.0.set_session(Some(session.clone()));
+        session
+    }
+
+    /// How the deployment presents itself, with the limits on what its requests may carry,
+    /// which are kept ([`Client::known_limits`]). Needs no session.
+    pub async fn deployment_profile(&self) -> Result<DeploymentProfile, Error> {
+        let profile = self.call(operations::get_deployment_profile()).await?;
+        self.0.limits.set(Some(profile.limits));
+        Ok(profile)
+    }
+
+    /// The deployment's limits as its profile last gave them; `None` before any read of it has
+    /// answered. Each deployment holds its own, as its version has them.
+    pub fn known_limits(&self) -> Option<Limits> {
+        self.0.limits.get()
+    }
+
+    /// Revokes the refresh token on the deployment and forgets the session here. The session is
+    /// forgotten even when the deployment cannot be reached, so no one is left stuck signed in.
+    pub async fn logout(&self) {
+        let Some(session) = self.session() else {
+            return;
+        };
+        let revoked = self
+            .call(operations::logout(&LogoutRequest {
+                refresh_token: session.refresh_token,
+            }))
+            .await;
+        if let Err(error) = revoked {
+            log::warn!(
+                "signing out of {} left the session: {error}",
+                self.0.base_url
+            );
+        }
+        self.0.set_session(None);
+    }
+
+    /// Forgets the session here without telling the deployment, as when another deployment's
+    /// session is abandoned and its server may be unreachable.
+    pub fn forget_session(&self) {
+        self.0.set_session(None);
+    }
+
+    /// Exchanges the refresh token for a new session token. `false` when there is no session,
+    /// when the deployment could not refresh it for now, or when it refused the refresh token,
+    /// which also forgets the session: its user must sign in again.
+    pub async fn refresh_session(&self) -> bool {
+        self.0.refresh().await
+    }
+
+    /// The session token to present out of band, as in the event stream's `identify` frame,
+    /// refreshed first when it is about to expire, or whatever its expiry when `force_refresh`
+    /// is set because the last was just refused. `None` when there is no usable session.
+    pub async fn fresh_session_token(&self, force_refresh: bool) -> Option<String> {
+        let session = self.session()?;
+        if force_refresh || self.0.expires_soon(&session) {
+            self.0.refresh().await;
+        }
+        self.session().map(|session| session.session_token)
+    }
+
+    /// Records that the account now has a second factor, lifting the deployment's requirement
+    /// that it add one. The app calls it once the user has seen the recovery codes that came
+    /// with the first factor, since lifting the requirement takes the enrollment screen, and
+    /// anything it shows, away.
+    pub fn mark_enrolled(&self) {
+        self.0
+            .update_session(|session| session.two_factor_enrollment_required = false);
+    }
+
+    /// Records that the account's email address is verified, or that it no longer has one to
+    /// verify, lifting the verification screen.
+    pub fn mark_email_verified(&self) {
+        self.0
+            .update_session(|session| session.email_verification_required = false);
+    }
+
+    /// Flags the session as owing a second factor the deployment requires, as a refused request
+    /// or the event stream's close says, so the app shows the enrollment screen.
+    pub fn notice_enrollment_required(&self) {
+        self.0
+            .update_session(|session| session.two_factor_enrollment_required = true);
+    }
+
+    /// Flags the session as owing the verified email address the deployment requires, as a
+    /// refused request or the event stream's close says, so the app shows the verification
+    /// screen.
+    pub fn notice_verification_required(&self) {
+        self.0
+            .update_session(|session| session.email_verification_required = true);
+    }
+}
+
+/// `call`'s answer as its success type, or the failure it is.
+fn answer<T>(call: &Call<T>, response: Response) -> Result<T, Error> {
+    if response.is_success() {
+        (call.decode)(response.status, &response.body).map_err(|error| Error::Malformed {
+            operation: call.operation,
+            cause: error.to_string(),
+        })
+    } else {
+        Err(Problem::read(&response.body).map_or(Error::Status(response.status), Error::Problem))
+    }
+}
+
+/// Whether `response` is a Problem with `code`.
+fn is_problem(response: &Response, code: ProblemCode) -> bool {
+    Problem::read(&response.body).is_some_and(|problem| problem.code.is(code))
+}
+
+impl Inner {
+    fn request<T>(&self, call: &Call<T>) -> Request {
+        let mut url = format!("{}{}", self.base_url, call.path);
+        for (index, (name, value)) in call.query.iter().enumerate() {
+            url.push(if index == 0 { '?' } else { '&' });
+            url.push_str(name);
+            url.push('=');
+            url.push_str(&aspen_client_api::percent_encode(value));
+        }
+        let mut headers: Vec<(String, String)> = call
+            .headers
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), value.clone()))
+            .collect();
+        let body = call.body.as_ref().map(|body| {
+            headers.push(("content-type".into(), "application/json".into()));
+            serde_json::to_vec(body).expect("a JSON value serializes")
+        });
+        Request {
+            method: call.method,
+            url,
+            headers,
+            body,
+        }
+    }
+
+    /// Sends `request` as it is, but for the languages the app shows, which every request names
+    /// so the deployment writes its prose in them.
+    async fn send(&self, mut request: Request) -> Result<Response, Error> {
+        let languages = i18n::shown().languages;
+        if !languages.is_empty() {
+            request.set_header("accept-language", languages.join(", "));
+        }
+        self.transport
+            .send(request)
+            .await
+            .map_err(|unanswered| Error::Unreachable {
+                server: self.base_url.clone(),
+                cause: unanswered.cause,
+            })
+    }
+
+    /// A read refused for going too fast is sent once more after a short `Retry-After`.
+    async fn authenticated(self: &Rc<Self>, request: Request) -> Result<Response, Error> {
+        let response = self.with_session(request.clone()).await?;
+        if response.status != 429 || request.method != Method::Get {
+            return Ok(response);
+        }
+        match response.retry_after() {
+            Some(wait) if wait <= RATE_LIMIT_RETRY_MAX => {
+                self.runtime.sleep(wait).await;
+                self.with_session(request).await
+            }
+            _ => Ok(response),
+        }
+    }
+
+    /// Sends `request` with the session token, refreshed first when it is about to expire, and
+    /// again after a refresh when it is refused; without a session, as this device.
+    async fn with_session(self: &Rc<Self>, request: Request) -> Result<Response, Error> {
+        let mut session = self.session.borrow().clone();
+        if session
+            .as_ref()
+            .is_some_and(|session| self.expires_soon(session))
+        {
+            self.refresh().await;
+            session = self.session.borrow().clone();
+        }
+        let Some(session) = session else {
+            return self.anonymous(request).await;
+        };
+        let response = self.send(bearer(request.clone(), &session)).await?;
+        if response.status == 403 {
+            self.notice_requirement(&response);
+        }
+        if response.status != 401 || !self.refresh().await {
+            return Ok(response);
+        }
+        let Some(fresh) = self.session.borrow().clone() else {
+            return Ok(response);
+        };
+        self.send(bearer(request, &fresh)).await
+    }
+
+    /// A deployment that has started requiring a second factor answers every request of an
+    /// account without one this way, and one requiring a verified email address every request of
+    /// an account whose address is not. Flagging the session lets the app show the screen that
+    /// meets the requirement instead of failing everywhere.
+    fn notice_requirement(&self, response: &Response) {
+        if is_problem(response, ProblemCode::TwoFactorEnrollmentRequired) {
+            self.update_session(|session| session.two_factor_enrollment_required = true);
+        }
+        if is_problem(response, ProblemCode::EmailVerificationRequired) {
+            self.update_session(|session| session.email_verification_required = true);
+        }
+    }
+
+    /// A request without a session, which presents this device's credential. Refused for
+    /// lacking one, it earns one and is sent once more.
+    async fn anonymous(self: &Rc<Self>, request: Request) -> Result<Response, Error> {
+        let response = self.as_device(request.clone()).await?;
+        if response.status != 401 || !is_problem(&response, ProblemCode::DeviceCredentialRequired) {
+            return Ok(response);
+        }
+        match self.earn().await {
+            Earning::Earned => self.as_device(request).await,
+            Earning::Refused(refusal) => Err(Error::PuzzleRefused {
+                server: self.base_url.clone(),
+                refusal,
+            }),
+            Earning::Failed(response) => Ok(response),
+            Earning::Error(error) => Err(error),
+        }
+    }
+
+    async fn as_device(&self, mut request: Request) -> Result<Response, Error> {
+        if let Some(credential) = self.devices.load() {
+            request.set_header(DEVICE_HEADER, credential);
+        }
+        let response = self.send(request).await?;
+        if let Some(renewed) = response
+            .header(RENEWAL_HEADER)
+            .filter(|value| !value.is_empty())
+        {
+            self.devices.save(renewed);
+        }
+        Ok(response)
+    }
+
+    fn earn(self: &Rc<Self>) -> Shared<LocalBoxFuture<'static, Earning>> {
+        if let Some(earning) = self.earning.borrow().clone() {
+            return earning;
+        }
+        let inner = Rc::clone(self);
+        let earning = async move {
+            let earned = inner.earn_uncached().await;
+            inner.earning.borrow_mut().take();
+            earned
+        }
+        .boxed_local()
+        .shared();
+        *self.earning.borrow_mut() = Some(earning.clone());
+        earning
+    }
+
+    /// Asks for a challenge, solves it, and redeems the solution. A challenge that expired while
+    /// a slow device solved it is asked for once more.
+    async fn earn_uncached(&self) -> Earning {
+        let mut last = None;
+        for _ in 0..2 {
+            let asked = operations::challenge();
+            let response = match self.send(self.request(&asked)).await {
+                Ok(response) => response,
+                Err(error) => return Earning::Error(error),
+            };
+            if !response.is_success() {
+                return Earning::Failed(response);
+            }
+            let DeviceChallenge {
+                challenge,
+                difficulty,
+                expires_at: _,
+            } = match answer(&asked, response) {
+                Ok(challenge) => challenge,
+                Err(error) => return Earning::Error(error),
+            };
+            let bits = match u8::try_from(difficulty) {
+                Ok(bits) if bits <= MAX_PUZZLE_BITS => bits,
+                _ => {
+                    return Earning::Refused(PuzzleRefusal::TooHard {
+                        bits: i64::from(difficulty),
+                    });
+                }
+            };
+            let Ok(bytes) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(&challenge)
+            else {
+                return Earning::Error(Error::Malformed {
+                    operation: asked.operation,
+                    cause: "the challenge is not base64url".into(),
+                });
+            };
+            let Some(nonce) = self.solve_in_time(bytes, bits).await else {
+                return Earning::Refused(PuzzleRefusal::TooSlow);
+            };
+            let redeem = operations::redeem(&DeviceCredentialRequest {
+                challenge,
+                nonce: i64::try_from(nonce).unwrap_or(i64::MAX),
+            });
+            let response = match self.send(self.request(&redeem)).await {
+                Ok(response) => response,
+                Err(error) => return Earning::Error(error),
+            };
+            if response.is_success() {
+                return match answer(&redeem, response) {
+                    Ok(DeviceCredential {
+                        credential,
+                        expires_at: _,
+                    }) => {
+                        self.devices.save(&credential);
+                        Earning::Earned
+                    }
+                    Err(error) => Earning::Error(error),
+                };
+            }
+            if !is_problem(&response, ProblemCode::DeviceChallengeInvalid) {
+                return Earning::Failed(response);
+            }
+            last = Some(response);
+        }
+        Earning::Failed(last.expect("the loop answers or keeps the last refusal"))
+    }
+
+    /// The solver's nonce, or `None` when [`PUZZLE_TIME_LIMIT`] passes first, which stops it.
+    async fn solve_in_time(&self, challenge: Vec<u8>, bits: u8) -> Option<u64> {
+        let solving = self.solver.solve(challenge, bits);
+        let limit = self.runtime.sleep(PUZZLE_TIME_LIMIT);
+        match futures::future::select(solving, limit).await {
+            Either::Left((nonce, _)) => nonce,
+            Either::Right(((), _)) => None,
+        }
+    }
+
+    fn expires_soon(&self, session: &Session) -> bool {
+        session.expires_soon(REFRESH_LEEWAY_MS, self.clock.at(self.runtime.now_ms()))
+    }
+
+    fn refresh(self: &Rc<Self>) -> Shared<LocalBoxFuture<'static, bool>> {
+        if let Some(refreshing) = self.refreshing.borrow().clone() {
+            return refreshing;
+        }
+        let inner = Rc::clone(self);
+        let refreshing = async move {
+            let refreshed = inner.refresh_uncached().await;
+            inner.refreshing.borrow_mut().take();
+            refreshed
+        }
+        .boxed_local()
+        .shared();
+        *self.refreshing.borrow_mut() = Some(refreshing.clone());
+        refreshing
+    }
+
+    /// Sent as it is, not through `with_session`, which would refresh again. Refused for going
+    /// too fast, it is sent once more after the deployment's `Retry-After`, spread, when that is
+    /// at most [`RATE_LIMIT_RETRY_MAX`].
+    async fn refresh_uncached(&self) -> bool {
+        let Some(session) = self.session.borrow().clone() else {
+            return false;
+        };
+        let call = operations::token_refresh(&TokenRefreshRequest {
+            refresh_token: session.refresh_token.clone(),
+        });
+        let mut response = self.send(self.request(&call)).await;
+        if let Ok(refused) = &response
+            && refused.status == 429
+            && let Some(wait) = refused
+                .retry_after()
+                .filter(|wait| *wait <= RATE_LIMIT_RETRY_MAX)
+        {
+            self.runtime
+                .sleep(server_delay(wait, self.runtime.random()))
+                .await;
+            response = self.send(self.request(&call)).await;
+        }
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                log::warn!("refreshing the session failed: {error}");
+                return false;
+            }
+        };
+        if response.status == 401 {
+            self.set_session(None);
+            return false;
+        }
+        match answer(&call, response) {
+            Ok(TokenRefreshResponse {
+                session_token,
+                session_token_expires,
+            }) => {
+                // Only if it is still the session refreshed: one signed out or replaced while the
+                // refresh was in flight stays as it now is.
+                self.update_session(|held| {
+                    if held.refresh_token == session.refresh_token {
+                        held.session_token = session_token;
+                        held.session_token_expires = session_token_expires.to_rfc3339();
+                    }
+                });
+                true
+            }
+            // The deployment's trouble, for now: the session is kept, and the request that
+            // needed it answers with its own failure.
+            Err(error) => {
+                log::warn!("refreshing the session failed: {error}");
+                false
+            }
+        }
+    }
+
+    /// Changes the session in place, when there is one, telling listeners when it changed.
+    fn update_session(&self, change: impl FnOnce(&mut Session)) {
+        let Some(mut session) = self.session.borrow().clone() else {
+            return;
+        };
+        let before = session.clone();
+        change(&mut session);
+        if session != before {
+            self.set_session(Some(session));
+        }
+    }
+
+    fn set_session(&self, session: Option<Session>) {
+        match &session {
+            Some(session) => self.sessions.save(session),
+            None => self.sessions.clear(),
+        }
+        self.session.replace(session.clone());
+        // Copied out first: a listener may subscribe or unsubscribe.
+        let listeners: Vec<SessionListener> = self
+            .listeners
+            .borrow()
+            .iter()
+            .map(|(_, listener)| Rc::clone(listener))
+            .collect();
+        for listener in listeners {
+            listener(session.as_ref());
+        }
+    }
+}
+
+fn bearer(mut request: Request, session: &Session) -> Request {
+    request.set_header("authorization", format!("Bearer {}", session.session_token));
+    request
+}

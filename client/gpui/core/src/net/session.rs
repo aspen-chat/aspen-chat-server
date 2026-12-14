@@ -1,0 +1,61 @@
+use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+
+/// Credentials a sign-in issued, kept between requests and across restarts, written as the
+/// TypeScript client's `Session` is, so either reads what the other kept.
+///
+/// `refresh_token` lives for about a year and is kept as securely as the platform allows;
+/// `session_token` lives for hours and is what every request carries as `Authorization: Bearer`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub user_id: String,
+    pub refresh_token: String,
+    pub session_token: String,
+    /// RFC 3339, by the deployment's clock.
+    pub session_token_expires: String,
+    /// The deployment requires a second factor this account has not added. Until it adds one,
+    /// the session can do nothing but add one or sign out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub two_factor_enrollment_required: bool,
+    /// The deployment requires a verified email address and this account's is not verified.
+    /// Until it is, the session can do nothing but verify, change, or resend it, or sign out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub email_verification_required: bool,
+}
+
+impl Session {
+    /// Whether the session token expires within `within_ms` of `now_ms`, both by the
+    /// deployment's clock. A time that cannot be read is taken as expired.
+    pub fn expires_soon(&self, within_ms: i64, now_ms: i64) -> bool {
+        match chrono::DateTime::parse_from_rfc3339(&self.session_token_expires) {
+            Ok(expires) => expires.timestamp_millis() - now_ms <= within_ms,
+            Err(_) => true,
+        }
+    }
+}
+
+/// Where a deployment's session is kept: the system's keyring in an app, web storage in a
+/// browser tab.
+pub trait SessionStore {
+    fn load(&self) -> Option<Session>;
+    fn save(&self, session: &Session);
+    fn clear(&self);
+}
+
+#[derive(Default)]
+pub struct MemorySessionStore(RefCell<Option<Session>>);
+
+impl SessionStore for MemorySessionStore {
+    fn load(&self) -> Option<Session> {
+        self.0.borrow().clone()
+    }
+
+    fn save(&self, session: &Session) {
+        *self.0.borrow_mut() = Some(session.clone());
+    }
+
+    fn clear(&self) {
+        *self.0.borrow_mut() = None;
+    }
+}

@@ -1,0 +1,442 @@
+use super::*;
+use futures::FutureExt;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+const ORIGIN: &str = "https://chat.example.org";
+
+/// Answers each request by `respond`, after yielding once, so requests sent together are in
+/// flight together as they are on a network.
+struct Script {
+    respond: Box<dyn Fn(&Request) -> Response>,
+    sent: RefCell<Vec<Request>>,
+}
+
+struct ScriptedTransport(Rc<Script>);
+
+impl Transport for ScriptedTransport {
+    fn send(&self, request: Request) -> LocalBoxFuture<'static, Result<Response, Unanswered>> {
+        let script = Rc::clone(&self.0);
+        async move {
+            yield_once().await;
+            let response = (script.respond)(&request);
+            script.sent.borrow_mut().push(request);
+            Ok(response)
+        }
+        .boxed_local()
+    }
+}
+
+async fn yield_once() {
+    let mut yielded = false;
+    futures::future::poll_fn(|cx| {
+        if yielded {
+            std::task::Poll::Ready(())
+        } else {
+            yielded = true;
+            cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
+/// Sleeps not at all, noting each wait; its clock stands at `now`.
+#[derive(Default)]
+struct TestRuntime {
+    now: Cell<i64>,
+    slept: RefCell<Vec<Duration>>,
+}
+
+impl Runtime for TestRuntime {
+    fn sleep(&self, duration: Duration) -> LocalBoxFuture<'static, ()> {
+        self.slept.borrow_mut().push(duration);
+        futures::future::ready(()).boxed_local()
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.now.get()
+    }
+
+    fn random(&self) -> f64 {
+        0.5
+    }
+}
+
+/// Answers at once with the nonce it holds.
+struct Solved(Option<u64>);
+
+impl PuzzleSolver for Solved {
+    fn solve(&self, _: Vec<u8>, _: u8) -> LocalBoxFuture<'static, Option<u64>> {
+        futures::future::ready(self.0).boxed_local()
+    }
+}
+
+fn json(status: u16, body: serde_json::Value) -> Response {
+    Response {
+        status,
+        headers: vec![("content-type".into(), "application/json".into())],
+        body: serde_json::to_vec(&body).unwrap(),
+    }
+}
+
+fn problem(status: u16, code: &str) -> Response {
+    json(
+        status,
+        serde_json::json!({ "code": code, "status": status, "title": "refused" }),
+    )
+}
+
+fn session(token: &str, expires: &str) -> Session {
+    Session {
+        user_id: "0190f0a0-0000-7000-8000-000000000001".into(),
+        refresh_token: "refresh".into(),
+        session_token: token.into(),
+        session_token_expires: expires.into(),
+        two_factor_enrollment_required: false,
+        email_verification_required: false,
+    }
+}
+
+struct Harness {
+    client: Client,
+    script: Rc<Script>,
+    runtime: Rc<TestRuntime>,
+}
+
+fn harness(
+    held: Option<Session>,
+    solver: Rc<dyn PuzzleSolver>,
+    respond: impl Fn(&Request) -> Response + 'static,
+) -> Harness {
+    let script = Rc::new(Script {
+        respond: Box::new(respond),
+        sent: RefCell::default(),
+    });
+    let runtime = Rc::new(TestRuntime::default());
+    runtime.now.set(1_800_000_000_000);
+    let sessions = MemorySessionStore::default();
+    if let Some(held) = &held {
+        sessions.save(held);
+    }
+    let client = Client::new(ClientOptions {
+        base_url: ORIGIN.into(),
+        loopback_plain_text: false,
+        transport: Rc::new(ScriptedTransport(Rc::clone(&script))),
+        runtime: Rc::clone(&runtime) as Rc<dyn Runtime>,
+        sessions: Box::new(sessions),
+        devices: Box::new(MemoryDeviceCredentialStore::default()),
+        clock: None,
+        solver,
+    })
+    .unwrap();
+    Harness {
+        client,
+        script,
+        runtime,
+    }
+}
+
+fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
+    request
+        .headers
+        .iter()
+        .find(|(held, _)| held == name)
+        .map(|(_, value)| value.as_str())
+}
+
+fn path(request: &Request) -> &str {
+    request.url.strip_prefix(ORIGIN).unwrap()
+}
+
+const LATER: &str = "2030-01-01T00:00:00Z";
+
+fn me() -> aspen_client_api::Call<serde_json::Value> {
+    aspen_client_api::Call::new(
+        Method::Get,
+        "me",
+        "/api/v1/users/@me".into(),
+        vec![],
+        vec![],
+        None,
+        |_, body| serde_json::from_slice(body),
+    )
+}
+
+#[test]
+fn a_plain_address_is_refused_but_where_loopback_is_allowed() {
+    let parse = |text: &str| url::Url::parse(text).unwrap();
+    assert!(securely_reached(&parse("https://chat.example.org"), false));
+    assert!(!securely_reached(&parse("http://chat.example.org"), true));
+    assert!(!securely_reached(&parse("http://localhost:8000"), false));
+    assert!(securely_reached(&parse("http://localhost:8000"), true));
+    assert!(securely_reached(&parse("http://a.localhost"), true));
+    assert!(securely_reached(&parse("http://127.0.0.9"), true));
+    assert!(securely_reached(&parse("http://[::1]:8000"), true));
+    assert!(!securely_reached(&parse("http://[::2]"), true));
+    assert!(!securely_reached(&parse("ftp://localhost"), true));
+}
+
+#[test]
+fn a_problem_keeps_a_code_this_build_lacks() {
+    let read = Problem::read(&problem(400, "somethingNewer").body).unwrap();
+    assert_eq!(read.code, Code::Unknown("somethingNewer".into()));
+    let read = Problem::read(&problem(404, "notFound").body).unwrap();
+    assert!(read.code.is(aspen_client_api::ProblemCode::NotFound));
+    assert!(Problem::read(b"<html>bad gateway</html>").is_none());
+    assert!(Problem::read(br#"{"code": "notFound"}"#).is_none());
+}
+
+#[test]
+fn a_session_without_a_readable_expiry_is_refreshed() {
+    let now = 1_800_000_000_000;
+    assert!(session("t", "not a time").expires_soon(60_000, now));
+    assert!(!session("t", LATER).expires_soon(60_000, now));
+    // 2027-01-15T08:00:00Z is 1_800_000_000_000 ms.
+    assert!(session("t", "2027-01-15T08:00:59Z").expires_soon(60_000, now));
+    assert!(!session("t", "2027-01-15T08:01:01Z").expires_soon(60_000, now));
+}
+
+#[test]
+fn every_request_names_the_languages_shown() {
+    let h = harness(Some(session("old", LATER)), Rc::new(Solved(None)), |_| {
+        json(200, serde_json::json!({}))
+    });
+    futures::executor::block_on(h.client.call(me())).unwrap();
+    let sent = h.script.sent.borrow();
+    assert_eq!(header(&sent[0], "accept-language"), Some("en"));
+    assert_eq!(header(&sent[0], "authorization"), Some("Bearer old"));
+}
+
+#[test]
+fn requests_refused_together_refresh_once_and_are_sent_again() {
+    let refreshes = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&refreshes);
+    let h = harness(
+        Some(session("old", LATER)),
+        Rc::new(Solved(None)),
+        move |request| match path(request) {
+            "/api/v1/auth/token-refresh" => {
+                counted.set(counted.get() + 1);
+                json(
+                    200,
+                    serde_json::json!({ "sessionToken": "new", "sessionTokenExpires": LATER }),
+                )
+            }
+            _ if header(request, "authorization") == Some("Bearer new") => {
+                json(200, serde_json::json!({ "ok": true }))
+            }
+            _ => problem(401, "unauthorized"),
+        },
+    );
+    let (first, second) = futures::executor::block_on(futures::future::join(
+        h.client.call(me()),
+        h.client.call(me()),
+    ));
+    assert_eq!(first.unwrap()["ok"], true);
+    assert_eq!(second.unwrap()["ok"], true);
+    assert_eq!(refreshes.get(), 1);
+    assert_eq!(h.client.session().unwrap().session_token, "new");
+}
+
+#[test]
+fn a_refused_refresh_token_signs_out() {
+    let h = harness(Some(session("old", LATER)), Rc::new(Solved(None)), |_| {
+        problem(401, "unauthorized")
+    });
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let noted = Rc::clone(&heard);
+    let _subscription = h
+        .client
+        .subscribe(Rc::new(move |session: Option<&Session>| {
+            noted.borrow_mut().push(session.is_some());
+        }));
+    let answer = futures::executor::block_on(h.client.call(me()));
+    assert!(
+        answer
+            .unwrap_err()
+            .is(aspen_client_api::ProblemCode::Unauthorized)
+    );
+    assert_eq!(h.client.session(), None);
+    assert_eq!(*heard.borrow(), vec![false]);
+}
+
+#[test]
+fn a_token_about_to_expire_is_refreshed_before_it_is_sent() {
+    let h = harness(
+        Some(session("old", "2027-01-15T08:00:30Z")),
+        Rc::new(Solved(None)),
+        |request| match path(request) {
+            "/api/v1/auth/token-refresh" => json(
+                200,
+                serde_json::json!({ "sessionToken": "new", "sessionTokenExpires": LATER }),
+            ),
+            _ => json(200, serde_json::json!({})),
+        },
+    );
+    futures::executor::block_on(h.client.call(me())).unwrap();
+    let sent = h.script.sent.borrow();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(header(&sent[1], "authorization"), Some("Bearer new"));
+}
+
+#[test]
+fn a_read_refused_for_going_too_fast_waits_once_and_a_write_does_not() {
+    let tries = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&tries);
+    let h = harness(
+        Some(session("t", LATER)),
+        Rc::new(Solved(None)),
+        move |_| {
+            counted.set(counted.get() + 1);
+            let mut refused = problem(429, "rateLimited");
+            refused.headers.push(("Retry-After".into(), "2".into()));
+            refused
+        },
+    );
+    let read = futures::executor::block_on(h.client.call(me()));
+    assert_eq!(read.unwrap_err().problem().unwrap().status, 429);
+    assert_eq!(tries.get(), 2);
+    assert_eq!(*h.runtime.slept.borrow(), vec![Duration::from_secs(2)]);
+
+    let mut write = me();
+    write.method = Method::Post;
+    let _ = futures::executor::block_on(h.client.call(write));
+    assert_eq!(tries.get(), 3);
+}
+
+#[test]
+fn a_requirement_the_deployment_names_flags_the_session() {
+    let h = harness(Some(session("t", LATER)), Rc::new(Solved(None)), |_| {
+        problem(403, "twoFactorEnrollmentRequired")
+    });
+    let _ = futures::executor::block_on(h.client.call(me()));
+    assert!(h.client.session().unwrap().two_factor_enrollment_required);
+    h.client.mark_enrolled();
+    assert!(!h.client.session().unwrap().two_factor_enrollment_required);
+}
+
+/// A deployment that asks for a device credential, gives `bits`-bit challenges, and refuses
+/// the first `stale` solutions as expired.
+fn device_deployment(bits: i64, stale: u32) -> impl Fn(&Request) -> Response {
+    let refused = Cell::new(0);
+    move |request| match path(request) {
+        "/api/v1/auth/device-challenges" => json(
+            201,
+            serde_json::json!({ "challenge": "AAEC", "difficulty": bits, "expiresAt": LATER }),
+        ),
+        "/api/v1/auth/device-credentials" if refused.get() < stale => {
+            refused.set(refused.get() + 1);
+            problem(400, "deviceChallengeInvalid")
+        }
+        "/api/v1/auth/device-credentials" => json(
+            201,
+            serde_json::json!({ "credential": "device", "expiresAt": LATER }),
+        ),
+        _ if header(request, DEVICE_HEADER) == Some("device") => {
+            let mut answer = json(200, serde_json::json!({ "ok": true }));
+            answer
+                .headers
+                .push(("Aspen-Device-Credential".into(), "renewed".into()));
+            answer
+        }
+        _ => problem(401, "deviceCredentialRequired"),
+    }
+}
+
+#[test]
+fn requests_without_a_session_earn_one_credential_together() {
+    let h = harness(None, Rc::new(Solved(Some(7))), device_deployment(8, 1));
+    let (first, second) = futures::executor::block_on(futures::future::join(
+        h.client.call(me()),
+        h.client.call(me()),
+    ));
+    assert_eq!(first.unwrap()["ok"], true);
+    assert_eq!(second.unwrap()["ok"], true);
+    let sent = h.script.sent.borrow();
+    let challenges = sent
+        .iter()
+        .filter(|request| path(request) == "/api/v1/auth/device-challenges")
+        .count();
+    // One earning for both, which asked again after its first solution came too late.
+    assert_eq!(challenges, 2);
+    let redeemed = sent
+        .iter()
+        .rfind(|request| path(request) == "/api/v1/auth/device-credentials")
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(redeemed.body.as_ref().unwrap()).unwrap();
+    assert_eq!(body, serde_json::json!({ "challenge": "AAEC", "nonce": 7 }));
+    let before = sent.len();
+    drop(sent);
+    // The renewal an answer carried is what the next request presents.
+    let _ = futures::executor::block_on(h.client.call(me()));
+    let sent = h.script.sent.borrow();
+    assert_eq!(header(&sent[before], DEVICE_HEADER), Some("renewed"));
+}
+
+#[test]
+fn a_puzzle_too_hard_or_too_slow_is_refused() {
+    let h = harness(None, Rc::new(Solved(Some(1))), device_deployment(29, 0));
+    let refused = futures::executor::block_on(h.client.call(me())).unwrap_err();
+    assert_eq!(
+        refused,
+        Error::PuzzleRefused {
+            server: ORIGIN.into(),
+            refusal: PuzzleRefusal::TooHard { bits: 29 },
+        }
+    );
+
+    struct Never;
+    impl PuzzleSolver for Never {
+        fn solve(&self, _: Vec<u8>, _: u8) -> LocalBoxFuture<'static, Option<u64>> {
+            futures::future::pending().boxed_local()
+        }
+    }
+    let h = harness(None, Rc::new(Never), device_deployment(8, 0));
+    let refused = futures::executor::block_on(h.client.call(me())).unwrap_err();
+    assert!(matches!(
+        refused,
+        Error::PuzzleRefused {
+            refusal: PuzzleRefusal::TooSlow,
+            ..
+        }
+    ));
+    assert_eq!(*h.runtime.slept.borrow(), vec![PUZZLE_TIME_LIMIT]);
+}
+
+#[test]
+fn the_sliced_solver_finds_what_the_server_checks() {
+    let runtime: Rc<dyn Runtime> = Rc::new(TestRuntime::default());
+    let nonce = futures::executor::block_on(SlicedSolver(runtime).solve(b"c".to_vec(), 12));
+    assert_eq!(nonce, Some(aspen_limits::puzzle::solve(b"c", 12)));
+    let nonce = futures::executor::block_on(ThreadSolver.solve(b"c".to_vec(), 12));
+    assert_eq!(nonce, Some(aspen_limits::puzzle::solve(b"c", 12)));
+}
+
+#[test]
+fn a_stored_clock_offset_is_trusted_within_thirty_days() {
+    let store = MemoryClockOffsetStore::default();
+    store.save(CLOCK_OFFSET_MAX_MS + 1);
+    let clock = ServerClock::new(Some(Box::new(store)));
+    assert_eq!(clock.offset_ms(), 0);
+    assert!(!clock.restored());
+
+    let store = MemoryClockOffsetStore::default();
+    store.save(-5_000);
+    let clock = ServerClock::new(Some(Box::new(store)));
+    assert_eq!(clock.offset_ms(), -5_000);
+    assert!(clock.restored() && !clock.heard());
+    clock.note(Some("2027-01-15T08:00:10Z"), 1_800_000_000_000);
+    assert_eq!(clock.offset_ms(), 10_000);
+    assert!(clock.heard() && !clock.restored());
+    clock.note(Some("yesterday"), 1_800_000_000_000);
+    assert_eq!(clock.offset_ms(), 0);
+}
+
+#[test]
+fn a_stored_session_reads_as_the_typescript_client_wrote_it() {
+    let written = r#"{"userId":"u","refreshToken":"r","sessionToken":"s","sessionTokenExpires":"2030-01-01T00:00:00Z","twoFactorEnrollmentRequired":true}"#;
+    let read: Session = serde_json::from_str(written).unwrap();
+    assert!(read.two_factor_enrollment_required && !read.email_verification_required);
+    assert_eq!(serde_json::to_string(&read).unwrap(), written);
+}

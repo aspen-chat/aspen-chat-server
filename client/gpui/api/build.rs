@@ -112,8 +112,7 @@ fn scan(dir: &Path, module: &[String], is_root: bool, found: &mut BTreeMap<Strin
             file_module.push(stem.to_owned());
         }
         let source = std::fs::read_to_string(&path).unwrap();
-        let file = syn::parse_file(&source)
-            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let file = syn::parse_file(&source).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         items(&file.items, &file_module, found);
     }
 }
@@ -143,14 +142,14 @@ fn items(list: &[syn::Item], module: &[String], found: &mut BTreeMap<String, Str
                         note(found, ident.to_string());
                     }
                 } else if name.as_deref() == Some("bitflags") {
-                    // `pub struct Name: u64 { … }` inside `bitflags!`.
-                    let tokens = m.mac.tokens.to_string();
-                    let mut words = tokens.split_whitespace();
-                    while let Some(word) = words.next() {
-                        if word == "struct" {
-                            if let Some(n) = words.next() {
-                                note(found, n.trim_end_matches(':').to_owned());
-                            }
+                    // `pub struct Name: u64 { … }` inside `bitflags!`: the identifier after `struct`.
+                    let mut tokens = m.mac.tokens.clone().into_iter();
+                    while let Some(token) = tokens.next() {
+                        if let proc_macro2::TokenTree::Ident(word) = &token
+                            && word == "struct"
+                            && let Some(proc_macro2::TokenTree::Ident(name)) = tokens.next()
+                        {
+                            note(found, name.to_string());
                         }
                     }
                 }
@@ -160,7 +159,10 @@ fn items(list: &[syn::Item], module: &[String], found: &mut BTreeMap<String, Str
     }
 }
 
-fn generate_types(schemas: &serde_json::Map<String, Value>, replaced: &BTreeMap<String, String>) -> TokenStream {
+fn generate_types(
+    schemas: &serde_json::Map<String, Value>,
+    replaced: &BTreeMap<String, String>,
+) -> TokenStream {
     let text = serde_json::to_string(schemas)
         .unwrap()
         .replace("#/components/schemas/", "#/definitions/");
@@ -173,8 +175,12 @@ fn generate_types(schemas: &serde_json::Map<String, Value>, replaced: &BTreeMap<
         settings.with_replacement(name, path, std::iter::empty());
     }
     let mut space = typify::TypeSpace::new(&settings);
-    space.add_root_schema(root).expect("typify takes the component schemas");
-    space.to_stream().expect("typify writes the component schemas")
+    space
+        .add_root_schema(root)
+        .expect("typify takes the component schemas");
+    space
+        .to_stream()
+        .expect("typify writes the component schemas")
 }
 
 /// The Rust type a parameter's or body's schema names.
@@ -247,7 +253,9 @@ fn type_name(name: &str) -> String {
 
 fn generate_operations(document: &Value, schemas: &serde_json::Map<String, Value>) -> TokenStream {
     let mut out = TokenStream::new();
-    let paths = document["paths"].as_object().expect("openapi.yaml has paths");
+    let paths = document["paths"]
+        .as_object()
+        .expect("openapi.yaml has paths");
     for (path, item) in paths {
         for method in ["get", "post", "put", "patch", "delete"] {
             let Some(operation) = item.get(method) else {
@@ -259,7 +267,12 @@ fn generate_operations(document: &Value, schemas: &serde_json::Map<String, Value
     out
 }
 
-fn operation_fn(path: &str, method: &str, operation: &Value, schemas: &serde_json::Map<String, Value>) -> TokenStream {
+fn operation_fn(
+    path: &str,
+    method: &str,
+    operation: &Value,
+    schemas: &serde_json::Map<String, Value>,
+) -> TokenStream {
     let id = operation["operationId"]
         .as_str()
         .unwrap_or_else(|| panic!("{method} {path} has no operationId"));
@@ -301,7 +314,8 @@ fn operation_fn(path: &str, method: &str, operation: &Value, schemas: &serde_jso
                 ));
             }
             "query" => {
-                let is_array = parameter["schema"].get("type").and_then(Value::as_str) == Some("array");
+                let is_array =
+                    parameter["schema"].get("type").and_then(Value::as_str) == Some("array");
                 let push = if is_array {
                     // `style: form, explode: false`: one parameter, comma separated.
                     quote!(if let Some(values) = &self.#field {
@@ -318,7 +332,8 @@ fn operation_fn(path: &str, method: &str, operation: &Value, schemas: &serde_jso
                 if required && !is_array {
                     query_fields.push(quote!(#[doc = #field_doc] pub #field: #ty));
                 } else {
-                    query_fields.push(quote!(#[doc = #field_doc] pub #field: ::std::option::Option<#ty>));
+                    query_fields
+                        .push(quote!(#[doc = #field_doc] pub #field: ::std::option::Option<#ty>));
                 }
             }
             "header" => {
@@ -386,7 +401,9 @@ fn operation_fn(path: &str, method: &str, operation: &Value, schemas: &serde_jso
     let responses = operation["responses"].as_object().unwrap();
     let mut answers: Vec<(u16, Option<TokenStream>)> = Vec::new();
     for (status, response) in responses {
-        let Ok(code) = status.parse::<u16>() else { continue };
+        let Ok(code) = status.parse::<u16>() else {
+            continue;
+        };
         if !(200..300).contains(&code) {
             continue;
         }
@@ -401,7 +418,10 @@ fn operation_fn(path: &str, method: &str, operation: &Value, schemas: &serde_jso
         .filter_map(|(_, t)| t.as_ref().map(ToString::to_string))
         .collect();
     let (answer, decode) = match distinct.len() {
-        0 => (quote!(()), quote!(|_status, _body| ::std::result::Result::Ok(()))),
+        0 => (
+            quote!(()),
+            quote!(|_status, _body| ::std::result::Result::Ok(())),
+        ),
         1 => {
             let ty = answers.iter().find_map(|(_, t)| t.clone()).unwrap();
             let empty: Vec<u16> = answers

@@ -11,7 +11,6 @@ aspen_wire = { path = "../../../server/wire" }
 chrono = { version = "0.4", features = ["serde"] }
 # `Option` fields that may be absent but not null, as typify writes them (Oxide, Apache-2.0).
 json-serde = "1.1"
-regress = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1.16.0", features = ["serde"] }

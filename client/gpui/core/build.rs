@@ -27,7 +27,10 @@ fn main() {
         .collect();
     tags.sort();
     for tag in &tags {
-        println!("cargo::rerun-if-changed={}", locales.join(format!("{tag}.json")).display());
+        println!(
+            "cargo::rerun-if-changed={}",
+            locales.join(format!("{tag}.json")).display()
+        );
     }
     assert!(
         tags.iter().any(|t| t == "en"),
@@ -43,10 +46,16 @@ fn main() {
          pub(crate) static CATALOGUES: &[(&str, &str)] = &["
     )
     .unwrap();
-    let ordered = std::iter::once("en").chain(tags.iter().map(String::as_str).filter(|t| *t != "en"));
+    let ordered =
+        std::iter::once("en").chain(tags.iter().map(String::as_str).filter(|t| *t != "en"));
     for tag in ordered {
         let path = locales.join(format!("{tag}.json"));
-        writeln!(out, "    ({tag:?}, include_str!({:?})),", path.display().to_string()).unwrap();
+        writeln!(
+            out,
+            "    ({tag:?}, include_str!({:?})),",
+            path.display().to_string()
+        )
+        .unwrap();
     }
     writeln!(out, "];\n").unwrap();
 
@@ -168,7 +177,8 @@ fn snake(name: &str) -> String {
     let chars: Vec<char> = name.chars().collect();
     for (i, &c) in chars.iter().enumerate() {
         if c.is_ascii_uppercase() {
-            let after_lower = i > 0 && (chars[i - 1].is_ascii_lowercase() || chars[i - 1].is_ascii_digit());
+            let after_lower =
+                i > 0 && (chars[i - 1].is_ascii_lowercase() || chars[i - 1].is_ascii_digit());
             let before_lower = chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase());
             let after_upper = i > 0 && chars[i - 1].is_ascii_uppercase();
             if after_lower || (after_upper && before_lower) {
@@ -189,11 +199,11 @@ fn snake(name: &str) -> String {
 
 fn ident(name: &str) -> String {
     const KEYWORDS: &[&str] = &[
-        "as", "async", "await", "box", "break", "const", "continue", "crate", "dyn", "else", "enum",
-        "extern", "false", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "match", "mod",
-        "move", "mut", "pub", "ref", "return", "static", "struct", "super", "trait", "true", "try",
-        "type", "unsafe", "use", "where", "while", "yield", "abstract", "become", "do", "final",
-        "macro", "override", "priv", "typeof", "unsized", "virtual",
+        "as", "async", "await", "box", "break", "const", "continue", "crate", "dyn", "else",
+        "enum", "extern", "false", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "match",
+        "mod", "move", "mut", "pub", "ref", "return", "static", "struct", "super", "trait", "true",
+        "try", "type", "unsafe", "use", "where", "while", "yield", "abstract", "become", "do",
+        "final", "macro", "override", "priv", "typeof", "unsized", "virtual",
     ];
     if name == "self" || name == "Self" {
         format!("{name}_")

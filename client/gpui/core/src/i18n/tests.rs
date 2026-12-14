@@ -26,15 +26,26 @@ fn ours(text: &str) -> String {
 
 #[test]
 fn pseudo_locales_pass_the_vectors_the_server_and_typescript_client_pass() {
-    let vectors: Vectors =
-        serde_json::from_str(include_str!("../../../../../spec/pseudo_locale_vectors.json"))
-            .unwrap();
+    let vectors: Vectors = serde_json::from_str(include_str!(
+        "../../../../../spec/pseudo_locale_vectors.json"
+    ))
+    .unwrap();
     assert!(!vectors.accented.is_empty() && !vectors.mirrored.is_empty());
     for case in &vectors.accented {
-        assert_eq!(accented(&ours(&case.input)), ours(&case.output), "{}", case.input);
+        assert_eq!(
+            accented(&ours(&case.input)),
+            ours(&case.output),
+            "{}",
+            case.input
+        );
     }
     for case in &vectors.mirrored {
-        assert_eq!(mirrored(&ours(&case.input)), ours(&case.output), "{}", case.input);
+        assert_eq!(
+            mirrored(&ours(&case.input)),
+            ours(&case.output),
+            "{}",
+            case.input
+        );
     }
 }
 
@@ -62,8 +73,14 @@ fn parses_quoting_as_intl_messageformat_does() {
     };
     assert_eq!(text("it''s"), vec![Part::Text("it's".into())]);
     assert_eq!(text("don't"), vec![Part::Text("don't".into())]);
-    assert_eq!(text("'{name}' is literal"), vec![Part::Text("{name} is literal".into())]);
-    assert_eq!(text("<token> stays"), vec![Part::Text("<token> stays".into())]);
+    assert_eq!(
+        text("'{name}' is literal"),
+        vec![Part::Text("{name} is literal".into())]
+    );
+    assert_eq!(
+        text("<token> stays"),
+        vec![Part::Text("<token> stays".into())]
+    );
     assert!(icu::parse("{unclosed").is_err());
     assert!(icu::parse("{n, plural, one {x}}").is_err(), "no other form");
 }
@@ -78,7 +95,10 @@ fn formats_plurals_numbers_and_arguments() {
         current()
             .write(
                 &parsed.elements,
-                &[("count", Value::Number(count)), ("name", Value::text("Ada"))],
+                &[
+                    ("count", Value::Number(count)),
+                    ("name", Value::text("Ada")),
+                ],
                 None,
                 true,
                 &mut out,
@@ -98,7 +118,13 @@ fn slots_are_left_for_the_caller() {
     let parsed = icu::parse("{who} reacted").unwrap();
     let mut out = Vec::new();
     current()
-        .write(&parsed.elements, &[("who", Value::Slot)], None, true, &mut out)
+        .write(
+            &parsed.elements,
+            &[("who", Value::Slot)],
+            None,
+            true,
+            &mut out,
+        )
         .unwrap();
     assert_eq!(
         out,
