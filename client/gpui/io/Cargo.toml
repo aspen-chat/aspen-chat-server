@@ -19,7 +19,7 @@ chacha20poly1305 = { version = "0.10.1", features = ["std"] }
 directories = "6"
 fastrand = "2"
 keyring-core = "1.1"
-reqwest = { version = "0.13.2", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "system-proxy"] }
+reqwest = { version = "0.13.2", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "system-proxy", "stream"] }
 # The provider reqwest's `rustls` uses, so the event stream trusts what requests do.
 rustls = { version = "0.23.26", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
 rustls-platform-verifier = "0.6.2"
@@ -64,6 +64,11 @@ web-sys = { version = "0.3", features = [
     "Storage",
     "WebSocket",
     "Window",
+    "XmlHttpRequest",
+    "XmlHttpRequestUpload",
+    "ProgressEvent",
+    "Event",
+    "EventTarget",
 ] }
 
 [dev-dependencies]

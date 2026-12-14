@@ -1,7 +1,8 @@
 use crate::MAX_ANSWER_BYTES;
 use aspen_client_core::net::stream::{Connected, Connector, Incoming, Outgoing};
 use aspen_client_core::net::{
-    Enough, MediaRead, MediaReader, Request, Response, Runtime, Transport, Unanswered,
+    Enough, FileBody, FilePut, MediaRead, MediaReader, Request, Response, Runtime, Transport,
+    Unanswered,
 };
 use futures::channel::{mpsc, oneshot};
 use futures::future::LocalBoxFuture;
@@ -116,6 +117,80 @@ impl Transport for Io {
     fn send(&self, request: Request) -> LocalBoxFuture<'static, Result<Response, Unanswered>> {
         async move { fetch(request).await.map_err(|cause| Unanswered { cause }) }.boxed_local()
     }
+
+    fn put_file(&self, put: FilePut) -> LocalBoxFuture<'static, Result<u16, Unanswered>> {
+        async move { put_file(put).await.map_err(|cause| Unanswered { cause }) }.boxed_local()
+    }
+}
+
+/// An upload under way; dropping it stops the upload.
+struct Uploading {
+    request: web_sys::XmlHttpRequest,
+    /// The handlers the request calls, kept as long as it may call them.
+    _handlers: Vec<Closure<dyn FnMut(web_sys::ProgressEvent)>>,
+}
+
+impl Drop for Uploading {
+    fn drop(&mut self) {
+        if self.request.ready_state() != web_sys::XmlHttpRequest::DONE {
+            let _ = self.request.abort();
+        }
+    }
+}
+
+/// `PUT`s a file with `XMLHttpRequest`, which, unlike `fetch`, says how much of a request's body
+/// has gone. It carries no credentials: the URL is signed for the upload.
+async fn put_file(put: FilePut) -> Result<u16, String> {
+    let FilePut {
+        url,
+        content_type,
+        body,
+        byte_size: _,
+        progress,
+    } = put;
+    let FileBody::Bytes(bytes) = body;
+    let request = web_sys::XmlHttpRequest::new().map_err(said)?;
+    request.open("PUT", &url).map_err(said)?;
+    request
+        .set_request_header("content-type", &content_type)
+        .map_err(said)?;
+    let (ended, ending) = oneshot::channel::<Result<(), String>>();
+    let ended = Rc::new(RefCell::new(Some(ended)));
+    let end = move |result: Result<(), String>| {
+        let ended = ended.clone();
+        move |_: web_sys::ProgressEvent| {
+            if let Some(ended) = ended.borrow_mut().take() {
+                let _ = ended.send(result.clone());
+            }
+        }
+    };
+    let progress = Rc::new(RefCell::new(progress));
+    let on_progress =
+        Closure::<dyn FnMut(web_sys::ProgressEvent)>::new(move |event: web_sys::ProgressEvent| {
+            (progress.borrow_mut())(event.loaded() as u64);
+        });
+    let on_load = Closure::<dyn FnMut(web_sys::ProgressEvent)>::new(end(Ok(())));
+    let on_error = Closure::<dyn FnMut(web_sys::ProgressEvent)>::new(end(Err(
+        "the upload could not reach storage".to_owned(),
+    )));
+    let upload = request.upload().map_err(said)?;
+    upload.set_onprogress(Some(on_progress.as_ref().unchecked_ref()));
+    request.set_onload(Some(on_load.as_ref().unchecked_ref()));
+    request.set_onerror(Some(on_error.as_ref().unchecked_ref()));
+    request.set_onabort(Some(on_error.as_ref().unchecked_ref()));
+    let uploading = Uploading {
+        request,
+        _handlers: vec![on_progress, on_load, on_error],
+    };
+    let body = Uint8Array::from(&bytes[..]);
+    uploading
+        .request
+        .send_with_opt_buffer_source(Some(&body))
+        .map_err(said)?;
+    ending
+        .await
+        .map_err(|_| "the upload was dropped".to_owned())??;
+    Ok(uploading.request.status().map_err(said)?)
 }
 
 async fn fetch(request: Request) -> Result<Response, String> {

@@ -1,7 +1,8 @@
 use crate::MAX_ANSWER_BYTES;
 use aspen_client_core::net::stream::{Connected, Connector, Incoming, Outgoing};
 use aspen_client_core::net::{
-    Enough, MediaRead, MediaReader, Request, Response, Runtime, Transport, Unanswered,
+    Enough, FileBody, FilePut, MediaRead, MediaReader, Request, Response, Runtime, Transport,
+    Unanswered,
 };
 use futures::channel::{mpsc, oneshot};
 use futures::future::LocalBoxFuture;
@@ -17,6 +18,9 @@ const MAX_FRAME_BYTES: usize = 4 << 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long an answer may stall between reads before the request fails as unanswered.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
+/// How much of a file is read and handed to the connection at a time as it is uploaded, and so
+/// how finely its progress is told.
+const UPLOAD_CHUNK_BYTES: usize = 256 << 10;
 
 /// HTTP, WebSockets, timers, and the clock, on a tokio runtime of two threads. Cloning gives
 /// another handle to the same runtime.
@@ -167,6 +171,98 @@ impl Transport for Io {
             })
         }
         .boxed_local()
+    }
+
+    fn put_file(&self, put: FilePut) -> LocalBoxFuture<'static, Result<u16, Unanswered>> {
+        let FilePut {
+            url,
+            content_type,
+            body,
+            byte_size,
+            mut progress,
+        } = put;
+        let http = self.http.clone();
+        let (counted, mut sent) = mpsc::unbounded::<u64>();
+        let sending = self.run(async move {
+            let mut total = 0u64;
+            let pieces = file_chunks(body).inspect(move |piece| {
+                if let Ok(piece) = piece {
+                    total += piece.len() as u64;
+                    let _ = counted.unbounded_send(total);
+                }
+            });
+            let response = http
+                .put(&url)
+                .header(reqwest::header::CONTENT_TYPE, content_type)
+                // Storage takes a signed upload whole, its length declared, not in chunks.
+                .header(reqwest::header::CONTENT_LENGTH, byte_size)
+                .body(reqwest::Body::wrap_stream(pieces))
+                .send()
+                .await
+                .map_err(|error| Unanswered {
+                    cause: error.to_string(),
+                })?;
+            Ok(response.status().as_u16())
+        });
+        async move {
+            let mut sending = Box::pin(sending);
+            let done = loop {
+                match futures::future::select(sent.next(), sending).await {
+                    futures::future::Either::Left((Some(total), rest)) => {
+                        progress(total);
+                        sending = rest;
+                    }
+                    // Every piece has been read; what is left is storage's answer.
+                    futures::future::Either::Left((None, rest)) => break rest.await,
+                    futures::future::Either::Right((done, _)) => break done,
+                }
+            };
+            done.unwrap_or_else(|| {
+                Err(Unanswered {
+                    cause: "the upload's task ended".into(),
+                })
+            })
+        }
+        .boxed_local()
+    }
+}
+
+/// A file's bytes as pieces to send, read from disk as they are asked for.
+fn file_chunks(
+    body: FileBody,
+) -> futures::stream::BoxStream<'static, Result<Vec<u8>, std::io::Error>> {
+    match body {
+        FileBody::Bytes(bytes) => {
+            let pieces: Vec<Result<Vec<u8>, std::io::Error>> = bytes
+                .chunks(UPLOAD_CHUNK_BYTES)
+                .map(|piece| Ok(piece.to_vec()))
+                .collect();
+            futures::stream::iter(pieces).boxed()
+        }
+        FileBody::Path(path) => futures::stream::unfold(
+            (None::<tokio::fs::File>, Some(path)),
+            |(file, path)| async move {
+                use tokio::io::AsyncReadExt;
+                let mut file = match (file, path) {
+                    (Some(file), _) => file,
+                    (None, Some(path)) => match tokio::fs::File::open(&path).await {
+                        Ok(file) => file,
+                        Err(error) => return Some((Err(error), (None, None))),
+                    },
+                    (None, None) => return None,
+                };
+                let mut piece = vec![0; UPLOAD_CHUNK_BYTES];
+                match file.read(&mut piece).await {
+                    Ok(0) => None,
+                    Ok(read) => {
+                        piece.truncate(read);
+                        Some((Ok(piece), (Some(file), None)))
+                    }
+                    Err(error) => Some((Err(error), (None, None))),
+                }
+            },
+        )
+        .boxed(),
     }
 }
 

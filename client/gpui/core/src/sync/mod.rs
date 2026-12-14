@@ -19,6 +19,7 @@ mod kept;
 mod live;
 mod on_demand;
 mod reads;
+mod uploads;
 
 pub use actions::Edited;
 pub use composing::{MEMBER_SEARCH_PAGE, can_send_held_again};
@@ -31,6 +32,10 @@ pub use reads::{
     ACCESS_RELOAD_SPREAD, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS, MESSAGE_PAGE_SIZE, READ_REPORT,
     Reply, Sent,
 };
+pub use uploads::{
+    FailureCause, LocalFile, MAX_FILE_NAME_CHARS, PictureSize, Upload, UploadKey, UploadState,
+    fitted_file_name,
+};
 
 use crate::net::stream::{EventStream, Ready, StreamHandler, event_stream_url, reconnect_delay};
 use crate::net::{Client, Error, Runtime, Spawn, server_delay};
@@ -40,7 +45,7 @@ use aspen_client_api::operations::{
 };
 use aspen_client_api::{BlockInclude, CommunityInclude, DmInclude};
 use aspen_wire::ephemeral::EphemeralEvent;
-use aspen_wire::held::HeldMessage;
+use aspen_wire::held::{HeldMessage, HeldWaiting, ScheduledStatus};
 use aspen_wire::message_enum::Message;
 use aspen_wire::message_enum::server_event::{MessageEvent, ServerEvent};
 use aspen_wire::{AttachmentId, ChannelId, CommunityId, IconId, MessageId, PollId, UserId};
@@ -127,6 +132,8 @@ struct Inner {
     stream: EventStream,
     listener: RefCell<Option<Rc<dyn SyncListener>>>,
     state: RefCell<State>,
+    /// The session's uploads, which outlast a resync but not `stop`.
+    uploads: RefCell<uploads::Uploads>,
 }
 
 /// A read of a channel's window, which those asking for it while it is on its way share.
@@ -298,6 +305,7 @@ impl Sync {
                 store: RefCell::new(store),
                 listener: RefCell::new(None),
                 state: RefCell::new(State::default()),
+                uploads: RefCell::default(),
             }
         })))
     }
@@ -376,6 +384,7 @@ impl Sync {
         // Its timers and tasks end as it goes, its waiters are released, and its reads are let
         // go, outside the borrow, since what they hold may call back in.
         drop(left);
+        self.stop_uploads();
         self.write(|store| store.clear());
         // Clearing the store asked for whom to watch to be told again, which a stopped sync
         // tells no one.
@@ -638,6 +647,21 @@ impl Sync {
             follows,
             chosen_presence,
         } = read;
+        // The files of the messages the deployment holds for their uploads: an upload a
+        // message waited for when this sync last listened, whose message has since been posted,
+        // cancelled, or dropped, is waited for by nothing.
+        let waited_for: HashSet<AttachmentId> = held
+            .iter()
+            .filter(|held| held.waiting == HeldWaiting::Uploads)
+            .flat_map(|held| held.attachments.iter().copied())
+            .chain(
+                scheduled
+                    .iter()
+                    .flat_map(|scheduled| &scheduled.data)
+                    .filter(|scheduled| scheduled.status == ScheduledStatus::Uploading)
+                    .flat_map(|scheduled| scheduled.attachments.iter().copied()),
+            )
+            .collect();
         self.write(|store| {
             store.batch(|store| {
                 let mut channel_mutes = communities
@@ -707,6 +731,7 @@ impl Sync {
                 store.replace_collapsed(&collapsed);
             })
         });
+        self.retain_uploads(&waited_for);
     }
 
     /// Bootstraps again later when what failed passes: no answer, or the deployment busy,
@@ -925,6 +950,26 @@ impl Sync {
             }
             _ => Vec::new(),
         };
+        // Cancelled from another device while this one was still sending its files: nothing
+        // waits for them now. One this device cancelled has its files kept or let go by whoever
+        // asked.
+        let files_let_go = match &event {
+            ServerEvent::HeldMessageCancelled { held, .. } if !self.cancelled_by_me(*held) => {
+                let store = self.0.store.borrow();
+                store
+                    .held_message(*held)
+                    .map(|entry| entry.message.attachments.clone())
+                    .or_else(|| {
+                        store
+                            .scheduled_message(*held)
+                            .map(|scheduled| scheduled.attachments.clone())
+                    })
+            }
+            _ => None,
+        };
+        if let Some(files) = files_let_go {
+            self.discard_attachment_uploads(&files);
+        }
         if self.names_unknown_plugin(&event) {
             drop(self.load_plugins());
         }

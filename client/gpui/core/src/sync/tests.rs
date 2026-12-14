@@ -1037,9 +1037,10 @@ fn a_message_held_on_sending_is_shown_held() {
         },
         vec![],
     );
-    let sent = h
-        .pool
-        .run_until(h.sync.send_message(channel_id(), "held".into(), None));
+    let sent = h.pool.run_until(
+        h.sync
+            .send_message(channel_id(), "held".into(), Vec::new(), None),
+    );
     assert!(matches!(sent, Ok(Sent::Held(_))));
     let held = h
         .sync
@@ -1292,3 +1293,5 @@ fn a_file_or_icon_gone_is_marked_missing_and_a_failure_is_asked_again() {
         assert_eq!(h.asked(&attachment), if missing { 1 } else { 2 }, "{code}");
     }
 }
+
+mod uploads;
