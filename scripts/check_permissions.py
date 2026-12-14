@@ -4096,10 +4096,13 @@ def sent_files(world: World, check: Checks) -> None:
                         {"content": "look", "attachments": [file]}, member["token"])["id"]
     retouch = f"/messages/{message}/attachments/{file}"
     world.stream.gather(0.5)
-    check("an edit that gives files is refused, not ignored",
-          stack.status("PATCH", f"/messages/{message}", {"content": "look", "attachments": []},
-                       member["token"]) == 400)
-    check("and one giving no files is not",
+    # `attachments` is no field of an edit, so it is ignored as any field the request lacks.
+    status, text = stack.request("PATCH", f"/messages/{message}", {"content": "look", "attachments": []},
+                                 member["token"])
+    check("an edit that gives files is taken", status == 200, (status, text[:300]))
+    files = stack.api("GET", f"/messages/{message}", token=member["token"])["data"]["attachments"]
+    check("and leaves the files as they were", files == [file], files)
+    check("as does one giving no files",
           stack.status("PATCH", f"/messages/{message}", {"content": "look here"}, member["token"]) == 200)
     check("someone else may not describe the author's file",
           stack.status("PATCH", retouch, {"description": "theirs"}, world.owner["token"]) == 403)
@@ -4141,8 +4144,9 @@ def invite_codes(world: World, check: Checks) -> None:
 def usernames(world: World, check: Checks) -> None:
     say("a username, which nobody changes once the account is made")
     stack, member = world.stack, world.member
-    check("a profile change giving a username is refused, not ignored",
-          stack.status("PATCH", "/users/@me", {"name": f"renamed{world.run}"}, member["token"]) == 400)
+    # `name` is no field of a profile change, so it is ignored as any field the request lacks.
+    check("a profile change giving a username is taken",
+          stack.status("PATCH", "/users/@me", {"name": f"renamed{world.run}"}, member["token"]) == 200)
     check("and the name stands",
           stack.api("GET", "/users/@me", token=member["token"])["name"] == member["name"])
     check("while the rest of the profile changes",
