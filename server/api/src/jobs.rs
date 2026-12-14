@@ -14,6 +14,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 /// A background job as the preview lists it: never what it was given.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct JobEntry {

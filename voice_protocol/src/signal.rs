@@ -114,6 +114,7 @@ pub struct Section {
 }
 
 /// Which microphone one audio slot carries from now on; `None` leaves it silent.
+#[crate::sent]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SlotAssignment {
@@ -247,28 +248,33 @@ pub struct FileOffer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferLink {
+    /// The user id of the participant sending.
     pub sender: Uuid,
+    /// The user id of the participant receiving.
     pub receiver: Uuid,
 }
 
 /// Whether this server relays transfers, and how fast. A server that says nothing of it relays
 /// nothing.
+#[crate::sent]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferPolicy {
     /// Every relayed transfer on this server together is held to this many megabits a second;
-    /// absent when this server does not relay transfers, which leaves direct transfers alone.
+    /// `null` when this server does not relay transfers, which leaves direct transfers alone.
     pub relay_mbps: Option<u32>,
 }
 
 /// One ICE server for a transfer's peer connection, as `RTCIceServer` takes it.
+#[crate::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IceServer {
+    /// The server's `stun:` or `turn:` URLs.
     pub urls: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The TURN relay's username for this transfer alone; `null` for a STUN server.
     pub username: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The TURN relay's password for this transfer alone; `null` for a STUN server.
     pub credential: Option<String>,
 }
 
@@ -404,6 +410,7 @@ impl ClientMessage {
 }
 
 /// Frames a voice server sends.
+#[crate::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     tag = "type",
@@ -429,118 +436,162 @@ pub enum ServerMessage {
         /// Every transfer under way in the call, one entry each.
         #[serde(default)]
         links: Vec<TransferLink>,
+        /// Whether this server relays transfers, and how fast.
         #[serde(default)]
         transfers: TransferPolicy,
     },
     /// An offer for one of the client's connections, which it answers with `answer`;
     /// `sections` names what every section of it carries.
     Offer {
+        /// The connection offered.
         connection: ConnectionKind,
+        /// The offer's number on its connection, which the `answer` names.
         revision: u64,
+        /// The offer's SDP.
         sdp: String,
+        /// Every section of the offer, in order.
         sections: Vec<Section>,
     },
     /// What every section of a connection carries, after a `resume`, where no offer is
     /// outstanding to say so.
     Sections {
+        /// The connection described.
         connection: ConnectionKind,
+        /// Every section of the connection, in order.
         sections: Vec<Section>,
     },
     /// A source the client asked to send carries media at the server, and is sent on.
     Sending {
+        /// The source now sent on.
         source: MediaSource,
     },
     /// What a participant sends now, whenever it changes.
     Sources {
+        /// The participant's user id.
         user: Uuid,
+        /// Everything they send now.
         sources: Vec<SourceInfo>,
     },
     /// Whom the client's audio slots carry from now on, those that changed.
     Slots {
+        /// One for each slot that changed.
         assignments: Vec<SlotAssignment>,
     },
+    /// Someone joined the call.
     ParticipantJoined {
+        /// Their user id.
         user: Uuid,
+        /// Whether their microphone is paused.
         muted: bool,
+        /// Whether they receive no audio.
         deafened: bool,
     },
+    /// Someone left the call.
     ParticipantLeft {
+        /// Their user id.
         user: Uuid,
     },
+    /// A participant's mute, deafen, or hold changed, the client's own included.
     ParticipantState {
+        /// Their user id.
         user: Uuid,
+        /// Whether their microphone is paused, by their choice or a moderator's mute.
         muted: bool,
+        /// Whether they receive no audio.
         deafened: bool,
+        /// Whether their call is on hold; false when absent.
         #[serde(default)]
         held: bool,
     },
+    /// Someone started or stopped speaking.
     Speaking {
+        /// Their user id.
         user: Uuid,
+        /// Whether they are speaking now.
         speaking: bool,
     },
     /// The server closed the client's place in the call.
     Kicked {
+        /// Why.
         reason: KickReason,
     },
     /// A file offered to the call, the client's own included.
     FileOffered {
+        /// The offer.
         offer: FileOffer,
     },
     /// An offer no longer stands.
     FileWithdrawn {
+        /// The offer's id.
         offer: Uuid,
+        /// Why it no longer stands.
         reason: OfferEnd,
     },
     /// A transfer begins between the client and `peer`: the sender opens a peer connection
     /// with these ICE servers (only the relay's in `relayOnly`) and a data channel, and the
     /// receiver answers.
     TransferStarting {
+        /// The offer the transfer comes of.
         offer: Uuid,
+        /// The user id of the transfer's other side.
         peer: Uuid,
+        /// Which end the client is.
         role: TransferRole,
+        /// How the transfer travels, as its receiver chose.
         mode: TransferMode,
         /// The file's name and size as offered, which the transfer keeps however long it
         /// outlives the offer.
         name: String,
+        /// The file's size in bytes, as offered.
         size: u64,
+        /// The ICE servers for the transfer's peer connection.
         ice_servers: Vec<IceServer>,
     },
     /// Part of `peer`'s side of the transfer's peer connection.
     TransferSignal {
+        /// The offer the transfer came of.
         offer: Uuid,
+        /// The user id of the transfer's other side.
         peer: Uuid,
+        /// The signal, as the other side's peer connection gave it.
         signal: Value,
     },
     /// The transfer between the client and `peer` ended; the client closes it at once.
     TransferEnded {
+        /// The offer the transfer came of.
         offer: Uuid,
+        /// The user id of the transfer's other side.
         peer: Uuid,
+        /// Why it ended.
         reason: TransferEnd,
     },
     /// To everyone in the call: a transfer between two participants began (`active`) or ended.
     /// Sent once for each transfer, so two between the same people are two starts and two ends.
     TransferLinkChanged {
+        /// Who sends to whom.
         link: TransferLink,
+        /// Whether the transfer began (`true`) or ended.
         active: bool,
     },
     /// What the client may now do in the call, which changed since it joined or since the
     /// last of these. Its sources no longer allowed are already stopped, and its file offers
     /// withdrawn when it may no longer transfer files; it stops sending them.
     GrantsChanged {
+        /// What the client may now do.
         grants: Grants,
     },
     /// A request could not be honoured; the connection stays open unless `fatal`.
     Error {
+        /// What went wrong, in English.
         detail: String,
+        /// Whether the server closes the connection after this.
         fatal: bool,
         /// Set when the request was refused for coming too fast: how many seconds until the
-        /// same request would be taken.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        /// same request would be taken; `null` for every other refusal.
         retry_after_seconds: Option<u64>,
         /// The `type` of the client frame this answers, when it answers one: a client tells
         /// by it which of its requests was refused (a `setState` unmuting, for instance, so it
-        /// goes on showing itself muted).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        /// goes on showing itself muted). `null` when it answers none.
         refused: Option<String>,
     },
 }

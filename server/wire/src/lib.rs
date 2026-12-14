@@ -259,7 +259,7 @@ id_type!(UserIdentityId);
 // A bulk ban (`app::bulk_ban`), the id of the job that carries it out.
 id_type!(BulkBanId);
 
-pub use message_gen::merge_patch;
+pub use message_gen::{merge_patch, sent};
 
 /// A request body that is a JSON Merge Patch built by the rules `message_gen` holds: every
 /// `{Entity}UpdateRequest` it generates, and every struct `#[merge_patch]` makes. Implemented by

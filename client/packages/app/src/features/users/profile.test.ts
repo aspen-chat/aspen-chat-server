@@ -13,13 +13,20 @@ const kate: User = {
   displayName: "Kate",
   pronouns: "she/her",
   status: { text: "shipping", emoji: "🚀" },
+  botOwner: null,
+  homeDomain: null,
+  homeId: null,
+  nameHue: null,
+  plugin: null,
+  publicEmail: null,
+  bio: null,
 };
 
 describe("profiles", () => {
   it("prefers a display name and falls back to the username", () => {
     expect(displayNameOf(kate)).toBe("Kate");
     expect(displayNameOf({ name: "bob", displayName: "  " })).toBe("bob");
-    expect(displayNameOf({ name: "bob" })).toBe("bob");
+    expect(displayNameOf({ name: "bob", displayName: null })).toBe("bob");
     expect(statusLine({ text: "away" })).toBe("away");
     expect(statusLine({ text: "away", emoji: "🌴" })).toBe("🌴 away");
   });
@@ -48,6 +55,16 @@ describe("profiles", () => {
       bot: false,
       system: false,
       botPublic: false,
+      botOwner: null,
+      homeDomain: null,
+      homeId: null,
+      nameHue: null,
+      plugin: null,
+      publicEmail: null,
+      displayName: null,
+      pronouns: null,
+      bio: null,
+      status: null,
     };
     expect(profilePatch(plain, { ...profileForm(plain), statusEmoji: "🍕" })).toEqual({});
   });

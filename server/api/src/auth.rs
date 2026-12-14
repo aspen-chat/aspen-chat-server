@@ -211,6 +211,7 @@ pub async fn login_second_factor(
 }
 
 /// What a client needs to know before signing in.
+#[aspen_wire::sent]
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthMethods {
@@ -374,6 +375,7 @@ pub async fn reauthenticate(
 }
 
 /// A passkey on the caller's account.
+#[aspen_wire::sent]
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Passkey {
@@ -521,6 +523,7 @@ pub async fn start_passkey_ceremony(
     ))
 }
 
+#[aspen_wire::sent]
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PasskeyCeremonyDescription {
@@ -566,24 +569,28 @@ pub struct PasskeyCredentialRequest {
 }
 
 /// The result of a finished passkey ceremony.
+#[aspen_wire::sent]
 #[derive(Serialize, ToSchema)]
 #[serde(tag = "outcome", rename_all = "camelCase")]
 pub enum PasskeyCeremonyOutcome {
     /// A handed-off ceremony: send the browser to `returnTo`; the app claims the result.
     #[serde(rename_all = "camelCase")]
     HandedOff {
+        /// Where to send the browser, which the app that handed the ceremony off is listening at.
         return_to: String,
     },
     SignedIn(LoginResponse),
     #[serde(rename_all = "camelCase")]
     PasskeyAdded {
+        /// The passkey added.
         passkey: Passkey,
-        /// Present when this passkey turned two-factor sign-in on. Shown once.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// The recovery codes, when this passkey turned two-factor sign-in on, shown this once;
+        /// `null` otherwise.
         recovery_codes: Option<Vec<String>>,
     },
     #[serde(rename_all = "camelCase")]
     Reauthenticated {
+        /// Until when the session may change security settings without verifying again.
         verified_until: DateTime<Utc>,
     },
 }

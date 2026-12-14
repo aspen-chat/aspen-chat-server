@@ -23,6 +23,7 @@ pub const MAX_LENGTH: u32 = 20_000;
 pub const MAX_ITEMS: u32 = 5_000;
 
 /// One setting.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingField {
@@ -47,6 +48,7 @@ pub struct SettingField {
 }
 
 /// What a setting holds.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(
     tag = "type",

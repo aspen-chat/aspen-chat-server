@@ -85,6 +85,7 @@ pub struct Participant {
 }
 
 /// One of the audio sections the client receives, and whose microphone it carries now.
+#[voice_protocol::sent]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioSlot {
@@ -130,6 +131,7 @@ pub struct LocalSource {
 }
 
 /// A request the voice server would not honour.
+#[voice_protocol::sent]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct Refusal {
@@ -199,6 +201,7 @@ pub enum EndedBy {
 }
 
 /// A transfer this device is one side of, kept once ended until dismissed.
+#[voice_protocol::sent]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferState {
@@ -246,6 +249,7 @@ pub struct FileFailure {
 
 /// The call's files as this device sees them: what the web client's `FilesState` carries, and
 /// `failure`, which only an engine has, since only it can fail to open a file.
+#[voice_protocol::sent]
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, uniffi::Record,
 )]
@@ -264,6 +268,7 @@ pub struct FilesState {
 }
 
 /// The whole snapshot, the root of `call_bridge_schema.json`.
+#[voice_protocol::sent]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct CallState {

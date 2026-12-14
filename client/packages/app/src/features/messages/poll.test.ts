@@ -27,7 +27,7 @@ function poll(counts: number[], extra: Partial<Poll> = {}): Poll {
     allowWriteIns: false,
     writeIns: [],
     anonymous: true,
-    results: counts.map((count) => ({ count })),
+    results: counts.map((count) => ({ count, voters: null })),
     ...extra,
   };
 }
@@ -36,7 +36,7 @@ describe("polls", () => {
   it("lists write-ins after the options, keeping the indices of removed ones", () => {
     const tacos = poll([1, 0, 3, 0, 2], {
       options: [{ label: "o0" }, { label: "o1" }],
-      writeIns: [{ label: "Tacos", writtenBy: "w" }, null, { label: "Curry" }],
+      writeIns: [{ label: "Tacos", writtenBy: "w" }, null, { label: "Curry", writtenBy: null }],
     });
     expect(
       pollChoices(tacos).map((c) => [c.index, c.option.label, c.writeIn, c.writtenBy]),

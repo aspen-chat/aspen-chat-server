@@ -35,6 +35,7 @@ pub enum ProfileAspect {
 crate::wire_name_traits!(ProfileAspect);
 
 /// A profile as a report found it.
+#[crate::sent]
 #[derive(
     Debug,
     Clone,
@@ -64,6 +65,7 @@ crate::jsonb_sql_traits!(ProfileSnapshot);
 /// What a moderator's warning is about: the person warned, and the message reported, or their
 /// profile as the reports found it with the aspects they named. The message is shown to the
 /// people of the warning's DM even once deleted.
+#[crate::sent]
 #[derive(
     Debug,
     Clone,

@@ -32,15 +32,16 @@ use utoipa::{IntoParams, ToSchema};
 pub type ReportCategoryList = Listed<ReportCategory>;
 
 /// A message as a review reads it: deleted ones too, which no one else reads.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewedMessage {
+    /// The message, as it stands or as it was when deleted.
     pub message: Message,
     /// When it was deleted; `null` while it stands.
     pub deleted_at: Option<DateTime<Utc>>,
     /// The attachments taken off it, which a review alone reads, among the response's
-    /// `attachments`; absent when there are none, and for anyone but a reviewer.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// `attachments`; empty when there are none, and for anyone but a reviewer.
     pub removed_attachments: Vec<AttachmentId>,
 }
 
@@ -253,6 +254,7 @@ pub async fn report_nickname(
 // Review
 
 /// Cases with everything they name.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportCaseList {

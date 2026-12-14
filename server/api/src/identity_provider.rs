@@ -166,6 +166,7 @@ pub struct IdentityProviderClaimRequest {
 }
 
 /// An identity at a provider, linked to the caller's account.
+#[aspen_wire::sent]
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedIdentity {
@@ -189,6 +190,7 @@ impl From<IdentitySummary> for LinkedIdentity {
 }
 
 /// The account a `signIn` flow offers to make, when the provider's identity is linked to none.
+#[aspen_wire::sent]
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountOffer {

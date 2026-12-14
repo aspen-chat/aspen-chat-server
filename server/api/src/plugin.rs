@@ -34,6 +34,7 @@ pub type AdminPluginList = Listed<AdminPlugin>;
 
 /// A plugin as every client knows it: what it is, and its text in the reader's language, from
 /// which clients draw its annotations, `alteredBy`, and settings forms.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginInfo {
@@ -333,6 +334,7 @@ pub async fn list_user_annotations(
 }
 
 /// An installed plugin as the dashboard shows it.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminPlugin {

@@ -203,6 +203,7 @@ pub async fn rotate_key(
 
 /// What a deployment publishes at [`super::WELL_KNOWN_PATH`]: its name, its keys, and its
 /// gates.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentDocument {
@@ -220,6 +221,7 @@ pub struct DeploymentDocument {
     pub software: Option<Software>,
 }
 
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentKey {

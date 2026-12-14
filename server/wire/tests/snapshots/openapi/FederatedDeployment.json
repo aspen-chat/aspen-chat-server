@@ -4,10 +4,21 @@
   "required": [
     "domain",
     "origin",
+    "addedBy",
     "createdAt",
+    "publicKey",
+    "publicKeyFingerprint",
+    "firstContactAt",
+    "lastContactAt",
+    "offeredKey",
+    "offeredKeyFingerprint",
+    "offeredKeyAt",
     "lists",
     "admission",
-    "compatible"
+    "protocol",
+    "software",
+    "compatible",
+    "note"
   ],
   "properties": {
     "addedBy": {

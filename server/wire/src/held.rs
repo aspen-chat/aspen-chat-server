@@ -99,6 +99,7 @@ pub enum ScheduledStatus {
 /// `heldMessagePosted` names the message it becomes (an edit's, the message it changed);
 /// `heldMessageFailed` says why it was dropped instead; and `heldMessageCancelled` that its
 /// author cancelled it.
+#[crate::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HeldMessage {
@@ -133,6 +134,7 @@ pub struct HeldMessage {
 /// `heldMessagePosted` names the message it becomes, `heldMessageCancelled` says it was deleted
 /// before then, and `heldMessageFailed` that it was dropped because its author can no longer
 /// see where it would go.
+#[crate::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledMessage {

@@ -88,6 +88,8 @@ function PoliciesForm({ initial }: { initial: DeploymentSettings }) {
       .map((key) => [key, draft[key]]),
   );
   const changed = Object.keys(change).length > 0;
+  const streamSizes: Partial<Pick<DeploymentSettings, "eventStreamMib" | "voiceReportStreamMib">> =
+    saved;
 
   function set<K extends keyof DeploymentSettings>(key: K, value: DeploymentSettings[K]) {
     setDraft((d) => ({ ...d, [key]: value }));
@@ -271,22 +273,27 @@ function PoliciesForm({ initial }: { initial: DeploymentSettings }) {
         </div>
       </fieldset>
       {/* A deployment that predates the sizes gives none, and would refuse them. */}
-      {saved.eventStreamMib !== undefined && saved.voiceReportStreamMib !== undefined && (
-        <fieldset className="flex flex-col gap-2" {...settingAnchor("admin.policies.streams")}>
-          <legend className="mb-2 text-sm font-semibold text-ink-muted">
-            {m.admin.streamsHeading}
-          </legend>
-          <p className={hintClass}>{m.admin.streamsHint}</p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {streamSize("eventStreamMib", "admin.policies.eventStreamMib", m.admin.eventStreamMib)}
-            {streamSize(
-              "voiceReportStreamMib",
-              "admin.policies.voiceReportStreamMib",
-              m.admin.voiceReportStreamMib,
-            )}
-          </div>
-        </fieldset>
-      )}
+      {streamSizes.eventStreamMib !== undefined &&
+        streamSizes.voiceReportStreamMib !== undefined && (
+          <fieldset className="flex flex-col gap-2" {...settingAnchor("admin.policies.streams")}>
+            <legend className="mb-2 text-sm font-semibold text-ink-muted">
+              {m.admin.streamsHeading}
+            </legend>
+            <p className={hintClass}>{m.admin.streamsHint}</p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {streamSize(
+                "eventStreamMib",
+                "admin.policies.eventStreamMib",
+                m.admin.eventStreamMib,
+              )}
+              {streamSize(
+                "voiceReportStreamMib",
+                "admin.policies.voiceReportStreamMib",
+                m.admin.voiceReportStreamMib,
+              )}
+            </div>
+          </fieldset>
+        )}
       {error !== null && (
         <p role="alert" className={alertClass}>
           {error}

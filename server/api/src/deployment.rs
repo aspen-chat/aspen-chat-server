@@ -241,6 +241,7 @@ pub async fn remove_user_deployment_role(
 }
 
 /// One use of Moderate any community.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModerationEntry {
@@ -328,6 +329,7 @@ pub async fn read_moderation_log(
 
 /// A file offered in a call, as the deployment's record of transfers keeps it: never its
 /// contents, which never reach the server.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FileOfferEntry {
@@ -348,6 +350,7 @@ pub struct FileOfferEntry {
     pub transfers: Vec<FileTransferEntry>,
 }
 
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FileTransferEntry {

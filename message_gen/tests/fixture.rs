@@ -57,6 +57,12 @@ enum MessageEnumSource {
     },
     #[message_gen(custom_event)]
     Happened { what: String },
+    #[message_gen(custom_event)]
+    Noted {
+        about: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        maybe: Option<String>,
+    },
 }
 
 use request::{ThingCreateRequest, ThingUpdateRequest};
@@ -314,4 +320,107 @@ fn merge_patch_follows_the_update_requests_rules() {
     is_merge_patch::<Knobs>();
     is_merge_patch::<ThingUpdateRequest>();
     let _: Knobs = Knobs::default().clone();
+}
+
+fn required_in_event_schema(variant: &str, field: &str) -> bool {
+    let schema = serde_json::to_value(schemars::schema_for!(ServerEvent)).unwrap();
+    schema["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["properties"]["serverEvent"]["const"] == json!(variant))
+        .and_then(|v| v["required"].as_array())
+        .is_some_and(|required| required.contains(&json!(field)))
+}
+
+#[test]
+fn a_record_requires_the_options_it_always_writes() {
+    let record = required_of::<Thing>();
+    assert!(
+        record.contains(&"note".to_string()),
+        "written as `null` or a value"
+    );
+    let schema = schema_of::<Thing>();
+    assert_eq!(
+        schema["properties"]["note"]["type"],
+        json!(["string", "null"])
+    );
+    assert!(
+        !required_of::<Lent>().contains(&"until".to_string()),
+        "`skip_serializing_if` leaves it out"
+    );
+    assert!(
+        !required_of::<ThingUpdateRequest>().contains(&"note".to_string()),
+        "a patch leaves out what it does not change"
+    );
+    let event = serde_json::to_value(schemars::schema_for!(Thing)).unwrap();
+    assert!(
+        event["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("note"))
+    );
+    assert_eq!(
+        event["properties"]["note"],
+        json!({"type": ["string", "null"]}),
+        "required, still nullable, and with no mark left behind"
+    );
+}
+
+#[test]
+fn a_custom_event_requires_the_options_it_always_writes() {
+    assert!(required_in_event_schema("noted", "about"));
+    assert!(!required_in_event_schema("noted", "maybe"));
+}
+
+/// A response written by hand.
+#[message_gen::sent]
+#[derive(serde::Serialize, utoipa::ToSchema, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Answer {
+    pub plain: u32,
+    pub nothing_yet: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u32>,
+    #[serde(default)]
+    pub older: Option<u32>,
+    #[schema(required = false)]
+    #[schemars(required)]
+    pub own_say: Option<u32>,
+}
+
+/// An enum written by hand, its variants' fields marked alike.
+#[message_gen::sent]
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Frame {
+    Hello { who: Option<String> },
+}
+
+#[test]
+fn sent_requires_the_options_a_type_always_writes() {
+    let mut required = required_of::<Answer>();
+    required.sort();
+    assert_eq!(required, ["nothingYet", "plain"]);
+    assert_eq!(
+        schema_of::<Answer>()["properties"]["nothingYet"]["type"],
+        json!(["integer", "null"])
+    );
+    let mut json_required: Vec<String> = serde_json::from_value(
+        serde_json::to_value(schemars::schema_for!(Answer)).unwrap()["required"].clone(),
+    )
+    .unwrap();
+    json_required.sort();
+    assert_eq!(json_required, ["nothingYet", "ownSay", "plain"]);
+    let frame = serde_json::to_value(schemars::schema_for!(Frame)).unwrap();
+    assert!(
+        frame["oneOf"][0]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("who"))
+    );
+    assert_eq!(
+        frame["oneOf"][0]["properties"]["who"]["type"],
+        json!(["string", "null"])
+    );
 }

@@ -4,6 +4,7 @@
   "required": [
     "community",
     "user",
+    "mutedBy",
     "mutedAt"
   ],
   "properties": {

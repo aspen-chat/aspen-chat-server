@@ -6,7 +6,9 @@
     "plugin",
     "kind",
     "severity",
-    "label"
+    "label",
+    "detail",
+    "link"
   ],
   "properties": {
     "detail": {

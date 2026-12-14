@@ -4,8 +4,12 @@
   "required": [
     "id",
     "html",
+    "author",
     "createdAt",
     "updatedAt",
+    "sentAt",
+    "sentBy",
+    "queuedAt",
     "recipients",
     "subject",
     "body"

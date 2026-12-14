@@ -232,6 +232,7 @@ pub struct CommunityListQuery {
 }
 
 /// A user as the dashboard lists them.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminUserEntry {
@@ -257,6 +258,7 @@ pub struct AdminUserEntry {
 }
 
 /// A ban from the deployment as the dashboard lists it.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminUserBan {
@@ -354,6 +356,7 @@ pub async fn list_users(
 }
 
 /// A community as the dashboard lists it.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminCommunityEntry {
@@ -514,6 +517,7 @@ pub async fn get_growth(
 }
 
 /// An invite to create an account.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistrationInvite {
@@ -732,6 +736,7 @@ pub async fn revoke_registration_invite(
 }
 
 /// An API server's last heartbeat.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiServerHealth {
@@ -749,6 +754,7 @@ pub struct ApiServerHealth {
 }
 
 /// A voice server's standing.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceServerHealth {
@@ -764,6 +770,7 @@ pub struct VoiceServerHealth {
 }
 
 /// The deployment's servers.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Fleet {
@@ -799,6 +806,7 @@ impl From<app::nats_memory::Scope> for NatsMemoryScope {
 
 /// The memory NATS keeps streams in. A stream reserves the most it may hold when it is made,
 /// so `reservedBytes` is what counts against `limitBytes`, whatever the streams hold.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NatsMemory {
@@ -821,6 +829,7 @@ pub struct NatsMemory {
 }
 
 /// One stream's use of NATS's memory.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NatsStreamMemory {
@@ -1006,6 +1015,7 @@ impl From<app::database_latency::Figures> for LatencyFigures {
 }
 
 /// The database's latency over one step.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DatabaseLatencyPoint {

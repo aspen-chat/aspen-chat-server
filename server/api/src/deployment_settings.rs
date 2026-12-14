@@ -19,6 +19,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 /// How the deployment presents itself.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentProfile {
@@ -162,6 +163,7 @@ pub async fn update_deployment_profile(
 }
 
 /// The policies the deployment's administrators set.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentSettings {

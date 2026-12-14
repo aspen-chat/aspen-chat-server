@@ -16,6 +16,7 @@ pub struct VideoEmbed {
 }
 
 /// Wire-level representation of a single link preview.
+#[crate::sent]
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkPreview {

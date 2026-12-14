@@ -3,19 +3,29 @@ import type { Role } from "../src/generated/events";
 import { nameHueOf, shownApartRole } from "../src/nameHue";
 
 function role(id: string, position: number, hue: number | null, hoist = false): Role {
-  return { id, community: "c", name: id, position, permissions: [], everyone: false, hue, hoist };
+  return {
+    id,
+    community: "c",
+    name: id,
+    position,
+    permissions: [],
+    everyone: false,
+    hue,
+    hoist,
+    bot: null,
+  };
 }
 
 const roles = [role("low", 1, 30, true), role("plain", 2, null), role("high", 3, 200, true)];
 
 describe("name hues", () => {
   it("take the highest held role that has a hue", () => {
-    expect(nameHueOf({}, roles, ["low", "high"])).toBe(200);
-    expect(nameHueOf({}, roles, ["low", "plain"])).toBe(30);
+    expect(nameHueOf({ nameHue: null }, roles, ["low", "high"])).toBe(200);
+    expect(nameHueOf({ nameHue: null }, roles, ["low", "plain"])).toBe(30);
   });
 
   it("pass over a higher role without one", () => {
-    expect(nameHueOf({}, roles, ["plain"])).toBeUndefined();
+    expect(nameHueOf({ nameHue: null }, roles, ["plain"])).toBeUndefined();
   });
 
   it("put a deployment role's hue over every community role's, and show it anywhere", () => {

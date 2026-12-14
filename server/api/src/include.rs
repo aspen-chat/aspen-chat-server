@@ -143,6 +143,7 @@ where
 
 /// Related records sideloaded alongside a read, keyed by record type. A key is present exactly
 /// when the caller asked for the relationship that produces it.
+#[aspen_wire::sent]
 #[derive(Default, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Included {

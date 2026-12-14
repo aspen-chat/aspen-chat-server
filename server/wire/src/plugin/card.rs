@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// What a message of a plugin's account shows beneath its text.
+#[crate::sent]
 #[derive(
     Debug,
     Clone,
@@ -26,18 +27,25 @@ use utoipa::ToSchema;
 pub struct Card {
     /// The plugin whose card it is, whose catalogue its text is drawn from.
     pub plugin: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The card's heading; `null` for none.
     pub title: Option<PluginText>,
+    /// Its fields, in the order shown, at most 25.
+    // `app::plugin::card::MAX_FIELDS`.
     pub fields: Vec<CardField>,
+    /// Its buttons, in the order shown, at most 5.
+    // `app::plugin::card::MAX_BUTTONS`.
     pub buttons: Vec<CardButton>,
 }
 
 crate::jsonb_sql_traits!(Card);
 
+/// One labelled value of a card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CardField {
+    /// What the value is, drawn from the plugin's catalogue.
     pub label: PluginText,
+    /// The value shown.
     pub value: CardValue,
 }
 

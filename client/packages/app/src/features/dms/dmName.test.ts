@@ -10,7 +10,16 @@ const user = (id: string, name: string, displayName?: string): User => ({
   system: false,
   botPublic: false,
   onlineStatus: "offline",
-  ...(displayName === undefined ? {} : { displayName }),
+  displayName: displayName ?? null,
+  botOwner: null,
+  homeDomain: null,
+  homeId: null,
+  nameHue: null,
+  plugin: null,
+  publicEmail: null,
+  pronouns: null,
+  bio: null,
+  status: null,
 });
 
 describe("dmTitle", () => {
@@ -23,6 +32,10 @@ describe("dmTitle", () => {
     ty: "groupDm",
     replyCount: 0,
     recipients: ["me", "b", "c"],
+    lastReplyAt: null,
+    parentChannel: null,
+    pluginType: null,
+    starterMessage: null,
   };
 
   it("names a DM after everyone but the caller, in the order they joined", () => {

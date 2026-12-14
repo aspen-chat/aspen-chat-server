@@ -305,6 +305,7 @@ impl ProblemCode {
 }
 
 /// RFC 9457 Problem Details body. Served with `Content-Type: application/problem+json`.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Problem {

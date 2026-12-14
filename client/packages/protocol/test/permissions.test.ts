@@ -38,7 +38,13 @@ describe("the shared permission vectors", () => {
   });
   for (const c of vectors.cases) {
     it(c.name, () => {
-      const roles: Role[] = c.roles.map((r) => ({ ...r, community: "c", name: r.id }));
+      const roles: Role[] = c.roles.map((r) => ({
+        ...r,
+        community: "c",
+        name: r.id,
+        bot: null,
+        hue: null,
+      }));
       const access = resolveCommunity(roles, c.holds, c.owner, c.moderator);
       expect(listed(access.held)).toEqual(c.community);
       expect(listed(access.inChannel(c.categoryOverrides, c.channelOverrides))).toEqual(c.channel);
@@ -60,6 +66,8 @@ describe("explain", () => {
     position: 0,
     permissions: ["viewChannel"],
     everyone: true,
+    bot: null,
+    hue: null,
   };
   const staff: Role = {
     id: "staff",
@@ -68,6 +76,8 @@ describe("explain", () => {
     position: 1,
     permissions: ["viewAllChannels"],
     everyone: false,
+    bot: null,
+    hue: null,
   };
   const hidden: OverrideGrant[] = [{ role: "everyone", allow: [], deny: ["viewChannel"] }];
 

@@ -99,6 +99,7 @@ flowchart TB
     bus["aspen_bus<br/>the message bus: subjects,<br/>streams, buckets"]
     config_values["aspen_config_values<br/>lists and tables in settings"]
     bench_protocol["aspen_bench_protocol<br/>seeding and suspension messages"]
+    message_gen["message_gen<br/>proc macro: #[sent]"]
 
     chat --> app & voice_protocol & limits & bus & metrics & sockets & bench_protocol
     chat -- "through aspen_api,<br/>for its schema" --> voice_client
@@ -110,7 +111,7 @@ flowchart TB
     voice_media --> voice_protocol & sockets & str0m
     svg_render --> resvg & seccompiler
     voice_client --> voice_protocol
-    voice_protocol --> limits
+    voice_protocol --> limits & message_gen
     limits --> bus
     database --> metrics
 ```

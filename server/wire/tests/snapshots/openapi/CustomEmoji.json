@@ -4,6 +4,7 @@
   "required": [
     "id",
     "community",
+    "createdBy",
     "name",
     "icon"
   ],

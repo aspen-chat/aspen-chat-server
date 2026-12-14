@@ -12,6 +12,7 @@ import {
   type Channel,
   type Community,
   type Invite,
+  type LinkPreview,
   type Message,
   type Poll,
   type User,
@@ -31,6 +32,16 @@ const me: User = {
   bot: false,
   system: false,
   botPublic: false,
+  botOwner: null,
+  homeDomain: null,
+  homeId: null,
+  nameHue: null,
+  plugin: null,
+  publicEmail: null,
+  displayName: null,
+  pronouns: null,
+  bio: null,
+  status: null,
 };
 const bob: User = {
   id: id(2),
@@ -40,9 +51,19 @@ const bob: User = {
   bot: false,
   system: false,
   botPublic: false,
+  botOwner: null,
+  homeDomain: null,
+  homeId: null,
+  nameHue: null,
+  plugin: null,
+  publicEmail: null,
+  displayName: null,
+  pronouns: null,
+  bio: null,
+  status: null,
 };
-const aspen: Community = { id: id(10), name: "Aspen", icon: null };
-const birch: Community = { id: id(11), name: "Birch", icon: null };
+const aspen: Community = { id: id(10), name: "Aspen", icon: null, owner: null };
+const birch: Community = { id: id(11), name: "Birch", icon: null, owner: null };
 const general: Channel = {
   id: id(20),
   community: aspen.id,
@@ -52,6 +73,10 @@ const general: Channel = {
   ty: "text",
   replyCount: 0,
   recipients: [],
+  lastReplyAt: null,
+  parentChannel: null,
+  pluginType: null,
+  starterMessage: null,
 };
 const dev: Channel = {
   id: id(21),
@@ -62,6 +87,21 @@ const dev: Channel = {
   ty: "text",
   replyCount: 0,
   recipients: [],
+  lastReplyAt: null,
+  parentChannel: null,
+  pluginType: null,
+  starterMessage: null,
+};
+const examplePreview: LinkPreview = {
+  url: "https://example.org",
+  title: "Example",
+  description: null,
+  siteName: null,
+  imageUrl: null,
+  imageWidth: null,
+  imageHeight: null,
+  themeColor: null,
+  video: null,
 };
 const work: Category = { id: id(30), community: aspen.id, name: "Work", sortIndex: 0 };
 
@@ -80,6 +120,14 @@ function message(n: number, channelId = general.id, author = me.id): Message {
     mentions: { users: [], roles: [], everyone: false },
     linkedMessages: [],
     alteredBy: [],
+    callSeconds: null,
+    card: null,
+    commandBot: null,
+    echo: null,
+    echoOf: null,
+    replyTo: null,
+    thread: null,
+    warning: null,
   };
 }
 
@@ -90,9 +138,9 @@ function bootstrapped(): RecordStore {
     categories: [work],
     users: [me, bob],
     userCommunities: [
-      { community: aspen.id, user: me.id, sortIndex: 0, roles: [] },
-      { community: aspen.id, user: bob.id, sortIndex: 0, roles: [] },
-      { community: birch.id, user: me.id, sortIndex: 0, roles: [] },
+      { community: aspen.id, user: me.id, sortIndex: 0, roles: [], nickname: null },
+      { community: aspen.id, user: bob.id, sortIndex: 0, roles: [], nickname: null },
+      { community: birch.id, user: me.id, sortIndex: 0, roles: [], nickname: null },
     ],
   });
   return store;
@@ -127,7 +175,9 @@ describe("RecordStore bootstrap", () => {
       channels: [general],
       categories: [],
       users: [me],
-      userCommunities: [{ community: aspen.id, user: me.id, sortIndex: 0, roles: [] }],
+      userCommunities: [
+        { community: aspen.id, user: me.id, sortIndex: 0, roles: [], nickname: null },
+      ],
     });
     expect(store.communities()).toEqual([aspen]);
     expect(store.community(birch.id)).toBeUndefined();
@@ -214,7 +264,7 @@ describe("RecordStore events", () => {
 
   it("tracks the caller's own memberships separately from the member sample", () => {
     const store = bootstrapped();
-    const cedar: Community = { id: id(12), name: "Cedar", icon: null };
+    const cedar: Community = { id: id(12), name: "Cedar", icon: null, owner: null };
     store.applyEvent({ serverEvent: "community", type: "create", ...cedar });
     expect(store.communities()).toEqual([aspen, birch]);
     store.applyEvent({
@@ -224,6 +274,7 @@ describe("RecordStore events", () => {
       user: me.id,
       sortIndex: 5,
       roles: [],
+      nickname: null,
     });
     expect(store.communities()).toEqual([aspen, birch, cedar]);
     store.applyEvent({
@@ -261,6 +312,16 @@ describe("RecordStore events", () => {
       bot: false,
       system: false,
       botPublic: false,
+      botOwner: null,
+      homeDomain: null,
+      homeId: null,
+      nameHue: null,
+      plugin: null,
+      publicEmail: null,
+      displayName: null,
+      pronouns: null,
+      bio: null,
+      status: null,
     });
     expect(onMembers).toHaveBeenCalledTimes(1);
   });
@@ -292,11 +353,11 @@ describe("RecordStore events", () => {
       serverEvent: "message",
       type: "update",
       id: message(1).id,
-      linkPreviews: [{ url: "https://example.org", title: "Example" }],
+      linkPreviews: [examplePreview],
     });
     expect(store.message(message(1).id)).toMatchObject({
       content: "message 1",
-      linkPreviews: [{ url: "https://example.org", title: "Example" }],
+      linkPreviews: [examplePreview],
     });
   });
 
@@ -415,12 +476,10 @@ describe("RecordStore message windows", () => {
       serverEvent: "message",
       type: "update",
       id: message(1).id,
-      linkPreviews: [{ url: "https://example.org", title: "Example" }],
+      linkPreviews: [examplePreview],
     });
     store.addMessage(message(1));
-    expect(store.message(message(1).id)?.linkPreviews).toEqual([
-      { url: "https://example.org", title: "Example" },
-    ]);
+    expect(store.message(message(1).id)?.linkPreviews).toEqual([examplePreview]);
     expect(store.messages(general.id)?.ids).toEqual([message(1).id]);
   });
 
@@ -590,7 +649,10 @@ function poll(n: number, anonymous = false): Poll {
     writeIns: [],
     anonymous,
     results: anonymous
-      ? [{ count: 0 }, { count: 0 }]
+      ? [
+          { count: 0, voters: null },
+          { count: 0, voters: null },
+        ]
       : [
           { count: 0, voters: [] },
           { count: 0, voters: [] },
@@ -786,6 +848,10 @@ describe("RecordStore bounds on what nothing shows", () => {
       fileName: `file${String(n)}.txt`,
       mimeType: "text/plain",
       downloadUrl: `https://media.example/attachments/${String(n)}`,
+      width: null,
+      height: null,
+      preview: null,
+      description: null,
     });
     /** A message in a channel with no window naming `files`, with their records. */
     const arriveWith = (store: RecordStore, n: number, files: readonly number[]) => {
@@ -828,6 +894,8 @@ describe("RecordStore bounds on what nothing shows", () => {
         heldAt: "2026-10-05T12:00:00Z",
         waiting: "preview",
         kind: "message",
+        replyTo: null,
+        target: null,
       });
       const unsubscribe = store.subscribe(`attachment:${file(2).id}`, () => undefined);
       arriveInDev(store, 11, LOOSE_MESSAGES_MAX + 2);
@@ -1069,12 +1137,22 @@ describe("RecordStore mutes", () => {
     const store = bootstrapped();
     store.ingest({ readStates: [unreadGeneral] });
     expect(Array.from(store.unreadPlaces())).toEqual([aspen.id]);
-    store.applyEvent({ serverEvent: "channelMuteChanged", channel: general.id, muted: true });
+    store.applyEvent({
+      serverEvent: "channelMuteChanged",
+      channel: general.id,
+      muted: true,
+      until: null,
+    });
     expect(store.mute(general.id)).toEqual({ until: null, category: null });
     expect(store.unreadPlaces().size).toBe(0);
     // Still unread underneath, for when the mute ends.
     expect(store.unread(general.id)).toBe(true);
-    store.applyEvent({ serverEvent: "channelMuteChanged", channel: general.id, muted: null });
+    store.applyEvent({
+      serverEvent: "channelMuteChanged",
+      channel: general.id,
+      muted: null,
+      until: null,
+    });
     expect(store.mute(general.id)).toBeUndefined();
     expect(Array.from(store.unreadPlaces())).toEqual([aspen.id]);
   });
@@ -1168,11 +1246,19 @@ describe("RecordStore chosen presence", () => {
     });
     expect(store.doNotDisturb()).toBe(true);
     expect(store.me()?.onlineStatus).toBe("doNotDisturb");
-    store.applyEvent({ serverEvent: "presenceOverrideChanged", presenceOverride: "invisible" });
+    store.applyEvent({
+      serverEvent: "presenceOverrideChanged",
+      presenceOverride: "invisible",
+      until: null,
+    });
     expect(store.chosenPresence()).toEqual({ presenceOverride: "invisible", until: null });
     expect(store.doNotDisturb()).toBe(false);
     expect(store.me()?.onlineStatus).toBe("invisible");
-    store.applyEvent({ serverEvent: "presenceOverrideChanged", presenceOverride: null });
+    store.applyEvent({
+      serverEvent: "presenceOverrideChanged",
+      presenceOverride: null,
+      until: null,
+    });
     expect(store.chosenPresence()).toBeNull();
     expect(store.me()?.onlineStatus).toBe("online");
   });
@@ -1240,7 +1326,12 @@ describe("RecordStore collapsed categories", () => {
     });
     expect(store.shownWhenCollapsed(dev.id)).toBe(true);
     expect(store.shownWhenCollapsed(general.id)).toBe(false);
-    store.applyEvent({ serverEvent: "channelMuteChanged", channel: dev.id, muted: true });
+    store.applyEvent({
+      serverEvent: "channelMuteChanged",
+      channel: dev.id,
+      muted: true,
+      until: null,
+    });
     expect(store.shownWhenCollapsed(dev.id)).toBe(false);
   });
 });
@@ -1259,17 +1350,33 @@ describe("RecordStore poll write-ins", () => {
       serverEvent: "poll",
       type: "update",
       id: lunch.id,
-      writeIns: [{ label: "Tacos" }, null, { label: "Curry" }],
-      results: [{ count: 0 }, { count: 0 }, { count: 1 }, { count: 0 }, { count: 1 }],
+      writeIns: [{ label: "Tacos", writtenBy: null }, null, { label: "Curry", writtenBy: null }],
+      results: [
+        { count: 0, voters: null },
+        { count: 0, voters: null },
+        { count: 1, voters: null },
+        { count: 0, voters: null },
+        { count: 1, voters: null },
+      ],
     });
-    expect(store.poll(lunch.id)?.writeIns).toEqual([{ label: "Tacos" }, null, { label: "Curry" }]);
+    expect(store.poll(lunch.id)?.writeIns).toEqual([
+      { label: "Tacos", writtenBy: null },
+      null,
+      { label: "Curry", writtenBy: null },
+    ]);
     // Someone else removed the caller's answer: it, and their vote for it, are gone.
     store.applyEvent({
       serverEvent: "poll",
       type: "update",
       id: lunch.id,
-      writeIns: [null, null, { label: "Curry" }],
-      results: [{ count: 0 }, { count: 0 }, { count: 0 }, { count: 0 }, { count: 1 }],
+      writeIns: [null, null, { label: "Curry", writtenBy: null }],
+      results: [
+        { count: 0, voters: null },
+        { count: 0, voters: null },
+        { count: 0, voters: null },
+        { count: 0, voters: null },
+        { count: 1, voters: null },
+      ],
     });
     expect(Array.from(store.myWriteIns(lunch.id))).toEqual([]);
     expect(Array.from(store.myVotes(lunch.id))).toEqual([]);
@@ -1294,7 +1401,10 @@ describe("RecordStore polls", () => {
       serverEvent: "poll",
       type: "update",
       id: lunch.id,
-      results: [{ count: 0 }, { count: 1 }],
+      results: [
+        { count: 0, voters: null },
+        { count: 1, voters: null },
+      ],
     });
     expect(store.poll(lunch.id)?.results[1]?.count).toBe(1);
     expect(store.poll(lunch.id)?.closedAt).toBeNull();
@@ -1412,7 +1522,9 @@ describe("RecordStore voice", () => {
       channels: [general],
       categories: [],
       users: [me],
-      userCommunities: [{ community: aspen.id, user: me.id, sortIndex: 0, roles: [] }],
+      userCommunities: [
+        { community: aspen.id, user: me.id, sortIndex: 0, roles: [], nickname: null },
+      ],
       voiceSessions: [session],
       voiceParticipants: [participant(me.id, "2026-09-26T00:00:01Z")],
     });
@@ -1507,7 +1619,9 @@ describe("RecordStore voice", () => {
       channels: [general],
       categories: [],
       users: [me],
-      userCommunities: [{ community: aspen.id, user: me.id, sortIndex: 0, roles: [] }],
+      userCommunities: [
+        { community: aspen.id, user: me.id, sortIndex: 0, roles: [], nickname: null },
+      ],
       voiceSessions: [session],
       voiceParticipants: [],
     });
@@ -1560,6 +1674,7 @@ describe("RecordStore threads and DMs", () => {
     replyCount: 1,
     lastReplyAt: "2026-09-25T12:00:00Z",
     recipients: [],
+    pluginType: null,
   };
   const dm = (n: number, recipients: string[], ty: "dm" | "groupDm" = "dm"): Channel => ({
     id: id(n),
@@ -1570,6 +1685,10 @@ describe("RecordStore threads and DMs", () => {
     ty,
     replyCount: 0,
     recipients,
+    lastReplyAt: null,
+    parentChannel: null,
+    pluginType: null,
+    starterMessage: null,
   });
 
   it("leaves only reading in a one-to-one DM with someone the caller blocked", () => {
@@ -1743,6 +1862,8 @@ describe("RecordStore roles and access", () => {
     position: 0,
     permissions: [...TEMPLATES.member],
     everyone: true,
+    bot: null,
+    hue: null,
   };
   const moderator = {
     id: id(41),
@@ -1751,6 +1872,8 @@ describe("RecordStore roles and access", () => {
     position: 1,
     permissions: ["manageMessages" as const],
     everyone: false,
+    bot: null,
+    hue: null,
   };
 
   function withRoles(): RecordStore {
@@ -1782,7 +1905,7 @@ describe("RecordStore roles and access", () => {
       users: [me, bob],
       userCommunities: [
         { community: aspen.id, user: bob.id, sortIndex: 0, roles: [], nickname: "Bobbin" },
-        { community: birch.id, user: bob.id, sortIndex: 0, roles: [] },
+        { community: birch.id, user: bob.id, sortIndex: 0, roles: [], nickname: null },
       ],
     });
     expect(store.nickname(aspen.id, bob.id)).toBe("Bobbin");
@@ -2036,6 +2159,8 @@ describe("RecordStore access across a second bootstrap", () => {
     position: 0,
     permissions: [...TEMPLATES.member],
     everyone: true,
+    bot: null,
+    hue: null,
   };
   const insider = { ...everyone, id: id(42), name: "Insider", position: 1, everyone: false };
   /** A bootstrap in which only `insider` may view dev, and the caller holds `mine`. */
@@ -2043,7 +2168,9 @@ describe("RecordStore access across a second bootstrap", () => {
     channels: [general, dev],
     categories: [work],
     users: [me],
-    userCommunities: [{ community: aspen.id, user: me.id, sortIndex: 0, roles: mine }],
+    userCommunities: [
+      { community: aspen.id, user: me.id, sortIndex: 0, roles: mine, nickname: null },
+    ],
     roles: [everyone, insider],
     channelOverrides: [
       { channel: dev.id, role: everyone.id, allow: [], deny: ["viewChannel" as const] },
@@ -2082,14 +2209,14 @@ describe("RecordStore access across a second bootstrap", () => {
 });
 
 describe("RecordStore custom emoji a read no longer lists", () => {
-  const wave = { id: id(60), community: aspen.id, name: "wave", icon: id(61) };
-  const leaf = { id: id(62), community: birch.id, name: "leaf", icon: id(63) };
+  const wave = { id: id(60), community: aspen.id, name: "wave", icon: id(61), createdBy: null };
+  const leaf = { id: id(62), community: birch.id, name: "leaf", icon: id(63), createdBy: null };
   const listing = (customEmoji: (typeof wave)[]) => ({
     channels: [general],
     users: [me],
     userCommunities: [
-      { community: aspen.id, user: me.id, sortIndex: 0, roles: [] },
-      { community: birch.id, user: me.id, sortIndex: 1, roles: [] },
+      { community: aspen.id, user: me.id, sortIndex: 0, roles: [], nickname: null },
+      { community: birch.id, user: me.id, sortIndex: 1, roles: [], nickname: null },
     ],
     customEmoji,
   });
@@ -2126,6 +2253,8 @@ describe("RecordStore deployment moderation", () => {
     position: 0,
     permissions: [...TEMPLATES.member],
     everyone: true,
+    bot: null,
+    hue: null,
   };
 
   it("lets a moderator see a hidden channel and take messages down, by their own event", () => {
@@ -2164,6 +2293,8 @@ describe("RecordStore invites and Manage invites", () => {
       position: 0,
       permissions: [...TEMPLATES.member, "manageInvites" as const],
       everyone: true,
+      bot: null,
+      hue: null,
     };
     store.ingest({ roles: [everyone], channelOverrides: [], categoryOverrides: [] });
     const invite = (code: string, createdBy: string) => ({
@@ -2341,13 +2472,16 @@ describe("RecordStore notifications", () => {
       own: null,
       inherited: "tags",
     });
-    store.replaceNotificationSettings([{ community: aspen.id, channel: null, level: "all" }]);
+    store.replaceNotificationSettings([
+      { community: aspen.id, channel: null, level: "all", category: null },
+    ]);
     expect(store.notificationLevel(general.id).level).toBe("all");
     store.applyEvent({
       serverEvent: "notificationSettingChanged",
       community: null,
       channel: general.id,
       level: "nothing",
+      category: null,
     });
     expect(store.notificationLevel(general.id)).toEqual({
       level: "nothing",
@@ -2360,6 +2494,7 @@ describe("RecordStore notifications", () => {
       community: null,
       channel: general.id,
       level: null,
+      category: null,
     });
     expect(store.notificationLevel(general.id).level).toBe("all");
     expect(store.communityNotificationLevel(aspen.id)).toBe("all");
@@ -2368,7 +2503,7 @@ describe("RecordStore notifications", () => {
   it("puts a category's level between its channels' own and its community's", () => {
     const store = bootstrapped();
     store.replaceNotificationSettings([
-      { community: aspen.id, channel: null, level: "nothing" },
+      { community: aspen.id, channel: null, level: "nothing", category: null },
       { community: null, category: work.id, channel: null, level: "all" },
     ]);
     expect(store.notificationLevel(dev.id)).toEqual({ level: "all", own: null, inherited: "all" });
@@ -2397,7 +2532,9 @@ describe("RecordStore notifications", () => {
     });
     expect(store.communityDefaultNotificationLevel(aspen.id)).toBe("all");
     expect(store.categoryNotificationLevel(work.id, aspen.id).inherited).toBe("all");
-    store.replaceNotificationSettings([{ community: aspen.id, channel: null, level: "tags" }]);
+    store.replaceNotificationSettings([
+      { community: aspen.id, channel: null, level: "tags", category: null },
+    ]);
     expect(store.notificationLevel(general.id).level).toBe("tags");
     store.replaceNotificationSettings([]);
     store.applyEvent({ serverEvent: "community", type: "update", id: aspen.id, small: false });
@@ -2410,11 +2547,15 @@ describe("RecordStore notifications", () => {
     store.ingest({
       readStates: [{ channel: general.id, lastRead: id(1000), lastMessage: null, mentions: 0 }],
     });
-    store.replaceNotificationSettings([{ community: aspen.id, channel: null, level: "all" }]);
+    store.replaceNotificationSettings([
+      { community: aspen.id, channel: null, level: "all", category: null },
+    ]);
     expect(store.notifies({ ...message(2, general.id, bob.id), kind: "pollClosed" })).toBe(true);
     expect(store.notifies({ ...message(3, general.id, bob.id), kind: "memberJoined" })).toBe(true);
     expect(store.notifies({ ...message(4, general.id, bob.id), kind: "threadEcho" })).toBe(false);
-    store.replaceNotificationSettings([{ community: aspen.id, channel: null, level: "tags" }]);
+    store.replaceNotificationSettings([
+      { community: aspen.id, channel: null, level: "tags", category: null },
+    ]);
     const grew = {
       ...message(5, general.id, bob.id),
       kind: "communityGrew" as const,
@@ -2428,7 +2569,9 @@ describe("RecordStore notifications", () => {
     store.ingest({
       readStates: [{ channel: general.id, lastRead: id(1000), lastMessage: null, mentions: 0 }],
     });
-    store.replaceNotificationSettings([{ community: aspen.id, channel: null, level: "all" }]);
+    store.replaceNotificationSettings([
+      { community: aspen.id, channel: null, level: "all", category: null },
+    ]);
     const said = (kind: Message["kind"], notifies: boolean): Message => ({
       ...message(2, general.id, bob.id),
       kind,
@@ -2456,7 +2599,9 @@ describe("RecordStore notifications", () => {
     expect(store.notifies(tagging)).toBe(true);
     expect(store.notifies({ ...tagging, author: me.id })).toBe(false);
     expect(store.notifies({ ...tagging, id: id(999) })).toBe(false);
-    store.replaceNotificationSettings([{ community: null, channel: general.id, level: "all" }]);
+    store.replaceNotificationSettings([
+      { community: null, channel: general.id, level: "all", category: null },
+    ]);
     expect(store.notifies(plain)).toBe(true);
     store.replaceMutes([{ channel: general.id, until: null, muted: true }], []);
     expect(store.notifies(plain)).toBe(false);
@@ -2536,7 +2681,9 @@ describe("RecordStore notifications", () => {
     store.applyEvent({ serverEvent: "threadFollowChanged", thread: thread.id, following: true });
     expect(store.follows(thread.id)).toBe(true);
     expect(store.notifies(reply)).toBe(true);
-    store.replaceNotificationSettings([{ community: null, channel: general.id, level: "nothing" }]);
+    store.replaceNotificationSettings([
+      { community: null, channel: general.id, level: "nothing", category: null },
+    ]);
     expect(store.notifies(reply)).toBe(true);
     store.replaceMutes([{ channel: general.id, until: null, muted: true }], []);
     expect(store.notifies(reply)).toBe(false);
@@ -2640,6 +2787,8 @@ describe("RecordStore plugins", () => {
     communitySettings: [],
     channelTypes: [],
     messages: { watched: "Watched" },
+    author: null,
+    homepage: null,
   };
 
   function note(n: number, messageId: string, plugin = filter.id) {
@@ -2650,6 +2799,8 @@ describe("RecordStore plugins", () => {
       kind: `kind${String(n)}`,
       severity: "notice" as const,
       label: { key: "watched" },
+      detail: null,
+      link: null,
     };
   }
 
@@ -2711,6 +2862,8 @@ describe("RecordStore plugins", () => {
         kind: "k",
         severity: "notice",
         label: { key: "watched" },
+        detail: null,
+        link: null,
       },
       {
         id: id(5004),
@@ -2719,6 +2872,8 @@ describe("RecordStore plugins", () => {
         kind: "k",
         severity: "notice",
         label: { key: "watched" },
+        detail: null,
+        link: null,
       },
     ]);
     store.setCommunityPlugins(aspen.id, [
@@ -2783,6 +2938,8 @@ describe("RecordStore previews and held messages", () => {
     downloadUrl: "https://media.example/attachments/photo",
     width: 4032,
     height: 3024,
+    preview: null,
+    description: null,
   };
   const preview = {
     url: "https://media.example/attachment-previews/photo",
@@ -2799,6 +2956,8 @@ describe("RecordStore previews and held messages", () => {
     heldAt: "2026-10-05T12:00:00Z",
     waiting: "preview" as const,
     kind: "message" as const,
+    replyTo: null,
+    target: null,
   };
 
   it("gives an attachment the preview made after it was read", () => {
@@ -2983,9 +3142,9 @@ describe("RecordStore reads that land after events", () => {
       categories: [work],
       users: [me, bob],
       userCommunities: [
-        { community: aspen.id, user: me.id, sortIndex: 0, roles: [] },
-        { community: aspen.id, user: bob.id, sortIndex: 0, roles: [] },
-        { community: birch.id, user: me.id, sortIndex: 0, roles: [] },
+        { community: aspen.id, user: me.id, sortIndex: 0, roles: [], nickname: null },
+        { community: aspen.id, user: bob.id, sortIndex: 0, roles: [], nickname: null },
+        { community: birch.id, user: me.id, sortIndex: 0, roles: [], nickname: null },
       ],
     });
     return { store, clock };
@@ -3103,13 +3262,18 @@ describe("RecordStore reads that land after events", () => {
     store.ingest(
       {
         users: [bob],
-        userCommunities: [{ community: aspen.id, user: bob.id, sortIndex: 0, roles: [] }],
+        userCommunities: [
+          { community: aspen.id, user: bob.id, sortIndex: 0, roles: [], nickname: null },
+        ],
       },
       { since: 20 },
     );
-    store.noteMemberships([{ community: aspen.id, user: bob.id, sortIndex: 0, roles: [] }], {
-      since: 20,
-    });
+    store.noteMemberships(
+      [{ community: aspen.id, user: bob.id, sortIndex: 0, roles: [], nickname: null }],
+      {
+        since: 20,
+      },
+    );
     expect(store.user(bob.id)?.name).toBe("robert");
     expect(store.memberRoles(aspen.id, bob.id)).toEqual([id(40)]);
     // A frame's status outranks a read sent before it, and not one sent after.
@@ -3178,7 +3342,9 @@ describe("RecordStore reads that land after events", () => {
       channels: [general, dev],
       categories: [work],
       users: [me, bob],
-      userCommunities: [{ community: aspen.id, user: me.id, sortIndex: 0, roles: [] }],
+      userCommunities: [
+        { community: aspen.id, user: me.id, sortIndex: 0, roles: [], nickname: null },
+      ],
       readStates: [{ channel: general.id, lastRead: id(1003), lastMessage: id(1009), mentions: 0 }],
     });
     expect(store.readState(general.id)?.lastRead).toBe(id(1003));
@@ -3326,7 +3492,7 @@ describe("RecordStore letting go of a category", () => {
     store.ingest({
       categoryMutes: [{ category: work.id, until: "2026-10-09T12:00:00Z" }],
       categoryCollapses: [{ category: work.id }],
-      notificationSettings: [{ category: work.id, level: "all" }],
+      notificationSettings: [{ category: work.id, level: "all", channel: null, community: null }],
     });
     expect(store.categoryMute(work.id)).toBeDefined();
     expect(store.nextMuteEnd()).toBe(Date.parse("2026-10-09T12:00:00Z"));

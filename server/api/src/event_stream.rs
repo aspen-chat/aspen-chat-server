@@ -233,6 +233,7 @@ impl EventStreamErrorCode {
 }
 
 /// Frames the server sends.
+#[aspen_wire::sent]
 #[derive(Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ServerMessage<'a> {
@@ -264,28 +265,28 @@ pub enum ServerMessage<'a> {
         catch_up_follows: bool,
         /// The build of the web client this server serves, as that build names itself. A web
         /// client this deployment served that is of another build is out of date, and reloads:
-        /// the files it would load later may be gone. Absent when the web client names none. A
+        /// the files it would load later may be gone. `null` when the web client names none. A
         /// client served from elsewhere (the desktop and mobile apps, or a web client signed in
         /// here from another deployment) has nothing to compare it with.
-        #[serde(skip_serializing_if = "Option::is_none")]
         web_client_build: Option<String>,
         /// This API server's clock as the frame is written. A client keeps the difference
         /// from its own clock at receipt, and judges by it every time this deployment stamped
         /// (a ring's `until`, a token's expiry, `replayedSince`), so a device whose clock is
-        /// wrong does not misjudge them. A client whose `ready` lacks it takes the two clocks
-        /// to agree.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        server_time: Option<chrono::DateTime<chrono::Utc>>,
+        /// wrong does not misjudge them.
+        server_time: chrono::DateTime<chrono::Utc>,
     },
     /// One server event. `sequence` increases monotonically within a connection and is what
     /// the client hands back as `resumeAfter`.
     #[serde(rename_all = "camelCase")]
     Event {
+        /// The event's position in the stream, increasing within a connection; hand back the
+        /// last one processed as `resumeAfter`.
         sequence: u64,
         /// The same for every copy of an event: an event about a user goes to each community
-        /// they share with the reader, and this is how the reader keeps one.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// they share with the reader, and this is how the reader keeps one. `null` for an
+        /// event published without one, which is told apart from others by `sequence` alone.
         event_id: Option<&'a str>,
+        /// The event.
         #[schemars(with = "ServerEvent")]
         event: &'a RawValue,
     },
@@ -302,12 +303,12 @@ pub enum ServerMessage<'a> {
     /// authentication failure. Never sent for an orderly shutdown.
     #[serde(rename_all = "camelCase")]
     Error {
+        /// Why the connection closes, which the close code sent with it also says.
         code: EventStreamErrorCode,
         /// Localized explanation suitable for display.
         detail: Cow<'a, str>,
         /// For `serverBusy` and `rateLimited`, the least number of seconds to wait before
-        /// connecting again.
-        #[serde(skip_serializing_if = "Option::is_none")]
+        /// connecting again; `null` for every other code.
         retry_after_seconds: Option<u64>,
     },
 }
@@ -515,7 +516,7 @@ async fn handle_socket_conn(
         replayed_since: subscription.replayed_since,
         catch_up_follows: true,
         web_client_build: crate::web_client::build(&state.config).await,
-        server_time: Some(chrono::Utc::now()),
+        server_time: chrono::Utc::now(),
     };
     if let Err(e) = send_json(&mut socket, &ready).await {
         log_send_error(&e);
@@ -1070,7 +1071,11 @@ mod tests {
             event_id: None,
             event: &event,
         };
-        assert!(!serde_json::to_string(&frame).unwrap().contains("eventId"));
+        assert!(
+            serde_json::to_string(&frame)
+                .unwrap()
+                .contains(r#""eventId":null"#)
+        );
     }
 
     #[test]
@@ -1106,6 +1111,9 @@ mod tests {
     #[test]
     fn ready_says_what_the_replay_vouches_for_and_caught_up_ends_it() {
         let user = aspen_app::UserId::new();
+        let since = chrono::DateTime::parse_from_rfc3339("2026-10-29T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
         let ready = ServerMessage::Ready {
             user_id: user,
             resumed: false,
@@ -1113,18 +1121,15 @@ mod tests {
             replayed_since: None,
             catch_up_follows: true,
             web_client_build: None,
-            server_time: None,
+            server_time: since,
         };
         assert_eq!(
             serde_json::to_string(&ready).unwrap(),
             format!(
-                r#"{{"type":"ready","userId":"{}","resumed":false,"replayComplete":true,"replayedSince":null,"catchUpFollows":true}}"#,
+                r#"{{"type":"ready","userId":"{}","resumed":false,"replayComplete":true,"replayedSince":null,"catchUpFollows":true,"webClientBuild":null,"serverTime":"2026-10-29T12:00:00Z"}}"#,
                 user.0
             )
         );
-        let since = chrono::DateTime::parse_from_rfc3339("2026-10-29T12:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
         let short = ServerMessage::Ready {
             user_id: user,
             resumed: false,
@@ -1132,7 +1137,7 @@ mod tests {
             replayed_since: Some(since),
             catch_up_follows: true,
             web_client_build: None,
-            server_time: Some(since + chrono::Duration::milliseconds(61_250)),
+            server_time: since + chrono::Duration::milliseconds(61_250),
         };
         let json: serde_json::Value = serde_json::to_value(&short).unwrap();
         assert_eq!(json["replayComplete"], false);

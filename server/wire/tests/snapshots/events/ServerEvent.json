@@ -129,7 +129,8 @@
         "serverEvent",
         "channel",
         "lastRead",
-        "mentions"
+        "mentions",
+        "lastMessage"
       ]
     },
     {
@@ -157,7 +158,8 @@
       "required": [
         "serverEvent",
         "attachment",
-        "preview"
+        "preview",
+        "message"
       ]
     },
     {
@@ -189,7 +191,8 @@
         "serverEvent",
         "attachment",
         "message",
-        "spoiler"
+        "spoiler",
+        "description"
       ]
     },
     {
@@ -375,7 +378,9 @@
       },
       "required": [
         "serverEvent",
-        "at"
+        "at",
+        "ended",
+        "kept"
       ]
     },
     {
@@ -424,7 +429,9 @@
       },
       "required": [
         "serverEvent",
-        "at"
+        "at",
+        "reason",
+        "until"
       ]
     },
     {
@@ -537,7 +544,8 @@
         "invoker",
         "bot",
         "command",
-        "arguments"
+        "arguments",
+        "community"
       ]
     },
     {
@@ -589,7 +597,8 @@
         "serverEvent",
         "domain",
         "channel",
-        "byName"
+        "byName",
+        "byDisplayName"
       ]
     },
     {
@@ -619,7 +628,9 @@
       },
       "required": [
         "serverEvent",
-        "channel"
+        "channel",
+        "muted",
+        "until"
       ]
     },
     {
@@ -647,7 +658,8 @@
       "required": [
         "serverEvent",
         "category",
-        "muted"
+        "muted",
+        "until"
       ]
     },
     {
@@ -676,7 +688,9 @@
         }
       },
       "required": [
-        "serverEvent"
+        "serverEvent",
+        "presenceOverride",
+        "until"
       ]
     },
     {
@@ -719,7 +733,11 @@
         }
       },
       "required": [
-        "serverEvent"
+        "serverEvent",
+        "category",
+        "channel",
+        "community",
+        "level"
       ]
     },
     {
@@ -743,7 +761,8 @@
       },
       "required": [
         "serverEvent",
-        "message"
+        "message",
+        "saved"
       ]
     },
     {
@@ -1182,7 +1201,10 @@
         "id",
         "plugin",
         "channel",
-        "text"
+        "text",
+        "community",
+        "message",
+        "parentChannel"
       ]
     },
     {
@@ -1218,7 +1240,9 @@
         "serverEvent",
         "plugin",
         "kind",
-        "payload"
+        "payload",
+        "channel",
+        "community"
       ]
     },
     {
@@ -1334,7 +1358,8 @@
         "banned",
         "skipped",
         "deletedMessages",
-        "status"
+        "status",
+        "community"
       ]
     },
     "BulkBanStatus": {
@@ -1375,12 +1400,14 @@
       "type": "object",
       "properties": {
         "buttons": {
+          "description": "Its buttons, in the order shown, at most 5.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/CardButton"
           }
         },
         "fields": {
+          "description": "Its fields, in the order shown, at most 25.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/CardField"
@@ -1391,6 +1418,7 @@
           "type": "string"
         },
         "title": {
+          "description": "The card's heading; `null` for none.",
           "anyOf": [
             {
               "$ref": "#/$defs/PluginText"
@@ -1404,7 +1432,8 @@
       "required": [
         "plugin",
         "fields",
-        "buttons"
+        "buttons",
+        "title"
       ]
     },
     "CardButton": {
@@ -1428,12 +1457,15 @@
       ]
     },
     "CardField": {
+      "description": "One labelled value of a card.",
       "type": "object",
       "properties": {
         "label": {
+          "description": "What the value is, drawn from the plugin's catalogue.",
           "$ref": "#/$defs/PluginText"
         },
         "value": {
+          "description": "The value shown.",
           "$ref": "#/$defs/CardValue"
         }
       },
@@ -1833,7 +1865,13 @@
         "recipients",
         "name",
         "sortIndex",
-        "ty"
+        "ty",
+        "community",
+        "lastReplyAt",
+        "parentCategory",
+        "parentChannel",
+        "pluginType",
+        "starterMessage"
       ]
     },
     "ChannelEvent": {
@@ -2138,7 +2176,9 @@
       },
       "required": [
         "id",
-        "name"
+        "name",
+        "icon",
+        "owner"
       ]
     },
     "CommunityBan": {
@@ -2181,7 +2221,10 @@
       "required": [
         "community",
         "user",
-        "bannedAt"
+        "bannedAt",
+        "bannedBy",
+        "reason",
+        "until"
       ]
     },
     "CommunityBanEvent": {
@@ -2468,7 +2511,8 @@
         "id",
         "community",
         "name",
-        "icon"
+        "icon",
+        "createdBy"
       ]
     },
     "CustomEmojiEvent": {
@@ -2533,13 +2577,15 @@
       "type": "object",
       "properties": {
         "emoji": {
-          "description": "A single emoji, or none.",
+          "description": "A single emoji; `null` for none, which a request may also leave out.",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "default": null
         },
         "text": {
+          "description": "The line of text, not blank.",
           "type": "string"
         }
       },
@@ -2672,7 +2718,9 @@
         "echoToParent",
         "heldAt",
         "waiting",
-        "kind"
+        "kind",
+        "replyTo",
+        "target"
       ]
     },
     "HeldWaiting": {
@@ -2731,7 +2779,8 @@
         "code",
         "community",
         "createdBy",
-        "createdAt"
+        "createdAt",
+        "expiresAt"
       ]
     },
     "InviteEvent": {
@@ -2858,7 +2907,15 @@
         }
       },
       "required": [
-        "url"
+        "url",
+        "description",
+        "imageHeight",
+        "imageUrl",
+        "imageWidth",
+        "siteName",
+        "themeColor",
+        "title",
+        "video"
       ]
     },
     "Mentions": {
@@ -3049,7 +3106,17 @@
         "linkedMessages",
         "alteredBy",
         "content",
-        "attachments"
+        "attachments",
+        "callSeconds",
+        "card",
+        "commandBot",
+        "echo",
+        "echoOf",
+        "editedAt",
+        "poll",
+        "replyTo",
+        "thread",
+        "warning"
       ]
     },
     "MessageAnnotation": {
@@ -3098,7 +3165,9 @@
         "plugin",
         "kind",
         "severity",
-        "label"
+        "label",
+        "detail",
+        "link"
       ]
     },
     "MessageAnnotationEvent": {
@@ -3600,12 +3669,15 @@
       "type": "object",
       "properties": {
         "args": {
+          "description": "The values of the message's placeholders, by placeholder name; empty when it has none.",
           "type": "object",
           "additionalProperties": {
             "type": "string"
-          }
+          },
+          "default": {}
         },
         "key": {
+          "description": "The key of the message in the plugin's catalogue (its `messages` in `GET /plugins`),\nwhich clients show in the reader's language.",
           "type": "string"
         }
       },
@@ -3698,7 +3770,8 @@
         "options",
         "multipleChoice",
         "allowWriteIns",
-        "anonymous"
+        "anonymous",
+        "closedAt"
       ]
     },
     "PollEvent": {
@@ -3789,13 +3862,15 @@
       "type": "object",
       "properties": {
         "emoji": {
-          "description": "A single emoji, or none.",
+          "description": "A single emoji; `null` for none, which a request may also leave out.",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "default": null
         },
         "label": {
+          "description": "The choice's text, trimmed, from 1 character.",
           "type": "string"
         }
       },
@@ -3808,12 +3883,13 @@
       "type": "object",
       "properties": {
         "count": {
+          "description": "How many voted for the option.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
         },
         "voters": {
-          "description": "The first to vote for the option, oldest vote first, at most `app::poll::SHOWN_VOTERS`\n(five); everyone is `GET /polls/{poll}/votes/{option}`. Absent on an anonymous poll.",
+          "description": "The first to vote for the option, oldest vote first, at most five; everyone is\n`GET /polls/{poll}/votes/{option}`. `null` on an anonymous poll.",
           "type": [
             "array",
             "null"
@@ -3825,7 +3901,8 @@
         }
       },
       "required": [
-        "count"
+        "count",
+        "voters"
       ]
     },
     "PollWriteIn": {
@@ -3833,10 +3910,11 @@
       "type": "object",
       "properties": {
         "label": {
+          "description": "The answer's text, trimmed, from 1 character.",
           "type": "string"
         },
         "writtenBy": {
-          "description": "Who wrote it in. Absent on an anonymous poll, where it would say how they voted, and\nonce their account is gone.",
+          "description": "Who wrote it in; `null` on an anonymous poll, where it would say how they voted, and\nonce their account is gone.",
           "type": [
             "string",
             "null"
@@ -3845,7 +3923,8 @@
         }
       },
       "required": [
-        "label"
+        "label",
+        "writtenBy"
       ]
     },
     "PresenceOverride": {
@@ -3925,7 +4004,12 @@
         }
       },
       "required": [
-        "name"
+        "name",
+        "bio",
+        "displayName",
+        "icon",
+        "pronouns",
+        "status"
       ]
     },
     "React": {
@@ -4046,7 +4130,9 @@
         "position",
         "everyone",
         "name",
-        "permissions"
+        "permissions",
+        "bot",
+        "hue"
       ]
     },
     "RoleEvent": {
@@ -4195,7 +4281,9 @@
         "attachments",
         "tagReplied",
         "sendAt",
-        "status"
+        "status",
+        "failure",
+        "replyTo"
       ]
     },
     "ScheduledStatus": {
@@ -4337,7 +4425,18 @@
         "bot",
         "system",
         "botPublic",
-        "name"
+        "name",
+        "bio",
+        "botOwner",
+        "displayName",
+        "homeDomain",
+        "homeId",
+        "icon",
+        "nameHue",
+        "plugin",
+        "pronouns",
+        "publicEmail",
+        "status"
       ]
     },
     "UserAnnotation": {
@@ -4386,7 +4485,9 @@
         "plugin",
         "kind",
         "severity",
-        "label"
+        "label",
+        "detail",
+        "link"
       ]
     },
     "UserAnnotationEvent": {
@@ -4513,7 +4614,9 @@
       "required": [
         "community",
         "user",
-        "roles"
+        "roles",
+        "nickname",
+        "sortIndex"
       ]
     },
     "UserCommunityEvent": {
@@ -4795,7 +4898,8 @@
       "required": [
         "community",
         "user",
-        "mutedAt"
+        "mutedAt",
+        "mutedBy"
       ]
     },
     "VoiceMuteEvent": {
@@ -5168,7 +5272,9 @@
         }
       },
       "required": [
-        "subject"
+        "subject",
+        "message",
+        "profile"
       ]
     }
   }

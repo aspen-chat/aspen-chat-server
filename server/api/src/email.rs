@@ -33,6 +33,7 @@ use utoipa::ToSchema;
 pub type NewsletterPostList = Listed<NewsletterPost>;
 
 /// An account's email address and what it receives there.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EmailAccount {

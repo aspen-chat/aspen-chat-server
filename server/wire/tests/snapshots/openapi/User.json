@@ -5,7 +5,18 @@
     "onlineStatus",
     "bot",
     "system",
+    "botOwner",
     "botPublic",
+    "homeDomain",
+    "homeId",
+    "nameHue",
+    "plugin",
+    "publicEmail",
+    "icon",
+    "displayName",
+    "pronouns",
+    "bio",
+    "status",
     "name"
   ],
   "properties": {

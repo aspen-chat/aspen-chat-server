@@ -4,7 +4,10 @@
   "required": [
     "community",
     "user",
-    "bannedAt"
+    "bannedBy",
+    "bannedAt",
+    "reason",
+    "until"
   ],
   "properties": {
     "bannedAt": {

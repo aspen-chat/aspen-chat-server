@@ -10,12 +10,19 @@ const channel = (id: string, ty: ChannelType): Channel => ({
   sortIndex: 0,
   recipients: [],
   replyCount: 0,
+  lastReplyAt: null,
+  parentCategory: null,
+  parentChannel: null,
+  pluginType: null,
+  starterMessage: null,
 });
 
 const community = (defaultChannel: string | null): Community => ({
   id: "community",
   name: "Community",
   defaultChannel,
+  icon: null,
+  owner: null,
 });
 
 describe("landingChannel", () => {

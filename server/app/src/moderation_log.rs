@@ -168,6 +168,7 @@ pub struct ModerationEntry {
 /// What an entry of the moderation log names, as it stands when the log is read, so its reader
 /// sees names rather than ids. Whatever is no longer found is left out, and the entry's own ids
 /// remain.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModerationDetails {
@@ -196,6 +197,7 @@ pub struct LoggedCommunity {
     pub deleted: bool,
 }
 
+#[aspen_wire::sent]
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LoggedChannel {

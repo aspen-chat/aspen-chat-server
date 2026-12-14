@@ -422,15 +422,19 @@ export class FileTransfers {
       return;
     }
     const pc = this.#createPeerConnection({
-      iceServers: frame.iceServers.map((server) => ({
-        urls: server.urls,
-        ...(server.username === undefined || server.username === null
-          ? {}
-          : { username: server.username }),
-        ...(server.credential === undefined || server.credential === null
-          ? {}
-          : { credential: server.credential }),
-      })),
+      iceServers: frame.iceServers.map((server) => {
+        // A voice server from before these were always written leaves them out when unset.
+        const older: Partial<Pick<typeof server, "username" | "credential">> = server;
+        return {
+          urls: server.urls,
+          ...(older.username === undefined || older.username === null
+            ? {}
+            : { username: older.username }),
+          ...(older.credential === undefined || older.credential === null
+            ? {}
+            : { credential: older.credential }),
+        };
+      }),
       iceTransportPolicy: frame.mode === "relayOnly" ? "relay" : "all",
     });
     const live: Live = {

@@ -1,0 +1,7 @@
+error: sent marks fields for the schemas a type derives, and this one derives neither ToSchema nor JsonSchema; put #[sent] above its #[derive(...)]
+ --> tests/refusals/sent_without_schema_derive.rs:1:1
+  |
+1 | #[message_gen::sent]
+  | ^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the attribute macro `message_gen::sent` (in Nightly builds, run with -Z macro-backtrace for more info)

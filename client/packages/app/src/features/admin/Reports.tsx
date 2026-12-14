@@ -195,6 +195,9 @@ function CaseCard({
   const subject = named.users.get(c.subject);
   const subjectName = subject === undefined ? m.unknownUser : displayNameOf(subject);
   const reported = c.message == null ? undefined : named.messages.get(c.message);
+  // A deployment from before `removedAttachments` was always written leaves it out when none
+  // were removed.
+  const removed: Partial<Pick<NonNullable<typeof reported>, "removedAttachments">> = reported ?? {};
   const aspects = Array.from(new Set(c.reports.flatMap((r) => r.aspects)));
   const snapshot = [...c.reports].reverse().find((r) => r.profile != null)?.profile ?? null;
   const time = (at: string) => timeFormat.format(new Date(at));
@@ -256,7 +259,7 @@ function CaseCard({
               community={undefined}
               deletedAt={reported.deletedAt ?? null}
             />
-            <RemovedAttachments ids={reported.removedAttachments ?? []} />
+            <RemovedAttachments ids={removed.removedAttachments ?? []} />
             <Button
               onPress={() => {
                 setShowContext((shown) => !shown);

@@ -8,6 +8,11 @@ const picture = (url: string): LinkPreview => ({
   imageUrl: `https://media.example/${encodeURIComponent(url)}`,
   imageWidth: 640,
   imageHeight: 480,
+  title: null,
+  description: null,
+  siteName: null,
+  themeColor: null,
+  video: null,
 });
 /** A preview of a page with a picture of its own. */
 const page = (url: string): LinkPreview => ({ ...picture(url), title: "A page" });

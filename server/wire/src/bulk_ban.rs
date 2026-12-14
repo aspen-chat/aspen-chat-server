@@ -46,6 +46,7 @@ crate::text_sql_traits!(BulkBanSkip);
 /// Someone a bulk ban's window picks: who, when they joined the community (or, from the
 /// dashboard, when their account was made here, or when a foreign user first arrived), and,
 /// when a ban by the caller would pass over them, why.
+#[crate::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BulkBanCandidate {
@@ -90,6 +91,7 @@ crate::text_sql_traits!(BulkBanStatus);
 /// A bulk ban as its banner's apps follow it: `bulkBanChanged` carries it as it is asked for,
 /// after each batch its job bans, and as it ends, and `GET /bulk-bans/{ban}` reads it for a
 /// week after it was asked for. `banned + skipped` is how many of `total` it has come to.
+#[crate::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BulkBan {

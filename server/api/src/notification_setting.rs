@@ -17,6 +17,7 @@ use utoipa::ToSchema;
 
 /// The caller's setting for a community (with `community`), a category (with `category`), or a
 /// channel (with `channel`).
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationSetting {

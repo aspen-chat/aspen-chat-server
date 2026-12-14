@@ -21,8 +21,11 @@ use utoipa::ToSchema;
 #[diesel(sql_type = diesel::sql_types::Jsonb)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginText {
+    /// The key of the message in the plugin's catalogue (its `messages` in `GET /plugins`),
+    /// which clients show in the reader's language.
     pub key: String,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// The values of the message's placeholders, by placeholder name; empty when it has none.
+    #[serde(default)]
     pub args: BTreeMap<String, String>,
 }
 

@@ -66,6 +66,8 @@ describe("waiting for a channel's mana", () => {
     heldAt: "2026-10-18T12:00:00Z",
     waiting: "mana" as const,
     kind: "message" as const,
+    replyTo: null,
+    target: null,
     ...extra,
   });
 

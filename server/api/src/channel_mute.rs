@@ -19,6 +19,7 @@ use utoipa::ToSchema;
 
 /// The caller's own setting for a channel: muted, dimmed in their lists and never shown there as
 /// unread; or kept unmuted while its category is muted.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelMute {

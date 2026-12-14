@@ -921,40 +921,44 @@ enum MessageEnumSource {
     // (`api::attachment::attachment_to_api`).
     #[message_gen(no_events, no_create)]
     Attachment {
+        /// The attachment's id.
         #[message_gen(id)]
         id: AttachmentId,
+        /// The file's name, as its uploader gave it.
         #[message_gen(server_authoritative)]
         file_name: String,
+        /// The file's media type, as its uploader gave it.
         #[message_gen(server_authoritative)]
         mime_type: String,
+        /// Where the file is read from, without a session.
         #[message_gen(server_authoritative)]
         download_url: String,
-        /// A picture's size in pixels as its uploader measured it, both or neither, so a reader
-        /// can make room for it before it loads.
+        /// A picture's width in pixels as its uploader measured it, given with `height` or not
+        /// at all, so a reader can make room for it before it loads; `null` when not given.
         #[message_gen(server_authoritative)]
         width: Option<u32>,
+        /// A picture's height in pixels, as `width` is.
         #[message_gen(server_authoritative)]
         height: Option<u32>,
         /// What a picture or video shows, in its uploader's words, for readers who cannot see
-        /// it, at most `app::attachment::DESCRIPTION_MAX_CHARS` characters; absent from a record
-        /// when it has none, and `null` or blank in a change clears it. Apps give it as the
-        /// attachment's text alternative.
-        #[message_gen(record(serde(default, skip_serializing_if = "Option::is_none")))]
+        /// it; `null` when it has none, and `null` or blank in a change clears it. Apps give it
+        /// as the attachment's text alternative.
+        // At most `app::attachment::DESCRIPTION_MAX_CHARS`.
         description: Option<String>,
         /// A smaller copy of a picture, SVG, or video, made by the server for showing it inline,
-        /// where one was made and is worth having (`app::attachment::preview`); absent otherwise,
-        /// and until it is made, which `attachmentPreviewed` announces. The original, at
-        /// `downloadUrl`, is what is saved, and what is shown at full size when it is `inline`;
-        /// an SVG's preview is drawn at the SVG's own size, fitted within the preview box, and is
-        /// what is shown of it at full size too.
+        /// where one was made and is worth having; `null` otherwise, and until it is made, which
+        /// `attachmentPreviewed` announces. The original, at `downloadUrl`, is what is saved, and
+        /// what is shown at full size when it is `inline`; an SVG's preview is drawn at the SVG's
+        /// own size, fitted within the preview box, and is what is shown of it at full size too.
+        // See `app::attachment::preview`.
         #[message_gen(server_authoritative)]
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         preview: Option<AttachmentPreview>,
         /// Whether `downloadUrl` serves the file for showing in place, as its own type: true for
-        /// the kinds browsers show without running anything (`app::attachment::INLINE_TYPES`),
-        /// false for the rest, an SVG among them, which it serves to be saved. Apps show a file
-        /// that is not inline in place only through its `preview`, and offer it to save until it
-        /// has one. Absent from a deployment that predates it, and true.
+        /// the kinds browsers show without running anything, false for the rest, an SVG among
+        /// them, which it serves to be saved. Apps show a file that is not inline in place only
+        /// through its `preview`, and offer it to save until it has one. Absent from a deployment
+        /// that predates it, and true.
+        // The kinds are `app::attachment::INLINE_TYPES`.
         #[message_gen(server_authoritative)]
         #[serde(default = "crate::attachment::shown_inline_by_default")]
         #[schema(required = false)]
@@ -1039,18 +1043,14 @@ enum MessageEnumSource {
         #[message_gen(updatable)]
         enabled: bool,
         /// Until when it takes no new calls because enough distinct people failed to reach it;
-        /// absent when it is not suspended. It takes calls again on its own after that.
+        /// `null` when it is not suspended. It takes calls again on its own after that.
         #[message_gen(server_authoritative)]
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[schema(nullable = false)]
         suspended_until: Option<chrono::DateTime<Utc>>,
         /// Participants the server carried at its last report.
         #[message_gen(server_authoritative)]
         participants: i32,
-        /// When the server last reported its load; absent until it has reported once.
+        /// When the server last reported its load; `null` until it has reported once.
         #[message_gen(server_authoritative)]
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[schema(nullable = false)]
         last_report_at: Option<chrono::DateTime<Utc>>,
         /// What the voice server needs to sign in to NATS as itself: its user's entry for NATS's
         /// `authorization { users = [...] }`, with `PASSWORD` to replace by one its operator

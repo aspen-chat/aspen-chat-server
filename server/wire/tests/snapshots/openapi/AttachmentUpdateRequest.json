@@ -6,7 +6,7 @@
         "string",
         "null"
       ],
-      "description": "What a picture or video shows, in its uploader's words, for readers who cannot see\nit, at most `app::attachment::DESCRIPTION_MAX_CHARS` characters; absent from a record\nwhen it has none, and `null` or blank in a change clears it. Apps give it as the\nattachment's text alternative."
+      "description": "What a picture or video shows, in its uploader's words, for readers who cannot see\nit; `null` when it has none, and `null` or blank in a change clears it. Apps give it\nas the attachment's text alternative."
     },
     "spoiler": {
       "type": "boolean",

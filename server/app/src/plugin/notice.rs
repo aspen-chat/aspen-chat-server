@@ -196,6 +196,7 @@ pub async fn notify(
 }
 
 /// A notice as a phone reads it, in the reader's language.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NoticeRead {

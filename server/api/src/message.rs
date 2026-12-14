@@ -461,6 +461,7 @@ pub struct MessageSearchQuery {
 const DEFAULT_SEARCH_RESULTS: u32 = 25;
 
 /// One page of a search, and how far back it read.
+#[aspen_wire::sent]
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageSearchPage {

@@ -59,19 +59,20 @@ pub struct DeviceLinkRequest {
 }
 
 /// A device link just started.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceLink {
     /// Secret: the QR code carries it, and whoever holds it can scan the link.
     pub id: String,
+    /// Which side started it.
     pub kind: DeviceLinkKind,
     /// When the code stops working unless it is scanned.
     pub expires_at: DateTime<Utc>,
     /// The user code, when `withCode` asked for one: eight letters in two groups (`BCDF-GHJK`),
     /// shown beside the QR code for the other device to type at
     /// `POST /auth/device-link-entries` instead. Secret, as the id is, until `expiresAt`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(required = false)]
+    /// `null` when none was asked for.
     pub code: Option<String>,
 }
 
@@ -137,6 +138,7 @@ pub async fn start_device_link(
 }
 
 /// What scanning a device link learns.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceLinkScan {
@@ -394,6 +396,7 @@ pub struct DeviceLinkClaimRequest {
 }
 
 /// The account a device is about to be signed in to, for its person to confirm.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceLinkAccount {

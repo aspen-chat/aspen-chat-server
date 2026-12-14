@@ -218,8 +218,10 @@ function regenerateServerSchemas(): void {
 /**
  * The server emits draft 2020-12, where `$ref` may sit beside `properties` and every keyword
  * applies. json-schema-to-typescript predates that rule and would drop the siblings, so each
- * such object is rewritten as an equivalent `allOf` before compilation. The runtime validator
- * loads the untouched schema.
+ * such object is rewritten as an equivalent `allOf` before compilation; so is a `$ref` beside
+ * only a `description`, which it would otherwise inline under a name of its own rather than
+ * naming the definition. A schema of prose alone admits any value, which it would read as an
+ * object, so it is typed `unknown`. The runtime validator loads the untouched schema.
  */
 function liftRefSiblings(node: unknown): unknown {
   if (Array.isArray(node)) {
@@ -233,12 +235,17 @@ function liftRefSiblings(node: unknown): unknown {
   for (const [key, value] of Object.entries(record)) {
     rewritten[key] = liftRefSiblings(value);
   }
-  const keysBesidesRef = Object.keys(rewritten).filter(
-    (k) => k !== "$ref" && k !== "description" && k !== "title",
-  );
-  if (typeof rewritten.$ref === "string" && keysBesidesRef.length > 0) {
+  const keys = Object.keys(rewritten);
+  const prose = (k: string) =>
+    (k === "description" || k === "title") && typeof rewritten[k] === "string";
+  if (keys.length > 0 && keys.every(prose)) {
+    return { ...rewritten, tsType: "unknown" };
+  }
+  const besidesRef = keys.filter((k) => k !== "$ref");
+  if (typeof rewritten.$ref === "string" && besidesRef.length > 0) {
     const { $ref, description, title, ...rest } = rewritten;
-    const lifted: Record<string, unknown> = { allOf: [{ $ref }, rest] };
+    const members = Object.keys(rest).length > 0 ? [{ $ref }, rest] : [{ $ref }];
+    const lifted: Record<string, unknown> = { allOf: members };
     if (description !== undefined) lifted.description = description;
     if (title !== undefined) lifted.title = title;
     return lifted;

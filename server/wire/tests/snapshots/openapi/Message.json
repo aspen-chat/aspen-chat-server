@@ -5,13 +5,23 @@
     "channelId",
     "author",
     "timestamp",
+    "editedAt",
     "linkPreviews",
     "kind",
+    "poll",
+    "thread",
+    "echoOf",
+    "echo",
     "mentions",
+    "callSeconds",
+    "commandBot",
     "linkedMessages",
+    "warning",
     "alteredBy",
+    "card",
     "content",
-    "attachments"
+    "attachments",
+    "replyTo"
   ],
   "properties": {
     "alteredBy": {

@@ -210,6 +210,7 @@ impl From<&CategoryRow> for ReportCategory {
 }
 
 /// What reviewing a case did.
+#[aspen_wire::sent]
 #[derive(
     Debug,
     Clone,
@@ -244,6 +245,7 @@ pub struct Resolution {
 crate::jsonb_sql_traits!(Resolution);
 
 /// A ban given in reviewing a case.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BanGiven {
@@ -255,6 +257,7 @@ pub struct BanGiven {
 }
 
 /// One person's report.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -271,6 +274,7 @@ pub struct Report {
 }
 
 /// A case as a reviewer reads it.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportCase {

@@ -2,7 +2,9 @@
   "type": "object",
   "required": [
     "id",
-    "name"
+    "owner",
+    "name",
+    "icon"
   ],
   "properties": {
     "defaultChannel": {

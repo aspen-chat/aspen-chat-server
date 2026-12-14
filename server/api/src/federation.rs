@@ -58,6 +58,7 @@ pub async fn well_known(State(state): State<GlobalServerContext>) -> ApiResult<R
 
 /// This deployment's part in federation: its domain and key, from `[federation]` in aspen.toml,
 /// and its gates, which are deployment settings.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FederationOverview {

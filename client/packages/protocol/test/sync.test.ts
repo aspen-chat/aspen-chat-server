@@ -49,6 +49,16 @@ const me: User = {
   id: id(1),
   name: "kate",
   icon: null,
+  botOwner: null,
+  homeDomain: null,
+  homeId: null,
+  nameHue: null,
+  plugin: null,
+  publicEmail: null,
+  displayName: null,
+  pronouns: null,
+  bio: null,
+  status: null,
   onlineStatus: "online",
   bot: false,
   system: false,
@@ -58,12 +68,22 @@ const bob: User = {
   id: id(2),
   name: "bob",
   icon: null,
+  botOwner: null,
+  homeDomain: null,
+  homeId: null,
+  nameHue: null,
+  plugin: null,
+  publicEmail: null,
+  displayName: null,
+  pronouns: null,
+  bio: null,
+  status: null,
   onlineStatus: "offline",
   bot: false,
   system: false,
   botPublic: false,
 };
-const aspen: Community = { id: id(10), name: "Aspen", icon: null };
+const aspen: Community = { id: id(10), name: "Aspen", icon: null, owner: null };
 const general: Channel = {
   id: id(20),
   community: aspen.id,
@@ -73,6 +93,10 @@ const general: Channel = {
   ty: "text",
   replyCount: 0,
   recipients: [],
+  lastReplyAt: null,
+  parentChannel: null,
+  pluginType: null,
+  starterMessage: null,
 };
 
 function message(n: number, author = me.id): Message {
@@ -90,6 +114,14 @@ function message(n: number, author = me.id): Message {
     mentions: { users: [], roles: [], everyone: false },
     linkedMessages: [],
     alteredBy: [],
+    callSeconds: null,
+    card: null,
+    commandBot: null,
+    echo: null,
+    echoOf: null,
+    replyTo: null,
+    thread: null,
+    warning: null,
   };
 }
 
@@ -192,9 +224,17 @@ class FakeSocket {
   }
 
   frame(frame: ServerMessage): void {
-    this.onmessage?.({ data: JSON.stringify(frame) });
+    const sent = stampedOnSend.has(frame)
+      ? { ...frame, serverTime: new Date(deviceNow()).toISOString() }
+      : frame;
+    this.onmessage?.({ data: JSON.stringify(sent) });
   }
 }
+
+/** The device clock of the sync `makeSync` made last, which the fake server's agrees with. */
+let deviceNow: () => number = () => 0;
+/** `ready` frames given no `serverTime`, which the fake server writes as it sends them. */
+const stampedOnSend = new WeakSet<object>();
 
 /** Lets fetches, body parsing, and the stream's async connect step run to completion. */
 async function settle(): Promise<void> {
@@ -233,6 +273,7 @@ function makeSync(
   clockStore?: ClockOffsetStore,
 ) {
   FakeSocket.instances = [];
+  deviceNow = now;
   const store = new MemorySessionStore();
   store.save(liveSession());
   const { fetch, calls } = routedFetch(routes);
@@ -278,16 +319,26 @@ function busy(retryAfterSeconds: number): Response {
 
 type ReadyFrame = Extract<ServerMessage, { type: "ready" }>;
 
-/** A `ready` as the server writes it: a first connection, with nothing left out of its replay. */
+/**
+ * A `ready` as the server writes it: a first connection, with nothing left out of its replay,
+ * and, unless `overrides` says otherwise, the server's clock agreeing with the device's.
+ */
 function ready(overrides: Partial<ReadyFrame> = {}): ReadyFrame {
-  return {
+  const frame: ReadyFrame = {
     type: "ready",
     userId: me.id,
     resumed: false,
     replayComplete: true,
     catchUpFollows: false,
+    replayedSince: null,
+    serverTime: "",
+    webClientBuild: null,
     ...overrides,
   };
+  if (overrides.serverTime === undefined) {
+    stampedOnSend.add(frame);
+  }
+  return frame;
 }
 
 /** Runs `start()` through the bootstrap and the stream's `ready` and `caughtUp`. */
@@ -513,6 +564,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: { serverEvent: "message", type: "create", ...message(3, bob.id) },
     });
     expect(sync.store.typers(general.id)).toEqual([]);
@@ -776,6 +828,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: { serverEvent: "community", type: "update", id: aspen.id, name: "Aspen!" },
     });
     expect(sync.store.community(aspen.id)?.name).toBe("Aspen!");
@@ -953,6 +1006,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: { serverEvent: "message", type: "delete", id: id(5) },
     });
     failing = true;
@@ -1019,6 +1073,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: { serverEvent: "message", type: "delete", id: id(5) },
     });
 
@@ -1038,6 +1093,7 @@ describe("AspenSync", () => {
     again.frame({
       type: "event",
       sequence: 9,
+      eventId: null,
       event: { serverEvent: "community", type: "update", id: aspen.id, name: "Renamed" },
     });
     expect(sync.store.community(aspen.id)?.name).toBe("Aspen");
@@ -1071,6 +1127,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: { serverEvent: "userResync", user: me.id },
     });
     await settle();
@@ -1221,7 +1278,7 @@ describe("AspenSync", () => {
     let sequence = 0;
     const hear = async (event: ServerEvent) => {
       sequence += 1;
-      socket.frame({ type: "event", sequence, event });
+      socket.frame({ type: "event", sequence, eventId: null, event });
       await settle();
     };
     await hear({ serverEvent: "role", type: "update", id: id(42), name: "renamed" });
@@ -1470,11 +1527,13 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: { serverEvent: "message", type: "create", ...message(1, bob.id) },
     });
     socket.frame({
       type: "event",
       sequence: 2,
+      eventId: null,
       event: { serverEvent: "message", type: "create", ...message(2, bob.id) },
     });
     await settle();
@@ -1508,7 +1567,7 @@ describe("AspenSync", () => {
   });
 
   it("looks up an invite with its community and joins", async () => {
-    const cedar: Community = { id: id(12), name: "Cedar", icon: null };
+    const cedar: Community = { id: id(12), name: "Cedar", icon: null, owner: null };
     const lobby: Channel = { ...general, id: id(40), community: cedar.id, name: "lobby" };
     const invite = {
       code: "join-me",
@@ -1563,7 +1622,7 @@ describe("AspenSync", () => {
   });
 
   it("creates a community, joins it locally, and loads its channels", async () => {
-    const cedar: Community = { id: id(12), name: "Cedar", icon: null };
+    const cedar: Community = { id: id(12), name: "Cedar", icon: null, owner: null };
     const lobby: Channel = { ...general, id: id(40), community: cedar.id, name: "lobby" };
     const { sync, calls } = makeSync({
       ...bootstrapResponses(),
@@ -1597,6 +1656,10 @@ describe("AspenSync", () => {
       ty: "text",
       replyCount: 0,
       recipients: [],
+      lastReplyAt: null,
+      parentChannel: null,
+      pluginType: null,
+      starterMessage: null,
     };
     const { sync } = makeSync({
       ...bootstrapResponses(),
@@ -1650,6 +1713,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 5,
+      eventId: null,
       event: { serverEvent: "message", type: "update", id: original.id, content: "edited" },
     });
     expect(sync.store.message(original.id)?.content).toBe("edited");
@@ -1756,6 +1820,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 5,
+      eventId: null,
       event: {
         serverEvent: "scheduledMessageChanged",
         scheduled: { ...scheduled, sendAt: "2026-11-07T09:00:00Z" },
@@ -1767,6 +1832,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 6,
+      eventId: null,
       event: {
         serverEvent: "scheduledMessageChanged",
         scheduled: { ...scheduled, status: "waitingForMana" },
@@ -1776,6 +1842,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 7,
+      eventId: null,
       event: {
         serverEvent: "scheduledMessageChanged",
         scheduled: { ...scheduled, status: "failed", failure: "You can no longer post here." },
@@ -1793,6 +1860,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 8,
+      eventId: null,
       event: {
         serverEvent: "heldMessagePosted",
         held: scheduled.id,
@@ -1836,12 +1904,14 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 5,
+      eventId: null,
       event: { serverEvent: "heldMessageCancelled", held: scheduled.id, channel: general.id },
     });
     expect(sync.store.scheduledMessages(general.id)).toEqual([dropped]);
     socket.frame({
       type: "event",
       sequence: 6,
+      eventId: null,
       event: {
         serverEvent: "heldMessageFailed",
         held: dropped.id,
@@ -2161,7 +2231,10 @@ describe("AspenSync", () => {
       allowWriteIns: true,
       writeIns: [],
       anonymous: true,
-      results: [{ count: 0 }, { count: 0 }],
+      results: [
+        { count: 0, voters: null },
+        { count: 0, voters: null },
+      ],
     };
     const other = { ...lunch, id: id(3002), messageId: id(1002) };
     const votes: string[] = [];
@@ -2222,7 +2295,10 @@ describe("AspenSync", () => {
       allowWriteIns: true,
       writeIns: [],
       anonymous: true,
-      results: [{ count: 0 }, { count: 0 }],
+      results: [
+        { count: 0, voters: null },
+        { count: 0, voters: null },
+      ],
     };
     // The first answer is new; the second matches one the poll already has.
     const answers = [json({ option: 2, poll: lunch }, 201), json({ option: 0, poll: lunch }, 200)];
@@ -2792,6 +2868,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: { serverEvent: "message", type: "delete", id: id(1001) },
     });
     await settle();
@@ -2799,6 +2876,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 2,
+      eventId: null,
       event: { serverEvent: "message", type: "delete", id: id(1002) },
     });
     await settle();
@@ -2826,6 +2904,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: {
         serverEvent: "channelOverride",
         type: "create",
@@ -2843,6 +2922,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 2,
+      eventId: null,
       event: { serverEvent: "channel", type: "update", id: general.id, parentCategory: null },
     });
     await settle();
@@ -2866,6 +2946,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: { serverEvent: "communityResync", community: aspen.id },
     });
     await settle();
@@ -2886,6 +2967,7 @@ describe("AspenSync", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: { serverEvent: "userResync", user: me.id },
     });
     await settle();
@@ -2894,7 +2976,7 @@ describe("AspenSync", () => {
   });
 
   it("renumbers only the communities and channels whose position changed", async () => {
-    const birch: Community = { id: id(11), name: "Birch", icon: null };
+    const birch: Community = { id: id(11), name: "Birch", icon: null, owner: null };
     const dev: Channel = { ...general, id: id(21), name: "dev", sortIndex: 1 };
     const patched: string[] = [];
     const { sync } = makeSync({
@@ -3102,7 +3184,7 @@ describe("AspenSync", () => {
     });
     expect(updated.displayName).toBe("Kate");
     expect(decodeURIComponent(calls.at(-1)?.pathname ?? "")).toBe("/api/v1/users/@me");
-    expect(sync.store.me()?.displayName).toBeUndefined();
+    expect(sync.store.me()?.displayName).toBeNull();
     sync.store.applyEvent({
       serverEvent: "user",
       type: "update",
@@ -3224,6 +3306,7 @@ describe("AspenSync and the replay a connection starts with", () => {
       socket.frame({
         type: "event",
         sequence: 1,
+        eventId: null,
         event: {
           serverEvent: "message",
           type: "create",
@@ -3303,6 +3386,8 @@ describe("AspenSync and the plugin catalogue", () => {
           kind: "watched",
           severity: "notice",
           label: { key: "watched" },
+          detail: null,
+          link: null,
         },
       ],
     );
@@ -3333,6 +3418,7 @@ describe("AspenSync and the plugin catalogue", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: {
         serverEvent: "message",
         type: "create",
@@ -3355,6 +3441,7 @@ describe("AspenSync following the caller's other devices", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: {
         serverEvent: "foreignDeploymentsChanged",
         domain: "beta.localhost:8444",
@@ -3364,6 +3451,7 @@ describe("AspenSync following the caller's other devices", () => {
     socket.frame({
       type: "event",
       sequence: 2,
+      eventId: null,
       event: {
         serverEvent: "foreignDeploymentsChanged",
         domain: "beta.localhost:8444",
@@ -3378,7 +3466,7 @@ describe("AspenSync following the caller's other devices", () => {
   });
 
   it("reads a community the caller joined elsewhere, and not one it holds", async () => {
-    const cedar: Community = { id: id(12), name: "Cedar", icon: null };
+    const cedar: Community = { id: id(12), name: "Cedar", icon: null, owner: null };
     const lobby: Channel = { ...general, id: id(40), community: cedar.id, name: "lobby" };
     const reads: string[] = [];
     const { sync } = makeSync({
@@ -3404,12 +3492,14 @@ describe("AspenSync following the caller's other devices", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: {
         serverEvent: "userCommunity",
         type: "create",
         community: cedar.id,
         user: me.id,
         sortIndex: 1,
+        nickname: null,
         roles: [],
       },
     });
@@ -3422,12 +3512,14 @@ describe("AspenSync following the caller's other devices", () => {
     socket.frame({
       type: "event",
       sequence: 2,
+      eventId: null,
       event: {
         serverEvent: "userCommunity",
         type: "create",
         community: aspen.id,
         user: me.id,
         sortIndex: 0,
+        nickname: null,
         roles: [],
       },
     });
@@ -3490,6 +3582,7 @@ describe("AspenSync following the caller's other devices", () => {
     socket.frame({
       type: "event",
       sequence: 1,
+      eventId: null,
       event: {
         serverEvent: "channelMuteChanged",
         channel: general.id,

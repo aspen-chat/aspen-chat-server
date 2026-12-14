@@ -21,6 +21,7 @@ pub const MAX_STORAGE_QUOTA: u64 = 1 << 30;
 pub const MAX_ATTACHMENT_LIMIT: u64 = 100 << 20;
 
 /// Everything a plugin declares.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {

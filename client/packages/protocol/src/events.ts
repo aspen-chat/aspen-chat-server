@@ -424,16 +424,21 @@ export class EventStream {
           this.#options.onResyncRequired?.();
         }
         // A server from before these fields replays the whole minute it holds, leaves nothing
-        // out of it, and writes no `caughtUp`.
-        const older: Partial<Pick<typeof frame, "replayComplete" | "catchUpFollows">> = frame;
+        // out of it, and writes no `caughtUp`; one from before the rest leaves them out.
+        const older: Partial<
+          Pick<
+            typeof frame,
+            "replayComplete" | "catchUpFollows" | "replayedSince" | "webClientBuild" | "serverTime"
+          >
+        > = frame;
         this.#options.onReady?.({
           userId: frame.userId,
           resumed: frame.resumed,
           replayComplete: older.replayComplete ?? true,
-          replayedSince: frame.replayedSince ?? null,
+          replayedSince: older.replayedSince ?? null,
           catchUpFollows: older.catchUpFollows ?? false,
-          webClientBuild: frame.webClientBuild ?? null,
-          serverTime: frame.serverTime ?? null,
+          webClientBuild: older.webClientBuild ?? null,
+          serverTime: older.serverTime ?? null,
         });
         break;
       }

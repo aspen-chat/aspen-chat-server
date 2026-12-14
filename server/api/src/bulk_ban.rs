@@ -59,6 +59,7 @@ impl BulkBanCandidatesQuery {
 /// A page of whom a bulk ban's window picks, earliest first, each with the reason a ban by the
 /// caller would pass over them, if one would. `nextCursor` is the `cursor` of the page after,
 /// and `null` on the last.
+#[aspen_wire::sent]
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BulkBanCandidatePage {

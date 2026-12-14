@@ -5,8 +5,10 @@
     "community",
     "position",
     "everyone",
+    "bot",
     "name",
-    "permissions"
+    "permissions",
+    "hue"
   ],
   "properties": {
     "bot": {

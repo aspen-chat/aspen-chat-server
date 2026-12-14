@@ -115,18 +115,27 @@ impl Statement for Assertion {
 }
 
 /// A user's profile as their home keeps it.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
+    /// Their username at home.
     name: String,
+    /// Their display name; `null` for none.
     display_name: Option<String>,
+    /// Their pronouns; `null` for none.
     pronouns: Option<String>,
+    /// What they say of themself; `null` for nothing.
     bio: Option<String>,
-    /// The home's id of their avatar, served at [`HOME_ICON_PATH`].
+    /// The home's id of their avatar, served by the home at `/api/v1/federation/icons/{icon}`;
+    /// `null` for none.
+    // The path is [`HOME_ICON_PATH`].
     icon: Option<Uuid>,
+    /// Whether they are a bot.
     bot: bool,
-    /// The email address they show on their profile, if they show one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The email address they show on their profile; `null` when they show none, and absent
+    /// from a deployment that predates it.
+    #[serde(default)]
     public_email: Option<String>,
 }
 

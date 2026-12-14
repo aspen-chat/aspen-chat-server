@@ -78,7 +78,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "default": null
         },
         "type": {
           "description": "What it must be, which the server checks before the bot hears of it.",

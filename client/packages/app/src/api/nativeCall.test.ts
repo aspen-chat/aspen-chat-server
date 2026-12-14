@@ -568,6 +568,7 @@ describe("nativeCall", () => {
             transfers: [engineTransfer({ status })],
             links: [],
             relayMbps: null,
+            failure: null,
           }).transfers[0]?.status,
         ).toBe(status);
       }
@@ -593,6 +594,7 @@ describe("nativeCall", () => {
           transfers: [engineTransfer(patch)],
           links: [],
           relayMbps: null,
+          failure: null,
         });
       expect(() => bad({ status: "teleporting" })).toThrow(NativeCallProtocolError);
       expect(() => bad({ route: "pigeon" })).toThrow(NativeCallProtocolError);

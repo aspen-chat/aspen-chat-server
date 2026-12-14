@@ -221,6 +221,7 @@ pub async fn revoke_invite(
 }
 
 /// A usable registration invite, as someone about to register with it sees it.
+#[aspen_wire::sent]
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistrationInvitePreview {

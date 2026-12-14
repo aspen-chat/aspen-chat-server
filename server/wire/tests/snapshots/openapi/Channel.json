@@ -2,11 +2,17 @@
   "type": "object",
   "required": [
     "id",
+    "parentChannel",
+    "starterMessage",
     "replyCount",
+    "lastReplyAt",
     "recipients",
+    "parentCategory",
+    "community",
     "name",
     "sortIndex",
-    "ty"
+    "ty",
+    "pluginType"
   ],
   "properties": {
     "community": {

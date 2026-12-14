@@ -16,6 +16,7 @@ use utoipa::ToSchema;
 
 /// How far the caller has read a channel. The channel is unread while `lastMessage` is after
 /// `lastRead`.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadState {

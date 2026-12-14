@@ -68,6 +68,7 @@ pub struct Command {
 }
 
 /// One thing a command takes.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Parameter {
@@ -116,7 +117,7 @@ pub struct Parameter {
     /// A character is a Unicode scalar value. Which characters a property holds follows the
     /// version of Unicode of whoever reads the pattern, so a newly assigned character may be
     /// read differently by the server and an older client.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub pattern: Option<String>,
 }
 

@@ -57,8 +57,8 @@ describe("pictures whose originals are served to be saved", () => {
   const original = "https://media.example.org/attachments/a";
   const copy = "https://media.example.org/attachment-previews/a";
   const preview = { url: copy, mimeType: "image/webp", width: 40, height: 20 };
-  const png = { mimeType: "image/png", downloadUrl: original };
-  const svg = { mimeType: "image/svg+xml", downloadUrl: original, inline: false };
+  const png = { mimeType: "image/png", downloadUrl: original, preview: null };
+  const svg = { mimeType: "image/svg+xml", downloadUrl: original, inline: false, preview: null };
 
   it("takes a deployment that does not say as serving every original to be shown", () => {
     expect(servedInline({})).toBe(true);

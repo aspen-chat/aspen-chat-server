@@ -315,6 +315,7 @@ pub fn not_your_account(e: app::Error) -> ApiError {
 
 /// A user's account preferences: a JSON object whose keys the client namespaces, kept on the
 /// server so every device of the user sees the same values.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserPreferences {

@@ -5,12 +5,15 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// What a user says they are up to: a short line of text and, optionally, an emoji beside it.
+#[crate::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomStatus {
+    /// The line of text, not blank.
+    // At most `app::user::STATUS_MAX_CHARS`.
     pub text: String,
-    /// A single emoji, or none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// A single emoji; `null` for none, which a request may also leave out.
+    #[serde(default)]
     pub emoji: Option<String>,
 }
 

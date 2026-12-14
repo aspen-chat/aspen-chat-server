@@ -384,7 +384,7 @@ function AccountCard({ account }: { account: DeviceLinkAccount }) {
       )}
       <div className="min-w-0">
         <p className="truncate font-medium">{name}</p>
-        {account.displayName !== undefined && account.displayName !== null && (
+        {account.displayName !== null && (
           <p className="truncate text-sm text-ink-muted">@{account.userName}</p>
         )}
       </div>

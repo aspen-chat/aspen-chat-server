@@ -5,7 +5,8 @@
     "id",
     "position",
     "name",
-    "permissions"
+    "permissions",
+    "hue"
   ],
   "properties": {
     "hue": {

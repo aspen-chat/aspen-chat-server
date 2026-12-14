@@ -4,7 +4,8 @@
     "code",
     "community",
     "createdBy",
-    "createdAt"
+    "createdAt",
+    "expiresAt"
   ],
   "properties": {
     "code": {

@@ -3,7 +3,9 @@
   "required": [
     "community",
     "user",
-    "roles"
+    "roles",
+    "sortIndex",
+    "nickname"
   ],
   "properties": {
     "community": {

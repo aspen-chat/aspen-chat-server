@@ -95,6 +95,7 @@ pub enum LinkedState {
 }
 
 /// One message link as its reader finds it.
+#[aspen_wire::sent]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedMessage {
