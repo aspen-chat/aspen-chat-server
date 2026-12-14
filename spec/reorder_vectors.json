@@ -1,0 +1,92 @@
+{
+  "description": "What a drop in a reorderable list (a group of channels) does to its order, which the TypeScript client (src/features/layout/reorder.ts) and the GPUI client (aspen_client_core::reorder) both pass. `reorder` cases move `moved`, items of the list, to `position` (`before`, `after`, or `on`, which is after) the item `key`; moved items keep their relative order and land together, and a drop on one of them or by an item the list lacks leaves the order alone. `insert` cases bring `arriving`, items from another list, there; by an item the list lacks they go at the end.",
+  "reorder": [
+    {
+      "ids": ["a", "b", "c", "d"],
+      "moved": ["d"],
+      "key": "a",
+      "position": "before",
+      "order": ["d", "a", "b", "c"]
+    },
+    {
+      "ids": ["a", "b", "c", "d"],
+      "moved": ["a"],
+      "key": "c",
+      "position": "after",
+      "order": ["b", "c", "a", "d"]
+    },
+    {
+      "ids": ["a", "b", "c", "d"],
+      "moved": ["a"],
+      "key": "c",
+      "position": "on",
+      "order": ["b", "c", "a", "d"]
+    },
+    {
+      "ids": ["a", "b", "c", "d"],
+      "moved": ["a", "c"],
+      "key": "d",
+      "position": "after",
+      "order": ["b", "d", "a", "c"]
+    },
+    {
+      "ids": ["a", "b", "c", "d"],
+      "moved": ["c", "a"],
+      "key": "d",
+      "position": "after",
+      "order": ["b", "d", "a", "c"]
+    },
+    {
+      "ids": ["a", "b", "c", "d"],
+      "moved": ["b"],
+      "key": "b",
+      "position": "after",
+      "order": ["a", "b", "c", "d"]
+    },
+    {
+      "ids": ["a", "b", "c", "d"],
+      "moved": ["b"],
+      "key": "zz",
+      "position": "after",
+      "order": ["a", "b", "c", "d"]
+    },
+    {
+      "ids": ["a", "b", "c", "d"],
+      "moved": ["d"],
+      "key": "d",
+      "position": "before",
+      "order": ["a", "b", "c", "d"]
+    }
+  ],
+  "insert": [
+    {
+      "ids": ["a", "b"],
+      "arriving": ["x", "y"],
+      "key": "b",
+      "position": "before",
+      "order": ["a", "x", "y", "b"]
+    },
+    {
+      "ids": ["a", "b"],
+      "arriving": ["x"],
+      "key": "a",
+      "position": "on",
+      "order": ["a", "x", "b"]
+    },
+    {
+      "ids": ["a", "b"],
+      "arriving": ["x"],
+      "key": "zz",
+      "position": "after",
+      "order": ["a", "b", "x"]
+    },
+    { "ids": [], "arriving": ["x"], "key": "zz", "position": "after", "order": ["x"] },
+    {
+      "ids": ["a", "x", "b"],
+      "arriving": ["x"],
+      "key": "b",
+      "position": "after",
+      "order": ["a", "b", "x"]
+    }
+  ]
+}

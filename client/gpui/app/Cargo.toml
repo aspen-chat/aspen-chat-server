@@ -24,7 +24,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 indexmap = "2"
 log = "0.4"
 url = "2"
-uuid = "1.16.0"
+uuid = { version = "1.16.0", features = ["v7"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Where a saved file is offered to go first: the reader's downloads.

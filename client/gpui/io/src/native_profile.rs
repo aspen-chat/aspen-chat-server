@@ -23,6 +23,7 @@ const MAGIC: &[u8; 4] = b"ASV1";
 const NONCE_LEN: usize = 24;
 
 /// The app's data directory on this device, made if it is not there.
+#[cfg(not(target_os = "android"))]
 pub fn data_dir() -> Result<PathBuf, String> {
     let dirs = directories::ProjectDirs::from("com", "aspen-chat", "Aspen GPUI")
         .ok_or("this system names no home directory to keep the app's data in")?;
@@ -160,6 +161,13 @@ fn system_store() -> keyring_core::Result<Arc<keyring_core::CredentialStore>> {
 #[cfg(target_os = "windows")]
 fn system_store() -> keyring_core::Result<Arc<keyring_core::CredentialStore>> {
     Ok(windows_native_keyring_store::Store::new()?)
+}
+
+/// Android's: entries in the app's shared preferences, encrypted by a key the Android Keystore
+/// holds. It reaches the app's context through `ndk-context`, which the activity's glue sets.
+#[cfg(target_os = "android")]
+fn system_store() -> keyring_core::Result<Arc<keyring_core::CredentialStore>> {
+    Ok(android_native_keyring_store::Store::new()?)
 }
 
 /// How a keyring's error reads as a refusal. A store that cannot be reached at all is

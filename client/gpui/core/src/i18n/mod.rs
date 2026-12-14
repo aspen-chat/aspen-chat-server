@@ -182,6 +182,8 @@ struct Shown {
     numbers: icu_decimal::DecimalFormatter,
     /// A date and a time of day: `Dec 14, 2026, 3:05 PM` in English.
     date_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMDT>,
+    /// A day of the year and a time of day: `Dec 14, 3:05 PM` in English.
+    month_day_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::MDT>,
     /// A time of day alone: `3:05 PM` in English.
     times: icu_datetime::NoCalendarFormatter<icu_datetime::fieldsets::T>,
     /// A day of the week, a date, and a time of day: `Mon, Dec 14, 2026, 3:05 PM` in English.
@@ -327,6 +329,17 @@ pub fn show(resolved: Resolved) {
         )
     })
     .expect("compiled data has English's date format");
+    let month_day_times = icu_datetime::DateTimeFormatter::try_new(
+        (&locale).into(),
+        icu_datetime::fieldsets::MD::medium().with_time_hm(),
+    )
+    .or_else(|_| {
+        icu_datetime::DateTimeFormatter::try_new(
+            (&english_locale).into(),
+            icu_datetime::fieldsets::MD::medium().with_time_hm(),
+        )
+    })
+    .expect("compiled data has English's date format");
     let times = icu_datetime::NoCalendarFormatter::try_new(
         (&locale).into(),
         icu_datetime::fieldsets::T::hm(),
@@ -358,6 +371,7 @@ pub fn show(resolved: Resolved) {
         .expect("compiled data has English's date format");
     let shown = Shown {
         date_times,
+        month_day_times,
         times,
         weekday_date_times,
         field_date_times,
@@ -692,6 +706,19 @@ pub fn date_time(at: LocalTime) -> String {
     };
     current()
         .date_times
+        .format(&icu_time::DateTime { date, time })
+        .to_string()
+}
+
+/// A day of the year and a time of day as the shown locale writes them, as the TypeScript
+/// client's `{ month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }` does:
+/// `Dec 14, 3:05 PM` in English. Empty for a moment no calendar holds.
+pub fn month_day_time(at: LocalTime) -> String {
+    let Some((date, time)) = at.fields() else {
+        return String::new();
+    };
+    current()
+        .month_day_times
         .format(&icu_time::DateTime { date, time })
         .to_string()
 }

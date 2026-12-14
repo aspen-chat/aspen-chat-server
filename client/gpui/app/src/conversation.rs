@@ -22,6 +22,7 @@ use aspen_client_core::safe_url::message_link_url;
 use aspen_client_core::store::{Missing, RecordStore, Topic};
 use aspen_client_core::sync::{Edited, Reply, Sync};
 use aspen_client_io::Io;
+use aspen_client_markup::links::message_url;
 use aspen_client_markup::{Document, KnownHosts, LinkTarget};
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
@@ -231,10 +232,6 @@ impl Conversation {
         conversation.refresh(cx);
         conversation.load_latest(cx);
         conversation
-    }
-
-    pub fn channel(&self) -> ChannelId {
-        self.channel
     }
 
     /// Follows what the store changed: the window grown or replaced, and messages edited, whose
@@ -971,9 +968,16 @@ impl Conversation {
                 Permissions::SEND_MESSAGES
             }),
             text: message.content.clone().into(),
-            link: message_url(self.sync.client().base_url(), community, self.channel, id)
-                .unwrap_or_default()
-                .into(),
+            link: message_url(
+                self.sync.client().base_url(),
+                community
+                    .map(|community| community.0.to_string())
+                    .as_deref(),
+                &self.channel.0.to_string(),
+                &id.0.to_string(),
+            )
+            .unwrap_or_default()
+            .into(),
         };
         let media = attachments::contents(message, &store, Some(&self.sync), self.loopback);
         let text = match editing {
@@ -1282,25 +1286,6 @@ struct Editing {
     /// Why the last save failed, shown until the next try.
     error: Option<String>,
     _events: Subscription,
-}
-
-/// The link to share for a message (`messageUrl` in `links.ts`): its route in the app, on the
-/// deployment's address.
-fn message_url(
-    base_url: &str,
-    community: Option<CommunityId>,
-    channel: ChannelId,
-    message: MessageId,
-) -> Option<String> {
-    let channel_path = match community {
-        Some(community) => format!("/communities/{}/channels/{}", community.0, channel.0),
-        None => format!("/dms/{}", channel.0),
-    };
-    let url = url::Url::parse(base_url)
-        .ok()?
-        .join(&format!("{channel_path}/messages/{}", message.0))
-        .ok()?;
-    Some(url.to_string())
 }
 
 /// The accent line under the last message read, with "New Messages" at its centre.

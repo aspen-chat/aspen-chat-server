@@ -4,8 +4,9 @@
 Longbridge's gpui-kit, which brings GPUI's controls. It is a Cargo workspace of its own, apart from
 the root workspace of the servers, and builds with the toolchain its own `rust-toolchain.toml` pins,
 since GPUI needs a newer Rust than the servers do. It builds natively for Linux, macOS, Windows, and
-iOS, and for `wasm32-unknown-unknown`, where it draws on a canvas in a browser, single-threaded, so
-the page needs no cross-origin isolation and can frame other origins' embeds.
+iOS, for Android as an APK (see Android), and for `wasm32-unknown-unknown`, where it draws on a
+canvas in a browser, single-threaded, so the page needs no cross-origin isolation and can frame
+other origins' embeds.
 
 [Rust crates](../../../docs/diagrams/crates.md#the-gpui-client) draws its crates and what each
 depends on; `client/AGENTS.md` says how to run its checks.
@@ -20,6 +21,7 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `markup` (`aspen_client_markup`)                 | How a message's text is read: the TypeScript client's Markdown pipeline (`remark-parse`, `remark-gfm`, and its own plugins) ported onto markdown-rs, and the tree the app draws from.                        |
 | `app` (`aspen_gpui`)                             | The views, on the core, for every platform.                                                                                                                                                                  |
 | `desktop` (`aspen-desktop`), `web` (`aspen-web`) | The shells: a native window on each desktop and on iOS, and the WebAssembly module `web/build.py` binds to `web/index.html`.                                                                                 |
+| `android` (`aspen-android`)                      | The Android shell: the native library the APK's activity loads, and the Gradle project and `android/build.py` that build the APK around it.                                                                  |
 
 The core is to this client what `@aspen/protocol` is to the TypeScript one, and stays as free of a
 toolkit for the same reason. `io` is kept apart from it so that the core is one piece of code on
@@ -63,6 +65,12 @@ the other's files or both run the same vectors.
   emoji with its category and skin tones, built in once, and each language's category headings and
   names, deflated and unpacked the first time a reader needs them (`core::emoji::data`). The picker
   and the colon completion search the same names the TypeScript client's do.
+- **The preferences.** `core::preferences` keeps the TypeScript client's `PreferenceStore` keys, in
+  its shapes and under its storage prefix, so either client reads what the other wrote: the account
+  scope on the deployment, read with the bootstrap and again on `userPreferencesChanged` when that
+  is newer than what is held, and the device scope in the profile's storage. Every preference it
+  defines, its storage prefix, the folder tints, and the channel list's sizing are in
+  `spec/preference_vectors.json`, which each client's definitions are tested against.
 - **The vectors.** Each file in `spec/` below is run by a test on each side, so neither changes what
   it does without the other:
 
@@ -76,6 +84,11 @@ the other's files or both run the same vectors.
   | `spec/typing_sentence_vectors.json`             | `core/src/composer/typing.rs`                       | `packages/app/src/features/messages/typingSentence.test.ts`                                           |
   | `spec/emoticon_vectors.json`                    | `app/src/composer/emoticons.rs`                     | `packages/app/src/features/emoji/emoticons.test.ts`                                                   |
   | `spec/media_vectors.json`                       | `core/src/media/tests.rs`                           | `packages/app/src/features/messages/mediaVectors.test.ts`                                             |
+  | `spec/rail_order_vectors.json`                  | `core/src/rail.rs`                                  | `packages/app/src/features/communities/railOrder.test.ts`                                             |
+  | `spec/reorder_vectors.json`                     | `core/src/reorder.rs`                               | `packages/app/src/features/layout/reorder.test.ts`                                                    |
+  | `spec/initials_vectors.json`                    | `core/src/initials.rs`                              | `packages/app/src/features/communities/initials.test.ts`                                              |
+  | `spec/landing_vectors.json`                     | `core/src/channel_list/tests.rs`                    | `packages/app/src/features/channels/landing.test.ts`                                                  |
+  | `spec/preference_vectors.json`                  | `core/src/preferences.rs`                           | `packages/app/src/features/layout/preferenceVectors.test.ts`                                          |
   | `spec/emoji_completion_vectors.json`            | `markup/tests/vectors.rs`, `core/src/emoji/data.rs` | `packages/app/src/features/emoji/emojiCompletionVectors.test.ts`                                      |
   | `spec/schedule_time_vectors.json`               | `core/src/composer/schedule.rs`                     | `packages/app/src/features/messages/scheduleTimes.test.ts`                                            |
 
@@ -108,11 +121,83 @@ What differs from the TypeScript client:
 - **The web build** decodes on the page's one thread, and reads files from a storage that must
   answer the page's origin with CORS.
 
+## The sidebar
+
+`app/src/home/` draws the community rail, the channel list, and the heads of both panes; what they
+decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the vectors above.
+
+- **The rail** is arranged by the `rail.order` and `rail.folders` account preferences, so it looks
+  the same on every device and in both clients. A drag or Alt+Up and Alt+Down moves a community or a
+  folder (`rail::move_in_rail`, `rail::step_in_rail`); a move between the user's own communities
+  also writes the deployment's order of them (`reorderCommunities`), as the TypeScript client does.
+  A folder's menu renames, tints, and ungroups it. Until the preferences answer, the rail shows the
+  move it asked for, so a drop does not spring back while it is written.
+- **Community pictures** are read and kept by `app::media`, the cache a message's pictures use, with
+  a skeleton while one is on its way and the community's initials when it has none.
+- **The channel list** is the deployment's order of channels and categories. A drag, or Alt+Up and
+  Alt+Down on a row, writes it with `arrangeChannels` for a holder of Manage channels. Categories
+  fold through the deployment's collapses, so a fold follows the user between devices. Each row is
+  named for assistive technology with what it shows (unread, muted, its tags).
+- **Menus.** A channel's and a category's menu open from a right click, Shift+F10, and a button on
+  the row named for it. Each row is wrapped in an element of its own that holds its menu
+  (`home::with_menu`), since the row itself is registered for UI queries (`test_support`), which
+  leaves it unstyleable.
+- **Keys.** Up, Down, Home, and End move between the rows of a list (the rail, and each category's
+  channels), each list one stop of the Tab key at its chosen row; Alt with Up or Down moves the row,
+  across the end of its category into the next.
+- **The channel list's width** is a device preference (`CHANNEL_LIST`), set by dragging its edge or
+  from the keyboard on the edge, whose arrows follow the reading direction.
+- **Right to left**, every row and pane mirrors, through gpui-kit's `LayoutDirection` and its
+  logical spacing (`LogicalStyledExt`).
+- **The foot.** The user bar at the sidebar's foot is as tall as a channel's foot at rest, so the
+  rules over them meet in one line; both are drawn from `app::foot`'s dimensions.
+
+`app/examples/sidebar.rs` drives all of this headlessly against a deployment, checks what each
+change leaves there, and saves a screen of each state.
+
 ## Forks
 
-Two crates are built from copies under `client/gpui/forks/`, put in place of the published ones by
-`[patch.crates-io]`: `gpui_renderer_wgpu`, whose text system draws a variable font at the weight
-asked for, and `markdown` (markdown-rs), which reads `*` and `_` written against each other as
-micromark does. Each changes as little as it can, marks each change `Aspen fork:`, and is a
-workspace of its own, its tests run from its own directory. `forks/README.md` says what each
-changes, how to run its tests, and when it can be dropped.
+Four crates are built from copies under `client/gpui/forks/`. Three are put in place of the
+published ones by `[patch.crates-io]`: `gpui_renderer_wgpu`, whose text system draws a variable font
+at the weight asked for and paints COLRv1 colour glyphs; `markdown` (markdown-rs), which reads `*`
+and `_` written against each other as micromark does; and `accesskit_android`, which sends Android
+no accessibility event while accessibility is off. The fourth, `gpui_platform_android`, is GPUI's
+Android platform, which `aspen-android` names by path (see Android). Each changes as little as it
+can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its own
+directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
+dropped.
+
+## Android
+
+The app is `com.aspen_chat.client.gpui`, for Android 8 (API 26) and later, targeting Android 16 (API
+36), on `x86_64` and `arm64-v8a`. `android/build.py` builds `libaspen_android.so` for each ABI with
+cargo-ndk, at the NDK version it names, and then the APK with the Gradle project in
+`android/project/`.
+
+- **The activity.** `MainActivity` is a `GpuiActivity`, the platform's `GameActivity`, which loads
+  the library and calls its `android_main` on a thread that becomes GPUI's main thread. The
+  platform, `forks/gpui_platform_android` (pgpui's Android backend, on `android-activity`), runs the
+  activity's events and draws on its window with `gpui_renderer_wgpu`, in Vulkan where the device
+  has it and GLES otherwise.
+- **Text.** The renderer's text system reads `/system/fonts` in the device's locale, so a script's
+  fallback face is the one the device's language would choose, and paints Android's COLRv1 emoji.
+- **The keyboard.** The platform's IME bridge keeps Android's soft keyboard on the field that has
+  focus and in step with the field's text, composition, and selection, and maps the field's
+  `TextInputConfiguration` to Android's input type and action key.
+- **Bars, cutout, and keyboard.** The window is laid out edge to edge, and `Root` pads the app by
+  `Window::insets().effective()`, which counts the system bars, the display cutout, and the
+  keyboard. The bars' icons follow the app's scheme rather than the system's
+  (`android/src/system_bars.rs`, which calls `MainActivity.setLightSystemBars`).
+- **Back.** The back key, the navigation bar's button, and the predictive back gesture reach GPUI as
+  its back gesture, with the gesture's progress; when no element claims one, Android's own back
+  applies and the app goes to the background.
+- **Accessibility.** GPUI's AccessKit tree is given to Android's accessibility services through
+  `accesskit_android`, on the activity's surface view.
+- **Suspending.** The surface is dropped when the app goes to the background and made again when it
+  returns; the GPU device, the glyph atlas, and the event stream carry on.
+- **The profile.** `aspen_client_io` keeps the profile in the activity's internal data directory,
+  and the vault's key in Android's keyring store (`android-native-keyring-store`: shared preferences
+  encrypted by a key the Android Keystore holds), in the same format as on every other native
+  platform (`native_profile`). TLS is verified by Android's own trust store, through
+  `rustls-platform-verifier` and its Kotlin half, which the APK carries at the release the library
+  links.

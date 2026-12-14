@@ -11,7 +11,8 @@
 //! two never offer different things. A scheduled message taken back to be changed
 //! ([`Composer::take_back_scheduled`]) fills the box with its text, picks, reply, and time.
 
-use super::{CONTROL, Composer};
+use super::Composer;
+use crate::foot::CONTROL;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::schedule_form::ScheduleForm;

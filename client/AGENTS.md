@@ -102,7 +102,7 @@ same commit, as with comments.
   fallbacks and their regional Han order, emoji, and the user's own fonts.
 - [`gpui-client.md`](docs/architecture/gpui-client.md): the GPUI client in `gpui/`: its crates, what
   it shares with the TypeScript client (the server's types, the catalogue, the palettes, the fonts,
-  and the vectors in `spec/`), and its forks.
+  and the vectors in `spec/`), its forks, and how it runs on Android.
 - [`icons.md`](docs/architecture/icons.md): the app's icons drawn from one mark by
   `scripts/export_icons.py`, and the icons inside the app.
 - [`ios-app.md`](docs/architecture/ios-app.md): the iOS project and its UI tests.
@@ -440,6 +440,12 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   run their tests; run them from each fork's directory as `gpui/forks/README.md` says, with the
   client's `Cargo.lock` copied in, whenever a fork changes. A fork changes as little as it can and
   marks each change `Aspen fork:`.
+- **Android.** `python3 android/build.py [--abi x86_64] [--abi arm64-v8a] [--release]` builds the
+  APK (`android/project/app/build/outputs/apk/`) with cargo-ndk and Gradle; it needs the Android SDK
+  with the NDK version it names, cargo-ndk, a JDK 17 or later, and the two Android Rust targets.
+  `aspen-android` is an empty library on any other target, so the checks above build it everywhere
+  but never compile the platform: run `build.py` after changing `android/` or
+  `forks/gpui_platform_android`, as CI's `gpui-android` job does, and try the APK on an emulator.
 - **The screens driver.** `cargo run -p aspen_gpui --example screens -- <origin> <directory>`
   registers two accounts on the deployment at `<origin>`, seeds a community between them, and saves
   each screen it drives as a PNG, drawn by GPUI's offscreen renderer with no window. The deployment

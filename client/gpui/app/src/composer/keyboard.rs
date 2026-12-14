@@ -6,7 +6,8 @@
 //! afresh each time it opens, as the TypeScript client's is, so it opens on every category with
 //! no search; the box is per channel, so another channel's has its own, closed.
 
-use super::{CONTROL, Composer};
+use super::Composer;
+use crate::foot::CONTROL;
 use crate::emoji_picker::{EmojiPicker, PickerEvent};
 use crate::icons::Icon;
 use aspen_client_core::i18n::tr;

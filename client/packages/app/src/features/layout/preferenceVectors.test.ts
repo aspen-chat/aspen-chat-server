@@ -1,0 +1,54 @@
+import * as protocol from "@aspen/protocol";
+import type { PreferenceDefinition, PreferenceStorage } from "@aspen/protocol";
+import { describe, expect, it } from "vitest";
+import vectors from "../../../../../../spec/preference_vectors.json";
+import * as panes from "./paneSizes";
+
+describe("the preferences both clients keep", () => {
+  it("keeps device preferences under the prefix", async () => {
+    const kept = new Map<string, string>();
+    const storage: PreferenceStorage = {
+      getItem: (key) => kept.get(key) ?? null,
+      setItem: (key, value) => void kept.set(key, value),
+      removeItem: (key) => void kept.delete(key),
+    };
+    await new protocol.PreferenceStore({ storage }).set(panes.CHANNEL_LIST.definition, {
+      version: 1,
+      width: 250,
+    });
+    expect([...kept.keys()]).toEqual([
+      `${vectors.storagePrefix}${panes.CHANNEL_LIST.definition.key}`,
+    ]);
+  });
+
+  it("offers the folder tints in order", () => {
+    expect(protocol.FOLDER_COLORS).toEqual(vectors.folderColors);
+  });
+
+  it.each(vectors.preferences)("defines $name as $key", ({ name, key, scope, fallback }) => {
+    const definition = (protocol as unknown as Record<string, PreferenceDefinition<unknown>>)[name];
+    expect(definition).toBeDefined();
+    expect({
+      key: definition?.key,
+      scope: definition?.scope,
+      fallback: definition?.fallback,
+    }).toEqual({ key, scope, fallback });
+  });
+
+  it.each(vectors.panes)(
+    "sizes $name under $key",
+    ({ name, key, version, fallback, coarseFallback, min, max }) => {
+      const sizing = (panes as unknown as Record<string, panes.PaneSizing>)[name];
+      expect(sizing).toBeDefined();
+      expect({
+        key: sizing?.definition.key,
+        scope: sizing?.definition.scope,
+        version: sizing?.version,
+        fallback: sizing?.fallback,
+        coarseFallback: sizing?.coarseFallback,
+        min: sizing?.min,
+        max: sizing?.max,
+      }).toEqual({ key, scope: "device", version, fallback, coarseFallback, min, max });
+    },
+  );
+});

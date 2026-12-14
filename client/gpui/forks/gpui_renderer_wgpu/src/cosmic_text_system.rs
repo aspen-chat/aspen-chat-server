@@ -60,6 +60,9 @@ struct CosmicTextSystemState {
     /// for every font face in a family.
     font_ids_by_family_cache: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
     system_font_fallback: String,
+    // Aspen fork: whether a family no face has is drawn in `system_font_fallback` (see
+    // `new_with_font_dirs`) rather than reported missing.
+    missing_families_use_system_font: bool,
     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
 }
 
@@ -211,6 +214,7 @@ impl CosmicTextSystem {
             loaded_font_ids_by_key: FxHashMap::default(),
             font_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
+            missing_families_use_system_font: false, // Aspen fork
             missing_glyph_sink: None,
         }))
     }
@@ -230,6 +234,39 @@ impl CosmicTextSystem {
             loaded_font_ids_by_key: FxHashMap::default(),
             font_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
+            missing_families_use_system_font: false, // Aspen fork
+            missing_glyph_sink: None,
+        }))
+    }
+
+    // Aspen fork: a text system over the fonts in `dirs`, for a platform whose fonts fontdb does
+    // not find itself (Android keeps them in `/system/fonts`, which `load_system_fonts` skips
+    // there). fontdb maps the files rather than reading them, so the system's CJK and emoji faces
+    // cost no memory until a glyph is drawn from them. `locale` (a BCP 47 tag) is the one
+    // cosmic-text's fallback chooses among a script's faces by, as Han characters are drawn
+    // differently in Japanese, Korean, and the Chinese scripts. A family none of those fonts has is
+    // drawn in `system_font_fallback`, as Android draws a family it lacks in its default face:
+    // none of the families GPUI falls back on when one is missing is on Android, and GPUI panics
+    // when nothing in its fallback stack resolves.
+    pub fn new_with_font_dirs<P: AsRef<std::path::Path>>(
+        system_font_fallback: &str,
+        locale: String,
+        dirs: &[P],
+    ) -> Self {
+        let mut db = cosmic_text::fontdb::Database::new();
+        for dir in dirs {
+            db.load_fonts_dir(dir);
+        }
+        Self(RwLock::new(CosmicTextSystemState {
+            font_system: FontSystem::new_with_locale_and_db(locale, db),
+            scratch: ShapeBuffer::default(),
+            swash_scale_context: ScaleContext::new(),
+            pending_glyph_images: FxHashMap::default(),
+            loaded_fonts: Vec::new(),
+            loaded_font_ids_by_key: FxHashMap::default(),
+            font_ids_by_family_cache: FxHashMap::default(),
+            system_font_fallback: system_font_fallback.to_string(),
+            missing_families_use_system_font: true,
             missing_glyph_sink: None,
         }))
     }
@@ -456,6 +493,18 @@ impl CosmicTextSystemState {
         };
 
         let name = gpui::font_name_with_fallbacks(name, &self.system_font_fallback);
+        // Aspen fork: see `missing_families_use_system_font`.
+        let name = if self.missing_families_use_system_font
+            && !self
+                .font_system
+                .db()
+                .faces()
+                .any(|face| face.families.iter().any(|family| *name == family.0))
+        {
+            self.system_font_fallback.as_str()
+        } else {
+            name
+        };
 
         let families = self
             .font_system
@@ -663,6 +712,26 @@ impl CosmicTextSystemState {
             params.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32 / params.scale_factor,
             params.subpixel_variant.y as f32 / SUBPIXEL_VARIANTS_Y as f32 / params.scale_factor,
         );
+
+        // Aspen fork: a COLRv1 glyph is painted by `colr`, since swash draws it blank; every other
+        // glyph, a COLRv0 or bitmap one among them, is drawn by swash below.
+        if params.is_emoji {
+            let face_index = self
+                .font_system
+                .db()
+                .face(loaded_font.font.id())
+                .map_or(0, |face| face.index);
+            if let Some(image) = crate::colr::render(
+                font_ref.data,
+                face_index,
+                &loaded_font.coords,
+                params.glyph_id.0.try_into()?,
+                pixel_size * params.scale_factor,
+                (subpixel_offset.x, subpixel_offset.y),
+            ) {
+                return Ok(Some(image));
+            }
+        }
 
         let mut scaler = self
             .swash_scale_context

@@ -205,8 +205,10 @@ fn times_are_written_as_the_shown_locale_writes_them() {
     show(resolve(ENGLISH, &[]));
     assert_eq!(date_time(at), "Dec 14, 2026, 6:05\u{202f}PM");
     assert_eq!(time_of_day(at), "6:05\u{202f}PM");
+    assert_eq!(month_day_time(at), "Dec 14, 6:05\u{202f}PM");
     show(resolve("es", &[]));
     assert_eq!(time_of_day(at), "18:05");
+    assert_eq!(month_day_time(at), "14 dic, 18:05");
     show(resolve(ENGLISH, &[]));
 }
 
