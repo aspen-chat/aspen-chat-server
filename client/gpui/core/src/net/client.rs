@@ -67,6 +67,7 @@ pub struct Client(Rc<Inner>);
 
 struct Inner {
     base_url: String,
+    loopback_plain_text: bool,
     transport: Rc<dyn Transport>,
     runtime: Rc<dyn Runtime>,
     sessions: Box<dyn SessionStore>,
@@ -131,6 +132,7 @@ impl Client {
         let session = options.sessions.load();
         Ok(Client(Rc::new(Inner {
             base_url: options.base_url.trim_end_matches('/').to_owned(),
+            loopback_plain_text: options.loopback_plain_text,
             transport: options.transport,
             runtime: options.runtime,
             sessions: options.sessions,
@@ -149,6 +151,12 @@ impl Client {
 
     pub fn base_url(&self) -> &str {
         &self.0.base_url
+    }
+
+    /// Whether plain `http:` may reach this machine's own addresses (`securely_reached`): a
+    /// development build's choice, which every address the deployment sends is checked by too.
+    pub fn loopback_plain_text(&self) -> bool {
+        self.0.loopback_plain_text
     }
 
     /// This deployment's clock, which every time it stamped is judged against.

@@ -516,11 +516,13 @@ name = "aspen_client_core"
 version = "0.1.0"
 dependencies = [
  "aspen_client_api",
+ "aspen_client_markup",
  "aspen_limits",
  "aspen_locale",
  "aspen_wire",
  "base64 0.22.1",
  "chrono",
+ "encoding_rs",
  "fixed_decimal",
  "futures",
  "icu_calendar",
@@ -532,6 +534,7 @@ dependencies = [
  "indexmap",
  "log",
  "percent-encoding",
+ "regex",
  "serde",
  "serde_json",
  "unicode-bidi",

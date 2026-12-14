@@ -1,6 +1,8 @@
 use crate::MAX_ANSWER_BYTES;
 use aspen_client_core::net::stream::{Connected, Connector, Incoming, Outgoing};
-use aspen_client_core::net::{Request, Response, Runtime, Transport, Unanswered};
+use aspen_client_core::net::{
+    Enough, MediaRead, MediaReader, Request, Response, Runtime, Transport, Unanswered,
+};
 use futures::channel::{mpsc, oneshot};
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt, SinkExt, StreamExt};
@@ -161,6 +163,56 @@ impl Transport for Io {
             sending.await.unwrap_or_else(|| {
                 Err(Unanswered {
                     cause: "the request's task ended".into(),
+                })
+            })
+        }
+        .boxed_local()
+    }
+}
+
+impl MediaReader for Io {
+    fn read_media(
+        &self,
+        url: String,
+        max_bytes: usize,
+        mut enough: Enough,
+    ) -> LocalBoxFuture<'static, Result<MediaRead, Unanswered>> {
+        let http = self.http.clone();
+        let reading = self.run(async move {
+            let unanswered = |error: reqwest::Error| Unanswered {
+                cause: error.to_string(),
+            };
+            let mut response = http.get(&url).send().await.map_err(unanswered)?;
+            let status = response.status().as_u16();
+            let content_type = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            let mut body = Vec::new();
+            let mut complete = true;
+            if response.status().is_success() {
+                // Dropping the response when the read stops closes the rest of the answer.
+                while let Some(chunk) = response.chunk().await.map_err(unanswered)? {
+                    let room = max_bytes - body.len();
+                    body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                    if body.len() >= max_bytes || enough(&body) {
+                        complete = false;
+                        break;
+                    }
+                }
+            }
+            Ok(MediaRead {
+                status,
+                content_type,
+                body,
+                complete,
+            })
+        });
+        async move {
+            reading.await.unwrap_or_else(|| {
+                Err(Unanswered {
+                    cause: "the read's task ended".into(),
                 })
             })
         }

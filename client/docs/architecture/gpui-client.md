@@ -67,6 +67,7 @@ the other's files or both run the same vectors.
   | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`     | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
   | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`     | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
   | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`        | `packages/app/src/api/ageGate.test.ts`                                                                |
+  | `spec/media_vectors.json`                       | `core/src/media/tests.rs`     | `packages/app/src/features/messages/mediaVectors.test.ts`                                             |
 
 ## Forks
 
