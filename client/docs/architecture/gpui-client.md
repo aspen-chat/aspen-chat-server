@@ -175,6 +175,10 @@ than shared:
   message is sent. Sending waits only for each file's reservation, then hands the uploads to the
   session and names them with `awaitUploads`; a refused message takes them back into the box.
 - The draft keeps the files that have arrived; one still uploading when the box goes is discarded.
+- A message sent before its files arrived is drawn under the newest message, faded, until it is
+  posted (`app/src/conversation/unsent.rs`): its files on their way from here with their progress,
+  from another device, or arrived; the first failure, Try again for files whose bytes are held, and
+  Delete, which cancels it and stops its files.
 
 What differs from the TypeScript client:
 
@@ -183,6 +187,8 @@ What differs from the TypeScript client:
   hook, so pasting files there is the browser's to give and it gives none.
 - **Dragged text** is not given to the box: GPUI delivers only dragged files.
 - **The web build** reads a chosen file whole into memory before it uploads it.
+- **Unsent messages** cannot yet be taken back into the box (Edit), are drawn at full strength only
+  at more contrast (GPUI reports no forced colours), and their failures raise no toast.
 
 `app/examples/uploads.rs` drops, pastes, describes, and sends files headlessly against a deployment,
 checks that the message names them and that storage holds their bytes, and saves a screen of each

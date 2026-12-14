@@ -13,10 +13,12 @@
 )]
 mod support;
 
-use aspen_client_api::operations;
+use aspen_client_api::AttachmentUploadInitRequest;
+use aspen_client_api::operations::{self, CreateMessageAnswer, ListHeldMessagesQuery};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{Client, MediaReader as _};
 use aspen_client_io::Io;
+use aspen_wire::message_enum::request::MessageCreateRequest;
 use aspen_wire::message_enum::{Attachment, Message};
 use aspen_wire::permissions::Permission;
 use aspen_wire::{AttachmentId, ChannelId};
@@ -253,6 +255,65 @@ fn main() {
     assert_eq!(names(&carried), [text_file.as_str()]);
     assert_eq!(carried[0].mime_type, "text/plain;charset=utf-8");
     assert_eq!(stored(&io, &carried[0]), long.into_bytes());
+
+    // A message the member sends from another device while its file uploads there waits under
+    // the newest message, its file on its way from elsewhere; deleted here, the deployment holds
+    // it no longer.
+    let elsewhere = support::signed_in(&io, &origin, &member_name);
+    let reserved = block_on(elsewhere.call(operations::init_attachment_upload(
+        &AttachmentUploadInitRequest {
+            byte_size: 1024,
+            description: None,
+            file_name: "elsewhere.bin".try_into().unwrap(),
+            height: None,
+            mime_type: "application/octet-stream".to_owned(),
+            spoiler: None,
+            width: None,
+        },
+    )))
+    .expect("reserving a file on the other device");
+    let held = match block_on(elsewhere.call(operations::create_message(
+        &seeded.channel,
+        &MessageCreateRequest {
+            content: "Sent while its file uploads".to_owned(),
+            attachments: vec![reserved.id],
+            reply_to: None,
+            tag_replied: None,
+            echo_to_parent: None,
+            may_hold: Some(true),
+            await_uploads: Some(true),
+        },
+    )))
+    .expect("sending from the other device")
+    {
+        CreateMessageAnswer::Status202(held) => held,
+        CreateMessageAnswer::Status201(_) => panic!("a message awaiting its file was posted"),
+    };
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::pending::label()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(300));
+    assert!(
+        !has(&mut cx, window, &tr::pending::retry()),
+        "a file on its way from another device is not this one's to send again"
+    );
+    save(&mut cx, window, &directory, "unsent-elsewhere");
+    click_label(&mut cx, window, &tr::pending::delete());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::pending::label()).is_none()
+    });
+    let still_held = block_on(elsewhere.call(operations::list_held_messages(
+        &ListHeldMessagesQuery {
+            cursor: None,
+            limit: None,
+        },
+    )))
+    .expect("reading the member's held messages")
+    .data;
+    assert!(
+        still_held.iter().all(|message| message.id != held.id),
+        "a deleted message is no longer held"
+    );
 
     // Files dragged in straight after typing are attached, the pointer having come no nearer than
     // the drag brings it, and what was typed stays.

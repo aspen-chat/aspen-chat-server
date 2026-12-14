@@ -191,7 +191,7 @@ async fn put_file(put: FilePut) -> Result<u16, String> {
     ending
         .await
         .map_err(|_| "the upload was dropped".to_owned())??;
-    Ok(uploading.request.status().map_err(said)?)
+    uploading.request.status().map_err(said)
 }
 
 async fn fetch(request: Request) -> Result<Response, String> {

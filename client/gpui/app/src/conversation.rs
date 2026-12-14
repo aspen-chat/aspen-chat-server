@@ -1,6 +1,8 @@
 //! One channel's conversation: its loaded window of messages, newest at the bottom, and the
 //! message box beneath (`composer`).
 
+mod unsent;
+
 use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
 use crate::composer::Composer;
 use crate::failure::failure_text;
@@ -20,6 +22,7 @@ use aspen_client_core::message_actions::{MessageActions, Reader};
 use aspen_client_core::new_messages::{LineAt, NewMessagesLine, Reading, line_at};
 use aspen_client_core::safe_url::message_link_url;
 use aspen_client_core::store::{Missing, RecordStore, Topic};
+use aspen_client_core::sync::UploadKey;
 use aspen_client_core::sync::{Edited, Reply, Sync};
 use aspen_client_io::Io;
 use aspen_client_markup::links::message_url;
@@ -27,7 +30,7 @@ use aspen_client_markup::{Document, KnownHosts, LinkTarget};
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::permissions::Permissions;
-use aspen_wire::{AttachmentId, ChannelId, CommunityId, MessageId};
+use aspen_wire::{AttachmentId, ChannelId, CommunityId, HeldMessageId, MessageId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::ContextMenuExt as _;
@@ -117,8 +120,13 @@ pub struct Conversation {
     loopback: bool,
     /// The deployment's host, as a player that must name the page framing it is told.
     hostname: String,
+    /// The requests of the caller's messages waiting under the newest for their files.
+    unsent: HashMap<HeldMessageId, unsent::Request>,
+    /// Where `Media` holds the pictures of those messages' files still uploading from here.
+    unsent_pictures: RefCell<HashMap<UploadKey, String>>,
     _activation: Subscription,
     _arrivals: Subscription,
+    _release: Subscription,
 }
 
 impl Conversation {
@@ -167,6 +175,13 @@ impl Conversation {
         let arrivals = Media::global(cx).arrivals().clone();
         let arrivals = cx.subscribe(&arrivals, |conversation, _, Arrived(url), cx| {
             conversation.arrived(url, cx)
+        });
+        // Leaving lets go of the pictures of unsent messages' files; dropping has no `App` to do
+        // so with.
+        let release = cx.on_release(|conversation, cx| {
+            for (_, url) in conversation.unsent_pictures.get_mut().drain() {
+                Media::release_local(&url, cx);
+            }
         });
         let loopback = sync.client().loopback_plain_text();
         let hostname = url::Url::parse(sync.client().base_url())
@@ -225,8 +240,11 @@ impl Conversation {
             gallery: None,
             loopback,
             hostname,
+            unsent: HashMap::new(),
+            unsent_pictures: RefCell::default(),
             _activation: activation,
             _arrivals: arrivals,
+            _release: release,
         };
         conversation.follow_line();
         conversation.refresh(cx);
@@ -241,6 +259,7 @@ impl Conversation {
             self.refresh(cx);
         }
         let mut regroup = false;
+        let mut foot = false;
         for topic in topics {
             if let Topic::Message(id) | Topic::Reactions(id) = topic
                 && let Some(at) = self.ids.iter().position(|held| held == id)
@@ -253,6 +272,13 @@ impl Conversation {
                 for at in self.replies_to(*id) {
                     self.list.remeasure_items(at..at + 1);
                 }
+            }
+            // The caller's messages waiting for their files, under the newest, and their files.
+            if *topic == Topic::Held(self.channel)
+                || *topic == Topic::Scheduled(self.channel)
+                || matches!(topic, Topic::Uploads | Topic::Attachment(_))
+            {
+                foot = true;
             }
             // An attachment's record arrived, or was found gone, for the messages naming it.
             if let Topic::Attachment(attachment) = topic {
@@ -270,6 +296,10 @@ impl Conversation {
         }
         if regroup {
             self.regroup();
+        }
+        if foot {
+            self.retain_unsent(cx);
+            self.remeasure_foot();
         }
         self.follow_line();
         self.composer
@@ -908,8 +938,35 @@ impl Conversation {
         }));
     }
 
+    /// Lays the newest row out again, under which the caller's unsent messages are drawn.
+    fn remeasure_foot(&self) {
+        if let Some(last) = self.ids.len().checked_sub(1) {
+            self.list.remeasure_items(last..last + 1);
+        }
+    }
+
+    /// Whether the list reaches the channel's newest message, under which the caller's unsent
+    /// messages are drawn.
+    fn at_latest(&self) -> bool {
+        self.sync
+            .store()
+            .messages(self.channel)
+            .is_none_or(|window| window.at_latest)
+    }
+
     fn row(&self, at: usize, cx: &App) -> AnyElement {
         let message = self.message_row(at, cx);
+        let message = match (at + 1 == self.ids.len() && self.at_latest())
+            .then(|| self.unsent_rows(cx))
+            .flatten()
+        {
+            Some(unsent) => v_flex()
+                .w_full()
+                .child(message)
+                .child(unsent)
+                .into_any_element(),
+            None => message,
+        };
         let line = self
             .sync
             .store()
@@ -1374,6 +1431,10 @@ impl Render for Conversation {
                     .child(messages)
                     .when(self.offers_jump(), |list| list.child(self.jump_pill(cx))),
             )
+            // With no message to draw them under, unsent messages are drawn under the list.
+            .when(self.ids.is_empty(), |conversation| {
+                conversation.children(self.unsent_rows(cx))
+            })
             .children(self.failure.clone().map(|failure| {
                 div()
                     .px_4()
