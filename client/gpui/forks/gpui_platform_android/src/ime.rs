@@ -23,7 +23,7 @@ use android_activity::{
     input::{ImeOptions, InputType, TextInputAction as ImeAction, TextInputState, TextSpan},
 };
 use gpui::{
-    Autocapitalize, PlatformInputHandler, TextInputAction, TextInputConfiguration,
+    Autocapitalize, FocusId, PlatformInputHandler, TextInputAction, TextInputConfiguration,
     TextInputStateChange,
 };
 
@@ -49,6 +49,22 @@ const TYPE_TEXT_FLAG_NO_SUGGESTIONS: u32 = 0x8_0000;
 /// mirror may be a window of a long document; the IME's offsets are relative to it).
 #[derive(Clone)]
 struct Mirror {
+    /// Aspen fork: the field it mirrors. GPUI 0.3.0 reports focus gained and lost only between
+    /// no field and some field, so focus moving from one field to another shows here instead.
+    focus: Option<FocusId>,
+    base: usize,
+    /// What the IME holds.
+    state: ImeState,
+    /// Aspen fork: what the field reported when the IME last came to hold `state`, `None` when
+    /// the field refused or changed the IME's last edit. A masked field reports its text as
+    /// bullets, so this is not always `state`; the field has changed by itself when it reports
+    /// anything else.
+    field: Option<ImeState>,
+}
+
+/// Aspen fork: the field's state as it reports it.
+struct Snapshot {
+    focus: Option<FocusId>,
     base: usize,
     state: ImeState,
 }
@@ -59,7 +75,7 @@ pub(crate) struct ImeBridge {
     /// A focus change not yet applied: `Some(true)` gained, `Some(false)` lost.
     focus: Cell<Option<bool>>,
     focused: Cell<bool>,
-    /// The field changed since the last push.
+    /// The field may have changed since it was last compared with the mirror.
     dirty: Cell<bool>,
     configuration: RefCell<TextInputConfiguration>,
     configuration_dirty: Cell<bool>,
@@ -89,6 +105,14 @@ impl ImeBridge {
         }
     }
 
+    /// Aspen fork: GPUI gave the window the focused field's input handler, as it does on every
+    /// frame drawn while a field has focus. Neither an edit the app makes to the field (gpui-base
+    /// reports none) nor focus moving between fields is otherwise reported, so the field is
+    /// compared with the mirror after every such frame.
+    pub(crate) fn input_handler_set(&self) {
+        self.dirty.set(true);
+    }
+
     pub(crate) fn set_configuration(&self, configuration: TextInputConfiguration) {
         *self.configuration.borrow_mut() = configuration;
         self.configuration_dirty.set(true);
@@ -103,7 +127,6 @@ impl ImeBridge {
                 self.dirty.set(true);
                 // Another field may be focused now: its text is not the mirror.
                 self.mirror.borrow_mut().take();
-                self.apply_configuration();
                 self.app.show_soft_input(true);
             }
             Some(false) => {
@@ -117,11 +140,13 @@ impl ImeBridge {
         if !self.focused.get() {
             return;
         }
-        if self.configuration_dirty.get() {
-            self.apply_configuration();
-        }
         if self.dirty.replace(false) {
             self.push(handler);
+        }
+        // Aspen fork: after the push, which applies a changed configuration before it restarts
+        // the IME's input, so the configuration is applied once.
+        if self.configuration_dirty.get() {
+            self.apply_configuration();
         }
     }
 
@@ -131,21 +156,34 @@ impl ImeBridge {
         self.app.set_ime_editor_info(input_type, action, options);
     }
 
-    /// Sends the field's state to the IME unless it already has it.
+    /// Sends the field's state to the IME unless the field is as it was when the IME last
+    /// agreed with it.
     fn push(&self, handler: &CallbackSlot<PlatformInputHandler>) {
         let Some(current) = handler.with(snapshot).flatten() else {
             return;
         };
-        if self
-            .mirror
-            .borrow()
-            .as_ref()
-            .is_some_and(|mirror| mirror.base == current.base && mirror.state == current.state)
-        {
+        // Aspen fork: nothing to send while the focused field is the one the IME mirrors and
+        // reports what it reported when the IME last agreed with it.
+        let agreed = self.mirror.borrow().as_ref().is_some_and(|mirror| {
+            mirror.focus == current.focus
+                && mirror.base == current.base
+                && mirror.field.as_ref() == Some(&current.state)
+        });
+        if agreed {
             return;
         }
+        // `set_text_input_state` restarts the IME's input, which reads the editor info again, so
+        // a field's configuration is set before it.
+        if self.configuration_dirty.get() {
+            self.apply_configuration();
+        }
         self.app.set_text_input_state(to_ime(&current.state));
-        *self.mirror.borrow_mut() = Some(current);
+        *self.mirror.borrow_mut() = Some(Mirror {
+            focus: current.focus,
+            base: current.base,
+            field: Some(current.state.clone()),
+            state: current.state,
+        });
     }
 
     /// The IME changed its editable: replay the change on the field.
@@ -157,8 +195,15 @@ impl ImeBridge {
         if !self.focused.get() {
             return;
         }
-        let Some(mirror) = self.mirror.borrow().clone() else {
-            // The IME spoke before it was given the field's text; give it, drop the event.
+        let focus = handler.with(|handler| handler.focus_id());
+        let Some(mirror) = self
+            .mirror
+            .borrow()
+            .clone()
+            .filter(|mirror| Some(mirror.focus) == focus)
+        else {
+            // The IME spoke before it was given the field's text, or (Aspen fork) about a field
+            // that has since lost focus to another; give it the focused field, drop the event.
             self.dirty.set(true);
             return;
         };
@@ -167,13 +212,27 @@ impl ImeBridge {
             return;
         }
         let plan = ime_diff::plan(&mirror.state, &new);
-        handler.with(|handler| apply(handler, mirror.base, &plan));
+        // Aspen fork: what the field reports once it has taken the edit. When that is the IME's
+        // state in another form (masked), the edit took and the IME is left alone: sending it
+        // the bullets would restart its input and lose keys it has not reported yet. When the
+        // field refused or changed part of the edit, the next flush sends it what it holds.
+        let field = handler
+            .with(|handler| {
+                apply(handler, mirror.base, &plan);
+                snapshot(handler)
+            })
+            .flatten()
+            .filter(|field| field.focus == mirror.focus && field.base == mirror.base)
+            .map(|field| field.state)
+            .filter(|field| field.same_shape(&new));
+        if field.is_none() {
+            self.dirty.set(true);
+        }
         *self.mirror.borrow_mut() = Some(Mirror {
-            base: mirror.base,
             state: new,
+            field,
+            ..mirror
         });
-        // The field may have refused or changed part of the edit; the next flush compares.
-        self.dirty.set(true);
     }
 }
 
@@ -201,7 +260,7 @@ fn apply(handler: &mut PlatformInputHandler, base: usize, plan: &Plan) {
 }
 
 /// The field's state, as the part of the document the IME mirrors.
-fn snapshot(handler: &mut PlatformInputHandler) -> Option<Mirror> {
+fn snapshot(handler: &mut PlatformInputHandler) -> Option<Snapshot> {
     let selection = handler.selected_text_range(true)?;
     let window = handler
         .text_input_editable_range()
@@ -223,7 +282,11 @@ fn snapshot(handler: &mut PlatformInputHandler) -> Option<Mirror> {
         compose: handler.marked_text_range().map(relative),
     }
     .normalized();
-    Some(Mirror { base, state })
+    Some(Snapshot {
+        focus: handler.focus_id(),
+        base,
+        state,
+    })
 }
 
 /// `GameTextInput`'s offsets are Java string indices: UTF-16 code units, even though the text

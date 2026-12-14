@@ -27,6 +27,15 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   Faces without a weight axis are chosen and drawn as before. Its manifest is the published one with
   a `[workspace]` table and a `[[test]]` added, both marked.
 
+- **For Android:** `CosmicTextSystem::new_with_font_dirs`, which `gpui_platform_android` builds its
+  text system with, reads the fonts of the directories it is given (`/system/fonts`, which fontdb
+  does not search on Android) into a font system in the device's locale, so a script's fallback face
+  is chosen as the device's language would (Han in Japanese, Korean, or Chinese). A text system made
+  by it draws a family that none of its fonts has in its system font
+  (`missing_families_use_system_font`), as Android does: none of the families GPUI's fallback stack
+  names is on Android, and GPUI panics when no family in the stack resolves. The other constructors
+  report a missing family as before.
+
 - **Upstream's own fix:** GPUI's `main` draws variable fonts at the requested weight since
   zed-industries/gpui#313 and #359 (with fallback faces following the weight, which this fork does
   not do). Drop this fork when the client moves to a GPUI release that has them.
@@ -53,6 +62,50 @@ cp -r client/gpui/forks/gpui_renderer_wgpu/{src,tests} <gpui>/crates/gpui_render
 ln -s "$PWD/client/gpui/fonts" <gpui>/fonts
 (cd <gpui> && cargo test -p gpui_renderer_wgpu --all-features)
 ```
+
+## `gpui_platform_android`
+
+- **Upstream:** [tridtsatx/pgpui](https://github.com/tridtsatx/pgpui),
+  `crates/gpui_platform_android`, published on crates.io as `pgpui-platform-android` version
+  0.3.0-pled.2 (commit `d7d21718`): pgpui's Android platform for GPUI, on `GameActivity`.
+  Apache-2.0, `LICENSE-APACHE`. pgpui is a fork of GPUI 0.3.0 with upstream's commits to `92da6992`;
+  its platform traits are 0.3.0's but for three methods this backend does not depend on.
+- **Imported in:** the commit "GPUI client: import pgpui-platform-android 0.3.0-pled.2 to fork": the
+  published manifest, sources, Kotlin activity (`kotlin/`, which the APK compiles), README, and
+  licence.
+- **What differs:**
+  - It is built on GPUI 0.3.0 and on `gpui_renderer_wgpu` above, not on pgpui's: the manifest names
+    `gpui` and `gpui_renderer_wgpu` at `=0.3.0`, the package is `gpui_platform_android` (the library
+    keeps upstream's name, `gpui_android`), and it is not published. GPUI 0.3.0 compiles its
+    priority queue only for the desktops and the web, so `src/queue.rs` is GPUI 0.3.0's
+    `crates/gpui/src/queue.rs` with its two imports changed, and `rand` is a dependency for it.
+  - Its text system reads `/system/fonts` in the device's locale (`system_locale`), through the
+    renderer's `new_with_font_dirs`.
+  - The soft keyboard (`src/ime.rs`) follows focus from one field to another by the input handler's
+    `FocusId`, since GPUI 0.3.0 reports focus gained and lost only between no field and some field;
+    compares the field with what the keyboard holds after every frame drawn while a field has focus
+    (`ImeBridge::input_handler_set`), since gpui-component reports no edit the app makes (a sent
+    message clearing the box) and the keyboard would go on editing the old text; and leaves the
+    keyboard alone when a masked field reports a keyboard's edit as bullets of the same shape
+    (`ImeState::same_shape`), since sending them back restarts the keyboard's input and loses the
+    keys it has not reported yet.
+  - Its manifest has a `[workspace]` table, and dev-dependencies so the queue's and the keyboard
+    arithmetic's tests run on the host.
+- **Upstream's own fix:** none; pgpui does not take changes back, and GPUI has no Android platform.
+  Drop this fork if GPUI gains one.
+
+### Running its tests
+
+Its unit tests (the queue's, and `src/ime_diff_tests.rs`, the keyboard's arithmetic) run on the
+host. Like the other forks, it is a workspace of its own:
+
+```sh
+cd client/gpui/forks/gpui_platform_android
+cp ../../Cargo.lock .   # ignored
+cargo test
+```
+
+The rest of it builds only for Android, as `client/gpui/android/build.py` builds it.
 
 ## `markdown`
 

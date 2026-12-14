@@ -408,6 +408,8 @@ impl PlatformWindow for AndroidWindow {
 
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
         self.shared.input_handler.set(input_handler);
+        // Aspen fork: see `ImeBridge::input_handler_set`.
+        self.shared.ime.input_handler_set();
     }
 
     fn take_input_handler(&mut self) -> Option<PlatformInputHandler> {

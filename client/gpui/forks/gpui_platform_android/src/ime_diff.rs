@@ -24,6 +24,16 @@ impl ImeState {
         self.text.encode_utf16().count()
     }
 
+    /// Aspen fork: whether `other` has this state's length, selection and composition, whatever
+    /// its text. A field that shows its text masked (a password's bullets) reports the IME's edit
+    /// in that shape: the edit took, though the text the field reports is not the IME's.
+    pub(crate) fn same_shape(&self, other: &Self) -> bool {
+        self.len_utf16() == other.len_utf16()
+            && self.selection == other.selection
+            && self.reversed == other.reversed
+            && self.compose == other.compose
+    }
+
     /// Clamps the offsets into the text and drops an empty or inverted composition.
     pub(crate) fn normalized(mut self) -> Self {
         let len = self.len_utf16();

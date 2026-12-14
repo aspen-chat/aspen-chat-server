@@ -160,3 +160,26 @@ fn slicing_works_in_utf16_units() {
     assert_eq!(slice_utf16("привет", &(1..3)), "ри");
     assert_eq!(slice_utf16("abc", &(2..99)), "c");
 }
+
+// Aspen fork: `same_shape`.
+#[test]
+fn a_masked_view_of_the_same_edit_has_the_same_shape() {
+    assert!(state("hunter2", 7..7, None).same_shape(&state("•••••••", 7..7, None)));
+    // A character outside the Basic Multilingual Plane is two UTF-16 units, so two bullets.
+    assert!(state("a😀", 3..3, None).same_shape(&state("•••", 3..3, None)));
+}
+
+// Aspen fork: `same_shape`.
+#[test]
+fn a_refused_or_moved_edit_does_not_have_the_same_shape() {
+    let typed = state("abc", 3..3, None);
+    assert!(!typed.same_shape(&state("ab", 2..2, None)));
+    assert!(!typed.same_shape(&state("abc", 1..1, None)));
+    assert!(!typed.same_shape(&state("abc", 3..3, Some(0..3))));
+    let forward = state("abc", 1..3, None);
+    let backward = ImeState {
+        reversed: true,
+        ..forward.clone()
+    };
+    assert!(!forward.same_shape(&backward));
+}
