@@ -3,7 +3,7 @@ use aspen_client_api::{SecondFactorMethod, TypedSecondFactor};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{
     Client, ClientOptions, LoginOutcome, MemoryDeviceCredentialStore, MemorySessionStore,
-    ServerAddressError, ThreadSolver, normalize_server_url,
+    ServerAddressError, normalize_server_url,
 };
 use aspen_client_io::Io;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -128,7 +128,7 @@ impl SignIn {
             sessions: Box::new(MemorySessionStore::default()),
             devices: Box::new(MemoryDeviceCredentialStore::default()),
             clock: None,
-            solver: Rc::new(ThreadSolver),
+            solver: self.io.solver(),
         })
         .expect("a normalized address is one the client takes");
         let username = self.username.read(cx).value().to_string();

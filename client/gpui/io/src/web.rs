@@ -1,0 +1,259 @@
+use crate::MAX_ANSWER_BYTES;
+use aspen_client_core::net::stream::{Connected, Connector, Incoming, Outgoing};
+use aspen_client_core::net::{Request, Response, Runtime, Transport, Unanswered};
+use futures::channel::{mpsc, oneshot};
+use futures::future::LocalBoxFuture;
+use futures::{FutureExt, Stream};
+use js_sys::{Reflect, Uint8Array};
+use std::cell::RefCell;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{BinaryType, CloseEvent, MessageEvent, RequestCredentials, RequestInit, WebSocket};
+
+/// The browser's I/O. Holds nothing: each request and socket is the browser's own. Not `Copy`,
+/// so the code that holds one reads the same as it does for the native `Io`.
+#[derive(Debug, Clone)]
+pub struct Io;
+
+impl Io {
+    /// Always succeeds; the signature is the native `Io`'s, whose runtime may fail to start.
+    pub fn new() -> Result<Io, String> {
+        Ok(Io)
+    }
+
+    /// What earns this device its credential: a search in slices on the page's one thread,
+    /// yielding between them so the page keeps drawing.
+    pub fn solver(&self) -> Rc<dyn aspen_client_core::net::PuzzleSolver> {
+        Rc::new(aspen_client_core::net::SlicedSolver(Rc::new(self.clone())))
+    }
+}
+
+fn window() -> Result<web_sys::Window, String> {
+    web_sys::window().ok_or_else(|| "this page has no window".into())
+}
+
+/// What a JavaScript failure says, for logs.
+fn said(value: JsValue) -> String {
+    value
+        .dyn_ref::<js_sys::Error>()
+        .map(|error| String::from(error.message()))
+        .or_else(|| value.as_string())
+        .unwrap_or_else(|| format!("{value:?}"))
+}
+
+impl Transport for Io {
+    fn send(&self, request: Request) -> LocalBoxFuture<'static, Result<Response, Unanswered>> {
+        async move { fetch(request).await.map_err(|cause| Unanswered { cause }) }.boxed_local()
+    }
+}
+
+async fn fetch(request: Request) -> Result<Response, String> {
+    let init = RequestInit::new();
+    init.set_method(request.method.as_str());
+    // A deployment is reached by its bearer token alone; the page's cookies are not the client's.
+    init.set_credentials(RequestCredentials::Omit);
+    let headers = web_sys::Headers::new().map_err(said)?;
+    for (name, value) in &request.headers {
+        headers.append(name, value).map_err(said)?;
+    }
+    init.set_headers(&headers);
+    if let Some(body) = &request.body {
+        init.set_body(&Uint8Array::from(body.as_slice()));
+    }
+    let outgoing = web_sys::Request::new_with_str_and_init(&request.url, &init).map_err(said)?;
+    let answered = JsFuture::from(window()?.fetch_with_request(&outgoing))
+        .await
+        .map_err(said)?;
+    let answer: web_sys::Response = answered.dyn_into().map_err(said)?;
+    let mut headers = Vec::new();
+    let entries = js_sys::try_iter(&answer.headers())
+        .map_err(said)?
+        .ok_or("the answer's headers are not iterable")?;
+    for entry in entries {
+        let pair: js_sys::Array = entry.map_err(said)?.dyn_into().map_err(said)?;
+        if let (Some(name), Some(value)) = (pair.get(0).as_string(), pair.get(1).as_string()) {
+            headers.push((name, value));
+        }
+    }
+    Ok(Response {
+        status: answer.status(),
+        headers,
+        body: read_body(&answer).await?,
+    })
+}
+
+/// Reads the body a chunk at a time, so an answer past `MAX_ANSWER_BYTES` is refused before the
+/// whole of it is held.
+async fn read_body(answer: &web_sys::Response) -> Result<Vec<u8>, String> {
+    let Some(stream) = answer.body() else {
+        return Ok(Vec::new());
+    };
+    let reader: web_sys::ReadableStreamDefaultReader = stream.get_reader().unchecked_into();
+    let mut body = Vec::new();
+    loop {
+        let read = JsFuture::from(reader.read()).await.map_err(said)?;
+        let done = Reflect::get(&read, &"done".into()).map_err(said)?;
+        if done.as_bool() == Some(true) {
+            return Ok(body);
+        }
+        let chunk: Uint8Array = Reflect::get(&read, &"value".into())
+            .map_err(said)?
+            .dyn_into()
+            .map_err(said)?;
+        if body.len() + chunk.length() as usize > MAX_ANSWER_BYTES {
+            let _ = reader.cancel();
+            return Err(format!(
+                "the answer is longer than {MAX_ANSWER_BYTES} bytes"
+            ));
+        }
+        let start = body.len();
+        body.resize(start + chunk.length() as usize, 0);
+        chunk.copy_to(&mut body[start..]);
+    }
+}
+
+impl Runtime for Io {
+    fn sleep(&self, duration: Duration) -> LocalBoxFuture<'static, ()> {
+        // `setTimeout` takes an `i32` of milliseconds; nothing waits anywhere near that long.
+        let milliseconds = i32::try_from(duration.as_millis()).unwrap_or(i32::MAX);
+        let promise = js_sys::Promise::new(&mut |resolve, _| {
+            if let Ok(window) = window() {
+                let _ = window
+                    .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, milliseconds);
+            }
+        });
+        async move {
+            let _ = JsFuture::from(promise).await;
+        }
+        .boxed_local()
+    }
+
+    fn now_ms(&self) -> i64 {
+        js_sys::Date::now() as i64
+    }
+
+    fn random(&self) -> f64 {
+        js_sys::Math::random()
+    }
+}
+
+impl Connector for Io {
+    fn connect(&self, url: String) -> LocalBoxFuture<'static, Result<Connected, String>> {
+        async move { open(url).await }.boxed_local()
+    }
+}
+
+/// An open socket with the handlers it calls, which live as long as it does. Dropped with both
+/// halves of the connection, it closes.
+struct Socket {
+    socket: WebSocket,
+    _on_open: Closure<dyn FnMut()>,
+    _on_message: Closure<dyn FnMut(MessageEvent)>,
+    _on_close: Closure<dyn FnMut(CloseEvent)>,
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        self.socket.set_onopen(None);
+        self.socket.set_onmessage(None);
+        self.socket.set_onclose(None);
+        let _ = self.socket.close();
+    }
+}
+
+async fn open(url: String) -> Result<Connected, String> {
+    let socket = WebSocket::new(&url).map_err(said)?;
+    socket.set_binary_type(BinaryType::Arraybuffer);
+    let (arrived, incoming) = mpsc::unbounded::<Incoming>();
+    let (opened, open) = oneshot::channel::<Result<(), String>>();
+    let opened = Rc::new(RefCell::new(Some(opened)));
+
+    let on_open = {
+        let opened = opened.clone();
+        Closure::<dyn FnMut()>::new(move || {
+            if let Some(opened) = opened.borrow_mut().take() {
+                let _ = opened.send(Ok(()));
+            }
+        })
+    };
+    let on_message = {
+        let arrived = arrived.clone();
+        Closure::<dyn FnMut(MessageEvent)>::new(move |message: MessageEvent| {
+            match message.data().as_string() {
+                Some(text) => {
+                    let _ = arrived.unbounded_send(Incoming::Text(text));
+                }
+                // The event stream's frames are text; anything else is no frame of it.
+                None => log::warn!("the event stream sent a frame that is not text"),
+            }
+        })
+    };
+    let on_close = {
+        let opened = opened.clone();
+        Closure::<dyn FnMut(CloseEvent)>::new(move |closed: CloseEvent| {
+            let reason = closed.reason();
+            if let Some(opened) = opened.borrow_mut().take() {
+                let _ = opened.send(Err(format!(
+                    "the socket closed before it opened ({}{}{reason})",
+                    closed.code(),
+                    if reason.is_empty() { "" } else { ": " },
+                )));
+            }
+            let _ = arrived.unbounded_send(Incoming::Closed {
+                code: closed.code(),
+                reason,
+            });
+        })
+    };
+    socket.set_onopen(Some(on_open.as_ref().unchecked_ref()));
+    socket.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+    socket.set_onclose(Some(on_close.as_ref().unchecked_ref()));
+    let socket = Rc::new(Socket {
+        socket,
+        _on_open: on_open,
+        _on_message: on_message,
+        _on_close: on_close,
+    });
+    match open.await {
+        Ok(Ok(())) => Ok(Connected {
+            outgoing: Rc::new(Sender(socket.clone())),
+            incoming: Box::pin(Frames {
+                frames: incoming,
+                _socket: socket,
+            }),
+        }),
+        Ok(Err(cause)) => Err(cause),
+        Err(_) => Err("the socket's handlers were dropped".into()),
+    }
+}
+
+struct Sender(Rc<Socket>);
+
+impl Outgoing for Sender {
+    fn send(&self, text: String) -> bool {
+        self.0.socket.send_with_str(&text).is_ok()
+    }
+
+    fn close(&self) {
+        let _ = self.0.socket.close();
+    }
+}
+
+/// What arrives on a socket, holding the socket open while it is read.
+struct Frames {
+    frames: mpsc::UnboundedReceiver<Incoming>,
+    _socket: Rc<Socket>,
+}
+
+impl Stream for Frames {
+    type Item = Incoming;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Incoming>> {
+        Pin::new(&mut self.frames).poll_next(cx)
+    }
+}

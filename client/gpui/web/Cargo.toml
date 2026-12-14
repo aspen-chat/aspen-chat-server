@@ -1,0 +1,19 @@
+[package]
+name = "aspen-web"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The GPUI client in a browser: the app compiled to WebAssembly and drawn on a canvas."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+aspen_client_io = { path = "../io" }
+aspen_gpui = { path = "../app" }
+gpui-kit.workspace = true
+log = "0.4"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen = "0.2"

@@ -16,6 +16,11 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            if let Err(error) = aspen_gpui::fonts::install(cx) {
+                log::error!("{error}");
+                cx.quit();
+                return;
+            }
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(720.)), cx)),
                 ..Default::default()

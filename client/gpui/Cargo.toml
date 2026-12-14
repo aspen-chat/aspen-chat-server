@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["api", "core", "io", "app", "desktop"]
+members = ["api", "core", "io", "app", "desktop", "web"]
 
 [workspace.package]
 edition = "2024"

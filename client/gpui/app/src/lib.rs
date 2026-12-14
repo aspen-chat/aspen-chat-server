@@ -2,6 +2,7 @@
 //! `aspen_client_core` and draw it; what they say is the shared catalogue's (`tr`).
 
 mod failure;
+pub mod fonts;
 mod home;
 mod root;
 mod sign_in;

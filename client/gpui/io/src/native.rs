@@ -1,3 +1,4 @@
+use crate::MAX_ANSWER_BYTES;
 use aspen_client_core::net::stream::{Connected, Connector, Incoming, Outgoing};
 use aspen_client_core::net::{Request, Response, Runtime, Transport, Unanswered};
 use futures::channel::{mpsc, oneshot};
@@ -9,9 +10,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
-/// The most of an answer's body that is read; past it the request fails. Nothing the API answers
-/// comes near it, so only a broken or hostile server is cut off.
-const MAX_ANSWER_BYTES: usize = 32 << 20;
 /// The largest frame the event stream takes. Its frames are events, a few kilobytes each.
 const MAX_FRAME_BYTES: usize = 4 << 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -28,6 +26,11 @@ pub struct Io {
 }
 
 impl Io {
+    /// What earns this device its credential: a thread of its own, off the UI's.
+    pub fn solver(&self) -> std::rc::Rc<dyn aspen_client_core::net::PuzzleSolver> {
+        std::rc::Rc::new(aspen_client_core::net::ThreadSolver)
+    }
+
     pub fn new() -> Result<Io, String> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)

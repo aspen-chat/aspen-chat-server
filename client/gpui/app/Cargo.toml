@@ -15,6 +15,9 @@ gpui-kit.workspace = true
 log = "0.4"
 url = "2"
 
+[build-dependencies]
+wuff = "0.2.10"
+
 [dev-dependencies]
 aspen_client_api = { path = "../api" }
 fastrand = "2"
