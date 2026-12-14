@@ -14,12 +14,14 @@
 //! messages, polls, plugins, commands, frequent emoji) in `kept`.
 
 mod actions;
+mod composing;
 mod kept;
 mod live;
 mod on_demand;
 mod reads;
 
 pub use actions::Edited;
+pub use composing::{MEMBER_SEARCH_PAGE, can_send_held_again};
 pub use kept::{Load, MessagePage, SAVED_PAGE};
 pub use live::{
     PRESENCE_POLL, PRESENCE_READ_MS, PresenceWatch, TYPING_EXPIRY_MS, TYPING_REFRESH_MS, Viewing,

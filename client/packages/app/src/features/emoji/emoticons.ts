@@ -8,6 +8,8 @@ import { splice, type PickedText, type Span } from "@/features/messages/picks";
  * Emoticons a message box turns into emoji as they are typed (`useEmoticons`). Each is one
  * people type as a face and rarely mean otherwise when it stands alone: `8)` and `B)` are left
  * out because they begin numbered and lettered lists, and `D:` because it is a drive.
+ * `spec/emoticon_vectors.json` holds these, and where each is found and turned into its emoji,
+ * to the GPUI client's (`aspen_client_markup::emoticons`).
  */
 export const EMOTICONS: ReadonlyMap<string, string> = new Map([
   [":)", "🙂"],

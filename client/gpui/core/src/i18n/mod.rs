@@ -181,6 +181,8 @@ struct Shown {
     date_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMDT>,
     /// A time of day alone: `3:05 PM` in English.
     times: icu_datetime::NoCalendarFormatter<icu_datetime::fieldsets::T>,
+    /// Lists joined as the shown locale joins things: `A, B, and C` in English.
+    lists: icu_list::ListFormatter,
 }
 
 thread_local! {
@@ -252,6 +254,21 @@ fn locale_of(tag: &str) -> Locale {
         .unwrap_or_else(|_| ENGLISH.parse().expect("en is a locale"))
 }
 
+/// The long conjunction list of `locale` (`Intl.ListFormat`'s `{ style: "long", type:
+/// "conjunction" }`), or English's where compiled data has none.
+fn list_formatter(locale: &Locale) -> icu_list::ListFormatter {
+    let options = icu_list::options::ListFormatterOptions::default()
+        .with_length(icu_list::options::ListLength::Wide);
+    icu_list::ListFormatter::try_new_and(locale.into(), options)
+        .or_else(|_| {
+            icu_list::ListFormatter::try_new_and(
+                (&ENGLISH.parse::<Locale>().expect("en is a locale")).into(),
+                options,
+            )
+        })
+        .expect("compiled data has English's lists")
+}
+
 fn plural_rules(locale: &Locale, kind: PluralRuleType) -> PluralRules {
     let mut options = PluralRulesOptions::default();
     options.rule_type = Some(kind);
@@ -316,6 +333,7 @@ pub fn show(resolved: Resolved) {
     let shown = Shown {
         date_times,
         times,
+        lists: list_formatter(&locale),
         plurals: plural_rules(&locale, PluralRuleType::Cardinal),
         ordinals: plural_rules(&locale, PluralRuleType::Ordinal),
         english_plurals: plural_rules(&english_locale, PluralRuleType::Cardinal),
@@ -530,6 +548,73 @@ pub fn parts(key: Key, values: &[(&str, Value)]) -> Vec<Part> {
 /// `value` as a number in the shown locale.
 pub fn number(value: impl IntoNumber) -> String {
     current().number(value.into_number())
+}
+
+/// A piece of a list as a locale writes it: one of its items, by place, or the words between.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListPart {
+    Item(usize),
+    Words(String),
+}
+
+/// `count` items joined as the shown locale joins a list of things (`A, B, and C` in English),
+/// in pieces, so the caller draws each item as it will.
+pub fn list_parts(count: usize) -> Vec<ListPart> {
+    pieces_of_list(&current().lists, count)
+}
+
+/// [`list_parts`] as `tag`'s locale writes them, whatever is shown.
+pub fn list_parts_in(tag: &str, count: usize) -> Vec<ListPart> {
+    pieces_of_list(&list_formatter(&locale_of(tag)), count)
+}
+
+fn pieces_of_list(lists: &icu_list::ListFormatter, count: usize) -> Vec<ListPart> {
+    use writeable::Writeable as _;
+    let mut pieces = ListPieces::default();
+    // Each item is written as its place, which the sink reads back.
+    let written = lists
+        .format((0..count).map(|at| at.to_string()))
+        .write_to_parts(&mut pieces);
+    debug_assert!(written.is_ok(), "the sink never fails");
+    pieces.parts
+}
+
+/// What a list writes, split where its parts begin and end.
+#[derive(Default)]
+struct ListPieces {
+    parts: Vec<ListPart>,
+    /// Whether what is written now is an item.
+    in_item: bool,
+}
+
+impl std::fmt::Write for ListPieces {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        if self.in_item {
+            let at = text.parse().map_err(|_| std::fmt::Error)?;
+            self.parts.push(ListPart::Item(at));
+        } else if let Some(ListPart::Words(words)) = self.parts.last_mut() {
+            words.push_str(text);
+        } else if !text.is_empty() {
+            self.parts.push(ListPart::Words(text.to_owned()));
+        }
+        Ok(())
+    }
+}
+
+impl writeable::PartsWrite for ListPieces {
+    type SubPartsWrite = Self;
+
+    fn with_part(
+        &mut self,
+        part: writeable::Part,
+        mut write: impl FnMut(&mut Self) -> std::fmt::Result,
+    ) -> std::fmt::Result {
+        let was = self.in_item;
+        self.in_item = part == icu_list::parts::ELEMENT;
+        let written = write(self);
+        self.in_item = was;
+        written
+    }
 }
 
 /// A moment as the reader's clock shows it.

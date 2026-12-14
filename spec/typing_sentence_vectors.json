@@ -1,0 +1,124 @@
+{
+  "description": "The typing line beneath a channel (client/packages/app/src/features/messages/typingSentence.ts, and the GPUI client's aspen_client_core::composer::typing): a template whose {names} is filled with that many names, joined as the locale joins a list of things (Intl.ListFormat's long conjunction, ICU's wide and-list), in pieces, so each name can be shortened alone. locale: the language. template: the catalogue's string. count: how many people type. parts: each name by its place, and the words between.",
+  "vectors": [
+    {
+      "name": "one name",
+      "locale": "en",
+      "template": "{names} is typing…",
+      "count": 1,
+      "parts": [
+        { "name": 0 },
+        { "text": " is typing…" }
+      ]
+    },
+    {
+      "name": "two names",
+      "locale": "en",
+      "template": "{names} are typing…",
+      "count": 2,
+      "parts": [
+        { "name": 0 },
+        { "text": " and " },
+        { "name": 1 },
+        { "text": " are typing…" }
+      ]
+    },
+    {
+      "name": "three names, with the serial comma English lists take",
+      "locale": "en",
+      "template": "{names} are typing…",
+      "count": 3,
+      "parts": [
+        { "name": 0 },
+        { "text": ", " },
+        { "name": 1 },
+        { "text": ", and " },
+        { "name": 2 },
+        { "text": " are typing…" }
+      ]
+    },
+    {
+      "name": "the template puts the names last",
+      "locale": "de",
+      "template": "Es schreiben {names}…",
+      "count": 2,
+      "parts": [
+        { "text": "Es schreiben " },
+        { "name": 0 },
+        { "text": " und " },
+        { "name": 1 },
+        { "text": "…" }
+      ]
+    },
+    {
+      "name": "German joins the last two with und",
+      "locale": "de",
+      "template": "{names} schreiben gerade…",
+      "count": 3,
+      "parts": [
+        { "name": 0 },
+        { "text": ", " },
+        { "name": 1 },
+        { "text": " und " },
+        { "name": 2 },
+        { "text": " schreiben gerade…" }
+      ]
+    },
+    {
+      "name": "Spanish",
+      "locale": "es",
+      "template": "{names} están escribiendo…",
+      "count": 3,
+      "parts": [
+        { "name": 0 },
+        { "text": ", " },
+        { "name": 1 },
+        { "text": " y " },
+        { "name": 2 },
+        { "text": " están escribiendo…" }
+      ]
+    },
+    {
+      "name": "French",
+      "locale": "fr",
+      "template": "{names} écrivent…",
+      "count": 3,
+      "parts": [
+        { "name": 0 },
+        { "text": ", " },
+        { "name": 1 },
+        { "text": " et " },
+        { "name": 2 },
+        { "text": " écrivent…" }
+      ]
+    },
+    {
+      "name": "Japanese joins with ideographic commas, no spaces",
+      "locale": "ja",
+      "template": "{names}が入力中…",
+      "count": 3,
+      "parts": [
+        { "name": 0 },
+        { "text": "、" },
+        { "name": 1 },
+        { "text": "、" },
+        { "name": 2 },
+        { "text": "が入力中…" }
+      ]
+    },
+    {
+      "name": "Arabic, right to left",
+      "locale": "ar",
+      "template": "{names} يكتبون…",
+      "count": 3,
+      "parts": [
+        { "name": 0 },
+        { "text": " و" },
+        { "name": 1 },
+        { "text": " و" },
+        { "name": 2 },
+        { "text": " يكتبون…" }
+      ]
+    }
+  ]
+}

@@ -32,6 +32,15 @@ pub fn shown_name(user: &aspen_wire::message_enum::User) -> &str {
     }
 }
 
+/// A user's handle (`handleOf`): `@name` for this deployment's own users, and `@name@domain`
+/// for a user of another deployment, whose name is their home's.
+pub fn handle_of(user: &aspen_wire::message_enum::User) -> String {
+    match &user.home_domain {
+        None => format!("@{}", user.name),
+        Some(domain) => format!("@{}@{domain}", user.name),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

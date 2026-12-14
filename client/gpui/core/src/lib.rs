@@ -3,6 +3,7 @@
 //! React. Where the two clients must agree, a vector file in `spec/` holds both to the same cases.
 
 pub mod age_gate;
+pub mod composer;
 pub mod emoji;
 pub mod groups;
 pub mod i18n;
