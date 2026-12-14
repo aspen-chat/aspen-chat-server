@@ -119,6 +119,10 @@ with room.
   reads and writes only the TCP streams the wait found ready, so idle streams cost it nothing; on
   Linux the streams are in an epoll set whose one descriptor the wait polls (`StreamReadiness` in
   `voice_media/src/net.rs`), so the wait costs nothing per stream either.
+- A pass reads at most `UDP_DATAGRAMS_PER_PASS` (256) datagrams from each socket, then handles
+  commands, timeouts, and the speaker levels' interval before reading on. A thread whose datagrams
+  arrive as fast as it can handle them still moves slots, answers offers, and keeps its connections'
+  timers; one reading until its socket was empty would do none of these while media came in.
 - A datagram goes to the connection its source address was paired with, or, the first time, to the
   one whose ICE username fragment its STUN request names, found in a map rather than by a scan.
 - TCP streams are bounded:
