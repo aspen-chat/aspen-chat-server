@@ -1,5 +1,6 @@
 import type { Command } from "@aspen/protocol";
 import { describe as group, expect, it } from "vitest";
+import descriptionVectors from "../../../../../../spec/command_description_vectors.json";
 import {
   commandNameAt,
   describe,
@@ -119,12 +120,17 @@ group("command lines", () => {
     expect(messageIdIn("not a link")).toBeNull();
   });
 
-  it("describes in the reader's language where the bot gave one", () => {
-    const item = { description: "Rolls", descriptions: { "fr-CA": "Lance", de: "Würfelt" } };
-    expect(describe(item, "fr-CA")).toBe("Lance");
-    expect(describe(item, "fr-FR")).toBe("Lance");
-    expect(describe(item, "de-AT")).toBe("Würfelt");
-    expect(describe(item, "en-GB")).toBe("Rolls");
+  it("describes in the reader's language as the vectors say", () => {
+    expect(descriptionVectors.vectors.length).toBeGreaterThanOrEqual(9);
+    const wrong = descriptionVectors.vectors
+      .map(({ name, locale, descriptions, shown }) => ({
+        name,
+        shown,
+        read: describe({ description: descriptionVectors.own, descriptions }, locale),
+      }))
+      .filter(({ shown, read }) => read !== shown)
+      .map(({ name, read }) => `${name}: ${read}`);
+    expect(wrong).toEqual([]);
   });
 });
 

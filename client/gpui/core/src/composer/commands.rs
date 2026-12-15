@@ -322,44 +322,30 @@ pub fn message_id_in(value: &str) -> Option<Uuid> {
         .and_then(|pair| bare_id(pair[1]))
 }
 
-/// A description in the reader's language where the bot gave one: the locale whole, then its
-/// language alone, then the bot's own. Where several tags share the language, the first by code
-/// point is taken, so every reader sees the same one.
+/// A description in the reader's language where the bot gave one (`describe`): the locale
+/// whole, then its language alone, which is its first subtag, then the bot's own. Where several
+/// tags fit, the first by code point is taken, the order the deployment writes them in and the
+/// TypeScript client reads them in. `spec/command_description_vectors.json` holds both clients
+/// to it.
 pub fn describe<'a>(
     description: &'a str,
     descriptions: &'a std::collections::HashMap<String, String>,
     locale: &str,
 ) -> &'a str {
-    let first = |found: Vec<(&'a String, &'a String)>| {
-        found
-            .into_iter()
-            .min_by_key(|(tag, _)| tag.as_str())
-            .map(|(_, text)| text.as_str())
-    };
-    let exact = first(
-        descriptions
-            .iter()
-            .filter(|(tag, _)| tag.eq_ignore_ascii_case(locale))
-            .collect(),
-    );
-    if let Some(text) = exact {
-        return text;
-    }
+    let mut written: Vec<(&'a String, &'a String)> = descriptions.iter().collect();
+    written.sort_unstable_by(|a, b| a.0.cmp(b.0));
     let language_of = |tag: &str| {
-        icu_locale_core::LanguageIdentifier::try_from_str(tag)
-            .ok()
-            .map(|id| id.language)
+        tag.split('-')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
     };
-    let Some(language) = language_of(locale) else {
-        return description;
-    };
-    first(
-        descriptions
-            .iter()
-            .filter(|(tag, _)| language_of(tag) == Some(language))
-            .collect(),
-    )
-    .unwrap_or(description)
+    let language = language_of(locale);
+    written
+        .iter()
+        .find(|(tag, _)| tag.eq_ignore_ascii_case(locale))
+        .or_else(|| written.iter().find(|(tag, _)| language_of(tag) == language))
+        .map_or(description, |(_, text)| text.as_str())
 }
 
 /// What a value of a parameter of `type_` is picked as, where values are picked by name.
@@ -784,18 +770,35 @@ mod tests {
         assert!(!is_id(&id.replace('-', "")));
     }
 
+    /// The description each reader is shown is the TypeScript client's.
     #[test]
-    fn describes_in_the_readers_language_where_the_bot_gave_one() {
-        let descriptions = [("fr-CA", "Lance"), ("de", "Würfelt")]
-            .into_iter()
-            .map(|(tag, text)| (tag.to_owned(), text.to_owned()))
+    fn describes_in_the_readers_language_as_the_vectors_say() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            locale: String,
+            descriptions: std::collections::HashMap<String, String>,
+            shown: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct File {
+            vectors: Vec<Case>,
+            own: String,
+        }
+        let file: File = serde_json::from_str(include_str!(
+            "../../../../../spec/command_description_vectors.json"
+        ))
+        .unwrap();
+        assert!(file.vectors.len() >= 9, "the vectors are read");
+        let wrong: Vec<String> = file
+            .vectors
+            .iter()
+            .filter_map(|case| {
+                let shown = describe(&file.own, &case.descriptions, &case.locale);
+                (shown != case.shown).then(|| format!("{}: {shown:?}", case.name))
+            })
             .collect();
-        let shown = |locale| describe("Rolls", &descriptions, locale);
-        assert_eq!(shown("fr-CA"), "Lance");
-        assert_eq!(shown("fr-ca"), "Lance");
-        assert_eq!(shown("fr-FR"), "Lance");
-        assert_eq!(shown("de-AT"), "Würfelt");
-        assert_eq!(shown("en-GB"), "Rolls");
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
