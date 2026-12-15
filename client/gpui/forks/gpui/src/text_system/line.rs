@@ -123,11 +123,12 @@ impl ShapedLine {
     }
 
     /// Aspen fork: the grapheme boundary a caret at `index` moves to with the arrow key towards
-    /// the left (`left`) or the right: the next drawn that way, whatever the text's direction.
-    /// `None` at the line's edge that way, or where the text system gave no glyph metrics.
-    pub fn visual_neighbor(&self, index: usize, left: bool) -> Option<usize> {
-        let (clusters, row) = self.model()?;
-        clusters.visual_neighbor(row, index, left)
+    /// the left (`left`) or the right (`Clusters::arrow_neighbor`: in logical order, forward
+    /// towards the paragraph's end). `None` at the line's end that way, or where the text system
+    /// gave no glyph metrics.
+    pub fn arrow_neighbor(&self, index: usize, left: bool) -> Option<usize> {
+        let (clusters, _) = self.model()?;
+        clusters.arrow_neighbor(index, left)
     }
 
     /// Aspen fork: whether the line's paragraph runs right to left, its first strong letter

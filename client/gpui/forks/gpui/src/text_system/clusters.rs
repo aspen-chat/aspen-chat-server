@@ -464,13 +464,25 @@ impl Clusters {
             .collect()
     }
 
-    /// The grapheme boundary in `row` drawn nearest to `x`, from the row's start.
+    /// The grapheme boundary in `row` whose caret ([`Self::caret_x`]) is drawn nearest to `x`,
+    /// from the row's start. Where the text changes direction a boundary meets two clusters
+    /// drawn apart; it is judged only where its caret is drawn, at the cluster it starts (or, at
+    /// the row's end, the edge of the row's logically last cluster), so the caret lands where
+    /// the press was.
     pub fn closest_index(&self, row: &Row, x: Pixels) -> usize {
+        let last = row
+            .placed
+            .iter()
+            .map(|placed| self.clusters[placed.cluster].range.start)
+            .max();
         let mut best = (row.range.start, Pixels::MAX);
         for placed in &row.placed {
+            let range = &self.clusters[placed.cluster].range;
             for (index, stop) in self.stops(placed) {
+                let drawn_here = index < range.end
+                    || (index == row.range.end && Some(range.start) == last);
                 let distance = (stop - x).abs();
-                if distance < best.1 {
+                if drawn_here && distance < best.1 {
                     best = (index, distance);
                 }
             }
@@ -560,28 +572,24 @@ impl Clusters {
         })
     }
 
-    /// The grapheme boundary next to `index` in the direction drawn to its left (`left`) or
-    /// right, in `row`, or `None` at the row's edge that way.
-    pub fn visual_neighbor(&self, row: &Row, index: usize, left: bool) -> Option<usize> {
-        let mut stops: Vec<(usize, Pixels)> = row
-            .placed
-            .iter()
-            .flat_map(|placed| self.stops(placed))
-            .collect();
-        stops.sort_by(|a, b| a.1.0.total_cmp(&b.1.0).then(a.0.cmp(&b.0)));
-        stops.dedup_by(|a, b| a.0 == b.0);
-        let x = self.caret_x(row, index);
-        let candidates = stops.iter().filter(|stop| stop.0 != index);
-        if left {
-            candidates
-                .filter(|stop| stop.1 < x - px(0.01))
-                .max_by(|a, b| a.1.0.total_cmp(&b.1.0))
-                .map(|stop| stop.0)
+    /// The grapheme boundary a caret at `index` moves to with the arrow key towards the left
+    /// (`left`) or the right, or `None` at the text's end that way. The key moves through the
+    /// text in its logical order, forward towards the paragraph's end (the right in a
+    /// left-to-right paragraph, the left in a right-to-left one), across rows, as Chromium moves
+    /// a caret in a line whose direction is `auto`.
+    pub fn arrow_neighbor(&self, index: usize, left: bool) -> Option<usize> {
+        let index = self.grapheme_floor(index.min(self.len));
+        if left == self.is_rtl() {
+            self.graphemes
+                .iter()
+                .copied()
+                .find(|&boundary| boundary > index)
         } else {
-            candidates
-                .filter(|stop| stop.1 > x + px(0.01))
-                .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
-                .map(|stop| stop.0)
+            self.graphemes
+                .iter()
+                .rev()
+                .copied()
+                .find(|&boundary| boundary < index)
         }
     }
 }

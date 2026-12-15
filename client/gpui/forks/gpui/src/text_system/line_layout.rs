@@ -807,13 +807,11 @@ impl WrappedLineLayout {
     }
 
     /// Aspen fork: the grapheme boundary a caret at `index` moves to with the arrow key towards
-    /// the left (`left`) or the right, within its row: the next drawn that way, whatever the
-    /// text's direction. `None` at the row's edge that way, or where the text system gave no
-    /// glyph metrics.
-    pub fn visual_neighbor(&self, index: usize, left: bool) -> Option<usize> {
-        let rows = self.rows.as_ref()?;
-        let row = &rows.rows[rows.row_of(index)];
-        rows.clusters.visual_neighbor(row, index, left)
+    /// the left (`left`) or the right (`Clusters::arrow_neighbor`: in logical order, forward
+    /// towards the paragraph's end, across rows). `None` at the text's end that way, or where
+    /// the text system gave no glyph metrics.
+    pub fn arrow_neighbor(&self, index: usize, left: bool) -> Option<usize> {
+        self.rows.as_ref()?.clusters.arrow_neighbor(index, left)
     }
 
     /// Aspen fork: whether the line's paragraph runs right to left, its first strong letter

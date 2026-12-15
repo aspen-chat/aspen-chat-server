@@ -7,13 +7,16 @@
 //! What a check finds that is not fixed yet is in `known.rs`, with its reason, so it fails when a
 //! new failure appears and when a known one stops failing.
 
+mod carets;
 mod corpus;
 mod known;
 mod reference;
 
 use aspen_gpui::fonts;
 use corpus::{Case, Feature};
-use gpui_kit::{FontId, LineLayout, TextRun, TextSystem, WindowTextSystem, WrappedLine, black, px};
+use gpui_kit::{
+    FontId, LineLayout, ShapedLine, TextRun, TextSystem, WindowTextSystem, WrappedLine, black, px,
+};
 use gpui_renderer_wgpu::{CosmicTextSystem, FaceSource};
 use known::Check;
 use std::cell::RefCell;
@@ -71,6 +74,15 @@ impl Stack {
             .text
             .layout_line(text, px(FONT_SIZE), &Self::runs(text), None);
         Line::new(text, &layout)
+    }
+
+    fn shaped(&self, text: &str) -> ShapedLine {
+        self.text.shape_line(
+            text.to_owned().into(),
+            px(FONT_SIZE),
+            &Self::runs(text),
+            None,
+        )
     }
 
     fn wrapped(&self, text: &str, width: f32) -> WrappedLine {
@@ -684,16 +696,10 @@ fn marks_sit_on_their_bases() {
         let mut clusters: BTreeMap<usize, (Vec<(f32, f32)>, Marks, bool)> = BTreeMap::new();
         for glyph in &line.glyphs {
             let source = stack.face(glyph.font);
-            let mut face = ttf_parser::Face::parse((*source.data).as_ref(), source.index).unwrap();
-            if source.has_weight_axis {
-                face.set_variation(
-                    ttf_parser::Tag::from_bytes(b"wght"),
-                    f32::from(source.weight),
-                );
-            }
+            let face = parse(&source);
             let scale = FONT_SIZE / f32::from(face.units_per_em());
             let id = ttf_parser::GlyphId(glyph.id as u16);
-            let ink = face.glyph_bounding_box(id).map(|bounds| {
+            let ink = outline_bounds(&face, id).map(|bounds| {
                 (
                     glyph.x + f32::from(bounds.x_min) * scale,
                     glyph.x + f32::from(bounds.x_max) * scale,
@@ -781,6 +787,451 @@ fn nothing_is_drawn_as_notdef() {
                     face.family
                 ),
             );
+        }
+    }
+    report.finish();
+}
+
+/// Where the arrow keys stop a caret in `text` laid out on one line: from the line's left end to
+/// its right end pressing the right arrow, and back pressing the left.
+fn arrow_walks(stack: &Stack, text: &str) -> (Vec<usize>, Vec<usize>) {
+    let line = stack.shaped(text);
+    let step = |from: usize, left: bool| -> Vec<usize> {
+        let mut stops = vec![from];
+        while let Some(next) = line.arrow_neighbor(*stops.last().unwrap(), left) {
+            assert!(
+                stops.len() <= text.len() + 1,
+                "{text:?}: the caret never stops"
+            );
+            stops.push(next);
+        }
+        stops
+    };
+    let leftmost = *step(0, true).last().unwrap();
+    let right = step(leftmost, false);
+    let left = step(*right.last().unwrap(), true);
+    (right, left)
+}
+
+/// The arrow keys stop a caret at every grapheme boundary (UAX #29, ICU4X) once each way, and
+/// nowhere else.
+#[test]
+fn carets_stop_at_every_grapheme_boundary() {
+    let stack = Stack::new();
+    let mut report = Report::new(Check::CaretGraphemes);
+    for case in corpus::cases() {
+        let text = case.text.as_str();
+        let mut boundaries = reference::grapheme_starts(text);
+        boundaries.push(text.len());
+        let (right, left) = arrow_walks(&stack, text);
+        for (direction, stops) in [("right", right), ("left", left)] {
+            let mut sorted = stops.clone();
+            sorted.sort_unstable();
+            if sorted != boundaries {
+                report.fail(
+                    &case,
+                    format!(
+                        "pressing {direction}, the caret stops at {stops:?}, not once at each of \
+                         {boundaries:?}"
+                    ),
+                );
+            }
+        }
+    }
+    report.finish();
+}
+
+/// The arrow keys move a caret through each case with the `caret` feature as they move Chromium's
+/// in a line whose direction is `auto` (`spec/text/caret_vectors.json`): stopping at the same
+/// offsets in the same order, from the line's left end to its right end and back. Chromium moves
+/// in logical order, forward towards the paragraph's end.
+#[test]
+fn carets_move_as_chromium_does() {
+    let stack = Stack::new();
+    let mut report = Report::new(Check::Caret);
+    let mut walks = carets::walks();
+    for case in corpus::cases() {
+        let walk = walks.remove(&case.id);
+        if !case.features.contains(&Feature::Caret) {
+            assert!(
+                walk.is_none(),
+                "{} has caret vectors and no caret feature",
+                case.id
+            );
+            continue;
+        }
+        let walk = walk.unwrap_or_else(|| {
+            panic!(
+                "{} has the caret feature and no caret vectors: run \
+                 client/gpui/scripts/caret_vectors.mjs",
+                case.id
+            )
+        });
+        let (right, left) = arrow_walks(&stack, &case.text);
+        for (direction, gpui, chromium) in
+            [("right", &right, &walk.right), ("left", &left, &walk.left)]
+        {
+            if gpui != chromium {
+                report.fail(
+                    &case,
+                    format!(
+                        "pressing {direction}, GPUI stops at {gpui:?}\n    and Chromium at \
+                         {chromium:?}"
+                    ),
+                );
+            }
+        }
+    }
+    assert!(
+        walks.is_empty(),
+        "caret vectors for cases the corpus lacks: {:?}",
+        walks.keys().collect::<Vec<_>>()
+    );
+    report.finish();
+}
+
+/// The face `source` names, at the weight it is drawn at.
+fn parse(source: &FaceSource) -> ttf_parser::Face<'_> {
+    let mut face = ttf_parser::Face::parse((*source.data).as_ref(), source.index).unwrap();
+    if source.has_weight_axis {
+        face.set_variation(
+            ttf_parser::Tag::from_bytes(b"wght"),
+            f32::from(source.weight),
+        );
+    }
+    face
+}
+
+/// The bounds of a glyph's outline, measured from the outline itself rather than read from the
+/// bounds a `glyf` entry declares, which a font can leave wrong for a composite glyph. `None` for
+/// a glyph with no outline (a space, or a bitmap emoji).
+fn outline_bounds(face: &ttf_parser::Face, id: ttf_parser::GlyphId) -> Option<ttf_parser::Rect> {
+    struct Ignore;
+    impl ttf_parser::OutlineBuilder for Ignore {
+        fn move_to(&mut self, _: f32, _: f32) {}
+        fn line_to(&mut self, _: f32, _: f32) {}
+        fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {}
+        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {}
+        fn close(&mut self) {}
+    }
+    face.outline_glyph(id, &mut Ignore)
+}
+
+/// The height of a row of text in the selection checks, in pixels: the app's message text's.
+const LINE_HEIGHT: f32 = FONT_SIZE * 1.5;
+
+/// How far a selection's edge may sit from where the selected clusters are drawn, in pixels.
+const SELECTION_TOLERANCE: f32 = 0.5;
+
+/// How far a selection may reach past its row's ink, in pixels: GPUI measures ink by the glyphs'
+/// raster bounds, rounded out to whole pixels with a pixel's margin for antialiasing.
+const RASTER_ROUNDING: f32 = 2.;
+
+/// The starts of the clusters a selection takes whole: HarfBuzz's clusters joined where one
+/// starts within a grapheme, since a selection's ends are grapheme boundaries.
+fn selection_clusters(text: &str, line: &Line) -> Vec<usize> {
+    let graphemes: BTreeSet<usize> = reference::grapheme_starts(text).into_iter().collect();
+    line.cluster_starts
+        .iter()
+        .copied()
+        .filter(|start| graphemes.contains(start))
+        .collect()
+}
+
+/// The ranges each case is selected over: each of `clusters` alone, each word, and the whole
+/// text, those whose ends are among `clusters`' boundaries.
+fn selections(text: &str, clusters: &[usize]) -> Vec<Range<usize>> {
+    let mut selections: Vec<Range<usize>> = clusters
+        .iter()
+        .enumerate()
+        .map(|(ix, &start)| start..clusters.get(ix + 1).copied().unwrap_or(text.len()))
+        .collect();
+    let mut start = None;
+    for (index, character) in text.char_indices().chain([(text.len(), ' ')]) {
+        match (character.is_whitespace(), start) {
+            (true, Some(word_start)) => {
+                selections.push(word_start..index);
+                start = None;
+            }
+            (false, None) => start = Some(index),
+            _ => {}
+        }
+    }
+    selections.push(0..text.len());
+    selections.retain(|range| {
+        clusters.binary_search(&range.start).is_ok()
+            && (range.end == text.len() || clusters.binary_search(&range.end).is_ok())
+    });
+    selections.dedup();
+    selections
+}
+
+/// A selection is drawn over exactly what it selects. In each row, a selection of whole clusters
+/// is a box over each run of selected clusters drawn side by side (so several in bidirectional
+/// text, and no gap between neighbours), from the left of its leftmost cluster's pen to the end
+/// of its rightmost cluster's advance as HarfBuzz shapes it, reaching up and down to the row's
+/// line box and to the ink of every glyph in the row (its outline's bounds in the face), so marks
+/// stacked above or below the line are covered, and no further than the pixels rasterizing
+/// them takes.
+#[test]
+fn selections_cover_what_they_select() {
+    let stack = Stack::new();
+    let mut report = Report::new(Check::Selection);
+    for case in corpus::cases() {
+        let text = case.text.as_str();
+        let line = stack.line(text);
+        let bidi = reference::Bidi::new(text);
+        let advances = advances(text, &line, &bidi, &stack);
+        let clusters = selection_clusters(text, &line);
+        let cluster_of = |index: usize| clusters[clusters.partition_point(|&s| s <= index) - 1];
+        let widths: Vec<f32> = if case.features.contains(&Feature::Wrap) {
+            WRAP_WIDTHS.into_iter().chain([f32::MAX]).collect()
+        } else {
+            vec![f32::MAX]
+        };
+        for width in widths {
+            let wrapped = stack.wrapped(text, width);
+            let rows = rows(text, &wrapped);
+            let layout = &wrapped.unwrapped_layout;
+            let ascent: f32 = layout.ascent.into();
+            let descent: f32 = layout.descent.into();
+            let baseline = (LINE_HEIGHT - ascent - descent) / 2. + ascent;
+            // Each row's clusters (start, left, advance), and its ink's top and bottom.
+            let measured: Vec<(Vec<(usize, f32, f32)>, f32, f32)> = rows
+                .iter()
+                .enumerate()
+                .map(|(row_ix, row)| {
+                    let top = LINE_HEIGHT * row_ix as f32;
+                    let (mut ink_top, mut ink_bottom) = (top, top + LINE_HEIGHT);
+                    for glyph in row {
+                        let source = stack.face(glyph.font);
+                        let face = parse(&source);
+                        let scale = FONT_SIZE / f32::from(face.units_per_em());
+                        if let Some(bounds) =
+                            outline_bounds(&face, ttf_parser::GlyphId(glyph.id as u16))
+                        {
+                            ink_top = ink_top
+                                .min(top + baseline + glyph.y - f32::from(bounds.y_max) * scale);
+                            ink_bottom = ink_bottom
+                                .max(top + baseline + glyph.y - f32::from(bounds.y_min) * scale);
+                        }
+                    }
+                    let mut joined: BTreeMap<usize, (f32, f32)> = BTreeMap::new();
+                    for (start, left) in lefts(row) {
+                        let (joined_left, advance) = joined
+                            .entry(cluster_of(start))
+                            .or_insert((f32::INFINITY, 0.));
+                        *joined_left = joined_left.min(left);
+                        *advance += advances[&start];
+                    }
+                    let clusters = joined
+                        .into_iter()
+                        .map(|(start, (left, advance))| (start, left, advance))
+                        .collect();
+                    (clusters, ink_top, ink_bottom)
+                })
+                .collect();
+            for selection in selections(text, &clusters) {
+                let drawn =
+                    wrapped.selection_bounds_in(selection.clone(), px(LINE_HEIGHT), &stack.text);
+                let mut expected: Vec<(usize, f32, f32)> = Vec::new();
+                for (row_ix, (clusters, ..)) in measured.iter().enumerate() {
+                    let mut spans: Vec<(f32, f32)> = clusters
+                        .iter()
+                        .filter(|(start, ..)| selection.contains(start))
+                        .map(|&(_, left, advance)| (left, left + advance))
+                        .collect();
+                    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    let mut merged: Vec<(f32, f32)> = Vec::new();
+                    for span in spans {
+                        match merged.last_mut() {
+                            Some(last) if span.0 <= last.1 + SELECTION_TOLERANCE => {
+                                last.1 = last.1.max(span.1);
+                            }
+                            _ => merged.push(span),
+                        }
+                    }
+                    expected.extend(
+                        merged
+                            .into_iter()
+                            .map(|(left, right)| (row_ix, left, right)),
+                    );
+                }
+                let mut actual: Vec<(usize, f32, f32, f32, f32)> = drawn
+                    .iter()
+                    .map(|bounds| {
+                        let top: f32 = bounds.top().into();
+                        let bottom: f32 = bounds.bottom().into();
+                        let row = ((top + bottom) / 2. / LINE_HEIGHT).floor().max(0.) as usize;
+                        (
+                            row,
+                            bounds.left().into(),
+                            bounds.right().into(),
+                            top,
+                            bottom,
+                        )
+                    })
+                    .collect();
+                actual.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+                let describe_spans = |spans: Vec<(usize, f32, f32)>| {
+                    spans
+                        .iter()
+                        .map(|(row, left, right)| format!("row {row} {left:.2}..{right:.2}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                let horizontal_matches = actual.len() == expected.len()
+                    && actual.iter().zip(&expected).all(|(a, e)| {
+                        a.0 == e.0
+                            && (a.1 - e.1).abs() <= SELECTION_TOLERANCE
+                            && (a.2 - e.2).abs() <= SELECTION_TOLERANCE
+                    });
+                if !horizontal_matches {
+                    report.fail(
+                        &case,
+                        format!(
+                            "at {width}px, selecting {}: drawn over [{}], selected clusters at [{}]",
+                            describe(text, selection.clone()),
+                            describe_spans(actual.iter().map(|a| (a.0, a.1, a.2)).collect()),
+                            describe_spans(expected),
+                        ),
+                    );
+                    continue;
+                }
+                for (row, _, _, top, bottom) in actual {
+                    let (_, ink_top, ink_bottom) = measured[row];
+                    let covers = top <= ink_top + SELECTION_TOLERANCE
+                        && bottom >= ink_bottom - SELECTION_TOLERANCE;
+                    let snug =
+                        top >= ink_top - RASTER_ROUNDING && bottom <= ink_bottom + RASTER_ROUNDING;
+                    if !covers || !snug {
+                        report.fail(
+                            &case,
+                            format!(
+                                "at {width}px, selecting {}: row {row} is drawn from {top:.2} to \
+                                 {bottom:.2}, its line box and ink from {ink_top:.2} to \
+                                 {ink_bottom:.2}",
+                                describe(text, selection.clone()),
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    report.finish();
+}
+
+/// Selecting text never changes how it is shaped: a line whose selected part is drawn in another
+/// colour and over another background is the same glyphs in the same places as the line without.
+#[test]
+fn selection_never_changes_shaping() {
+    let stack = Stack::new();
+    let mut report = Report::new(Check::SelectionShaping);
+    let glyphs = |line: &ShapedLine| -> Vec<(u32, usize, f32, f32)> {
+        line.runs
+            .iter()
+            .flat_map(|run| {
+                run.glyphs.iter().map(|glyph| {
+                    (
+                        glyph.id.0,
+                        glyph.index,
+                        f32::from(glyph.position.x),
+                        f32::from(glyph.position.y),
+                    )
+                })
+            })
+            .collect()
+    };
+    for case in corpus::cases() {
+        let text = case.text.as_str();
+        let plain = glyphs(&stack.shaped(text));
+        let line = stack.line(text);
+        let clusters = selection_clusters(text, &line);
+        for selection in selections(text, &clusters) {
+            let mut runs = Vec::new();
+            for (range, selected) in [
+                (0..selection.start, false),
+                (selection.clone(), true),
+                (selection.end..text.len(), false),
+            ] {
+                if range.is_empty() {
+                    continue;
+                }
+                let mut run = Stack::runs(&text[range])[0].clone();
+                if selected {
+                    run.color = gpui_kit::white();
+                    run.background_color = Some(gpui_kit::blue());
+                }
+                runs.push(run);
+            }
+            let selected = glyphs(&stack.text.shape_line(
+                text.to_owned().into(),
+                px(FONT_SIZE),
+                &runs,
+                None,
+            ));
+            if selected != plain {
+                report.fail(
+                    &case,
+                    format!(
+                        "selecting {} changes its glyphs from {}\n    to {}",
+                        describe(text, selection.clone()),
+                        format_glyphs(plain.iter().map(|g| (g.0, g.1, g.2, g.3))),
+                        format_glyphs(selected.iter().map(|g| (g.0, g.1, g.2, g.3))),
+                    ),
+                );
+                break;
+            }
+        }
+    }
+    report.finish();
+}
+
+/// A press anywhere on a line puts the caret at the grapheme boundary drawn nearest to it, so a
+/// selection's ends are always between graphemes.
+#[test]
+fn presses_land_between_graphemes() {
+    let stack = Stack::new();
+    let mut report = Report::new(Check::Presses);
+    for case in corpus::cases() {
+        let text = case.text.as_str();
+        let line = stack.shaped(text);
+        let mut boundaries = reference::grapheme_starts(text);
+        boundaries.push(text.len());
+        let stops: Vec<(usize, f32)> = boundaries
+            .iter()
+            .map(|&boundary| (boundary, f32::from(line.x_for_index(boundary))))
+            .collect();
+        let width = f32::from(line.width);
+        let mut x = -4.;
+        while x <= width + 4. {
+            let index = line.closest_index_for_x(px(x));
+            let nearest = stops
+                .iter()
+                .map(|stop| (stop.1 - x).abs())
+                .fold(f32::INFINITY, f32::min);
+            match stops.iter().find(|stop| stop.0 == index) {
+                None => {
+                    report.fail(
+                        &case,
+                        format!("a press at {x:.1} lands at {index}, within a grapheme"),
+                    );
+                    break;
+                }
+                Some(&(_, stop_x)) if (stop_x - x).abs() > nearest + 0.01 => {
+                    report.fail(
+                        &case,
+                        format!(
+                            "a press at {x:.1} lands at {index}, drawn at {stop_x:.2}, where a \
+                             boundary is drawn {nearest:.2} away"
+                        ),
+                    );
+                    break;
+                }
+                Some(_) => {}
+            }
+            x += 0.5;
         }
     }
     report.finish();

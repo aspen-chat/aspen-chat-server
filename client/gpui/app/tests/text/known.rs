@@ -8,6 +8,11 @@ use std::collections::BTreeSet;
 pub enum Check {
     Shaping,
     Notdef,
+    Caret,
+    CaretGraphemes,
+    Selection,
+    SelectionShaping,
+    Presses,
     BidiOrder,
     Wrap,
     Marks,
@@ -21,6 +26,11 @@ enum Reason {
     /// same face. The shaping check holds GPUI to HarfBuzz's placing; drawing it on the base would
     /// take a face that has the anchor.
     FaceHasNoAnchor,
+    /// Chromium's caret stops between a virama (Khmer's coeng, Myanmar's, Chakma's, Tai Tham's
+    /// sakot) and the consonant it joins below, splitting the conjunct drawn as one. UAX #29's
+    /// rule GB9c, in ICU4X's data, keeps such a conjunct one grapheme, and GPUI's caret stops
+    /// only between graphemes, which `carets_stop_at_every_grapheme_boundary` holds.
+    ChromiumSplitsConjuncts,
 }
 
 /// The cases `check` is known to fail on.
@@ -35,6 +45,10 @@ pub fn failing(check: Check) -> BTreeSet<&'static str> {
             "marks-in-mixed-faces",
             Reason::FaceHasNoAnchor,
         ),
+        (Check::Caret, "chakma", Reason::ChromiumSplitsConjuncts),
+        (Check::Caret, "khmer", Reason::ChromiumSplitsConjuncts),
+        (Check::Caret, "myanmar", Reason::ChromiumSplitsConjuncts),
+        (Check::Caret, "tai-tham", Reason::ChromiumSplitsConjuncts),
     ];
     known
         .iter()
