@@ -464,6 +464,14 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   would play instead, which is how a check proves sound crosses a call with no sound card or person:
   `webrtc/tests/loopback.rs` sends a tone between two connections in one process and requires it
   played on the other side.
+- **The rest of the platform.** `aspen_client_io::call` gives the engine its HTTP and WebSockets on
+  the runtime, TLS, and timeouts the app's own requests use (the engine's HTTP follows no redirect),
+  the session token, asked of the account's `Client` on the UI thread (`CallCredentials`, whose
+  answering future the UI thread runs), and files by path for transfers. `calls::engine::CallEngine`
+  puts these together for one account, and opens the microphone on joining and closes it on leaving
+  or once the engine lets it go, so the system shows it in use only during a call.
+  `--example call_audio` joins two such engines with tones to a call on a deployment's voice server
+  and checks each plays the other's.
 - **Threads.** WebRTC runs its own network and signalling threads; the engine runs on a thread of
   its own. Completions resolve the engine's futures from WebRTC's threads, and a track or connection
   keeps its factory alive, since a track's proxy calls into the factory's signalling thread when it

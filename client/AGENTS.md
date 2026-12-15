@@ -474,6 +474,13 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   `--example profiles -- <origin> <directory>` drives people's cards from each place they open,
   blocking from one, editing the caller's profile and picture, their presence, and each setting,
   among them the pseudo-locales and more contrast, checking what the deployment holds after each.
+- **Calls.** Calls need the WebRTC library `scripts/webrtc_build.py build --platform linux` builds
+  into `target/webrtc/linux-x64/` at the repository root (about a minute and a half once the Android
+  checkout is there); without it `aspen_client_webrtc` builds without calls, and its loopback test
+  (`cargo test -p aspen_client_webrtc`) is not compiled.
+  `cargo run -p aspen_gpui --example call_audio -- <origin>` registers two accounts who join a voice
+  channel's call on the deployment's voice server, each with a tone for a microphone, and checks
+  each plays the other's tone and sees the other speaking.
 
 ## Verification before handing work back
 

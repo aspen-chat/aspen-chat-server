@@ -716,6 +716,7 @@ dependencies = [
  "aspen_client_api",
  "aspen_client_core",
  "aspen_wire",
+ "async-trait",
  "base64 0.22.1",
  "chacha20poly1305",
  "chrono",
@@ -733,6 +734,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+ "voice_client",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -781,6 +783,7 @@ dependencies = [
  "aspen_client_core",
  "aspen_client_io",
  "aspen_client_markup",
+ "aspen_client_webrtc",
  "aspen_embed_shell",
  "aspen_wire",
  "chrono",
@@ -802,6 +805,7 @@ dependencies = [
  "ttf-parser",
  "url",
  "uuid",
+ "voice_client",
  "wuff",
 ]
 

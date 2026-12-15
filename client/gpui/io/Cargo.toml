@@ -12,6 +12,7 @@ futures = "0.3"
 log = "0.4"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+async-trait = "0.1"
 base64 = "0.22"
 # The device's time zone, for showing times as its clock does.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -25,6 +26,7 @@ rustls-platform-verifier = "0.7.1"
 serde_json = "1"
 tokio = { version = "1.44.2", features = ["rt-multi-thread", "time", "net", "fs", "io-util"] }
 tokio-tungstenite = { version = "0.28.0", features = ["rustls-tls-native-roots"] }
+voice_client.workspace = true
 
 [target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
 directories = "6"

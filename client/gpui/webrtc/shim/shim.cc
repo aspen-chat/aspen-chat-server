@@ -271,6 +271,8 @@ struct AwrTrack {
 };
 
 struct AwrFactory {
+  // Whether the audio is a tone's (`AWR_AUDIO_TONE`).
+  bool tone = false;
   std::unique_ptr<webrtc::Thread> network;
   std::unique_ptr<webrtc::Thread> signaling;
   webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm;
@@ -459,6 +461,7 @@ AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played) {
     webrtc::InitializeSSL();
   });
   auto made = std::make_unique<AwrFactory>();
+  made->tone = audio == AWR_AUDIO_TONE;
   made->network = webrtc::Thread::CreateWithSocketServer();
   made->network->SetName("aspen-webrtc-network", nullptr);
   made->signaling = webrtc::Thread::Create();
@@ -514,8 +517,10 @@ void awr_factory_destroy(AwrFactory* factory) {
 AwrTrack* awr_factory_microphone(AwrFactory* factory, AwrStr id) {
   webrtc::AudioOptions options;
   options.echo_cancellation = true;
-  options.auto_gain_control = true;
-  options.noise_suppression = true;
+  // A tone is steady, which noise suppression learns as noise and fades, and gain control
+  // levels; a check measures the tone as sent.
+  options.auto_gain_control = !factory->tone;
+  options.noise_suppression = !factory->tone;
   options.highpass_filter = true;
   auto source = factory->factory->CreateAudioSource(options);
   auto track = factory->factory->CreateAudioTrack(text(id), source.get());

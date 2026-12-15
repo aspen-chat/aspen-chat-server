@@ -236,10 +236,10 @@ flowchart TB
 
     gpui_desktop & gpui_web --> gpui_app & gpui_io & gpui_kit
     gpui_app --> gpui_core & gpui_io & gpui_markup & gpui_api & gpui_wire & gpui_kit
-    gpui_app --> gpui_browser_protocol & gpui_embed_shell
+    gpui_app --> gpui_browser_protocol & gpui_embed_shell & gpui_webrtc & gpui_voice_client
     gpui_helper --> gpui_browser_protocol & gpui_embed_shell & cef
     gpui_browser_protocol --> gpui_embed_shell
-    gpui_io --> gpui_core
+    gpui_io --> gpui_core & gpui_voice_client
     gpui_core --> gpui_api & gpui_wire & gpui_locale & gpui_limits
     gpui_api --> gpui_wire
     gpui_webrtc --> gpui_voice_client & libwebrtc

@@ -28,7 +28,9 @@ pub enum Audio {
     System,
     /// A tone of `hz` as the microphone, and what would be played measured instead of played,
     /// told to `played` as its root mean square each tenth of a second, from 0 to 1: how a check
-    /// proves sound crosses a call without a sound card or a person.
+    /// proves sound crosses a call without a sound card or a person. The microphone's echo
+    /// cancellation stays on; its noise suppression and gain control, which would fade and level
+    /// a steady tone, are off.
     Tone { hz: f64, played: PlayedLevel },
 }
 

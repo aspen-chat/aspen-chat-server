@@ -6,6 +6,7 @@ mod age_gate;
 mod attachments;
 mod avatar;
 mod blocking;
+pub mod calls;
 mod composer;
 mod conversation;
 mod custom_emoji;

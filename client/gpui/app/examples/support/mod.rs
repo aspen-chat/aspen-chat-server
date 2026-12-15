@@ -74,12 +74,7 @@ pub struct Seeded {
 pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded {
     let owner = signed_in(io, origin, owner);
     let other = signed_in(io, origin, other);
-    let name = format!("Screens {}", fastrand::u16(..));
-    let community = block_on(owner.call(operations::create_community(&request(
-        json!({ "name": name }),
-    ))))
-    .expect("making the community");
-    let community = community.id;
+    let community = shared_community(&owner, &other);
     let channels = block_on(owner.call(operations::list_community_channels(&community)))
         .expect("listing its channels");
     let channel = match channels.data.first() {
@@ -96,13 +91,6 @@ pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded
         "community": community, "name": "random", "sortIndex": 1, "ty": "text",
     })))))
     .expect("making a second channel");
-    let invite = block_on(owner.call(operations::create_invite(&community, &request(json!({})))))
-        .expect("inviting");
-    block_on(other.call(operations::join_community(
-        &community,
-        &request(json!({ "inviteCode": invite.code })),
-    )))
-    .expect("joining");
     let lines = [
         "Markdown: **strong**, *emphasis*, ~~struck~~, `inline code`, a link to \
          <https://example.com/release>, and a spoiler: ||the build is green||.",
@@ -148,6 +136,37 @@ pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded
         block_on(who.call(operations::add_reaction(&newest, &emoji.to_owned()))).expect("reacting");
     }
     Seeded { channel, newest }
+}
+
+/// Makes a community `owner` owns and `other` has joined by an invite.
+fn shared_community(owner: &Client, other: &Client) -> CommunityId {
+    let name = format!("Screens {}", fastrand::u16(..));
+    let community = block_on(owner.call(operations::create_community(&request(
+        json!({ "name": name }),
+    ))))
+    .expect("making the community")
+    .id;
+    let invite = block_on(owner.call(operations::create_invite(&community, &request(json!({})))))
+        .expect("inviting");
+    block_on(other.call(operations::join_community(
+        &community,
+        &request(json!({ "inviteCode": invite.code })),
+    )))
+    .expect("joining");
+    community
+}
+
+/// Makes a community owned by `owner`, which `other` joins, with a voice channel, `Lounge`, for
+/// both to call in.
+pub fn voice_community(io: &Io, origin: &str, owner: &str, other: &str) -> ChannelId {
+    let owner = signed_in(io, origin, owner);
+    let other = signed_in(io, origin, other);
+    let community = shared_community(&owner, &other);
+    block_on(owner.call(operations::create_channel(&request(json!({
+        "community": community, "name": "Lounge", "sortIndex": 1, "ty": "voice",
+    })))))
+    .expect("making the voice channel")
+    .id
 }
 
 /// How far `name` has read `channel`, as the deployment holds it.
