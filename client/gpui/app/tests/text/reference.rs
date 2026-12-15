@@ -97,12 +97,14 @@ impl<'a> Bidi<'a> {
     /// left to right (UAX #9, L1 and L2): each character's first byte.
     pub fn visual_order(&self, line: Range<usize>) -> Vec<usize> {
         let paragraph = &self.info.paragraphs[0];
-        let levels = self.info.reordered_levels_per_char(paragraph, line.clone());
+        // Levels for every byte of the text, those of `line` reordered as one line.
+        let levels = self.info.reordered_levels(paragraph, line.clone());
         let starts: Vec<usize> = self.info.text[line.clone()]
             .char_indices()
             .map(|(index, _)| line.start + index)
             .collect();
-        BidiInfo::reorder_visual(&levels)
+        let line_levels: Vec<Level> = starts.iter().map(|&start| levels[start]).collect();
+        BidiInfo::reorder_visual(&line_levels)
             .into_iter()
             .map(|char_index| starts[char_index])
             .collect()

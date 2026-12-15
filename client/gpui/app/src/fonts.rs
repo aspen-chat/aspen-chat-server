@@ -91,9 +91,7 @@ mod tests {
     #[test]
     fn emoji_fall_back_to_the_colour_face() {
         let text_system = CosmicTextSystem::new("Noto Sans");
-        text_system
-            .add_fonts(faces())
-            .unwrap();
+        text_system.add_fonts(faces()).unwrap();
         assert!(
             text_system
                 .all_font_names()
@@ -121,9 +119,7 @@ mod tests {
     /// Text in each family, Latin with its diacritics and Vietnamese among it, is shaped by that
     /// family's own face, never a fallback.
     fn draws(text_system: CosmicTextSystem) {
-        text_system
-            .add_fonts(faces())
-            .unwrap();
+        text_system.add_fonts(faces()).unwrap();
         let text = "Sign in 0O1lI Māori Łódź Tiếng Việt";
         for family in [TEXT_FAMILY, CODE_FAMILY] {
             let id = text_system.font_id(&font(family)).unwrap();

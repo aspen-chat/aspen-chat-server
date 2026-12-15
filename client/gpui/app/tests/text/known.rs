@@ -8,6 +8,9 @@ use std::collections::BTreeSet;
 pub enum Check {
     Shaping,
     Notdef,
+    BidiOrder,
+    Wrap,
+    Marks,
 }
 
 /// Why a known failure is left.

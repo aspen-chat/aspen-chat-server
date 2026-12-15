@@ -45,6 +45,10 @@ pub fn cases() -> Vec<Case> {
         })
         .collect();
     named.sort();
-    assert_eq!(named, Feature::ALL, "the corpus lacks a feature these checks have");
+    assert_eq!(
+        named,
+        Feature::ALL,
+        "the corpus lacks a feature these checks have"
+    );
     file.cases
 }

@@ -13,9 +13,7 @@ mod reference;
 
 use aspen_gpui::fonts;
 use corpus::{Case, Feature};
-use gpui_kit::{
-    FontId, LineLayout, TextRun, TextSystem, WindowTextSystem, WrappedLineLayout, black, px,
-};
+use gpui_kit::{FontId, LineLayout, TextRun, TextSystem, WindowTextSystem, WrappedLine, black, px};
 use gpui_renderer_wgpu::{CosmicTextSystem, FaceSource};
 use known::Check;
 use std::cell::RefCell;
@@ -75,7 +73,7 @@ impl Stack {
         Line::new(text, &layout)
     }
 
-    fn wrapped(&self, text: &str, width: f32) -> Arc<WrappedLineLayout> {
+    fn wrapped(&self, text: &str, width: f32) -> WrappedLine {
         let mut lines = self
             .text
             .shape_text(
@@ -87,7 +85,7 @@ impl Stack {
             )
             .unwrap();
         assert_eq!(lines.len(), 1, "the corpus holds no line breaks");
-        lines.remove(0).layout.clone()
+        lines.remove(0)
     }
 
     fn face(&self, font: FontId) -> FaceSource {
@@ -103,7 +101,7 @@ impl Stack {
     }
 }
 
-/// One glyph of GPUI's layout, in the order it is drawn, left to right.
+/// One glyph of GPUI's layout, in the order its run gives it: by cluster, in either direction.
 #[derive(Debug, Clone)]
 struct Glyph {
     font: FontId,
@@ -229,7 +227,7 @@ fn describe(text: &str, range: Range<usize>) -> String {
         .chars()
         .map(|character| format!("U+{:04X}", character as u32))
         .collect();
-    format!("{range:?} {:?} ({})", &text[range], codes.join(" "))
+    format!("{range:?} {:?} ({})", &text[range.clone()], codes.join(" "))
 }
 
 /// GPUI shapes each run of one face, direction, and script as HarfBuzz shapes it in the same face:
@@ -295,32 +293,406 @@ fn items(text: &str, line: &Line, bidi: &reference::Bidi) -> Vec<(Range<usize>, 
         .collect()
 }
 
-/// The first way GPUI's glyphs differ from HarfBuzz's, or `None` where they agree.
+/// The first way GPUI's glyphs differ from HarfBuzz's, or `None` where they agree. The order glyphs
+/// come in is not compared (HarfBuzz gives a run's left to right, GPUI by cluster, and the bidi and
+/// caret checks hold what order decides); each side's are put in one order, by cluster, glyph, and
+/// position from that side's leftmost pen position, and compared glyph by glyph.
 fn compare(expected: &[reference::Glyph], actual: &[&Glyph]) -> Option<String> {
-    let ids = |glyphs: Vec<(u32, usize)>| glyphs;
-    let expected_ids = ids(expected.iter().map(|g| (g.id, g.cluster)).collect());
-    let actual_ids = ids(actual.iter().map(|g| (g.id, g.index)).collect());
-    if expected_ids != actual_ids {
+    fn sorted(glyphs: impl Iterator<Item = (usize, u32, f32, f32)>) -> Vec<(usize, u32, f32, f32)> {
+        let mut glyphs: Vec<_> = glyphs.collect();
+        let left = glyphs.iter().map(|g| g.2).fold(f32::INFINITY, f32::min);
+        for glyph in &mut glyphs {
+            glyph.2 -= left;
+        }
+        glyphs.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
+        glyphs
+    }
+    let expected = sorted(expected.iter().map(|g| (g.cluster, g.id, g.x, g.y)));
+    let actual = sorted(actual.iter().map(|g| (g.index, g.id, g.x, g.y)));
+    let ids = |glyphs: &[(usize, u32, f32, f32)]| -> Vec<(usize, u32)> {
+        glyphs.iter().map(|g| (g.0, g.1)).collect()
+    };
+    if ids(&expected) != ids(&actual) {
         return Some("the glyphs or their clusters differ".to_owned());
     }
-    let (Some(first_expected), Some(first_actual)) = (expected.first(), actual.first()) else {
-        return None;
-    };
-    for (index, (expected, actual)) in expected.iter().zip(actual).enumerate() {
-        let expected_x = expected.x - first_expected.x;
-        let actual_x = actual.x - first_actual.x;
-        let expected_y = expected.y - first_expected.y;
-        let actual_y = actual.y - first_actual.y;
-        if (expected_x - actual_x).abs() > POSITION_TOLERANCE
-            || (expected_y - actual_y).abs() > POSITION_TOLERANCE
+    for (expected, actual) in expected.iter().zip(&actual) {
+        if (expected.2 - actual.2).abs() > POSITION_TOLERANCE
+            || (expected.3 - actual.3).abs() > POSITION_TOLERANCE
         {
             return Some(format!(
-                "glyph {index} (id {}) is at ({actual_x:.2}, {actual_y:.2}), not ({expected_x:.2}, {expected_y:.2})",
-                actual.id
+                "glyph {}@{} is at ({:.2}, {:.2}), not ({:.2}, {:.2})",
+                actual.1, actual.0, actual.2, actual.3, expected.2, expected.3
             ));
         }
     }
     None
+}
+
+/// How far a cluster may sit from where the order of its neighbours puts it, in pixels: well under
+/// any cluster's width, well over rounding.
+const ORDER_TOLERANCE: f32 = 0.5;
+
+/// Each cluster's advance as HarfBuzz shapes it, by its start: a measure of the line that does not
+/// come from GPUI's positions, which the order checks judge.
+fn advances(
+    text: &str,
+    line: &Line,
+    bidi: &reference::Bidi,
+    stack: &Stack,
+) -> BTreeMap<usize, f32> {
+    let mut advances: BTreeMap<usize, f32> = line
+        .cluster_starts
+        .iter()
+        .map(|&start| (start, 0.))
+        .collect();
+    for (range, font, rtl) in items(text, line, bidi) {
+        for glyph in reference::shape(&stack.face(font), text, range, rtl, FONT_SIZE) {
+            *advances.get_mut(&line.cluster_of(glyph.cluster)).unwrap() += glyph.advance;
+        }
+    }
+    advances
+}
+
+/// The clusters of `range`, a run of whole clusters, in the order UAX #9 draws them left to right.
+fn visual_clusters(line: &Line, bidi: &reference::Bidi, range: Range<usize>) -> Vec<usize> {
+    let mut clusters: Vec<usize> = Vec::new();
+    for index in bidi.visual_order(range) {
+        let cluster = line.cluster_of(index);
+        if clusters.last() != Some(&cluster) {
+            clusters.push(cluster);
+        }
+    }
+    clusters
+}
+
+/// Where each cluster of `glyphs` starts on the left, by its start: its leftmost glyph's position.
+fn lefts(glyphs: &[Glyph]) -> BTreeMap<usize, f32> {
+    let mut lefts = BTreeMap::new();
+    for glyph in glyphs {
+        let left = lefts.entry(glyph.index).or_insert(f32::INFINITY);
+        *left = f32::min(*left, glyph.x);
+    }
+    lefts
+}
+
+/// The first pair of clusters drawn out of the order `order` gives, or a cluster drawn in two
+/// places: what is wrong, or `None`.
+fn misordered(
+    text: &str,
+    line: &Line,
+    order: &[usize],
+    lefts: &BTreeMap<usize, f32>,
+    advances: &BTreeMap<usize, f32>,
+) -> Option<String> {
+    let mut seen = BTreeSet::new();
+    for &cluster in order {
+        if !seen.insert(cluster) {
+            let range = cluster..line.cluster_end(cluster, text);
+            return Some(format!(
+                "the cluster {} holds text of two directions, drawn apart",
+                describe(text, range)
+            ));
+        }
+    }
+    // A cluster that takes no room (a joiner, a mark of its own) has no place to be out of.
+    let placed: Vec<usize> = order
+        .iter()
+        .copied()
+        .filter(|cluster| advances[cluster] >= ORDER_TOLERANCE)
+        .collect();
+    for pair in placed.windows(2) {
+        let (left, right) = (pair[0], pair[1]);
+        if lefts[&left] > lefts[&right] + ORDER_TOLERANCE {
+            return Some(format!(
+                "{} is drawn at {:.2}, right of {} at {:.2}, which UAX #9 puts after it",
+                describe(text, left..line.cluster_end(left, text)),
+                lefts[&left],
+                describe(text, right..line.cluster_end(right, text)),
+                lefts[&right],
+            ));
+        }
+    }
+    None
+}
+
+/// GPUI draws a line's clusters in the order UAX #9 (here `unicode-bidi` over ICU4X's classes)
+/// reorders them to, the paragraph's direction set by its first strong letter.
+#[test]
+fn bidi_order_matches_uax9() {
+    let stack = Stack::new();
+    let mut report = Report::new(Check::BidiOrder);
+    for case in corpus::cases() {
+        let text = case.text.as_str();
+        let line = stack.line(text);
+        let bidi = reference::Bidi::new(text);
+        let advances = advances(text, &line, &bidi, &stack);
+        let order = visual_clusters(&line, &bidi, 0..text.len());
+        if let Some(wrong) = misordered(text, &line, &order, &lefts(&line.glyphs), &advances) {
+            report.fail(&case, wrong);
+        }
+    }
+    report.finish();
+}
+
+/// The rows of a wrapped line as GPUI paints them, aligned to the start (`paint_line`): each row
+/// the glyphs from one wrap boundary to the next, each placed from the boundary's glyph.
+fn rows(text: &str, wrapped: &WrappedLine) -> Vec<Vec<Glyph>> {
+    let layout = &wrapped.unwrapped_layout;
+    let mut boundaries = wrapped.wrap_boundaries.iter().peekable();
+    let mut rows = vec![Vec::new()];
+    let mut anchor = 0.;
+    for (run_ix, run) in layout.runs.iter().enumerate() {
+        for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
+            let x: f32 = glyph.position.x.into();
+            if boundaries
+                .peek()
+                .is_some_and(|boundary| boundary.run_ix == run_ix && boundary.glyph_ix == glyph_ix)
+            {
+                boundaries.next();
+                rows.push(Vec::new());
+                anchor = x;
+            }
+            rows.last_mut().unwrap().push(Glyph {
+                font: run.font_id,
+                id: glyph.id.0,
+                index: glyph.index,
+                x: x - anchor,
+                y: glyph.position.y.into(),
+            });
+        }
+    }
+    assert!(rows.iter().all(|row| !row.is_empty()) || text.is_empty());
+    rows
+}
+
+/// GPUI wraps text as a browser does. At each width, each row holds the next run of the text in
+/// logical order, whole clusters of it; a row ends only where UAX #14 (with ICU's dictionaries for
+/// Thai, Lao, Khmer, and Myanmar) allows a break, or within a word no row could hold, between its
+/// graphemes; every row fits the width, spaces at its end aside; and each row's clusters are drawn
+/// in the order UAX #9 reorders that row to.
+#[test]
+fn wrapping_matches_uax14_and_uax9() {
+    let stack = Stack::new();
+    let mut report = Report::new(Check::Wrap);
+    for case in corpus::cases() {
+        if !case.features.contains(&Feature::Wrap) {
+            continue;
+        }
+        let text = case.text.as_str();
+        let line = stack.line(text);
+        let bidi = reference::Bidi::new(text);
+        let advances = advances(text, &line, &bidi, &stack);
+        let opportunities: BTreeSet<usize> = reference::line_breaks(text).into_iter().collect();
+        let graphemes: BTreeSet<usize> = reference::grapheme_starts(text).into_iter().collect();
+        for width in WRAP_WIDTHS {
+            let wrapped = stack.wrapped(text, width);
+            let rows = rows(text, &wrapped);
+            if let Some(wrong) = wrong_rows(
+                text,
+                &line,
+                &bidi,
+                &rows,
+                width,
+                &advances,
+                &opportunities,
+                &graphemes,
+            ) {
+                report.fail(&case, format!("at {width}px: {wrong}"));
+            }
+        }
+    }
+    report.finish();
+}
+
+/// What is wrong with `rows`, the first thing found, or `None`.
+#[allow(clippy::too_many_arguments)]
+fn wrong_rows(
+    text: &str,
+    line: &Line,
+    bidi: &reference::Bidi,
+    rows: &[Vec<Glyph>],
+    width: f32,
+    advances: &BTreeMap<usize, f32>,
+    opportunities: &BTreeSet<usize>,
+    graphemes: &BTreeSet<usize>,
+) -> Option<String> {
+    let mut start = 0;
+    for (number, row) in rows.iter().enumerate() {
+        let clusters: BTreeSet<usize> = row.iter().map(|glyph| glyph.index).collect();
+        let Some(&first) = clusters.first() else {
+            return Some(format!("row {number} is empty"));
+        };
+        if first != start {
+            return Some(format!(
+                "row {number} starts at {}, not at {start}, where the row before it ended",
+                describe(text, first..line.cluster_end(first, text))
+            ));
+        }
+        let end = line.cluster_end(*clusters.last().unwrap(), text);
+        let expected: BTreeSet<usize> = line
+            .cluster_starts
+            .iter()
+            .copied()
+            .filter(|cluster| (start..end).contains(cluster))
+            .collect();
+        if clusters != expected {
+            let stray = clusters.symmetric_difference(&expected).next().unwrap();
+            return Some(format!(
+                "row {number} ({}) is not one run of the text: {} is {}",
+                describe(text, start..end),
+                describe(text, *stray..line.cluster_end(*stray, text)),
+                if clusters.contains(stray) {
+                    "in it"
+                } else {
+                    "missing from it"
+                },
+            ));
+        }
+        if number > 0 && !opportunities.contains(&start) {
+            let previous = rows[number - 1].iter().map(|g| g.index).min().unwrap();
+            if !graphemes.contains(&start) {
+                return Some(format!(
+                    "row {number} starts inside a grapheme, at {}",
+                    describe(text, start..end)
+                ));
+            }
+            if let Some(&missed) = opportunities.range(previous + 1..start).next_back() {
+                return Some(format!(
+                    "row {number} starts within a word, at {}, where the row before could have \
+                     ended at {missed}",
+                    describe(text, start..end)
+                ));
+            }
+        }
+        let lefts = lefts(row);
+        let order = visual_clusters(line, bidi, start..end);
+        if let Some(wrong) = misordered(text, line, &order, &lefts, advances) {
+            return Some(format!("row {number}: {wrong}"));
+        }
+        let inked = clusters.iter().filter(|&&cluster| {
+            !text[cluster..line.cluster_end(cluster, text)]
+                .trim()
+                .is_empty()
+        });
+        let left = inked
+            .clone()
+            .map(|cluster| lefts[cluster])
+            .fold(f32::INFINITY, f32::min);
+        let right = inked
+            .map(|cluster| lefts[cluster] + advances[cluster])
+            .fold(f32::NEG_INFINITY, f32::max);
+        if left < -ORDER_TOLERANCE || right > width + ORDER_TOLERANCE {
+            return Some(format!(
+                "row {number} ({}) is drawn from {left:.2} to {right:.2}, outside 0 to {width}",
+                describe(text, start..end)
+            ));
+        }
+        start = end;
+    }
+    (start != text.len()).then(|| format!("the rows end at {start}, not at the text's end"))
+}
+
+/// How far a mark's ink may reach past its base's and still be drawn on it, in pixels.
+const MARK_TOLERANCE: f32 = 0.5;
+
+/// Cases whose faces draw combining marks as glyphs of their own, so that the marks check fails
+/// if it finds none there to judge. (Elsewhere a face may draw a letter and its marks as one
+/// glyph, as Inclusive Sans draws é.)
+const DRAWN_WITH_MARKS: [&str; 8] = [
+    "latin-stacked-marks",
+    "marks-from-fallback",
+    "marks-in-mixed-faces",
+    "arabic-harakat",
+    "hebrew-niqqud",
+    "thai",
+    "tibetan",
+    "devanagari-conjuncts",
+];
+
+/// Every combining mark that takes no room of its own (a glyph its face's GDEF classes as a mark,
+/// to which HarfBuzz gives no advance; spacing vowel signs are drawn beside their consonant) is
+/// drawn on its base: in the same cluster as a base glyph, its ink overlapping the base's across.
+/// A mark drawn from a face other than its base's, and so after it, fails here.
+#[test]
+fn marks_sit_on_their_bases() {
+    let stack = Stack::new();
+    let mut report = Report::new(Check::Marks);
+    for case in corpus::cases() {
+        let text = case.text.as_str();
+        let line = stack.line(text);
+        let bidi = reference::Bidi::new(text);
+        let mut nonspacing: BTreeSet<(usize, u32)> = BTreeSet::new();
+        for (range, font, rtl) in items(text, &line, &bidi) {
+            for glyph in reference::shape(&stack.face(font), text, range, rtl, FONT_SIZE) {
+                if glyph.advance == 0. {
+                    nonspacing.insert((glyph.cluster, glyph.id));
+                }
+            }
+        }
+        let mut clusters: BTreeMap<usize, (Vec<(f32, f32)>, Vec<(u32, f32, f32)>, bool)> =
+            BTreeMap::new();
+        for glyph in &line.glyphs {
+            let source = stack.face(glyph.font);
+            let mut face = ttf_parser::Face::parse((*source.data).as_ref(), source.index).unwrap();
+            if source.has_weight_axis {
+                face.set_variation(
+                    ttf_parser::Tag::from_bytes(b"wght"),
+                    f32::from(source.weight),
+                );
+            }
+            let scale = FONT_SIZE / f32::from(face.units_per_em());
+            let id = ttf_parser::GlyphId(glyph.id as u16);
+            let ink = face.glyph_bounding_box(id).map(|bounds| {
+                (
+                    glyph.x + f32::from(bounds.x_min) * scale,
+                    glyph.x + f32::from(bounds.x_max) * scale,
+                )
+            });
+            let (bases, marks, has_base) = clusters.entry(glyph.index).or_default();
+            if face.tables().gdef.and_then(|gdef| gdef.glyph_class(id))
+                == Some(ttf_parser::gdef::GlyphClass::Mark)
+                && nonspacing.contains(&(glyph.index, glyph.id))
+            {
+                if let Some((left, right)) = ink {
+                    marks.push((glyph.id, left, right));
+                }
+            } else {
+                *has_base = true;
+                bases.push(ink.unwrap_or((glyph.x, glyph.x)));
+            }
+        }
+        let examined: usize = clusters.values().map(|(_, marks, _)| marks.len()).sum();
+        if examined == 0 && DRAWN_WITH_MARKS.contains(&case.id.as_str()) {
+            report.fail(&case, "none of its marks was drawn as one".to_owned());
+        }
+        for (cluster, (bases, marks, has_base)) in clusters {
+            let range = cluster..line.cluster_end(cluster, text);
+            if !has_base {
+                if !marks.is_empty() {
+                    report.fail(
+                        &case,
+                        format!("{} has marks and no base", describe(text, range)),
+                    );
+                }
+                continue;
+            }
+            let left = bases.iter().map(|b| b.0).fold(f32::INFINITY, f32::min);
+            let right = bases.iter().map(|b| b.1).fold(f32::NEG_INFINITY, f32::max);
+            for (id, mark_left, mark_right) in marks {
+                if mark_right < left - MARK_TOLERANCE || mark_left > right + MARK_TOLERANCE {
+                    report.fail(
+                        &case,
+                        format!(
+                            "{}: mark glyph {id} is inked from {mark_left:.2} to {mark_right:.2}, \
+                             off its base's {left:.2} to {right:.2}",
+                            describe(text, range.clone())
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    report.finish();
 }
 
 fn format_glyphs(glyphs: impl Iterator<Item = (u32, usize, f32, f32)>) -> String {
@@ -349,7 +721,11 @@ fn nothing_is_drawn_as_notdef() {
             let face = stack.face(line.cluster_fonts()[&start]);
             report.fail(
                 &case,
-                format!("{} is drawn as .notdef in {}", describe(text, start..end), face.family),
+                format!(
+                    "{} is drawn as .notdef in {}",
+                    describe(text, start..end),
+                    face.family
+                ),
             );
         }
     }
