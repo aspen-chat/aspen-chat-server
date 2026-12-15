@@ -105,6 +105,8 @@ pub struct Home {
     personal: Option<Entity<Personal>>,
     /// The page `personal` shows.
     personal_page: Page,
+    /// The open channel's pins, listed by the header's pin control.
+    pins: Entity<crate::pins::Pins>,
     _conversation_events: Option<Subscription>,
     _thread_events: Option<Subscription>,
     /// Opens a link to the app where it leads ([`Home::go`]).
@@ -216,6 +218,8 @@ impl Home {
         let navigate: Navigate = Rc::new(move |destination, window, cx| {
             let _ = home.update(cx, |home, cx| home.go(destination, window, cx));
         });
+        let pins =
+            cx.new(|cx| crate::pins::Pins::new(sync.clone(), io.clone(), navigate.clone(), cx));
         Home {
             sync,
             io,
@@ -228,6 +232,7 @@ impl Home {
             thread: None,
             personal: None,
             personal_page: Page::Activity,
+            pins,
             _conversation_events: None,
             _thread_events: None,
             navigate,
@@ -292,6 +297,7 @@ impl Home {
         if let Some((plugin, _)) = &self.plugin {
             plugin.update(cx, |plugin, cx| plugin.changed(&topics, cx));
         }
+        self.pins.update(cx, |pins, cx| pins.changed(&topics, cx));
         // A volume, a device chosen, a mute for this user, or a block may have changed.
         #[cfg(calls)]
         self.calls

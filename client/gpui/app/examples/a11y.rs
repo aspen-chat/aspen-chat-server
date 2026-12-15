@@ -2,7 +2,8 @@
 //! adapter, inside a D-Bus session of its own (`support/atspi.rs`):
 //! `cargo run -p aspen_gpui --example a11y -- http://127.0.0.1:19620 <directory>`.
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
-//! (signing in, the conversation, a message's menu, a dialog, Settings), audits each by the rules
+//! (signing in, the conversation, a message's menu, a dialog, Settings, a channel's pins, the
+//! activity feed, and saved messages), audits each by the rules
 //! in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked to be
 //! the same in every palette, scheme, and contrast, so the rules hold in each; the colours are
 //! held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
@@ -101,6 +102,16 @@ fn main() {
     let name = support::register(&io, &origin);
     let other = support::register(&io, &origin);
     let seeded = support::seed_community(&io, &origin, &name, &other);
+    // Something pinned and saved, so their lists show a message rather than their empty notes.
+    let reader = support::signed_in(&io, &origin, &name);
+    futures::executor::block_on(
+        reader.call(aspen_client_api::operations::pin_message(&seeded.newest)),
+    )
+    .expect("pinning");
+    futures::executor::block_on(
+        reader.call(aspen_client_api::operations::save_message(&seeded.newest)),
+    )
+    .expect("saving");
 
     let mut auditor = atspi::Auditor::start();
     let mut cx = support::drive::app();
@@ -251,6 +262,34 @@ fn main() {
         "arrival",
         &[tr::notifications::announced(&other, arriving)],
     );
+
+    click_label(&mut cx, window, &tr::pins::show());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::pins::unpin()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "pins", json!({}));
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
+
+    click_label(&mut cx, window, &tr::activity::open());
+    // The Unread tab, read: whatever it holds, or the note that it holds nothing.
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::activity::none_unread())
+            .is_some()
+            || window
+                .try_find_by_label(&tr::activity::mark_all_read())
+                .is_some()
+    });
+    linger(&mut cx, window, Duration::from_secs(1));
+    audit(&mut cx, &mut auditor, "activity", json!({}));
+    click_label(&mut cx, window, &tr::saved::open());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::saved::remove()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_secs(1));
+    audit(&mut cx, &mut auditor, "saved", json!({}));
 
     let violations = unexplained(auditor.finish());
     if !violations.is_empty() {

@@ -504,16 +504,18 @@ state.
   to the deployment's `dm_recipients`. Older DMs are read a page at a time from a button at the
   list's foot. A DM's message box closes with a note where its other person is blocked (with Unblock
   beside it) or is the system account.
-- **Threads** open in a panel beside the conversation (`app::threads`), 384 pixels wide: the starter
-  drawn by the parent conversation, then the thread's own conversation and message box. A thread not
-  yet started shows the box alone, and its first reply starts it (`reply_in_thread`); the panel
-  turns into the thread's as that reply's thread is announced. The box is `Composer`, told which
-  message it starts a thread of, so drafts, held messages, and failures are kept per place
-  (`thread-of:{message}` until the thread exists), and files go with a reply as with any message;
-  the first reply's box offers no time to send it at, since a scheduled message cannot start a
-  thread. A reply may be sent to the parent channel too, and a reply already sent echoed from its
-  menu; an echo is drawn from its reply, so the reply's edits show in it. The bell follows and
-  unfollows the thread.
+- **Threads** open in a panel beside the conversation (`app::threads`), 384 pixels wide: the
+  thread's own conversation and message box, its starter, drawn by the parent conversation, heading
+  the replies as the first row of the same scrolling list once the window reaches the thread's
+  beginning (`Conversation::set_head`), alone over the note when there are none, and laid out again
+  as the parent conversation changes what it shows of it. A thread not yet started shows the starter
+  over the box, and its first reply starts it (`reply_in_thread`); the panel turns into the thread's
+  as that reply's thread is announced. The box is `Composer`, told which message it starts a thread
+  of, so drafts, held messages, and failures are kept per place (`thread-of:{message}` until the
+  thread exists), and files go with a reply as with any message; the first reply's box offers no
+  time to send it at, since a scheduled message cannot start a thread. A reply may be sent to the
+  parent channel too, and a reply already sent echoed from its menu; an echo is drawn from its
+  reply, so the reply's edits show in it. The bell follows and unfollows the thread.
 - **Reactions.** A message's chips add and take back the reader's reaction; a right click on one,
   "+N", or "View reactions" opens everyone who reacted, a page at a time, where a holder of Manage
   messages takes another's reaction away. The menu offers the quick reactions first
@@ -552,11 +554,18 @@ position through `Sync::mark_many_read`, as many to a request as the deployment 
 the feed afresh. A thread's entry carries its own message box, kept by its thread so what is written
 survives the entry moving up. Saved messages are read a page of `SAVED_PAGE` at a time as far as the
 saves shown, each removable from its row; saving and pinning are also in every message's actions,
-the bookmark filled while saved. The GPUI client signs in to one deployment, so the feed and the
-saves are that deployment's alone; merging several, as the TypeScript client does, would go through
+the bookmark filled while saved, and a saved message carries a quiet filled bookmark named Saved
+after its header's time, or, grouped under another's header, in the room beside its column where a
+header's picture would be. The channel and DM headers' pin control (`app/src/pins.rs`) opens the
+channel's pins, newest first, through the same rows, with Unpin for those who may pin there; going
+to one closes the list. The list is the store's, read the first time it shows and kept by `pin`
+events; a pin of a message the store lacks drops every held list, and the list shown reads its own
+again as it is drawn. The GPUI client signs in to one deployment, so the feed and the saves are that
+deployment's alone; merging several, as the TypeScript client does, would go through
 `aspen_client_core::search::merge`, which `spec/search_vectors.json` holds. `--example personal`
-drives the feed's tabs, its filters, Mark all read, and the saved page, checking what the deployment
-holds after each.
+drives the feed's tabs, its filters, Mark all read, the saved page, the saved mark, the pins list
+with Unpin and going to a pin, and a thread's starter heading its replies, checking what the
+deployment holds after each; `--example a11y` audits the pins, the feed, and the saved page.
 
 ## Links
 

@@ -24,7 +24,7 @@ use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::media::Picture;
 use aspen_client_core::route::{self, Destination};
-use aspen_client_core::store::RecordStore;
+use aspen_client_core::store::{Missing, RecordStore};
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_client_markup::links::message_url;
@@ -360,6 +360,48 @@ impl Render for Bodies {
     }
 }
 
+/// Reads the messages a list names and the store lacks, each once however often it is drawn
+/// (`useMessageOnDemand`).
+pub struct OnDemand {
+    sync: Sync,
+    asked: RefCell<HashSet<MessageId>>,
+}
+
+impl OnDemand {
+    pub fn new(sync: Sync) -> OnDemand {
+        OnDemand {
+            sync,
+            asked: RefCell::default(),
+        }
+    }
+
+    /// The message `id` as the store holds it; one the store lacks is read once, and one the
+    /// deployment says is gone or not the reader's is `Err(())`, which leaves its list.
+    pub fn held<'a>(
+        &self,
+        store: &'a RecordStore,
+        id: MessageId,
+        cx: &App,
+    ) -> Result<Option<&'a Message>, ()> {
+        if let Some(message) = store.message(id) {
+            return Ok(Some(message));
+        }
+        if store.missing(Missing::Message(id)) {
+            return Err(());
+        }
+        if self.asked.borrow_mut().insert(id) {
+            let sync = self.sync.clone();
+            cx.spawn(async move |_| {
+                if let Err(error) = sync.load_message(id).await {
+                    log::warn!("reading a listed message failed: {error}");
+                }
+            })
+            .detach();
+        }
+        Ok(None)
+    }
+}
+
 /// What a row's action, or its way to the message, runs.
 pub type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -644,5 +686,26 @@ pub fn row(
                         .on_click(copy(link.clone(), tr::reports::copied_link())),
                 )
         })
+        .into_any_element()
+}
+
+/// What stands in for a listed message while it is read, sized like one.
+pub fn row_skeleton(at: usize) -> AnyElement {
+    h_flex()
+        .gap_2()
+        .px_2()
+        .py_1p5()
+        .child(Skeleton::new().size(px(24.)).flex_none().rounded_full())
+        .child(
+            v_flex()
+                .flex_1()
+                .gap_1p5()
+                .child(Skeleton::new().h(px(14.)).w(px(if at.is_multiple_of(2) {
+                    96.
+                } else {
+                    64.
+                })))
+                .child(Skeleton::new().h(px(14.)).w(relative(0.8))),
+        )
         .into_any_element()
 }

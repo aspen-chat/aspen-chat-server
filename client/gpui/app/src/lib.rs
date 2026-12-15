@@ -38,6 +38,7 @@ mod notices;
 mod people_picker;
 mod person_chip;
 mod personal;
+mod pins;
 pub mod plugin_channel;
 mod polls;
 mod presence;

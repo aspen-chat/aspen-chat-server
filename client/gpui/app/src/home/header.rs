@@ -159,19 +159,18 @@ impl Home {
             .into_any_element()
     }
 
-    /// The open channel's glyph and name, and how many of those who may view it are online.
+    /// The open channel's glyph and name, how many of those who may view it are online, and, for
+    /// a channel of messages, its pins.
     pub(super) fn channel_header(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let tokens = cx.tokens();
+        let channel = self.channel?;
         let (name, ty, online) = {
             let store = self.sync.store();
-            let channel = store.channel(self.channel?)?;
-            (
-                channel.name.clone(),
-                channel.ty,
-                store.channel_online(channel.id),
-            )
+            let held = store.channel(channel)?;
+            (held.name.clone(), held.ty, store.channel_online(channel))
         };
-        let glyph = match glyph_kind(ty) {
+        let kind = glyph_kind(ty);
+        let glyph = match kind {
             GlyphKind::Text => Icon::Hash,
             GlyphKind::Voice => Icon::SpeakerHigh,
             GlyphKind::Plugin => Icon::PuzzlePiece,
@@ -205,7 +204,7 @@ impl Home {
                                 .flex_none()
                                 .text_color(tokens.ink_faint),
                         )
-                        .child(div().min_w_0().truncate().child(name)),
+                        .child(div().min_w_0().truncate().child(name.clone())),
                 )
                 .children(online.map(|count| {
                     div()
@@ -218,6 +217,12 @@ impl Home {
                         .child(div().size(px(10.)).rounded_full().bg(tokens.online))
                         .child(tr::channel_online(count))
                 }))
+                // A call's or a plugin's channel holds no messages to pin.
+                .when(kind == GlyphKind::Text, |header| {
+                    header
+                        .child(div().flex_1())
+                        .child(crate::pins::button(&self.pins, channel, &name))
+                })
                 .into_any_element(),
         )
     }

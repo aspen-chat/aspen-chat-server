@@ -122,7 +122,7 @@ impl Personal {
                     let message = match store.message(save.message) {
                         Some(message) => Some(message),
                         None if !paged => None,
-                        None => self.held(&store, save.message, cx).ok()?,
+                        None => self.on_demand.held(&store, save.message, cx).ok()?,
                     };
                     let place =
                         message.map(|message| channel_place(&store, message.channel_id, None));

@@ -633,6 +633,7 @@ impl Home {
                         .child(names),
                 )
                 .children(self.dm_call_button(channel, cx))
+                .child(crate::pins::button(&self.pins, channel, &title))
                 .when(group, |header| {
                     header
                         .child(

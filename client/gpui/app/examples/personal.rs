@@ -1,6 +1,7 @@
 //! Drives the personal pages headlessly against a running deployment: the activity feed's tabs,
-//! marking read from it, its filters, and saved messages, checking what the deployment holds
-//! after each change and saving a PNG of each state:
+//! marking read from it, its filters, saved messages and their mark, a channel's pins, and a
+//! thread's starter heading its replies, checking what the deployment holds after each change
+//! and saving a PNG of each state:
 //! `cargo run -p aspen_gpui --example personal -- http://127.0.0.1:19740 <directory>`.
 //! Registers two accounts who share a community, so the deployment must allow registration
 //! without an invite. A development build only, since the address is plain HTTP at this machine.
@@ -197,6 +198,9 @@ fn main() {
     for saved in [seeded.newest, mention] {
         block_on(mine.call(operations::save_message(&saved))).expect("saving");
     }
+    for pinned in [seeded.newest, mention] {
+        block_on(mine.call(operations::pin_message(&pinned))).expect("pinning");
+    }
 
     let mut cx = support::drive::app();
     let window = sign_in(&mut cx, &io, &origin, &me);
@@ -208,6 +212,8 @@ fn main() {
 
     activity(&mut cx, window, &mine, &seeded, mention, thread, &directory);
     saved(&mut cx, window, &mine, &directory);
+    pins(&mut cx, window, &mine, &seeded, &directory);
+    thread_head(&mut cx, window, &seeded, &directory);
 }
 
 /// The activity feed: each tab, Mark all read, and the filters.
@@ -336,4 +342,93 @@ fn saved(cx: &mut HeadlessAppContext, window: AnyWindowHandle, mine: &Client, di
         window.find_all_by_label(&tr::saved::remove()).len() == 1
     });
     save(cx, window, directory, "saved-removed");
+}
+
+/// How many messages of `channel` are pinned, as the deployment holds them.
+fn pinned(client: &Client, channel: &aspen_wire::ChannelId) -> usize {
+    block_on(client.call(operations::list_channel_pins(channel)))
+        .expect("reading the pins")
+        .data
+        .len()
+}
+
+/// The remaining save leads to its channel, where it carries the saved mark; the channel's pins
+/// list both pins, one is unpinned from the list, and going to the other closes it.
+fn pins(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    mine: &Client,
+    seeded: &support::Seeded,
+    directory: &Path,
+) {
+    click_where(cx, window, &tr::pins::jump(), |_| true);
+    settle(cx, window, "general with its saved mark", |window| {
+        shows(window, &tr::message_placeholder("general"))
+            && window.find_all_by_label(&tr::saved::marker()).len() == 1
+    });
+    save(cx, window, directory, "saved-mark");
+
+    click_where(cx, window, &tr::pins::show(), |_| true);
+    let in_list = |element: &ElementSnapshot| within(element, "pins-list");
+    settle(cx, window, "two pins", |window| {
+        found(window, &tr::pins::unpin(), in_list).len() == 2
+            && found(window, &tr::pins::jump(), in_list).len() == 2
+    });
+    save(cx, window, directory, "pins");
+    cx.update_window(window, |_, window, cx| {
+        let first = found(window, &tr::pins::unpin(), in_list).remove(0);
+        click(window, &first, cx);
+    })
+    .unwrap();
+    until_held(
+        cx,
+        window,
+        "one pin",
+        || pinned(mine, &seeded.channel),
+        |count| *count == 1,
+    );
+    settle(cx, window, "one pin", |window| {
+        found(window, &tr::pins::unpin(), in_list).len() == 1
+    });
+    save(cx, window, directory, "pins-unpinned");
+    click_where(cx, window, &tr::pins::jump(), in_list);
+    settle(cx, window, "the pins closed", |window| {
+        found(window, &tr::pins::jump(), in_list).is_empty()
+    });
+}
+
+/// The thread's panel heads its replies with its starter, in the same scrolling list.
+fn thread_head(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    seeded: &support::Seeded,
+    directory: &Path,
+) {
+    let starter = format!("author-name-{}", seeded.newest.0);
+    cx.update_window(window, |_, window, cx| {
+        let summary = window
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element
+                    .label()
+                    .is_some_and(|label| label.starts_with(&tr::threads::replies(2)))
+            })
+            .expect("the thread's summary");
+        click(window, &summary, cx);
+    })
+    .unwrap();
+    settle(
+        cx,
+        window,
+        "the starter heading the thread's replies",
+        |window| {
+            window.elements().iter().any(|element| {
+                within(element, &starter)
+                    && within(element, "thread-panel")
+                    && within(element, "messages")
+            })
+        },
+    );
+    save(cx, window, directory, "thread-head");
 }

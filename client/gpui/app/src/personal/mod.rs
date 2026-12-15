@@ -12,7 +12,7 @@
 mod feed;
 mod saved;
 
-use crate::listed::Bodies;
+use crate::listed::{Bodies, OnDemand};
 use crate::navigate::Navigate;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::activity::{ACTIVITY_HIDDEN, ActivityTab};
@@ -22,8 +22,8 @@ use aspen_client_core::route::Destination;
 use aspen_client_core::store::Topic;
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
+use aspen_wire::ChannelId;
 use aspen_wire::message_enum::Message;
-use aspen_wire::{ChannelId, MessageId};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Icon as KitIcon;
 use gpui_kit::component::v_flex;
@@ -82,8 +82,7 @@ pub struct Personal {
     /// entry moves up the feed.
     composers: HashMap<ChannelId, Entity<Composer>>,
     latest: RefCell<HashMap<ChannelId, Latest>>,
-    /// The messages read one at a time because a list names one the store lacks.
-    asked: RefCell<HashSet<MessageId>>,
+    on_demand: OnDemand,
     scroll: ScrollHandle,
     _bodies: Subscription,
 }
@@ -99,6 +98,7 @@ impl Personal {
     ) -> Personal {
         let bodies = cx.new(|cx| Bodies::new(sync.clone(), io.clone(), navigate.clone(), cx));
         let observed = cx.observe(&bodies, |_, _, cx| cx.notify());
+        let on_demand = OnDemand::new(sync.clone());
         let mut personal = Personal {
             this: cx.entity().downgrade(),
             sync,
@@ -112,7 +112,7 @@ impl Personal {
             filters_open: true,
             composers: HashMap::new(),
             latest: RefCell::default(),
-            asked: RefCell::default(),
+            on_demand,
             scroll: ScrollHandle::new(),
             _bodies: observed,
         };
@@ -149,32 +149,6 @@ impl Personal {
             Page::Saved => self.follow_saved(cx),
             Page::Activity => self.follow_feed(cx),
         }
-    }
-
-    /// The message `id` as the store holds it; one the store lacks is read once, and one the
-    /// deployment says is gone or not the reader's is `Err(())`, which leaves its list.
-    fn held<'a>(
-        &self,
-        store: &'a aspen_client_core::store::RecordStore,
-        id: MessageId,
-        cx: &App,
-    ) -> Result<Option<&'a Message>, ()> {
-        if let Some(message) = store.message(id) {
-            return Ok(Some(message));
-        }
-        if store.missing(aspen_client_core::store::Missing::Message(id)) {
-            return Err(());
-        }
-        if self.asked.borrow_mut().insert(id) {
-            let sync = self.sync.clone();
-            cx.spawn(async move |_| {
-                if let Err(error) = sync.load_message(id).await {
-                    log::warn!("reading a listed message failed: {error}");
-                }
-            })
-            .detach();
-        }
-        Ok(None)
     }
 
     /// The rail's links between the two pages, and the feed's filters on the activity page.

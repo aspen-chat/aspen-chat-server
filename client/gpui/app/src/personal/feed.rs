@@ -28,7 +28,6 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -222,7 +221,7 @@ impl Personal {
             .feed
             .messages
             .iter()
-            .filter_map(|&id| self.held(&store, id, cx).ok().flatten())
+            .filter_map(|&id| self.on_demand.held(&store, id, cx).ok().flatten())
             .collect();
         if self.feed.tab == Some(ActivityTab::Unread) {
             let hidden = hidden(&self.sync);
@@ -317,7 +316,7 @@ impl Personal {
                 ))
         });
         let panel = if !self.feed.loaded {
-            feed_skeleton(cx).into_any_element()
+            feed_skeleton().into_any_element()
         } else {
             let mut entries = self.entries(cx);
             let unread_tab = tab == ActivityTab::Unread;
@@ -457,7 +456,7 @@ impl Personal {
     /// while it is unread, Mark read.
     fn feed_item(&self, id: MessageId, column: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let store = self.sync.store();
-        let message = self.held(&store, id, cx).ok()??;
+        let message = self.on_demand.held(&store, id, cx).ok()??;
         let channel = message.channel_id;
         let unread = store
             .read_state(channel)
@@ -685,7 +684,7 @@ impl Personal {
             .filter_map(|&id| {
                 let message = {
                     let store = self.sync.store();
-                    match self.held(&store, id, cx) {
+                    match self.on_demand.held(&store, id, cx) {
                         Err(()) => return None,
                         Ok(message) => message.is_some(),
                     }
@@ -940,6 +939,7 @@ impl Personal {
                     .id("activity-filters-heading")
                     .role(Role::Heading)
                     .aria_level(2)
+                    .aria_label(tr::activity::show())
                     .child(
                         h_flex()
                             .id("activity-filters-toggle")
@@ -1050,14 +1050,13 @@ fn set_following(
 
 /// What stands for the feed while its first page is read, named for assistive technology by
 /// what it waits for.
-fn feed_skeleton(cx: &App) -> Stateful<Div> {
-    let _ = cx;
+fn feed_skeleton() -> Stateful<Div> {
     v_flex()
         .id("activity-loading")
         .role(Role::Status)
         .aria_label(tr::activity::loading())
         .gap_1()
-        .children((0..4).map(row_skeleton))
+        .children((0..4).map(listed::row_skeleton))
 }
 
 fn entry_skeleton(label: String, cx: &App) -> AnyElement {
@@ -1069,28 +1068,7 @@ fn entry_skeleton(label: String, cx: &App) -> AnyElement {
         .ms(px(8.), cx)
         .border_s(px(2.), cx)
         .border_color(cx.tokens().line)
-        .child(row_skeleton(0))
-        .child(row_skeleton(1))
-        .into_any_element()
-}
-
-/// What stands in for a listed message while it is read, sized like one.
-pub(super) fn row_skeleton(at: usize) -> AnyElement {
-    h_flex()
-        .gap_2()
-        .px_2()
-        .py_1p5()
-        .child(Skeleton::new().size(px(24.)).flex_none().rounded_full())
-        .child(
-            v_flex()
-                .flex_1()
-                .gap_1p5()
-                .child(Skeleton::new().h(px(14.)).w(px(if at.is_multiple_of(2) {
-                    96.
-                } else {
-                    64.
-                })))
-                .child(Skeleton::new().h(px(14.)).w(relative(0.8))),
-        )
+        .child(listed::row_skeleton(0))
+        .child(listed::row_skeleton(1))
         .into_any_element()
 }
