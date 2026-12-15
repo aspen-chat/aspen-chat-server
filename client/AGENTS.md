@@ -468,6 +468,9 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   emoji sent and what the deployment holds scheduled. `--example moderation -- <origin> <directory>`
   drives managing a community (channels, settings, roles, bans) as its owner, and what a member is
   and is not offered, reporting a message among it, checking what the deployment holds after each.
+  `--example polls -- <origin> <directory>` drives polls (opening one from the box, voting,
+  write-ins, the voters dialog, closing) and the join and growth notices, on a deployment whose
+  large-community threshold is two members (`aspen-ul settings set --large-community-members 2`).
 
 ## Verification before handing work back
 

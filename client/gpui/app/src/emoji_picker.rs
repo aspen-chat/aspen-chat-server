@@ -20,6 +20,7 @@ use aspen_client_core::emoji::data::{self, Names, SkinTone, picker_finds};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::sync::Sync;
 use aspen_wire::{CommunityId, CustomEmojiId};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{
     Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveLeft, MoveRight, MoveUp,
 };
@@ -64,6 +65,8 @@ impl PickedEmoji {
 pub type OnPick = Rc<dyn Fn(PickedEmoji, &mut Window, &mut App)>;
 /// What closing the picker (Escape in it) does.
 pub type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
+/// What taking a chosen emoji off does.
+pub type OnClear = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// How the picker is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -666,7 +669,45 @@ pub fn popover(
     community: Option<CommunityId>,
     on_pick: OnPick,
 ) -> Popover {
-    let label = label.into();
+    popover_with(id, trigger, label.into(), sync, community, on_pick, None)
+}
+
+/// A way out of a choice of emoji with none chosen: its button's words, and what it does.
+pub struct Clearing {
+    pub label: SharedString,
+    pub on_clear: OnClear,
+}
+
+/// [`popover`] choosing an emoji that may be none (`EmojiChoiceButton`): when `clearing` is
+/// given, a button under the picker clears the choice and closes it.
+pub fn choice_popover(
+    id: impl Into<ElementId>,
+    trigger: impl Selectable + IntoElement + 'static,
+    label: impl Into<SharedString>,
+    sync: Sync,
+    on_pick: OnPick,
+    clearing: Option<Clearing>,
+) -> Popover {
+    popover_with(
+        id,
+        trigger,
+        label.into(),
+        sync,
+        None,
+        on_pick,
+        clearing.map(Rc::new),
+    )
+}
+
+fn popover_with(
+    id: impl Into<ElementId>,
+    trigger: impl Selectable + IntoElement + 'static,
+    label: SharedString,
+    sync: Sync,
+    community: Option<CommunityId>,
+    on_pick: OnPick,
+    clearing: Option<Rc<Clearing>>,
+) -> Popover {
     Popover::new(id)
         .anchor(Anchor::BottomRight)
         .p_0()
@@ -703,13 +744,27 @@ pub fn popover(
                 held_now.update(cx, |held, _| *held = Some(picker.clone()));
                 picker
             });
-            div()
+            let clear = clearing.clone().map(|clearing| {
+                let state = cx.entity().downgrade();
+                let held = held.clone();
+                Button::new("emoji-clear")
+                    .outline()
+                    .m_2()
+                    .label(clearing.label.clone())
+                    .on_click(move |_, window, cx| {
+                        (clearing.on_clear)(window, cx);
+                        held.update(cx, |held, _| *held = None);
+                        let _ = state
+                            .update(cx, |state: &mut PopoverState, cx| state.dismiss(window, cx));
+                    })
+            });
+            v_flex()
                 .id("emoji-popover")
                 .role(Role::Dialog)
                 .aria_label(label.clone())
                 .w(POPOVER_WIDTH)
-                .h(POPOVER_HEIGHT)
-                .child(picker)
+                .child(div().w_full().h(POPOVER_HEIGHT).child(picker))
+                .children(clear)
                 .test_support()
         })
 }

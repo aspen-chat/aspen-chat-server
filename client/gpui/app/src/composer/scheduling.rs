@@ -15,6 +15,7 @@ use super::Composer;
 use crate::failure::failure_text;
 use crate::foot::CONTROL;
 use crate::icons::Icon;
+use crate::polls::create::open_create_poll;
 use crate::schedule_form::ScheduleForm;
 use crate::welcome::said;
 use aspen_client_api::ScheduledMessageCreateRequestContent;
@@ -25,6 +26,7 @@ use aspen_client_core::net::Runtime as _;
 use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::Reply;
 use aspen_wire::held::ScheduledMessage;
+use aspen_wire::permissions::Permissions;
 use aspen_wire::{CommunityId, HeldMessageId, UserId};
 use chrono::{DateTime, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -47,15 +49,31 @@ pub struct Tool {
 }
 
 impl Composer {
-    /// The box's tools, in the order they are drawn: attaching a file, where the caller may,
-    /// ahead of choosing when the message is sent, except in a thread not made yet.
+    /// The box's tools, in the order they are drawn: attaching a file, where the caller may;
+    /// opening a poll, where they hold Create polls; and choosing when the message is sent. A
+    /// thread not made yet offers neither of the last two.
     pub(super) fn tools(&self) -> Vec<Tool> {
-        let attach = self.may_attach(&self.sync.store()).then(|| Tool {
+        let store = self.sync.store();
+        let attach = self.may_attach(&store).then(|| Tool {
             id: "attach-file",
             icon: Icon::Paperclip,
             label: tr::attach_file(),
             run: Rc::new(|composer, window, cx| composer.pick_files(window, cx)),
         });
+        // A thread's first reply makes the thread, which a poll cannot.
+        let poll = (self.starts_thread_of.is_none()
+            && store
+                .channel_access(self.channel)
+                .contains(Permissions::CREATE_POLLS))
+        .then(|| Tool {
+            id: "create-poll",
+            icon: Icon::ChartBar,
+            label: tr::poll::open(),
+            run: Rc::new(|composer, window, cx| {
+                open_create_poll(&composer.sync, composer.channel, window, cx)
+            }),
+        });
+        drop(store);
         // A thread's first reply makes the thread, which a scheduled message cannot.
         let schedule = self.starts_thread_of.is_none().then(|| Tool {
             id: "schedule",
@@ -63,7 +81,7 @@ impl Composer {
             label: tr::scheduled::open(),
             run: Rc::new(|composer, window, cx| composer.open_schedule(window, cx)),
         });
-        attach.into_iter().chain(schedule).collect()
+        attach.into_iter().chain(poll).chain(schedule).collect()
     }
 
     /// The tools as buttons beside the box, on a wide window.

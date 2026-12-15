@@ -331,6 +331,19 @@ impl Conversation {
                     }
                 }
             }
+            // A poll's tally, write-ins, or closing changed, or it arrived or was found gone, for
+            // the message holding it and the one announcing its close.
+            if let Topic::Poll(poll) = topic {
+                let store = self.sync.store();
+                for (at, id) in self.ids.iter().enumerate() {
+                    if store
+                        .message(*id)
+                        .is_some_and(|message| message.poll == Some(*poll))
+                    {
+                        self.list.remeasure_items(at..at + 1);
+                    }
+                }
+            }
             // An attachment's record arrived, or was found gone, for the messages naming it.
             if let Topic::Attachment(attachment) = topic {
                 let store = self.sync.store();
@@ -839,7 +852,7 @@ impl Conversation {
                     id: message.id,
                     author: message.author,
                     at: message.timestamp.timestamp_millis(),
-                    alone: !matches!(message.kind, MessageKind::Standard | MessageKind::Poll),
+                    alone: groups::stands_alone(message.kind),
                     height: groups::estimate_height(
                         &contents_of(message, &store, self.loopback),
                         metrics.text,
@@ -1066,6 +1079,19 @@ impl Conversation {
         let community = store
             .channel(self.channel)
             .and_then(|channel| channel.community);
+        // A system notice stands alone, under no header, with nothing to do to it.
+        if let Some(notice) =
+            crate::notices::notice(message, community, &self.sync, &self.on_jump, cx)
+        {
+            return div()
+                .id(SharedString::from(format!("message-{id}")))
+                .w_full()
+                .pl(BESIDE_COLUMN)
+                .pr(ROW_END)
+                .py_1p5()
+                .child(notice)
+                .into_any_element();
+        }
         let in_thread = store
             .channel(self.channel)
             .is_some_and(|channel| channel.parent_channel.is_some());
@@ -1206,10 +1232,27 @@ impl Conversation {
             &media.cards,
             cx,
         );
+        let poll = message
+            .poll
+            .filter(|_| message.kind == MessageKind::Poll)
+            .map(|poll| {
+                let this = self.this.clone();
+                crate::polls::card(
+                    poll,
+                    &self.sync,
+                    Rc::new(move |cx| {
+                        let _ = this.update(cx, |conversation, cx| {
+                            conversation.remeasure(id);
+                            cx.notify();
+                        });
+                    }),
+                )
+            });
         let body = v_flex()
             .w_full()
             .min_w_0()
             .children(text)
+            .children(poll)
             .children(files)
             .when(!cards.is_empty(), |body| {
                 body.child(v_flex().mt_1().gap_1().children(cards))
