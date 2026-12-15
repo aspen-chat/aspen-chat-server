@@ -488,6 +488,10 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   with an account holding no role offered none of it. `--example dashboard2` takes the same
   arguments and drives the rest: the overview's charts, the server fleet and its voice servers,
   jobs, and file transfers.
+  `--example commands -- <origin> <directory>` drives bots' commands in the message box: two bots it
+  makes publish their commands, and a member picks one, types an argument its pattern refuses, picks
+  a person as one, is refused a name both bots answer, and sends, checking what the deployment holds
+  after each.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does

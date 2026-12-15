@@ -148,6 +148,7 @@ the other's files or both run the same vectors.
   | `spec/protocol_vectors.json`                    | `core/src/protocol.rs`                              | `packages/protocol/test/protocolVectors.test.ts`                                                      |
   | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                 | `packages/app/src/i18n/messages.test.ts`                                                              |
   | `spec/chart_vectors.json`                       | `core/src/chart.rs`                                 | `packages/app/src/features/admin/chartScale.test.ts`                                                  |
+  | `spec/bot_command_pattern_vectors.json`         | `core/src/composer/commands.rs`                     | `packages/app/src/features/commands/pattern.test.ts`                                                  |
   | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                 | `packages/app/attributions/plugin.test.ts`                                                            |
   | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                          | `packages/desktop/src/main/autostartEntry.test.ts`                                                    |
 
@@ -331,6 +332,18 @@ What differs from the TypeScript client:
   opening a poll (where the caller holds Create polls), and choosing a time, the last two never in a
   thread not made yet. A choice of emoji that may be none (a poll option's) is
   `emoji_picker::choice_popover`, whose button under the picker clears it.
+- **Bots' commands** are typed in the box as the TypeScript client's `useCommandLine` takes them: a
+  text beginning with `/` is read by `core::composer::commands` (`commandLine.ts`), and
+  `app::composer::commands` offers it through the box's one suggestion list, turning tagging, emoji
+  completion, and emoticons off meanwhile: the bots' commands while the name is typed, then the
+  command's form above the box, its parameter at the caret marked, and people, roles, channels, and
+  communities by name, each remembered as a pick. Sending reads the line again with its files
+  (`invocation`) and invokes it (`Sync::invoke_command`), refuses a name two bots answer, or sends
+  it as a message. A `regex` parameter's pattern is compiled as the server compiles a published one
+  (`compile_pattern`), with the same engine, so the client never rewrites it; which patterns may be
+  published is the server's to decide, and the vectors' refused patterns are its alone. The form is
+  a group read whole, since the box (gpui-component's `Textarea`) names no description, and a
+  deployment's domain is typed whole, the box having no list of the other deployments.
 - **A time typed by hand** is `app::date_field::DateField`, a segment per part in the order and with
   the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
   the arrows and typed with digits as a browser's own date field is. Each is named by the field's

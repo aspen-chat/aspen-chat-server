@@ -17,6 +17,7 @@ mod actions;
 mod admin;
 mod bots;
 mod calls;
+mod commands;
 mod composing;
 mod conversations;
 mod dashboard;
