@@ -655,12 +655,18 @@ impl SecurityPanel {
             None => h_flex()
                 .gap_2()
                 .justify_between()
-                .child(div().text_sm().flex_1().child(match self.password_done {
-                    Some(PasswordDone::Changed) => tr::security::password_changed(),
-                    Some(PasswordDone::Set) => tr::security::password_set(),
-                    None if has_password => tr::security::password_hint(),
-                    None => tr::security::password_none(),
-                }))
+                .child(
+                    div()
+                        .text_sm()
+                        .min_w_0()
+                        .flex_1()
+                        .child(match self.password_done {
+                            Some(PasswordDone::Changed) => tr::security::password_changed(),
+                            Some(PasswordDone::Set) => tr::security::password_set(),
+                            None if has_password => tr::security::password_hint(),
+                            None => tr::security::password_none(),
+                        }),
+                )
                 .child(
                     Button::new("security-password-open")
                         .outline()
@@ -1173,7 +1179,7 @@ impl SecurityPanel {
                 h_flex()
                     .gap_2()
                     .justify_between()
-                    .child(div().text_sm().flex_1().child(if self.ended {
+                    .child(div().text_sm().min_w_0().flex_1().child(if self.ended {
                         tr::security::signed_out_elsewhere()
                     } else {
                         tr::security::sign_ins_hint()
@@ -1211,6 +1217,7 @@ impl SecurityPanel {
                 .child(
                     div()
                         .text_sm()
+                        .min_w_0()
                         .flex_1()
                         .child(tr::security::delete_account_hint()),
                 )
