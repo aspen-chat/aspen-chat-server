@@ -703,9 +703,9 @@ impl Conversation {
 
     /// Brings `message` of this conversation into view, reading the history around it when the
     /// window lacks it, and holds it in the middle of the view (or its beginning at the top,
-    /// when it is taller) whatever loads around or inside it, until the reader scrolls, and flashes it. The one
-    /// way a conversation is opened at a message: a reply's line, a link, a jump from elsewhere.
-    /// A read around it replaces any read of the latest still on its way.
+    /// when it is taller) whatever loads around or inside it, until the reader scrolls, and
+    /// flashes it. The one way a conversation is opened at a message: a reply's line, a link, a
+    /// jump from elsewhere. A read around it replaces any read of the latest still on its way.
     pub fn jump_to(&mut self, message: MessageId, cx: &mut Context<Self>) {
         self.linked = Some(message);
         if let Some(at) = self.ids.iter().position(|id| *id == message) {
