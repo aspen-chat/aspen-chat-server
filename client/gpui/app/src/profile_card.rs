@@ -85,7 +85,8 @@ pub fn open(sync: &Sync, user: UserId, place: Place, window: &mut Window, cx: &m
     let io = Reach::of(window, cx).map(|(_, io)| io);
     let card = cx.new(|cx| ProfileCard::new(sync.clone(), io, user, place, window, cx));
     let sync = sync.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
+    let form = card.clone();
+    crate::unsaved::open(&form, window, cx, move |dialog, _, _| {
         let name = called(&sync, user, place.community).unwrap_or_else(tr::unknown_user);
         dialog
             .w(px(360.))
@@ -227,6 +228,22 @@ pub struct ProfileCard {
     naming: Work,
     clearing: Work,
     _events: Vec<Subscription>,
+}
+
+/// The caller's own nickname, typed and not yet saved, is what a card holds unsaved.
+impl crate::unsaved::Unsaved for ProfileCard {
+    fn unsaved(&self, cx: &App) -> bool {
+        let (Some(community), Some(field)) = (self.place.community, &self.nickname) else {
+            return false;
+        };
+        let held = self
+            .sync
+            .store()
+            .nickname(community, self.user)
+            .unwrap_or_default()
+            .to_owned();
+        field.read(cx).value().trim() != held
+    }
 }
 
 impl ProfileCard {

@@ -62,6 +62,7 @@ mod system_contrast;
 pub mod theme;
 mod threads;
 mod unread;
+mod unsaved;
 mod welcome;
 
 pub use aspen_client_core::route::{APP_LINK_MAX_CHARS, app_link};

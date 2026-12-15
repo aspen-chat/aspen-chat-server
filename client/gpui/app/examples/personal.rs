@@ -1,7 +1,8 @@
 //! Drives the personal pages headlessly against a running deployment: the activity feed's tabs,
 //! marking read from it, its filters, saved messages and their mark, a channel's pins, a
-//! thread's starter heading its replies, message search, and a person's menu, checking what the
-//! deployment holds after each change and saving a PNG of each state:
+//! thread's starter heading its replies, message search, a person's menu, and a dialog asking
+//! before it loses what was typed, checking what the deployment holds after each change and
+//! saving a PNG of each state:
 //! `cargo run -p aspen_gpui --example personal -- http://127.0.0.1:19740 <directory>`.
 //! Registers two accounts who share a community, so the deployment must allow registration
 //! without an invite. A development build only, since the address is plain HTTP at this machine.
@@ -216,6 +217,7 @@ fn main() {
     thread_head(&mut cx, window, &seeded, &directory);
     search(&mut cx, window, mention, &directory);
     person_menu(&mut cx, window, &pal, &directory);
+    unsaved(&mut cx, window, &directory);
 }
 
 /// The activity feed: each tab, Mark all read, and the filters.
@@ -551,4 +553,50 @@ fn person_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pal: &str, 
         "Mention wrote {written:?}"
     );
     save(cx, window, directory, "person-mention");
+}
+
+/// A dialog that saves asks before closing on what was typed and not saved: Escape asks, Cancel
+/// keeps the dialog and what was typed, and Discard closes both. Nothing typed closes at once.
+fn unsaved(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
+    let open_editor = |cx: &mut HeadlessAppContext| {
+        click_where(cx, window, &tr::profile::edit(), |_| true);
+        settle(cx, window, "the profile editor", |window| {
+            shows(window, &tr::profile::display_name())
+        });
+    };
+    let closed = |window: &mut Window| !shows(window, &tr::profile::display_name());
+    open_editor(cx);
+    press(cx, window, "escape");
+    settle(cx, window, "the untouched editor closed", closed);
+
+    open_editor(cx);
+    type_into(cx, window, &tr::profile::display_name(), "Not saved");
+    press(cx, window, "escape");
+    settle(cx, window, "the question", |window| {
+        shows(window, &tr::unsaved::discard())
+    });
+    save(cx, window, directory, "unsaved-asks");
+    click_where(cx, window, &tr::cancel(), |_| true);
+    settle(cx, window, "the editor kept", |window| {
+        !shows(window, &tr::unsaved::discard())
+    });
+    linger(cx, window, Duration::from_millis(500));
+    cx.update_window(window, |_, window, _| {
+        let typed = window
+            .find_by_label(&tr::profile::display_name())
+            .value()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(typed.ends_with("Not saved"), "the editor holds {typed:?}");
+    })
+    .unwrap();
+    press(cx, window, "escape");
+    settle(cx, window, "the question again", |window| {
+        shows(window, &tr::unsaved::discard())
+    });
+    click_where(cx, window, &tr::unsaved::discard(), |_| true);
+    settle(cx, window, "the editor discarded", |window| {
+        closed(window) && !shows(window, &tr::unsaved::discard())
+    });
+    save(cx, window, directory, "unsaved-discarded");
 }

@@ -22,8 +22,16 @@ pub struct Describe {
     picture: Option<String>,
     /// The most characters a description may have, once the deployment's limits are known.
     max: Option<usize>,
+    /// The description the file had as the dialog opened.
+    was: String,
     on_save: OnSave,
     _input: Subscription,
+}
+
+impl crate::unsaved::Unsaved for Describe {
+    fn unsaved(&self, cx: &App) -> bool {
+        self.input.read(cx).value().trim() != self.was.trim()
+    }
 }
 
 impl Describe {
@@ -38,7 +46,7 @@ impl Describe {
         let input = cx.new(|cx| {
             let mut input = TextareaState::new(window, cx).auto_grow(4, 10);
             let end = description.len();
-            input.set_value(description, window, cx);
+            input.set_value(description.clone(), window, cx);
             input.set_selected_range(end..end, cx);
             input
         });
@@ -56,6 +64,7 @@ impl Describe {
             input,
             picture,
             max,
+            was: description,
             on_save,
             _input: watch,
         }

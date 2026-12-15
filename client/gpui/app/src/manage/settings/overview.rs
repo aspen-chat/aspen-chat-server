@@ -38,6 +38,8 @@ pub struct Overview {
     sync: Sync,
     community: CommunityId,
     name: Entity<InputState>,
+    /// The name the field was filled with as the tab opened.
+    name_was: String,
     renaming: Work,
     joining: Work,
     picker: Entity<MemberPicker>,
@@ -65,7 +67,7 @@ impl Overview {
             .map(|community| community.name.clone())
             .unwrap_or_default();
         let name = cx.new(|cx| InputState::new(window, cx));
-        name.update(cx, |name, cx| name.set_value(was, window, cx));
+        name.update(cx, |name, cx| name.set_value(was.clone(), window, cx));
         let typed_name = cx.new(|cx| InputState::new(window, cx));
         let events = vec![
             cx.subscribe_in(
@@ -108,6 +110,7 @@ impl Overview {
             sync,
             community,
             name,
+            name_was: was,
             renaming: Work::default(),
             joining: Work::default(),
             picker,
@@ -156,6 +159,13 @@ impl Overview {
             .community(self.community)
             .map(|community| community.name.clone())
             .unwrap_or_default()
+    }
+
+    /// Whether the reader typed a name and has not saved it: one that is neither the name now
+    /// nor the one the field was filled with, which a rename by someone else leaves behind.
+    pub fn unsaved(&self, cx: &App) -> bool {
+        let typed = self.typed(cx);
+        typed != self.held_name() && typed != self.name_was
     }
 
     fn typed(&self, cx: &App) -> String {

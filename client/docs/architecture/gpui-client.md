@@ -765,6 +765,15 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   another. Ban from the deployment and Copy ID (the ID wizard's) are not offered yet.
   `--example personal` opens a member's menu on their name, copies their username, and mentions
   them; `--example a11y` audits it.
+- **Dialogs that save** open through `app::unsaved::open` (`UnsavedChangesGuard.tsx`), their form
+  saying whether it holds what the reader typed and has not saved (`unsaved::Unsaved`). Asked to
+  close then (its X, Escape, or a press beside it, each of which reaches the dialog's `on_cancel`),
+  the dialog asks whether to discard it, and stays unless the reader says so; a form that closes
+  itself after saving does not ask. They are the profile editor, the profile card (the caller's own
+  nickname), a file's description, a folder's name, a channel's or category's name, community
+  settings (the Overview's name and the role being edited), and a channel's or category's access (a
+  preset or roles not applied, Advanced's settings not saved). `--example personal` types in the
+  profile editor, closes it, keeps it, and discards it; `--example a11y` audits the question.
 - **The caller's profile** (`app::edit_profile`): the picture, display name, pronouns, status with
   its emoji, and bio, each cut to the deployment's `Limits`, saved as one merge patch
   (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a

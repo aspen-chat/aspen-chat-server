@@ -3,10 +3,11 @@
 //! `cargo run -p aspen_gpui --example a11y -- http://127.0.0.1:19620 <directory>`.
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
 //! (signing in, the conversation, a message's menu, a dialog, Settings, a channel's pins,
-//! message search, a person's menu, the activity feed, and saved messages), audits each by the
-//! rules in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked
-//! to be the same in every palette, scheme, and contrast, so the rules hold in each; the colours
-//! are held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
+//! message search, a person's menu, the activity feed, saved messages, and the question a dialog
+//! asks before losing what was typed), audits each by the rules in `support/atspi_audit.py`, and
+//! saves its tree and a picture of it. The tree is checked to be the same in every palette,
+//! scheme, and contrast, so the rules hold in each; the colours are held to WCAG's contrast by
+//! `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
 //! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
 //! `gi.repository.Atspi`.
@@ -332,6 +333,22 @@ fn main() {
     });
     linger(&mut cx, window, Duration::from_secs(1));
     audit(&mut cx, &mut auditor, "saved", json!({}));
+
+    // A dialog that saves, asking before it closes on what was typed.
+    click_label(&mut cx, window, &tr::profile::edit());
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::profile::display_name())
+            .is_some()
+    });
+    type_into(&mut cx, window, &tr::profile::display_name(), "Not saved");
+    press(&mut cx, window, "escape");
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::unsaved::discard()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "unsaved-question", json!({}));
+    click_label(&mut cx, window, &tr::unsaved::discard());
 
     let violations = unexplained(auditor.finish());
     if !violations.is_empty() {

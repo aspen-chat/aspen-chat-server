@@ -13,7 +13,7 @@ use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::CommunityId;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{WindowExt as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use std::collections::HashMap;
 
@@ -45,6 +45,23 @@ pub struct CommunitySettings {
     community: CommunityId,
     tab: CommunityTab,
     views: HashMap<CommunityTab, AnyView>,
+    /// The tabs that hold what is typed until it is saved, once made, for the guard to ask.
+    overview: Option<Entity<overview::Overview>>,
+    roles: Option<Entity<roles::Roles>>,
+}
+
+/// What the Overview's name and the Roles editor hold unsaved, as the TypeScript client's
+/// `useUnsavedChanges` in each tab reports it.
+impl crate::unsaved::Unsaved for CommunitySettings {
+    fn unsaved(&self, cx: &App) -> bool {
+        self.overview
+            .as_ref()
+            .is_some_and(|overview| overview.read(cx).unsaved(cx))
+            || self
+                .roles
+                .as_ref()
+                .is_some_and(|roles| roles.read(cx).unsaved(cx))
+    }
 }
 
 impl CommunitySettings {
@@ -59,13 +76,17 @@ impl CommunitySettings {
         }
         let (sync, community) = (self.sync.clone(), self.community);
         let view: AnyView = match tab {
-            CommunityTab::Overview => cx
-                .new(|cx| overview::Overview::new(sync, community, window, cx))
-                .into(),
+            CommunityTab::Overview => {
+                let overview = cx.new(|cx| overview::Overview::new(sync, community, window, cx));
+                self.overview = Some(overview.clone());
+                overview.into()
+            }
             CommunityTab::Layout => cx.new(|_| layout::Layout::new(sync, community)).into(),
-            CommunityTab::Roles => cx
-                .new(|cx| roles::Roles::new(sync, community, window, cx))
-                .into(),
+            CommunityTab::Roles => {
+                let roles = cx.new(|cx| roles::Roles::new(sync, community, window, cx));
+                self.roles = Some(roles.clone());
+                roles.into()
+            }
             CommunityTab::Members => cx
                 .new(|cx| members::Members::new(sync, self.io.clone(), community, window, cx))
                 .into(),
@@ -131,10 +152,13 @@ pub fn open_settings(
         community,
         tab: CommunityTab::Overview,
         views: HashMap::new(),
+        overview: None,
+        roles: None,
     });
     let sync = sync.clone();
     // Titled as the community is named now, which a rename in the dialog changes.
-    window.open_dialog(cx, move |dialog, _, _| {
+    let guarded = settings.clone();
+    crate::unsaved::open(&guarded, window, cx, move |dialog, _, _| {
         let name = sync
             .store()
             .community(community)
