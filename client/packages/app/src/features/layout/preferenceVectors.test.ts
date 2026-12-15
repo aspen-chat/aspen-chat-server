@@ -58,6 +58,20 @@ describe("the preferences both clients keep", () => {
     }).toEqual({ key: key.replace("{user}", user), scope, fallback });
   });
 
+  it.each(vectors.deviceChoices)("reads the device choice $raw", ({ raw, parsed }) => {
+    expect(protocol.AUDIO_INPUT.parse(raw) ?? null).toEqual(parsed);
+  });
+
+  it.each(vectors.deviceResolution)(
+    "resolves $choice among the devices",
+    ({ choice, devices, resolved }) => {
+      const parsed = protocol.AUDIO_INPUT.parse(choice);
+      expect(parsed).toBeDefined();
+      const held = devices.map(({ id, label }) => ({ deviceId: id, label }));
+      expect(protocol.resolveDevice(parsed ?? protocol.DEFAULT_DEVICE, held)).toEqual(resolved);
+    },
+  );
+
   it.each(vectors.panes)(
     "sizes $name under $key",
     ({ name, key, version, fallback, coarseFallback, min, max }) => {
