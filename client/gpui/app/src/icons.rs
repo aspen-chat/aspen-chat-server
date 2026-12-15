@@ -7,8 +7,10 @@
 //! `IconNamed`, so gpui-kit's `Icon::new`, `Button::icon`, and `PopupMenuItem::icon` take either.
 //! They draw only where the application was given `Assets`.
 
+use aspen_client_core::i18n::{self, Direction};
 use gpui_kit::assets::IconNamed;
-use gpui_kit::{AssetSource, Result, SharedString};
+use gpui_kit::component::Icon as Glyph;
+use gpui_kit::{AssetSource, Result, SharedString, Transformation, size};
 use std::borrow::Cow;
 
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
@@ -16,6 +18,23 @@ include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 impl Icon {
     pub const fn weight(self, weight: Weight) -> Weighted {
         Weighted { icon: self, weight }
+    }
+
+    /// This icon pointing along the text: mirrored while the language shown runs right to left,
+    /// where the TypeScript client gives its element `rtl:-scale-x-100`. That client mirrors by
+    /// where an icon is drawn, not by which icon it is (a sign-out door is mirrored in a menu and
+    /// not in a group DM's header), so each place that points along the text asks for it; only
+    /// an icon `mirrored_in_rtl`, one that client mirrors somewhere, may.
+    pub fn along_text(self) -> Glyph {
+        debug_assert!(
+            self.mirrored_in_rtl(),
+            "the TypeScript client never mirrors {self:?}"
+        );
+        let glyph = Glyph::new(self);
+        match i18n::shown().direction {
+            Direction::LeftToRight => glyph,
+            Direction::RightToLeft => glyph.transform(Transformation::scale(size(-1., 1.))),
+        }
     }
 }
 

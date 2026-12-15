@@ -34,19 +34,11 @@ use strum::VariantArray as _;
 pub enum ReportTarget {
     Message(MessageId),
     /// Someone's profile, `name` as the reporter sees them called.
-    #[expect(
-        dead_code,
-        reason = "offered by the profile card, which is not drawn yet"
-    )]
     Profile {
         user: UserId,
         name: String,
     },
     /// The nickname `user` chose in `community`, as it stood when the reporter saw it.
-    #[expect(
-        dead_code,
-        reason = "offered by the profile card, which is not drawn yet"
-    )]
     Nickname {
         community: CommunityId,
         user: UserId,
@@ -62,6 +54,8 @@ fn aspect_name(aspect: ProfileAspect) -> String {
         ProfileAspect::Status => tr::reports::aspects::status(),
         ProfileAspect::Bio => tr::reports::aspects::bio(),
         ProfileAspect::Pronouns => tr::reports::aspects::pronouns(),
+        // `aspect_list` names only the aspects this build knows.
+        ProfileAspect::Unrecognized => String::new(),
     }
 }
 

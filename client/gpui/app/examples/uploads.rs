@@ -293,18 +293,27 @@ fn main() {
     settle(&mut cx, window, |window| {
         window.try_find_by_label(&tr::pending::label()).is_none()
     });
-    let still_held = block_on(elsewhere.call(operations::list_held_messages(
-        &ListHeldMessagesQuery {
-            cursor: None,
-            limit: None,
-        },
-    )))
-    .expect("reading the member's held messages")
-    .data;
-    assert!(
-        still_held.iter().all(|message| message.id != held.id),
-        "a deleted message is no longer held"
-    );
+    // The row goes on the stream's event, which the deployment publishes before it commits, so
+    // a read straight after may still see the message held.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let still_held = block_on(elsewhere.call(operations::list_held_messages(
+            &ListHeldMessagesQuery {
+                cursor: None,
+                limit: None,
+            },
+        )))
+        .expect("reading the member's held messages")
+        .data;
+        if still_held.iter().all(|message| message.id != held.id) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "a deleted message is no longer held"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
 
     // Files dragged in straight after typing are attached, the pointer having come no nearer than
     // the drag brings it, and what was typed stays.

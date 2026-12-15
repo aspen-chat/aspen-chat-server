@@ -1,0 +1,960 @@
+//! The caller's settings (`SettingsDialog.tsx`), in the TypeScript client's order of what this
+//! client has: their account, notifications, the language shown, appearance, messages, privacy,
+//! and the people they blocked, with About Aspen and Sign out at the foot. Each setting is kept
+//! where the TypeScript client keeps it: on this install (the palette, the colour scheme, the
+//! contrast, the language until the account's is read), on this device as a device preference,
+//! or with the account as an account preference, which every device of theirs follows
+//! (`preferences.md`).
+
+use crate::avatar::{AvatarSize, avatar};
+use crate::failure::failure_text;
+use crate::icons::Icon;
+use crate::manage::hint;
+use crate::theme::{self, ActiveTokens as _, Choices, ContrastChoice, Look, Palette, SchemeChoice};
+use aspen_client_core::i18n::{self, ACCENTED, AUTOMATIC, MIRRORED, tr};
+use aspen_client_core::identity::{handle_of, shown_name};
+use aspen_client_core::net::Storage;
+use aspen_client_core::preferences::{
+    AccountPreference, AccountValue, DESKTOP_NOTIFICATIONS, DevicePreference, EMOTICON_EMOJI,
+    LANGUAGE, MESSAGE_SPACING, MESSAGE_SPACINGS, MESSAGE_TEXT_SIZE, MESSAGE_TEXT_SIZES,
+    NAME_COLORS, NOTIFICATION_SOUNDS, TYPING_NOTICES,
+};
+use aspen_client_core::profile::finds;
+use aspen_client_core::sync::Sync;
+use aspen_client_io::Io;
+use aspen_wire::UserId;
+use aspen_wire::federation::Protocol;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::radio::{Radio, RadioGroup};
+use gpui_kit::component::{
+    Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde::Serialize;
+use std::rc::Rc;
+
+pub fn open(sync: &Sync, io: &Io, window: &mut Window, cx: &mut App) {
+    let settings = cx.new(|_| Settings {
+        sync: sync.clone(),
+        io: io.clone(),
+    });
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog
+            .w(px(560.))
+            .title(tr::settings::title())
+            .child(settings.clone())
+    });
+}
+
+/// The storage this install keeps the palette, scheme, and contrast in.
+struct InstallStorage(Rc<dyn Storage>);
+
+impl Global for InstallStorage {}
+
+/// Gives Settings the storage the colours chosen are kept in; called as the app opens.
+pub fn install(storage: Rc<dyn Storage>, cx: &mut App) {
+    cx.set_global(InstallStorage(storage));
+}
+
+pub struct Settings {
+    sync: Sync,
+    io: Io,
+}
+
+/// A section of Settings: a heading over what it holds.
+fn section(id: &'static str, heading: String, cx: &App) -> Stateful<Div> {
+    let tokens = cx.tokens();
+    v_flex()
+        .id(id)
+        .role(Role::Group)
+        .aria_label(heading.clone())
+        .gap_2()
+        .p_3()
+        .rounded_lg()
+        .bg(tokens.surface_raised)
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-heading")))
+                .role(Role::Heading)
+                .aria_level(3)
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tokens.ink_muted)
+                .child(heading),
+        )
+}
+
+/// Choices offered as radio buttons under a label, which names their group.
+fn radio_choices(
+    id: &'static str,
+    label: String,
+    options: Vec<String>,
+    selected: Option<usize>,
+    on_choose: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    v_flex()
+        .gap_1()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(label.clone()),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-group")))
+                .role(Role::RadioGroup)
+                .aria_label(label)
+                .child(
+                    RadioGroup::horizontal(id)
+                        .children(
+                            options
+                                .into_iter()
+                                .enumerate()
+                                .map(|(at, option)| Radio::new((id, at)).label(option)),
+                        )
+                        .selected_index(selected)
+                        .on_click(move |at, window, cx| on_choose(*at, window, cx)),
+                ),
+        )
+}
+
+/// A checkbox with a hint beneath it.
+fn toggle(
+    id: &'static str,
+    label: String,
+    detail: String,
+    checked: bool,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    v_flex()
+        .gap_1()
+        .child(
+            Checkbox::new(id)
+                .label(label)
+                .checked(checked)
+                .on_click(move |checked, window, cx| on_change(*checked, window, cx)),
+        )
+        .child(hint(detail, cx).pl(px(24.)))
+}
+
+fn palette_name(palette: Palette) -> String {
+    match palette {
+        Palette::Aspen => tr::palettes::aspen(),
+        Palette::Dusk => tr::palettes::dusk(),
+        Palette::Ember => tr::palettes::ember(),
+        Palette::Sakura => tr::palettes::sakura(),
+        Palette::Orchid => tr::palettes::orchid(),
+        Palette::Lagoon => tr::palettes::lagoon(),
+        Palette::Glacier => tr::palettes::glacier(),
+        Palette::Harbor => tr::palettes::harbor(),
+        Palette::Parchment => tr::palettes::parchment(),
+        Palette::Citrus => tr::palettes::citrus(),
+        Palette::Arcade => tr::palettes::arcade(),
+        Palette::Graphite => tr::palettes::graphite(),
+    }
+}
+
+/// A language's name in itself, as its speakers would look for it, and marked when its
+/// translation is in beta (`nativeName` in `LanguageSection.tsx`).
+fn language_name(tag: &str) -> String {
+    match tag {
+        ACCENTED => tr::settings::pseudo_accented(),
+        MIRRORED => tr::settings::pseudo_mirrored(),
+        "en" => "English".to_owned(),
+        "es" => tr::settings::language_beta("Español (Latinoamérica)"),
+        other => other.to_owned(),
+    }
+}
+
+/// A protocol as About names it: one version, or the range a side still speaks.
+fn protocol_range(protocol: &Protocol) -> String {
+    if protocol.minimum == protocol.version {
+        protocol.version.to_string()
+    } else {
+        tr::about::protocol_range(protocol.minimum, protocol.version)
+    }
+}
+
+impl Settings {
+    fn set_device<T: Serialize>(
+        &self,
+        preference: &DevicePreference<T>,
+        value: &T,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync.set_device_preference(preference, value);
+        cx.notify();
+    }
+
+    /// Writes an account preference, saying in a toast why the deployment refused it. The write
+    /// outlives Settings, so closing it straight after a change keeps the change.
+    fn set_account<T: Serialize>(
+        &mut self,
+        preference: &AccountPreference<T>,
+        value: &T,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let values = vec![AccountValue::new(preference, value)];
+        let sync = self.sync.clone();
+        let settings = cx.entity().downgrade();
+        window
+            .spawn(cx, async move |cx| {
+                let answer = sync.set_account_preferences(&values).await;
+                let _ = cx.update(|window, cx| {
+                    if let Err(error) = answer {
+                        let problem = failure_text(&error, sync.client().base_url());
+                        window.push_notification(problem, cx);
+                    }
+                    let _ = settings.update(cx, |_, cx| cx.notify());
+                });
+            })
+            .detach();
+    }
+
+    fn choose_look(
+        &mut self,
+        change: impl FnOnce(&mut Choices),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut choices = cx.global::<Look>().choices;
+        change(&mut choices);
+        if let Some(storage) = cx.try_global::<InstallStorage>() {
+            choices.store(&*storage.0);
+        }
+        theme::apply(choices, window.appearance(), cx);
+        cx.notify();
+    }
+
+    fn choose_language(&mut self, choice: String, window: &mut Window, cx: &mut Context<Self>) {
+        crate::language::choose(&choice, cx);
+        self.set_account(&LANGUAGE, &choice, window, cx);
+    }
+
+    /// Revokes the session. `Root` leaves the signed-in screen when the client reports the
+    /// session ended, as it does for a refresh token the deployment refuses, so nothing more is
+    /// done here; Settings closes as the request starts, which is left to run on its own.
+    fn sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let client = self.sync.client().clone();
+        window.close_all_dialogs(cx);
+        cx.spawn(async move |_, _| client.logout().await).detach();
+    }
+
+    fn account(&self, cx: &mut Context<Self>) -> AnyElement {
+        let me = self.sync.store().me().cloned();
+        let (sync, io) = (self.sync.clone(), self.io.clone());
+        section("settings-account", tr::settings::account(), cx)
+            .children(me.map(|me| {
+                let name = shown_name(&me).to_owned();
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(avatar(&name, me.icon, AvatarSize::Lg, &self.sync, cx))
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .flex_1()
+                            .child(div().font_weight(FontWeight::MEDIUM).truncate().child(name))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(cx.tokens().ink_muted)
+                                    .truncate()
+                                    .child(handle_of(&me)),
+                            ),
+                    )
+                    .child(
+                        Button::new("settings-edit-profile")
+                            .outline()
+                            .icon(Icon::PencilSimple)
+                            .label(tr::profile::edit())
+                            .on_click(move |_, window, cx| {
+                                crate::edit_profile::open(&sync, &io, window, cx)
+                            }),
+                    )
+            }))
+            .into_any_element()
+    }
+
+    fn notifications(&self, cx: &mut Context<Self>) -> AnyElement {
+        let preferences = self.sync.preferences();
+        let (desktop, sounds) = (
+            preferences.device(&DESKTOP_NOTIFICATIONS),
+            preferences.device(&NOTIFICATION_SOUNDS),
+        );
+        drop(preferences);
+        let view = cx.entity().downgrade();
+        let sounds_view = view.clone();
+        section("settings-notifications", tr::notifications::settings(), cx)
+            .child(toggle(
+                "settings-desktop-notifications",
+                tr::notifications::desktop(),
+                tr::notifications::desktop_hint(),
+                desktop,
+                move |checked, _, cx| {
+                    let _ = view.update(cx, |settings: &mut Settings, cx| {
+                        settings.set_device(&DESKTOP_NOTIFICATIONS, &checked, cx)
+                    });
+                },
+                cx,
+            ))
+            .child(toggle(
+                "settings-notification-sounds",
+                tr::notifications::sounds(),
+                tr::notifications::sounds_hint(),
+                sounds,
+                move |checked, _, cx| {
+                    let _ = sounds_view.update(cx, |settings: &mut Settings, cx| {
+                        settings.set_device(&NOTIFICATION_SOUNDS, &checked, cx)
+                    });
+                },
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn language(&self, cx: &mut Context<Self>) -> AnyElement {
+        let choice = crate::language::choice(cx);
+        let automatic =
+            tr::settings::language_automatic(language_name(crate::language::automatic().language));
+        let options: Vec<(String, String)> = std::iter::once((AUTOMATIC.to_owned(), automatic))
+            .chain(
+                i18n::languages()
+                    .into_iter()
+                    .map(|tag| (tag.to_owned(), language_name(tag))),
+            )
+            .collect();
+        let shown = options
+            .iter()
+            .find(|(tag, _)| *tag == choice)
+            .map(|(_, name)| name.clone())
+            .unwrap_or_else(|| choice.clone());
+        let view = cx.entity().downgrade();
+        let beta = i18n::shown().language == "es";
+        section("settings-language", tr::settings::language(), cx)
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(tr::settings::language_label()),
+            )
+            .child(
+                h_flex().child(
+                    Button::new("settings-language-choice")
+                        .outline()
+                        .label(shown)
+                        .icon(KitIcon::new(Icon::CaretDown).xsmall())
+                        .accessibility_label(tr::settings::language_label())
+                        .dropdown_menu(move |menu, _, _| {
+                            options.iter().fold(menu, |menu, (tag, name)| {
+                                let (view, tag) = (view.clone(), tag.clone());
+                                menu.item(
+                                    PopupMenuItem::new(name.clone())
+                                        .checked(tag == choice)
+                                        .on_click(move |_, window, cx| {
+                                            let _ =
+                                                view.update(cx, |settings: &mut Settings, cx| {
+                                                    settings.choose_language(
+                                                        tag.clone(),
+                                                        window,
+                                                        cx,
+                                                    )
+                                                });
+                                        }),
+                                )
+                            })
+                        }),
+                ),
+            )
+            .child(hint(tr::settings::language_hint(), cx))
+            .when(beta, |section| {
+                section.child(hint(
+                    tr::settings::language_beta_hint(tr::settings::language_beta_link()),
+                    cx,
+                ))
+            })
+            .into_any_element()
+    }
+
+    fn appearance(&self, cx: &mut Context<Self>) -> AnyElement {
+        let choices = cx.global::<Look>().choices;
+        let preferences = self.sync.preferences();
+        let (size, spacing, name_colors) = (
+            preferences.account(&MESSAGE_TEXT_SIZE),
+            preferences.account(&MESSAGE_SPACING),
+            preferences.device(&NAME_COLORS),
+        );
+        drop(preferences);
+        let view = cx.entity().downgrade();
+        let palettes = {
+            let view = view.clone();
+            Button::new("settings-palette")
+                .outline()
+                .label(palette_name(choices.palette))
+                .icon(KitIcon::new(Icon::CaretDown).xsmall())
+                .accessibility_label(tr::palette_label())
+                .dropdown_menu(move |menu, _, _| {
+                    Palette::ALL.into_iter().fold(menu, |menu, palette| {
+                        let view = view.clone();
+                        menu.item(
+                            PopupMenuItem::new(palette_name(palette))
+                                .checked(palette == choices.palette)
+                                .on_click(move |_, window, cx| {
+                                    let _ = view.update(cx, |settings: &mut Settings, cx| {
+                                        settings.choose_look(
+                                            |chosen| chosen.palette = palette,
+                                            window,
+                                            cx,
+                                        )
+                                    });
+                                }),
+                        )
+                    })
+                })
+        };
+        const SCHEMES: [SchemeChoice; 3] = [
+            SchemeChoice::System,
+            SchemeChoice::Light,
+            SchemeChoice::Dark,
+        ];
+        const CONTRASTS: [ContrastChoice; 3] = [
+            ContrastChoice::System,
+            ContrastChoice::Standard,
+            ContrastChoice::More,
+        ];
+        let scheme_view = view.clone();
+        let contrast_view = view.clone();
+        let size_view = view.clone();
+        let spacing_view = view.clone();
+        let colors_view = view.clone();
+        let spacing_names = [
+            tr::settings::message_spacing_normal(),
+            tr::settings::message_spacing_wide(),
+            tr::settings::message_spacing_wider(),
+        ];
+        section("settings-appearance", tr::settings::appearance(), cx)
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(tr::palette_label()),
+                    )
+                    .child(h_flex().child(palettes)),
+            )
+            .child(radio_choices(
+                "settings-scheme",
+                tr::theme_mode_label(),
+                vec![
+                    tr::theme_modes::system(),
+                    tr::theme_modes::light(),
+                    tr::theme_modes::dark(),
+                ],
+                SCHEMES.iter().position(|scheme| *scheme == choices.scheme),
+                move |at, window, cx| {
+                    let _ = scheme_view.update(cx, |settings: &mut Settings, cx| {
+                        settings.choose_look(|chosen| chosen.scheme = SCHEMES[at], window, cx)
+                    });
+                },
+            ))
+            .child(radio_choices(
+                "settings-contrast",
+                tr::contrast_label(),
+                vec![
+                    tr::contrast_modes::system(),
+                    tr::contrast_modes::standard(),
+                    tr::contrast_modes::more(),
+                ],
+                CONTRASTS
+                    .iter()
+                    .position(|contrast| *contrast == choices.contrast),
+                move |at, window, cx| {
+                    let _ = contrast_view.update(cx, |settings: &mut Settings, cx| {
+                        settings.choose_look(|chosen| chosen.contrast = CONTRASTS[at], window, cx)
+                    });
+                },
+            ))
+            .child(hint(tr::contrast_hint(), cx))
+            .child(radio_choices(
+                "settings-text-size",
+                tr::settings::message_text_size(),
+                MESSAGE_TEXT_SIZES
+                    .iter()
+                    .map(|size| tr::settings::message_text_size_value(*size))
+                    .collect(),
+                MESSAGE_TEXT_SIZES.iter().position(|step| *step == size),
+                move |at, window, cx| {
+                    let _ = size_view.update(cx, |settings: &mut Settings, cx| {
+                        settings.set_account(
+                            &MESSAGE_TEXT_SIZE,
+                            &MESSAGE_TEXT_SIZES[at],
+                            window,
+                            cx,
+                        )
+                    });
+                },
+            ))
+            .child(
+                div()
+                    .text_size(px(f32::from(size)))
+                    .child(tr::settings::message_text_size_sample()),
+            )
+            .child(hint(tr::settings::message_text_size_hint(), cx))
+            .child(radio_choices(
+                "settings-spacing",
+                tr::settings::message_spacing(),
+                spacing_names.to_vec(),
+                MESSAGE_SPACINGS.iter().position(|step| *step == spacing),
+                move |at, window, cx| {
+                    let _ = spacing_view.update(cx, |settings: &mut Settings, cx| {
+                        settings.set_account(&MESSAGE_SPACING, &MESSAGE_SPACINGS[at], window, cx)
+                    });
+                },
+            ))
+            .child(
+                v_flex()
+                    .text_sm()
+                    .line_height(relative(1.5 * spacing as f32))
+                    .gap(rems(0.5 * spacing as f32))
+                    .child(tr::settings::message_spacing_sample())
+                    .child(tr::settings::message_spacing_sample_paragraph()),
+            )
+            .child(hint(tr::settings::message_spacing_hint(), cx))
+            .child(toggle(
+                "settings-name-colors",
+                tr::settings::name_colors(),
+                tr::settings::name_colors_hint(),
+                name_colors,
+                move |checked, _, cx| {
+                    let _ = colors_view.update(cx, |settings: &mut Settings, cx| {
+                        settings.set_device(&NAME_COLORS, &checked, cx)
+                    });
+                },
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn account_toggle(
+        &self,
+        id: &'static str,
+        heading: String,
+        preference: &'static AccountPreference<bool>,
+        label: String,
+        detail: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = self.sync.preferences().account(preference);
+        let view = cx.entity().downgrade();
+        section(id, heading, cx)
+            .child(toggle(
+                id,
+                label,
+                detail,
+                on,
+                move |checked, window, cx| {
+                    let _ = view.update(cx, |settings: &mut Settings, cx| {
+                        settings.set_account(preference, &checked, window, cx)
+                    });
+                },
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn blocked(&self, cx: &mut Context<Self>) -> AnyElement {
+        let count = self.sync.store().blocked_users().len();
+        let sync = self.sync.clone();
+        section("settings-blocked", tr::blocking::blocked_users(), cx)
+            .child(hint(tr::blocking::blocked_users_hint(), cx))
+            .when(count == 0, |section| {
+                section.child(hint(tr::blocking::none_blocked(), cx))
+            })
+            .when(count > 0, |section| {
+                section.child(
+                    h_flex().child(
+                        Button::new("settings-show-blocked")
+                            .outline()
+                            .icon(Icon::Prohibit)
+                            .label(tr::blocking::show_blocked(count))
+                            .on_click(move |_, window, cx| open_blocked(&sync, window, cx)),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+impl Render for Settings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let account = self.account(cx);
+        let notifications = self.notifications(cx);
+        let language = self.language(cx);
+        let appearance = self.appearance(cx);
+        let messages = self.account_toggle(
+            "settings-emoticons",
+            tr::settings::messages(),
+            &EMOTICON_EMOJI,
+            tr::settings::emoticon_emoji(),
+            tr::settings::emoticon_emoji_hint(),
+            cx,
+        );
+        let privacy = self.account_toggle(
+            "settings-typing-notices",
+            tr::settings::privacy(),
+            &TYPING_NOTICES,
+            tr::settings::typing_notices(),
+            tr::settings::typing_notices_hint(),
+            cx,
+        );
+        let blocked = self.blocked(cx);
+        let sync = self.sync.clone();
+        // The sections scroll and the foot stays in view, within the window's height less the
+        // dialog's margins and title.
+        let room = (window.viewport_size().height - px(260.)).max(px(240.));
+        v_flex()
+            .gap_3()
+            .child(
+                v_flex()
+                    .id("settings")
+                    .role(Role::ScrollView)
+                    .gap_3()
+                    .max_h(room)
+                    .overflow_y_scroll()
+                    .child(account)
+                    .child(notifications)
+                    .child(language)
+                    .child(appearance)
+                    .child(messages)
+                    .child(privacy)
+                    .child(blocked)
+                    .test_support(),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_between()
+                    .child(
+                        Button::new("settings-about")
+                            .ghost()
+                            .icon(Icon::Info)
+                            .label(tr::about::heading())
+                            .on_click(move |_, window, cx| open_about(&sync, window, cx)),
+                    )
+                    .child(
+                        Button::new("sign-out")
+                            .danger()
+                            .icon(Icon::SignOut)
+                            .label(tr::sign_out())
+                            .on_click(
+                                cx.listener(|settings, _, window, cx| {
+                                    settings.sign_out(window, cx)
+                                }),
+                            ),
+                    ),
+            )
+    }
+}
+
+/// Everyone the caller has blocked, each with a way to lift the block, in a dialog of its own
+/// (`BlockedUsersDialog`): found by their name or handle, and drawn only as far as the list is
+/// scrolled, so the thousands the deployment allows open as quickly as a few.
+fn open_blocked(sync: &Sync, window: &mut Window, cx: &mut App) {
+    let list = cx.new(|cx| BlockedUsers::new(sync.clone(), window, cx));
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog
+            .w(px(440.))
+            .title(tr::blocking::blocked_users())
+            .child(list.clone())
+    });
+}
+
+/// A row's height: its picture, name, and button on one line.
+const ROW_HEIGHT: Pixels = px(44.);
+
+struct BlockedUsers {
+    sync: Sync,
+    query: Entity<InputState>,
+    /// Unblocks on their way, and why the last for each person failed.
+    pending: std::collections::HashSet<UserId>,
+    errors: std::collections::HashMap<UserId, String>,
+    scroll: UniformListScrollHandle,
+    _query: Subscription,
+}
+
+impl BlockedUsers {
+    fn new(sync: Sync, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let query = cx.new(|cx| InputState::new(window, cx));
+        let watch = cx.subscribe_in(&query, window, |_, _, _: &InputEvent, _, cx| cx.notify());
+        BlockedUsers {
+            sync,
+            query,
+            pending: Default::default(),
+            errors: Default::default(),
+            scroll: UniformListScrollHandle::new(),
+            _query: watch,
+        }
+    }
+
+    /// Those blocked whose name or handle the search finds. Their records come with the blocks
+    /// as the sync starts.
+    fn shown(&self, cx: &App) -> Vec<UserId> {
+        let query = self.query.read(cx).value().trim().to_owned();
+        let store = self.sync.store();
+        store
+            .blocked_users()
+            .into_iter()
+            .filter(|user| {
+                query.is_empty() || store.user(*user).is_some_and(|held| finds(held, &query))
+            })
+            .collect()
+    }
+
+    fn unblock(&mut self, user: UserId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.pending.insert(user) {
+            return;
+        }
+        self.errors.remove(&user);
+        let sync = self.sync.clone();
+        cx.spawn_in(window, async move |list, cx| {
+            let answer = sync.set_blocked(user, false).await;
+            let _ = list.update(cx, |list, cx| {
+                list.pending.remove(&user);
+                if let Err(error) = answer {
+                    list.errors
+                        .insert(user, failure_text(&error, list.sync.client().base_url()));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn row(&self, at: usize, user: UserId, cx: &mut Context<Self>) -> AnyElement {
+        let store = self.sync.store();
+        let held = store.user(user).cloned();
+        drop(store);
+        if held.is_none() {
+            self.sync.ensure_user(user);
+        }
+        let name = held
+            .as_ref()
+            .map_or_else(tr::unknown_user, |held| shown_name(held).to_owned());
+        let icon = held.as_ref().and_then(|held| held.icon);
+        let error = self.errors.get(&user).cloned();
+        h_flex()
+            .id(("blocked-user", at))
+            .role(Role::ListItem)
+            .aria_label(name.clone())
+            .w_full()
+            .h(ROW_HEIGHT)
+            .gap_2()
+            .px_1()
+            .items_center()
+            .child(avatar(&name, icon, AvatarSize::Xs, &self.sync, cx))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().truncate().child(name.clone()))
+                    .children(error.map(|error| {
+                        div()
+                            .text_xs()
+                            .text_color(cx.tokens().danger)
+                            .truncate()
+                            .child(error)
+                    })),
+            )
+            .child(
+                Button::new(("unblock", at))
+                    .outline()
+                    .small()
+                    .label(tr::blocking::unblock())
+                    .disabled(self.pending.contains(&user))
+                    .on_click(
+                        cx.listener(move |list, _, window, cx| list.unblock(user, window, cx)),
+                    ),
+            )
+            .test_support()
+            .into_any_element()
+    }
+}
+
+impl Render for BlockedUsers {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let any = !self.sync.store().blocked_users().is_empty();
+        let shown = Rc::new(self.shown(cx));
+        let rows = shown.clone();
+        let list = uniform_list(
+            "blocked-users-list",
+            shown.len(),
+            cx.processor(move |list, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|at| rows.get(at).map(|user| list.row(at, *user, cx)))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .h(ROW_HEIGHT * 8.);
+        v_flex()
+            .gap_3()
+            .child(hint(tr::blocking::blocked_users_hint(), cx))
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(tr::blocking::search()),
+                    )
+                    .child(Input::new(&self.query).aria_label(tr::blocking::search())),
+            )
+            .map(|column| {
+                if !any {
+                    column.child(hint(tr::blocking::none_blocked(), cx))
+                } else if shown.is_empty() {
+                    column.child(hint(tr::blocking::none_match(), cx))
+                } else {
+                    column.child(
+                        div()
+                            .id("blocked-users")
+                            .role(Role::List)
+                            .aria_label(tr::blocking::blocked_users())
+                            .child(list),
+                    )
+                }
+            })
+    }
+}
+
+/// About Aspen (`AboutDialog`): the deployment the caller is on, the versions of this app, the
+/// server, and the protocol each speaks, and the caller's rights under the licence.
+fn open_about(sync: &Sync, window: &mut Window, cx: &mut App) {
+    let about = cx.new(|cx| About::new(sync.clone(), window, cx));
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog
+            .w(px(480.))
+            .title(tr::about::heading())
+            .child(about.clone())
+    });
+}
+
+struct About {
+    sync: Sync,
+    deployment: Option<String>,
+    /// What the server says it runs and speaks; `Some(Err)` when it could not be asked.
+    server: Option<Result<(String, Protocol), String>>,
+    _reads: Task<()>,
+}
+
+impl About {
+    fn new(sync: Sync, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let client = sync.client().clone();
+        let reads = cx.spawn_in(window, async move |about, cx| {
+            let profile = client.deployment_profile().await.ok();
+            let methods = client
+                .call(aspen_client_api::operations::auth_methods(
+                    &aspen_client_api::operations::AuthMethodsHeaders::default(),
+                ))
+                .await;
+            let _ = about.update(cx, |about, cx| {
+                let origin = about.sync.client().base_url().to_owned();
+                about.deployment = Some(
+                    profile
+                        .and_then(|profile| profile.display_name)
+                        .unwrap_or(origin.clone()),
+                );
+                about.server = Some(
+                    methods
+                        .map(|methods| {
+                            (
+                                format!("{} {}", methods.software.name, methods.software.version),
+                                methods.protocol,
+                            )
+                        })
+                        .map_err(|error| failure_text(&error, &origin)),
+                );
+                cx.notify();
+            });
+        });
+        About {
+            sync,
+            deployment: None,
+            server: None,
+            _reads: reads,
+        }
+    }
+}
+
+impl Render for About {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = cx.tokens();
+        let row = |label: String, value: String| {
+            h_flex()
+                .gap_3()
+                .justify_between()
+                .text_sm()
+                .child(div().text_color(tokens.ink_muted).child(label))
+                .child(div().text_right().child(value))
+        };
+        let ours = Protocol::ours();
+        let (server, protocol) = match &self.server {
+            None => (tr::loading(), tr::loading()),
+            Some(Err(_)) => (tr::about::server_unknown(), tr::about::server_unknown()),
+            Some(Ok((software, theirs))) => (
+                software.clone(),
+                tr::about::protocol_versions(protocol_range(&ours), protocol_range(theirs)),
+            ),
+        };
+        v_flex()
+            .gap_4()
+            .children(
+                self.deployment
+                    .clone()
+                    .map(|deployment| div().child(tr::about::on_deployment(deployment))),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tr::about::versions()),
+                    )
+                    .child(row(tr::about::app(), env!("CARGO_PKG_VERSION").to_owned()))
+                    .child(row(tr::about::server(), server))
+                    .child(row(tr::about::protocol(), protocol)),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tr::about::your_rights()),
+                    )
+                    .child(div().text_sm().child(tr::about::your_rights_summary()))
+                    .child(
+                        h_flex().gap_2().child(
+                            Button::new("about-license")
+                                .link()
+                                .label(tr::about::read_license())
+                                .on_click(|_, _, cx| {
+                                    cx.open_url("https://www.mozilla.org/en-US/MPL/2.0/")
+                                }),
+                        ),
+                    ),
+            )
+    }
+}

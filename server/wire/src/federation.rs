@@ -156,6 +156,7 @@ impl JsonSchema for Domain {
 }
 
 /// How a deployment came to be known.
+#[crate::open]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(
@@ -271,6 +272,7 @@ pub enum ListKind {
 /// it allows or blocks. Only the lists the gates put in force are read; the others keep
 /// their entries, so switching a gate from an allow list to a block list never turns the
 /// deployments allowed into ones blocked.
+#[crate::open]
 #[derive(
     Debug,
     Clone,
@@ -314,6 +316,8 @@ crate::text_sql_traits!(FederationList);
 impl FederationList {
     pub const ALL: &'static [Self] = <Self as strum::VariantArray>::VARIANTS;
 
+    /// Not in a client build (`unknown_values`), where a list it does not know has no parts.
+    #[cfg(not(feature = "unknown_values"))]
     pub fn parts(self) -> (Subject, ListDirection, ListKind) {
         use ListDirection as D;
         use ListKind as K;
@@ -334,6 +338,7 @@ impl FederationList {
         }
     }
 
+    #[cfg(not(feature = "unknown_values"))]
     pub fn of(subject: Subject, direction: ListDirection, kind: ListKind) -> Self {
         *Self::ALL
             .iter()

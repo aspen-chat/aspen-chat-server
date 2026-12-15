@@ -73,6 +73,7 @@ impl DeploymentPermissions {
 }
 
 /// Something a deployment role may allow.
+#[crate::open(keep_names)]
 #[derive(
     Debug,
     Clone,
@@ -129,6 +130,9 @@ impl DeploymentPermission {
             Self::SendNewsletters => DeploymentPermissions::SEND_NEWSLETTERS,
             Self::ViewJobs => DeploymentPermissions::VIEW_JOBS,
             Self::ManageIdentityProviders => DeploymentPermissions::MANAGE_IDENTITY_PROVIDERS,
+            // No bit this build knows: a client keeps the name beside the bits, to send back.
+            #[cfg(feature = "unknown_values")]
+            Self::Unrecognized(_) => DeploymentPermissions::empty(),
         }
     }
 
@@ -159,6 +163,9 @@ impl DeploymentPermission {
             Self::SendNewsletters => t!("deploymentSendNewsletters"),
             Self::ViewJobs => t!("deploymentViewJobs"),
             Self::ManageIdentityProviders => t!("deploymentManageIdentityProviders"),
+            // Its name, the one thing known of it.
+            #[cfg(feature = "unknown_values")]
+            Self::Unrecognized(name) => name.as_str().to_owned().into(),
         }
     }
 }

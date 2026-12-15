@@ -22,6 +22,7 @@ mod manage;
 mod moderation;
 mod on_demand;
 mod preferences;
+mod profile;
 mod reads;
 mod shown;
 mod sidebar;
@@ -30,7 +31,7 @@ mod uploads;
 pub use actions::Edited;
 pub use composing::{MEMBER_SEARCH_PAGE, can_send_held_again};
 pub use conversations::{Echoed, REACTORS_PAGE};
-pub use kept::{Load, MessagePage, SAVED_PAGE};
+pub use kept::{Load, MessagePage, PollMade, SAVED_PAGE, VOTERS_PAGE};
 pub use live::{
     PRESENCE_POLL, PRESENCE_READ_MS, PresenceWatch, TYPING_EXPIRY_MS, TYPING_REFRESH_MS, Viewing,
     WATCH_ACK_TIMEOUT_MS,
@@ -212,6 +213,8 @@ struct State {
     reread_wanted: bool,
     reload_attempt: u32,
     reload: Option<Abort>,
+    /// Reading again what a block changed, waiting to try once more after a read failed.
+    block_reread: Option<Abort>,
     stream_task: Option<Abort>,
     /// Each channel's read of its window on its way, by the number that tells it from the next.
     window_loads: HashMap<ChannelId, (u64, Load)>,
@@ -286,6 +289,7 @@ impl Default for State {
             reread_wanted: false,
             reload_attempt: 0,
             reload: None,
+            block_reread: None,
             stream_task: None,
             window_loads: HashMap::new(),
             latest_loads: HashMap::new(),
@@ -819,13 +823,7 @@ impl Sync {
     /// spread as a reconnect's is, and is at least what the deployment's `Retry-After` asked.
     /// Anything else waits for the person to try again.
     fn retry_later(&self, error: &Error) {
-        let status = match error {
-            Error::Unreachable { .. } => 0,
-            Error::Problem(problem) => problem.status,
-            Error::Status(status) => *status,
-            Error::PuzzleRefused { .. } | Error::Malformed { .. } => return,
-        };
-        if !(status == 0 || status == 408 || status == 429 || status >= 500) {
+        if !error.passes() {
             return;
         }
         let attempt = {
@@ -923,16 +921,16 @@ impl Sync {
     }
 
     fn on_ready(&self, ready: Ready) {
-        self.0
-            .client
-            .clock()
-            .note(Some(&ready.server_time.to_rfc3339()), ready.received_at_ms);
+        self.0.client.clock().note(
+            ready.server_time.map(|time| time.to_rfc3339()).as_deref(),
+            ready.received_at_ms,
+        );
         // What ends by the server's clock waited for it, or was timed by it as it stood.
         self.schedule_mute_end();
         self.schedule_chosen_presence_end();
         let build_changed = {
             let mut state = self.0.state.borrow_mut();
-            state.catching_up = true;
+            state.catching_up = ready.catch_up_follows;
             let changed = state.web_client_build != ready.web_client_build;
             state.web_client_build = ready.web_client_build.clone();
             // A new connection is attended and active only once it says so again.

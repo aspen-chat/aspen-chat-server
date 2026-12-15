@@ -31,6 +31,8 @@ impl KindActions {
             | MessageKind::MissedCall
             | MessageKind::MemberJoined
             | MessageKind::CommunityGrew => (false, false),
+            // A kind this build cannot read allows nothing, as in the TypeScript client.
+            MessageKind::Unrecognized => (false, false),
         };
         KindActions {
             threadable,

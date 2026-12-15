@@ -3,7 +3,7 @@
 use aspen_client_api::DeploymentProfile;
 use aspen_client_core::net::{
     Client, ClientOptions, SERVER_URL_KEY, SESSION_KEY, SessionStore, SessionVault, Storage,
-    StorageDeviceCredentialStore, StorageSessionStore,
+    StorageClockOffsetStore, StorageDeviceCredentialStore, StorageSessionStore,
 };
 use aspen_client_core::signed_out::{StartingServer, starting_server};
 use aspen_client_io::Io;
@@ -100,9 +100,39 @@ impl Saved {
             transport: Rc::new(self.io.clone()),
             runtime: Rc::new(self.io.clone()),
             sessions: self.sessions(),
-            clock: None,
+            clock: Some(Box::new(StorageClockOffsetStore::new(
+                self.storage.clone(),
+                &url,
+            ))),
             solver: self.io.solver(),
         })
         .expect("a normalized address is one the client takes")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Saved;
+    use aspen_client_core::net::{MemoryStorage, Storage};
+    use aspen_client_io::Io;
+    use std::rc::Rc;
+
+    #[test]
+    fn a_client_starts_from_the_clock_offset_its_deployment_last_saved() {
+        let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::default());
+        storage.set("aspen.clock.127.0.0.1:19420", "-90000");
+        let saved = Saved::new(Io::new().unwrap(), storage.clone(), None, None);
+        let client = saved.client("http://127.0.0.1:19420".into());
+        assert!(client.clock().restored());
+        assert_eq!(client.clock().offset_ms(), -90_000);
+        client
+            .clock()
+            .note(Some("2027-01-15T08:00:00Z"), 1_800_000_060_000);
+        assert_eq!(
+            storage.get("aspen.clock.127.0.0.1:19420").as_deref(),
+            Some("-60000")
+        );
+        let other = saved.client("http://127.0.0.1:19421".into());
+        assert!(!other.clock().restored());
     }
 }

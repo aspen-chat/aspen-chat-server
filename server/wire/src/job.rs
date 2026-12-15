@@ -7,6 +7,7 @@ use utoipa::ToSchema;
 
 /// How soon a job must be done. Classes are taken in this order, each always keeping one place
 /// to run in, so later classes are never starved by earlier ones.
+#[crate::open]
 #[derive(
     Debug,
     Clone,
@@ -49,6 +50,9 @@ impl JobClass {
             Self::Normal => 2,
             Self::Bulk => 3,
             Self::Maintenance => 4,
+            // As `of_rank` takes a rank it does not know: the least pressing.
+            #[cfg(feature = "unknown_values")]
+            Self::Unrecognized => 4,
         }
     }
 

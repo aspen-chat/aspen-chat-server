@@ -9,7 +9,7 @@ use crate::icons::Icon;
 use crate::replies::person_name;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::identity::shown_name;
+use aspen_client_core::identity::{name_shown, shown_name};
 use aspen_client_core::store::Missing;
 use aspen_client_core::sync::Sync;
 use aspen_wire::message_enum::Message;
@@ -165,10 +165,7 @@ fn snapshot(
     sync: &Sync,
     cx: &App,
 ) -> AnyElement {
-    let shown = profile
-        .display_name
-        .clone()
-        .unwrap_or_else(|| profile.name.clone());
+    let shown = name_shown(profile.display_name.as_deref(), &profile.name).to_owned();
     let picture = avatar(&shown, profile.icon, AvatarSize::Lg, sync, cx);
     let tokens = cx.tokens();
     let marked = |aspect: ProfileAspect, part: Div| {

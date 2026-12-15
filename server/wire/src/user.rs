@@ -16,6 +16,7 @@ pub struct CustomStatus {
     pub emoji: Option<String>,
 }
 
+#[crate::open]
 #[derive(
     Debug,
     Clone,
@@ -52,6 +53,7 @@ pub struct UserStatusRecord {
 
 /// What a user may choose to show of their presence in place of what their connections say.
 // See `app::presence_override`.
+#[crate::open]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, ToSchema, schemars::JsonSchema,
 )]
@@ -80,6 +82,8 @@ impl From<PresenceOverride> for UserOnlineStatus {
             PresenceOverride::Invisible => UserOnlineStatus::Invisible,
             PresenceOverride::Away => UserOnlineStatus::Away,
             PresenceOverride::DoNotDisturb => UserOnlineStatus::DoNotDisturb,
+            #[cfg(feature = "unknown_values")]
+            PresenceOverride::Unrecognized => UserOnlineStatus::Unrecognized,
         }
     }
 }

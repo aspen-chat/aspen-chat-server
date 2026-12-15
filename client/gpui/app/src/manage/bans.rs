@@ -540,7 +540,7 @@ impl BulkBanDialog {
         let back = Button::new("bulk-ban-back")
             .ghost()
             .small()
-            .icon(Icon::ArrowLeft)
+            .icon(Icon::ArrowLeft.along_text())
             .accessibility_label(tr::back())
             .on_click(cx.listener(|dialog, _, _, cx| {
                 dialog.step = Step::Window;
@@ -683,6 +683,8 @@ impl BulkBanDialog {
             BulkBanStatus::Done => (tr::bulk_ban::status::done(), true, false),
             BulkBanStatus::Stopped => (tr::bulk_ban::status::stopped(), true, true),
             BulkBanStatus::Failed => (tr::bulk_ban::status::failed(), true, true),
+            // As the TypeScript client reads one it cannot name: ended, and unsaid.
+            BulkBanStatus::Unrecognized => (String::new(), true, false),
         };
         v_flex()
             .gap_3()

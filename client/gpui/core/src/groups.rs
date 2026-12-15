@@ -17,8 +17,28 @@
 //! nothing between, and a message that began a group still begins one. Only messages not yet
 //! decided are decided by the rules.
 
+use aspen_wire::message::MessageKind;
 use aspen_wire::{MessageId, UserId};
 use std::collections::{HashMap, HashSet};
+
+/// Whether a message of `kind` is drawn with its header always, in a group of its own: only
+/// what people write (`standard` and `poll`) runs on from the message before. A notice stands
+/// alone, as does a command's answer, a warning, and an echo, which names the thread it came from.
+pub fn stands_alone(kind: MessageKind) -> bool {
+    match kind {
+        MessageKind::Standard | MessageKind::Poll => false,
+        MessageKind::PollClosed
+        | MessageKind::Command
+        | MessageKind::ThreadEcho
+        | MessageKind::Call
+        | MessageKind::MissedCall
+        | MessageKind::MemberJoined
+        | MessageKind::CommunityGrew
+        | MessageKind::Warning => true,
+        // A kind a newer deployment added may be a notice, so it is not run on from another.
+        MessageKind::Unrecognized => true,
+    }
+}
 
 /// The longest a group spans, from its first message to its last.
 pub const GROUP_SPAN_MS: i64 = 30 * 60 * 1000;
@@ -278,6 +298,24 @@ mod tests {
         let mut b = message("b", "ann", 0);
         b.at = late + 10 * MINUTE;
         assert!(grouped(&[a, b], 0.0).is_empty());
+    }
+
+    #[test]
+    fn only_what_people_write_runs_on() {
+        assert!(!stands_alone(MessageKind::Standard));
+        assert!(!stands_alone(MessageKind::Poll));
+        for kind in [
+            MessageKind::PollClosed,
+            MessageKind::Command,
+            MessageKind::ThreadEcho,
+            MessageKind::Call,
+            MessageKind::MissedCall,
+            MessageKind::MemberJoined,
+            MessageKind::CommunityGrew,
+            MessageKind::Warning,
+        ] {
+            assert!(stands_alone(kind), "{kind:?}");
+        }
     }
 
     #[test]

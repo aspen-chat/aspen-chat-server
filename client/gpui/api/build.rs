@@ -7,7 +7,10 @@
 //!   are used as they are, so a record is one type on both sides of the wire;
 //! - every operation becomes a function taking its path parameters, a query struct, and its body,
 //!   and returning a [`Call`] typed by what it answers, so a server change to an endpoint fails
-//!   to compile here.
+//!   to compile here;
+//! - every enum typify writes for a string schema reads a value it does not know as
+//!   `Unrecognized`, as `aspen_wire`'s `#[open]` enums do in this client (`unknown_values`), and a
+//!   test made here from both schema documents holds every string enum they name to it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -21,8 +24,10 @@ fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let root = manifest.join("../../..");
     let openapi_path = root.join("openapi.yaml");
+    let events_path = root.join("event_schema.json");
     let wire_src = root.join("server/wire/src");
     println!("cargo::rerun-if-changed={}", openapi_path.display());
+    println!("cargo::rerun-if-changed={}", events_path.display());
     println!("cargo::rerun-if-changed={}", wire_src.display());
     let text = std::fs::read_to_string(&openapi_path).unwrap_or_else(|e| {
         panic!(
@@ -46,6 +51,12 @@ fn main() {
 
     let types = generate_types(schemas, &replaced);
     let operations = generate_operations(&document, schemas);
+    let events: Value = serde_json::from_str(
+        &std::fs::read_to_string(&events_path)
+            .unwrap_or_else(|e| panic!("{}: {e}", events_path.display())),
+    )
+    .expect("event_schema.json is JSON");
+    let open_enums = open_enum_test(schemas, &events, &replaced, &wire);
     let replaced_names: Vec<&String> = replaced.keys().collect();
     let replaced_paths: Vec<syn::Path> = replaced
         .values()
@@ -62,6 +73,7 @@ fn main() {
             use super::*;
             #operations
         }
+        #open_enums
     };
     let file: syn::File = syn::parse2(file).expect("generated code parses");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("api.rs");
@@ -183,7 +195,140 @@ fn generate_types(
         .expect("typify writes the component schemas");
     let mut file: syn::File = syn::parse2(types).expect("typify's code parses");
     syn::visit_mut::VisitMut::visit_file_mut(&mut AbsentLists, &mut file);
+    open_string_enums(&mut file);
     quote!(#file)
+}
+
+/// Gives each enum typify writes for a string schema (every variant a unit) the `Unrecognized`
+/// variant `aspen_wire`'s `#[open]` gives its own, and takes its `Display` away, as
+/// `wire_name_traits!` has none in this client: an unrecognized value has no name, so the client
+/// shows each value in words of its own and cannot show one by its wire name by mistake.
+fn open_string_enums(file: &mut syn::File) {
+    let mut opened = BTreeSet::new();
+    for item in &mut file.items {
+        let syn::Item::Enum(item) = item else {
+            continue;
+        };
+        if item.variants.is_empty()
+            || !item
+                .variants
+                .iter()
+                .all(|variant| matches!(variant.fields, syn::Fields::Unit))
+        {
+            continue;
+        }
+        assert!(
+            item.variants
+                .iter()
+                .all(|variant| variant.ident != "Unrecognized"),
+            "{} already has a variant named Unrecognized",
+            item.ident
+        );
+        item.variants.push(syn::parse_quote! {
+            /// A value this build does not know, from a newer deployment. It is never written.
+            #[serde(other, skip_serializing)]
+            Unrecognized
+        });
+        opened.insert(item.ident.clone());
+    }
+    file.items.retain(|item| {
+        let syn::Item::Impl(implementation) = item else {
+            return true;
+        };
+        let displays = implementation
+            .trait_
+            .as_ref()
+            .is_some_and(|(_, path, _)| path.segments.last().is_some_and(|last| last.ident == "Display"));
+        let of_opened = matches!(
+            &*implementation.self_ty,
+            syn::Type::Path(path) if path.path.get_ident().is_some_and(|ident| opened.contains(ident))
+        );
+        !(displays && of_opened)
+    });
+}
+
+/// Whether a schema is a string enum: `enum` of strings, or a `oneOf` of such and of `const`
+/// strings, as utoipa and schemars write an enum whose variants are documented.
+fn is_string_enum(schema: &Value) -> bool {
+    let strings = |schema: &Value| {
+        schema
+            .get("enum")
+            .and_then(Value::as_array)
+            .is_some_and(|values| !values.is_empty() && values.iter().all(Value::is_string))
+            || schema.get("const").is_some_and(Value::is_string)
+    };
+    strings(schema)
+        || schema
+            .get("oneOf")
+            .and_then(Value::as_array)
+            .is_some_and(|options| !options.is_empty() && options.iter().all(strings))
+}
+
+/// A test holding every string enum the two schema documents name, in `openapi.yaml`'s
+/// components and `event_schema.json`'s definitions, to read a value no deployment sends as its
+/// type's unrecognized value: refused by none, and never written back as something else. The
+/// enums are found in the documents, so one the server adds is held without a list to extend.
+fn open_enum_test(
+    schemas: &serde_json::Map<String, Value>,
+    events: &Value,
+    replaced: &BTreeMap<String, String>,
+    wire: &BTreeMap<String, String>,
+) -> TokenStream {
+    let definitions = events
+        .get("$defs")
+        .or_else(|| events.get("definitions"))
+        .and_then(Value::as_object)
+        .expect("event_schema.json has definitions");
+    let mut found: BTreeMap<String, String> = BTreeMap::new();
+    for (name, schema) in schemas.iter().chain(definitions) {
+        if !is_string_enum(schema) {
+            continue;
+        }
+        let path = if schemas.contains_key(name) {
+            replaced
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| format!("crate::{}", type_name(name)))
+        } else {
+            wire.get(name).cloned().unwrap_or_else(|| {
+                panic!("event_schema.json's {name} is no type aspen_wire defines")
+            })
+        };
+        found.insert(name.clone(), path);
+    }
+    assert!(
+        found.contains_key("ChannelType") && found.contains_key("ProblemCode"),
+        "the walk found none of the string enums it is known to have: {found:?}"
+    );
+    let names: Vec<&String> = found.keys().collect();
+    let paths: Vec<syn::Path> = found
+        .values()
+        .map(|path| syn::parse_str(path).expect("a type path parses"))
+        .collect();
+    quote! {
+        #[cfg(test)]
+        mod open_enums {
+            fn reads<T: ::serde::de::DeserializeOwned + ::serde::Serialize>() -> bool {
+                let value = ::serde_json::json!("aValueNoDeploymentSends");
+                ::serde_json::from_value::<T>(value.clone()).is_ok_and(|read| {
+                    ::serde_json::to_value(&read).map_or(true, |written| written == value)
+                })
+            }
+
+            #[test]
+            fn every_string_enum_the_schemas_name_reads_a_value_it_does_not_know() {
+                let refused: ::std::vec::Vec<&str> = [#((#names, reads::<#paths>())),*]
+                    .into_iter()
+                    .filter(|(_, read)| !read)
+                    .map(|(name, _)| name)
+                    .collect();
+                assert!(
+                    refused.is_empty(),
+                    "refused or rewrote a value it does not know: {refused:?}"
+                );
+            }
+        }
+    }
 }
 
 /// Gives each optional list its absence back. Typify writes a property that is not required and

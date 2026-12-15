@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// Something on a profile a report may find objectionable.
+#[crate::open]
 #[derive(
     Debug,
     Clone,
@@ -106,6 +107,7 @@ pub struct NicknameSnapshot {
 
 /// The categories every deployment has, in the order they are offered; Other comes last,
 /// after the deployment's own.
+#[crate::open]
 #[derive(
     Debug,
     Clone,
@@ -152,6 +154,9 @@ impl BuiltinCategory {
             Self::IllegalContent => t!("reportCategoryIllegalContent"),
             Self::Impersonation => t!("reportCategoryImpersonation"),
             Self::Other => t!("reportCategoryOther"),
+            // A category this build does not know reads as the one for everything else.
+            #[cfg(feature = "unknown_values")]
+            Self::Unrecognized => t!("reportCategoryOther"),
         }
     }
 
@@ -165,6 +170,8 @@ impl BuiltinCategory {
             Self::IllegalContent => t!("reportCategoryIllegalContentDescription"),
             Self::Impersonation => t!("reportCategoryImpersonationDescription"),
             Self::Other => t!("reportCategoryOtherDescription"),
+            #[cfg(feature = "unknown_values")]
+            Self::Unrecognized => t!("reportCategoryOtherDescription"),
         }
     }
 

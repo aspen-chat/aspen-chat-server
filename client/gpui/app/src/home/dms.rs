@@ -5,8 +5,8 @@
 //! ways to add people and to leave.
 //!
 //! A DM's row is marked as a channel's is, and its menu offers marking it unread and copying its
-//! link, and blocking or unblocking the other person of a one-to-one DM or leaving a group. This
-//! client has no profile cards, so the row's menu is where a block is made.
+//! link, and blocking or unblocking the other person of a one-to-one DM or leaving a group. Each
+//! name over a DM open shows that person's profile card.
 
 use super::Home;
 use super::marks::{mention_badge, mute_bell, unread_dot};
@@ -17,6 +17,7 @@ use crate::blocking::{confirm_block, set_blocked};
 use crate::failure::say_failure;
 use crate::icons::Icon;
 use crate::people_picker::{self, Choosing};
+use crate::profile_card::{self, Place};
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::channel_list::{ChannelRow, PlaceMarks, RailMarks, dm_row, place_label};
 use aspen_client_core::dms::{dm_title_of, other_recipients};
@@ -540,10 +541,55 @@ impl Home {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let tokens = cx.tokens();
-        let (title, group) = {
+        let (title, group, people) = {
             let store = self.sync.store();
             let dm = store.channel(channel).filter(|dm| is_dm(dm))?;
-            (dm_title_of(&store, dm), dm.ty == ChannelType::GroupDm)
+            let people: Vec<(UserId, Option<String>)> = other_recipients(dm, store.my_user_id())
+                .into_iter()
+                .map(|user| {
+                    (
+                        user,
+                        store.user(user).map(|held| shown_name(held).to_owned()),
+                    )
+                })
+                .collect();
+            (
+                dm_title_of(&store, dm),
+                dm.ty == ChannelType::GroupDm,
+                people,
+            )
+        };
+        let place = Place {
+            community: None,
+            channel: Some(channel),
+        };
+        // The other people's names, in the order they joined, each showing their card
+        // (`PeopleNames`); one not yet held is named as the title names them.
+        let names = if people.is_empty() {
+            div().min_w_0().truncate().child(title.clone())
+        } else {
+            let mut names = div()
+                .flex()
+                .flex_row()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap();
+            for (at, (user, name)) in people.into_iter().enumerate() {
+                if at > 0 {
+                    names = names.child(", ");
+                }
+                names = match name {
+                    Some(name) => names.child(profile_card::name_button(
+                        ("dm-person", at),
+                        &self.sync,
+                        user,
+                        name,
+                        place,
+                    )),
+                    None => names.child(tr::unknown_user()),
+                };
+            }
+            names
         };
         let glyph = if group { Icon::UsersThree } else { Icon::At };
         Some(
@@ -575,7 +621,7 @@ impl Home {
                                 .flex_none()
                                 .text_color(tokens.ink_faint),
                         )
-                        .child(div().min_w_0().truncate().child(title)),
+                        .child(names),
                 )
                 .when(group, |header| {
                     header
