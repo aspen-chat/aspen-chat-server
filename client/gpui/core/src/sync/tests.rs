@@ -2049,4 +2049,5 @@ fn a_plugin_s_events_reach_each_listener_until_it_stops_listening() {
     drop(listening);
 }
 
+mod joining;
 mod uploads;

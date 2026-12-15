@@ -16,6 +16,8 @@ pub(crate) mod rows;
 use crate::conversation::{Conversation, OpenThread};
 use crate::failure::failure_text;
 use crate::foot::foot_height;
+use crate::joining::invite::InviteScreen;
+use crate::joining::{JoinForm, bootstrapped, empty_home};
 use crate::manage::add::Opened;
 use crate::media::{Arrived, Media};
 use crate::navigate::Navigate;
@@ -94,6 +96,10 @@ pub struct Home {
     going: Option<Destination>,
     /// What a link led to that is not there, said in place of a channel.
     missing: Option<Absent>,
+    /// The invite screen a link opened, shown in place of a channel.
+    invite: Option<Entity<InviteScreen>>,
+    /// The join form the home shows while the caller belongs to no community.
+    join: Option<Entity<JoinForm>>,
     /// The message the channel being opened opens around.
     linked: Option<MessageId>,
     /// Keeps the open channel's online count current.
@@ -175,6 +181,8 @@ impl Home {
             navigate,
             going: None,
             missing: None,
+            invite: None,
+            join: None,
             linked: None,
             presence: None,
             rail: RailState::default(),
@@ -213,7 +221,7 @@ impl Home {
     /// the DMs, a DM gone (a group left) leaves none open.
     /// Where a link led stays while it is read, or while it says it is not there.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.going.is_some() || self.missing.is_some() {
+        if self.going.is_some() || self.missing.is_some() || self.invite.is_some() {
             return;
         }
         let (community, channel) = {
@@ -245,7 +253,11 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.community == Some(community) && !self.dms && self.missing.is_none() {
+        if self.community == Some(community)
+            && !self.dms
+            && self.missing.is_none()
+            && self.invite.is_none()
+        {
             return;
         }
         self.dms = false;
@@ -260,7 +272,7 @@ impl Home {
     /// plugins' views.
     fn open(&mut self, channel: Option<ChannelId>, window: &mut Window, cx: &mut Context<Self>) {
         self.going = None;
-        if self.missing.take().is_some() {
+        if self.missing.take().is_some() | self.invite.take().is_some() {
             cx.notify();
         }
         if self.channel == channel {
@@ -418,6 +430,24 @@ impl Home {
     }
 }
 
+impl Home {
+    /// Whether the caller, their first read answered, belongs to no community.
+    fn belongs_nowhere(&self) -> bool {
+        bootstrapped(&self.sync) && self.sync.store().communities().is_empty()
+    }
+
+    /// The empty home's join form, made the first time it shows and kept while it does.
+    fn join_form(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<JoinForm> {
+        if let Some(join) = &self.join {
+            return join.clone();
+        }
+        let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
+        let join = cx.new(|cx| JoinForm::new(sync, navigate, false, window, cx));
+        self.join = Some(join.clone());
+        join
+    }
+}
+
 /// Where `community` opens ([`landing_channel`]).
 fn landing(store: &RecordStore, community: CommunityId) -> Option<ChannelId> {
     let channels = store.channels(community);
@@ -485,11 +515,19 @@ impl Render for Home {
             Some(channel) if self.dms => self.dm_header(channel, window, cx),
             _ => self.channel_header(window, cx),
         };
-        let main = match (&self.conversation, self.missing) {
-            (_, Some(absent)) => self.missing_screen(absent, cx),
-            (Some(conversation), None) => conversation.clone().into_any_element(),
-            (None, None) if self.dms => self.dms_index(cx),
-            (None, None) => div().flex_1().into_any_element(),
+        if !self.belongs_nowhere() {
+            self.join = None;
+        }
+        let main = match (&self.conversation, self.missing, &self.invite) {
+            (_, _, Some(invite)) => invite.clone().into_any_element(),
+            (_, Some(absent), None) => self.missing_screen(absent, cx),
+            (Some(conversation), None, None) => conversation.clone().into_any_element(),
+            (None, None, None) if self.dms => self.dms_index(cx),
+            (None, None, None) if self.belongs_nowhere() => {
+                let join = self.join_form(window, cx);
+                empty_home(&self.sync, &self.navigate, &join, cx)
+            }
+            (None, None, None) => div().flex_1().into_any_element(),
         };
         let width = self.pane.width(&self.sync);
         let edge = self.pane.edge(

@@ -46,12 +46,14 @@ pub fn from_menu(
 }
 
 /// An alert under a form, saying why its last try failed.
-fn failed(id: &'static str, error: Option<String>, cx: &App) -> Option<AnyElement> {
+pub(crate) fn failed(id: &'static str, error: Option<String>, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     error.map(|error| {
         div()
             .id(id)
+            .test_support()
             .role(Role::Alert)
+            .aria_label(error.clone())
             .text_sm()
             .text_color(theme.danger)
             .child(error)
@@ -60,7 +62,7 @@ fn failed(id: &'static str, error: Option<String>, cx: &App) -> Option<AnyElemen
 }
 
 /// A field's label over it.
-fn labelled(label: SharedString, field: impl IntoElement) -> Div {
+pub(crate) fn labelled(label: SharedString, field: impl IntoElement) -> Div {
     v_flex()
         .gap_1()
         .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
@@ -68,7 +70,7 @@ fn labelled(label: SharedString, field: impl IntoElement) -> Div {
 }
 
 /// A muted line of help.
-fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
+pub(crate) fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_sm()
         .text_color(cx.theme().muted_foreground)

@@ -2,9 +2,10 @@
 //! `spec/reply_preview_vectors.json`, and `spec/emoji_completion_vectors.json`'s `queryAt`,
 //! which the TypeScript client runs too (`markupVectors.test.ts`, `maskSpoilers.test.ts`,
 //! `replyPreview.test.ts`, `emojiCompletionVectors.test.ts`), so the two read every message
-//! alike. Each file's `description` says what its cases hold.
+//! alike, and `spec/markup/pasted_invites.json`, which `inviteCode.test.ts` runs, so the two
+//! read a pasted invite alike. Each file's `description` says what its cases hold.
 
-use aspen_client_markup::links::{SelfLinkTarget, SelfRoute};
+use aspen_client_markup::links::{SelfLinkTarget, SelfRoute, pasted_invite};
 use aspen_client_markup::reply_preview::{REPLY_PREVIEW_MAX_CHARS, reply_preview};
 use aspen_client_markup::syntax::{Align, Kind, MentionKind, Node};
 use aspen_client_markup::{
@@ -227,6 +228,37 @@ fn links_lead_where_the_vectors_say() {
                 "{}: {href:?}\n  expected {}\n  got      {target}",
                 string(&case["name"]),
                 case["target"]
+            ));
+        }
+    }
+    report(failures, cases.len());
+}
+
+#[test]
+fn pasted_invites_are_read_as_the_vectors_say() {
+    let file = spec("markup/pasted_invites.json");
+    let hosts = |hosts: &Value| -> Vec<String> {
+        hosts
+            .as_array()
+            .expect("a list of hosts")
+            .iter()
+            .map(|host| string(host).to_owned())
+            .collect()
+    };
+    let home = hosts(&file["hosts"]["home"]);
+    let cases = vectors(&file);
+    let mut failures = Vec::new();
+    for case in cases {
+        let input = string(&case["input"]);
+        let own = case.get("home").map(hosts);
+        let read = pasted_invite(input, own.as_deref().unwrap_or(&home))
+            .map(|(code, domain)| json!({"code": code, "domain": domain}))
+            .unwrap_or(Value::Null);
+        if read != case["invite"] {
+            failures.push(format!(
+                "{}: {input:?}\n  expected {}\n  got      {read}",
+                string(&case["name"]),
+                case["invite"]
             ));
         }
     }

@@ -368,10 +368,11 @@ and pressed, `app::navigate::follow` takes it where it leads:
   reduced) until the reader scrolls. A community the caller is not in, a channel they may not see,
   and a DM not theirs are said in place of the channel, as `CommunityScreen` and `ChannelScreen` say
   them.
-- **What this client has no screen for** (an invite, registering, the dashboard, adding a bot,
-  attributions, another deployment, which this client does not sign in to) opens in the system's
-  browser, at the deployment's web client; another deployment's invite opens on that deployment's
-  web client.
+- **An invite of the home** opens its invite screen, and a registration link its community invite's,
+  or home (see Getting into a community).
+- **What this client has no screen for** (the dashboard, adding a bot, attributions, another
+  deployment, which this client does not sign in to) opens in the system's browser, at the
+  deployment's web client; another deployment's invite opens on that deployment's web client.
 - **Any other page or mail address** opens in the system's browser, checked by
   `core::safe_url::message_link_url` first.
 
@@ -392,6 +393,32 @@ or every link of a message gone or refused, is marked `Missing::Link`, shown as 
 
 `app/examples/links.rs` presses each kind of link headlessly against a deployment, and the way to a
 message linked to, and saves a screen of where each leads and of what each link finds.
+
+## Getting into a community
+
+`app/src/joining/` holds what `features/invites` and `features/communities` do in the TypeScript
+client. Someone in no community sees the empty home (`Home.tsx`): why, a button that makes one, and
+the join form. The rail ends in Add a community, a dialog that makes one or joins one
+(`AddCommunityDialog`); signing in at another server, its third choice there, this client does not
+do. The join form reads what is pasted as `parseInvite` does (`markup::links::pasted_invite`, held
+to it by `spec/markup/pasted_invites.json`): a code or a link of the home opens its invite screen,
+and another deployment's invite opens on that deployment's web client.
+
+The invite screen (`InviteScreen`, `joining::invite`) reads the invite with its community
+(`Sync::lookup_invite`), its end judged by the deployment's clock, and waits for the caller's first
+read of what they hold, since whether they are already in the community is the store's to say. It
+offers to join (`Sync::join_community`, which holds the membership and reads the community whole),
+to open a community the caller is in, or says the invite has expired or is unknown. Joining goes to
+the community's landing channel. A registration link opened signed in reads its community invite
+(`Sync::registration_community_invite`) and goes on to that invite's screen, or home. Making a
+community (`Sync::create_community`) holds it and its maker's membership from the answer, as the
+deployment tells of the membership alone, then reads it whole and opens it.
+
+The deployment drops the stream of someone who joins a community no stream of that server reads, and
+the client resumes, so a join is followed by a moment of reconnecting.
+
+`app/examples/joining.rs` drives the empty home, joining with a pasted code, making a community from
+the rail, and an invite expired, revoked, and of a community the reader is in.
 
 ## Forks
 

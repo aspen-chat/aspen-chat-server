@@ -48,7 +48,7 @@ pub fn follow(
 
 /// The invite `code`'s page on the web client of the deployment `domain` (host and port, as a
 /// link names it); `None` where `domain` is anything more than a host and port.
-fn invite_page(domain: &str, code: &str) -> Option<String> {
+pub(crate) fn invite_page(domain: &str, code: &str) -> Option<String> {
     let mut url = Url::parse(&format!("https://{domain}")).ok()?;
     let named = match url.port() {
         Some(port) => format!("{}:{port}", url.host_str()?),

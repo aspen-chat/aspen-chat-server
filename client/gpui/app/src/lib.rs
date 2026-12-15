@@ -18,6 +18,7 @@ mod foot;
 mod gallery;
 mod home;
 pub mod icons;
+mod joining;
 mod layout;
 mod link_cards;
 mod manage;

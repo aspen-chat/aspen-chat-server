@@ -5,6 +5,7 @@
 //! `ChannelScreen`'s missing states).
 
 use super::{Home, landing};
+use crate::joining::invite::InviteScreen;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::route::Destination;
@@ -46,6 +47,7 @@ impl Home {
     ) {
         self.going = None;
         self.missing = None;
+        self.invite = None;
         match destination {
             Destination::Home => {
                 self.dms = false;
@@ -230,26 +232,18 @@ impl Home {
             .into_any_element()
     }
 
-    /// An invite of the home, on its web client until this client has an invite screen.
-    fn open_invite(&mut self, code: String, _: &mut Window, cx: &mut Context<Self>) {
-        self.open_on_web_client(&["invite", &code], None, cx);
+    /// The screen of the home's invite `code`, in place of the channel.
+    fn open_invite(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(None, window, cx);
+        let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
+        self.invite = Some(cx.new(|cx| InviteScreen::new(sync, navigate, code, cx)));
     }
 
-    /// A registration invite, on the home's web client until this client has its screen.
-    fn open_registration(&mut self, code: String, _: &mut Window, cx: &mut Context<Self>) {
-        self.open_on_web_client(&["register"], Some(("invite", &code)), cx);
-    }
-
-    fn open_on_web_client(&self, path: &[&str], query: Option<(&str, &str)>, cx: &App) {
-        let Ok(mut url) = url::Url::parse(self.sync.client().base_url()) else {
-            return;
-        };
-        if let Ok(mut segments) = url.path_segments_mut() {
-            segments.pop_if_empty().extend(path);
-        }
-        if let Some((key, value)) = query {
-            url.query_pairs_mut().append_pair(key, value);
-        }
-        cx.open_url(url.as_str());
+    /// The screen of the community invite the registration invite `code` carries, or home.
+    fn open_registration(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(None, window, cx);
+        let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
+        self.invite =
+            Some(cx.new(|cx| InviteScreen::registration(sync, navigate, code, window, cx)));
     }
 }

@@ -1865,7 +1865,7 @@ fn drop_veil(cx: &App) -> impl IntoElement {
 
 /// The home deployment's address as a link names it: host and port, the port left out where it
 /// is the scheme's own, in lower case (`KnownHosts`).
-fn home_host(base_url: &str) -> Option<String> {
+pub(crate) fn home_host(base_url: &str) -> Option<String> {
     let url = url::Url::parse(base_url).ok()?;
     let host = url.host_str()?.to_lowercase();
     Some(match url.port() {
