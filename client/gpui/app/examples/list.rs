@@ -1,8 +1,9 @@
 //! Drives the message list headlessly against a running deployment: reading a long channel back
 //! a page at a time, what is in view holding still as pages and pictures arrive above it, newer
 //! pages read on scrolling down again, a reply's line jumping to what it answers, the view
-//! keeping its bottom edge as the message box grows, moving through the rows by keyboard, and a
-//! message being edited offering no menu. Saves a screen of each state:
+//! keeping its bottom edge as the message box grows, moving through the rows by keyboard, a
+//! message being edited offering no menu, and the rows following the reader's message text size
+//! and spacing. Saves a screen of each state:
 //! `cargo run -p aspen_gpui --example list -- http://127.0.0.1:19500 <directory>`. The deployment
 //! must allow registration without an invite.
 
@@ -13,9 +14,13 @@
 )]
 mod support;
 
+use aspen_client_api::UserPreferencesPatch;
 use aspen_client_api::operations;
 use aspen_client_api::operations::CreateMessageAnswer;
 use aspen_client_core::i18n::tr;
+use aspen_client_core::preferences::{
+    AccountValue, MESSAGE_SPACING, MESSAGE_TEXT_SIZE, PreferenceStore,
+};
 use aspen_client_io::Io;
 use aspen_wire::MessageId;
 use futures::executor::block_on;
@@ -77,7 +82,13 @@ fn main() {
         if steps == 3 {
             shot(&mut cx, window, &directory, "reading-back");
         }
-        assert!(steps < 400, "the first message never came");
+        if steps == 400 {
+            shot(&mut cx, window, &directory, "stuck");
+            panic!(
+                "the first message never came; at the top {:?}",
+                topmost_in_view(&mut cx, window)
+            );
+        }
     }
     shot(&mut cx, window, &directory, "first-message");
     // The store's window holds 300 at most: the newest went as the oldest came, and the pill
@@ -332,6 +343,96 @@ fn main() {
     })
     .unwrap();
     shot(&mut cx, window, &directory, "editing-no-menu");
+
+    // The reader's message text size and spacing, each written from another device: the rows are
+    // drawn afresh at it, the edit field with them, and the list keeps its place.
+    let me = support::signed_in(&io, &origin, &name);
+    let write = |value: AccountValue| {
+        block_on(me.call(operations::update_preferences(
+            &"@me".to_owned(),
+            &UserPreferencesPatch(PreferenceStore::patch(&[value])),
+        )))
+        .expect("writing a preference");
+    };
+    let height = |cx: &mut HeadlessAppContext, message: MessageId| {
+        cx.update_window(window, |_, window, _| {
+            row_bounds(window, message).map(|row| row.size.height)
+        })
+        .unwrap()
+    };
+    let before = height(&mut cx, history.newest).expect("the newest row is drawn");
+    write(AccountValue::new(&MESSAGE_TEXT_SIZE, &24));
+    awaited(
+        &mut cx,
+        window,
+        &directory,
+        "the newest row at the larger size",
+        |window| row_bounds(window, history.newest).is_some_and(|row| row.size.height > before),
+    );
+    linger(&mut cx, window, Duration::from_millis(300));
+    cx.update_window(window, |_, window, _| {
+        let view = list_bounds(window);
+        let row = row_bounds(window, history.newest).expect("the newest row is drawn");
+        assert!(
+            row.bottom() <= view.bottom() + px(1.) && row.bottom() > view.bottom() - px(48.),
+            "the newest row kept to the foot of the list: {row:?} in {view:?}"
+        );
+    })
+    .unwrap();
+    shot(&mut cx, window, &directory, "text-size-24");
+
+    press(&mut cx, window, "escape");
+    awaited(&mut cx, window, &directory, "the editor closed", |window| {
+        window
+            .try_find_by_label(&tr::edit_message_label())
+            .is_none()
+    });
+    wheel(&mut cx, window, 1200.);
+    linger(&mut cx, window, Duration::from_millis(400));
+    let (held, row) = row_at_top(&mut cx, window).expect("a row at the top of the view");
+    let view = cx
+        .update_window(window, |_, window, _| list_bounds(window))
+        .unwrap();
+    let into_row = (view.top() - row.top()) / row.size.height;
+    write(AccountValue::new(&MESSAGE_SPACING, &1.4));
+    awaited(
+        &mut cx,
+        window,
+        &directory,
+        "the row at the top spaced wider",
+        |window| row_bounds(window, held).is_some_and(|wider| wider.size.height > row.size.height),
+    );
+    linger(&mut cx, window, Duration::from_millis(300));
+    // The row keeps the share of it above the view, and the view then keeps its bottom edge as
+    // the message box below it grows with the spacing.
+    cx.update_window(window, |_, window, _| {
+        let wider = row_bounds(window, held).expect("the row at the top is drawn");
+        let now = list_bounds(window);
+        let expected = into_row * wider.size.height + (view.size.height - now.size.height);
+        let above = now.top() - wider.top();
+        assert!(
+            (above - expected).abs() <= px(1.),
+            "the row at the top kept its place as the spacing changed: {above:?} of it above \
+             the view, {expected:?} expected ({row:?} in {view:?}, then {wider:?} in {now:?})"
+        );
+    })
+    .unwrap();
+    shot(&mut cx, window, &directory, "spacing-wider");
+}
+
+/// The row the top edge of the view falls in, and its bounds.
+fn row_at_top(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+) -> Option<(MessageId, Bounds<Pixels>)> {
+    settle(cx, window, |_| true);
+    cx.update_window(window, |_, window, _| {
+        let view = list_bounds(window);
+        message_rows(window)
+            .into_iter()
+            .find(|(_, row)| row.top() <= view.top() && row.bottom() > view.top())
+    })
+    .unwrap()
 }
 
 /// The message row that has focus itself, not a control inside it.

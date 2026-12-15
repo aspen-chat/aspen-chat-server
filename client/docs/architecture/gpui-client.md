@@ -158,12 +158,28 @@ and holds the view by the row at its top and an offset into it. It does what the
   screen, settled once each frame is laid out. The controls inside rows are stops of their own, as
   in the TypeScript client, and a row the keyboard moves focus into is brought into view. On a row
   itself Up and Down move to the row before and after, and Home and End to the first and last the
-  window holds. Focus anywhere in a row shows its actions as the pointer does, and Shift+F10 or the
-  Menu key opens its menu; a message being edited offers none. Each row is an article, and a row
-  continuing its author's group is labelled with the author and time it does not show. A concealed
-  spoiler is a button over its words (`custom_emoji::EmojiText`'s keys) that Enter, Space, or a
-  click reveals, and its words are not read out until then. The list is a scroll view with a scroll
-  bar; Page Up and Page Down, and assistive technology's scrolling, move it a screen at a time.
+  window holds; the last brought into view leaves the list at its end, following what arrives, as
+  scrolling there does (the gpui fork's `ListState::scroll_to_reveal_item`). Focus anywhere in a row
+  shows its actions as the pointer does, and Shift+F10 or the Menu key opens its menu; a message
+  being edited offers none, and a system notice, a row like the rest, has neither actions nor menu.
+  Each row is an article, and a row continuing its author's group is labelled with the author and
+  time it does not show. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s
+  keys) that Enter, Space, or a click reveals, and its words are not read out until then. The list
+  is a scroll view with a scroll bar; Page Up and Page Down, and assistive technology's scrolling,
+  move it a screen at a time.
+- **The reader's message text size and spacing** (`MESSAGE_TEXT_SIZE`, `MESSAGE_SPACING`, see
+  [preferences.md](preferences.md)) are `app::message_text::MessageText`, which the rows, the
+  messages waiting to send under them, and the message box are drawn at. Its `scaled` draws an
+  element with the window's text scaled (the gpui fork's `Window::with_text_scale`): text sized in
+  rems, which is all of a message's (names, times, reactions, bodies, replies' lines), grows by the
+  size over 16 pixels, and every line height by that and the spacing, while spacing, borders, and
+  pictures keep their sizes. A custom emoji's picture in a reaction, sized to match text, follows
+  the size (`MessageText::sized`), and a body's paragraphs part by what a line's height adds to its
+  text (`paragraph_gap`). The message box and a message being edited are drawn by `field` at the
+  size but never below 16 pixels. Settings' samples are drawn the same way. The list's estimates
+  (the groups' metrics and how far an end lies) follow both, and a change redraws every row while
+  the list keeps the row at the top of the view there (`ListState::remeasure`, which keeps its place
+  in proportion).
 
 What differs from the TypeScript client:
 
@@ -177,9 +193,14 @@ What differs from the TypeScript client:
   oldest instead. The TypeScript client's store drops the newest past its cap whatever the reader is
   looking at.
 - **Sizes settle in the frame they change in**, so the list has no bursts of resizing to wait out.
+- **The typing line, the channel mana bar, saved messages, and the scheduled list keep the app's
+  text size.** The TypeScript client draws them at the message text size too, and sizes the foot of
+  the channel list beside the typing line to match (`composer-foot-height`); this client's foot is
+  of fixed height (`app::foot`).
 
 `app/examples/list.rs` drives these against a deployment: reading a long channel back and down
-again, holding still meanwhile, jumping to what a reply answers, a growing draft, and the keyboard.
+again, holding still meanwhile, jumping to what a reply answers, a growing draft, the keyboard, and
+the message text size and spacing written from another device.
 
 ## What a message shows besides its text
 
@@ -498,14 +519,15 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
 
 Five crates are built from copies under `client/gpui/forks/`. Four are put in place of the published
 ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input counts as the
-pointer's, a base text style for the window, and what the message list needs to hold the view still;
-`gpui_renderer_wgpu`, whose text system draws a variable font at the weight asked for and paints
-COLRv1 colour glyphs; `markdown` (markdown-rs), which reads `*` and `_` written against each other
-as micromark does; and `accesskit_android`, which sends Android no accessibility event while
-accessibility is off. The fourth, `gpui_platform_android`, is GPUI's Android platform, which
-`aspen-android` names by path (see Android). Each changes as little as it can, marks each change
-`Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
-`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
+pointer's, a base text style for the window, a scale of the text within part of it, and what the
+message list needs to hold the view still; `gpui_renderer_wgpu`, whose text system draws a variable
+font at the weight asked for and paints COLRv1 colour glyphs; `markdown` (markdown-rs), which reads
+`*` and `_` written against each other as micromark does; and `accesskit_android`, which sends
+Android no accessibility event while accessibility is off. The fourth, `gpui_platform_android`, is
+GPUI's Android platform, which `aspen-android` names by path (see Android). Each changes as little
+as it can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its
+own directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
+dropped.
 
 ## Android
 

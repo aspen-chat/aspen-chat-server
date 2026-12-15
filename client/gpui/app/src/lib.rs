@@ -27,6 +27,7 @@ mod manage;
 mod markdown;
 mod media;
 mod message_actions;
+mod message_text;
 mod notices;
 mod people_picker;
 mod person_chip;

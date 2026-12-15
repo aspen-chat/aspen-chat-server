@@ -28,17 +28,25 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `Window::set_base_text_style`, a text style every element's style is refined over, which reaches
     what a view's own style cannot, such as the overlays gpui-kit draws beside the view. The client
     sets its font fallback with it.
+  - `Window::with_text_scale` and `TextScale`, which scale the text drawn within part of a window:
+    each font size in rems by a factor, and its line height by that and a further one, leaving sizes
+    in pixels, spacing, and pictures as they are. The message list draws messages at the reader's
+    message text size and spacing with it.
   - In `elements/list.rs`, what the message list needs to hold the view still.
     `ListState::scroll_to_center_item` holds an item in the middle of the view through every layout,
     whatever changes around or inside it, until a scroll lets it go (a message jumped to).
     `ListState::shrinking_keeps_bottom_edge` makes a list scrolled anywhere but its end keep its
-    bottom edge as it loses height (to a growing draft). `ListState::laid_out_scroll_top` says where
+    bottom edge as it loses height (to a growing draft), even in the frame its items are remeasured,
+    when the move waits until the top item is measured. `ListState::laid_out_scroll_top` says where
     the last layout put the top of the view, which `logical_scroll_top` does not say of a list
     aligned to its bottom and pinned to its end (it answers the item count), and `bounds_for_item`,
     `item_is_above_viewport`, and `item_is_below_viewport` answer from it, `bounds_for_item` for
     items above the view too once measured. `ListState::hold_end` turns a list pinned to its end
     into one held at the item at the top of the view, so items spliced in after the end come below
-    the view (a page read below a window short of the latest). Upstream has none of these.
+    the view (a page read below a window short of the latest). `ListState::scroll_to_reveal_item`
+    reveals from where the view was laid out, so a list pinned to its end does not jump, and
+    revealing the last item of a list aligned to its bottom pins it to its end, as scrolling there
+    does (the End key). Upstream has none of these.
 
   Its manifest is the published one with a `[workspace]` table added and the `[[example]]` targets,
   whose sources are not imported, removed, each marked.

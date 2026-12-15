@@ -5,6 +5,7 @@
 
 use crate::custom_emoji::{self, EmojiText, Glyph, MakeKey};
 use crate::fonts::{self, CODE_FAMILY, TEXT_FAMILY};
+use crate::message_text::{self, MessageText};
 use aspen_client_core::i18n::{reads_right_to_left, tr};
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::store::RecordStore;
@@ -53,6 +54,8 @@ pub struct Drawing<'a> {
     pub sync: &'a Sync,
     /// Whether the deployment's files may be read over plain HTTP (`media_url`).
     pub loopback: bool,
+    /// The size and spacing the message is drawn at, which part its paragraphs.
+    pub text: MessageText,
 }
 
 /// Draws `document`, the text of `drawing.message`.
@@ -86,10 +89,18 @@ struct Written {
 }
 
 impl Drawer<'_, '_> {
-    /// Blocks one under another, apart by what a line's height adds to its text (half the text's
-    /// size), or close together in a tight list's item.
+    fn paragraph_gap(&self) -> Rems {
+        self.drawing.text.paragraph_gap(message_text::BODY)
+    }
+
+    /// Blocks one under another, apart by what a line's height adds to its text, or close
+    /// together in a tight list's item.
     fn blocks(&mut self, blocks: &[Block], tight: bool) -> Div {
-        let gap = if tight { rems(0.) } else { rems(0.4375) };
+        let gap = if tight {
+            rems(0.)
+        } else {
+            self.paragraph_gap()
+        };
         v_flex()
             .w_full()
             .min_w_0()
@@ -149,7 +160,7 @@ impl Drawer<'_, '_> {
     fn list(&mut self, list: &List) -> AnyElement {
         v_flex()
             .min_w_0()
-            .when(!list.tight, |items| items.gap(rems(0.4375)))
+            .when(!list.tight, |items| items.gap(self.paragraph_gap()))
             .children(list.items.iter().enumerate().map(|(at, item)| {
                 let marker: SharedString = match (item.checked, list.start) {
                     (Some(true), _) => "☑".into(),

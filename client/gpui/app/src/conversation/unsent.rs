@@ -258,6 +258,7 @@ impl Conversation {
                     on_click: self.on_click.clone(),
                     sync: &self.sync,
                     loopback: self.loopback,
+                    text: self.text,
                 };
                 div()
                     .w_full()

@@ -88,6 +88,9 @@ struct ScrollAnchor {
     pending: Option<PendingScroll>,
     provisional: bool,
     pending_end: bool,
+    /// Aspen fork: what `StateInner::shift_anchor` moved the view down while the anchor's item
+    /// waited to be measured, added once `pending` is resolved.
+    pending_shift: Pixels,
 }
 
 #[derive(Clone, Copy)]
@@ -545,6 +548,7 @@ impl ListState {
             if anchor.provisional && old_range.start <= anchor.position.item_ix {
                 anchor.provisional = false;
                 anchor.pending = None;
+                anchor.position.offset_in_item += std::mem::take(&mut anchor.pending_shift);
             }
             if old_range.contains(&anchor.position.item_ix) {
                 anchor.position = ListOffset {
@@ -552,6 +556,7 @@ impl ListState {
                     offset_in_item: px(0.),
                 };
                 anchor.pending = None;
+                anchor.pending_shift = px(0.);
             } else if old_range.end <= anchor.position.item_ix {
                 anchor.position.item_ix = anchor.position.item_ix - old_range.len() + spliced_count;
             }
@@ -708,16 +713,22 @@ impl ListState {
         // Aspen fork: a scroll lets go of the centred item.
         state.centred = None;
 
-        let mut scroll_top = state.logical_scroll_top();
+        // Aspen fork: from where the view is, which a list pinned to its end does not say as its
+        // logical scroll top (the item count).
+        let mut scroll_top = state.laid_out_scroll_top();
         let height = state
             .last_layout_bounds
             .map_or(px(0.), |bounds| bounds.size.height);
         let padding = state.last_padding.unwrap_or_default();
 
+        // Aspen fork: whether the reveal brings the list's end into view.
+        let to_end;
         if ix <= scroll_top.item_ix {
+            to_end = false;
             scroll_top.item_ix = ix;
             scroll_top.offset_in_item = px(0.);
         } else {
+            to_end = ix + 1 == state.items.summary().count;
             let mut cursor = state.items.cursor::<ListItemSummary>(());
             cursor.seek(&Count(ix + 1), Bias::Right);
             let bottom = cursor.start().height + padding.top;
@@ -733,6 +744,12 @@ impl ListState {
             }
         }
 
+        // Aspen fork: revealing the last item of a list aligned to its bottom, from above, leaves
+        // the list pinned to its end, as a scroll to the end does, so what comes after it follows.
+        if state.alignment == ListAlignment::Bottom && to_end {
+            state.set_scroll_anchor(None);
+            return;
+        }
         state.set_scroll_anchor(Some(scroll_top));
     }
 
@@ -932,7 +949,16 @@ impl StateInner {
 
     /// Aspen fork: moves the anchor `distance` down the content, as `ListState::scroll_by` does
     /// for the reader.
+    ///
+    /// While the anchor's item waits to be measured (`ListState::remeasure`), the items around
+    /// it have no heights to move across, so the distance waits with it.
     fn shift_anchor(&mut self, distance: Pixels) {
+        if let Some(anchor) = self.scroll_anchor.as_mut()
+            && anchor.pending.is_some()
+        {
+            anchor.pending_shift += distance;
+            return;
+        }
         let current = self.logical_scroll_top();
         let top = (self.scroll_top(&current) + distance).max(px(0.));
         self.set_scroll_anchor(Some(self.list_offset_at_y(top)));
@@ -1121,6 +1147,7 @@ impl StateInner {
             pending,
             provisional: false,
             pending_end: false,
+            pending_shift: px(0.),
         });
     }
 
@@ -1251,7 +1278,7 @@ impl StateInner {
                     scroll_top.offset_in_item = match pending {
                         PendingScroll::Absolute(offset) => offset.min(element_size.height),
                         PendingScroll::Proportional(fraction) => element_size.height * fraction,
-                    };
+                    } + std::mem::take(&mut anchor.pending_shift);
                     anchor.position = scroll_top;
                 }
 
@@ -4033,6 +4060,86 @@ mod test {
             );
         }
         assert_eq!(state.laid_out_scroll_top(), list_offset(18, 0.));
+    }
+
+    #[gpui::test]
+    fn test_aspen_shrinking_while_remeasured_keeps_the_bottom_edge(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let state =
+            ListState::new(20, crate::ListAlignment::Bottom, px(0.)).shrinking_keeps_bottom_edge();
+        let item_height = Rc::new(RefCell::new(100.));
+        let painted = Rc::new(RefCell::new(Vec::new()));
+        let draw = |height: f32, cx: &mut VisualTestContext| {
+            painted.borrow_mut().clear();
+            let (item_height, painted) = (item_height.clone(), painted.clone());
+            draw_list(
+                &state,
+                height,
+                move |index| painted_item(index, *item_height.borrow(), &painted),
+                cx,
+            );
+        };
+        state.scroll_to(list_offset(5, 30.));
+        draw(300., cx);
+
+        // Every item grows and the view loses 20 pixels in one frame: the top item keeps its
+        // proportion, and the view then moves down by what it lost.
+        *item_height.borrow_mut() = 150.;
+        state.remeasure();
+        draw(280., cx);
+        assert_eq!(state.laid_out_scroll_top(), list_offset(5, 65.));
+        assert_eq!(
+            painted.borrow().first().map(|(index, top, _)| (*index, *top)),
+            Some((5, px(-65.)))
+        );
+    }
+
+    #[gpui::test]
+    fn test_aspen_revealing_the_last_item_pins_the_end(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let state = ListState::new(5, crate::ListAlignment::Bottom, px(0.));
+        let heights = Rc::new(RefCell::new(vec![100.; 5]));
+        let painted = Rc::new(RefCell::new(Vec::new()));
+        let draw = |cx: &mut VisualTestContext| {
+            painted.borrow_mut().clear();
+            let (heights, painted) = (heights.clone(), painted.clone());
+            draw_list(
+                &state,
+                300.,
+                move |index| painted_item(index, heights.borrow()[index], &painted),
+                cx,
+            );
+        };
+        let painted_at = |index: usize| {
+            painted
+                .borrow()
+                .iter()
+                .find(|(at, ..)| *at == index)
+                .map(|(_, top, bottom)| (*top, *bottom))
+        };
+        // Drawn at its end and then at its start, so every item is measured.
+        draw(cx);
+        state.scroll_to(list_offset(0, 0.));
+        draw(cx);
+
+        // Revealing an item short of the last holds the list by its top.
+        state.scroll_to_reveal_item(3);
+        draw(cx);
+        assert_eq!(painted_at(3), Some((px(200.), px(300.))));
+        assert!(state.logical_scroll_top().item_ix < 5);
+
+        // Revealing the last pins the list to its end, which it keeps as the last item grows.
+        state.scroll_to_reveal_item(4);
+        assert_eq!(state.logical_scroll_top(), list_offset(5, 0.));
+        heights.borrow_mut()[4] = 150.;
+        state.remeasure_items(4..5);
+        draw(cx);
+        assert_eq!(painted_at(4), Some((px(150.), px(300.))));
+
+        // Revealing an item in view from the end moves nothing.
+        state.scroll_to_reveal_item(3);
+        draw(cx);
+        assert_eq!(painted_at(3), Some((px(50.), px(150.))));
     }
 
     #[gpui::test]

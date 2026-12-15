@@ -16,6 +16,7 @@ use crate::link_cards::{self, CardDrawing, OnRevealCard};
 use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
+use crate::message_text::{self, MessageText};
 use crate::reactions::Chips;
 use crate::replies::{self, OnJump};
 use crate::theme::ActiveTokens as _;
@@ -41,6 +42,7 @@ use aspen_wire::message_enum::Message;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{AttachmentId, ChannelId, CommunityId, HeldMessageId, MessageId};
 use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt as _, ShowContextMenu};
@@ -110,6 +112,8 @@ pub struct Conversation {
     jumping: bool,
     /// The metrics the groups were worked out under; `None` until the list is laid out.
     metrics: Option<ListMetrics>,
+    /// The size and spacing the reader chose for messages, which the rows are drawn at.
+    text: MessageText,
     /// What each message in the window was decided to be, a continuation of the group above it
     /// or not, kept while it stays in the window (`groups::continuations`).
     decided: HashMap<MessageId, bool>,
@@ -256,6 +260,7 @@ impl Conversation {
             let _ = weak.update(cx, |conversation, cx| conversation.jump_to(message, cx));
         });
         let shown = ShownSet::new(sync.clone());
+        let text = MessageText::of(&sync);
         let mut conversation = Conversation {
             this: cx.entity().downgrade(),
             sync,
@@ -275,6 +280,7 @@ impl Conversation {
             far_back: false,
             jumping: false,
             metrics: None,
+            text,
             decided: HashMap::new(),
             continuing: HashSet::new(),
             line: NewMessagesLine::default(),
@@ -318,6 +324,16 @@ impl Conversation {
     pub fn changed(&mut self, topics: &[Topic], cx: &mut Context<Self>) {
         if topics.contains(&Topic::Messages(self.channel)) {
             self.refresh(cx);
+        }
+        // Every row is drawn afresh at the new size; the list keeps the row at the top of the
+        // view where it was, and the groups are worked out again under the metrics it gives
+        // (`measure`).
+        if MessageText::changed(topics) {
+            let text = MessageText::of(&self.sync);
+            if text != self.text {
+                self.text = text;
+                self.list.remeasure();
+            }
         }
         let mut regroup = false;
         let mut foot = false;
@@ -993,13 +1009,13 @@ impl Conversation {
         }
         let rem = window.rem_size();
         let width = f32::from(bounds.size.width);
-        // The `text_sm` messages are set in, and the line height the TypeScript client falls
-        // back on; an average character of the sans faces is about half the text's size.
-        let font = f32::from(rem) * 0.875;
+        // The `text_sm` messages are set in, at the reader's size and spacing; an average
+        // character of the sans faces is about half the text's size.
+        let font = f32::from(self.text.sized(message_text::BODY).to_pixels(rem));
         let metrics = ListMetrics {
             text: TextMetrics {
                 column: (width - f32::from(BESIDE_COLUMN.to_pixels(rem))).max(1.),
-                line_height: font * 1.5,
+                line_height: f32::from(self.text.line_height(message_text::BODY).to_pixels(rem)),
                 char_width: font / 2.,
             },
             body: (width
@@ -1386,8 +1402,8 @@ impl Conversation {
         if let Some(notice) =
             crate::notices::notice(message, community, &self.sync, &self.on_jump, cx)
         {
-            return div()
-                .id(SharedString::from(format!("message-{id}")))
+            return self
+                .row_frame(id, starter, cx)
                 .w_full()
                 .pl(BESIDE_COLUMN)
                 .pr(ROW_END)
@@ -1464,6 +1480,7 @@ impl Conversation {
                     on_click: self.on_click.clone(),
                     sync: &self.sync,
                     loopback: self.loopback,
+                    text: self.text,
                 };
                 let body = div()
                     .w_full()
@@ -1569,6 +1586,7 @@ impl Conversation {
                     can_react: permissions.contains(Permissions::ADD_REACTIONS),
                     sync: &self.sync,
                     loopback: self.loopback,
+                    text: self.text,
                 }
                 .draw(cx),
             )
@@ -1599,30 +1617,19 @@ impl Conversation {
             self.headed(message, community, &author, &sent, body, &store, cx)
         };
         drop(store);
-        // A row drawn at the head of its thread's panel is outside the list, and takes no part
-        // in moving through it.
-        let focus = self.row_focus.get(&id).filter(|_| !starter);
-        let focused_in = focus.is_some() && self.focus_in == Some(id);
+        let focused_in = self.focused_in(id, starter);
         let shows_actions =
             (self.pointer.over() == Some(id) || self.menu_open == Some(id) || focused_in)
                 && editing.is_none();
         let menu = self.this.clone();
-        let tokens = cx.tokens();
-        let row = div()
-            .id(SharedString::from(format!("message-{id}")))
-            .test_support()
-            .role(Role::Article)
+        let row = self
+            .row_frame(id, starter, cx)
             // A row continuing its author's group shows neither, so it says them.
             .when(self.continuing.contains(&id) && !starter, |row| {
                 row.aria_label(heard_as(&author, &sent))
             })
             .relative()
             .w_full()
-            .when_some(focus, |row, focus| {
-                row.track_focus(&focus.clone().tab_stop(self.stop == Some(id)))
-                    .focus_visible(|row| row.bg(tokens.surface_hover))
-            })
-            .when(focused_in, |row| row.bg(tokens.surface_hover))
             .on_hover(self.on_pointer(Under::Row, id))
             .child(contents)
             .when(shows_actions, |row| {
@@ -1656,6 +1663,34 @@ impl Conversation {
             message_actions::menu(popup, &menu_target, &on_chosen, &sync)
         })
         .into_any_element()
+    }
+
+    /// A row of the list as the keyboard and assistive technology reach it: an article, one of
+    /// the rows the keyboard moves through, shaded while focus is in it.
+    fn row_frame(&self, id: MessageId, starter: bool, cx: &App) -> ObservedElement<Stateful<Div>> {
+        let tokens = cx.tokens();
+        div()
+            .id(SharedString::from(format!("message-{id}")))
+            .test_support()
+            .role(Role::Article)
+            .when_some(self.row_focus_of(id, starter), |row, focus| {
+                row.track_focus(&focus.clone().tab_stop(self.stop == Some(id)))
+                    .focus_visible(|row| row.bg(tokens.surface_hover))
+            })
+            .when(self.focused_in(id, starter), |row| {
+                row.bg(tokens.surface_hover)
+            })
+    }
+
+    /// The focus of `id`'s row. A row drawn at the head of its thread's panel is outside the
+    /// list, and takes no part in moving through it.
+    fn row_focus_of(&self, id: MessageId, starter: bool) -> Option<&FocusHandle> {
+        self.row_focus.get(&id).filter(|_| !starter)
+    }
+
+    /// Whether focus is in `id`'s row of the list, or in a control inside it.
+    fn focused_in(&self, id: MessageId, starter: bool) -> bool {
+        self.row_focus_of(id, starter).is_some() && self.focus_in == Some(id)
     }
 
     /// An echo's text, which is its thread reply's, drawn from the reply so the reply's edits
@@ -1695,6 +1730,7 @@ impl Conversation {
             on_click: self.on_click.clone(),
             sync: &self.sync,
             loopback: self.loopback,
+            text: self.text,
         };
         let this = self.this.clone();
         v_flex()
@@ -1863,7 +1899,10 @@ impl Conversation {
             .on_action(move |_: &Escape, _, cx| {
                 let _ = escape.update(cx, |conversation, cx| conversation.stop_editing(cx));
             })
-            .child(Textarea::new(&editing.input).aria_label(tr::edit_message_label()))
+            .child(
+                self.text
+                    .field(Textarea::new(&editing.input).aria_label(tr::edit_message_label())),
+            )
             .children(editing.error.clone().map(|error| {
                 div()
                     .id("edit-failed")
@@ -2013,11 +2052,13 @@ impl Render for Conversation {
         // What is on screen changes with every change drawn.
         self.note_seen_soon(window, cx);
         let entity = cx.entity();
-        let messages = list(self.list.clone(), move |at, _, cx| {
-            entity.read(cx).row(at, cx)
-        })
-        .flex_1()
-        .size_full();
+        let messages = self.text.scaled(
+            list(self.list.clone(), move |at, _, cx| {
+                entity.read(cx).row(at, cx)
+            })
+            .flex_1()
+            .size_full(),
+        );
         v_flex()
             .id("conversation")
             .relative()
@@ -2088,7 +2129,7 @@ impl Render for Conversation {
             )
             // With no message to draw them under, unsent messages are drawn under the list.
             .when(self.ids.is_empty(), |conversation| {
-                conversation.children(self.unsent_rows(cx))
+                conversation.children(self.unsent_rows(cx).map(|rows| self.text.scaled(rows)))
             })
             .children(self.failure.clone().map(|failure| {
                 div()
