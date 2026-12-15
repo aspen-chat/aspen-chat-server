@@ -13,7 +13,9 @@ use aspen_client_markup::reply_preview::{decode_custom_emoji, decode_tags, reply
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::{CommunityId, MessageId, UserId};
+use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _};
 use gpui_kit::component::{ActiveTheme, Icon as Glyph, Sizable as _, StyledExt as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -75,15 +77,24 @@ pub fn line(
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
+    // The bend is at the corner where the start edge meets the top, which no logical helper
+    // names alone.
+    let rtl = LayoutDirection::global(cx).is_rtl();
     let spine = div()
         .flex_none()
-        .ml(rems(1.0625))
+        .ms(rems(1.0625), cx)
         .mt_2()
         .h_2()
         .w(rems(1.6875))
         .self_start()
-        .rounded_tl_md()
-        .border_l_2()
+        .map(|spine| {
+            if rtl {
+                spine.rounded_tr_md()
+            } else {
+                spine.rounded_tl_md()
+            }
+        })
+        .border_s(px(2.), cx)
         .border_t_2()
         .border_color(theme.border);
     let faint = |text: String| {
@@ -110,6 +121,7 @@ pub fn line(
         }
     };
     h_flex()
+        .flex_row_dir(cx)
         .w_full()
         .min_w_0()
         .items_center()
@@ -143,6 +155,7 @@ fn shown_original(
     );
     let (on_jump, id) = (on_jump.clone(), original.id);
     h_flex()
+        .flex_row_dir(cx)
         .id("reply-original")
         .test_support()
         .role(Role::Button)
@@ -184,6 +197,7 @@ fn shown_original(
                 (None, tr::replies::open_original())
             };
             h_flex()
+                .flex_row_dir(cx)
                 .min_w_0()
                 .items_center()
                 .gap_1()

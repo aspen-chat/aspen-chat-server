@@ -62,10 +62,25 @@ pub fn destination(target: &SelfLinkTarget) -> Option<Destination> {
 }
 
 /// Where an invite link that names its deployment opens: the home's invite screen when
-/// `domain` is the home's (`home_domain`, as a link names it: host and port, in lower case);
-/// `None` for another deployment's, which opens in the browser.
-pub fn invite_destination(code: &str, domain: &str, home_domain: &str) -> Option<Destination> {
-    (domain == home_domain).then(|| Destination::Invite(code.to_owned()))
+/// `domain` is one of the names the home goes by (`home_names`, `Sync::home_names`: its
+/// address and its name among deployments, as a link names them); `None` for another
+/// deployment's, which opens in the browser. A link's `?at=` is matched without regard to case,
+/// as `InviteScreen` matches it.
+pub fn invite_destination(code: &str, domain: &str, home_names: &[String]) -> Option<Destination> {
+    home_names
+        .contains(&domain.to_lowercase())
+        .then(|| Destination::Invite(code.to_owned()))
+}
+
+/// The address of the deployment at `base_url` as a link names it (`KnownHosts`): host and
+/// port, the port left out where it is the scheme's own, in lower case.
+pub fn home_host(base_url: &str) -> Option<String> {
+    let url = url::Url::parse(base_url).ok()?;
+    let host = url.host_str()?.to_lowercase();
+    Some(match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    })
 }
 
 /// The longest link the system may hand the app: far longer than any it shares, so anything
@@ -584,14 +599,35 @@ mod tests {
 
     #[test]
     fn an_invite_opens_here_only_when_it_names_the_home() {
+        let invite = Some(Destination::Invite("abc".to_owned()));
+        // Reached at its own address, and named among deployments by its domain, which the
+        // invites it shares name with `?at=`.
+        let home = ["localhost:8000".to_owned(), "chat.example".to_owned()];
+        assert_eq!(invite_destination("abc", "chat.example", &home), invite);
+        assert_eq!(invite_destination("abc", "Chat.Example", &home), invite);
+        assert_eq!(invite_destination("abc", "localhost:8000", &home), invite);
+        assert_eq!(invite_destination("abc", "other.example", &home), None);
+        assert_eq!(invite_destination("abc", "chat.example:8443", &home), None);
+        // A home that takes no part in federation goes by its address alone.
+        let unnamed = ["localhost:8000".to_owned()];
+        assert_eq!(invite_destination("abc", "chat.example", &unnamed), None);
+    }
+
+    #[test]
+    fn the_home_is_named_by_its_host_and_port_in_lower_case() {
         assert_eq!(
-            invite_destination("abc", "chat.example", "chat.example"),
-            Some(Destination::Invite("abc".to_owned()))
+            home_host("https://Chat.Example").as_deref(),
+            Some("chat.example")
         );
         assert_eq!(
-            invite_destination("abc", "other.example", "chat.example"),
-            None
+            home_host("https://chat.example:443/").as_deref(),
+            Some("chat.example")
         );
+        assert_eq!(
+            home_host("http://127.0.0.1:19580").as_deref(),
+            Some("127.0.0.1:19580")
+        );
+        assert_eq!(home_host("not an address"), None);
     }
 
     /// `parseAspenLink`'s shape for `link`, as `spec/markup/aspen_links.json` writes it.

@@ -288,7 +288,9 @@ impl Conversation {
             .and_then(|url| url.host_str().map(str::to_owned))
             .unwrap_or_default();
         let hosts = KnownHosts {
-            home: home_host(sync.client().base_url()).into_iter().collect(),
+            home: route::home_host(sync.client().base_url())
+                .into_iter()
+                .collect(),
             foreign: Vec::new(),
         };
         let weak = cx.entity().downgrade();
@@ -559,12 +561,12 @@ impl Conversation {
                 cx.notify();
             }
             Clicked::Open { target, href } => {
-                let home = self.hosts.home.first().cloned().unwrap_or_default();
+                let homes = self.sync.home_names();
                 let navigate = self.navigate.clone();
                 // The view holding this one may replace it, which it cannot while this is
                 // borrowed.
                 window.defer(cx, move |window, cx| {
-                    navigate::follow(target, &href, &home, &navigate, window, cx)
+                    navigate::follow(target, &href, &homes, &navigate, window, cx)
                 });
             }
         }
@@ -703,9 +705,9 @@ impl Conversation {
 
     /// Brings `message` of this conversation into view, reading the history around it when the
     /// window lacks it, and holds it in the middle of the view (or its beginning at the top,
-    /// when it is taller) whatever loads around or inside it, until the reader scrolls, and flashes it. The one
-    /// way a conversation is opened at a message: a reply's line, a link, a jump from elsewhere.
-    /// A read around it replaces any read of the latest still on its way.
+    /// when it is taller) whatever loads around or inside it, until the reader scrolls, and
+    /// flashes it. The one way a conversation is opened at a message: a reply's line, a link, a
+    /// jump from elsewhere. A read around it replaces any read of the latest still on its way.
     pub fn jump_to(&mut self, message: MessageId, cx: &mut Context<Self>) {
         self.linked = Some(message);
         if let Some(at) = self.ids.iter().position(|id| *id == message) {
@@ -1134,7 +1136,7 @@ impl Conversation {
         }
         let rem = window.rem_size();
         let width = f32::from(bounds.size.width);
-        // The `text_sm` messages are set in, at the reader's size and spacing; an average
+        // The size messages are set in, at the reader's size and spacing; an average
         // character of the sans faces is about half the text's size.
         let font = f32::from(self.text.sized(message_text::BODY).to_pixels(rem));
         let body =
@@ -1534,8 +1536,8 @@ impl Conversation {
             return self
                 .row_frame(id, starter, cx)
                 .w_full()
-                .pl(BESIDE_COLUMN)
-                .pr(ROW_END)
+                .ps(BESIDE_COLUMN, cx)
+                .pe(ROW_END, cx)
                 .py_1p5()
                 .child(notice)
                 .into_any_element();
@@ -1613,7 +1615,7 @@ impl Conversation {
                 };
                 let body = div()
                     .w_full()
-                    .text_sm()
+                    .text_size(message_text::BODY)
                     .child(markdown::body(&self.document(message), &drawing, cx))
                     .into_any_element();
                 Some(match message.kind {
@@ -1861,11 +1863,12 @@ impl Conversation {
         v_flex()
             .w_full()
             .gap_1()
-            .child(div().w_full().text_sm().child(markdown::body(
-                &self.document(held),
-                &drawing,
-                cx,
-            )))
+            .child(
+                div()
+                    .w_full()
+                    .text_size(message_text::BODY)
+                    .child(markdown::body(&self.document(held), &drawing, cx)),
+            )
             .children(view_thread_link(
                 held.channel_id,
                 store,
@@ -2009,8 +2012,8 @@ impl Conversation {
                                             author.to_string(),
                                             place,
                                         )
-                                        .text_sm()
-                                        .font_semibold()
+                                        .text_size(message_text::BODY)
+                                        .font_medium()
                                         .when_some(
                                             crate::manage::colors::name_color(
                                                 &self.sync,
@@ -2024,6 +2027,7 @@ impl Conversation {
                                     .when(message.kind == MessageKind::ThreadEcho, |line| {
                                         line.child(
                                             h_flex()
+                                                .flex_row_dir(cx)
                                                 .gap_1()
                                                 .whitespace_nowrap()
                                                 .text_xs()
@@ -2075,6 +2079,7 @@ impl Conversation {
             }))
             .child(
                 h_flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .gap_2()
                     .text_xs()
@@ -2370,15 +2375,4 @@ fn drop_veil(cx: &App) -> impl IntoElement {
         });
     veil.style().visibility = Some(Visibility::Hidden);
     veil
-}
-
-/// The home deployment's address as a link names it: host and port, the port left out where it
-/// is the scheme's own, in lower case (`KnownHosts`).
-pub(crate) fn home_host(base_url: &str) -> Option<String> {
-    let url = url::Url::parse(base_url).ok()?;
-    let host = url.host_str()?.to_lowercase();
-    Some(match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host,
-    })
 }

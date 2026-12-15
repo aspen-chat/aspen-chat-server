@@ -18,6 +18,7 @@ use aspen_client_markup::links::SelfLinkTarget;
 use aspen_client_markup::syntax::{Align, MentionKind};
 use aspen_client_markup::{Document, KnownHosts, LinkTarget, link_target};
 use aspen_wire::{CommunityId, CustomEmojiId, MessageId, RoleId, UserId};
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -136,7 +137,7 @@ impl Drawer<'_, '_> {
                 let size = match level {
                     1 => rems(1.25),
                     2 => rems(1.125),
-                    _ => rems(0.875),
+                    _ => message_text::BODY,
                 };
                 div()
                     .text_size(size)
@@ -147,9 +148,9 @@ impl Drawer<'_, '_> {
             Block::Quote(blocks) => {
                 let (line, muted) = (theme.border, theme.muted_foreground);
                 div()
-                    .border_l_3()
+                    .border_s(px(3.), self.cx)
                     .border_color(line)
-                    .pl_3()
+                    .ps(rems(0.75), self.cx)
                     .text_color(muted)
                     .child(self.blocks(blocks, false))
                     .into_any_element()
@@ -164,7 +165,7 @@ impl Drawer<'_, '_> {
                 .border_1()
                 .border_color(theme.border)
                 .font_family(CODE_FAMILY)
-                .text_size(rems(0.765625))
+                .text_size(message_text::CODE)
                 .child(SharedString::from(text.trim_end_matches('\n').to_owned()))
                 .into_any_element(),
             Block::Table(table) => self.table(table),
@@ -189,9 +190,16 @@ impl Drawer<'_, '_> {
                     (None, None) => "•".into(),
                 };
                 h_flex()
+                    .flex_row_dir(self.cx)
                     .items_start()
                     .gap_2()
-                    .child(div().flex_none().min_w(rems(1.)).text_right().child(marker))
+                    .child(
+                        div()
+                            .flex_none()
+                            .min_w(rems(1.))
+                            .text_end(self.cx)
+                            .child(marker),
+                    )
                     .child(self.blocks(&item.blocks, list.tight).flex_1())
             }))
             .into_any_element()
@@ -208,6 +216,7 @@ impl Drawer<'_, '_> {
             .border_color(line)
             .children(table.rows.iter().enumerate().map(|(row, cells)| {
                 h_flex()
+                    .flex_row_dir(self.cx)
                     .when(row == 0, |row| {
                         row.bg(head).font_weight(FontWeight::SEMIBOLD)
                     })
@@ -219,9 +228,18 @@ impl Drawer<'_, '_> {
                             .min_w_0()
                             .px_2()
                             .py_1()
-                            .when(column > 0, |cell| cell.border_l_1().border_color(line))
-                            .when(align == Align::Center, |cell| cell.text_center())
-                            .when(align == Align::Right, |cell| cell.text_right());
+                            .when(column > 0, |cell| {
+                                cell.border_s(px(1.), self.cx).border_color(line)
+                            })
+                            // A column with no alignment written takes the reading
+                            // direction's; one written left or right is that side, as GFM
+                            // writes `text-align`.
+                            .map(|cell| match align {
+                                Align::None => cell.text_start(self.cx),
+                                Align::Left => cell.text_left(),
+                                Align::Center => cell.text_center(),
+                                Align::Right => cell.text_right(),
+                            });
                         match cells.get(column) {
                             Some(text) => cell.child(self.text(text)),
                             None => cell,
@@ -244,6 +262,7 @@ impl Drawer<'_, '_> {
             .text_color(muted)
             .children(notes.iter().enumerate().map(|(at, note)| {
                 h_flex()
+                    .flex_row_dir(self.cx)
                     .items_start()
                     .gap_1()
                     .child(div().flex_none().child(format!("{}.", at + 1)))

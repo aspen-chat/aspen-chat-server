@@ -521,6 +521,17 @@ pub fn channel_url(base_url: &str, community: Option<&str>, channel: &str) -> Op
     )
 }
 
+/// The link to share for a community (`communityUrl`), as [`channel_url`] makes a channel's.
+pub fn community_url(base_url: &str, community: &str) -> Option<String> {
+    Some(
+        Url::parse(base_url)
+            .ok()?
+            .join(&format!("/communities/{community}"))
+            .ok()?
+            .into(),
+    )
+}
+
 /// The link to share for a message (`messageUrl`), as [`channel_url`] makes a channel's.
 pub fn message_url(
     base_url: &str,
@@ -584,5 +595,18 @@ mod tests {
             }
         }
         assert_eq!(channel_url("not an address", None, CHANNEL), None);
+    }
+
+    #[test]
+    fn a_community_link_is_read_back_as_it_is_made() {
+        for base in ["https://chat.example", "http://localhost:8000/"] {
+            assert_eq!(
+                read_back(community_url(base, COMMUNITY)),
+                Some(SelfRoute::Community {
+                    community: COMMUNITY.to_owned()
+                })
+            );
+        }
+        assert_eq!(community_url("not an address", COMMUNITY), None);
     }
 }

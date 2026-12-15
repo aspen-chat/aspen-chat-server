@@ -110,6 +110,7 @@ the other's files or both run the same vectors.
   | ----------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
   | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`                       | `packages/protocol/test/storeVectors.test.ts`                                                         |
   | `spec/markup/`                                  | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
+  | `spec/markup/share_links.json`                  | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/links.test.ts`                                                    |
   | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
   | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
   | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`                              | `packages/app/src/api/ageGate.test.ts`                                                                |
@@ -170,17 +171,19 @@ and holds the view by the row at its top and an offset into it. It does what the
   move it a screen at a time.
 - **The reader's message text size and spacing** (`MESSAGE_TEXT_SIZE`, `MESSAGE_SPACING`, see
   [preferences.md](preferences.md)) are `app::message_text::MessageText`, which the rows, the
-  messages waiting to send under them, and the message box are drawn at. Its `scaled` draws an
-  element with the window's text scaled (the gpui fork's `Window::with_text_scale`): text sized in
-  rems, which is all of a message's (names, times, reactions, bodies, replies' lines), grows by the
-  size over 16 pixels, and every line height by that and the spacing, while spacing, borders, and
-  pictures keep their sizes. A custom emoji's picture in a reaction, sized to match text, follows
-  the size (`MessageText::sized`), and a body's paragraphs part by what a line's height adds to its
-  text (`paragraph_gap`). The message box and a message being edited are drawn by `field` at the
-  size but never below 16 pixels. Settings' samples are drawn the same way. The list's estimates
-  (the groups' metrics and how far an end lies) follow both, and a change redraws every row while
-  the list keeps the row at the top of the view there (`ListState::remeasure`, which keeps its place
-  in proportion).
+  messages waiting to send under them, and the message box are drawn at. At the normal size a body
+  and its author's name are a rem, 16 pixels (`message_text::BODY`, `.message-text`'s `text-base`),
+  and code blocks and text attachments seven eighths of that (`message_text::CODE`). Its `scaled`
+  draws an element with the window's text scaled (the gpui fork's `Window::with_text_scale`): text
+  sized in rems, which is all of a message's (names, times, reactions, bodies, replies' lines),
+  grows by the size over 16 pixels, and every line height by that and the spacing, while spacing,
+  borders, and pictures keep their sizes. A custom emoji's picture in a reaction, sized to match
+  text, follows the size (`MessageText::sized`), and a body's paragraphs part by what a line's
+  height adds to its text (`paragraph_gap`). The message box and a message being edited are drawn by
+  `field` at the size but never below 16 pixels. Settings' samples are drawn the same way. The
+  list's estimates (the groups' metrics and how far an end lies) follow both, and a change redraws
+  every row while the list keeps the row at the top of the view there (`ListState::remeasure`, which
+  keeps its place in proportion).
 
 What differs from the TypeScript client:
 
@@ -201,7 +204,8 @@ What differs from the TypeScript client:
 
 `app/examples/list.rs` drives these against a deployment: reading a long channel back and down
 again, holding still meanwhile, jumping to what a reply answers, a growing draft, the keyboard, and
-the message text size and spacing written from another device.
+the message text size and spacing written from another device, and the rows right to left under
+`ar-XB`.
 
 ## What a message shows besides its text
 
@@ -270,10 +274,13 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   Alt+Down on a row, writes it with `arrangeChannels` for a holder of Manage channels. Categories
   fold through the deployment's collapses, so a fold follows the user between devices. Each row is
   named for assistive technology with what it shows (unread, muted, its tags).
-- **Menus.** A channel's and a category's menu open from a right click, Shift+F10, and a button on
-  the row named for it. Each row is wrapped in an element of its own that holds its menu
-  (`home::with_menu`), since the row itself is registered for UI queries (`test_support`), which
-  leaves it unstyleable.
+- **Menus.** A channel's and a category's menu open from a right click, Shift+F10, the Menu key, and
+  a button on the row named for it; a community's on the rail from a right click, Shift+F10, and the
+  Menu key. A community's menu (`CommunityMenu.tsx`'s items) marks it read, sets what it tells of,
+  invites, opens its settings, copies its link (`markup::links::community_url`), and leaves it after
+  a confirmation, for anyone but its owner. Each row is wrapped in an element of its own that holds
+  its menu (`home::with_menu`), since the row itself is registered for UI queries (`test_support`),
+  which leaves it unstyleable.
 - **Keys.** Up, Down, Home, and End move between the rows of a list (the rail, and each category's
   channels), each list one stop of the Tab key at its chosen row; Alt with Up or Down moves the row,
   across the end of its category into the next.
@@ -285,7 +292,8 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   rules over them meet in one line; both are drawn from `app::foot`'s dimensions.
 
 `app/examples/sidebar.rs` drives all of this headlessly against a deployment, checks what each
-change leaves there, and saves a screen of each state.
+change leaves there, and saves a screen of each state; `app/examples/community_menu.rs` does the
+same for a community's menu, as a member and as its owner.
 
 ## Managing and moderating a community
 
@@ -528,7 +536,12 @@ the join form. The rail ends in Add a community, a dialog that makes one or join
 (`AddCommunityDialog`); signing in at another server, its third choice there, this client does not
 do. The join form reads what is pasted as `parseInvite` does (`markup::links::pasted_invite`, held
 to it by `spec/markup/pasted_invites.json`): a code or a link of the home opens its invite screen,
-and another deployment's invite opens on that deployment's web client.
+and another deployment's invite opens on that deployment's web client. A link names the home by
+either name it goes by (`Sync::home_names`): the address this client reaches it at, or its
+federation domain, which its own invite links name with `?at=` and which may differ from that
+address. The join form, an invite link in a message (`navigate::follow`, through
+`core::route::invite_destination`), and a link handed to the app (`Home::open_app_link`) all judge
+by it, as `InviteScreen` judges `?at=` by the home's federation domain.
 
 The invite screen (`InviteScreen`, `joining::invite`) reads the invite with its community
 (`Sync::lookup_invite`), its end judged by the deployment's clock, and waits for the caller's first
@@ -553,9 +566,9 @@ its maker and to holders of Manage invites (`core::invite_links`). An invite's e
 when the list opened, a label rather than a timer. Without Manage invites the deployment lists the
 caller's own alone, so the list is read again when that permission changes. Links are made under the
 deployment's web client as `GET /deployment` names it, naming the deployment with `?at=` where
-`GET /auth/methods` gives it a federation domain (`Sync::invite_links`); where the profile cannot be
-read, under the page in a browser and `aspen://app` in the apps, as `shareUrl` makes them. No link
-or code shows before the deployment has answered.
+`GET /auth/methods` gives it a federation domain (`Sync::invite_links`), which each bootstrap reads
+and the sync holds; where the profile cannot be read, under the page in a browser and `aspen://app`
+in the apps, as `shareUrl` makes them. No link or code shows before the deployment has answered.
 
 A QR code (`core::qr`, drawn by `app::qr`) is laid out as `qrDrawing.ts` lays it out
 ([QR codes](qr-codes.md)): error correction high, a four-module quiet zone, black on white whatever

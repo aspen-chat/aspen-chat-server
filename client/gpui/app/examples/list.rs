@@ -2,8 +2,8 @@
 //! a page at a time, what is in view holding still as pages and pictures arrive above it, newer
 //! pages read on scrolling down again, a reply's line jumping to what it answers, the view
 //! keeping its bottom edge as the message box grows, moving through the rows by keyboard, a
-//! message being edited offering no menu, and the rows following the reader's message text size
-//! and spacing. Saves a screen of each state:
+//! message being edited offering no menu, the rows following the reader's message text size
+//! and spacing, and the rows mirrored right to left. Saves a screen of each state:
 //! `cargo run -p aspen_gpui --example list -- http://127.0.0.1:19500 <directory>`. The deployment
 //! must allow registration without an invite.
 
@@ -17,19 +17,23 @@ mod support;
 use aspen_client_api::UserPreferencesPatch;
 use aspen_client_api::operations;
 use aspen_client_api::operations::CreateMessageAnswer;
+use aspen_client_api::operations::ListUserCommunitiesQuery;
+use aspen_client_core::i18n::MIRRORED;
 use aspen_client_core::i18n::tr;
+use aspen_client_core::net::Client;
 use aspen_client_core::preferences::{
-    AccountValue, MESSAGE_SPACING, MESSAGE_TEXT_SIZE, PreferenceStore,
+    AccountValue, LANGUAGE, MESSAGE_SPACING, MESSAGE_TEXT_SIZE, PreferenceStore,
 };
 use aspen_client_io::Io;
-use aspen_wire::MessageId;
+use aspen_wire::{ChannelId, MessageId};
 use futures::executor::block_on;
+use gpui_kit::base::LayoutDirection;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use image::ImageFormat;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use support::drive::{linger, press, save, settle, sign_in};
 
 /// How many messages the channel holds: past the store's window of 300, so reading back to the
@@ -418,6 +422,154 @@ fn main() {
     })
     .unwrap();
     shot(&mut cx, window, &directory, "spacing-wider");
+
+    right_to_left(
+        &mut cx,
+        window,
+        &io,
+        &origin,
+        &me,
+        seeded.channel,
+        &directory,
+    );
+}
+
+/// Right to left (`ar-XB`) at the normal size and spacing, written from another device: the rows
+/// start from the right edge, among them a newcomer's notice, a reply's line, and a message
+/// waiting for its file under the newest, its text a quote.
+fn right_to_left(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    io: &Io,
+    origin: &str,
+    me: &Client,
+    channel: ChannelId,
+    directory: &Path,
+) {
+    for value in [
+        AccountValue::new(&MESSAGE_TEXT_SIZE, &16),
+        AccountValue::new(&MESSAGE_SPACING, &1.),
+        AccountValue::new(&LANGUAGE, &MIRRORED.to_owned()),
+    ] {
+        block_on(me.call(operations::update_preferences(
+            &"@me".to_owned(),
+            &UserPreferencesPatch(PreferenceStore::patch(&[value])),
+        )))
+        .expect("writing a preference");
+    }
+    let started = Instant::now();
+    while !cx.update(|cx| LayoutDirection::global(cx).is_rtl()) {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the layout never turned right to left"
+        );
+        linger(cx, window, Duration::from_millis(50));
+    }
+
+    let [community] = block_on(me.call(operations::list_user_communities(
+        &"@me".to_owned(),
+        &ListUserCommunitiesQuery { include: None },
+    )))
+    .expect("reading the reader's communities")
+    .data
+    .try_into()
+    .expect("the reader is in the seeded community alone");
+    let newcomer = support::register(io, origin);
+    let invite = block_on(me.call(operations::create_invite(
+        &community.id,
+        &serde_json::from_value(json!({})).unwrap(),
+    )))
+    .expect("inviting");
+    block_on(
+        support::signed_in(io, origin, &newcomer).call(operations::join_community(
+            &community.id,
+            &serde_json::from_value(json!({ "inviteCode": invite.code })).unwrap(),
+        )),
+    )
+    .expect("joining");
+    let reserved = block_on(
+        me.call(operations::init_attachment_upload(
+            &serde_json::from_value(json!({
+                "byteSize": 1024,
+                "fileName": "waiting.bin",
+                "mimeType": "application/octet-stream",
+            }))
+            .unwrap(),
+        )),
+    )
+    .expect("reserving a file");
+    match block_on(
+        me.call(operations::create_message(
+            &channel,
+            &serde_json::from_value(json!({
+                "content": "> A quote waiting for its file",
+                "attachments": [reserved.id],
+                "mayHold": true,
+                "awaitUploads": true,
+            }))
+            .unwrap(),
+        )),
+    )
+    .expect("sending while the file uploads")
+    {
+        CreateMessageAnswer::Status202(_) => {}
+        CreateMessageAnswer::Status201(_) => panic!("a message awaiting its file was posted"),
+    }
+
+    let notice = tr::profile::show(&newcomer);
+    let delete = tr::pending::delete();
+    let mut steps = 0;
+    while cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find_by_label(&notice).is_none()
+                || window.try_find_by_label(&delete).is_none()
+        })
+        .unwrap()
+    {
+        wheel(cx, window, -2000.);
+        linger(cx, window, Duration::from_millis(200));
+        steps += 1;
+        if steps == 100 {
+            shot(cx, window, directory, "stuck");
+            panic!("the newcomer's notice and the waiting message never showed at the latest");
+        }
+    }
+    linger(cx, window, Duration::from_millis(500));
+    cx.update_window(window, |_, window, _| {
+        let middle = list_bounds(window).center().x;
+        let replying = tr::replies::replying_to();
+        let reply = window
+            .find_all_by_role(Role::Button)
+            .into_iter()
+            .find(|button| {
+                button
+                    .label()
+                    .is_some_and(|label| label.starts_with(&replying))
+            })
+            .expect("the reply's line");
+        let notice = window.find_by_label(&notice);
+        let delete = window.find_all_by_label(&delete);
+        assert!(!delete.is_empty(), "the waiting message's Delete");
+        for (what, element) in [
+            ("the newcomer's notice", &notice),
+            ("the reply's line", &reply),
+        ]
+        .into_iter()
+        .chain(
+            delete
+                .iter()
+                .map(|delete| ("the waiting message's Delete", delete)),
+        ) {
+            let at = element.bounds().center().x;
+            assert!(
+                at > middle,
+                "{what} starts from the right: its middle at {at:?}, the list's at {middle:?}"
+            );
+        }
+    })
+    .unwrap();
+    shot(cx, window, directory, "right-to-left");
 }
 
 /// The row the top edge of the view falls in, and its bounds.

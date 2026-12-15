@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { channelUrl, communityUrl, messageUrl } from "@/features/messages/links";
 import { parseSelfLink } from "@/features/messages/selfLinks";
@@ -35,5 +38,42 @@ describe("channel and community links", () => {
       domain: null,
       route: { kind: "community", community: c },
     });
+  });
+});
+
+/** A case of `spec/markup/share_links.json`, whose `description` says what each field holds. */
+interface ShareLinkCase {
+  readonly name: string;
+  readonly base: string;
+  readonly community: string | null;
+  readonly channel: string | null;
+  readonly message: string | null;
+  readonly url: string;
+}
+
+// The GPUI client makes the same links (`client/gpui/markup/tests/vectors.rs` runs these too).
+const shareLinks = JSON.parse(
+  readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "../../../../../../spec/markup/share_links.json"),
+    "utf8",
+  ),
+) as { vectors: ShareLinkCase[] };
+
+/** The link a case names: a message's, else a channel's, else a community's. */
+function made({ name, base, community, channel, message }: ShareLinkCase): string {
+  if (channel !== null) {
+    return message === null
+      ? channelUrl(base, community, channel)
+      : messageUrl(base, community, channel, message);
+  }
+  if (community === null || message !== null) {
+    throw new Error(`${name}: a case names a channel, or a community alone`);
+  }
+  return communityUrl(base, community);
+}
+
+describe("the shared links' vectors", () => {
+  it.each(shareLinks.vectors.map((vector) => [vector.name, vector] as const))("%s", (_, vector) => {
+    expect(made(vector)).toBe(vector.url);
   });
 });
