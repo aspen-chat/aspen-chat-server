@@ -15,7 +15,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -118,7 +118,7 @@ pub fn bar(
     cx: &App,
 ) -> impl IntoElement {
     let theme = cx.theme();
-    let button = |id: &'static str, icon: Icon, label: String| {
+    let button = |id: &'static str, icon: Glyph, label: String| {
         Button::new(id)
             .ghost()
             .small()
@@ -150,30 +150,40 @@ pub fn bar(
         .shadow_sm()
         .when(target.actions.react, |row| {
             let (message, community, sync) = (target.message, target.community, sync.clone());
-            row.child(button("react", Icon::Smiley, tr::add_reaction()).on_click(
-                move |_, window, cx| pick_reaction(message, community, &sync, window, cx),
-            ))
+            row.child(
+                button("react", Icon::Smiley.into(), tr::add_reaction()).on_click(
+                    move |_, window, cx| pick_reaction(message, community, &sync, window, cx),
+                ),
+            )
         })
         .when(target.can_reply, |row| {
             row.child(
-                button("reply", Icon::ArrowBendUpLeft, tr::replies::reply())
-                    .on_click(chosen(Chosen::Reply)),
+                button(
+                    "reply",
+                    Icon::ArrowBendUpLeft.along_text(),
+                    tr::replies::reply(),
+                )
+                .on_click(chosen(Chosen::Reply)),
             )
         })
         .when(target.actions.thread, |row| {
             row.child(
-                button("thread", Icon::ChatsCircle, tr::threads::reply_in_thread())
-                    .on_click(chosen(Chosen::Thread)),
+                button(
+                    "thread",
+                    Icon::ChatsCircle.into(),
+                    tr::threads::reply_in_thread(),
+                )
+                .on_click(chosen(Chosen::Thread)),
             )
         })
         .when(target.actions.edit, |row| {
             row.child(
-                button("edit", Icon::PencilSimple, tr::edit_message())
+                button("edit", Icon::PencilSimple.into(), tr::edit_message())
                     .on_click(chosen(Chosen::Edit)),
             )
         })
         .child(
-            button("more", Icon::DotsThree, tr::more_message_actions())
+            button("more", Icon::DotsThree.into(), tr::more_message_actions())
                 .dropdown_menu(move |popup, _, _| {
                     menu(popup, &menu_target, &menu_chosen, &menu_sync)
                 })
@@ -226,7 +236,7 @@ pub fn menu(popup: PopupMenu, target: &Target, on_chosen: &OnChosen, sync: &Sync
         .when(target.can_reply, |popup| {
             popup.item(
                 PopupMenuItem::new(tr::replies::reply())
-                    .icon(Icon::ArrowBendUpLeft)
+                    .icon(Icon::ArrowBendUpLeft.along_text())
                     .on_click(chosen(Chosen::Reply)),
             )
         })

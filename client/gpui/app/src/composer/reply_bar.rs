@@ -8,7 +8,7 @@ use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::Reply;
 use aspen_wire::CommunityId;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme, Icon as Glyph, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -59,7 +59,7 @@ impl Bar<'_> {
             .bg(theme.muted)
             .text_sm()
             .text_color(theme.muted_foreground)
-            .child(Glyph::new(Icon::ArrowBendUpLeft).small())
+            .child(Icon::ArrowBendUpLeft.along_text().small())
             .child(div().flex_1().min_w_0().truncate().child(said))
             .when(taggable, |bar| {
                 bar.child(

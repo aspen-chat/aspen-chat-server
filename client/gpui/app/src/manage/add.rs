@@ -455,7 +455,7 @@ impl Render for AddView {
                             Button::new("add-back")
                                 .ghost()
                                 .small()
-                                .icon(Icon::ArrowLeft)
+                                .icon(Icon::ArrowLeft.along_text())
                                 .accessibility_label(tr::back())
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.step = Step::Choose;

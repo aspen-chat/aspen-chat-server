@@ -49,7 +49,7 @@ use aspen_client_core::composer::drafts::{Draft, Drafts};
 use aspen_client_core::composer::picks::{PickedText, encode_picked, trim_picked};
 use aspen_client_core::composer::{LengthNote, message_length};
 use aspen_client_core::dms::dm_title_of;
-use aspen_client_core::i18n::{self, Direction, tr};
+use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Runtime as _;
 use aspen_client_core::notify_rules::is_dm;
 use aspen_client_core::preferences::EMOTICON_EMOJI;
@@ -733,14 +733,8 @@ impl Composer {
     /// The Send button: a paper plane, pointing the way the text runs, or while a time is held,
     /// Schedule, with a clock.
     fn send_button(&self, can_send: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let right_to_left = i18n::shown().direction == Direction::RightToLeft;
         let (icon, label) = match self.scheduled_for {
-            None => (
-                Glyph::new(Icon::PaperPlaneRight).when(right_to_left, |plane| {
-                    plane.transform(Transformation::scale(size(-1., 1.)))
-                }),
-                tr::send(),
-            ),
+            None => (Icon::PaperPlaneRight.along_text(), tr::send()),
             Some(_) => (Glyph::new(Icon::Clock), tr::scheduled::schedule()),
         };
         Button::new("send")

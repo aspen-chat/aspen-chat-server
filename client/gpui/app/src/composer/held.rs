@@ -7,14 +7,14 @@
 //! once dropped.
 
 use super::Composer;
+use super::scheduled::line_of;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::store::{HeldEntry, HeldPlace, RecordStore, held_in_place};
 use aspen_client_core::sync::can_send_held_again;
-use aspen_client_markup::mask_spoilers;
-use aspen_wire::HeldMessageId;
 use aspen_wire::held::{HeldKind, HeldWaiting};
+use aspen_wire::{CommunityId, HeldMessageId};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, h_flex, v_flex,
@@ -52,9 +52,10 @@ fn key(what: &str, id: HeldMessageId) -> ElementId {
     ElementId::Name(format!("{what}-{}", id.0).into())
 }
 
-/// What a row says of what is held: its kind unless a message, its text with spoilers hidden,
-/// and how many files it carries.
-fn shown(entry: &HeldEntry) -> String {
+/// What a row says of what is held: its kind unless a message, its text as a scheduled row
+/// writes it (spoilers hidden, tags and `community`'s emoji named), and how many files it
+/// carries.
+fn shown(entry: &HeldEntry, store: &RecordStore, community: Option<CommunityId>) -> String {
     let message = &entry.message;
     let kind = match message.kind {
         HeldKind::Message => None,
@@ -63,8 +64,8 @@ fn shown(entry: &HeldEntry) -> String {
         HeldKind::Poll => Some(tr::held::kind::poll()),
         HeldKind::Echo => Some(tr::held::kind::echo()),
     };
-    let content = (!message.content.is_empty())
-        .then(|| mask_spoilers(&message.content, &tr::replies::spoiler()));
+    let content =
+        (!message.content.is_empty()).then(|| line_of(&message.content, store, community));
     let files =
         (!message.attachments.is_empty()).then(|| tr::held::files(message.attachments.len()));
     [kind, content, files]
@@ -90,7 +91,7 @@ impl Composer {
         }
         let rows: Vec<AnyElement> = entries
             .into_iter()
-            .map(|entry| self.held_row(entry, cx))
+            .map(|entry| self.held_row(entry, store, cx))
             .collect();
         Some(
             v_flex()
@@ -104,7 +105,12 @@ impl Composer {
         )
     }
 
-    fn held_row(&self, entry: &HeldEntry, cx: &mut Context<Self>) -> AnyElement {
+    fn held_row(
+        &self,
+        entry: &HeldEntry,
+        store: &RecordStore,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let id = entry.message.id;
         let row = self.held.0.get(&id);
@@ -129,7 +135,7 @@ impl Composer {
             .min_w_0()
             .truncate()
             .text_color(theme.muted_foreground)
-            .child(shown(entry));
+            .child(shown(entry, store, self.community(store)));
         match &entry.failure {
             None => {
                 let for_mana = entry.message.waiting == HeldWaiting::Mana;

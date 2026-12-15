@@ -540,7 +540,7 @@ impl BulkBanDialog {
         let back = Button::new("bulk-ban-back")
             .ghost()
             .small()
-            .icon(Icon::ArrowLeft)
+            .icon(Icon::ArrowLeft.along_text())
             .accessibility_label(tr::back())
             .on_click(cx.listener(|dialog, _, _, cx| {
                 dialog.step = Step::Window;
