@@ -11,13 +11,19 @@
 
 mod communities;
 mod directory;
+mod federation;
 mod fleet;
+mod identity_providers;
+mod invites;
 mod jobs;
 mod moderation_log;
+mod newsletter;
 mod overview;
 pub(crate) mod parts;
 mod report_categories;
 mod reports;
+mod roles;
+mod settings;
 mod transfers;
 mod user_picker;
 mod users;
@@ -204,13 +210,25 @@ impl Dashboard {
                 reports.into()
             }
             AdminTab::Fleet => cx.new(|cx| fleet::Fleet::new(sync, io, cx)).into(),
-            AdminTab::Invites
-            | AdminTab::Roles
-            | AdminTab::Settings
-            | AdminTab::Newsletter
-            | AdminTab::Federation
-            | AdminTab::IdentityProviders
-            | AdminTab::Plugins => cx.new(|_| Unmade).into(),
+            AdminTab::Settings => cx
+                .new(|cx| settings::Settings::new(sync, io, window, cx))
+                .into(),
+            AdminTab::Invites => cx
+                .new(|cx| invites::Invites::new(sync, io, window, cx))
+                .into(),
+            AdminTab::Newsletter => cx
+                .new(|cx| newsletter::Newsletter::new(sync, io, cx))
+                .into(),
+            AdminTab::Federation => cx
+                .new(|cx| federation::Federation::new(sync, io, window, cx))
+                .into(),
+            AdminTab::IdentityProviders => cx
+                .new(|cx| identity_providers::IdentityProviders::new(sync, io, window, cx))
+                .into(),
+            AdminTab::Roles => cx
+                .new(|cx| roles::DeploymentRoles::new(sync, window, cx))
+                .into(),
+            AdminTab::Plugins => cx.new(|_| Unmade).into(),
             AdminTab::Transfers => cx
                 .new(|cx| transfers::Transfers::new(sync, io, window, cx))
                 .into(),

@@ -38,6 +38,15 @@ pub fn invite_path(code: &str, domain: Option<&str>) -> String {
     }
 }
 
+/// The route a registration invite is shared as (`registrationPath`): the registration page, the
+/// code filled in.
+pub fn registration_path(code: &str) -> String {
+    format!(
+        "/register?invite={}",
+        utf8_percent_encode(code, URI_COMPONENT)
+    )
+}
+
 /// The links a community's invites are shared by, once the deployment has said where its web
 /// client is and its name among deployments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +133,12 @@ mod tests {
         );
         assert_eq!(share_base(None, page()), "https://page.example");
         assert_eq!(share_base(None, None), "aspen://app");
+    }
+
+    #[test]
+    fn a_registration_invite_is_the_registration_page_with_its_code() {
+        assert_eq!(registration_path("abc"), "/register?invite=abc");
+        assert_eq!(registration_path("a b&c"), "/register?invite=a%20b%26c");
     }
 
     #[test]

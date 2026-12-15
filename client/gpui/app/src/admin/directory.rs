@@ -45,14 +45,18 @@ pub struct Column<R> {
     pub cell: DrawCell<R>,
 }
 
+/// What each row's id belongs to, and how the id is read from a row.
+pub type RowId<R> = (IdThing, fn(&R) -> uuid::Uuid);
+
 /// What a directory is: its section, what its rows are, and how its search is named.
 pub struct Shape<R> {
     pub id: &'static str,
     pub title: String,
     pub search_label: String,
-    /// What each row's id belongs to, for the ID wizard's column.
-    pub id_thing: IdThing,
-    pub row_id: fn(&R) -> uuid::Uuid,
+    /// What names each row among the others, for its element ids.
+    pub row_key: fn(&R) -> String,
+    /// The ID wizard's column; none without it.
+    pub id_thing: Option<RowId<R>>,
     pub columns: Vec<Column<R>>,
     /// The order when no heading is chosen; the server's own when `None`.
     pub default_sort: Option<&'static str>,
@@ -277,11 +281,11 @@ impl<R: 'static> Directory<R> {
 impl<R: 'static> Render for Directory<R> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = self.shape.id;
-        let wizard = copy_id::on(&self.sync);
         let mut heads: Vec<Head> = (0..self.shape.columns.len())
             .map(|at| self.heading(at, cx))
             .collect();
-        if wizard {
+        let id_column = self.shape.id_thing.filter(|_| copy_id::on(&self.sync));
+        if id_column.is_some() {
             heads.push(Head::text(tr::bots::id_column(), Width::Fixed(64.)));
         }
         let shown = self.rows.as_ref().map_or(0, |rows| rows.rows.len());
@@ -292,18 +296,18 @@ impl<R: 'static> Render for Directory<R> {
                 page.rows
                     .iter()
                     .map(|row| {
-                        let key = (self.shape.row_id)(row);
+                        let key = (self.shape.row_key)(row);
                         let mut cells: Vec<Cell> = self
                             .shape
                             .columns
                             .iter()
                             .map(|column| (column.cell)(row, window, cx))
                             .collect();
-                        if wizard {
+                        if let Some((thing, row_id)) = id_column {
                             cells.push(Cell::element(CopyIdButton::new(
                                 SharedString::from(format!("{id}-copy-{key}")),
-                                key,
-                                self.shape.id_thing,
+                                row_id(row),
+                                thing,
                             )));
                         }
                         (ElementId::Name(format!("{id}-row-{key}").into()), cells)

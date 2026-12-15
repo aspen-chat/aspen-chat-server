@@ -463,6 +463,36 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
 - **Jobs** (`admin::jobs`), read again every 5 seconds, and **file transfers** (`admin::transfers`),
   paged by cursor and narrowed to one person by `admin::user_picker`, which searches the user
   directory.
+- **Settings** (`admin::settings`): the deployment's display name and icon (picked and cropped as a
+  profile picture is), its Privacy Policy and Terms of Use published or withdrawn, and its policies,
+  of which a save sends only what changed. An empty display name or stream size is sent as `null`,
+  which clears it.
+- **Registration invites** (`admin::invites`): one made with its uses, expiry, note, and, for a dual
+  invite, the community it also joins; its link (`invite_links::registration_path`) shown with a QR
+  code once made; and the invites with the first of revoked, used up, expired, or usable that holds
+  (`core::admin::RegistrationInviteState`), each copied, shown as a QR code, or revoked after
+  asking.
+- **Deployment roles** (`admin::roles`): the roles highest first, moved up and down, made, and each
+  edited beside the list: its name, its colour (`manage::colors::hue_picker`, which the community
+  role editor draws too), and its permissions, of which those the editor does not hold, or another
+  it ticked already includes, are disabled. A save sends only what changed, keeping the permissions
+  this build does not know, and a delete asks first.
+- **Newsletter** (`admin::newsletter`): the posts, drafts first, each draft opened in an editor that
+  saves it, mails it to the administrator alone (saving it first), or sends it to every subscriber
+  after asking, and deleted; a sent post opens fixed. The preview draws the saved body's Markdown as
+  a document is drawn, not the mail's HTML, which the app cannot draw.
+- **Federation** (`admin::federation`): this deployment's domain, protocol, and key, or that it
+  takes no part; its gates, of which a save sends only what changed
+  (`core::deployment_admin::Gates`); a deployment added and contacted at once; and the directory of
+  those known, keyed by domain, each checked again, put on and taken off the lists in force, its
+  offered key reviewed and accepted, its note changed or cleared, and forgotten. A list a newer
+  deployment names is not offered, since this build cannot name it back.
+- **Identity providers** (`admin::identity_providers`): the providers, each edited in its row's
+  place, where a save sends only what changed and never the issuer or client id
+  (`core::deployment_admin::ProviderDraft`), and the secret only when asked to replace it; one
+  added, which the deployment refuses unless the issuer's discovery document names it; one removed
+  after asking, saying how many accounts lose their link; and the addresses to register at each
+  provider, each copied by a button.
 - **The ID wizard** (`app::copy_id`), on in Settings' developer mode, adds Copy ID last to the menus
   of communities, channels, categories, messages, and call participants, to the profile card, and as
   a column of the dashboard's tables (`PreferenceStore::id_wizard`). It copies an id as the API
@@ -479,10 +509,12 @@ missing value breaks a line into are `core::chart`, which `spec/chart_vectors.js
 TypeScript client's `chartScale.ts`. Every chart's figures can be shown as a table instead, which is
 also how a screen reader reads them all.
 
-`app/examples/dashboard.rs` and `app/examples/dashboard2.rs` drive it against a deployment, granting
-their administrator the deployment's top role through the operator command they are given, and check
-what each change leaves there; `app/examples/a11y.rs` audits its tabs when it is given that command
-too.
+`app/examples/dashboard.rs`, `app/examples/dashboard2.rs`, and `app/examples/dashboard3.rs` drive it
+against a deployment, granting their administrator the deployment's top role through the operator
+command they are given, and check what each change leaves there; `dashboard3.rs` drives the
+newsletter, federation, and identity provider tabs, as far as a deployment that sends no mail, has
+no domain, and reaches no provider allows; `app/examples/a11y.rs` audits its tabs when it is given
+that command too.
 
 ## The browser
 

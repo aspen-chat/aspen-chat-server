@@ -5,7 +5,9 @@
 //! categories move. Every request is checked by the
 //! deployment itself; these decide only what is offered.
 
-use aspen_client_api::{ActorKind, AdminAccess, DeploymentPermissionInclusion, ReportCaseList};
+use aspen_client_api::{
+    ActorKind, AdminAccess, DeploymentPermissionInclusion, RegistrationInvite, ReportCaseList,
+};
 use aspen_wire::DeploymentRoleId;
 use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::message_enum::DeploymentRole;
@@ -247,6 +249,63 @@ pub fn parse_count(typed: &str, least: i64, most: i64) -> Option<i64> {
         .filter(|count| (least..=most).contains(count))
 }
 
+/// Where a registration invite stands (`InviteStatus`), the first of these that holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegistrationInviteState {
+    Revoked,
+    UsedUp,
+    Expired,
+    Usable,
+}
+
+impl RegistrationInviteState {
+    /// `invite`'s state at `now_ms`, on the deployment's clock as the read was answered, since
+    /// its expiry is the deployment's.
+    pub fn of(invite: &RegistrationInvite, now_ms: i64) -> RegistrationInviteState {
+        if invite.revoked_at.is_some() {
+            RegistrationInviteState::Revoked
+        } else if invite.uses >= invite.max_uses {
+            RegistrationInviteState::UsedUp
+        } else if invite
+            .expires_at
+            .is_some_and(|ends| ends.timestamp_millis() <= now_ms)
+        {
+            RegistrationInviteState::Expired
+        } else {
+            RegistrationInviteState::Usable
+        }
+    }
+}
+
+/// How long a new registration invite lasts (`EXPIRIES`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegistrationExpiry {
+    Never,
+    Day,
+    Week,
+    Month,
+}
+
+impl RegistrationExpiry {
+    pub const ALL: [RegistrationExpiry; 4] = [
+        RegistrationExpiry::Never,
+        RegistrationExpiry::Day,
+        RegistrationExpiry::Week,
+        RegistrationExpiry::Month,
+    ];
+
+    /// What the request asks for: `None` never ends.
+    pub fn seconds(self) -> Option<i32> {
+        const DAY: i32 = 86_400;
+        match self {
+            RegistrationExpiry::Never => None,
+            RegistrationExpiry::Day => Some(DAY),
+            RegistrationExpiry::Week => Some(7 * DAY),
+            RegistrationExpiry::Month => Some(30 * DAY),
+        }
+    }
+}
+
 /// Who took a moderation log entry's action (`actorKindOf`): the deployment's `actorKind`; for a
 /// deployment of a version without it, a named account is a person, and no account is an
 /// operator for `purgeAttachment`, the one action such a deployment logged from the terminal,
@@ -277,6 +336,62 @@ pub fn action_name(action: &str) -> String {
     match crate::i18n::key_at(&format!("admin.moderationActions.{action}")) {
         Some(key) => crate::i18n::format(key, &[]),
         None => action.to_owned(),
+    }
+}
+
+/// A deployment permission's name and what it allows (`deploymentPermissionNames`). One a
+/// newer deployment names is shown by its wire name, with nothing said of it.
+pub fn deployment_permission_text(permission: DeploymentPermission) -> (String, String) {
+    use crate::i18n::tr::deployment_permission_names as names;
+    use DeploymentPermission as P;
+    match permission {
+        P::ViewDashboard => (names::view_dashboard::name(), names::view_dashboard::hint()),
+        P::ManageRegistrationInvites => (
+            names::manage_registration_invites::name(),
+            names::manage_registration_invites::hint(),
+        ),
+        P::ManageVoiceServers => (
+            names::manage_voice_servers::name(),
+            names::manage_voice_servers::hint(),
+        ),
+        P::ManageDeploymentRoles => (
+            names::manage_deployment_roles::name(),
+            names::manage_deployment_roles::hint(),
+        ),
+        P::ModerateCommunities => (
+            names::moderate_communities::name(),
+            names::moderate_communities::hint(),
+        ),
+        P::ManageFederation => (
+            names::manage_federation::name(),
+            names::manage_federation::hint(),
+        ),
+        P::ReviewReports => (names::review_reports::name(), names::review_reports::hint()),
+        P::RemoveContent => (names::remove_content::name(), names::remove_content::hint()),
+        P::ManageReportCategories => (
+            names::manage_report_categories::name(),
+            names::manage_report_categories::hint(),
+        ),
+        P::BanUsers => (names::ban_users::name(), names::ban_users::hint()),
+        P::MessageAnyUser => (
+            names::message_any_user::name(),
+            names::message_any_user::hint(),
+        ),
+        P::ManageDeploymentSettings => (
+            names::manage_deployment_settings::name(),
+            names::manage_deployment_settings::hint(),
+        ),
+        P::ManagePlugins => (names::manage_plugins::name(), names::manage_plugins::hint()),
+        P::SendNewsletters => (
+            names::send_newsletters::name(),
+            names::send_newsletters::hint(),
+        ),
+        P::ViewJobs => (names::view_jobs::name(), names::view_jobs::hint()),
+        P::ManageIdentityProviders => (
+            names::manage_identity_providers::name(),
+            names::manage_identity_providers::hint(),
+        ),
+        P::Unrecognized(name) => (name.as_str().to_owned(), String::new()),
     }
 }
 
@@ -494,6 +609,28 @@ mod tests {
         assert_eq!(parse_count("-3", -10, 10), None);
         assert_eq!(parse_count("", 0, 10), None);
         assert_eq!(parse_count("99999999999", 0, super::MAX_COUNT), None);
+    }
+
+    /// Each state is judged past its threshold, and a revoked invite reads as revoked whatever
+    /// else holds of it.
+    #[test]
+    fn a_registration_invite_stands_as_its_first_state_that_holds() {
+        use super::{RegistrationInviteState as S, *};
+        let at = |ms: i64| chrono::DateTime::from_timestamp_millis(ms).unwrap();
+        let invite = |uses: i32, expires: Option<i64>, revoked: bool| -> RegistrationInvite {
+            serde_json::from_value(serde_json::json!({
+                "code": "abc", "community": null, "createdAt": at(0), "createdBy": null,
+                "expiresAt": expires.map(at), "maxUses": 2, "note": null,
+                "revokedAt": revoked.then(|| at(5)), "usable": true, "uses": uses,
+            }))
+            .unwrap()
+        };
+        assert_eq!(S::of(&invite(1, None, false), 1_000), S::Usable);
+        assert_eq!(S::of(&invite(1, Some(1_000), false), 999), S::Usable);
+        assert_eq!(S::of(&invite(1, Some(1_000), false), 1_000), S::Expired);
+        assert_eq!(S::of(&invite(2, Some(1_000), false), 2_000), S::UsedUp);
+        assert_eq!(S::of(&invite(3, None, false), 0), S::UsedUp);
+        assert_eq!(S::of(&invite(2, Some(1_000), true), 2_000), S::Revoked);
     }
 
     use super::*;

@@ -487,7 +487,10 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   and the ID wizard, the moderation log, reviewing and resolving reports, and report categories,
   with an account holding no role offered none of it. `--example dashboard2` takes the same
   arguments and drives the rest: the overview's charts, the server fleet and its voice servers,
-  jobs, and file transfers.
+  jobs, and file transfers. `--example dashboard3` takes them too and drives the newsletter (a draft
+  saved, changed, tested, and deleted, never sent), federation (a deployment found, checked, its
+  note changed and cleared, its lists shown, and forgotten), and identity providers (an address
+  copied and a provider that cannot be reached refused).
   `--example commands -- <origin> <directory>` drives bots' commands in the message box: two bots it
   makes publish their commands, and a member picks one, types an argument its pattern refuses, picks
   a person as one, is refused a name both bots answer, and sends, checking what the deployment holds

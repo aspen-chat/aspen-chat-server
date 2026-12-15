@@ -29,6 +29,8 @@ pub enum IdThing {
     LogEntry,
     VoiceServer,
     FileOffer,
+    RegistrationInvite,
+    DeploymentRole,
 }
 
 impl IdThing {
@@ -46,6 +48,8 @@ impl IdThing {
             IdThing::LogEntry => id_of::log_entry(),
             IdThing::VoiceServer => id_of::voice_server(),
             IdThing::FileOffer => id_of::file_offer(),
+            IdThing::RegistrationInvite => id_of::registration_invite(),
+            IdThing::DeploymentRole => id_of::deployment_role(),
         }
     }
 }
@@ -91,6 +95,15 @@ impl CopyIdButton {
         CopyIdButton {
             id: id.into(),
             value: value.to_string(),
+            thing,
+        }
+    }
+
+    /// For what is known by a code rather than a UUID (a registration invite), copied as it is.
+    pub fn code(id: impl Into<ElementId>, code: &str, thing: IdThing) -> Self {
+        CopyIdButton {
+            id: id.into(),
+            value: code.to_owned(),
             thing,
         }
     }

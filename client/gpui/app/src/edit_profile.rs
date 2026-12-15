@@ -293,10 +293,10 @@ impl EditProfile {
 
 /// The bytes of a picture the reader chooses from the device; `None` when they choose none or
 /// it cannot be read.
-fn pick_picture(
+pub(crate) fn pick_picture<V: 'static>(
     io: &Io,
     window: &mut Window,
-    cx: &mut Context<EditProfile>,
+    cx: &mut Context<V>,
 ) -> Task<Option<Vec<u8>>> {
     #[cfg(not(target_family = "wasm"))]
     {

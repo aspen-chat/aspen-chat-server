@@ -21,6 +21,7 @@ mod commands;
 mod composing;
 mod conversations;
 mod dashboard;
+mod deployment_admin;
 mod joining;
 mod kept;
 mod live;

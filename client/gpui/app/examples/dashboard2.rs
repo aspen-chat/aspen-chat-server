@@ -9,9 +9,12 @@
 //! moderation permissions `admin allow`s to it, and a member. The administrator's window opens
 //! the dashboard and walks the overview's figures and growth charts (the crosshair by pointer and
 //! by key, and the table of every value), then the fleet's health and its voice servers, adding
-//! one, telling it to take no new calls, changing it, and removing it, the jobs preview, and the
-//! file transfer log, of anyone and of one person. The deployment must allow
-//! registration without an invite. A development build only, since the address is plain HTTP at this machine.
+//! one, telling it to take no new calls, changing it, and removing it, the jobs preview, the file
+//! transfer log, of anyone and of one person, a registration invite made and revoked, a
+//! deployment role made, changed, and deleted, and the deployment's settings: its display name
+//! saved and cleared, a document published, and policies changed, each left as it was found. The
+//! deployment must allow registration without an invite. A development build only, since the
+//! address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -20,9 +23,11 @@
 )]
 mod support;
 
-use aspen_client_api::{VoiceServer, operations};
+use aspen_client_api::{DocumentKind, PublishDocumentRequest, VoiceServer, operations};
+use aspen_client_core::admin::deployment_permission_text;
 use aspen_client_core::i18n::tr;
 use aspen_client_io::Io;
+use aspen_wire::deployment::DeploymentPermission;
 use futures::executor::block_on;
 use gpui_kit::test::TestQueryExt;
 use gpui_kit::*;
@@ -341,6 +346,14 @@ fn fleet(cx: &mut HeadlessAppContext, window: AnyWindowHandle, admin: &Person, d
         click(window, &button, cx);
     })
     .unwrap();
+    // The dialog closes once the deployment has removed it; a press elsewhere before then would
+    // dismiss it instead.
+    settle(cx, window, "the confirmation closed", |window| {
+        !window
+            .find_all_by_label(&heading)
+            .iter()
+            .any(|element| element.role() == Some(Role::Dialog))
+    });
     settle(
         cx,
         window,
@@ -404,6 +417,357 @@ fn transfers(
     save(cx, window, directory, "transfers-of");
 }
 
+/// Waits, running the app, until `holds` is true of what the deployment answers, read apart from
+/// the window by `read`.
+fn until<T>(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    read: impl Fn() -> T,
+    holds: impl Fn(&T) -> bool,
+) -> T {
+    for _ in 0..200 {
+        let now = read();
+        if holds(&now) {
+            return now;
+        }
+        linger(cx, window, Duration::from_millis(100));
+    }
+    panic!("{what} never happened");
+}
+
+/// Registration invites: one made with a note, two uses, and a day to run, whose link and QR
+/// code show at once, then revoked after asking, checking the deployment after each.
+fn invites(cx: &mut HeadlessAppContext, window: AnyWindowHandle, admin: &Person, directory: &Path) {
+    let listed = || {
+        block_on(admin.client.call(operations::list_registration_invites()))
+            .expect("reading the registration invites")
+            .data
+    };
+    let before: Vec<String> = listed().into_iter().map(|invite| invite.code).collect();
+    open_tab(cx, window, &tr::admin::invites());
+    shows(cx, window, &tr::admin::create());
+    let note = format!("For {}", admin.name);
+    retype(cx, window, &tr::admin::uses(), "invite-create-form", "2");
+    press_within(cx, window, &tr::admin::expiry::day(), "invite-create-form");
+    support::drive::type_into(cx, window, &tr::admin::note(), &note);
+    press_within(cx, window, &tr::admin::create(), "invite-create-form");
+    let made = until(cx, window, "the invite made", listed, |now| {
+        now.iter().any(|invite| !before.contains(&invite.code))
+    })
+    .into_iter()
+    .find(|invite| !before.contains(&invite.code))
+    .expect("the new invite");
+    assert_eq!(made.max_uses, 2);
+    assert_eq!(made.note.as_deref(), Some(note.as_str()));
+    let lasts = made.expires_at.expect("a day to run") - made.created_at;
+    assert_eq!(lasts.num_hours(), 24, "it runs for a day");
+    // Its link and QR code show at once.
+    shows(cx, window, &tr::qr::invite_label(&made.code));
+    settle(cx, window, "the invite's link", |window| {
+        window.find_all_by_role(Role::Note).iter().any(|note| {
+            note.label()
+                .is_some_and(|link| link.ends_with(&format!("/register?invite={}", made.code)))
+        })
+    });
+    save(cx, window, directory, "invite-made");
+    support::drive::press(cx, window, "escape");
+    settle(cx, window, "the invite listed", |window| {
+        !window
+            .find_all_by_label(&tr::admin::revoke_label(&made.code))
+            .is_empty()
+    });
+    save(cx, window, directory, "invites");
+
+    // It is revoked, after asking.
+    press_role(
+        cx,
+        window,
+        &tr::admin::revoke_label(&made.code),
+        Role::Button,
+    );
+    let heading = tr::admin::revoke_heading();
+    settle(cx, window, "the confirmation", |window| {
+        window
+            .find_all_by_label(&heading)
+            .iter()
+            .any(|element| element.role() == Some(Role::Dialog))
+    });
+    save(cx, window, directory, "invite-revoke");
+    press_role(cx, window, &tr::admin::revoke(), Role::Button);
+    settle(cx, window, "the confirmation closed", |window| {
+        !window
+            .find_all_by_label(&heading)
+            .iter()
+            .any(|element| element.role() == Some(Role::Dialog))
+    });
+    until(cx, window, "the invite revoked", listed, |now| {
+        now.iter()
+            .any(|invite| invite.code == made.code && invite.revoked_at.is_some())
+    });
+    settle(cx, window, "the invite shown revoked", |window| {
+        window
+            .find_all_by_label(&tr::admin::revoke_label(&made.code))
+            .is_empty()
+    });
+    save(cx, window, directory, "invite-revoked");
+}
+
+/// Deployment roles: one made, named, given a permission and a colour, then deleted after
+/// asking, checking the deployment after each.
+fn roles(cx: &mut HeadlessAppContext, window: AnyWindowHandle, admin: &Person, directory: &Path) {
+    let listed = || {
+        block_on(admin.client.call(operations::list_deployment_roles()))
+            .expect("reading the deployment roles")
+            .data
+    };
+    // Roles a failed earlier run left are known by the name this step gives them.
+    for stale in listed()
+        .iter()
+        .filter(|role| role.name.starts_with(ROLE_PREFIX))
+    {
+        block_on(
+            admin
+                .client
+                .call(operations::delete_deployment_role(&stale.id)),
+        )
+        .expect("deleting a role an earlier run left");
+    }
+    let before: Vec<_> = listed().into_iter().map(|role| role.id).collect();
+    open_tab(cx, window, &tr::admin::deployment_roles());
+    press_role(cx, window, &tr::roles::create(), Role::Button);
+    let made = until(cx, window, "the role made", listed, |now| {
+        now.iter().any(|role| !before.contains(&role.id))
+    })
+    .into_iter()
+    .find(|role| !before.contains(&role.id))
+    .expect("the new role");
+    // The new role is chosen, and its editor shows it.
+    settle(cx, window, "the new role chosen", |window| {
+        window
+            .find_all_by_role(Role::ListBoxOption)
+            .iter()
+            .any(|row| row.label() == Some(made.name.as_str()) && row.selected() == Some(true))
+    });
+    let name = format!("{ROLE_PREFIX}{}", admin.name);
+    retype(cx, window, &tr::roles::name_label(), ID_ROLES, &name);
+    let (jobs, _) = deployment_permission_text(DeploymentPermission::ViewJobs);
+    press_within(cx, window, &jobs, ID_ROLES);
+    press_within(cx, window, &tr::roles::color_label(), ID_ROLES);
+    save(cx, window, directory, "role-edit");
+    press_within(cx, window, &tr::roles::save(), ID_ROLES);
+    until(cx, window, "the role saved", listed, |now| {
+        now.iter().any(|role| {
+            role.id == made.id
+                && role.name == name
+                && role.permissions == [DeploymentPermission::ViewJobs]
+                && role.hue.is_some()
+        })
+    });
+    settle(cx, window, "the role listed by its new name", |window| {
+        window
+            .find_all_by_role(Role::ListBoxOption)
+            .iter()
+            .any(|row| row.label() == Some(name.as_str()))
+    });
+    save(cx, window, directory, "role-saved");
+
+    // It is deleted, after asking.
+    press_within(cx, window, &tr::roles::delete(), ID_ROLES);
+    shows(cx, window, &tr::roles::delete_confirm(&name));
+    press_within(cx, window, &tr::roles::delete(), ID_ROLES);
+    until(cx, window, "the role deleted", listed, |now| {
+        !now.iter().any(|role| role.id == made.id)
+    });
+    settle(cx, window, "the role gone from the list", |window| {
+        !window
+            .find_all_by_role(Role::ListBoxOption)
+            .iter()
+            .any(|row| row.label() == Some(name.as_str()))
+    });
+}
+
+/// The deployment roles tab's section, which its controls are found within.
+const ID_ROLES: &str = "admin-roles";
+
+/// What the roles this driver makes are named after: this, then the signed-in account's name.
+const ROLE_PREFIX: &str = "Role of ";
+
+/// The deployment's settings: its display name set and then cleared, which sends `null`, a
+/// document published, and policies changed, checking what the deployment holds after each, and
+/// leaving each as it was found.
+fn settings(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    admin: &Person,
+    directory: &Path,
+) {
+    let profile = || {
+        block_on(admin.client.call(operations::get_deployment_profile()))
+            .expect("reading the deployment's profile")
+    };
+    let policies = || {
+        block_on(admin.client.call(operations::get_settings()))
+            .expect("reading the deployment's policies")
+    };
+    let privacy = || {
+        block_on(admin.client.call(operations::get_document(
+            &DocumentKind::PrivacyPolicy,
+            &Default::default(),
+        )))
+        .expect("reading the Privacy Policy")
+        .body
+    };
+    let (first_name, first_policies, first_privacy) =
+        (profile().display_name, policies(), privacy());
+
+    open_tab(cx, window, &tr::admin::settings());
+    shows(cx, window, &tr::admin::save_settings());
+    shows(cx, window, &tr::admin::publish_document());
+    save(cx, window, directory, "settings");
+
+    // A display name is saved, then cleared, which the deployment keeps as none.
+    let name = format!("Deployment of {}", admin.name);
+    retype(
+        cx,
+        window,
+        &tr::admin::display_name(),
+        "deployment-name-form",
+        &name,
+    );
+    press_within(
+        cx,
+        window,
+        &tr::admin::save_display_name(),
+        "deployment-name-form",
+    );
+    until(cx, window, "the display name saved", profile, |now| {
+        now.display_name.as_deref() == Some(name.as_str())
+    });
+    shows(cx, window, &tr::admin::display_name_saved());
+    save(cx, window, directory, "settings-name");
+    retype(
+        cx,
+        window,
+        &tr::admin::display_name(),
+        "deployment-name-form",
+        "",
+    );
+    press_within(
+        cx,
+        window,
+        &tr::admin::save_display_name(),
+        "deployment-name-form",
+    );
+    until(cx, window, "the display name cleared", profile, |now| {
+        now.display_name.is_none()
+    });
+    if let Some(first) = &first_name {
+        retype(
+            cx,
+            window,
+            &tr::admin::display_name(),
+            "deployment-name-form",
+            first,
+        );
+        press_within(
+            cx,
+            window,
+            &tr::admin::save_display_name(),
+            "deployment-name-form",
+        );
+        until(cx, window, "the display name restored", profile, |now| {
+            now.display_name.as_ref() == Some(first)
+        });
+    }
+
+    // The Privacy Policy is published as typed.
+    let body = format!("# Privacy\n\nWritten by {}.", admin.name);
+    let policy = tr::documents::privacy_policy();
+    retype(cx, window, &policy, "document-privacy-form", &body);
+    press_within(
+        cx,
+        window,
+        &tr::admin::publish_document(),
+        "document-privacy-form",
+    );
+    until(cx, window, "the Privacy Policy published", privacy, |now| {
+        now.as_deref() == Some(body.as_str())
+    });
+    shows(cx, window, &tr::admin::document_published());
+    save(cx, window, directory, "settings-document");
+    match &first_privacy {
+        None => {
+            press_within(
+                cx,
+                window,
+                &tr::admin::withdraw_document(),
+                "document-privacy-form",
+            );
+            until(
+                cx,
+                window,
+                "the Privacy Policy withdrawn",
+                privacy,
+                Option::is_none,
+            );
+            shows(cx, window, &tr::admin::document_withdrawn());
+        }
+        Some(first) => {
+            block_on(admin.client.call(operations::publish_document(
+                &DocumentKind::PrivacyPolicy,
+                &PublishDocumentRequest {
+                    body: first.clone(),
+                },
+            )))
+            .expect("restoring the Privacy Policy");
+        }
+    }
+
+    // A count and a toggle are changed together; only they are sent.
+    let limit = first_policies.custom_emoji_limit + 1;
+    retype(
+        cx,
+        window,
+        &tr::admin::custom_emoji_limit(),
+        "policies-form",
+        &limit.to_string(),
+    );
+    press_within(
+        cx,
+        window,
+        &tr::admin::file_transfers_allowed(),
+        "policies-form",
+    );
+    press_within(cx, window, &tr::admin::save_settings(), "policies-form");
+    let changed = until(cx, window, "the policies saved", policies, |now| {
+        now.custom_emoji_limit == limit && now.file_transfers != first_policies.file_transfers
+    });
+    assert_eq!(
+        changed.event_stream_mib, first_policies.event_stream_mib,
+        "a policy left alone was sent"
+    );
+    shows(cx, window, &tr::admin::settings_saved());
+    save(cx, window, directory, "settings-policies");
+    retype(
+        cx,
+        window,
+        &tr::admin::custom_emoji_limit(),
+        "policies-form",
+        &first_policies.custom_emoji_limit.to_string(),
+    );
+    press_within(
+        cx,
+        window,
+        &tr::admin::file_transfers_allowed(),
+        "policies-form",
+    );
+    press_within(cx, window, &tr::admin::save_settings(), "policies-form");
+    until(cx, window, "the policies restored", policies, |now| {
+        *now == first_policies
+    });
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let origin = args.next().expect("the deployment's origin");
@@ -429,4 +793,7 @@ fn main() {
     fleet(&mut cx, window, &admin, &directory);
     jobs(&mut cx, window, &directory);
     transfers(&mut cx, window, &admin, &directory);
+    invites(&mut cx, window, &admin, &directory);
+    roles(&mut cx, window, &admin, &directory);
+    settings(&mut cx, window, &admin, &directory);
 }

@@ -10,11 +10,14 @@ use super::admin::CursorPage;
 use crate::admin::{GrowthRange, LatencyRange};
 use crate::net::Error;
 use aspen_client_api::operations::{
-    self as ops, GetDatabaseLatencyQuery, GetGrowthQuery, ReadFileTransferLogQuery,
+    self as ops, GetDatabaseLatencyQuery, GetDocumentHeaders, GetGrowthQuery,
+    ReadFileTransferLogQuery,
 };
 use aspen_client_api::{
-    DatabaseLatency, FileOfferEntry, Fleet, Growth, JobsOverview, ProblemCode, VoiceServer,
-    VoiceServerCreateRequest, VoiceServerUpdateRequest,
+    DatabaseLatency, DeploymentProfile, DeploymentProfileUpdateRequest, DeploymentSettings,
+    DeploymentSettingsUpdateRequest, DocumentKind, FileOfferEntry, Fleet, Growth, JobsOverview,
+    ProblemCode, PublishDocumentRequest, PublishedDocument, RegistrationInvite,
+    RegistrationInviteRequest, VoiceServer, VoiceServerCreateRequest, VoiceServerUpdateRequest,
 };
 use aspen_wire::{UserId, VoiceServerId};
 
@@ -114,5 +117,104 @@ impl Sync {
     /// Removes a voice server, which ends any call on it. Takes Manage voice servers.
     pub async fn delete_voice_server(&self, server: VoiceServerId) -> Result<(), Error> {
         self.0.client.call(ops::delete_voice_server(&server)).await
+    }
+
+    /// Changes how the deployment presents itself, as a merge patch whose `Some(None)` clears a
+    /// field; the answer is the profile as written. Takes Manage deployment settings. What the
+    /// sign-in screen shows is read afresh each time it opens, so nothing held here follows it.
+    pub async fn update_deployment_profile(
+        &self,
+        patch: &DeploymentProfileUpdateRequest,
+    ) -> Result<DeploymentProfile, Error> {
+        self.0
+            .client
+            .call(ops::update_deployment_profile(patch))
+            .await
+    }
+
+    /// One of the deployment's documents as published, its body `None` while it has none.
+    pub async fn deployment_document(
+        &self,
+        kind: DocumentKind,
+    ) -> Result<PublishedDocument, Error> {
+        self.0
+            .client
+            .call(ops::get_document(&kind, &GetDocumentHeaders::default()))
+            .await
+    }
+
+    /// Publishes one of the deployment's documents in place of the last. Takes Manage deployment
+    /// settings.
+    pub async fn publish_document(
+        &self,
+        kind: DocumentKind,
+        body: String,
+    ) -> Result<PublishedDocument, Error> {
+        self.0
+            .client
+            .call(ops::publish_document(
+                &kind,
+                &PublishDocumentRequest { body },
+            ))
+            .await
+    }
+
+    /// Withdraws one of the deployment's documents, leaving it without one. Takes Manage
+    /// deployment settings.
+    pub async fn withdraw_document(&self, kind: DocumentKind) -> Result<(), Error> {
+        self.0.client.call(ops::withdraw_document(&kind)).await
+    }
+
+    /// Every registration invite, newest first, revoked and used up among them. Takes Manage
+    /// registration invites.
+    pub async fn registration_invites(&self) -> Result<Vec<RegistrationInvite>, Error> {
+        Ok(self
+            .0
+            .client
+            .call(ops::list_registration_invites())
+            .await?
+            .data)
+    }
+
+    /// Makes a registration invite; one naming a community also makes the caller's own invite to
+    /// it, which takes Create invites there. Takes Manage registration invites.
+    pub async fn create_registration_invite(
+        &self,
+        request: &RegistrationInviteRequest,
+    ) -> Result<RegistrationInvite, Error> {
+        self.0
+            .client
+            .call(ops::create_registration_invite(request))
+            .await
+    }
+
+    /// Revokes a registration invite, which makes no more accounts. Takes Manage registration
+    /// invites.
+    pub async fn revoke_registration_invite(&self, code: &str) -> Result<(), Error> {
+        self.0
+            .client
+            .call(ops::revoke_registration_invite(&code.to_owned()))
+            .await
+    }
+
+    /// Where registration invites' links point: the deployment's web client, as its profile
+    /// names it, or the app's own links where it cannot be read.
+    pub async fn share_base(&self) -> String {
+        let profile = self.0.client.deployment_profile().await;
+        crate::invite_links::share_base(profile.ok().map(|profile| profile.web_client_url), None)
+    }
+
+    /// The deployment's policies. Takes Manage deployment settings.
+    pub async fn deployment_settings(&self) -> Result<DeploymentSettings, Error> {
+        self.0.client.call(ops::get_settings()).await
+    }
+
+    /// Changes the deployment's policies, for every server at once; the answer is the policies
+    /// as written. Takes Manage deployment settings.
+    pub async fn update_deployment_settings(
+        &self,
+        patch: &DeploymentSettingsUpdateRequest,
+    ) -> Result<DeploymentSettings, Error> {
+        self.0.client.call(ops::update_settings(patch)).await
     }
 }

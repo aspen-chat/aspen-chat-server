@@ -252,21 +252,23 @@ impl Confirm {
         self.pending = true;
         self.error = None;
         let work = (self.work)(self.sync.clone(), ());
+        // Held apart from the dialog, which may be dismissed while the work is on its way: what
+        // follows the work follows it whether or not the dialog is still open.
+        let then = self.done.clone();
         cx.spawn_in(window, async move |confirm, cx| {
             let done = work.await;
+            let succeeded = done.is_ok();
             let _ = confirm.update_in(cx, |confirm, window, cx| match done {
-                Ok(()) => {
-                    window.close_dialog(cx);
-                    if let Some(done) = confirm.done.clone() {
-                        done(window, cx);
-                    }
-                }
+                Ok(()) => window.close_dialog(cx),
                 Err(error) => {
                     confirm.pending = false;
                     confirm.error = Some(failure_text(&error, confirm.sync.client().base_url()));
                     cx.notify();
                 }
             });
+            if succeeded && let Some(then) = then {
+                let _ = cx.update(|window, cx| then(window, cx));
+            }
         })
         .detach();
         cx.notify();

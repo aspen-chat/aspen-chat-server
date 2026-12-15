@@ -12,6 +12,7 @@ pub mod chart;
 pub mod community_settings;
 pub mod composer;
 pub mod crop;
+pub mod deployment_admin;
 pub mod deployments;
 pub mod device_link;
 pub mod dms;
