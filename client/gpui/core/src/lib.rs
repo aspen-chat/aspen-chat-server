@@ -3,7 +3,9 @@
 //! React. Where the two clients must agree, a vector file in `spec/` holds both to the same cases.
 
 pub mod activity;
+pub mod admin;
 pub mod age_gate;
+pub mod bots;
 pub mod channel_list;
 pub mod community_settings;
 pub mod composer;

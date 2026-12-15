@@ -56,6 +56,10 @@ pub enum Setting {
     UserPrivacyTyping,
     #[strum(serialize = "user.blocked")]
     UserBlocked,
+    #[strum(serialize = "user.developer.mode")]
+    UserDeveloperMode,
+    #[strum(serialize = "user.developer.idWizard")]
+    UserDeveloperIdWizard,
     #[strum(serialize = "community.tab.overview")]
     CommunityTabOverview,
     #[strum(serialize = "community.name")]
@@ -101,6 +105,10 @@ fn nowhere() -> Vec<String> {
 
 fn audio() -> Vec<String> {
     vec![tr::settings::audio()]
+}
+
+fn developer() -> Vec<String> {
+    vec![tr::bots::developer_mode()]
 }
 
 fn notifications() -> Vec<String> {
@@ -268,6 +276,22 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
     Entry {
         hint: Some(tr::blocking::blocked_users_hint),
         ..user(Setting::UserBlocked, tr::blocking::blocked_users, nowhere)
+    },
+    Entry {
+        hint: Some(tr::bots::developer_mode_hint),
+        ..user(
+            Setting::UserDeveloperMode,
+            tr::bots::developer_mode,
+            nowhere,
+        )
+    },
+    Entry {
+        hint: Some(tr::bots::id_wizard_hint),
+        ..user(
+            Setting::UserDeveloperIdWizard,
+            tr::bots::id_wizard,
+            developer,
+        )
     },
 ];
 

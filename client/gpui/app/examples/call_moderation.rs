@@ -135,6 +135,22 @@ fn voice_muted(owner: &Client, community: CommunityId, user: UserId) -> bool {
     }
 }
 
+/// Whether the community's mute of `user` comes to read `muted` within ten seconds. The event
+/// that redraws the reader's row is published before the change commits, so a read made just as
+/// the row changes may still answer with the state before it.
+fn comes_to_be_muted(owner: &Client, community: CommunityId, user: UserId, muted: bool) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if voice_muted(owner, community, user) == muted {
+            return true;
+        }
+        if std::time::Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
     settle(cx, window, |window| {
         window.try_find_by_label(label).is_some()
@@ -273,7 +289,7 @@ fn main() {
     click_label(&mut cx, window, &tr::voice::server_mute());
     sidebar_shows(&mut cx, window, &tr::voice::muted_mark());
     assert!(
-        voice_muted(&owner, community, member_id),
+        comes_to_be_muted(&owner, community, member_id, true),
         "the community keeps no mute of the member"
     );
     right_click_in_sidebar(&mut cx, window, &tr::profile::show(member_name));
@@ -292,7 +308,7 @@ fn main() {
     gone(&mut cx, window, &tr::members::lifting_voice_mute());
     gone(&mut cx, window, &tr::members::lift_voice_mute());
     assert!(
-        !voice_muted(&owner, community, member_id),
+        comes_to_be_muted(&owner, community, member_id, false),
         "the member's mute was not lifted"
     );
     press(&mut cx, window, "escape");

@@ -1,6 +1,7 @@
 //! The caller's settings (`SettingsDialog.tsx`), in the TypeScript client's order of what this
 //! client has: their account, audio and video (on the builds with calls), notifications, the
-//! language shown, appearance, messages, privacy, and the people they blocked, with About Aspen and Sign out at the foot. Each setting is kept
+//! language shown, appearance, messages, privacy, the people they blocked, and developer mode,
+//! with About Aspen and Sign out at the foot. Each setting is kept
 //! where the TypeScript client keeps it: on this install (the palette, the colour scheme, the
 //! contrast, the language until the account's is read), on this device as a device preference,
 //! or with the account as an account preference, which every device of theirs follows
@@ -19,9 +20,9 @@ use aspen_client_core::i18n::{self, ACCENTED, AUTOMATIC, MIRRORED, tr};
 use aspen_client_core::identity::{handle_of, shown_name};
 use aspen_client_core::net::Storage;
 use aspen_client_core::preferences::{
-    ANNOUNCE_MESSAGES, AccountPreference, AccountValue, DESKTOP_NOTIFICATIONS, DevicePreference,
-    EMOTICON_EMOJI, LANGUAGE, MESSAGE_SPACING, MESSAGE_SPACINGS, MESSAGE_TEXT_SIZE,
-    MESSAGE_TEXT_SIZES, NAME_COLORS, NOTIFICATION_SOUNDS, TYPING_NOTICES,
+    ANNOUNCE_MESSAGES, AccountPreference, AccountValue, DESKTOP_NOTIFICATIONS, DEVELOPER_MODE,
+    DevicePreference, EMOTICON_EMOJI, ID_WIZARD, LANGUAGE, MESSAGE_SPACING, MESSAGE_SPACINGS,
+    MESSAGE_TEXT_SIZE, MESSAGE_TEXT_SIZES, NAME_COLORS, NOTIFICATION_SOUNDS, TYPING_NOTICES,
 };
 use aspen_client_core::profile::finds;
 use aspen_client_core::sync::Sync;
@@ -746,6 +747,54 @@ impl Settings {
     }
 }
 
+impl Settings {
+    /// Developer mode, kept with the account (`DeveloperSection`): the ID wizard it turns on
+    /// (its copy buttons and menu entries, [`crate::copy_id`]) is offered only while it is on,
+    /// and says why while it is off.
+    fn developer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let preferences = self.sync.preferences();
+        let (on, wizard) = (
+            preferences.account(&DEVELOPER_MODE),
+            preferences.account(&ID_WIZARD),
+        );
+        let (mode_view, wizard_view) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let wizard_toggle = v_flex()
+            .gap_1()
+            .child(
+                Checkbox::new("settings-id-wizard")
+                    .label(tr::bots::id_wizard())
+                    .checked(wizard)
+                    .disabled(!on)
+                    .on_click(move |checked, window, cx| {
+                        let checked = *checked;
+                        let _ = wizard_view.update(cx, |settings: &mut Settings, cx| {
+                            settings.set_account(&ID_WIZARD, &checked, window, cx)
+                        });
+                    }),
+            )
+            .child(hint(tr::bots::id_wizard_hint(), cx).pl(px(24.)))
+            .when(!on, |toggle| {
+                toggle.child(hint(tr::bots::developer_mode_required(), cx).pl(px(24.)))
+            });
+        section("settings-developer", tr::bots::developer_mode(), cx)
+            .child(toggle(
+                "settings-developer-mode",
+                Setting::UserDeveloperMode,
+                tr::bots::developer_mode(),
+                tr::bots::developer_mode_hint(),
+                on,
+                move |checked, window, cx| {
+                    let _ = mode_view.update(cx, |settings: &mut Settings, cx| {
+                        settings.set_account(&DEVELOPER_MODE, &checked, window, cx)
+                    });
+                },
+                cx,
+            ))
+            .child(anchor(Setting::UserDeveloperIdWizard, wizard_toggle, cx))
+            .into_any_element()
+    }
+}
+
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.search.read(cx).value().to_string();
@@ -796,6 +845,7 @@ impl Render for Settings {
         );
         let accessibility = self.accessibility(cx);
         let blocked = self.blocked(cx);
+        let developer = self.developer(cx);
         let sync = self.sync.clone();
         // The sections scroll and the foot stays in view, within the window's height less the
         // dialog's margins and title.
@@ -822,7 +872,8 @@ impl Render for Settings {
                             .child(messages)
                             .child(accessibility)
                             .child(privacy)
-                            .child(anchor(Setting::UserBlocked, blocked, cx)),
+                            .child(anchor(Setting::UserBlocked, blocked, cx))
+                            .child(developer),
                     })
                     .test_support(),
             )

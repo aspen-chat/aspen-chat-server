@@ -64,6 +64,7 @@ impl Home {
         if !matches!(destination, Destination::Activity | Destination::Saved) {
             self.personal = None;
         }
+        self.close_admin();
         match destination {
             Destination::Home => {
                 self.dms = false;

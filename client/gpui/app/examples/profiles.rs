@@ -38,7 +38,9 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
-use support::drive::{click, linger, save, sign_in, type_into};
+use support::drive::{
+    click, linger, reveal_in, save, settings_scroller, sign_in, type_into, within,
+};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -110,16 +112,6 @@ fn card_open(window: &Window) -> bool {
         .any(|element| within(element, "card-name"))
 }
 
-/// Whether `element` lies inside the element whose id is the name `id`, or the name `id` with
-/// a number.
-fn within(element: &ElementSnapshot, id: &str) -> bool {
-    element.path().iter().any(|on| match on {
-        ElementId::Name(name) => name.as_ref() == id,
-        ElementId::NamedInteger(name, _) => name.as_ref() == id,
-        _ => false,
-    })
-}
-
 /// Clicks the one element labelled `label` that `keep` keeps, where others share the label.
 fn click_where(
     cx: &mut HeadlessAppContext,
@@ -161,51 +153,9 @@ fn retype(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, tex
     type_into(cx, window, label, text);
 }
 
-/// Scrolls Settings, by the wheel, until the control labelled `label` lies inside it, as a
-/// person would before clicking it.
-fn reveal(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    wait_for(cx, window, label);
-    for _ in 0..80 {
-        let step = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                let scroller = window
-                    .find_all_by_role(Role::ScrollView)
-                    .into_iter()
-                    .find(|element| within(element, "settings"))?;
-                let target = window.find_all_by_label(label).into_iter().next()?;
-                let (inside, at) = (scroller.bounds(), target.bounds().center());
-                let step = if at.y > inside.bottom() - px(16.) {
-                    -80.
-                } else if at.y < inside.top() + px(16.) {
-                    80.
-                } else {
-                    return None;
-                };
-                window.dispatch_event(
-                    PlatformInput::Scroll(ScrollEvent {
-                        position: inside.center(),
-                        delta: ScrollDelta::Pixels(point(px(0.), px(step))),
-                        modifiers: Modifiers::default(),
-                        touch_phase: TouchPhase::Moved,
-                        source: ScrollSource::Pointer,
-                    }),
-                    cx,
-                );
-                Some(())
-            })
-            .unwrap();
-        if step.is_none() {
-            return;
-        }
-        cx.run_until_parked();
-    }
-    panic!("{label} never scrolled into view");
-}
-
 /// Scrolls `label` into view in Settings, then clicks it.
 fn press_in_settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    reveal(cx, window, label);
+    reveal_in(cx, window, label, settings_scroller);
     press_label(cx, window, label);
 }
 
@@ -841,7 +791,7 @@ fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, d
         tr::notifications::sounds(),
         tr::settings::name_colors(),
     ] {
-        reveal(cx, window, &label);
+        reveal_in(cx, window, &label, settings_scroller);
         let before = cx
             .update_window(window, |_, window, _| {
                 window.find_by_label(&label).checked()

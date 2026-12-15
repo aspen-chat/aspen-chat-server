@@ -28,6 +28,9 @@ impl Home {
     /// What the sidebar is titled, and so named as a region: the community's name, Direct
     /// messages, or the personal page's heading.
     pub(crate) fn sidebar_title(&self) -> String {
+        if self.admin.is_some() {
+            return tr::admin::title();
+        }
         if self.personal.is_some() {
             return self.personal_page.heading();
         }

@@ -66,7 +66,8 @@ fn room_for(sync: &Sync, held: usize) -> usize {
 impl Home {
     /// Shows the DMs in place of a community's channels, with none open until one is chosen.
     pub(super) fn choose_dms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dms && self.missing.is_none() && self.personal.is_none() {
+        let closed = self.close_admin();
+        if self.dms && self.missing.is_none() && self.personal.is_none() && !closed {
             return;
         }
         self.dms = true;
@@ -81,7 +82,7 @@ impl Home {
             let store = self.sync.store();
             RailMarks::read(&store, store.do_not_disturb()).of(&store, UnreadPlace::Dms)
         };
-        let current = self.dms && self.personal.is_none();
+        let current = self.dms && self.personal.is_none() && self.admin.is_none();
         round_entry(
             RoundEntry {
                 id: "rail-dms",
@@ -105,7 +106,7 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let current = self.personal.is_some();
+        let current = self.personal.is_some() && self.admin.is_none();
         round_entry(
             RoundEntry {
                 id: "rail-activity",
