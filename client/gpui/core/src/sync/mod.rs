@@ -14,6 +14,7 @@
 //! messages, polls, plugins, commands, frequent emoji) in `kept`.
 
 mod actions;
+mod calls;
 mod composing;
 mod conversations;
 mod joining;
@@ -61,8 +62,11 @@ use aspen_client_api::{BlockInclude, CommunityInclude, DmInclude};
 use aspen_wire::ephemeral::EphemeralEvent;
 use aspen_wire::held::{HeldMessage, HeldWaiting, ScheduledStatus};
 use aspen_wire::message_enum::Message;
-use aspen_wire::message_enum::server_event::{MessageEvent, ServerEvent};
-use aspen_wire::{AttachmentId, ChannelId, CommunityId, IconId, MessageId, PollId, UserId};
+use aspen_wire::message_enum::server_event::{MessageEvent, ServerEvent, VoiceMuteEvent};
+use aspen_wire::voice::VoiceSessionEndReason;
+use aspen_wire::{
+    AttachmentId, ChannelId, CommunityId, IconId, MessageId, PollId, UserId, VoiceSessionId,
+};
 use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::{AbortHandle, Abortable};
@@ -155,6 +159,23 @@ pub struct PluginEvent {
 
 pub type PluginEventListener = Rc<dyn Fn(&PluginEvent)>;
 
+/// What the stream says that the user's own call acts on, of which the store keeps nothing for
+/// it ([`Sync::on_call_event`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallEvent {
+    /// A call ended (`voiceSessionEnded`): the call engine acts on it when it is its own.
+    SessionEnded {
+        session: VoiceSessionId,
+        channel: ChannelId,
+        reason: VoiceSessionEndReason,
+    },
+    /// A moderator muted the user in `community`'s calls, or lifted the mute (`voiceMute` naming
+    /// the user).
+    ServerMuted { community: CommunityId, muted: bool },
+}
+
+pub type CallEventListener = Rc<dyn Fn(CallEvent)>;
+
 /// Stops a plugin event listener being called when dropped.
 #[must_use = "the listener is unregistered when this is dropped"]
 pub struct PluginEventSubscription {
@@ -183,6 +204,7 @@ struct Inner {
     listener: RefCell<Option<Rc<dyn SyncListener>>>,
     plugin_listeners: RefCell<Vec<(u64, PluginEventListener)>>,
     next_plugin_listener: Cell<u64>,
+    call_listener: RefCell<Option<CallEventListener>>,
     state: RefCell<State>,
     /// The session's uploads, which outlast a resync but not `stop`.
     uploads: RefCell<uploads::Uploads>,
@@ -380,6 +402,7 @@ impl Sync {
                 listener: RefCell::new(None),
                 plugin_listeners: RefCell::default(),
                 next_plugin_listener: Cell::new(0),
+                call_listener: RefCell::new(None),
                 state: RefCell::new(State::default()),
                 uploads: RefCell::default(),
             }
@@ -396,6 +419,12 @@ impl Sync {
             sync: Rc::downgrade(&self.0),
             id,
         }
+    }
+
+    /// Calls `listener` with each event the user's call acts on; one at a time, replacing any
+    /// before.
+    pub fn on_call_event(&self, listener: CallEventListener) {
+        *self.0.call_listener.borrow_mut() = Some(listener);
     }
 
     /// What the views are told by; one at a time, replacing any before.
@@ -1130,7 +1159,14 @@ impl Sync {
             }
             _ => false,
         };
+        let call_event = self.call_event(&event);
         self.write(|store| store.apply_event(event));
+        if let Some(call_event) = call_event {
+            let listener = self.0.call_listener.borrow().clone();
+            if let Some(listener) = listener {
+                listener(call_event);
+            }
+        }
         if block_changed {
             self.block_changed();
         }
@@ -1155,6 +1191,30 @@ impl Sync {
         }
         if let Some(written) = preferences_written {
             self.preferences_written(written);
+        }
+    }
+
+    /// What `event` tells the user's call, if anything.
+    fn call_event(&self, event: &ServerEvent) -> Option<CallEvent> {
+        match event {
+            ServerEvent::VoiceSessionEnded {
+                id,
+                channel,
+                reason,
+            } => Some(CallEvent::SessionEnded {
+                session: *id,
+                channel: *channel,
+                reason: *reason,
+            }),
+            ServerEvent::VoiceMute(mute) => {
+                let (community, user, muted) = match mute {
+                    VoiceMuteEvent::Create(mute) => (mute.community, mute.user, true),
+                    VoiceMuteEvent::Delete { community, user } => (*community, *user, false),
+                };
+                (self.0.store.borrow().my_user_id() == Some(user))
+                    .then_some(CallEvent::ServerMuted { community, muted })
+            }
+            _ => None,
         }
     }
 

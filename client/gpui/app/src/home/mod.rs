@@ -178,9 +178,12 @@ impl Home {
         let arrivals = Media::global(cx).arrivals().clone();
         let arrivals = cx.subscribe(&arrivals, |_, _, _: &Arrived, cx| cx.notify());
         #[cfg(calls)]
-        let calls = cx.new(|_| crate::calls::live::Calls::new(sync.clone(), io.clone()));
+        let calls = cx.new(|cx| crate::calls::live::Calls::new(sync.clone(), io.clone(), cx));
         #[cfg(calls)]
-        let calls_changed = cx.observe(&calls, |_, _, cx| cx.notify());
+        let calls_changed = cx.observe_in(&calls, window, |_, calls, window, cx| {
+            crate::calls::ended::show(&calls, window, cx);
+            cx.notify();
+        });
         let home = cx.entity().downgrade();
         let opened: Opened = Rc::new(move |channel, window, cx| {
             let _ = home.update(cx, |home, cx| home.open(Some(channel), window, cx));
@@ -410,7 +413,7 @@ impl Home {
     fn press_channel(&mut self, channel: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
         self.open(Some(channel), window, cx);
         #[cfg(calls)]
-        if self.voice_channel() == Some(channel) {
+        if self.voice_channel() == Some(channel) && crate::calls::may_join(&self.sync, channel) {
             self.calls.update(cx, |calls, cx| calls.join(channel, cx));
         }
     }

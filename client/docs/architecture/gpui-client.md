@@ -680,11 +680,21 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   `webrtc/tests/loopback.rs` sends a tone between two connections in one process and requires it
   played on the other side. The call's sounds are the cues the engine gives (`voice_client::sounds`,
   which decides them as the TypeScript client's `watchCallSounds` does), each the recording the
-  TypeScript client plays for it, read with `hound` (`calls::sounds`). WebRTC plays them
-  (`WebRtc::play`) on an audio device module of their own, set to the call's speaker, whose playout
-  runs only while a cue plays: the call's own playout stops with its last stream, which would cut
-  off the sound of leaving or of losing the call. A tone factory measures its cues apart from its
-  call (`Audio::Tone`'s `cues`), so a check can tell a cue from a voice.
+  TypeScript client plays for it, read with `hound` (`calls::sounds`). WebRTC mixes them into what
+  the call plays (`WebRtc::play`), after the others' voices, through the mixer the echo canceller
+  takes its reference from, so the microphone's pickup of a cue is taken out of what is sent as the
+  voices are; at most two of one sound play at once, as the TypeScript client's
+  `MAX_PLAYING_PER_SOUND` allows. The audio device module is set up for as long as the factory lives
+  (the shim's `CallAdm`), not only while a call's peer connections are, so its devices are listed
+  and chosen before a call, and its playout runs while the call or a sound needs it: a sound given
+  with no call, or as the call ends, is heard whole, played alone. A tone factory measures its cues
+  apart from its call (`Audio::Tone`'s `cues`), so a check can tell a cue from a voice;
+  `Audio::Room` also hears in its microphone half of what it plays, as a microphone beside the
+  speakers does, and the loopback test requires a looped sound of every frequency played there to
+  reach the other side at a tenth of its level or less (with the sound kept out of the canceller's
+  reference it reaches it at about a third). The microphone itself opens only while a call sends it
+  (`WebRtc::recording`): the engine is given its track before it reads whether the user may speak,
+  which opens nothing, and someone joining to listen never opens it.
 - **Video.** A camera is WebRTC's own capture module (`WebRtc::open_camera`), which reads V4L2 on
   Linux: it needs no portal session or prompt, so the machine with no camera answers
   `CameraError::NoCamera` the same way in a check as at a desk. The PipeWire camera portal, which a
@@ -730,26 +740,39 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
     lets the user send them, and leave; under them, why the camera or the screen is not sent
     (`cameraNone`, `cameraFailed`, `cameraUnsent`, `shareFailed`, `shareUnsent`), until dismissed;
   - the call screen in place of the conversation while a voice channel is open (`calls::screen`):
-    Join or Leave Call, the shared screens (one large, the rest as thumbnails that focus it), and a
-    tile for each participant, their camera in place of their picture while it shows, those with a
-    camera tiled first. The screens and cameras of someone silenced are not drawn.
+    Join (for someone with Join voice in it) or Leave Call, the shared screens (one large, the rest
+    as thumbnails that focus it), and a tile for each participant, their camera in place of their
+    picture while it shows, those with a camera tiled first, marked blocked or muted for the reader.
+    The screens and cameras of someone silenced are neither watched nor drawn, and the sound of
+    their share is not played.
+
+  The engine hears of the call from the event stream as well as from its voice server:
+  `Sync::on_call_event` tells `Calls` of a `voiceSessionEnded` (the engine's `session_ended`, which
+  ends the call when it is the one joined) and of a `voiceMute` of the user in the joined call's
+  community (`set_server_muted`), as the TypeScript client's sync does. A call the server ended (the
+  user removed from it, their access lost, or the call left idle) opens an alert saying why and what
+  to do (`calls::ended`, the TypeScript client's `VoiceEndedDialog`); closing it acknowledges the
+  end.
 
   Video is watched only while the joined call's screen shows (`Calls::show_stage`, which
   `Home::open` calls), as the TypeScript client's `showVideo` does: the engine is asked for every
   screen and camera the others send, in the participants' order, and is told again only when that
   changes. `calls::video::Videos` holds the newest frame of each video shown, the user's own camera
-  mirrored, scaled within 640×480 before it leaves WebRTC; frames arriving on WebRTC's threads send
-  the window one wake however many arrive before it takes them, and the window makes each newest
-  frame an image, letting the one it replaces go from the sprite atlas.
+  mirrored, scaled before it leaves WebRTC within a bound by its role (`calls::video::Bound`): a
+  camera within 1280×720, the screen shown large whole, at the size it was sent, so its text reads
+  as sent, and a screen's thumbnail within 320×180; frames arriving on WebRTC's threads send the
+  window one wake however many arrive before it takes them, and the window makes each newest frame
+  an image, letting the one it replaces go from the sprite atlas.
 
-  Pressing a voice channel opens it and joins its call. A right click on another participant opens
-  their volume (0 to 200%) and Mute for me, kept in the account's preferences under the TypeScript
-  client's keys (`voice.volume.{user}`, `voice.muted.{user}`, held together by
-  `spec/preference_vectors.json`); the gain the engine is given for each is that volume times
-  `audio.outputVolume`, or nothing for someone silenced (blocked here or on another deployment the
-  user uses), told again whenever a preference or a block changes. Drivers give the app a tone for a
-  microphone through the `CallAudio` global, and the pattern for a camera and a screen through
-  `CallCamera` and `CallScreen`.
+  Pressing a voice channel opens it and joins its call, where Join voice lets the user. A right
+  click on another participant opens their volume (0 to 200%) and Mute for me, kept in the account's
+  preferences under the TypeScript client's keys (`voice.volume.{user}`, `voice.muted.{user}`, held
+  together by `spec/preference_vectors.json`); the gain the engine is given for each is that volume
+  times `audio.outputVolume`, or nothing for someone silenced (blocked here or on another deployment
+  the user uses), and the sound of their share likewise its own volume and mute
+  (`voice.streamVolume.{user}`, `voice.streamMuted.{user}`), told again whenever a preference or a
+  block changes. Drivers give the app a tone for a microphone through the `CallAudio` global, and
+  the pattern for a camera and a screen through `CallCamera` and `CallScreen`.
 
   The microphone, the speaker, and the camera are chosen in Settings' Audio and video and behind the
   arrow at the end of the call bar's mute, deafen, and camera (`calls::devices`), with the input and

@@ -10,27 +10,29 @@
 //! to draw (`video::Videos`).
 
 use super::engine::CallEngine;
-use super::video::Videos;
+use super::video::{Bound, Videos, Wanted};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{
     AUDIO_INPUT, AUDIO_OUTPUT, DeviceChoice, INPUT_VOLUME, OUTPUT_VOLUME, VIDEO_INPUT,
-    effective_user_volume,
+    effective_stream_volume, effective_user_volume,
 };
-use aspen_client_core::sync::Sync;
+use aspen_client_core::sync::{CallEvent, Sync};
 use aspen_client_io::Io;
 use aspen_client_webrtc::{
     Audio, CameraChoice, CameraError, Device, ScreenChoice, ShareState, WebRtc,
 };
+use aspen_wire::voice::VoiceSessionEndReason;
 use aspen_wire::{ChannelId, UserId};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::*;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use uuid::Uuid;
 use voice_client::peer_connection::TrackId;
 use voice_client::sounds::SoundCue;
-use voice_client::state::{CallObserver, CallState, CallStatus};
+use voice_client::state::{CallObserver, CallState, CallStatus, EndedReason, SessionEndReason};
 use voice_protocol::signal::{MediaKind, MediaSource, WatchedVideo};
 
 /// Carries each snapshot from the engine's thread to the window's, and plays the call's sounds
@@ -138,9 +140,10 @@ pub struct Calls {
     /// What the call bar says in place of a call when the engine could not start (the log says
     /// why), until the next join or a leave.
     unavailable: Option<String>,
-    /// The gain each person in the call was last given, so a snapshot tells the engine only of
-    /// those it has not heard of and a change of volume only of what changed.
-    told: HashMap<Uuid, f64>,
+    /// The gain each person's voice and share's sound in the call was last given, so a snapshot
+    /// tells the engine only of those it has not heard of and a change of volume only of what
+    /// changed.
+    told: HashMap<(Uuid, MediaSource), f64>,
     /// The voice channel whose screen shows, while one does.
     stage: Option<ChannelId>,
     /// The videos the engine was last asked to watch.
@@ -154,14 +157,48 @@ pub struct Calls {
     /// The serial of the latest share asked for.
     share_serial: u64,
     focused_screen: Option<Option<UserId>>,
+    /// Whether the dialog saying why the call ended has been shown for the end the engine
+    /// holds (`ended::show`).
+    end_shown: bool,
     _snapshots: Option<Task<()>>,
     _answering: Option<Task<()>>,
     _frames: Option<Task<()>>,
     _shares: Option<Task<()>>,
+    _call_events: Task<()>,
+}
+
+/// Why a call ended, as the engine reads it. A reason this build does not know changes nothing,
+/// as the TypeScript client's `onSessionEnded` has it: the voice server's own close of the call
+/// ends it.
+fn end_reason(reason: VoiceSessionEndReason) -> SessionEndReason {
+    match reason {
+        VoiceSessionEndReason::Empty | VoiceSessionEndReason::Unrecognized => {
+            SessionEndReason::Empty
+        }
+        VoiceSessionEndReason::ServerLost => SessionEndReason::ServerLost,
+        VoiceSessionEndReason::Idle => SessionEndReason::Idle,
+        VoiceSessionEndReason::ServerRemoved => SessionEndReason::ServerRemoved,
+    }
 }
 
 impl Calls {
-    pub fn new(sync: Sync, io: Io) -> Calls {
+    /// The account's calls, told by `sync` of what the stream says of the user's call
+    /// (`Sync::on_call_event`).
+    pub fn new(sync: Sync, io: Io, cx: &mut Context<Self>) -> Calls {
+        let (events, mut heard) = mpsc::unbounded();
+        sync.on_call_event(Rc::new(move |event| {
+            let _ = events.unbounded_send(event);
+        }));
+        let call_events = cx.spawn(async move |calls, cx| {
+            while let Some(event) = heard.next().await {
+                if calls
+                    .update(cx, |calls, _| calls.call_event(event))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
         Calls {
             sync,
             io,
@@ -180,10 +217,41 @@ impl Calls {
             shares: None,
             share_serial: 0,
             focused_screen: None,
+            end_shown: false,
             _snapshots: None,
             _answering: None,
             _frames: None,
             _shares: None,
+            _call_events: call_events,
+        }
+    }
+
+    /// Hands the engine what the stream says of the user's call: a call's end, which it acts on
+    /// when it is its own, and a moderator's mute of the user in the call's community. Before
+    /// the first join there is no engine, and no call to tell.
+    fn call_event(&self, event: CallEvent) {
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        match event {
+            CallEvent::SessionEnded {
+                session,
+                channel,
+                reason,
+            } => engine
+                .engine()
+                .session_ended(session.0, channel.0, end_reason(reason)),
+            CallEvent::ServerMuted { community, muted } => {
+                let ours = self.state.channel.and_then(|channel| {
+                    self.sync
+                        .store()
+                        .channel(ChannelId(channel))
+                        .and_then(|held| held.community)
+                });
+                if ours == Some(community) {
+                    engine.engine().set_server_muted(muted);
+                }
+            }
         }
     }
 
@@ -251,6 +319,13 @@ impl Calls {
         }
     }
 
+    /// Why the call ended without the user asking, the first time it is asked after the end;
+    /// `None` again until another end.
+    pub fn take_unshown_end(&mut self) -> Option<EndedReason> {
+        let reason = self.state.ended_reason?;
+        (!std::mem::replace(&mut self.end_shown, true)).then_some(reason)
+    }
+
     /// The user has read why the call ended without them asking (`CallState::ended_reason`).
     pub fn acknowledge_end(&self) {
         if let Some(engine) = &self.engine {
@@ -264,11 +339,12 @@ impl Calls {
         }
     }
 
-    /// Follows the preferences again, after one may have changed: each person's volume, and
-    /// the devices and input volume, each told to WebRTC only when it changed. A camera on
-    /// moves to the one chosen now.
+    /// Follows the preferences and blocks again, after one may have changed: each person's
+    /// volumes, whose videos are watched, and the devices and input volume, each told to WebRTC
+    /// only when it changed. A camera on moves to the one chosen now.
     pub fn preferences_changed(&mut self, cx: &mut Context<Self>) {
         self.apply_volumes();
+        self.follow_video(cx);
         if self.apply_devices() {
             let camera = self
                 .engine
@@ -452,14 +528,9 @@ impl Calls {
         self.sent(MediaSource::Screen).is_some()
     }
 
-    /// The shared screen the user focused: someone's, or their own (`None`). One no longer
-    /// shared leaves the first shown.
-    pub fn focused_screen(&self) -> Option<Option<UserId>> {
-        self.focused_screen
-    }
-
     pub fn focus_screen(&mut self, screen: Option<UserId>, cx: &mut Context<Self>) {
         self.focused_screen = Some(screen);
+        self.follow_video(cx);
         cx.notify();
     }
 
@@ -546,18 +617,21 @@ impl Calls {
 
     /// Asks the engine for the videos to watch when that changed, and holds the pictures of
     /// those shown: while video shows, every screen and camera the others send, in the
-    /// participants' order; otherwise none. Outside a call the engine keeps nothing to watch,
-    /// so nothing is asked.
+    /// participants' order, but none of someone silenced (`Store::silenced`), whose video is not
+    /// shown and so not received; otherwise none. Outside a call the engine keeps nothing to
+    /// watch, so nothing is asked.
     fn follow_video(&mut self, cx: &mut App) {
         let shown = self.video_shown();
-        let (Some(engine), Some(videos)) = (&self.engine, &mut self.videos) else {
+        let Some(engine) = &self.engine else {
             return;
         };
         if self.state.status == CallStatus::Connected {
+            let store = self.sync.store();
             let watched: Vec<WatchedVideo> = if shown {
                 self.state
                     .participants
                     .iter()
+                    .filter(|participant| !store.silenced(UserId(participant.user)))
                     .flat_map(|participant| {
                         participant
                             .sources
@@ -572,6 +646,7 @@ impl Calls {
             } else {
                 Vec::new()
             };
+            drop(store);
             if watched != self.watched {
                 engine.engine().set_watched(watched.clone());
                 self.watched = watched;
@@ -579,24 +654,81 @@ impl Calls {
         } else {
             self.watched.clear();
         }
-        let mut wanted: Vec<(TrackId, bool)> = Vec::new();
+        let mut wanted: Vec<Wanted> = Vec::new();
         if shown {
-            wanted.extend(engine.camera().map(|track| (track, true)));
+            let large = self.large_screen();
+            let screen = |user: Option<UserId>| {
+                if large == Some(user) {
+                    Bound::Whole
+                } else {
+                    Bound::Thumbnail
+                }
+            };
+            wanted.extend(engine.camera().map(|track| Wanted {
+                track,
+                mirror: true,
+                bound: Bound::Camera,
+            }));
             wanted.extend(
                 self.state
                     .sources
                     .iter()
                     .filter(|sent| sent.source == MediaSource::Screen)
-                    .map(|sent| (sent.track.clone(), false)),
+                    .map(|sent| Wanted {
+                        track: sent.track.clone(),
+                        mirror: false,
+                        bound: screen(None),
+                    }),
             );
-            wanted.extend(
+            wanted.extend(self.state.videos.iter().filter_map(|video| {
+                let bound = match video.source {
+                    MediaSource::Camera => Bound::Camera,
+                    MediaSource::Screen => screen(Some(UserId(video.user))),
+                    MediaSource::Microphone | MediaSource::ScreenAudio => return None,
+                };
+                Some(Wanted {
+                    track: video.track.clone(),
+                    mirror: false,
+                    bound,
+                })
+            }));
+        }
+        let (Some(engine), Some(videos)) = (&self.engine, &mut self.videos) else {
+            return;
+        };
+        videos.follow(engine.webrtc(), &wanted, cx);
+    }
+
+    /// The shared screens shown while video shows: the user's own first (`None`), while it is
+    /// sent, then the others' in the order the engine gives their videos, but none of someone
+    /// silenced.
+    pub fn screens_shown(&self) -> Vec<Option<UserId>> {
+        if !self.video_shown() {
+            return Vec::new();
+        }
+        let store = self.sync.store();
+        self.sharing_sent()
+            .then_some(None)
+            .into_iter()
+            .chain(
                 self.state
                     .videos
                     .iter()
-                    .map(|video| (video.track.clone(), false)),
-            );
-        }
-        videos.follow(engine.webrtc(), &wanted, cx);
+                    .filter(|video| {
+                        video.source == MediaSource::Screen && !store.silenced(UserId(video.user))
+                    })
+                    .map(|video| Some(UserId(video.user))),
+            )
+            .collect()
+    }
+
+    /// The shared screen shown large: the one the user focused while it is shown, else the
+    /// first; `None` while none is shown.
+    pub fn large_screen(&self) -> Option<Option<UserId>> {
+        let shown = self.screens_shown();
+        self.focused_screen
+            .filter(|focused| shown.contains(focused))
+            .or_else(|| shown.first().copied())
     }
 
     fn start(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
@@ -691,6 +823,9 @@ impl Calls {
             }
         }
         let left = state.channel != self.state.channel || state.status == CallStatus::Idle;
+        if state.ended_reason.is_none() {
+            self.end_shown = false;
+        }
         self.state = state;
         if left {
             self.told.clear();
@@ -703,9 +838,10 @@ impl Calls {
         cx.notify();
     }
 
-    /// Gives the engine the gain of each person in the call whose gain it does not have: their
-    /// own volume times the call's own, or nothing while they are muted for this user or
-    /// silenced (blocked here or on another deployment the user uses).
+    /// Gives the engine the gains of each person in the call that it does not have, their voice's
+    /// and their share's sound's: each its own volume times the call's own, or nothing while it
+    /// is muted for this user or they are silenced (blocked here or on another deployment the
+    /// user uses).
     fn apply_volumes(&mut self) {
         let Some(engine) = &self.engine else {
             return;
@@ -715,16 +851,24 @@ impl Calls {
         let output = preferences.device(&OUTPUT_VOLUME);
         for participant in &self.state.participants {
             let user = UserId(participant.user);
-            let gain = if store.silenced(user) {
-                0.
-            } else {
-                effective_user_volume(&preferences, user) * output
-            };
-            if self.told.get(&participant.user) != Some(&gain) {
-                self.told.insert(participant.user, gain);
-                engine
-                    .engine()
-                    .set_user_volume(participant.user, MediaSource::Microphone, gain);
+            let silenced = store.silenced(user);
+            for (source, volume) in [
+                (
+                    MediaSource::Microphone,
+                    effective_user_volume(&preferences, user),
+                ),
+                (
+                    MediaSource::ScreenAudio,
+                    effective_stream_volume(&preferences, user),
+                ),
+            ] {
+                let gain = if silenced { 0. } else { volume * output };
+                if self.told.get(&(participant.user, source)) != Some(&gain) {
+                    self.told.insert((participant.user, source), gain);
+                    engine
+                        .engine()
+                        .set_user_volume(participant.user, source, gain);
+                }
             }
         }
     }

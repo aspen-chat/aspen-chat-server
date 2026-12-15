@@ -1,8 +1,8 @@
 //! A voice channel's screen, in place of a history (`VoiceScreen.tsx`): everyone in its call as
 //! tiles, up to [`CALL_TILES_LIMIT`] and then how many more, each their picture ringed while
 //! they speak, their name, and their marks; and, where this build has calls, Join while the
-//! user is not in it, or a red Leave Call while they are in it or joining. Leaving only leaves:
-//! nobody can end a call for everyone.
+//! user is not in it and may join it (Join voice), or a red Leave Call while they are in it or
+//! joining. Leaving only leaves: nobody can end a call for everyone.
 //!
 //! While the user is in the call, its video shows too: the shared screens above the tiles, one
 //! of them large and the rest as thumbnails to pick from, and each camera in its person's tile
@@ -16,6 +16,7 @@ use crate::icons::Icon;
 use crate::person_chip::name_in;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
+use aspen_client_core::preferences::user_muted;
 use aspen_client_core::store::VoiceParticipantState;
 use aspen_client_core::sync::Sync;
 use aspen_client_core::voice_list::{CALL_TILES_LIMIT, tiled_participants};
@@ -89,7 +90,7 @@ pub fn screen(
             #[cfg(calls)]
             {
                 screen
-                    .child(actions(calls, channel, &name, cx))
+                    .children(actions(sync, calls, channel, &name, cx))
                     .children(screens(&video, calls, community, sync, cx))
             }
             #[cfg(not(calls))]
@@ -129,34 +130,37 @@ pub fn screen(
         .into_any_element()
 }
 
-/// Join, or Leave Call while the user is in this call or joining it.
+/// Leave Call while the user is in this call or joining it, or Join while they may join it;
+/// nothing for someone without Join voice, whom the server would refuse.
 #[cfg(calls)]
 fn actions(
+    sync: &Sync,
     calls: &Entity<super::live::Calls>,
     channel: ChannelId,
     name: &str,
     cx: &App,
-) -> AnyElement {
+) -> Option<AnyElement> {
     use gpui_kit::component::button::{Button, ButtonVariants as _};
     use voice_client::state::CallStatus;
     let held = calls.read(cx);
     let here = held.channel() == Some(channel) && held.state().status != CallStatus::Failed;
     let calls = calls.clone();
-    h_flex()
-        .child(if here {
-            Button::new("voice-leave")
-                .danger()
-                .icon(Icon::PhoneDisconnect)
-                .label(tr::voice::leave_call_button())
-                .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.leave(cx)))
-        } else {
-            Button::new("voice-join")
-                .primary()
-                .icon(Icon::Phone)
-                .label(tr::voice::join(name))
-                .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.join(channel, cx)))
-        })
-        .into_any_element()
+    let button = if here {
+        Button::new("voice-leave")
+            .danger()
+            .icon(Icon::PhoneDisconnect)
+            .label(tr::voice::leave_call_button())
+            .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.leave(cx)))
+    } else if super::may_join(sync, channel) {
+        Button::new("voice-join")
+            .primary()
+            .icon(Icon::Phone)
+            .label(tr::voice::join(name))
+            .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.join(channel, cx)))
+    } else {
+        return None;
+    };
+    Some(h_flex().child(button).into_any_element())
 }
 
 /// What of the call's video this screen shows: nothing unless the user is in this call and
@@ -170,6 +174,8 @@ struct Video {
     /// The screens shared, the user's own first (`None`), each with its picture once one has
     /// arrived.
     screens: Vec<(Option<UserId>, Option<Arc<RenderImage>>)>,
+    /// The screen shown large (`Calls::large_screen`).
+    large: Option<Option<UserId>>,
 }
 
 #[cfg(not(calls))]
@@ -191,6 +197,7 @@ impl Video {
             me: None,
             cameras: HashMap::new(),
             screens: Vec::new(),
+            large: None,
         };
         if !calls.video_shown() || calls.channel() != Some(channel) {
             return video;
@@ -198,24 +205,25 @@ impl Video {
         let store = sync.store();
         video.me = store.me().map(|me| me.id);
         video.own_camera = calls.own_camera();
-        if calls.sharing_sent() {
-            video.screens.push((None, calls.own_screen()));
-        }
+        video.screens = calls
+            .screens_shown()
+            .into_iter()
+            .map(|user| {
+                let picture = match user {
+                    None => calls.own_screen(),
+                    Some(user) => calls.picture(user.0, MediaSource::Screen),
+                };
+                (user, picture)
+            })
+            .collect();
+        video.large = calls.large_screen();
         for shown in &calls.state().videos {
             let user = UserId(shown.user);
-            if store.silenced(user) {
-                continue;
-            }
-            match shown.source {
-                MediaSource::Camera => {
-                    if let Some(picture) = calls.picture(shown.user, shown.source) {
-                        video.cameras.insert(user, picture);
-                    }
-                }
-                MediaSource::Screen => video
-                    .screens
-                    .push((Some(user), calls.picture(shown.user, shown.source))),
-                MediaSource::Microphone | MediaSource::ScreenAudio => {}
+            if shown.source == MediaSource::Camera
+                && !store.silenced(user)
+                && let Some(picture) = calls.picture(shown.user, shown.source)
+            {
+                video.cameras.insert(user, picture);
             }
         }
         video
@@ -240,12 +248,10 @@ fn screens(
     cx: &App,
 ) -> Option<AnyElement> {
     let tokens = cx.tokens();
-    let chosen = calls.read(cx).focused_screen();
     let focused = video
         .screens
         .iter()
-        .find(|(user, _)| Some(*user) == chosen)
-        .or(video.screens.first())?;
+        .find(|(user, _)| Some(*user) == video.large)?;
     let label = |user: Option<UserId>| match user {
         None => tr::voice::your_screen(),
         Some(user) => tr::voice::users_screen(name_in(user, community, sync)),
@@ -318,7 +324,8 @@ fn screens(
 }
 
 /// A person's tile: their camera's picture, filling the tile, while it shows, else their
-/// avatar, ringed while they speak; and under it their name and marks.
+/// avatar, ringed while they speak; and under it their name and marks, the sidebar's: on hold,
+/// muted, deafened, sharing, and blocked or else muted for this user.
 fn tile(
     sync: &Sync,
     participant: &VoiceParticipantState,
@@ -329,7 +336,15 @@ fn tile(
     let tokens = cx.tokens();
     let user = participant.user;
     let name = name_in(user, community, sync);
-    let icon = sync.store().user(user).and_then(|held| held.icon);
+    let (icon, me, blocked) = {
+        let store = sync.store();
+        (
+            store.user(user).and_then(|held| held.icon),
+            store.me().is_some_and(|me| me.id == user),
+            store.blocked(user),
+        )
+    };
+    let muted_for_me = !me && sync.preferences().device(&user_muted(user));
     let picture = match camera {
         Some(camera) => div()
             .id(ElementId::Name(format!("voice-camera-{}", user.0).into()))
@@ -406,6 +421,23 @@ fn tile(
                         tr::voice::sharing_mark(),
                         tokens.accent,
                     ))
+                })
+                .map(|line| {
+                    if blocked {
+                        line.child(mark(
+                            Icon::Prohibit,
+                            tr::blocking::blocked(),
+                            tokens.ink_faint,
+                        ))
+                    } else if muted_for_me {
+                        line.child(mark(
+                            Icon::SpeakerSlash,
+                            tr::voice::muted_for_you_mark(),
+                            tokens.danger,
+                        ))
+                    } else {
+                        line
+                    }
                 }),
         )
         .into_any_element()

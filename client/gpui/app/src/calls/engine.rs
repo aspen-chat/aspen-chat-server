@@ -103,9 +103,12 @@ impl CallEngine {
         &self.engine
     }
 
-    /// Joins `channel`'s call, leaving any other, with the microphone opened first if it is not
-    /// already. A microphone that cannot be opened is no microphone, and the engine says so if
-    /// the channel lets the user speak.
+    /// Joins `channel`'s call, leaving any other, with the microphone's track made first if it
+    /// is not already, as the engine must hold one before it reads whether the user may speak.
+    /// Making the track opens no device: WebRTC opens the microphone only while a call sends it
+    /// (`WebRtc::recording`), so joining to listen never does, and the engine lets the track go
+    /// once the offer says the user may not speak. A track that cannot be made is no microphone,
+    /// and the engine says so if the channel lets the user speak.
     pub fn join(&self, channel: ChannelId) {
         let mut microphone = self.microphone.borrow_mut();
         if microphone.is_none() {

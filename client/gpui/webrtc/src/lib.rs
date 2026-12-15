@@ -38,6 +38,14 @@ pub enum Audio {
         played: PlayedLevel,
         cues: PlayedLevel,
     },
+    /// A tone's, with the microphone also hearing, at half their level, what the call and its
+    /// cues would have played, as a microphone in the same room as the speakers hears them: how
+    /// a check proves the echo canceller takes out of what is sent whatever this client plays.
+    Room {
+        hz: f64,
+        played: PlayedLevel,
+        cues: PlayedLevel,
+    },
 }
 
 /// A microphone, speaker, or camera the system lists.
@@ -110,6 +118,10 @@ pub struct VideoFrame<'a> {
     pub timestamp_us: i64,
 }
 
+/// A sound `WebRtc::play` started, by which it is stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Playing(pub(crate) std::num::NonZeroU64);
+
 /// Told each frame of a watched track, on WebRTC's thread, one frame at a time.
 pub type FrameSink = Box<dyn Fn(VideoFrame<'_>) + Send + Sync>;
 
@@ -121,7 +133,9 @@ pub const AVAILABLE: bool = cfg!(webrtc_linked);
 
 #[cfg(not(webrtc_linked))]
 mod unlinked {
-    use super::{Audio, CameraChoice, CameraError, Device, FrameSink, ScreenChoice, ShareEvents};
+    use super::{
+        Audio, CameraChoice, CameraError, Device, FrameSink, Playing, ScreenChoice, ShareEvents,
+    };
     use async_trait::async_trait;
     use std::sync::Arc;
     use voice_client::peer_connection::{
@@ -178,7 +192,15 @@ mod unlinked {
             match *self {}
         }
 
-        pub fn play(&self, _samples: &[i16]) {
+        pub fn recording(&self) -> bool {
+            match *self {}
+        }
+
+        pub fn play(&self, _sound: u32, _samples: &[i16], _looped: bool) -> Option<Playing> {
+            match *self {}
+        }
+
+        pub fn stop_playing(&self, _playing: Playing) {
             match *self {}
         }
 

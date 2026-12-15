@@ -54,6 +54,9 @@ enum {
   AWR_AUDIO_SYSTEM = 0,
   // A tone as the microphone, and what would be played measured rather than played: for checks.
   AWR_AUDIO_TONE = 1,
+  // A tone's, with the microphone also hearing what would be played, as one in the same room
+  // as the speakers would: for checks of echo cancellation.
+  AWR_AUDIO_ROOM = 2,
 };
 
 // `played` and `cues_played` are told what a tone factory's call and its cues would have played.
@@ -74,12 +77,23 @@ int32_t awr_factory_devices(AwrFactory* factory, int32_t recording, void* out);
 // Moves the factory's microphone or speakers to the device of that index (-1: the system's
 // default), restarting it if it was running. Answers false when the module refused.
 int32_t awr_factory_use_device(AwrFactory* factory, int32_t recording, int32_t index);
+// Whether the factory's microphone device is open: only while a call sends a microphone's
+// track, never for a track made and not sent.
+int32_t awr_factory_recording(AwrFactory* factory);
 
-// Plays a cue of the call, `count` samples of mono 16-bit sound at 48 kHz, through the speakers
-// the factory's call plays through, on a playout of its own that runs while any cue plays, so a
-// cue given as the call ends is heard whole. Cues that overlap are mixed. The tone factory's cues
-// are measured with what its call would have played.
-void awr_factory_play(AwrFactory* factory, const int16_t* samples, size_t count);
+// Plays a sound of the call, `count` samples of mono 16-bit sound at 48 kHz, once, or over and
+// over until stopped when `looped`, mixed into what the factory's call plays, so the echo
+// canceller takes it out of what the microphone sends. The call's playout is kept running while
+// a sound plays, and started for one, so a sound given as the call ends is heard whole. At most
+// two of one `sound` play at once. Answers the sound's id for `awr_factory_stop_playing`, or 0
+// when it is not played. A tone factory measures the sounds apart from what its call plays.
+uint64_t awr_factory_play(AwrFactory* factory,
+                          int32_t sound,
+                          const int16_t* samples,
+                          size_t count,
+                          int32_t looped);
+// Stops the sound of `id`, if it still plays.
+void awr_factory_stop_playing(AwrFactory* factory, uint64_t id);
 
 // A peer connection: unified plan, `max-bundle`, RTCP multiplexed. `events` is handed to every
 // `awr_pc_*` callback. On failure answers null and writes why to `error` (`awr_string_set`).

@@ -79,12 +79,24 @@ fn decode(wav: &[u8]) -> Result<Vec<i16>, String> {
         .map_err(|error| error.to_string())
 }
 
-/// Plays `cue` through `webrtc`.
+/// Plays `cue` through `webrtc`, unless two of it already play, as the TypeScript client's
+/// `MAX_PLAYING_PER_SOUND` allows.
 pub fn play(webrtc: &WebRtc, cue: SoundCue) {
     match samples(cue) {
-        Ok(samples) => webrtc.play(samples),
+        Ok(samples) => {
+            webrtc.play(number(cue), samples, false);
+        }
         Err(reason) => log::warn!("the call's {cue:?} sound cannot be played: {reason}"),
     }
+}
+
+/// The number `WebRtc::play` knows `cue` by, which no other cue shares: its place in [`CUES`].
+fn number(cue: SoundCue) -> u32 {
+    let place = CUES
+        .iter()
+        .position(|each| *each == cue)
+        .unwrap_or(CUES.len());
+    u32::try_from(place).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

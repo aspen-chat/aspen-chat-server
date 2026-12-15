@@ -351,6 +351,38 @@ pub fn effective_user_volume(preferences: &PreferenceStore, user: UserId) -> f64
     }
 }
 
+/// How loud the sound of what `user` shares (a screen's or a game's) is to this user alone, apart
+/// from their voice.
+pub fn stream_volume(user: UserId) -> DevicePreference<f64> {
+    Preference {
+        key: Cow::Owned(format!("voice.streamVolume.{}", user.0)),
+        fallback: || 1.,
+        parse: parse_volume,
+        scope: PhantomData,
+    }
+}
+
+/// Whether this user has silenced the sound of what `user` shares for themself, keeping its
+/// volume and their voice.
+pub fn stream_muted(user: UserId) -> DevicePreference<bool> {
+    Preference {
+        key: Cow::Owned(format!("voice.streamMuted.{}", user.0)),
+        fallback: || false,
+        parse: Value::as_bool,
+        scope: PhantomData,
+    }
+}
+
+/// How loud the sound of what `user` shares plays: nothing while muted for this user, else its
+/// volume.
+pub fn effective_stream_volume(preferences: &PreferenceStore, user: UserId) -> f64 {
+    if preferences.device(&stream_muted(user)) {
+        0.
+    } else {
+        preferences.device(&stream_volume(user))
+    }
+}
+
 /// How loud this user's microphone is sent: a gain over what it captures, 1 as captured.
 pub const INPUT_VOLUME: DevicePreference<f64> = Preference {
     key: Cow::Borrowed("audio.inputVolume"),
@@ -910,6 +942,8 @@ mod tests {
         let per_user = [
             ("userVolume", device(&user_volume(user))),
             ("userMuted", device(&user_muted(user))),
+            ("streamVolume", device(&stream_volume(user))),
+            ("streamMuted", device(&stream_muted(user))),
         ];
         let listed = vectors["perUser"].as_array().unwrap();
         assert_eq!(

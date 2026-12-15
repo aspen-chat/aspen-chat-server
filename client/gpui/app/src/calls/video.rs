@@ -1,8 +1,9 @@
 //! The pictures of a call's videos as GPUI draws them. WebRTC hands each frame of a watched track
-//! over on its own thread, already upright, BGRA, and scaled down to [`TILE_BOUND`]; the latest
-//! of each waits here, a wake is sent once however many arrive before the window takes them, and
-//! the window makes each into an image, letting the one it replaces go from the sprite atlas so
-//! a call holds one picture per video there, not one per frame.
+//! over on its own thread, already upright, BGRA, and scaled down to the bound its place on the
+//! screen needs ([`Bound`]); the latest of each waits here, a wake is sent once however many
+//! arrive before the window takes them, and the window makes each into an image, letting the one
+//! it replaces go from the sprite atlas so a call holds one picture per video there, not one per
+//! frame.
 
 use aspen_client_webrtc::{VideoFrame, VideoWatch, WebRtc};
 use futures::channel::mpsc;
@@ -12,9 +13,38 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use voice_client::peer_connection::TrackId;
 
-/// The most a tile draws of a picture, in device pixels: a frame is scaled to fit within it
-/// before it leaves WebRTC.
-const TILE_BOUND: (u32, u32) = (640, 480);
+/// The most of a picture its place draws, in device pixels: a frame is scaled down to fit
+/// within it before it leaves WebRTC, so a small place does not pay for a large frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bound {
+    /// A camera, in its tile or full screen. A camera's picture is never shown wider than the
+    /// call screen's four columns, nor taller than most of the window, so this is room enough
+    /// for it on a dense display; a camera asked for gives 1920×1080 at most.
+    Camera,
+    /// A shared screen shown large or full screen: its own size, so its text is as sharp as
+    /// the screen it was shared from.
+    Whole,
+    /// A shared screen's thumbnail, twice its logical size for a dense display.
+    Thumbnail,
+}
+
+impl Bound {
+    fn pixels(self) -> Option<(u32, u32)> {
+        match self {
+            Bound::Camera => Some((1280, 720)),
+            Bound::Whole => None,
+            Bound::Thumbnail => Some((320, 180)),
+        }
+    }
+}
+
+/// A video to watch: its track, whether it is mirrored (the user's own camera), and its bound.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wanted {
+    pub track: TrackId,
+    pub mirror: bool,
+    pub bound: Bound,
+}
 
 /// A frame not yet drawn.
 struct Latest {
@@ -24,6 +54,8 @@ struct Latest {
 }
 
 struct Video {
+    /// The bound it is watched within; watched again when its place needs another.
+    bound: Bound,
     _watch: VideoWatch,
     latest: Arc<Mutex<Option<Latest>>>,
     image: Option<Arc<RenderImage>>,
@@ -51,12 +83,13 @@ impl Videos {
         )
     }
 
-    /// Watches the tracks of `wanted`, each mirrored as it says, and lets go of every other.
-    pub fn follow(&mut self, webrtc: &WebRtc, wanted: &[(TrackId, bool)], cx: &mut App) {
+    /// Watches the tracks of `wanted`, each as it says, and lets go of every other. A track
+    /// whose bound changed is watched anew, keeping its picture until the next frame.
+    pub fn follow(&mut self, webrtc: &WebRtc, wanted: &[Wanted], cx: &mut App) {
         let gone: Vec<TrackId> = self
             .videos
             .keys()
-            .filter(|track| !wanted.iter().any(|(wanted, _)| wanted == *track))
+            .filter(|track| !wanted.iter().any(|wanted| wanted.track == **track))
             .cloned()
             .collect();
         for track in gone {
@@ -64,10 +97,17 @@ impl Videos {
                 cx.drop_image(image, None);
             }
         }
-        for (track, mirror) in wanted {
-            if self.videos.contains_key(track) {
-                continue;
-            }
+        for Wanted {
+            track,
+            mirror,
+            bound,
+        } in wanted
+        {
+            let kept = match self.videos.get(track) {
+                Some(video) if video.bound == *bound => continue,
+                Some(_) => self.videos.remove(track).and_then(|video| video.image),
+                None => None,
+            };
             let latest = Arc::new(Mutex::new(None));
             let sink = {
                 let latest = latest.clone();
@@ -91,15 +131,23 @@ impl Videos {
                     }
                 })
             };
-            if let Some(watch) = webrtc.watch(track, *mirror, Some(TILE_BOUND), sink) {
-                self.videos.insert(
-                    track.clone(),
-                    Video {
-                        _watch: watch,
-                        latest,
-                        image: None,
-                    },
-                );
+            match webrtc.watch(track, *mirror, bound.pixels(), sink) {
+                Some(watch) => {
+                    self.videos.insert(
+                        track.clone(),
+                        Video {
+                            bound: *bound,
+                            _watch: watch,
+                            latest,
+                            image: kept,
+                        },
+                    );
+                }
+                None => {
+                    if let Some(image) = kept {
+                        cx.drop_image(image, None);
+                    }
+                }
             }
         }
     }

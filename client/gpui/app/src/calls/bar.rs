@@ -37,20 +37,38 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
                 CallStatus::Rejoining => tr::voice::rejoining(),
                 CallStatus::Failed => match state.error_kind {
                     Some(ErrorKind::Microphone) => tr::voice::microphone_failed(),
-                    _ => tr::voice::failed(),
+                    Some(
+                        ErrorKind::Offer
+                        | ErrorKind::Server
+                        | ErrorKind::Refused
+                        | ErrorKind::Device,
+                    )
+                    | None => tr::voice::failed(),
                 },
                 CallStatus::Joining | CallStatus::Idle => tr::voice::joining(),
             };
             let detail = match (&state.status, &state.error) {
-                (CallStatus::Failed, Some(error)) => {
-                    Some(match (state.error_kind, state.retry_after_seconds) {
-                        (Some(ErrorKind::Refused), Some(wait)) => {
-                            tr::voice::too_fast(i18n::seconds(wait))
-                        }
-                        _ => error.clone(),
-                    })
-                }
-                _ => sync.store().channel(channel).map(|held| held.name.clone()),
+                (CallStatus::Failed, Some(error)) => Some(match state.error_kind {
+                    Some(ErrorKind::Refused) => state.retry_after_seconds.map_or_else(
+                        || error.clone(),
+                        |wait| tr::voice::too_fast(i18n::seconds(wait)),
+                    ),
+                    Some(
+                        ErrorKind::Offer
+                        | ErrorKind::Microphone
+                        | ErrorKind::Server
+                        | ErrorKind::Device,
+                    )
+                    | None => error.clone(),
+                }),
+                (CallStatus::Failed, None)
+                | (
+                    CallStatus::Idle
+                    | CallStatus::Joining
+                    | CallStatus::Connected
+                    | CallStatus::Rejoining,
+                    _,
+                ) => sync.store().channel(channel).map(|held| held.name.clone()),
             };
             (status, detail)
         }
