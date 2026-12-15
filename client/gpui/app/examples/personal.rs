@@ -1,8 +1,8 @@
 //! Drives the personal pages headlessly against a running deployment: the activity feed's tabs,
 //! marking read from it, its filters, saved messages and their mark, a channel's pins, a
-//! thread's starter heading its replies, message search, a person's menu, and a dialog asking
-//! before it loses what was typed, checking what the deployment holds after each change and
-//! saving a PNG of each state:
+//! thread's starter heading its replies, message search, a person's menu, a dialog asking
+//! before it loses what was typed, and the settings search, checking what the deployment holds
+//! after each change and saving a PNG of each state:
 //! `cargo run -p aspen_gpui --example personal -- http://127.0.0.1:19740 <directory>`.
 //! Registers two accounts who share a community, so the deployment must allow registration
 //! without an invite. A development build only, since the address is plain HTTP at this machine.
@@ -218,6 +218,8 @@ fn main() {
     search(&mut cx, window, mention, &directory);
     person_menu(&mut cx, window, &pal, &directory);
     unsaved(&mut cx, window, &directory);
+    settings_search(&mut cx, window, &directory);
+    community_settings_search(&mut cx, window, &directory);
 }
 
 /// The activity feed: each tab, Mark all read, and the filters.
@@ -599,4 +601,133 @@ fn unsaved(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Pat
         closed(window) && !shows(window, &tr::unsaved::discard())
     });
     save(cx, window, directory, "unsaved-discarded");
+}
+
+/// Whether the element labelled `label` lies within what the scroller with the id `scroller`
+/// shows.
+fn scrolled_into_view(window: &mut Window, scroller: &str, label: &str) -> bool {
+    let shown = named(window, scroller).map(|element| element.bounds());
+    let at = window
+        .try_find_by_label(label)
+        .map(|element| element.bounds());
+    shown
+        .zip(at)
+        .is_some_and(|(shown, at)| shown.contains(&at.center()))
+}
+
+/// The element whose id is the name `id`, if it is drawn.
+fn named(window: &mut Window, id: &str) -> Option<ElementSnapshot> {
+    window.elements().into_iter().find(
+        |element| matches!(element.path().last(), Some(ElementId::Name(name)) if name.as_ref() == id),
+    )
+}
+
+/// The settings search: a query nothing matches says so, and picking what one finds empties the
+/// field and scrolls the setting, below the fold, into the sections' view.
+fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
+    click_where(cx, window, &tr::settings::title(), |_| true);
+    settle(cx, window, "settings", |window| {
+        shows(window, &tr::sign_out())
+    });
+    let announce = tr::settings::announce_messages();
+    let below = cx
+        .update_window(window, |_, window, _| {
+            !scrolled_into_view(window, "settings", &announce)
+        })
+        .unwrap();
+    assert!(
+        below,
+        "the setting looked for is in view before the search scrolls to it"
+    );
+
+    type_into(cx, window, &tr::setting_search::label(), "zzqx");
+    settle(cx, window, "that nothing matched", |window| {
+        shows(window, &tr::setting_search::none())
+    });
+    save(cx, window, directory, "settings-search-none");
+    for _ in 0.."zzqx".len() {
+        press(cx, window, "backspace");
+    }
+    let going = "setting-go-user.accessibility.announce";
+    type_into(cx, window, &tr::setting_search::label(), "read out");
+    settle(cx, window, "the setting found", |window| {
+        named(window, going).is_some()
+    });
+    save(cx, window, directory, "settings-search-found");
+    cx.update_window(window, |_, window, cx| {
+        let row = named(window, going).expect("the setting found");
+        click(window, &row, cx);
+    })
+    .unwrap();
+    settle(cx, window, "the setting scrolled into view", |window| {
+        scrolled_into_view(window, "settings", &announce)
+    });
+    cx.update_window(window, |_, window, _| {
+        let typed = window
+            .find_by_label(&tr::setting_search::label())
+            .value()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(typed.is_empty(), "the field still holds {typed:?}");
+    })
+    .unwrap();
+    save(cx, window, directory, "settings-search-revealed");
+    press(cx, window, "escape");
+    settle(cx, window, "settings closed", |window| {
+        !shows(window, &tr::sign_out())
+    });
+}
+
+/// Community settings' search, as the community's owner: what an owner cannot do (leave) is
+/// listed and cannot be picked, and picking Delete scrolls its confirmation into the panel's view.
+fn community_settings_search(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+) {
+    click_where(cx, window, &tr::community_settings::open(), |element| {
+        element.role() == Some(Role::Button)
+    });
+    settle(cx, window, "community settings", |window| {
+        shows(window, &tr::setting_search::label())
+    });
+    type_into(cx, window, &tr::setting_search::label(), "leave");
+    let leaving = "setting-go-community.leave";
+    settle(cx, window, "leaving found", |window| {
+        named(window, leaving).is_some()
+    });
+    cx.update_window(window, |_, window, _| {
+        let row = named(window, leaving).expect("leaving found");
+        assert_eq!(row.disabled(), Some(true), "the owner may pick leaving");
+    })
+    .unwrap();
+    save(cx, window, directory, "community-search-unavailable");
+    for _ in "leave".chars() {
+        press(cx, window, "backspace");
+    }
+    let confirm = tr::community_settings::delete_confirm_label();
+    let below = cx
+        .update_window(window, |_, window, _| {
+            !scrolled_into_view(window, "community-settings-panel", &confirm)
+        })
+        .unwrap();
+    assert!(below, "deleting is in view before the search scrolls to it");
+    type_into(cx, window, &tr::setting_search::label(), "delete");
+    let deleting = "setting-go-community.delete";
+    settle(cx, window, "deleting found", |window| {
+        named(window, deleting).is_some()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let row = named(window, deleting).expect("deleting found");
+        click(window, &row, cx);
+    })
+    .unwrap();
+    settle(cx, window, "deleting scrolled into view", |window| {
+        scrolled_into_view(window, "community-settings-panel", &confirm)
+    });
+    save(cx, window, directory, "community-search-revealed");
+    press(cx, window, "escape");
+    settle(cx, window, "community settings closed", |window| {
+        !shows(window, &tr::setting_search::label())
+    });
 }

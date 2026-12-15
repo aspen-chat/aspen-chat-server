@@ -40,6 +40,7 @@ pub mod report;
 pub mod route;
 pub mod safe_url;
 pub mod search;
+pub mod settings_search;
 pub mod signed_out;
 pub mod store;
 pub mod sync;

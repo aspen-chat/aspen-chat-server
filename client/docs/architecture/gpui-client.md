@@ -132,6 +132,7 @@ the other's files or both run the same vectors.
   | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                            | `packages/app/src/features/messages/callLength.test.ts`                                               |
   | `spec/activity_vectors.json`                    | `core/src/activity.rs`                              | `packages/app/src/features/activity/activityVectors.test.ts`                                          |
   | `spec/search_vectors.json`                      | `core/src/search.rs`                                | `packages/app/src/features/search/searchVectors.test.ts`                                              |
+  | `spec/settings_search_vectors.json`             | `core/src/settings_search.rs`                       | `packages/app/src/features/settings-search/match.test.ts`                                             |
 
 ## Text
 
@@ -791,6 +792,33 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   follows the system's text size on a desktop (the TypeScript client does only on iOS), so this one
   does not either. Blocked users open in a dialog of their own, drawn a row at a time as the list
   scrolls and searched by name or handle without regard to case or accents (`core::profile::finds`).
+- **The settings search** (`app::settings_search`, `features/settings-search/`) heads Settings and
+  community settings. It matches as `matchSetting` does (`core::settings_search`, held to it by
+  `spec/settings_search_vectors.json`): the query and every entry's label, hint, place, and tags are
+  folded by the shown language's lowercasing (Turkish's dotted and dotless i among them),
+  compatibility decomposition, and the removal of combining marks, so accents, full-width forms, and
+  Japanese voicing marks are passed over; every word of the query must be found, and entries whose
+  label holds them come first. While something is typed, what it finds is listed in place of the
+  surface's content, each with where it lives; one the reader may not use is marked Access Denied (a
+  permission they lack) or Not Available (this build, account, or deployment does not offer it) and
+  cannot be picked. Picking one empties the field, opens its tab, and, once its anchor is drawn
+  (within ten seconds, for a tab read from the server), scrolls its middle to its scroller's middle
+  and outlines it in the accent colour for a second. The outline goes at once, where the TypeScript
+  client's fades, and focus stays where it was, where that client's moves into the setting.
+
+  Each surface has an index (`settings_search::index`: `USER_SETTINGS`, `COMMUNITY_SETTINGS`) of
+  entries named by the TypeScript client's ids, with the context that decides who may use each
+  (`UserContext`, `CommunityContext`, which community settings' Overview also draws its sections
+  by). To add a setting: a variant of `Setting` with its id, an entry naming it in its surface's
+  index, and its control wrapped in `anchor(Setting::…, control, cx)` where it is drawn. A new
+  surface (the dashboard's) adds an index and a context of its own beside these, a search field
+  (`settings_search::field`) and its results (`settings_search::results`) where the surface draws
+  its content, and calls `Reveal::go` with its scroller's `ScrollHandle` on a pick.
+  `every_setting_is_indexed_and_anchored_once` fails on a variant in no index or in two, and on one
+  anchored nowhere or twice. `--example personal` searches both surfaces, for nothing, for what the
+  owner may not use, and for what lies below the fold, which it checks is scrolled into view;
+  `--example a11y` audits the results.
+
 - **The language** (`app::language`) is the install's choice until the account's preferences are
   read, and the account's after (`FollowLanguagePreference`); automatic follows the system's
   languages through `sys-locale`. Showing one sets the catalogue and the layout's direction.

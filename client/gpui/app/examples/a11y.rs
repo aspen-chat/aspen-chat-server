@@ -2,12 +2,12 @@
 //! adapter, inside a D-Bus session of its own (`support/atspi.rs`):
 //! `cargo run -p aspen_gpui --example a11y -- http://127.0.0.1:19620 <directory>`.
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
-//! (signing in, the conversation, a message's menu, a dialog, Settings, a channel's pins,
-//! message search, a person's menu, the activity feed, saved messages, and the question a dialog
-//! asks before losing what was typed), audits each by the rules in `support/atspi_audit.py`, and
-//! saves its tree and a picture of it. The tree is checked to be the same in every palette,
-//! scheme, and contrast, so the rules hold in each; the colours are held to WCAG's contrast by
-//! `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
+//! (signing in, the conversation, a message's menu, a dialog, Settings and its search, a
+//! channel's pins, message search, a person's menu, the activity feed, saved messages, and the
+//! question a dialog asks before losing what was typed), audits each by the rules in
+//! `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked to be the
+//! same in every palette, scheme, and contrast, so the rules hold in each; the colours are held
+//! to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
 //! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
 //! `gi.repository.Atspi`.
@@ -239,6 +239,21 @@ fn main() {
     });
     linger(&mut cx, window, Duration::from_secs(1));
     audit(&mut cx, &mut auditor, "settings", json!({}));
+    // What the settings search finds, emptied again for the sections that follow.
+    let query = "volume";
+    type_into(&mut cx, window, &tr::setting_search::label(), query);
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::setting_search::label())
+            .and_then(|field| field.value().map(str::to_owned))
+            .is_some_and(|typed| typed == query)
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "settings-search", json!({}));
+    for _ in query.chars() {
+        press(&mut cx, window, "backspace");
+    }
+    linger(&mut cx, window, Duration::from_millis(300));
 
     // Arrivals are read out only once the reader asks, and then never their own.
     let quiet = "Posted while arrivals are not read out";

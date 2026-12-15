@@ -60,6 +60,8 @@ A new control on one of these surfaces gets an entry and an anchor.
 - Every word of the query must be found, in any order.
 - Entries found in their label alone come first, then the rest, each in the index's order.
 - An empty query finds nothing.
+- `spec/settings_search_vectors.json` holds the folding, the words, and the order to the GPUI
+  client's (`aspen_client_core::settings_search`); `match.test.ts` runs it.
 
 ## What the reader may not use
 

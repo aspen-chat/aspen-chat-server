@@ -54,6 +54,7 @@ mod search;
 mod selectable;
 mod server_form;
 mod settings;
+mod settings_search;
 mod sideways;
 mod sign_in;
 mod signed_out;
