@@ -1,0 +1,934 @@
+//! Drives people's cards, the caller's own profile, their settings, and their presence
+//! headlessly against a running deployment, checking what each change leaves on the deployment
+//! and saving a PNG of each state:
+//! `cargo run -p aspen_gpui --example profiles -- http://127.0.0.1:19380 <directory>`.
+//! Registers the caller, a pal who shares a community with them and takes a nickname there, and
+//! a third who makes a community, lets the caller join, and deletes their account, so the
+//! system account tells the caller they own it now. Opens a card from a message, a reaction's
+//! reactors, the community's members, and a DM's header, and the system account's from its
+//! notice; blocks and unblocks, clears the nickname, and messages the pal from the card; edits
+//! the profile and gives it a picture dropped on its field; chooses an away status for an hour;
+//! and changes each setting, among them the language to each pseudo-locale and the contrast to
+//! more. The deployment must allow registration without an invite. A development build only,
+//! since the address is plain HTTP at this machine.
+
+#[path = "support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "what the drivers share serves each driver's part of the app; this one's is not all"
+)]
+mod support;
+
+use aspen_client_api::operations::{self, ListBlocksQuery, ListDmsQuery};
+use aspen_client_core::i18n::{ACCENTED, MIRRORED, tr};
+use aspen_client_core::net::Client;
+use aspen_client_core::preferences::{
+    EMOTICON_EMOJI, LANGUAGE, MESSAGE_SPACING, MESSAGE_TEXT_SIZE, TYPING_NOTICES,
+};
+use aspen_client_core::presence::{DURATIONS, duration_name, status_name};
+use aspen_client_io::Io;
+use aspen_gpui::theme::{ContrastChoice, Look, Palette, SchemeChoice};
+use aspen_wire::message_enum::User;
+use aspen_wire::user::{PresenceOverride, UserOnlineStatus};
+use aspen_wire::{CommunityId, UserId};
+use futures::executor::block_on;
+use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
+use gpui_kit::*;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+use support::drive::{click, linger, save, sign_in, type_into};
+
+/// Where the screens are saved, and the screen of a wait that times out.
+static SCREENS: OnceLock<PathBuf> = OnceLock::new();
+
+/// The pal's nickname in the seeded community.
+const NICKNAME: &str = "Pally";
+
+/// Runs the app, real time passing, until `done` holds of a rendered frame. A wait that times
+/// out saves the screen as `failed.png` and names every label drawn, to show where it stopped.
+fn settle(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    mut done: impl FnMut(&mut Window) -> bool,
+) {
+    let started = std::time::Instant::now();
+    loop {
+        cx.run_until_parked();
+        let ready = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                done(window)
+            })
+            .unwrap();
+        if ready {
+            return;
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            save(cx, window, SCREENS.get().unwrap(), "failed");
+            let labels = cx
+                .update_window(window, |_, window, _| {
+                    window
+                        .elements()
+                        .iter()
+                        .filter_map(|element| element.label().map(str::to_owned))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap();
+            panic!("the screen never showed {what}; it showed {labels:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn shows(window: &Window, label: &str) -> bool {
+    !window.find_all_by_label(label).is_empty()
+}
+
+/// Waits until something labelled `label` is drawn.
+fn wait_for(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    settle(cx, window, label, |window| shows(window, label));
+}
+
+/// Waits until the card shown is `name`'s, its heading naming them.
+fn card_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+    settle(cx, window, &format!("{name}'s card"), |window| {
+        window
+            .find_all_by_label(name)
+            .iter()
+            .any(|element| within(element, "card-name"))
+    });
+}
+
+/// Whether a card is open.
+fn card_open(window: &Window) -> bool {
+    window
+        .elements()
+        .iter()
+        .any(|element| within(element, "card-name"))
+}
+
+/// Whether `element` lies inside the element whose id is the name `id`, or the name `id` with
+/// a number.
+fn within(element: &ElementSnapshot, id: &str) -> bool {
+    element.path().iter().any(|on| match on {
+        ElementId::Name(name) => name.as_ref() == id,
+        ElementId::NamedInteger(name, _) => name.as_ref() == id,
+        _ => false,
+    })
+}
+
+/// Clicks the one element labelled `label` that `keep` keeps, where others share the label.
+fn click_where(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    label: &str,
+    keep: impl Fn(&ElementSnapshot) -> bool,
+) {
+    settle(cx, window, label, |window| {
+        window.find_all_by_label(label).iter().any(&keep)
+    });
+    cx.update_window(window, |_, window, cx| {
+        let mut found: Vec<_> = window
+            .find_all_by_label(label)
+            .into_iter()
+            .filter(|element| keep(element))
+            .collect();
+        assert_eq!(found.len(), 1, "{} elements labelled {label}", found.len());
+        click(window, &found.pop().unwrap(), cx);
+    })
+    .unwrap();
+}
+
+/// Waits for the one element labelled `label`, then clicks it.
+fn press_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    click_where(cx, window, label, |_| true);
+}
+
+fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
+    cx.update_window(window, |_, window, cx| window.press(key, cx))
+        .unwrap();
+}
+
+/// Replaces what the input labelled `label` holds with `text`.
+fn retype(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, text: &str) {
+    wait_for(cx, window, label);
+    type_into(cx, window, label, "");
+    press(cx, window, "ctrl-a");
+    press(cx, window, "backspace");
+    type_into(cx, window, label, text);
+}
+
+/// Scrolls Settings, by the wheel, until the control labelled `label` lies inside it, as a
+/// person would before clicking it.
+fn reveal(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    wait_for(cx, window, label);
+    for _ in 0..80 {
+        let step = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let scroller = window
+                    .find_all_by_role(Role::ScrollView)
+                    .into_iter()
+                    .find(|element| within(element, "settings"))?;
+                let target = window.find_all_by_label(label).into_iter().next()?;
+                let (inside, at) = (scroller.bounds(), target.bounds().center());
+                let step = if at.y > inside.bottom() - px(16.) {
+                    -80.
+                } else if at.y < inside.top() + px(16.) {
+                    80.
+                } else {
+                    return None;
+                };
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: inside.center(),
+                        delta: ScrollDelta::Pixels(point(px(0.), px(step))),
+                        modifiers: Modifiers::default(),
+                        touch_phase: TouchPhase::Moved,
+                        source: ScrollSource::Pointer,
+                    }),
+                    cx,
+                );
+                Some(())
+            })
+            .unwrap();
+        if step.is_none() {
+            return;
+        }
+        cx.run_until_parked();
+    }
+    panic!("{label} never scrolled into view");
+}
+
+/// Scrolls `label` into view in Settings, then clicks it.
+fn press_in_settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    reveal(cx, window, label);
+    press_label(cx, window, label);
+}
+
+/// Runs the app, real time passing, until the deployment holds what `holds` looks for, as `read`
+/// reads it.
+fn until_held<T>(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    mut read: impl FnMut() -> T,
+    holds: impl Fn(&T) -> bool,
+) -> T {
+    let started = std::time::Instant::now();
+    loop {
+        linger(cx, window, Duration::from_millis(100));
+        let value = read();
+        if holds(&value) {
+            return value;
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            save(cx, window, SCREENS.get().unwrap(), "failed");
+            panic!("the deployment never held {what}");
+        }
+    }
+}
+
+/// A request as JSON names its fields.
+fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+struct Person {
+    name: String,
+    id: UserId,
+    client: Client,
+}
+
+impl Person {
+    fn new(io: &Io, origin: &str, name: String) -> Person {
+        let client = support::signed_in(io, origin, &name);
+        let id = client.session().expect("signed in").user_id;
+        Person { name, id, client }
+    }
+
+    fn record(&self) -> User {
+        block_on(self.client.call(operations::get_user(&"@me".to_owned())))
+            .expect("reading the account")
+    }
+
+    fn blocks(&self) -> Vec<UserId> {
+        block_on(
+            self.client
+                .call(operations::list_blocks(&ListBlocksQuery::default())),
+        )
+        .expect("reading the blocks")
+        .data
+        .into_iter()
+        .map(|block| block.user)
+        .collect()
+    }
+
+    /// The account's preference `key`, as the deployment holds it.
+    fn preference(&self, key: &str) -> Option<Value> {
+        block_on(
+            self.client
+                .call(operations::get_preferences(&"@me".to_owned())),
+        )
+        .expect("reading the preferences")
+        .values
+        .get(key)
+        .cloned()
+    }
+
+    fn nickname_in(&self, owner: &Person, community: CommunityId) -> Option<String> {
+        block_on(owner.client.call(operations::get_community_member(
+            &community,
+            &self.id.0.to_string(),
+        )))
+        .expect("reading the membership")
+        .nickname
+    }
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let origin = args.next().expect("the deployment's origin");
+    let directory = PathBuf::from(args.next().expect("the directory to save screens in"));
+    std::fs::create_dir_all(&directory).unwrap();
+    SCREENS.set(directory.clone()).unwrap();
+    let io = Io::new().unwrap();
+    let names: [String; 3] = std::array::from_fn(|_| support::register(&io, &origin));
+    let seeded = support::seed_community(&io, &origin, &names[0], &names[1]);
+    // One session each for every check, so the drive stays within the deployment's limit of
+    // sign-ins.
+    let [me, pal, leaver] = names.map(|name| Person::new(&io, &origin, name));
+    let community = block_on(me.client.call(operations::get_channel(&seeded.channel)))
+        .expect("reading general")
+        .community
+        .expect("general is a community's");
+    block_on(pal.client.call(operations::update_membership(
+        &community,
+        &request(json!({ "nickname": NICKNAME })),
+    )))
+    .expect("taking a nickname");
+    hand_over(&me, &leaver);
+
+    let mut cx = support::drive::app();
+    let window = sign_in(&mut cx, &io, &origin, &me.name);
+    wait_for(&mut cx, window, &tr::message_placeholder("general"));
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    save(&mut cx, window, &directory, "home");
+
+    card_from_a_message(&mut cx, window, &me, &pal, community, &directory);
+    card_from_reactors(&mut cx, window, &pal, &directory);
+    card_from_members(&mut cx, window, &pal, &directory);
+    system_card(&mut cx, window, &me, &directory);
+    message_from_the_card(&mut cx, window, &me, &pal, &directory);
+    edit_profile(&mut cx, window, &me, &directory);
+    presence(&mut cx, window, &me, &directory);
+    settings(&mut cx, window, &me, &directory);
+    blocked_users(&mut cx, window, &me, &pal, &directory);
+    about(&mut cx, window, &directory);
+}
+
+/// The leaver makes a community the caller joins, then deletes their account, which hands the
+/// community to the caller and has the system account say so.
+fn hand_over(me: &Person, leaver: &Person) {
+    let community = block_on(leaver.client.call(operations::create_community(&request(
+        json!({ "name": format!("Handed {}", fastrand::u16(..)) }),
+    ))))
+    .expect("making the community")
+    .id;
+    let invite = block_on(
+        leaver
+            .client
+            .call(operations::create_invite(&community, &request(json!({})))),
+    )
+    .expect("inviting");
+    block_on(me.client.call(operations::join_community(
+        &community,
+        &request(json!({ "inviteCode": invite.code })),
+    )))
+    .expect("joining");
+    block_on(
+        leaver
+            .client
+            .call(operations::delete_user(&"@me".to_owned())),
+    )
+    .expect("deleting the account");
+}
+
+/// The pal's card, from their name over their newest messages: what it shows the community's
+/// owner, blocking them with the second press the first asks for, lifting it, and clearing the
+/// nickname they chose.
+fn card_from_a_message(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    me: &Person,
+    pal: &Person,
+    community: CommunityId,
+    directory: &Path,
+) {
+    let show = tr::profile::show(NICKNAME);
+    settle(cx, window, &show, |window| shows(window, &show));
+    cx.update_window(window, |_, window, cx| {
+        let newest = window
+            .find_all_by_label(&show)
+            .into_iter()
+            .next_back()
+            .expect("a name over the pal's messages");
+        click(window, &newest, cx);
+    })
+    .unwrap();
+    card_of(cx, window, NICKNAME);
+    save(cx, window, directory, "card-message");
+    // A profile is reported by the name its owner chose, not the nickname over it.
+    for offered in [
+        tr::blocking::block(),
+        tr::reports::report_profile_label(&pal.name),
+        tr::reports::report_nickname(),
+        tr::profile::clear_nickname_label(NICKNAME),
+        tr::members::ban_heading(NICKNAME),
+    ] {
+        assert!(
+            cx.update_window(window, |_, window, _| shows(window, &offered))
+                .unwrap(),
+            "the owner is not offered {offered}"
+        );
+    }
+
+    press_label(cx, window, &tr::blocking::block());
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "card-block-confirm");
+    press_label(cx, window, &tr::blocking::block());
+    until_held(
+        cx,
+        window,
+        "the block",
+        || me.blocks(),
+        |held| held.contains(&pal.id),
+    );
+    wait_for(cx, window, &tr::blocking::unblock());
+    save(cx, window, directory, "card-blocked");
+    press_label(cx, window, &tr::blocking::unblock());
+    until_held(
+        cx,
+        window,
+        "the block lifted",
+        || me.blocks(),
+        |held| !held.contains(&pal.id),
+    );
+    wait_for(cx, window, &tr::blocking::block());
+
+    press_label(cx, window, &tr::profile::clear_nickname_label(NICKNAME));
+    until_held(
+        cx,
+        window,
+        "the nickname cleared",
+        || pal.nickname_in(me, community),
+        Option::is_none,
+    );
+    card_of(cx, window, &pal.name);
+    save(cx, window, directory, "card-nickname-cleared");
+    press(cx, window, "escape");
+    settle(cx, window, "the card closed", |window| !card_open(window));
+}
+
+/// The pal's card from the people who reacted with 🚀 to the seeded conversation's last message,
+/// over the reactions' dialog.
+fn card_from_reactors(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    pal: &Person,
+    directory: &Path,
+) {
+    let chip = tr::react_with("🚀");
+    wait_for(cx, window, &chip);
+    cx.update_window(window, |_, window, cx| {
+        let at = window.find_by_label(&chip).bounds().center();
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Right, cx);
+        window.pointer_up(at, MouseButton::Right, cx);
+    })
+    .unwrap();
+    click_where(cx, window, &tr::profile::show(&pal.name), |element| {
+        within(element, "reactor")
+    });
+    card_of(cx, window, &pal.name);
+    save(cx, window, directory, "card-reactor");
+    press(cx, window, "escape");
+    press(cx, window, "escape");
+    settle(cx, window, "the reactions closed", |window| {
+        !shows(window, &tr::profile::show(&pal.name))
+            || !window
+                .find_all_by_label(&tr::profile::show(&pal.name))
+                .iter()
+                .any(|element| within(element, "reactor"))
+    });
+}
+
+/// The pal's card from the community's members, over its settings.
+fn card_from_members(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    pal: &Person,
+    directory: &Path,
+) {
+    press_label(cx, window, &tr::community_settings::open());
+    press_label(cx, window, &tr::community_settings::members_tab());
+    click_where(cx, window, &tr::profile::show(&pal.name), |element| {
+        within(element, "member-name")
+    });
+    card_of(cx, window, &pal.name);
+    save(cx, window, directory, "card-member");
+    press(cx, window, "escape");
+    press(cx, window, "escape");
+    settle(cx, window, "the settings closed", |window| {
+        !shows(window, &tr::community_settings::members_tab())
+    });
+}
+
+/// The system account's card, from the header of its DM: marked as the system's, offering no
+/// way to message, block, or report it.
+fn system_card(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    me: &Person,
+    directory: &Path,
+) {
+    let notices = until_held(
+        cx,
+        window,
+        "the system account's notice",
+        || {
+            block_on(
+                me.client
+                    .call(operations::list_dms(&ListDmsQuery::default())),
+            )
+            .expect("listing the DMs")
+            .data
+        },
+        |dms| !dms.is_empty(),
+    );
+    let system = notices[0]
+        .recipients
+        .iter()
+        .copied()
+        .find(|user| *user != me.id)
+        .expect("the system account");
+    let system = block_on(me.client.call(operations::get_user(&system.0.to_string())))
+        .expect("reading the system account");
+    assert!(system.system, "the notice is the system account's");
+    let name = system.display_name.clone().unwrap_or(system.name.clone());
+    open_dms(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        let row = window
+            .find_all_by_role(Role::ListBoxOption)
+            .into_iter()
+            .find(|row| row.label().is_some_and(|label| label.starts_with(&name)))
+            .expect("the notice's DM");
+        click(window, &row, cx);
+    })
+    .unwrap();
+    click_where(cx, window, &tr::profile::show(&name), |element| {
+        within(element, "channel-heading")
+    });
+    card_of(cx, window, &name);
+    wait_for(cx, window, &tr::system::badge());
+    for withheld in [
+        tr::profile::message(),
+        tr::blocking::block(),
+        tr::reports::report_profile_label(&name),
+    ] {
+        assert!(
+            !cx.update_window(window, |_, window, _| shows(window, &withheld))
+                .unwrap(),
+            "the system account's card offers {withheld}"
+        );
+    }
+    save(cx, window, directory, "card-system");
+    press(cx, window, "escape");
+    settle(cx, window, "the card closed", |window| !card_open(window));
+}
+
+/// The rail's entry for the DMs, named "Direct messages" and then what is unread in them.
+fn open_dms(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    let entry = |window: &Window| {
+        window
+            .find_all_by_role(Role::Link)
+            .into_iter()
+            .find(|link| {
+                link.label()
+                    .is_some_and(|label| label.starts_with(&tr::dms::label()))
+            })
+            .expect("the rail's DMs entry")
+    };
+    cx.update_window(window, |_, window, cx| {
+        let entry = entry(window);
+        click(window, &entry, cx);
+    })
+    .unwrap();
+    settle(cx, window, "the DMs", |window| {
+        entry(window).selected() == Some(true) && shows(window, &tr::dms::new_message())
+    });
+}
+
+/// Back to the seeded community's general channel.
+fn open_general(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    let general = tr::message_placeholder("general");
+    cx.update_window(window, |_, window, cx| {
+        let community = window
+            .find_all_by_role(Role::ListBoxOption)
+            .into_iter()
+            .find(|row| {
+                row.label()
+                    .is_some_and(|label| label.starts_with("Screens "))
+            })
+            .expect("the seeded community on the rail");
+        click(window, &community, cx);
+    })
+    .unwrap();
+    wait_for(cx, window, &general);
+}
+
+/// Message on the pal's card opens their DM, made then; their name in its header opens the card
+/// again.
+fn message_from_the_card(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    me: &Person,
+    pal: &Person,
+    directory: &Path,
+) {
+    open_general(cx, window);
+    let show = tr::profile::show(&pal.name);
+    cx.update_window(window, |_, window, cx| {
+        let newest = window
+            .find_all_by_label(&show)
+            .into_iter()
+            .next_back()
+            .expect("a name over the pal's messages");
+        click(window, &newest, cx);
+    })
+    .unwrap();
+    press_label(cx, window, &tr::profile::message());
+    let placeholder = tr::dms::placeholder(&pal.name);
+    wait_for(cx, window, &placeholder);
+    until_held(
+        cx,
+        window,
+        "the DM",
+        || {
+            block_on(
+                me.client
+                    .call(operations::list_dms(&ListDmsQuery::default())),
+            )
+            .expect("listing the DMs")
+            .data
+        },
+        |dms| dms.iter().any(|dm| dm.recipients.contains(&pal.id)),
+    );
+    save(cx, window, directory, "card-messaged");
+    click_where(cx, window, &show, |element| {
+        within(element, "channel-heading")
+    });
+    card_of(cx, window, &pal.name);
+    save(cx, window, directory, "card-dm-header");
+    press(cx, window, "escape");
+    settle(cx, window, "the card closed", |window| !card_open(window));
+}
+
+/// A picture to give the profile: wider than tall, so the crop has somewhere to move.
+fn picture() -> PathBuf {
+    let path = std::env::temp_dir().join("aspen-profiles-picture.png");
+    let image = image::RgbImage::from_fn(640, 400, |x, y| {
+        image::Rgb([(x * 255 / 640) as u8, (y * 255 / 400) as u8, 160])
+    });
+    image.save(&path).expect("writing the picture");
+    path
+}
+
+/// Edits the caller's profile: a display name, pronouns, a status, a bio, and a picture
+/// dropped on its field and cropped.
+fn edit_profile(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    me: &Person,
+    directory: &Path,
+) {
+    press_label(cx, window, &tr::profile::edit());
+    wait_for(cx, window, &tr::profile::display_name());
+    save(cx, window, directory, "edit-profile");
+    retype(cx, window, &tr::profile::display_name(), "Ånya Ödegaard");
+    retype(cx, window, &tr::profile::pronouns(), "she/her");
+    retype(cx, window, &tr::profile::status(), "Testing cards");
+    retype(
+        cx,
+        window,
+        &tr::profile::bio(),
+        "Writes the GPUI client's drivers.",
+    );
+
+    let over = cx
+        .update_window(window, |_, window, _| {
+            window
+                .find_by_label(&tr::profile::change_avatar())
+                .bounds()
+                .center()
+        })
+        .unwrap();
+    let path = picture();
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_event(
+            PlatformInput::FileDrop(FileDropEvent::Entered {
+                position: over,
+                paths: ExternalPaths(vec![path].into()),
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            PlatformInput::FileDrop(FileDropEvent::Submit { position: over }),
+            cx,
+        );
+    })
+    .unwrap();
+    wait_for(cx, window, &tr::crop::r#use());
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "crop");
+    press_label(cx, window, &tr::crop::r#use());
+    wait_for(cx, window, &tr::profile::remove_avatar());
+    save(cx, window, directory, "edit-profile-filled");
+    press_label(cx, window, &tr::save());
+    let held = until_held(
+        cx,
+        window,
+        "the profile",
+        || me.record(),
+        |user| user.display_name.as_deref() == Some("Ånya Ödegaard"),
+    );
+    assert_eq!(held.pronouns.as_deref(), Some("she/her"));
+    assert_eq!(
+        held.status.as_ref().map(|status| status.text.as_str()),
+        Some("Testing cards")
+    );
+    assert_eq!(
+        held.bio.as_deref(),
+        Some("Writes the GPUI client's drivers.")
+    );
+    assert!(held.icon.is_some(), "the picture was not kept");
+    settle(cx, window, "the editor closed", |window| {
+        !shows(window, &tr::profile::display_name())
+    });
+    linger(cx, window, Duration::from_millis(500));
+    save(cx, window, directory, "profile-saved");
+}
+
+/// Chooses away for an hour from the presence menu, then online again.
+fn presence(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, directory: &Path) {
+    let held = || {
+        block_on(me.client.call(operations::read_presence_override()))
+            .expect("reading the presence override")
+    };
+    let hour = DURATIONS[2];
+    press_label(
+        cx,
+        window,
+        &tr::presence::change(status_name(UserOnlineStatus::Online)),
+    );
+    wait_for(cx, window, &status_name(UserOnlineStatus::Away));
+    save(cx, window, directory, "presence-menu");
+    press_label(cx, window, &status_name(UserOnlineStatus::Away));
+    wait_for(cx, window, &duration_name(hour));
+    save(cx, window, directory, "presence-durations");
+    press_label(cx, window, &duration_name(hour));
+    let away = until_held(cx, window, "away", held, |state| {
+        state.presence_override == Some(PresenceOverride::Away)
+    });
+    assert!(away.until.is_some(), "away for an hour does not end");
+    let change = tr::presence::change(status_name(UserOnlineStatus::Away));
+    wait_for(cx, window, &change);
+    save(cx, window, directory, "presence-away");
+    press_label(cx, window, &change);
+    wait_for(cx, window, &status_name(UserOnlineStatus::Online));
+    save(cx, window, directory, "presence-menu-away");
+    press_label(cx, window, &status_name(UserOnlineStatus::Online));
+    until_held(cx, window, "online", held, |state| {
+        state.presence_override.is_none()
+    });
+}
+
+/// Changes each setting, checking what the deployment holds of the account's and what this
+/// install shows of its own.
+fn settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, directory: &Path) {
+    press_label(cx, window, &tr::settings::title());
+    wait_for(cx, window, &tr::settings::language_label());
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "settings");
+
+    // The language, to each pseudo-locale and back; every label read from here on is in the
+    // language shown.
+    for (choice, screen) in [
+        (ACCENTED, "settings-accented"),
+        (MIRRORED, "settings-mirrored"),
+    ] {
+        let name = match choice {
+            ACCENTED => tr::settings::pseudo_accented(),
+            _ => tr::settings::pseudo_mirrored(),
+        };
+        press_in_settings(cx, window, &tr::settings::language_label());
+        press_label(cx, window, &name);
+        until_held(
+            cx,
+            window,
+            "the language",
+            || me.preference(&LANGUAGE.key),
+            |held| held.as_ref() == Some(&json!(choice)),
+        );
+        wait_for(cx, window, &tr::settings::language_label());
+        linger(cx, window, Duration::from_millis(300));
+        save(cx, window, directory, screen);
+    }
+    press_in_settings(cx, window, &tr::settings::language_label());
+    press_label(cx, window, "English");
+    until_held(
+        cx,
+        window,
+        "English",
+        || me.preference(&LANGUAGE.key),
+        |held| held.as_ref() == Some(&json!("en")),
+    );
+
+    let look = |cx: &mut HeadlessAppContext| cx.update(|cx| cx.global::<Look>().choices);
+    press_in_settings(cx, window, &tr::palette_label());
+    press_label(cx, window, &tr::palettes::dusk());
+    settle(cx, window, "Dusk", |_| true);
+    assert_eq!(look(cx).palette, Palette::Dusk);
+    press_in_settings(cx, window, &tr::theme_modes::light());
+    settle(cx, window, "light", |_| true);
+    assert_eq!(look(cx).scheme, SchemeChoice::Light);
+    press_in_settings(cx, window, &tr::contrast_modes::more());
+    settle(cx, window, "more contrast", |_| true);
+    assert_eq!(look(cx).contrast, ContrastChoice::More);
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "settings-more-contrast");
+    press_in_settings(cx, window, &tr::contrast_modes::standard());
+    press_in_settings(cx, window, &tr::theme_modes::dark());
+    settle(cx, window, "dark", |_| true);
+    assert_eq!(look(cx).contrast, ContrastChoice::Standard);
+
+    press_in_settings(cx, window, &tr::settings::message_text_size_value(20));
+    until_held(
+        cx,
+        window,
+        "the text size",
+        || me.preference(&MESSAGE_TEXT_SIZE.key),
+        |held| held.as_ref() == Some(&json!(20)),
+    );
+    press_in_settings(cx, window, &tr::settings::message_spacing_wide());
+    until_held(
+        cx,
+        window,
+        "the spacing",
+        || me.preference(&MESSAGE_SPACING.key),
+        |held| held.as_ref() == Some(&json!(1.2)),
+    );
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "settings-appearance");
+
+    // The device's own: shown as changed, kept on this install.
+    for label in [
+        tr::notifications::desktop(),
+        tr::notifications::sounds(),
+        tr::settings::name_colors(),
+    ] {
+        reveal(cx, window, &label);
+        let before = cx
+            .update_window(window, |_, window, _| {
+                window.find_by_label(&label).checked()
+            })
+            .unwrap();
+        press_label(cx, window, &label);
+        settle(cx, window, &label, |window| {
+            window.find_by_label(&label).checked() != before
+        });
+    }
+
+    // The account's own, on or off by default, turned the other way.
+    for (label, key, was) in [
+        (tr::settings::emoticon_emoji(), &EMOTICON_EMOJI.key, true),
+        (tr::settings::typing_notices(), &TYPING_NOTICES.key, true),
+    ] {
+        press_in_settings(cx, window, &label);
+        until_held(
+            cx,
+            window,
+            &label,
+            || me.preference(key),
+            |held| held.as_ref() == Some(&json!(!was)),
+        );
+    }
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "settings-changed");
+    press(cx, window, "escape");
+    settle(cx, window, "Settings closed", |window| {
+        !shows(window, &tr::settings::language_label())
+    });
+}
+
+/// Blocked users in Settings: found by a search that ignores case and accents, and unblocked.
+fn blocked_users(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    me: &Person,
+    pal: &Person,
+    directory: &Path,
+) {
+    block_on(me.client.call(operations::block_user(&pal.id))).expect("blocking");
+    press_label(cx, window, &tr::settings::title());
+    let show = tr::blocking::show_blocked(1);
+    press_in_settings(cx, window, &show);
+    let listed = |window: &Window| {
+        window
+            .find_all_by_label(&pal.name)
+            .iter()
+            .any(|element| within(element, "blocked-user"))
+    };
+    settle(cx, window, "the blocked", |window| listed(window));
+    retype(cx, window, &tr::blocking::search(), "nobody by this name");
+    settle(cx, window, "none found", |window| !listed(window));
+    save(cx, window, directory, "blocked-none-match");
+    retype(
+        cx,
+        window,
+        &tr::blocking::search(),
+        &pal.name.to_uppercase(),
+    );
+    settle(cx, window, "the pal found", |window| listed(window));
+    save(cx, window, directory, "blocked-users");
+    click_where(cx, window, &tr::blocking::unblock(), |element| {
+        within(element, "blocked-user")
+    });
+    until_held(
+        cx,
+        window,
+        "the block lifted",
+        || me.blocks(),
+        |held| !held.contains(&pal.id),
+    );
+    settle(cx, window, "the list emptied", |window| !listed(window));
+    save(cx, window, directory, "blocked-unblocked");
+    press(cx, window, "escape");
+    press(cx, window, "escape");
+    settle(cx, window, "Settings closed", |window| {
+        !shows(window, &tr::settings::language_label())
+    });
+}
+
+/// About Aspen, from Settings' foot.
+fn about(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
+    press_label(cx, window, &tr::settings::title());
+    press_label(cx, window, &tr::about::heading());
+    wait_for(cx, window, &tr::about::read_license());
+    linger(cx, window, Duration::from_secs(1));
+    save(cx, window, directory, "about");
+}

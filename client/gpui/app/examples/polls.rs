@@ -234,6 +234,13 @@ fn notices(
     settle(cx, window, |window| shows(window, &chip));
     linger(cx, window, Duration::from_millis(300));
     save(cx, window, directory, "notices");
+    click_label(cx, window, &chip);
+    let card = tr::profile::card_label(&pal.name);
+    settle(cx, window, |window| shows(window, &card));
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "notice-card");
+    press(cx, window, "escape");
+    settle(cx, window, |window| !shows(window, &card));
 }
 
 /// Opens a poll from the message box's poll tool: a question, three options (one with an emoji),

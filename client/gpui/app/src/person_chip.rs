@@ -9,6 +9,7 @@ use aspen_client_core::sync::Sync;
 use aspen_wire::{CommunityId, UserId};
 use gpui_kit::*;
 
+use crate::profile_card::{self, Place};
 use crate::theme::ActiveTokens as _;
 
 /// The name `user` goes by where `community` is (`None` outside a community): their nickname
@@ -30,17 +31,20 @@ pub fn name_in(user: UserId, community: Option<CommunityId>, sync: &Sync) -> Str
     }
 }
 
-/// `user` as a chip, `id` unique among what its view draws.
+/// `user` as a chip, `id` unique among what its view draws, named as they are seen at `place`,
+/// where their card opens too.
 pub fn person_chip(
     id: impl Into<ElementId>,
     user: UserId,
-    community: Option<CommunityId>,
+    place: Place,
     sync: &Sync,
     cx: &App,
 ) -> AnyElement {
     let tokens = cx.tokens();
+    let community = place.community;
     let name = name_in(user, community, sync);
     let color = crate::manage::colors::name_color(sync, user, community, cx);
+    let sync = sync.clone();
     div()
         .id(id)
         .flex_none()
@@ -55,13 +59,7 @@ pub fn person_chip(
         .role(Role::Button)
         .aria_label(tr::profile::show(&name))
         .tab_index(0)
-        .on_click(move |_, window, cx| open_person_card(user, community, window, cx))
+        .on_click(move |_, window, cx| profile_card::open(&sync, user, place, window, cx))
         .child(format!("@{name}"))
         .into_any_element()
-}
-
-/// Opens `user`'s profile card, as seen in `community`. The app draws no profile card yet, so
-/// a press is only logged; whatever draws one opens it here, and every chip opens it.
-pub fn open_person_card(user: UserId, community: Option<CommunityId>, _: &mut Window, _: &mut App) {
-    log::debug!("the profile card of {user:?} in {community:?} was asked for");
 }

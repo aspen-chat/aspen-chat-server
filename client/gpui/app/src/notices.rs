@@ -7,6 +7,7 @@
 
 use crate::icons::{Icon, Weight};
 use crate::person_chip::{name_in, person_chip};
+use crate::profile_card::Place;
 use crate::replies::OnJump;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{self, Key, Part, Value, tr};
@@ -117,7 +118,11 @@ fn naming(
         .map(|(at, part)| match part {
             Part::Text(text) => div().child(text).into_any_element(),
             Part::Slot(_) => {
-                person_chip(("notice-person", at), message.author, community, sync, cx)
+                let place = Place {
+                    community,
+                    channel: Some(message.channel_id),
+                };
+                person_chip(("notice-person", at), message.author, place, sync, cx)
             }
         });
     words_and(pieces)

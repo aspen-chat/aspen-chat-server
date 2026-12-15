@@ -1426,12 +1426,11 @@ impl Conversation {
             })
             .unwrap_or_default()
             .into();
-        let initial: SharedString = author
-            .chars()
-            .next()
-            .map(String::from)
-            .unwrap_or_default()
-            .into();
+        let icon = store.user(message.author).and_then(|user| user.icon);
+        let place = crate::profile_card::Place {
+            community,
+            channel: Some(self.channel),
+        };
         let sent = i18n::date_time(self.io.local_time(message.timestamp.timestamp_millis()));
         let reply_line = message.reply_to.map(|original| {
             if store.message(original).is_none()
@@ -1456,18 +1455,18 @@ impl Conversation {
                     .items_start()
                     .gap_3()
                     .child(
-                        div()
-                            .flex_none()
-                            .size(AVATAR)
-                            .mt_0p5()
-                            .rounded_full()
-                            .bg(theme.secondary)
-                            .text_color(theme.secondary_foreground)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_sm()
-                            .child(initial),
+                        crate::profile_card::picture_button(
+                            ElementId::Name(format!("author-picture-{}", message.id.0).into()),
+                            &self.sync,
+                            message.author,
+                            &author,
+                            icon,
+                            place,
+                            cx,
+                        )
+                        .flex_none()
+                        .size(AVATAR)
+                        .mt_0p5(),
                     )
                     .child(
                         v_flex()
@@ -1479,19 +1478,26 @@ impl Conversation {
                                     .gap_x_2()
                                     .items_baseline()
                                     .child(
-                                        div()
-                                            .text_sm()
-                                            .font_semibold()
-                                            .when_some(
-                                                crate::manage::colors::name_color(
-                                                    &self.sync,
-                                                    message.author,
-                                                    community,
-                                                    cx,
-                                                ),
-                                                |name, color| name.text_color(color),
-                                            )
-                                            .child(author),
+                                        crate::profile_card::name_button(
+                                            ElementId::Name(
+                                                format!("author-name-{}", message.id.0).into(),
+                                            ),
+                                            &self.sync,
+                                            message.author,
+                                            author.to_string(),
+                                            place,
+                                        )
+                                        .text_sm()
+                                        .font_semibold()
+                                        .when_some(
+                                            crate::manage::colors::name_color(
+                                                &self.sync,
+                                                message.author,
+                                                community,
+                                                cx,
+                                            ),
+                                            |name, color| name.text_color(color),
+                                        ),
                                     )
                                     .when(message.kind == MessageKind::ThreadEcho, |line| {
                                         line.child(
