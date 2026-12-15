@@ -51,12 +51,18 @@ and a half on 24 jobs here. `target/webrtc/linux-x64/` then holds:
   WebRTC's.
 - `include/`: the headers of the directories in `LINUX_HEADER_DIRS`, libc++'s among them.
 - `build.json`: the milestone, the GN arguments, and the definitions, include directories, and flags
-  `gn desc` gives for `//pc:peer_connection`. A header read with other definitions lays its classes
-  out differently, so whatever compiles against the library takes its definitions from here.
+  `gn desc` gives for `//pc:peer_connection`, and as `captureDefines` the definitions the camera and
+  screen capture modules (`CAPTURE_MODULES`) are compiled with beyond those (PipeWire's, GIO's, and
+  X11's). A header read with other definitions lays its classes out differently, so whatever
+  compiles against the library takes its definitions from here.
 
 The GPUI client's `aspen_client_webrtc` crate compiles its C shim against these with the system's
 clang and links the archive (`client/docs/architecture/gpui-client.md`, Calls). The shim speaks C to
-Rust, so nothing of libstdc++ is linked beside the archive's libc++.
+Rust, so nothing of libstdc++ is linked beside the archive's libc++. The archive leaves some system
+libraries to the executable: X11, GIO and GLib (the screen portal's D-Bus), and GBM and DRM (a
+shared screen's DMA-BUF frames), which the crate links, and PipeWire, which WebRTC loads itself when
+a screen is shared. The shim reads GIO's headers, found by `pkg-config`, since the screen capturer's
+are declared over its types.
 
 ## In continuous integration
 

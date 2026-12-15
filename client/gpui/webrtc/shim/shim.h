@@ -20,6 +20,7 @@ typedef struct AwrFactory AwrFactory;
 typedef struct AwrPc AwrPc;
 typedef struct AwrDc AwrDc;
 typedef struct AwrTrack AwrTrack;
+typedef struct AwrSink AwrSink;
 
 typedef struct {
   const char* ptr;
@@ -55,12 +56,17 @@ enum {
   AWR_AUDIO_TONE = 1,
 };
 
-AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played);
+// `played` and `cues_played` are told what a tone factory's call and its cues would have played.
+AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played, void* cues_played);
 void awr_factory_destroy(AwrFactory* factory);
 
 // A new audio track of the factory's microphone, with echo cancellation, noise suppression, and
 // automatic gain on.
 AwrTrack* awr_factory_microphone(AwrFactory* factory, AwrStr id);
+
+// How loud the microphone is sent: a gain over what it captures, applied after echo cancellation,
+// noise suppression, and gain control, so they work on the sound as captured. 1 as captured.
+void awr_factory_set_input_volume(AwrFactory* factory, double gain);
 
 // The factory's audio devices: each written as `awr_device(out, index, name, id)`. `recording`
 // chooses the microphones, otherwise the speakers. Answers false where the module cannot list.
@@ -68,6 +74,12 @@ int32_t awr_factory_devices(AwrFactory* factory, int32_t recording, void* out);
 // Moves the factory's microphone or speakers to the device of that index (-1: the system's
 // default), restarting it if it was running. Answers false when the module refused.
 int32_t awr_factory_use_device(AwrFactory* factory, int32_t recording, int32_t index);
+
+// Plays a cue of the call, `count` samples of mono 16-bit sound at 48 kHz, through the speakers
+// the factory's call plays through, on a playout of its own that runs while any cue plays, so a
+// cue given as the call ends is heard whole. Cues that overlap are mixed. The tone factory's cues
+// are measured with what its call would have played.
+void awr_factory_play(AwrFactory* factory, const int16_t* samples, size_t count);
 
 // A peer connection: unified plan, `max-bundle`, RTCP multiplexed. `events` is handed to every
 // `awr_pc_*` callback. On failure answers null and writes why to `error` (`awr_string_set`).
@@ -155,6 +167,54 @@ void awr_dc_destroy(AwrDc* dc);
 void awr_track_id(AwrTrack* track, void* id);
 void awr_track_destroy(AwrTrack* track);
 
+// What a camera is asked for; it gives the nearest it has.
+enum {
+  AWR_CAMERA_WIDTH = 1920,
+  AWR_CAMERA_HEIGHT = 1080,
+  AWR_CAMERA_FPS = 30,
+};
+
+// The cameras WebRTC's capture module finds (V4L2 on Linux): each written as
+// `awr_device(out, index, name, id)`. Answers false where it cannot list them.
+int32_t awr_cameras(void* out);
+// A new video track of the camera whose id `awr_cameras` wrote, capturing until the last track
+// of it is gone. Null with `error` written when it would not open or start.
+AwrTrack* awr_factory_camera(AwrFactory* factory, AwrStr id, AwrStr device, void* error);
+// A new video track of generated frames, a moving bar on a ramp at the camera's size and rate:
+// for checks, where there is no camera.
+AwrTrack* awr_factory_pattern(AwrFactory* factory, AwrStr id);
+
+// The most frames a second a shared screen is captured at.
+enum { AWR_SCREEN_FPS = 60 };
+
+// What becomes of a share, told to its `events` by `awr_share_state`.
+enum {
+  // Its first frame arrived: the user picked what to share.
+  AWR_SHARE_STARTED = 1,
+  // The user closed the picker without picking.
+  AWR_SHARE_DECLINED = 2,
+  // It failed, or ended from outside the app: the system's own stop control, or the portal gone.
+  AWR_SHARE_ENDED = 3,
+};
+
+// A new video track of a screen or window the user picks in the desktop portal's picker
+// (xdg-desktop-portal's ScreenCast, over PipeWire), or of the pattern, started at once, where
+// `pattern` is set. `events` hears what becomes of it, then `awr_share_done` once nothing will name
+// it again, which is when the last track of it is gone.
+AwrTrack* awr_factory_screen(AwrFactory* factory, AwrStr id, int32_t pattern, void* events);
+
+// Hands each frame of a video track to `awr_frame(context, ...)`, upright, as BGRA, mirrored
+// left to right when `mirror` is set, scaled down to fit within `max_width` by `max_height` where
+// it is larger (0: no bound), on whichever thread WebRTC delivers it. Null when the track is not
+// video.
+AwrSink* awr_track_watch(AwrTrack* track,
+                         int32_t mirror,
+                         int32_t max_width,
+                         int32_t max_height,
+                         void* context);
+// Stops a watch: once it answers, `awr_frame` is not called with its context again.
+void awr_sink_destroy(AwrSink* sink);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif
@@ -186,6 +246,19 @@ void awr_log(int32_t severity, const char* message, size_t len);
 // What a tone factory would have played, as its root mean square over the last tenth of a
 // second, from 0 to 1.
 void awr_played(void* played, double rms);
+// What became of a share (`AWR_SHARE_*`), from its capture thread.
+void awr_share_state(void* events, int32_t state);
+// A share's source is gone: `events` is named no more.
+void awr_share_done(void* events);
+// A frame of a watched track: `len` bytes of BGRA, `width * 4` to a row, top row first.
+// `timestamp_us` is when it is to be shown (a received frame) or was captured (one sent), on
+// WebRTC's monotonic clock.
+void awr_frame(void* context,
+               const uint8_t* bgra,
+               size_t len,
+               int32_t width,
+               int32_t height,
+               int64_t timestamp_us);
 #ifdef __cplusplus
 }  // extern "C"
 #endif

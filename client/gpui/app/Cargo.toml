@@ -51,6 +51,8 @@ voice_client.workspace = true
 # The call's media sources, which the engine's commands name.
 voice_protocol = { path = "../../../voice_protocol", default-features = false }
 image = { version = "0.25", default-features = false }
+# The call's cues, recorded as WAV files the TypeScript client plays too (Apache-2.0).
+hound = "3"
 
 [build-dependencies]
 cssparser = "0.36"

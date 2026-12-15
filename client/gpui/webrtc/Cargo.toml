@@ -19,6 +19,8 @@ voice_client.workspace = true
 # Compiles the shim (`shim/`) with the system's clang against the library's own headers and
 # Chromium's libc++ (MIT OR Apache-2.0).
 cc = "1.2"
+# Finds GIO's headers, which the portal's screen capturer is declared over (MIT OR Apache-2.0).
+pkg-config = "0.3"
 serde_json = "1"
 
 [dev-dependencies]

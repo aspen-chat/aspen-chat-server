@@ -1,6 +1,9 @@
 //! voice_client's platform traits over the shim (`shim/shim.h`, which says what crosses).
 
-use crate::{Audio, AudioDevice, PlayedLevel};
+use crate::{
+    Audio, CameraChoice, CameraError, Device, FrameSink, PlayedLevel, ScreenChoice, ShareEvents,
+    ShareState, VideoFrame,
+};
 use async_trait::async_trait;
 use futures::channel::oneshot;
 use std::collections::HashMap;
@@ -32,6 +35,10 @@ mod ffi {
     }
     #[repr(C)]
     pub struct AwrTrack {
+        _opaque: [u8; 0],
+    }
+    #[repr(C)]
+    pub struct AwrSink {
         _opaque: [u8; 0],
     }
 
@@ -85,8 +92,12 @@ mod ffi {
     pub const AWR_AUDIO_TONE: i32 = 1;
 
     unsafe extern "C" {
-        pub fn awr_factory_create(audio: i32, tone_hz: f64, played: *mut c_void)
-        -> *mut AwrFactory;
+        pub fn awr_factory_create(
+            audio: i32,
+            tone_hz: f64,
+            played: *mut c_void,
+            cues_played: *mut c_void,
+        ) -> *mut AwrFactory;
         pub fn awr_factory_destroy(factory: *mut AwrFactory);
         pub fn awr_factory_microphone(factory: *mut AwrFactory, id: AwrStr) -> *mut AwrTrack;
         pub fn awr_factory_devices(
@@ -95,6 +106,8 @@ mod ffi {
             out: *mut c_void,
         ) -> i32;
         pub fn awr_factory_use_device(factory: *mut AwrFactory, recording: i32, index: i32) -> i32;
+        pub fn awr_factory_play(factory: *mut AwrFactory, samples: *const i16, count: usize);
+        pub fn awr_factory_set_input_volume(factory: *mut AwrFactory, gain: f64);
 
         pub fn awr_pc_create(
             factory: *mut AwrFactory,
@@ -201,6 +214,29 @@ mod ffi {
 
         pub fn awr_track_id(track: *mut AwrTrack, id: *mut c_void);
         pub fn awr_track_destroy(track: *mut AwrTrack);
+
+        pub fn awr_cameras(out: *mut c_void) -> i32;
+        pub fn awr_factory_camera(
+            factory: *mut AwrFactory,
+            id: AwrStr,
+            device: AwrStr,
+            error: *mut c_void,
+        ) -> *mut AwrTrack;
+        pub fn awr_factory_pattern(factory: *mut AwrFactory, id: AwrStr) -> *mut AwrTrack;
+        pub fn awr_factory_screen(
+            factory: *mut AwrFactory,
+            id: AwrStr,
+            pattern: i32,
+            events: *mut c_void,
+        ) -> *mut AwrTrack;
+        pub fn awr_track_watch(
+            track: *mut AwrTrack,
+            mirror: i32,
+            max_width: i32,
+            max_height: i32,
+            context: *mut c_void,
+        ) -> *mut AwrSink;
+        pub fn awr_sink_destroy(sink: *mut AwrSink);
     }
 }
 
@@ -227,7 +263,7 @@ extern "C" fn awr_complete(completion: *mut c_void, ok: i32, data: *const u8, le
         .send(if ok != 0 { Ok(text) } else { Err(text) });
 }
 
-/// `out` is a `Vec<AudioDevice>`.
+/// `out` is a `Vec<Device>`.
 #[unsafe(no_mangle)]
 extern "C" fn awr_device(
     out: *mut c_void,
@@ -253,8 +289,8 @@ extern "C" fn awr_device(
         )
     };
     if let Ok(index) = u16::try_from(index) {
-        // SAFETY: the shim passes back the `&mut Vec<AudioDevice>` `devices` gave it.
-        unsafe { &mut *out.cast::<Vec<AudioDevice>>() }.push(AudioDevice { index, name, id });
+        // SAFETY: the shim passes back the `&mut Vec<Device>` `devices` or `cameras` gave it.
+        unsafe { &mut *out.cast::<Vec<Device>>() }.push(Device { index, name, id });
     }
 }
 
@@ -395,6 +431,55 @@ extern "C" fn awr_played(played: *mut c_void, rms: f64) {
     (played.0)(rms);
 }
 
+/// `context` is a `Watching`.
+#[unsafe(no_mangle)]
+extern "C" fn awr_frame(
+    context: *mut c_void,
+    bgra: *const u8,
+    len: usize,
+    width: i32,
+    height: i32,
+    timestamp_us: i64,
+) {
+    // SAFETY: the watch keeps its `Watching` until `awr_sink_destroy` has answered, after which
+    // the shim calls this with it no more.
+    let watching = unsafe { &*context.cast::<Watching>() };
+    let (Ok(width), Ok(height)) = (u32::try_from(width), u32::try_from(height)) else {
+        return;
+    };
+    // SAFETY: the shim's frame, `len` bytes, alive through this call.
+    let bgra = unsafe { std::slice::from_raw_parts(bgra, len) };
+    (watching.0)(VideoFrame {
+        width,
+        height,
+        bgra,
+        timestamp_us,
+    });
+}
+
+/// `events` is a `Sharing`.
+#[unsafe(no_mangle)]
+extern "C" fn awr_share_state(events: *mut c_void, state: i32) {
+    let state = match state {
+        1 => ShareState::Started,
+        2 => ShareState::Declined,
+        // 3, and any the shim may add, ends the share.
+        _ => ShareState::Ended,
+    };
+    // SAFETY: the shim names `events` until it calls `awr_share_done`.
+    let sharing = unsafe { &*events.cast::<Sharing>() };
+    (sharing.0)(state);
+}
+
+/// `events` is a `Sharing`, which the shim names no more.
+#[unsafe(no_mangle)]
+extern "C" fn awr_share_done(events: *mut c_void) {
+    // SAFETY: made by `open_screen` with `Box::into_raw`, given back once.
+    drop(unsafe { Box::from_raw(events.cast::<Sharing>()) });
+}
+
+struct Sharing(ShareEvents);
+
 struct Completion(oneshot::Sender<Result<String, String>>);
 
 impl Completion {
@@ -421,7 +506,8 @@ struct Played(PlayedLevel);
 
 struct Factory {
     raw: *mut ffi::AwrFactory,
-    _played: Option<Box<Played>>,
+    /// What its call and its cues would have played is told to, for a tone factory.
+    _played: Option<(Box<Played>, Box<Played>)>,
 }
 
 // SAFETY: the shim's factory is WebRTC's, which is called from any thread through its proxies;
@@ -467,6 +553,27 @@ impl Track {
     }
 }
 
+struct Watching(FrameSink);
+
+/// Watching a video track: its frames reach the sink until this is dropped, and none after.
+pub struct VideoWatch {
+    raw: *mut ffi::AwrSink,
+    _watching: Box<Watching>,
+    _track: Arc<Track>,
+}
+
+// SAFETY: the shim's watch is undone from any thread; the sink it calls is `Send + Sync`.
+unsafe impl Send for VideoWatch {}
+// SAFETY: as above; nothing is reached through a shared reference.
+unsafe impl Sync for VideoWatch {}
+
+impl Drop for VideoWatch {
+    fn drop(&mut self) {
+        // SAFETY: made by `awr_track_watch`, destroyed once, before the `Watching` it calls goes.
+        unsafe { ffi::awr_sink_destroy(self.raw) };
+    }
+}
+
 /// The tracks the engine names, by their ids.
 #[derive(Default)]
 struct Tracks(Mutex<HashMap<String, Arc<Track>>>);
@@ -497,19 +604,27 @@ pub struct WebRtc {
     call: Arc<Factory>,
     tracks: Arc<Tracks>,
     microphones: AtomicU64,
+    cameras: AtomicU64,
+    screens: AtomicU64,
 }
 
 impl WebRtc {
     pub fn new(audio: Audio) -> Result<Arc<Self>, String> {
         let (mode, hz, played) = match audio {
             Audio::System => (ffi::AWR_AUDIO_SYSTEM, 0.0, None),
-            Audio::Tone { hz, played } => (ffi::AWR_AUDIO_TONE, hz, Some(Box::new(Played(played)))),
+            Audio::Tone { hz, played, cues } => (
+                ffi::AWR_AUDIO_TONE,
+                hz,
+                Some((Box::new(Played(played)), Box::new(Played(cues)))),
+            ),
         };
-        let played_ptr = played.as_ref().map_or(std::ptr::null_mut(), |played| {
-            (&raw const **played).cast_mut().cast::<c_void>()
-        });
+        let pointer = |played: &Played| (&raw const *played).cast_mut().cast::<c_void>();
+        let (played_ptr, cues_ptr) = played.as_ref().map_or(
+            (std::ptr::null_mut(), std::ptr::null_mut()),
+            |(played, cues)| (pointer(played), pointer(cues)),
+        );
         // SAFETY: `played` outlives the factory, which keeps it.
-        let raw = unsafe { ffi::awr_factory_create(mode, hz, played_ptr) };
+        let raw = unsafe { ffi::awr_factory_create(mode, hz, played_ptr, cues_ptr) };
         if raw.is_null() {
             return Err("WebRTC could not start".into());
         }
@@ -520,6 +635,8 @@ impl WebRtc {
             }),
             tracks: Arc::default(),
             microphones: AtomicU64::new(0),
+            cameras: AtomicU64::new(0),
+            screens: AtomicU64::new(0),
         }))
     }
 
@@ -539,15 +656,156 @@ impl WebRtc {
         })
     }
 
+    /// How loud the microphone is sent (`audio.inputVolume`): a gain over what it captures, 1 as
+    /// captured, applied after its echo cancellation, noise suppression, and gain control.
+    pub fn set_input_volume(&self, gain: f64) {
+        // SAFETY: a live factory.
+        unsafe { ffi::awr_factory_set_input_volume(self.call.raw, gain.max(0.0)) };
+    }
+
+    /// The cameras the system lists.
+    pub fn cameras(&self) -> Vec<Device> {
+        let mut cameras = Vec::new();
+        // SAFETY: `cameras` is the `Vec<Device>` `awr_device` writes.
+        unsafe { ffi::awr_cameras((&raw mut cameras).cast()) };
+        cameras
+    }
+
+    /// A new camera track, for `Engine::start_source` with `MediaSource::Camera`, capturing until
+    /// `close_track` and every sender let it go. Its id is new each time, as a track's must be.
+    pub fn open_camera(&self, choice: &CameraChoice) -> Result<TrackId, CameraError> {
+        let id = format!("camera-{}", self.cameras.fetch_add(1, Ordering::Relaxed));
+        let raw = match choice {
+            // SAFETY: a live factory.
+            CameraChoice::Pattern => unsafe {
+                ffi::awr_factory_pattern(self.call.raw, AwrStr::of(&id))
+            },
+            CameraChoice::Device(chosen) => self.open_device(&id, chosen.as_deref())?,
+        };
+        if raw.is_null() {
+            return Err(CameraError::Failed("WebRTC made no track".into()));
+        }
+        Ok(self.tracks.put(Track {
+            raw,
+            _factory: self.call.clone(),
+        }))
+    }
+
+    /// The chosen camera, else each other in the system's order, so one held by another program
+    /// does not leave the user without the rest.
+    fn open_device(
+        &self,
+        id: &str,
+        chosen: Option<&str>,
+    ) -> Result<*mut ffi::AwrTrack, CameraError> {
+        let mut cameras = self.cameras();
+        if cameras.is_empty() {
+            return Err(CameraError::NoCamera);
+        }
+        if let Some(at) = chosen.and_then(|chosen| cameras.iter().position(|c| c.id == chosen)) {
+            let camera = cameras.remove(at);
+            cameras.insert(0, camera);
+        }
+        let mut failures = Vec::new();
+        for camera in cameras {
+            let mut error = String::new();
+            // SAFETY: a live factory; `error` is the `String` `awr_string_set` writes.
+            let raw = unsafe {
+                ffi::awr_factory_camera(
+                    self.call.raw,
+                    AwrStr::of(id),
+                    AwrStr::of(&camera.id),
+                    (&raw mut error).cast(),
+                )
+            };
+            if !raw.is_null() {
+                return Ok(raw);
+            }
+            failures.push(format!("{}: {error}", camera.name));
+        }
+        Err(CameraError::Failed(failures.join("; ")))
+    }
+
+    /// A new screen track, for `Engine::start_source` with `MediaSource::Screen`: what the user
+    /// picks in the portal's picker, which opens now, or the pattern. `events` hears whether they
+    /// picked, and when the share ends from outside the app. `None` when WebRTC made no track.
+    pub fn open_screen(&self, choice: ScreenChoice, events: ShareEvents) -> Option<TrackId> {
+        let id = format!("screen-{}", self.screens.fetch_add(1, Ordering::Relaxed));
+        let events = Box::into_raw(Box::new(Sharing(events)));
+        // SAFETY: a live factory; the shim owns `events` from here and hands it back through
+        // `awr_share_done`.
+        let raw = unsafe {
+            ffi::awr_factory_screen(
+                self.call.raw,
+                AwrStr::of(&id),
+                i32::from(choice == ScreenChoice::Pattern),
+                events.cast(),
+            )
+        };
+        (!raw.is_null()).then(|| {
+            self.tracks.put(Track {
+                raw,
+                _factory: self.call.clone(),
+            })
+        })
+    }
+
+    /// Watches a video track the engine names, this client's camera (`mirror`ed, as a preview of
+    /// oneself is shown) or a received one, its frames scaled down to fit within `bound` where
+    /// larger; `None` when no such video track is held.
+    pub fn watch(
+        &self,
+        track: &TrackId,
+        mirror: bool,
+        bound: Option<(u32, u32)>,
+        sink: FrameSink,
+    ) -> Option<VideoWatch> {
+        let (max_width, max_height) = bound.map_or((0, 0), |(width, height)| {
+            (
+                i32::try_from(width).unwrap_or(i32::MAX),
+                i32::try_from(height).unwrap_or(i32::MAX),
+            )
+        });
+        let track = self.tracks.get(track)?;
+        let watching = Box::new(Watching(sink));
+        // SAFETY: a live track; `watching` outlives the watch (`VideoWatch`'s drop).
+        let raw = unsafe {
+            ffi::awr_track_watch(
+                track.raw,
+                i32::from(mirror),
+                max_width,
+                max_height,
+                (&raw const *watching).cast_mut().cast(),
+            )
+        };
+        (!raw.is_null()).then(|| VideoWatch {
+            raw,
+            _watching: watching,
+            _track: track,
+        })
+    }
+
+    /// Plays a cue of the call, mono 16-bit samples at 48 kHz, through the speakers the call
+    /// plays through, on a playout of its own that runs while any cue plays, so a cue given as
+    /// the call ends is heard whole; cues that overlap are mixed. A tone factory measures them
+    /// with what its call would have played.
+    pub fn play(&self, samples: &[i16]) {
+        // SAFETY: a live factory; the shim copies the samples before it returns.
+        unsafe { ffi::awr_factory_play(self.call.raw, samples.as_ptr(), samples.len()) };
+    }
+
     /// Lets a track this opened go once nothing sends it.
     pub fn close_track(&self, track: &TrackId) {
         self.tracks.remove(&track.0);
     }
 
-    /// The microphones (`recording`) or the speakers the audio device module lists.
-    pub fn devices(&self, recording: bool) -> Vec<AudioDevice> {
-        let mut devices = Vec::new();
-        // SAFETY: a live factory; `devices` is the `Vec<AudioDevice>` `awr_device` writes.
+    /// The microphones (`recording`) or the speakers the audio device module lists. PulseAudio's
+    /// module lists the system's default first, as index 0, which is left out here, since
+    /// choosing no device (`use_device` with `None`) is that; and it gives no device an id, so
+    /// each is known by its name, which two devices may share.
+    pub fn devices(&self, recording: bool) -> Vec<Device> {
+        let mut devices: Vec<Device> = Vec::new();
+        // SAFETY: a live factory; `devices` is the `Vec<Device>` `awr_device` writes.
         unsafe {
             ffi::awr_factory_devices(
                 self.call.raw,
@@ -555,6 +813,12 @@ impl WebRtc {
                 (&raw mut devices).cast(),
             )
         };
+        devices.retain(|device| device.index != 0);
+        for device in &mut devices {
+            if device.id.is_empty() {
+                device.id.clone_from(&device.name);
+            }
+        }
         devices
     }
 

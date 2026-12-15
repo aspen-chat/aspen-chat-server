@@ -8,6 +8,8 @@
 #[cfg(calls)]
 pub mod bar;
 #[cfg(calls)]
+pub mod devices;
+#[cfg(calls)]
 pub mod engine;
 #[cfg(calls)]
 pub mod live;
@@ -15,3 +17,7 @@ pub mod live;
 mod menu;
 pub mod participants;
 pub mod screen;
+#[cfg(calls)]
+mod sounds;
+#[cfg(calls)]
+pub mod video;

@@ -621,13 +621,13 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a
   circle (`core::crop`) whose square is cut and uploaded as a PNG of at most 512 pixels.
 - **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, in its
-  order: the account, notifications, the language, appearance (palette, colour scheme, contrast,
-  message text size, line spacing, name colours), messages, privacy, and the people blocked, with
-  About and Sign out at its foot. Each is kept where `preferences.md` keeps it: the palette, scheme,
-  and contrast on the install (`theme::Choices`), the device's preferences with the device, and the
-  account's with the account. Blocked users open in a dialog of their own, drawn a row at a time as
-  the list scrolls and searched by name or handle without regard to case or accents
-  (`core::profile::finds`).
+  order: the account, audio and video (on the builds with calls; see Calls), notifications, the
+  language, appearance (palette, colour scheme, contrast, message text size, line spacing, name
+  colours), messages, privacy, and the people blocked, with About and Sign out at its foot. Each is
+  kept where `preferences.md` keeps it: the palette, scheme, and contrast on the install
+  (`theme::Choices`), the device's preferences with the device, and the account's with the account.
+  Blocked users open in a dialog of their own, drawn a row at a time as the list scrolls and
+  searched by name or handle without regard to case or accents (`core::profile::finds`).
 - **The language** (`app::language`) is the install's choice until the account's preferences are
   read, and the account's after (`FollowLanguagePreference`); automatic follows the system's
   languages through `sys-locale`. Showing one sets the catalogue and the layout's direction.
@@ -660,16 +660,47 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   says the build cannot join calls; `ASPEN_WEBRTC_REQUIRED` makes that a build error instead.
 - **Sound.** The microphone and speakers are WebRTC's own audio device module (PulseAudio, which
   PipeWire serves too), and its audio processing (AEC3, gain control, noise suppression) cleans the
-  microphone, as on the phones. A factory made with `Audio::Tone` speaks a tone and measures what it
-  would play instead, which is how a check proves sound crosses a call with no sound card or person:
+  microphone, as on the phones. The input volume (`audio.inputVolume`) is a gain the processing
+  applies after all that (`WebRtc::set_input_volume`), so echo cancellation and gain control work on
+  the sound as captured. A factory made with `Audio::Tone` speaks a tone and measures what it would
+  play instead, which is how a check proves sound crosses a call with no sound card or person:
   `webrtc/tests/loopback.rs` sends a tone between two connections in one process and requires it
-  played on the other side.
+  played on the other side. The call's sounds are the cues the engine gives (`voice_client::sounds`,
+  which decides them as the TypeScript client's `watchCallSounds` does), each the recording the
+  TypeScript client plays for it, read with `hound` (`calls::sounds`). WebRTC plays them
+  (`WebRtc::play`) on an audio device module of their own, set to the call's speaker, whose playout
+  runs only while a cue plays: the call's own playout stops with its last stream, which would cut
+  off the sound of leaving or of losing the call. A tone factory measures its cues apart from its
+  call (`Audio::Tone`'s `cues`), so a check can tell a cue from a voice.
+- **Video.** A camera is WebRTC's own capture module (`WebRtc::open_camera`), which reads V4L2 on
+  Linux: it needs no portal session or prompt, so the machine with no camera answers
+  `CameraError::NoCamera` the same way in a check as at a desk. The PipeWire camera portal, which a
+  sandboxed build needs, is not used yet. A camera is asked for 1920×1080 at 30 frames a second, as
+  the TypeScript client asks, and gives the nearest it has; the chosen camera is tried first, then
+  each other, so one held by another program does not leave the user without the rest.
+  `CameraChoice::Pattern` sends a generated picture instead, a bar moving across a grey ramp, for
+  checks. `WebRtc::watch` hands each frame of a track, the camera's own or a received one, to Rust
+  as upright BGRA, mirrored for a preview of oneself. Lip sync is WebRTC's: a receiver plays the
+  audio and video of one stream (`{user}-camera`, as the voice server names them) in step, as a
+  browser does. The loopback test sends the pattern and requires it drawn the right way round on the
+  other side and counted in the receiver's `framesDecoded`.
+- **Shared screens.** `WebRtc::open_screen` opens the desktop's own picker (xdg-desktop-portal's
+  ScreenCast), and what the user picks arrives over PipeWire through WebRTC's capturer, up to 60
+  frames a second, marked a screencast so the encoder keeps it sharp. The portal answers over D-Bus,
+  dispatched on a GLib main context the share's own thread makes and iterates. `ShareEvents` hears
+  whether the user picked (`Started`), closed the picker (`Declined`), or the share failed or was
+  stopped from the system's own control (`Ended`). The portal gives no sound, so a share from Linux
+  has none. `ScreenChoice::Pattern` shares the pattern instead, for checks, which never open a
+  picker on the desktop they run on: `webrtc/tests/portal.rs` asks a portal on a D-Bus bus of its
+  own that starts no service, and requires the share to end.
 - **The rest of the platform.** `aspen_client_io::call` gives the engine its HTTP and WebSockets on
   the runtime, TLS, and timeouts the app's own requests use (the engine's HTTP follows no redirect),
   the session token, asked of the account's `Client` on the UI thread (`CallCredentials`, whose
   answering future the UI thread runs), and files by path for transfers. `calls::engine::CallEngine`
-  puts these together for one account, and opens the microphone on joining and closes it on leaving
-  or once the engine lets it go, so the system shows it in use only during a call.
+  puts these together for one account: it opens the microphone on joining, the camera and a screen
+  when asked, and closes each on leaving, once the engine lets it go, or once the voice server
+  refuses it, so the system shows a device in use only while it is sent. Every snapshot is observed
+  in order for this, so a refusal of an earlier ask is told from one of the latest.
   `--example call_audio` joins two such engines with tones to a call on a deployment's voice server
   and checks each plays the other's.
 - **The window.** The app's `build.rs` sets `cfg(calls)` on the desktop targets, those the engine
@@ -682,17 +713,44 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
     `spec/voice_list_vectors.json` holds both clients to: a picture ringed while its owner speaks,
     the name, and marks for on hold, muted, deafened, sharing, blocked, and muted for the reader;
   - the call bar above the account's footer while a call is joined or failing (`calls::bar`): its
-    status, its channel (pressed, it opens it), mute, deafen, and leave;
+    status, its channel (pressed, it opens it), mute, deafen, the camera and share while the call
+    lets the user send them, and leave; under them, why the camera or the screen is not sent
+    (`cameraNone`, `cameraFailed`, `cameraUnsent`, `shareFailed`, `shareUnsent`), until dismissed;
   - the call screen in place of the conversation while a voice channel is open (`calls::screen`):
-    Join or Leave Call, and a tile for each participant.
+    Join or Leave Call, the shared screens (one large, the rest as thumbnails that focus it), and a
+    tile for each participant, their camera in place of their picture while it shows, those with a
+    camera tiled first. The screens and cameras of someone silenced are not drawn.
+
+  Video is watched only while the joined call's screen shows (`Calls::show_stage`, which
+  `Home::open` calls), as the TypeScript client's `showVideo` does: the engine is asked for every
+  screen and camera the others send, in the participants' order, and is told again only when that
+  changes. `calls::video::Videos` holds the newest frame of each video shown, the user's own camera
+  mirrored, scaled within 640×480 before it leaves WebRTC; frames arriving on WebRTC's threads send
+  the window one wake however many arrive before it takes them, and the window makes each newest
+  frame an image, letting the one it replaces go from the sprite atlas.
 
   Pressing a voice channel opens it and joins its call. A right click on another participant opens
   their volume (0 to 200%) and Mute for me, kept in the account's preferences under the TypeScript
   client's keys (`voice.volume.{user}`, `voice.muted.{user}`, held together by
   `spec/preference_vectors.json`); the gain the engine is given for each is that volume times
-  `audio.outputVolume`, or nothing for someone blocked, told again whenever a preference or a block
-  changes. Drivers give the app a tone for a microphone through the `CallAudio` global.
-  `--example calls` drives it against a deployment with a second account in the call.
+  `audio.outputVolume`, or nothing for someone silenced (blocked here or on another deployment the
+  user uses), told again whenever a preference or a block changes. Drivers give the app a tone for a
+  microphone through the `CallAudio` global, and the pattern for a camera and a screen through
+  `CallCamera` and `CallScreen`.
+
+  The microphone, the speaker, and the camera are chosen in Settings' Audio and video and behind the
+  arrow at the end of the call bar's mute, deafen, and camera (`calls::devices`), with the input and
+  output volumes, as device preferences under the TypeScript client's keys (`audio.input`,
+  `audio.output`, `video.input`, `audio.inputVolume`, `audio.outputVolume`), each choice kept by id
+  and label and found again by `DeviceChoice::resolve`, which `spec/preference_vectors.json` holds
+  to the TypeScript client's `resolveDevice`. A device remembered but not connected stays chosen,
+  shown as such. The account's WebRTC is made by the first join or the first list of devices, and is
+  given each choice as it changes (`Calls::preferences_changed`); a camera on moves to the one
+  chosen. PulseAudio gives its devices no id, so a microphone or speaker is known by its name, and a
+  name two devices share chooses neither but the system's default, since the two cannot be told
+  apart. `--example calls` drives it against a deployment with a second account in the call, which
+  sends the app a camera and counts the frames of the app's camera and share it receives, and opens
+  the microphone's arrow and Settings' Audio and video.
 
 - **Threads.** WebRTC runs its own network and signalling threads; the engine runs on a thread of
   its own. Completions resolve the engine's futures from WebRTC's threads, and a track or connection

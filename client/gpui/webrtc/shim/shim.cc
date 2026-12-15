@@ -2,13 +2,18 @@
 
 #include "shim.h"
 
+#include <glib.h>
+
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
+#include <thread>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,6 +39,11 @@
 #include "api/set_remote_description_observer_interface.h"
 #include "api/stats/rtc_stats_collector_callback.h"
 #include "api/stats/rtc_stats_report.h"
+#include "api/video/i420_buffer.h"
+#include "api/video/video_broadcaster.h"
+#include "api/video/video_frame.h"
+#include "api/video/video_rotation.h"
+#include "api/video/video_sink_interface.h"
 #include "api/video_codecs/video_decoder_factory_template.h"
 #include "api/video_codecs/video_decoder_factory_template_dav1d_adapter.h"
 #include "api/video_codecs/video_decoder_factory_template_libvpx_vp8_adapter.h"
@@ -43,9 +53,26 @@
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp8_adapter.h"
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp9_adapter.h"
 #include "modules/audio_device/include/test_audio_device.h"
+#include "modules/desktop_capture/desktop_capture_options.h"
+#include "modules/desktop_capture/desktop_capture_types.h"
+#include "modules/desktop_capture/desktop_capturer.h"
+#include "modules/desktop_capture/desktop_frame.h"
+#include "modules/desktop_capture/linux/wayland/base_capturer_pipewire.h"
+#include "modules/desktop_capture/linux/wayland/shared_screencast_stream.h"
+#include "modules/portal/portal_request_response.h"
+#include "modules/video_capture/video_capture.h"
+#include "modules/video_capture/video_capture_defines.h"
+#include "modules/video_capture/video_capture_factory.h"
+#include "pc/video_track_source.h"
+#include "api/task_queue/pending_task_safety_flag.h"
+#include "api/units/time_delta.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/ssl_adapter.h"
 #include "rtc_base/thread.h"
+#include "rtc_base/time_utils.h"
+#include "libyuv/convert.h"
+#include "libyuv/convert_argb.h"
+#include "libyuv/planar_functions.h"
 
 namespace {
 
@@ -124,6 +151,79 @@ class LevelRenderer : public webrtc::TestAudioDeviceModule::Renderer {
   void* const played_;
   double sum_ = 0;
   size_t counted_ = 0;
+};
+
+// The cues being played, mixed and resampled to whatever rate their audio device module asks.
+class CuePlayer : public webrtc::AudioTransport {
+ public:
+  void Add(std::vector<int16_t> samples) {
+    std::lock_guard<std::mutex> held(mutex_);
+    playing_.push_back(Cue{std::move(samples), 0});
+  }
+
+  bool Idle() {
+    std::lock_guard<std::mutex> held(mutex_);
+    return playing_.empty();
+  }
+
+  int32_t RecordedDataIsAvailable(const void*,
+                                  size_t,
+                                  size_t,
+                                  size_t,
+                                  uint32_t,
+                                  uint32_t,
+                                  int32_t,
+                                  uint32_t,
+                                  bool,
+                                  uint32_t& new_level) override {
+    new_level = 0;
+    return 0;
+  }
+
+  int32_t NeedMorePlayData(size_t frames,
+                           size_t,
+                           size_t channels,
+                           uint32_t rate,
+                           void* out,
+                           size_t& written,
+                           int64_t* elapsed_time_ms,
+                           int64_t* ntp_time_ms) override {
+    auto* samples = static_cast<int16_t*>(out);
+    const double step = static_cast<double>(kRate) / rate;
+    std::lock_guard<std::mutex> held(mutex_);
+    for (size_t frame = 0; frame < frames; ++frame) {
+      double sum = 0;
+      for (Cue& cue : playing_) {
+        const size_t at = static_cast<size_t>(cue.position);
+        if (at < cue.samples.size()) {
+          const double next = at + 1 < cue.samples.size() ? cue.samples[at + 1] : 0;
+          sum += cue.samples[at] + (cue.position - at) * (next - cue.samples[at]);
+        }
+        cue.position += step;
+      }
+      const auto sample = static_cast<int16_t>(std::clamp(sum, -32768.0, 32767.0));
+      for (size_t channel = 0; channel < channels; ++channel) {
+        samples[frame * channels + channel] = sample;
+      }
+    }
+    std::erase_if(playing_, [](const Cue& cue) { return cue.position >= cue.samples.size(); });
+    written = frames;
+    *elapsed_time_ms = -1;
+    *ntp_time_ms = -1;
+    return 0;
+  }
+
+  void PullRenderData(int, int, size_t, size_t, void*, int64_t*, int64_t*) override {}
+
+ private:
+  static constexpr int kRate = 48000;
+  struct Cue {
+    std::vector<int16_t> samples;
+    // Where it is, in its own samples.
+    double position;
+  };
+  std::mutex mutex_;
+  std::vector<Cue> playing_;
 };
 
 webrtc::RtpTransceiverDirection direction_of(int32_t direction) {
@@ -276,6 +376,15 @@ struct AwrFactory {
   std::unique_ptr<webrtc::Thread> network;
   std::unique_ptr<webrtc::Thread> signaling;
   webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm;
+  // Kept to set the microphone's gain on (`awr_factory_set_input_volume`).
+  webrtc::scoped_refptr<webrtc::AudioProcessing> apm;
+  // The cues' own audio device module (`awr_factory_play`), which `cues` feeds; null where none
+  // started, when cues are not played. Used on the network thread only, as are `cue_playout`
+  // and `cue_alive`, which ends the checks that stop its playout once the factory goes.
+  std::unique_ptr<CuePlayer> cues;
+  webrtc::scoped_refptr<webrtc::AudioDeviceModule> cue_adm;
+  bool cue_playout = false;
+  webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> cue_alive;
   webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> factory;
 };
 
@@ -447,9 +556,276 @@ std::unique_ptr<webrtc::SessionDescriptionInterface> description_of(int32_t kind
 }
 }  // namespace
 
+namespace {
+// What a camera or a pattern makes, as a track's source: each frame `Deliver` is given reaches
+// every sink of the track, among them the encoders of the connections that send it.
+class FrameSource : public webrtc::VideoTrackSource {
+ public:
+  // A screen's source is a screencast, which the encoder keeps sharp, giving up frames rather than
+  // resolution when bandwidth runs short.
+  explicit FrameSource(bool screencast = false)
+      : VideoTrackSource(/*remote=*/false), screencast_(screencast) {}
+  void Deliver(const webrtc::VideoFrame& frame) { broadcaster_.OnFrame(frame); }
+  bool is_screencast() const override { return screencast_; }
+
+ protected:
+  webrtc::VideoSourceInterface<webrtc::VideoFrame>* source() override { return &broadcaster_; }
+
+ private:
+  const bool screencast_;
+  webrtc::VideoBroadcaster broadcaster_;
+};
+
+// A camera through WebRTC's capture module (V4L2 on Linux), captured while the source lives: the
+// last track of it gone, the module stops and its thread is joined.
+class CameraSource : public FrameSource, public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
+ public:
+  explicit CameraSource(webrtc::scoped_refptr<webrtc::VideoCaptureModule> module)
+      : module_(std::move(module)) {
+    module_->RegisterCaptureDataCallback(this);
+  }
+  ~CameraSource() override {
+    module_->StopCapture();
+    module_->DeRegisterCaptureDataCallback();
+  }
+  bool Start(const webrtc::VideoCaptureCapability& capability) {
+    return module_->StartCapture(capability) == 0;
+  }
+  void OnFrame(const webrtc::VideoFrame& frame) override { Deliver(frame); }
+
+ private:
+  webrtc::scoped_refptr<webrtc::VideoCaptureModule> module_;
+};
+
+// Frames made here rather than by a camera, for checks: a grey ramp with a white bar that moves
+// a step each frame, so a frame that arrives is known to be new and not black. Stamped with the
+// capture clock, as a camera's are.
+class PatternSource : public FrameSource {
+ public:
+  PatternSource(int width, int height, int fps, bool screencast = false)
+      : FrameSource(screencast), width_(width), height_(height), fps_(fps) {
+    thread_ = std::thread([this] { Run(); });
+  }
+  ~PatternSource() override {
+    stop_ = true;
+    thread_.join();
+  }
+
+ private:
+  void Run() {
+    const auto period = std::chrono::microseconds(1'000'000 / fps_);
+    auto next = std::chrono::steady_clock::now();
+    for (int64_t n = 0; !stop_; ++n) {
+      auto buffer = webrtc::I420Buffer::Create(width_, height_);
+      const int bar = static_cast<int>((n * 8) % width_);
+      // Grey: the chroma planes at their middle.
+      webrtc::I420Buffer::SetBlack(buffer.get());
+      for (int y = 0; y < height_; ++y) {
+        uint8_t* row = buffer->MutableDataY() + y * buffer->StrideY();
+        for (int x = 0; x < width_; ++x) {
+          row[x] = (x >= bar && x < bar + 16) ? 235 : static_cast<uint8_t>(16 + 200 * x / width_);
+        }
+      }
+      Deliver(webrtc::VideoFrame::Builder()
+                  .set_video_frame_buffer(buffer)
+                  .set_timestamp_us(webrtc::TimeMicros())
+                  .set_rotation(webrtc::kVideoRotation_0)
+                  .build());
+      next += period;
+      std::this_thread::sleep_until(next);
+    }
+  }
+
+  const int width_;
+  const int height_;
+  const int fps_;
+  std::atomic<bool> stop_{false};
+  std::thread thread_;
+};
+
+// Hands each frame of a track to Rust upright as BGRA (`awr_frame`), mirrored when asked, as the
+// user's own camera is shown to them.
+class FrameSink : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
+ public:
+  FrameSink(void* context, bool mirror, int max_width, int max_height)
+      : context_(context), mirror_(mirror), max_width_(max_width), max_height_(max_height) {}
+  void OnFrame(const webrtc::VideoFrame& frame) override {
+    webrtc::scoped_refptr<webrtc::I420BufferInterface> buffer =
+        frame.video_frame_buffer()->ToI420();
+    if (buffer == nullptr) {
+      return;
+    }
+    if (frame.rotation() != webrtc::kVideoRotation_0) {
+      buffer = webrtc::I420Buffer::Rotate(*buffer, frame.rotation());
+    }
+    // Scaled within the bound, keeping its shape, before it is converted and crosses.
+    const double scale =
+        std::min({1.0, max_width_ > 0 ? static_cast<double>(max_width_) / buffer->width() : 1.0,
+                  max_height_ > 0 ? static_cast<double>(max_height_) / buffer->height() : 1.0});
+    if (scale < 1.0) {
+      const int scaled_width = std::max(2, static_cast<int>(buffer->width() * scale) & ~1);
+      const int scaled_height = std::max(2, static_cast<int>(buffer->height() * scale) & ~1);
+      auto scaled = webrtc::I420Buffer::Create(scaled_width, scaled_height);
+      scaled->ScaleFrom(*buffer);
+      buffer = scaled;
+    }
+    const int width = buffer->width();
+    const int height = buffer->height();
+    const int stride = width * 4;
+    bgra_.resize(static_cast<size_t>(stride) * height);
+    libyuv::I420ToARGB(buffer->DataY(), buffer->StrideY(), buffer->DataU(), buffer->StrideU(),
+                       buffer->DataV(), buffer->StrideV(), bgra_.data(), stride, width, height);
+    const uint8_t* shown = bgra_.data();
+    if (mirror_) {
+      mirrored_.resize(bgra_.size());
+      libyuv::ARGBMirror(bgra_.data(), stride, mirrored_.data(), stride, width, height);
+      shown = mirrored_.data();
+    }
+    awr_frame(context_, shown, bgra_.size(), width, height, frame.timestamp_us());
+  }
+
+ private:
+  void* const context_;
+  const bool mirror_;
+  const int max_width_;
+  const int max_height_;
+  // Kept between frames, which are mostly of one size, so a frame allocates nothing.
+  std::vector<uint8_t> bgra_;
+  std::vector<uint8_t> mirrored_;
+};
+}  // namespace
+
+namespace {
+// WebRTC's PipeWire capturer, remembering how the portal answered, so a picker the user closed is
+// told apart from a failure.
+class PortalCapturer : public webrtc::BaseCapturerPipeWire {
+ public:
+  explicit PortalCapturer(const webrtc::DesktopCaptureOptions& options)
+      : BaseCapturerPipeWire(options, webrtc::CaptureType::kAnyScreenContent) {}
+  void OnScreenCastRequestResult(webrtc::xdg_portal::RequestResponse result,
+                                 uint32_t stream_node_id,
+                                 int fd) override {
+    response = result;
+    BaseCapturerPipeWire::OnScreenCastRequestResult(result, stream_node_id, fd);
+  }
+  webrtc::xdg_portal::RequestResponse response = webrtc::xdg_portal::RequestResponse::kUnknown;
+};
+
+// A screen, or a window, the user picks in the desktop's own picker (xdg-desktop-portal's
+// ScreenCast, its frames over PipeWire), captured on a thread of its own up to `AWR_SCREEN_FPS`
+// while the source lives. The portal answers through D-Bus calls whose replies are dispatched on
+// the thread's default GLib main context, which that thread makes and iterates. What becomes of the share is told to `events` (`awr_share_state`), and
+// `awr_share_done` lets Rust free `events` once the thread is joined.
+class ScreenSource : public FrameSource, public webrtc::DesktopCapturer::Callback {
+ public:
+  explicit ScreenSource(void* events) : FrameSource(/*screencast=*/true), events_(events) {
+    thread_ = std::thread([this] { Run(); });
+  }
+  ~ScreenSource() override {
+    stop_ = true;
+    thread_.join();
+    awr_share_done(events_);
+  }
+
+  void OnCaptureResult(webrtc::DesktopCapturer::Result result,
+                       std::unique_ptr<webrtc::DesktopFrame> frame) override {
+    switch (result) {
+      case webrtc::DesktopCapturer::Result::SUCCESS:
+        Show(*frame);
+        return;
+      case webrtc::DesktopCapturer::Result::ERROR_TEMPORARY:
+        // The picker is open, or the stream not yet flowing.
+        return;
+      case webrtc::DesktopCapturer::Result::ERROR_PERMANENT:
+        ended_ = true;
+        return;
+    }
+  }
+
+ private:
+  void Run() {
+    GMainContext* context = g_main_context_new();
+    g_main_context_push_thread_default(context);
+    {
+      webrtc::DesktopCaptureOptions options;
+      options.set_allow_pipewire(true);
+      options.set_screencast_stream(webrtc::SharedScreenCastStream::CreateDefault());
+      PortalCapturer capturer(options);
+      capturer.SetMaxFrameRate(AWR_SCREEN_FPS);
+      capturer.Start(this);
+      const auto period = std::chrono::microseconds(1'000'000 / AWR_SCREEN_FPS);
+      auto next = std::chrono::steady_clock::now();
+      while (!stop_ && !ended_) {
+        while (g_main_context_iteration(context, 0)) {
+        }
+        capturer.CaptureFrame();
+        next += period;
+        std::this_thread::sleep_until(next);
+      }
+      if (ended_) {
+        Tell(capturer.response == webrtc::xdg_portal::RequestResponse::kUserCancelled
+                 ? AWR_SHARE_DECLINED
+                 : AWR_SHARE_ENDED);
+      }
+    }
+    g_main_context_pop_thread_default(context);
+    g_main_context_unref(context);
+  }
+
+  void Show(const webrtc::DesktopFrame& frame) {
+    const int width = frame.size().width();
+    const int height = frame.size().height();
+    if (width <= 0 || height <= 0) {
+      return;
+    }
+    auto buffer = webrtc::I420Buffer::Create(width, height);
+    libyuv::ARGBToI420(frame.data(), frame.stride(), buffer->MutableDataY(), buffer->StrideY(),
+                       buffer->MutableDataU(), buffer->StrideU(), buffer->MutableDataV(),
+                       buffer->StrideV(), width, height);
+    Deliver(webrtc::VideoFrame::Builder()
+                .set_video_frame_buffer(buffer)
+                .set_timestamp_us(webrtc::TimeMicros())
+                .set_rotation(webrtc::kVideoRotation_0)
+                .build());
+    if (!started_) {
+      started_ = true;
+      Tell(AWR_SHARE_STARTED);
+    }
+  }
+
+  void Tell(int32_t state) { awr_share_state(events_, state); }
+
+  void* const events_;
+  std::atomic<bool> stop_{false};
+  // Only the capture thread reads and writes these.
+  bool ended_ = false;
+  bool started_ = false;
+  std::thread thread_;
+};
+
+// The pattern as a screen, for checks: started at once, as a portal whose user picked a screen.
+class ScreenPatternSource : public PatternSource {
+ public:
+  explicit ScreenPatternSource(void* events)
+      : PatternSource(AWR_CAMERA_WIDTH, AWR_CAMERA_HEIGHT, AWR_SCREEN_FPS, /*screencast=*/true),
+        events_(events) {
+    awr_share_state(events_, AWR_SHARE_STARTED);
+  }
+  ~ScreenPatternSource() override { awr_share_done(events_); }
+
+ private:
+  void* const events_;
+};
+}  // namespace
+
+struct AwrSink {
+  webrtc::scoped_refptr<webrtc::VideoTrackInterface> track;
+  std::unique_ptr<FrameSink> sink;
+};
+
 extern "C" {
 
-AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played) {
+AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played, void* cues_played) {
   static std::once_flag initialized;
   std::call_once(initialized, [] {
     webrtc::LoggingConfig logging;
@@ -482,6 +858,21 @@ AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played) {
   if (made->adm == nullptr) {
     return nullptr;
   }
+  made->cues = std::make_unique<CuePlayer>();
+  made->network->BlockingCall([&] {
+    made->cue_alive = webrtc::PendingTaskSafetyFlag::Create();
+    webrtc::scoped_refptr<webrtc::AudioDeviceModule> cues =
+        audio == AWR_AUDIO_TONE
+            ? webrtc::TestAudioDeviceModule::Create(env, nullptr,
+                                                    std::make_unique<LevelRenderer>(cues_played))
+            : webrtc::CreateAudioDeviceModule(env, webrtc::AudioDeviceModule::kPlatformDefaultAudio);
+    if (cues == nullptr || cues->Init() != 0 || cues->RegisterAudioCallback(made->cues.get()) != 0 ||
+        cues->SetPlayoutDevice(0) != 0) {
+      RTC_LOG(LS_WARNING) << "the call's cues have no audio device module, and are not played";
+      return;
+    }
+    made->cue_adm = cues;
+  });
   webrtc::PeerConnectionFactoryDependencies deps;
   deps.network_thread = made->network.get();
   deps.signaling_thread = made->signaling.get();
@@ -489,7 +880,11 @@ AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played) {
   deps.adm = made->adm;
   deps.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
   deps.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
-  deps.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
+  made->apm = webrtc::BuiltinAudioProcessingBuilder().Build(env);
+  if (made->apm == nullptr) {
+    return nullptr;
+  }
+  deps.audio_processing_builder = webrtc::CustomAudioProcessing(made->apm);
   deps.video_encoder_factory = std::make_unique<webrtc::VideoEncoderFactoryTemplate<
       webrtc::LibvpxVp8EncoderTemplateAdapter, webrtc::LibvpxVp9EncoderTemplateAdapter,
       webrtc::LibaomAv1EncoderTemplateAdapter>>();
@@ -509,9 +904,53 @@ void awr_factory_destroy(AwrFactory* factory) {
     return;
   }
   factory->factory = nullptr;
-  // The module is released on its own thread, as it was made.
-  factory->network->BlockingCall([&] { factory->adm = nullptr; });
+  // The modules are released on their own thread, as they were made.
+  factory->network->BlockingCall([&] {
+    factory->adm = nullptr;
+    factory->cue_alive->SetNotAlive();
+    if (factory->cue_adm != nullptr) {
+      factory->cue_adm->StopPlayout();
+      factory->cue_adm->Terminate();
+      factory->cue_adm = nullptr;
+    }
+  });
   delete factory;
+}
+
+namespace {
+
+// Stops the cues' playout once none has played for a quarter of a second, long enough for the
+// device to have played out what it was given; checks again a quarter second later until then.
+void StopCuesWhenDone(AwrFactory* factory, bool idle_before) {
+  const bool idle = factory->cues->Idle();
+  if (idle && idle_before) {
+    factory->cue_adm->StopPlayout();
+    factory->cue_playout = false;
+    return;
+  }
+  factory->network->PostDelayedTask(
+      webrtc::SafeTask(factory->cue_alive, [factory, idle] { StopCuesWhenDone(factory, idle); }),
+      webrtc::TimeDelta::Millis(250));
+}
+
+}  // namespace
+
+void awr_factory_play(AwrFactory* factory, const int16_t* samples, size_t count) {
+  factory->network->BlockingCall([&] {
+    if (factory->cue_adm == nullptr) {
+      return;
+    }
+    factory->cues->Add(std::vector<int16_t>(samples, samples + count));
+    if (factory->cue_playout) {
+      return;
+    }
+    if (factory->cue_adm->InitPlayout() != 0 || factory->cue_adm->StartPlayout() != 0) {
+      RTC_LOG(LS_WARNING) << "the call's cues could not start playing";
+      return;
+    }
+    factory->cue_playout = true;
+    StopCuesWhenDone(factory, false);
+  });
 }
 
 AwrTrack* awr_factory_microphone(AwrFactory* factory, AwrStr id) {
@@ -528,6 +967,13 @@ AwrTrack* awr_factory_microphone(AwrFactory* factory, AwrStr id) {
     return nullptr;
   }
   return new AwrTrack{track};
+}
+
+void awr_factory_set_input_volume(AwrFactory* factory, double gain) {
+  auto config = factory->apm->GetConfig();
+  config.capture_level_adjustment.enabled = gain != 1.0;
+  config.capture_level_adjustment.post_gain_factor = static_cast<float>(gain);
+  factory->apm->ApplyConfig(config);
 }
 
 int32_t awr_factory_devices(AwrFactory* factory, int32_t recording, void* out) {
@@ -567,14 +1013,20 @@ int32_t awr_factory_use_device(AwrFactory* factory, int32_t recording, int32_t i
       }
       return set ? 1 : 0;
     }
-    const bool running = adm->Playing();
-    if (running) {
-      adm->StopPlayout();
-    }
-    const bool set = adm->SetPlayoutDevice(device) == 0;
-    if (running) {
-      adm->InitPlayout();
-      adm->StartPlayout();
+    bool set = true;
+    for (auto* module : {adm, factory->cue_adm.get()}) {
+      if (module == nullptr) {
+        continue;
+      }
+      const bool running = module->Playing();
+      if (running) {
+        module->StopPlayout();
+      }
+      set = module->SetPlayoutDevice(device) == 0 && set;
+      if (running) {
+        module->InitPlayout();
+        module->StartPlayout();
+      }
     }
     return set ? 1 : 0;
   });
@@ -966,6 +1418,114 @@ void awr_track_id(AwrTrack* track, void* id) {
 
 void awr_track_destroy(AwrTrack* track) {
   delete track;
+}
+
+int32_t awr_cameras(void* out) {
+  std::unique_ptr<webrtc::VideoCaptureModule::DeviceInfo> info(
+      webrtc::VideoCaptureFactory::CreateDeviceInfo());
+  if (info == nullptr) {
+    return 0;
+  }
+  const uint32_t count = info->NumberOfDevices();
+  for (uint32_t i = 0; i < count; ++i) {
+    char name[webrtc::kVideoCaptureDeviceNameLength] = {};
+    char id[webrtc::kVideoCaptureUniqueNameLength] = {};
+    if (info->GetDeviceName(i, name, sizeof(name), id, sizeof(id)) != 0) {
+      continue;
+    }
+    awr_device(out, static_cast<int32_t>(i), name, strnlen(name, sizeof(name)), id,
+               strnlen(id, sizeof(id)));
+  }
+  return 1;
+}
+
+AwrTrack* awr_factory_camera(AwrFactory* factory, AwrStr id, AwrStr device, void* error) {
+  std::unique_ptr<webrtc::VideoCaptureModule::DeviceInfo> info(
+      webrtc::VideoCaptureFactory::CreateDeviceInfo());
+  if (info == nullptr) {
+    set(error, "cameras cannot be listed");
+    return nullptr;
+  }
+  const std::string unique = text(device);
+  auto module = webrtc::VideoCaptureFactory::Create(unique.c_str());
+  if (module == nullptr) {
+    set(error, "the camera could not be opened");
+    return nullptr;
+  }
+  webrtc::VideoCaptureCapability wanted;
+  wanted.width = AWR_CAMERA_WIDTH;
+  wanted.height = AWR_CAMERA_HEIGHT;
+  wanted.maxFPS = AWR_CAMERA_FPS;
+  wanted.videoType = webrtc::VideoType::kI420;
+  webrtc::VideoCaptureCapability capability;
+  if (info->GetBestMatchedCapability(unique.c_str(), wanted, capability) < 0) {
+    capability = wanted;
+  }
+  auto source = webrtc::make_ref_counted<CameraSource>(module);
+  if (!source->Start(capability)) {
+    set(error, "the camera would not start");
+    return nullptr;
+  }
+  factory->signaling->BlockingCall(
+      [&] { source->SetState(webrtc::MediaSourceInterface::kLive); });
+  auto track = factory->factory->CreateVideoTrack(source, text(id));
+  if (track == nullptr) {
+    set(error, "WebRTC made no track of the camera");
+    return nullptr;
+  }
+  return new AwrTrack{track};
+}
+
+AwrTrack* awr_factory_pattern(AwrFactory* factory, AwrStr id) {
+  auto source = webrtc::make_ref_counted<PatternSource>(AWR_CAMERA_WIDTH, AWR_CAMERA_HEIGHT,
+                                                        AWR_CAMERA_FPS);
+  factory->signaling->BlockingCall(
+      [&] { source->SetState(webrtc::MediaSourceInterface::kLive); });
+  auto track = factory->factory->CreateVideoTrack(source, text(id));
+  if (track == nullptr) {
+    return nullptr;
+  }
+  return new AwrTrack{track};
+}
+
+AwrTrack* awr_factory_screen(AwrFactory* factory, AwrStr id, int32_t pattern, void* events) {
+  webrtc::scoped_refptr<FrameSource> source;
+  if (pattern != 0) {
+    source = webrtc::make_ref_counted<ScreenPatternSource>(events);
+  } else {
+    source = webrtc::make_ref_counted<ScreenSource>(events);
+  }
+  factory->signaling->BlockingCall(
+      [&] { source->SetState(webrtc::MediaSourceInterface::kLive); });
+  auto track = factory->factory->CreateVideoTrack(source, text(id));
+  if (track == nullptr) {
+    return nullptr;
+  }
+  return new AwrTrack{track};
+}
+
+AwrSink* awr_track_watch(AwrTrack* track,
+                         int32_t mirror,
+                         int32_t max_width,
+                         int32_t max_height,
+                         void* context) {
+  if (track->track->kind() != webrtc::MediaStreamTrackInterface::kVideoKind) {
+    return nullptr;
+  }
+  auto* sink = new AwrSink{
+      webrtc::scoped_refptr<webrtc::VideoTrackInterface>(
+          static_cast<webrtc::VideoTrackInterface*>(track->track.get())),
+      std::make_unique<FrameSink>(context, mirror != 0, max_width, max_height)};
+  sink->track->AddOrUpdateSink(sink->sink.get(), webrtc::VideoSinkWants());
+  return sink;
+}
+
+void awr_sink_destroy(AwrSink* sink) {
+  if (sink == nullptr) {
+    return;
+  }
+  sink->track->RemoveSink(sink->sink.get());
+  delete sink;
 }
 
 }  // extern "C"

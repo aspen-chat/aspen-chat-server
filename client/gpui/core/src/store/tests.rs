@@ -787,7 +787,9 @@ fn a_call_ended_takes_its_rings_and_participants_though_the_call_was_never_held(
     })));
     assert!(store.my_rings().is_empty());
     assert_eq!(store.take_changes(), vec![Topic::Rings]);
-    assert_eq!(store.held_size(), empty);
+    // What stays is when the stream last changed the call, which `remember` forgets in time, so a
+    // read sent before the call ended cannot bring it back.
+    assert_eq!(store.held_size(), empty + 1);
 }
 
 #[test]
@@ -1035,4 +1037,65 @@ fn a_read_of_a_call_keeps_who_speaks_in_it() {
         .map(|participant| (participant.speaking, participant.last_spoke_at))
         .collect();
     assert_eq!(spoken, vec![(true, Some(5_000)), (false, None)]);
+}
+
+#[test]
+fn a_read_sent_before_someone_joined_keeps_them_in_the_call() {
+    let (mut store, clock) = store();
+    let call = json!({"id": voice_session_id(1), "session": voice_session_id(1)});
+    let participant = |n: usize| {
+        let mut laid = call.clone();
+        merge(&mut laid, json!({"user": user_id(n)}));
+        laid
+    };
+    store.apply_event(voice_created("voiceSession", call.clone()));
+    store.apply_event(voice_created("voiceParticipant", participant(2)));
+    let sent = 1_000;
+    clock.set(2_000);
+    store.apply_event(voice_created("voiceParticipant", participant(3)));
+    store.apply_event(ServerEvent::VoiceSpeaking {
+        channel: cid(1),
+        user: uid(3),
+        speaking: true,
+    });
+    store.ingest(
+        Included {
+            voice_sessions: Some(vec![record("voiceSession", call.clone())]),
+            voice_participants: Some(vec![record("voiceParticipant", participant(2))]),
+            ..Included::default()
+        },
+        Some(sent),
+    );
+    let voice = store.channel_voice(cid(1));
+    let held: Vec<(UserId, bool)> = voice
+        .participants
+        .iter()
+        .map(|participant| (participant.user, participant.speaking))
+        .collect();
+    assert_eq!(held, vec![(uid(2), false), (uid(3), true)]);
+}
+
+#[test]
+fn a_read_sent_before_a_call_ended_does_not_bring_it_back() {
+    let (mut store, clock) = store();
+    let call = json!({"id": voice_session_id(1), "session": voice_session_id(1)});
+    let mut participant = call.clone();
+    merge(&mut participant, json!({"user": user_id(2)}));
+    store.apply_event(voice_created("voiceSession", call.clone()));
+    let sent = 1_000;
+    clock.set(2_000);
+    store.apply_event(parse(json!({
+        "serverEvent": "voiceSession", "type": "delete", "id": voice_session_id(1),
+    })));
+    store.ingest(
+        Included {
+            voice_sessions: Some(vec![record("voiceSession", call)]),
+            voice_participants: Some(vec![record("voiceParticipant", participant)]),
+            ..Included::default()
+        },
+        Some(sent),
+    );
+    let voice = store.channel_voice(cid(1));
+    assert!(voice.session.is_none());
+    assert!(voice.participants.is_empty());
 }

@@ -56,6 +56,7 @@ fn start(io: &Io, origin: &str, name: &str, hz: f64, pool: &LocalPool) -> (CallE
                 let mut loudest = played.loudest.lock().unwrap();
                 *loudest = loudest.max(level);
             }),
+            cues: Arc::new(|_| {}),
         },
         side.clone(),
     )

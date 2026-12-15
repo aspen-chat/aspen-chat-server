@@ -351,6 +351,121 @@ pub fn effective_user_volume(preferences: &PreferenceStore, user: UserId) -> f64
     }
 }
 
+/// How loud this user's microphone is sent: a gain over what it captures, 1 as captured.
+pub const INPUT_VOLUME: DevicePreference<f64> = Preference {
+    key: Cow::Borrowed("audio.inputVolume"),
+    fallback: || 1.,
+    parse: parse_volume,
+    scope: PhantomData,
+};
+
+/// The microphone calls capture.
+pub const AUDIO_INPUT: DevicePreference<DeviceChoice> = Preference {
+    key: Cow::Borrowed("audio.input"),
+    fallback: || DeviceChoice::Default,
+    parse: DeviceChoice::parse,
+    scope: PhantomData,
+};
+
+/// The camera calls send, when the user turns it on.
+pub const VIDEO_INPUT: DevicePreference<DeviceChoice> = Preference {
+    key: Cow::Borrowed("video.input"),
+    fallback: || DeviceChoice::Default,
+    parse: DeviceChoice::parse,
+    scope: PhantomData,
+};
+
+/// The speaker calls play through.
+pub const AUDIO_OUTPUT: DevicePreference<DeviceChoice> = Preference {
+    key: Cow::Borrowed("audio.output"),
+    fallback: || DeviceChoice::Default,
+    parse: DeviceChoice::parse,
+    scope: PhantomData,
+};
+
+/// The most UTF-16 code units a device's id is kept with, and its label cut to, as the
+/// TypeScript client counts a string's length.
+const DEVICE_ID_MAX: usize = 512;
+const DEVICE_LABEL_MAX: usize = 256;
+
+/// A chosen microphone, speaker, or camera. Its id and its label are both kept: an id can change
+/// (a browser salts its ids, and a device plugged into another port may be named anew), so when
+/// the id is no longer among the devices the label finds it again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceChoice {
+    /// Whatever the system routes to, kept as `"default"`.
+    Default,
+    Named {
+        id: String,
+        label: String,
+    },
+}
+
+impl DeviceChoice {
+    /// A choice as kept, or `None` when it is not one: an id of 1 to [`DEVICE_ID_MAX`] code
+    /// units and a label, which is cut to [`DEVICE_LABEL_MAX`].
+    pub fn parse(raw: &Value) -> Option<DeviceChoice> {
+        if raw.as_str() == Some("default") {
+            return Some(DeviceChoice::Default);
+        }
+        let id = raw.get("id")?.as_str()?;
+        let label = raw.get("label")?.as_str()?;
+        let units = id.encode_utf16().count();
+        if units == 0 || units > DEVICE_ID_MAX {
+            return None;
+        }
+        Some(DeviceChoice::Named {
+            id: id.to_owned(),
+            label: utf16_prefix(label, DEVICE_LABEL_MAX).to_owned(),
+        })
+    }
+
+    /// The device of `devices`, each an id and a label, that the choice means: the one of its
+    /// id, else the first whose label, not empty, is its label; `None` for the system's default
+    /// or a device that is gone.
+    pub fn resolve<'a>(
+        &self,
+        devices: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Option<&'a str> {
+        let DeviceChoice::Named { id, label } = self else {
+            return None;
+        };
+        let devices: Vec<(&str, &str)> = devices.into_iter().collect();
+        devices
+            .iter()
+            .find(|(held, _)| held == id)
+            .or_else(|| {
+                devices
+                    .iter()
+                    .find(|(_, held)| !held.is_empty() && held == label)
+            })
+            .map(|(held, _)| *held)
+    }
+}
+
+impl Serialize for DeviceChoice {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            DeviceChoice::Default => serializer.serialize_str("default"),
+            DeviceChoice::Named { id, label } => {
+                serde_json::json!({ "id": id, "label": label }).serialize(serializer)
+            }
+        }
+    }
+}
+
+/// The longest start of `text` within `units` UTF-16 code units that ends between characters.
+fn utf16_prefix(text: &str, units: usize) -> &str {
+    let mut counted = 0;
+    for (at, character) in text.char_indices() {
+        counted += character.len_utf16();
+        if counted > units {
+            return &text[..at];
+        }
+    }
+    text
+}
+
 /// The tints a rail folder may take; `Accent` is the palette's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -761,6 +876,10 @@ mod tests {
             ("DESKTOP_NOTIFICATIONS", device(&DESKTOP_NOTIFICATIONS)),
             ("NOTIFICATION_SOUNDS", device(&NOTIFICATION_SOUNDS)),
             ("OUTPUT_VOLUME", device(&OUTPUT_VOLUME)),
+            ("INPUT_VOLUME", device(&INPUT_VOLUME)),
+            ("AUDIO_INPUT", device(&AUDIO_INPUT)),
+            ("VIDEO_INPUT", device(&VIDEO_INPUT)),
+            ("AUDIO_OUTPUT", device(&AUDIO_OUTPUT)),
         ];
         let listed = vectors["preferences"].as_array().unwrap();
         assert_eq!(
@@ -846,6 +965,41 @@ mod tests {
                     "{name}'s {field}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn device_choices_read_and_resolve_as_the_vectors_say() {
+        let vectors: Value =
+            serde_json::from_str(include_str!("../../../../spec/preference_vectors.json")).unwrap();
+        for case in vectors["deviceChoices"].as_array().unwrap() {
+            let parsed = DeviceChoice::parse(&case["raw"]);
+            assert_eq!(
+                parsed.map(|parsed| json!(parsed)).unwrap_or(Value::Null),
+                case["parsed"],
+                "{}",
+                case["raw"]
+            );
+        }
+        for case in vectors["deviceResolution"].as_array().unwrap() {
+            let choice = DeviceChoice::parse(&case["choice"]).expect("a choice");
+            let devices: Vec<(&str, &str)> = case["devices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|device| {
+                    (
+                        device["id"].as_str().unwrap(),
+                        device["label"].as_str().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                json!(choice.resolve(devices)),
+                case["resolved"],
+                "{}",
+                case["choice"]
+            );
         }
     }
 }

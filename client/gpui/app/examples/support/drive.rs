@@ -32,6 +32,16 @@ pub fn app() -> HeadlessAppContext {
         // Motion is timed on the executor's clock, which stands still here, so a dialog would
         // stay faded out; with motion reduced, each screen is captured as it settles.
         cx.set_reduce_motion(true);
+        // A call, and Settings' list of devices, take no sound from the machine, nor list its
+        // devices: a tone, measured rather than played. The calls driver sets its own.
+        #[cfg(calls)]
+        cx.set_global(aspen_gpui::calls::live::CallAudio(
+            aspen_client_webrtc::Audio::Tone {
+                hz: 440.,
+                played: Arc::new(|_| {}),
+                cues: Arc::new(|_| {}),
+            },
+        ));
     });
     cx
 }

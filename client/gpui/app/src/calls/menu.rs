@@ -2,7 +2,7 @@
 //! 0 to [`MAX_USER_VOLUME`] in steps of five percent, and muting them for this user, which
 //! keeps their volume; or, while they are blocked, that they are silenced. Both are this
 //! install's preferences, which the TypeScript client reads too, and the call applies them at
-//! once ([`Calls::volumes_changed`]).
+//! once ([`Calls::preferences_changed`]).
 
 use super::live::Calls;
 use crate::icons::Icon;
@@ -49,7 +49,7 @@ pub fn with_participant_menu(
                 let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
                 let gain = f64::from(value.start()) / 100.;
                 setting.set_device_preference(&user_volume(user), &gain);
-                told.update(cx, |calls, _| calls.volumes_changed());
+                told.update(cx, |calls, cx| calls.preferences_changed(cx));
             })
             .detach();
             let toggling = (sync.clone(), calls.clone());
@@ -73,7 +73,7 @@ pub fn with_participant_menu(
                         .on_click(move |_, _, cx| {
                             let (sync, calls) = &toggling;
                             sync.set_device_preference(&user_muted(user), &!muted);
-                            calls.update(cx, |calls, _| calls.volumes_changed());
+                            calls.update(cx, |calls, cx| calls.preferences_changed(cx));
                         }),
                     )
                 })
