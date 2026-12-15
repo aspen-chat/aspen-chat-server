@@ -2,10 +2,16 @@
 //! client's router has (`router.tsx`), as `selfLinkRoute` (`selfLinks.ts`) opens a link to a
 //! deployment the reader uses, and an invite that names the home (`InviteMessageLink`). What
 //! this client has no screen for leaves the app for the system's browser, at the deployment's
-//! web client, which serves every route.
+//! web client, which serves every route. And what such a link is called where a message shows
+//! it (`SelfLink.tsx`): the names of what its ids stand for.
 
+use crate::dms::dm_title_of;
+use crate::i18n::tr;
+use crate::identity::shown_name;
+use crate::store::{RecordStore, Topic};
+use aspen_client_api::LinkedState;
 use aspen_client_markup::links::{Place, SelfLinkTarget, SelfRoute};
-use aspen_wire::{ChannelId, CommunityId, MessageId};
+use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use uuid::Uuid;
 
 /// A screen of the app, as a route names it.
@@ -60,6 +66,193 @@ pub fn invite_destination(code: &str, domain: &str, home_domain: &str) -> Option
     (domain == home_domain).then(|| Destination::Invite(code.to_owned()))
 }
 
+/// What a link to `target` is called (`SelfLink`'s path): the names of what its ids stand for,
+/// from the outside in (a community, its channel, and whose message), each a word for what it
+/// is while the store lacks it or it is not the reader's to see; led by the deployment's domain
+/// where that is not the home, and that alone for the deployment's front page. `home` is the
+/// home's domain, as a link names it. A deployment other than the home is named in words alone,
+/// since this client holds nothing of it.
+pub fn link_names(target: &SelfLinkTarget, store: &RecordStore, home: &str) -> Vec<String> {
+    let (prefix, names) = match (&target.domain, &target.route) {
+        (Some(domain), route) => (Some(domain.clone()), unnamed(route)),
+        (None, SelfRoute::Deployment) => (Some(home.to_owned()), Vec::new()),
+        (None, route) => (None, named(route, store)),
+    };
+    prefix.into_iter().chain(names).collect()
+}
+
+/// The DM a link to `target` names, whose title its name reads: a DM the store lacks is read on
+/// demand, where every community channel the reader may see is already held.
+pub fn link_dm(target: &SelfLinkTarget) -> Option<ChannelId> {
+    if target.domain.is_some() {
+        return None;
+    }
+    let place = match &target.route {
+        SelfRoute::Channel { place }
+        | SelfRoute::Message { place, .. }
+        | SelfRoute::Thread { place, .. } => place,
+        SelfRoute::Deployment
+        | SelfRoute::Community { .. }
+        | SelfRoute::Dms
+        | SelfRoute::Invite { .. }
+        | SelfRoute::Registration { .. }
+        | SelfRoute::Admin { .. }
+        | SelfRoute::BotAdd { .. }
+        | SelfRoute::Attributions => return None,
+    };
+    match place.community {
+        Some(_) => None,
+        None => id(&place.channel),
+    }
+}
+
+/// The topics whose records a link to `target` is named by ([`link_names`]), whose change may
+/// change its name: what shows it is laid out again on them.
+pub fn link_topics(target: &SelfLinkTarget) -> Vec<Topic> {
+    if target.domain.is_some() {
+        return Vec::new();
+    }
+    let place = |place: &Place| {
+        let community = place
+            .community
+            .as_deref()
+            .and_then(id::<CommunityId>)
+            .map(Topic::Community);
+        community
+            .into_iter()
+            .chain(id::<ChannelId>(&place.channel).map(Topic::Channel))
+            .collect::<Vec<_>>()
+    };
+    match &target.route {
+        SelfRoute::Community { community } => id::<CommunityId>(community)
+            .map(Topic::Community)
+            .into_iter()
+            .collect(),
+        SelfRoute::Channel { place: at } | SelfRoute::Thread { place: at, .. } => place(at),
+        SelfRoute::Message { place: at, message } => {
+            let mut topics = place(at);
+            if let Some(message) = id::<MessageId>(message) {
+                topics.extend([Topic::Message(message), Topic::Link(message)]);
+            }
+            topics
+        }
+        SelfRoute::BotAdd { bot, .. } => id::<UserId>(bot).map(Topic::User).into_iter().collect(),
+        SelfRoute::Deployment
+        | SelfRoute::Dms
+        | SelfRoute::Invite { .. }
+        | SelfRoute::Registration { .. }
+        | SelfRoute::Admin { .. }
+        | SelfRoute::Attributions => Vec::new(),
+    }
+}
+
+/// What a route of the home is called by the records its ids name (`RoutePath`).
+fn named(route: &SelfRoute, store: &RecordStore) -> Vec<String> {
+    match route {
+        SelfRoute::Community { community } => vec![community_name(community, store)],
+        SelfRoute::Channel { place } => place_names(place, store),
+        SelfRoute::Message { place, message } => {
+            let mut names = place_names(place, store);
+            names.push(message_name(message, place, store));
+            names
+        }
+        // A thread has no name of its own; its starter message names it.
+        SelfRoute::Thread { place, .. } => {
+            let mut names = place_names(place, store);
+            names.push(tr::self_links::thread());
+            names
+        }
+        SelfRoute::BotAdd { bot, .. } => vec![
+            id::<UserId>(bot)
+                .and_then(|bot| store.user(bot))
+                .map_or_else(tr::self_links::bot, |bot| shown_name(bot).to_owned()),
+            tr::self_links::add_bot(),
+        ],
+        SelfRoute::Deployment
+        | SelfRoute::Dms
+        | SelfRoute::Invite { .. }
+        | SelfRoute::Registration { .. }
+        | SelfRoute::Admin { .. }
+        | SelfRoute::Attributions => unnamed(route),
+    }
+}
+
+/// What a route is called without reading any record: a word for each thing it names.
+fn unnamed(route: &SelfRoute) -> Vec<String> {
+    let place = |place: &Place| match place.community {
+        Some(_) => vec![tr::self_links::community(), tr::self_links::channel()],
+        None => vec![tr::self_links::direct_message()],
+    };
+    let with = |mut names: Vec<String>, last: String| {
+        names.push(last);
+        names
+    };
+    match route {
+        SelfRoute::Deployment => Vec::new(),
+        SelfRoute::Community { .. } => vec![tr::self_links::community()],
+        SelfRoute::Channel { place: at } => place(at),
+        SelfRoute::Message { place: at, .. } => with(place(at), tr::self_links::message()),
+        SelfRoute::Thread { place: at, .. } => with(place(at), tr::self_links::thread()),
+        SelfRoute::Dms => vec![tr::self_links::direct_messages()],
+        SelfRoute::Invite { code } => vec![tr::self_links::invite(), code.clone()],
+        SelfRoute::Registration { code } => {
+            vec![tr::self_links::registration_invite(), code.clone()]
+        }
+        SelfRoute::Admin { .. } => vec![tr::admin::title()],
+        SelfRoute::BotAdd { .. } => vec![tr::self_links::bot(), tr::self_links::add_bot()],
+        SelfRoute::Attributions => vec![tr::about::attributions()],
+    }
+}
+
+fn community_name(community: &str, store: &RecordStore) -> String {
+    id::<CommunityId>(community)
+        .and_then(|community| store.community(community))
+        .map_or_else(tr::self_links::community, |community| {
+            community.name.clone()
+        })
+}
+
+/// A community's channel by the community's name and its own; a DM by the people in it.
+fn place_names(place: &Place, store: &RecordStore) -> Vec<String> {
+    let channel = id::<ChannelId>(&place.channel).and_then(|channel| store.channel(channel));
+    match &place.community {
+        Some(community) => vec![
+            community_name(community, store),
+            channel.map_or_else(tr::self_links::channel, |channel| channel.name.clone()),
+        ],
+        None => vec![
+            channel.map_or_else(tr::self_links::direct_message, |channel| {
+                dm_title_of(store, channel)
+            }),
+        ],
+    }
+}
+
+/// A message by whom it is from, as the store holds it: a message a body links to comes with
+/// the read of that body's links, which also says when it is deleted.
+fn message_name(message: &str, place: &Place, store: &RecordStore) -> String {
+    let Some(message) = id::<MessageId>(message) else {
+        return tr::self_links::message();
+    };
+    if let Some(held) = store.message(message) {
+        let community = place.community.as_deref().and_then(id::<CommunityId>);
+        let name = community
+            .and_then(|community| store.nickname(community, held.author))
+            .map(str::to_owned)
+            .or_else(|| {
+                store
+                    .user(held.author)
+                    .map(|user| shown_name(user).to_owned())
+            })
+            .unwrap_or_else(tr::unknown_user);
+        return tr::self_links::message_from(name);
+    }
+    match store.linked_message(message).map(|link| link.state) {
+        Some(LinkedState::Deleted) => tr::self_links::deleted_message(),
+        Some(LinkedState::Available | LinkedState::Unavailable) | None => tr::self_links::message(),
+    }
+}
+
 fn channel(
     place: &Place,
     message: Option<MessageId>,
@@ -108,6 +301,140 @@ mod tests {
 
     fn uuid<T: From<Uuid>>(written: &str) -> T {
         T::from(Uuid::parse_str(written).unwrap())
+    }
+
+    const ME: &str = "01a0da3e-0000-7000-8000-000000000001";
+    const PAL: &str = "01a0da3e-0000-7000-8000-000000000002";
+    const DM: &str = "01a0da3e-0000-7000-8000-0000000000d1";
+    const GONE: &str = "01a0dbf0-e813-7371-9e7c-86ae12110433";
+
+    fn target(href: &str) -> SelfLinkTarget {
+        match link_target(href, &hosts()) {
+            LinkTarget::SelfLink(target) => target,
+            other => panic!("{href} is not a self link but {other:?}"),
+        }
+    }
+
+    /// A store holding the caller, a pal, a community and its channel, a DM with the pal, and a
+    /// message of the pal's.
+    fn store() -> RecordStore {
+        use crate::testing::record;
+        use aspen_client_api::Included;
+        use serde_json::json;
+        let mut store = RecordStore::new(std::rc::Rc::new(|| 0));
+        store.bootstrap(
+            record("user", json!({ "id": ME, "name": "me" })),
+            vec![record(
+                "community",
+                json!({ "id": COMMUNITY, "name": "Gardeners" }),
+            )],
+            Included {
+                users: Some(vec![record("user", json!({ "id": PAL, "name": "pal" }))]),
+                channels: Some(vec![
+                    record(
+                        "channel",
+                        json!({ "id": CHANNEL, "name": "general", "community": COMMUNITY }),
+                    ),
+                    record(
+                        "channel",
+                        json!({
+                            "id": DM, "name": "", "community": null, "type": "dm",
+                            "recipients": [ME, PAL],
+                        }),
+                    ),
+                ]),
+                ..Included::default()
+            },
+            None,
+        );
+        store.ingest(
+            Included {
+                messages: Some(vec![record(
+                    "message",
+                    json!({ "id": MESSAGE, "channelId": CHANNEL, "author": PAL }),
+                )]),
+                linked_messages: Some(vec![
+                    serde_json::from_value(
+                        json!({ "id": GONE, "community": COMMUNITY, "state": "deleted" }),
+                    )
+                    .unwrap(),
+                ]),
+                ..Included::default()
+            },
+            None,
+        );
+        store
+    }
+
+    fn named(href: &str) -> Vec<String> {
+        link_names(&target(href), &store(), "chat.example")
+    }
+
+    #[test]
+    fn a_link_is_named_by_what_its_ids_stand_for() {
+        let place = format!("https://chat.example/communities/{COMMUNITY}/channels/{CHANNEL}");
+        assert_eq!(
+            named(&format!("https://chat.example/communities/{COMMUNITY}")),
+            ["Gardeners"]
+        );
+        assert_eq!(named(&place), ["Gardeners", "general"]);
+        assert_eq!(
+            named(&format!("{place}/messages/{MESSAGE}")),
+            [
+                "Gardeners".to_owned(),
+                "general".to_owned(),
+                tr::self_links::message_from("pal")
+            ]
+        );
+        assert_eq!(
+            named(&format!("{place}/messages/{GONE}"))[2],
+            tr::self_links::deleted_message()
+        );
+        assert_eq!(named(&format!("https://chat.example/dms/{DM}")), ["pal"]);
+        assert_eq!(named("https://chat.example/"), ["chat.example"]);
+        assert_eq!(
+            link_topics(&target(&format!("{place}/messages/{MESSAGE}"))),
+            [
+                Topic::Community(uuid(COMMUNITY)),
+                Topic::Channel(uuid(CHANNEL)),
+                Topic::Message(uuid(MESSAGE)),
+                Topic::Link(uuid(MESSAGE)),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_the_store_lacks_is_named_in_words() {
+        let community = "01a0da3e-2ad1-71c3-9f7a-000000000009";
+        let channel = "01a0da3e-2ad6-7371-aa93-000000000009";
+        let message = "01a0dbf0-e813-7371-9e7c-000000000009";
+        assert_eq!(
+            named(&format!(
+                "https://chat.example/communities/{community}/channels/{channel}/messages/{message}"
+            )),
+            [
+                tr::self_links::community(),
+                tr::self_links::channel(),
+                tr::self_links::message()
+            ]
+        );
+        let dm = "01a0da3e-0000-7000-8000-0000000000d9";
+        let link = format!("https://chat.example/dms/{dm}");
+        assert_eq!(named(&link), [tr::self_links::direct_message()]);
+        assert_eq!(link_dm(&target(&link)), Some(uuid(dm)));
+        assert_eq!(link_topics(&target(&link)), [Topic::Channel(uuid(dm))]);
+    }
+
+    #[test]
+    fn another_deployments_link_is_led_by_its_domain_and_named_in_words() {
+        assert_eq!(
+            named(&format!("https://other.example/communities/{COMMUNITY}")),
+            ["other.example".to_owned(), tr::self_links::community()]
+        );
+        assert_eq!(
+            link_dm(&target(&format!("https://other.example/dms/{DM}"))),
+            None
+        );
     }
 
     #[test]

@@ -375,6 +375,14 @@ and pressed, `app::navigate::follow` takes it where it leads:
 - **Any other page or mail address** opens in the system's browser, checked by
   `core::safe_url::message_link_url` first.
 
+A link to a route of a deployment the reader uses is drawn as a chip naming what it leads to rather
+than its address, as `SelfLink` draws it (`core::route::link_names`): the names of the community,
+the channel or the DM's people, and whose message, from the outside in between carets, each a word
+for what it is while the store lacks it, led by the domain where the deployment is not the home. A
+DM the store lacks is read for its name. The address is its tooltip. A row is laid out again when a
+record its chips are named by changes (`route::link_topics`). The chip has no menu of its own (Copy
+link, Open original link); right-clicking it opens the message's.
+
 A message that links to others shows each beneath it as `LinkedMessages` does
 (`app/src/conversation/linked.rs`): its author, its time as the way to it, then its text, files, and
 link cards with nothing to act on, or a line saying it was deleted or is not the reader's to see.

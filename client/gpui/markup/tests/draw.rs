@@ -209,3 +209,22 @@ fn html_is_not_drawn() {
         ]))]
     );
 }
+
+#[test]
+fn every_link_of_a_body_is_found_in_reading_order() {
+    let body = parse(
+        "See https://a.example.\n\n> quoted [b](https://b.example)\n\n- item https://c.example\n\n\
+         | head |\n| --- |\n| https://d.example |\n\n```\nhttps://not.a.link\n```\n\n\
+         A note[^1].\n\n[^1]: https://e.example",
+    );
+    assert_eq!(
+        body.hrefs(),
+        [
+            "https://a.example",
+            "https://b.example",
+            "https://c.example",
+            "https://d.example",
+            "https://e.example",
+        ]
+    );
+}

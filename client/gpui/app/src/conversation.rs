@@ -28,13 +28,14 @@ use aspen_client_core::identity::shown_name;
 use aspen_client_core::media::Picture;
 use aspen_client_core::message_actions::{MessageActions, Reader};
 use aspen_client_core::new_messages::{LineAt, NewMessagesLine, Reading, line_at};
+use aspen_client_core::route;
 use aspen_client_core::store::{Missing, RecordStore, Topic};
 use aspen_client_core::sync::UploadKey;
 use aspen_client_core::sync::{Edited, Reply, Sync};
 use aspen_client_core::threads::echo_target;
 use aspen_client_io::Io;
 use aspen_client_markup::links::message_url;
-use aspen_client_markup::{Document, KnownHosts};
+use aspen_client_markup::{Document, KnownHosts, LinkTarget};
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::permissions::Permissions;
@@ -395,6 +396,9 @@ impl Conversation {
                 }
             }
         }
+        for at in self.naming(topics) {
+            self.list.remeasure_items(at..at + 1);
+        }
         if regroup {
             self.regroup();
         }
@@ -653,6 +657,48 @@ impl Conversation {
                     row.reply_to == Some(message)
                         || row.echo_of == Some(message)
                         || linked::links_to(row, message)
+                })
+            })
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    /// The rows with a link whose chip is named by a record of `topics` (`route::link_topics`),
+    /// which a rename or an arrival lays out anew.
+    fn naming(&self, topics: &[Topic]) -> Vec<usize> {
+        // Every kind of topic `link_topics` answers, so that a change of none of them, which
+        // most are, reads no row's links.
+        let names_by = |topic: &Topic| {
+            matches!(
+                topic,
+                Topic::Community(_)
+                    | Topic::Channel(_)
+                    | Topic::Message(_)
+                    | Topic::Link(_)
+                    | Topic::User(_)
+            )
+        };
+        if !topics.iter().any(names_by) {
+            return Vec::new();
+        }
+        let store = self.sync.store();
+        self.ids
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| {
+                let Some(message) = store.message(**id) else {
+                    return false;
+                };
+                let document = self.document(message);
+                document.hrefs().into_iter().any(|href| {
+                    match aspen_client_markup::link_target(href, &self.hosts) {
+                        LinkTarget::SelfLink(target) => route::link_topics(&target)
+                            .iter()
+                            .any(|topic| topics.contains(topic)),
+                        LinkTarget::Invite { .. } | LinkTarget::External(_) | LinkTarget::Text => {
+                            false
+                        }
+                    }
                 })
             })
             .map(|(at, _)| at)

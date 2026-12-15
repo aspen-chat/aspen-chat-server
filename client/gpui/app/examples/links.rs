@@ -37,6 +37,28 @@ fn settle(
     window: AnyWindowHandle,
     mut done: impl FnMut(&mut Window) -> bool,
 ) {
+    if !settled_within(cx, window, Duration::from_secs(20), &mut done) {
+        save(cx, window, SCREENS.get().unwrap(), "failed");
+        let labels = cx
+            .update_window(window, |_, window, _| {
+                window
+                    .elements()
+                    .iter()
+                    .filter_map(|element| element.label().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        panic!("the screen did not settle; its labels are {labels:?}");
+    }
+}
+
+/// Whether the screen comes to be `done` within `limit`.
+fn settled_within(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    limit: Duration,
+    done: &mut impl FnMut(&mut Window) -> bool,
+) -> bool {
     let started = Instant::now();
     loop {
         cx.run_until_parked();
@@ -47,23 +69,31 @@ fn settle(
             })
             .unwrap();
         if ready {
-            return;
+            return true;
         }
-        if started.elapsed() > Duration::from_secs(20) {
-            save(cx, window, SCREENS.get().unwrap(), "failed");
-            let labels = cx
-                .update_window(window, |_, window, _| {
-                    window
-                        .elements()
-                        .iter()
-                        .filter_map(|element| element.label().map(str::to_owned))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap();
-            panic!("the screen did not settle; its labels are {labels:?}");
+        if started.elapsed() > limit {
+            return false;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Presses the link in the newest message of the conversation whose message box is labelled
+/// `box_label` until the screen is `done`: the message posted from another session may not
+/// have arrived when first pressed.
+fn follow_newest_link(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    box_label: &str,
+    mut done: impl FnMut(&mut Window) -> bool,
+) {
+    for _ in 0..5 {
+        click_newest_text(cx, window, box_label, px(20.));
+        if settled_within(cx, window, Duration::from_secs(2), &mut done) {
+            return;
+        }
+    }
+    settle(cx, window, done);
 }
 
 /// One account the drive uses: its name, its id, and a session for checking what it holds.
@@ -227,8 +257,9 @@ fn links_in_messages(
     settle(cx, window, |window| showing(window, "random"));
     pal.post(random, &place(community, general));
     linger(cx, window, Duration::from_millis(500));
-    click_newest_text(cx, window, &tr::message_placeholder("random"), px(20.));
-    settle(cx, window, |window| showing(window, "general"));
+    follow_newest_link(cx, window, &tr::message_placeholder("random"), |window| {
+        showing(window, "general")
+    });
     linger(cx, window, Duration::from_millis(500));
     save(cx, window, directory, "link-to-channel");
 
@@ -241,9 +272,10 @@ fn links_in_messages(
     pal.post(dm, "Here is our DM.");
     pal.post(general, &format!("{base}/dms/{}", dm.0));
     linger(cx, window, Duration::from_millis(500));
-    click_newest_text(cx, window, &tr::message_placeholder("general"), px(20.));
     let in_dm = tr::dms::placeholder(&pal.name);
-    settle(cx, window, |window| shows(window, &in_dm));
+    follow_newest_link(cx, window, &tr::message_placeholder("general"), |window| {
+        shows(window, &in_dm)
+    });
     save(cx, window, directory, "link-to-dm");
 
     // A link to a thread opens its channel with the thread beside it.
@@ -261,8 +293,7 @@ fn links_in_messages(
         &format!("{}/threads/{}", place(community, general), thread.0),
     );
     linger(cx, window, Duration::from_millis(500));
-    click_newest_text(cx, window, &in_dm, px(20.));
-    settle(cx, window, |window| {
+    follow_newest_link(cx, window, &in_dm, |window| {
         showing(window, "general") && shows(window, &tr::threads::close())
     });
     save(cx, window, directory, "link-to-thread");
@@ -278,8 +309,7 @@ fn links_in_messages(
     .id;
     pal.post(general, &format!("{base}/communities/{}", elsewhere.0));
     linger(cx, window, Duration::from_millis(800));
-    click_newest_text(cx, window, &tr::message_placeholder("general"), px(20.));
-    settle(cx, window, |window| {
+    follow_newest_link(cx, window, &tr::message_placeholder("general"), |window| {
         shows(window, &elsewhere_name) && showing(window, "general")
     });
     save(cx, window, directory, "link-to-community");
@@ -318,8 +348,7 @@ fn links_in_messages(
         &place(theirs, their_channel),
     );
     linger(cx, window, Duration::from_millis(800));
-    click_newest_text(cx, window, &tr::message_placeholder("general"), px(20.));
-    settle(cx, window, |window| {
+    follow_newest_link(cx, window, &tr::message_placeholder("general"), |window| {
         shows(window, &tr::community_not_found())
     });
     save(cx, window, directory, "link-not-a-member");
@@ -345,8 +374,9 @@ fn links_in_messages(
     settle(cx, window, |window| shows(window, &in_dm));
     pal.post(dm, &format!("{base}/dms/{}", theirs_dm.0));
     linger(cx, window, Duration::from_millis(500));
-    click_newest_text(cx, window, &in_dm, px(20.));
-    settle(cx, window, |window| shows(window, &tr::dms::not_found()));
+    follow_newest_link(cx, window, &in_dm, |window| {
+        shows(window, &tr::dms::not_found())
+    });
     save(cx, window, directory, "link-not-in-dm");
 
     // A message deleted, and one the reader may not read, are said to be so where they would be.
