@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Builds Google's WebRTC library for the mobile apps' call engine, from Google's source at the
-milestone pinned here, with Google's own tools: the iOS xcframework on a Mac, the Android archive
-on Linux. Each app links what this builds rather than a package someone else built, so what parses
-media from the network on a phone is source we chose, at a milestone we move on our own schedule.
+"""Builds Google's WebRTC library for the call engine, from Google's source at the milestone pinned
+here, with Google's own tools: the iOS xcframework on a Mac, the Android archive on Linux, and the
+static library the GPUI client's desktop build links on Linux. Each app links what this builds
+rather than a package someone else built, so what parses media from the network is source we chose,
+at a milestone we move on our own schedule.
 
     scripts/webrtc_build.py checkout        fetch the source, or move a checkout to the pinned branch
-    scripts/webrtc_build.py build           build this machine's platform (checks out first if needed)
+    scripts/webrtc_build.py build           build this machine's phone platform (checks out first if needed)
+    scripts/webrtc_build.py build --platform linux
+                                            build the desktop library for Linux x86-64
     scripts/webrtc_build.py package         pack the Android archive again from the last build's output
+                                            (`--platform linux`: the desktop library)
     scripts/webrtc_build.py status          what is checked out, and the last build's result
 
 The patches in `scripts/webrtc_patches/` are applied to the checkout after each sync and before
@@ -18,7 +22,14 @@ milestone bump is a `checkout` and a `build`, not another fetch.
 
 `build` takes `--jobs N` to cap the compile jobs; the machine's cores otherwise. An 8 GB Mac
 builds both iOS slices in about 17 minutes at 3 jobs without growing its swap. The artifact
-(`WebRTC.xcframework` or `libwebrtc.aar`) is copied to `--out`, `target/webrtc/` by default.
+(`WebRTC.xcframework`, `libwebrtc.aar`, or `linux-x64/`) is copied to `--out`, `target/webrtc/` by
+default.
+
+The Linux desktop library is built from the Android checkout, whose dependency tree holds the Linux
+host's as well (`target_os` names `unix` beside `android`), in Google's own configuration with
+Chromium's libc++ (`LINUX_GN_ARGS`). `linux-x64/` holds `lib/libwebrtc.a` (with libc++ and what else
+a static library leaves to its executable), the headers under `include/`, and `build.json`, how the
+library's sources were compiled, which whatever compiles against its headers must match.
 
 Needs Python 3.9 or later (what macOS ships), git, network access, and on a Mac Xcode; on Linux
 a JDK (`JAVA_HOME`, or `java` on the `PATH`) for the Android archive's Java side.
@@ -27,6 +38,7 @@ a JDK (`JAVA_HOME`, or `java` on the `PATH`) for the Android archive's Java side
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import platform
 import re
@@ -62,24 +74,106 @@ ANDROID_ARCHS = ["arm64-v8a", "armeabi-v7a", "x86_64"]
 DEPOT_TOOLS = "https://chromium.googlesource.com/chromium/tools/depot_tools.git"
 
 
-def platform_name() -> str:
+# The Linux desktop library: a release build without tests, tools, or Rust (the GPUI client is Rust,
+# and a second copy of Rust's standard library in the archive would collide with its own), with RTTI
+# so a class the shim derives from one of WebRTC's has the base's type information to link against.
+# It keeps Google's own configuration otherwise: Chromium's libc++, in its own namespace
+# (`std::__Cr`), which the archive carries with its ABI library, and Debian's sysroot, so the library
+# asks no more of the C library than the oldest Linux Chromium runs on. PipeWire is loaded at run
+# time (`rtc_link_pipewire` stays false), so a machine without it still runs calls. H.264 stays off,
+# as it is in every build here.
+LINUX_GN_ARGS = {
+    "target_os": "linux",
+    "target_cpu": "x64",
+    "is_debug": False,
+    "is_component_build": False,
+    "use_rtti": True,
+    "rtc_include_tests": False,
+    "rtc_build_examples": False,
+    "rtc_build_tools": False,
+    "rtc_enable_protobuf": False,
+    "rtc_rust": False,
+    "treat_warnings_as_errors": False,
+    "symbol_level": 0,
+}
+# What the desktop library is built from: the library itself; the audio device module that plays a
+# generated tone for a microphone, which the GPUI client's checks join calls with; and the C++
+# standard library and its ABI library, which a static library leaves to the executable linking it.
+# Each target but the first is added to the archive from its objects, which GN puts in
+# `obj/<the target's directory>/<its name>/`.
+LINUX_TARGETS = [
+    "webrtc",
+    "modules/audio_device:test_audio_device_module",
+    "buildtools/third_party/libc++",
+    "buildtools/third_party/libc++abi",
+]
+LINUX_OBJECT_DIRS = [
+    "modules/audio_device/test_audio_device_module",
+    "buildtools/third_party/libc++/libc++",
+    "buildtools/third_party/libc++abi/libc++abi",
+]
+# The modules whose headers the shim reads for cameras and shared screens, whose definitions
+# `build.json` records beside the library's (`captureDefines`).
+CAPTURE_MODULES = [
+    "//modules/desktop_capture:desktop_capture",
+    "//modules/video_capture:video_capture_internal_impl",
+]
+# The directories whose headers the shim may include, relative to the checkout's `src`.
+LINUX_HEADER_DIRS = [
+    "api",
+    "audio",
+    "call",
+    "common_audio",
+    "common_video",
+    "logging",
+    "media",
+    "modules",
+    "p2p",
+    "pc",
+    "rtc_base",
+    "stats",
+    "system_wrappers",
+    "video",
+    "third_party/abseil-cpp/absl",
+    "third_party/libyuv/include",
+    "third_party/libc++/src/include",
+    "third_party/libc++abi/src/include",
+    "buildtools/third_party/libc++",
+]
+
+
+def phone_platform() -> str:
+    """The phone platform this machine builds for, which names its checkout."""
     system = platform.system()
     if system == "Darwin":
         return "ios"
     if system == "Linux":
         return "android"
-    sys.exit(f"WebRTC is built for iOS on a Mac and for Android on Linux, not on {system}")
+    sys.exit(f"WebRTC is built for iOS on a Mac and for Android and Linux on Linux, not on {system}")
+
+
+def gn_value(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    return f'"{value}"'
 
 
 class Build:
-    def __init__(self, root: Path, out: Path) -> None:
+    def __init__(self, root: Path, out: Path, target: str | None = None) -> None:
         # Both are used from other working directories (the build's own), so neither may stay
         # relative to this one.
         self.root = root.resolve()
         self.out = out.resolve()
-        self.platform = platform_name()
+        checkout = phone_platform()
+        self.platform = target or checkout
+        if self.platform == "linux" and checkout != "android":
+            sys.exit("the Linux desktop library is built on Linux, from the Android checkout")
+        if self.platform in ("android", "ios") and self.platform != checkout:
+            sys.exit(f"{self.platform} is not built on this machine; {checkout} is")
         self.depot_tools = root / "depot_tools"
-        self.checkout = root / self.platform
+        self.checkout = root / checkout
         self.src = self.checkout / "src"
 
     def env(self) -> dict[str, str]:
@@ -91,7 +185,7 @@ class Build:
         env["PATH"] = os.pathsep.join(
             [str(self.depot_tools / "python-bin"), str(self.depot_tools), env.get("PATH", "")]
         )
-        if self.platform == "android" and "JAVA_HOME" not in env:
+        if self.checkout.name == "android" and "JAVA_HOME" not in env:
             java = shutil.which("java")
             if java is not None:
                 env["JAVA_HOME"] = str(Path(java).resolve().parent.parent)
@@ -135,7 +229,7 @@ class Build:
             # Without history: a checkout is for building one pinned branch, not for reading
             # the repository's past, and the dependency tree is tens of gigabytes as it is.
             self.run(
-                ["fetch", "--nohooks", "--no-history", f"webrtc_{self.platform}"], self.checkout
+                ["fetch", "--nohooks", "--no-history", f"webrtc_{self.checkout.name}"], self.checkout
             )
         ref = f"refs/branch-heads/{WEBRTC_BRANCH}"
         self.run(["git", "fetch", "--quiet", "--depth", "1", "origin", f"{ref}:{ref}"], self.src)
@@ -167,6 +261,9 @@ class Build:
             if target.is_dir():
                 shutil.rmtree(target)
             shutil.copytree(artifact, target, symlinks=True)
+        elif self.platform == "linux":
+            self.build_linux(jobs)
+            target = self.package_linux()
         else:
             self.build_android(jobs)
             target = self.package_android()
@@ -335,6 +432,109 @@ class Build:
         print(f"packaged {target} with {len(added)} JNI classes added to classes.jar")
         return target
 
+    @property
+    def linux_build_dir(self) -> Path:
+        # Google's build insists on building inside the source tree, as for Android.
+        return self.src / "out_linux"
+
+    @property
+    def linux_artifact(self) -> Path:
+        return self.out / "linux-x64"
+
+    def build_linux(self, jobs: int | None) -> None:
+        build_dir = self.linux_build_dir
+        # From nothing, as on the phones.
+        shutil.rmtree(build_dir, ignore_errors=True)
+        args = " ".join(f"{name}={gn_value(value)}" for name, value in LINUX_GN_ARGS.items())
+        self.run(
+            ["python3", str(self.depot_tools / "gn.py"), "gen", str(build_dir), f"--args={args}"],
+            self.src,
+        )
+        command = [str(self.src / "third_party" / "siso" / "cipd" / "siso"), "ninja", "-C", str(build_dir)]
+        if jobs is not None:
+            command.append(f"-local_jobs={jobs}")
+        self.run([*command, *LINUX_TARGETS], self.src)
+
+    def gn_desc(self, target: str, what: str) -> list[str]:
+        """`gn desc`'s list of `what` for `target` in the Linux build, one entry a line."""
+        described = subprocess.run(
+            ["python3", str(self.depot_tools / "gn.py"), "desc", str(self.linux_build_dir), target, what],
+            cwd=self.src,
+            env=self.env(),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return [line.strip() for line in described.stdout.splitlines() if line.strip()]
+
+    def package_linux(self) -> Path:
+        """Writes `linux-x64/` to `out` from the last Linux build: `lib/libwebrtc.a` (the library,
+        with the objects of `LINUX_OBJECT_DIRS` added), the headers under `include/`, and
+        `build.json`, how the library's sources were compiled, which the shim must be compiled as."""
+        build_dir = self.linux_build_dir
+        built = build_dir / "obj" / "libwebrtc.a"
+        if not built.exists():
+            sys.exit(f"no library at {built}; build first")
+        target = self.linux_artifact
+        shutil.rmtree(target, ignore_errors=True)
+        (target / "lib").mkdir(parents=True)
+        library = target / "lib" / "libwebrtc.a"
+        shutil.copyfile(built, library)
+        objects: list[Path] = []
+        for directory in LINUX_OBJECT_DIRS:
+            found = sorted((build_dir / "obj" / directory).glob("*.o"))
+            if not found:
+                sys.exit(f"nothing was built in obj/{directory}; see LINUX_TARGETS")
+            objects += found
+        llvm_ar = self.src / "third_party" / "llvm-build" / "Release+Asserts" / "bin" / "llvm-ar"
+        # Appended (`q`), never replaced (`r`): the archive's members are named by their files'
+        # base names alone, and libc++'s `random.o` or `hash.o` would replace WebRTC's or
+        # Abseil's of the same name.
+        self.run([str(llvm_ar), "qs", str(library), *map(str, objects)], build_dir)
+        include = target / "include"
+        for directory in LINUX_HEADER_DIRS:
+            source = self.src / directory
+            for header in source.rglob("*"):
+                # libc++'s headers have no suffix.
+                if not header.is_file() or header.suffix not in (".h", ".inc", ""):
+                    continue
+                copied = include / header.relative_to(self.src)
+                copied.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(header, copied)
+        # How a WebRTC source is compiled: the definitions every header is read with (the
+        # platform, what was built in, whether checks are on, libc++'s ABI), the include
+        # directories, and the flags of C and C++, as GN gives them, relative to the build
+        # directory. A header read otherwise lays its classes out differently.
+        described = {
+            what: self.gn_desc("//pc:peer_connection", what)
+            for what in ("defines", "include_dirs", "cflags", "cflags_cc")
+        }
+        # The capture modules are compiled with definitions of their own (PipeWire's and X11's),
+        # which their classes' layouts depend on, so what reads their headers needs them too.
+        captured = {
+            define
+            for module in CAPTURE_MODULES
+            for define in self.gn_desc(module, "defines")
+            if define not in described["defines"]
+        }
+        (target / "build.json").write_text(
+            json.dumps(
+                {
+                    "milestone": WEBRTC_MILESTONE,
+                    "branch": WEBRTC_BRANCH,
+                    "gnArgs": LINUX_GN_ARGS,
+                    **{
+                        {"include_dirs": "includeDirs", "cflags_cc": "cflagsCc"}.get(what, what): value
+                        for what, value in described.items()
+                    },
+                    "captureDefines": sorted(captured),
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        return target
+
     def status(self) -> None:
         print(f"platform: {self.platform}")
         print(f"pinned:   {WEBRTC_MILESTONE}, refs/branch-heads/{WEBRTC_BRANCH}")
@@ -345,9 +545,11 @@ class Build:
             print(f"checkout: {self.src}, at the pinned branch")
         else:
             print(f"checkout: {self.src}, at {head[:12]}, not the pinned branch")
-        artifact = (
-            self.out / "WebRTC.xcframework" if self.platform == "ios" else self.out / "libwebrtc.aar"
-        )
+        artifact = {
+            "ios": self.out / "WebRTC.xcframework",
+            "android": self.out / "libwebrtc.aar",
+            "linux": self.linux_artifact,
+        }[self.platform]
         if artifact.exists():
             built = time.strftime("%Y-%m-%d %H:%M", time.localtime(artifact.stat().st_mtime))
             print(f"artifact: {artifact} (built {built})")
@@ -370,19 +572,29 @@ def main() -> None:
     commands.add_parser("checkout")
     build = commands.add_parser("build")
     build.add_argument("--jobs", type=int, help="compile jobs at once; the machine's cores otherwise")
-    commands.add_parser("package")
-    commands.add_parser("status")
+    build.add_argument(
+        "--platform",
+        choices=["android", "ios", "linux"],
+        help="what to build: this machine's phone platform unless `linux`, the desktop library",
+    )
+    package = commands.add_parser("package")
+    package.add_argument("--platform", choices=["android", "linux"])
+    status = commands.add_parser("status")
+    status.add_argument("--platform", choices=["android", "ios", "linux"])
     args = parser.parse_args()
-    build = Build(args.root, args.out)
+    build = Build(args.root, args.out, getattr(args, "platform", None))
     try:
         if args.command == "checkout":
             build.do_checkout()
         elif args.command == "build":
             build.do_build(args.jobs)
         elif args.command == "package":
-            if build.platform != "android":
-                sys.exit("package: the iOS framework is packed by Google's build; only the Android archive needs it")
-            build.package_android()
+            if build.platform == "linux":
+                build.package_linux()
+            elif build.platform == "android":
+                build.package_android()
+            else:
+                sys.exit("package: the iOS framework is packed by Google's build")
         else:
             build.status()
     except subprocess.CalledProcessError as error:

@@ -43,10 +43,16 @@ dirs = "6"
 # The type of a file attached from this device, as its extension says (MIT).
 mime_guess = "2"
 
-# The desktop's browser helper, which no build for the web or a phone runs.
+# The desktop's browser helper and calls, which no build for the web or a phone has yet.
 [target.'cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))'.dependencies]
 aspen_browser_protocol = { path = "../browser_protocol" }
+aspen_client_webrtc = { path = "../webrtc" }
+voice_client.workspace = true
+# The call's media sources, which the engine's commands name.
+voice_protocol = { path = "../../../voice_protocol", default-features = false }
 image = { version = "0.25", default-features = false }
+# The call's cues, recorded as WAV files the TypeScript client plays too (Apache-2.0).
+hound = "3"
 
 [build-dependencies]
 cssparser = "0.36"

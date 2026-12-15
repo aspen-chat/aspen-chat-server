@@ -1,0 +1,484 @@
+//! Two of WebRTC's peer connections in one process, each from a factory of its own whose
+//! microphone is a tone and whose speakers are measured: one sends its tone, or a generated
+//! picture, and the other must play it. This proves the library links and carries sound and video
+//! through the shim, with no network beyond this machine's loopback, no sound card, no camera, and
+//! no voice server.
+
+#![cfg(webrtc_linked)]
+
+use aspen_client_webrtc::{
+    Audio, CameraChoice, CameraError, PlayedLevel, ScreenChoice, ShareState, VideoFrame, WebRtc,
+};
+use futures::executor::block_on;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use voice_client::peer_connection::{
+    Configuration, ConnectionState, DataChannel, DataChannelObserver, DescriptionKind, Direction,
+    IceCandidate, MediaKind, PeerConnection, PeerConnectionFactory, PeerConnectionKind,
+    PeerConnectionObserver, SessionDescription, StatsOf, TrackId, TransceiverId,
+};
+
+#[derive(Default)]
+struct Heard {
+    candidates: Mutex<Vec<IceCandidate>>,
+    state: Mutex<Option<ConnectionState>>,
+}
+
+impl PeerConnectionObserver for Heard {
+    fn connection_state_changed(&self, state: ConnectionState) {
+        *self.state.lock().unwrap() = Some(state);
+    }
+
+    fn ice_candidate(&self, candidate: IceCandidate) {
+        self.candidates.lock().unwrap().push(candidate);
+    }
+
+    fn data_channel_opened(&self, _channel: Arc<dyn DataChannel>) -> Arc<dyn DataChannelObserver> {
+        unreachable!("no data channel is opened here")
+    }
+}
+
+fn level() -> (Arc<Mutex<f64>>, PlayedLevel) {
+    let loudest = Arc::new(Mutex::new(0.0_f64));
+    let kept = loudest.clone();
+    (
+        loudest,
+        Arc::new(move |rms| {
+            let mut loudest = kept.lock().unwrap();
+            *loudest = loudest.max(rms);
+        }),
+    )
+}
+
+/// Two connected connections, `a` sending `track` as `kind` and `b` receiving it on `section`.
+struct Linked {
+    a: Arc<dyn PeerConnection>,
+    b: Arc<dyn PeerConnection>,
+    heard_a: Arc<Heard>,
+    heard_b: Arc<Heard>,
+    section: TransceiverId,
+}
+
+impl Linked {
+    async fn new(sender: &WebRtc, receiver: &WebRtc, kind: MediaKind, track: TrackId) -> Self {
+        let (heard_a, heard_b) = (Arc::new(Heard::default()), Arc::new(Heard::default()));
+        let a = sender
+            .create(
+                PeerConnectionKind::Call,
+                Configuration::default(),
+                heard_a.clone(),
+            )
+            .await
+            .expect("a connection");
+        let b = receiver
+            .create(
+                PeerConnectionKind::Call,
+                Configuration::default(),
+                heard_b.clone(),
+            )
+            .await
+            .expect("a connection");
+        a.add_transceiver(
+            kind,
+            Some(track),
+            Direction::SendOnly,
+            Some("sent".into()),
+            Vec::new(),
+        )
+        .await
+        .expect("a sending transceiver");
+        let offer = a.create_offer(false).await.expect("an offer");
+        a.set_local_description(SessionDescription {
+            kind: DescriptionKind::Offer,
+            sdp: offer.clone(),
+        })
+        .await
+        .expect("the offer applies locally");
+        b.set_remote_description(SessionDescription {
+            kind: DescriptionKind::Offer,
+            sdp: offer,
+        })
+        .await
+        .expect("the offer applies remotely");
+        let section = b.transceiver_by_mid("0").expect("the offer's section");
+        b.set_direction(section, Direction::RecvOnly)
+            .await
+            .expect("the section receives");
+        let answer = b.create_answer().await.expect("an answer");
+        b.set_local_description(SessionDescription {
+            kind: DescriptionKind::Answer,
+            sdp: answer.clone(),
+        })
+        .await
+        .expect("the answer applies locally");
+        a.set_remote_description(SessionDescription {
+            kind: DescriptionKind::Answer,
+            sdp: answer,
+        })
+        .await
+        .expect("the answer applies remotely");
+        Self {
+            a,
+            b,
+            heard_a,
+            heard_b,
+            section,
+        }
+    }
+
+    /// Trades candidates until `done`, failing after 15 s with `what`.
+    async fn until(&self, what: &str, done: impl Fn() -> bool) {
+        let started = Instant::now();
+        let (mut sent_a, mut sent_b) = (0, 0);
+        loop {
+            let from_a: Vec<IceCandidate> =
+                self.heard_a.candidates.lock().unwrap()[sent_a..].to_vec();
+            let from_b: Vec<IceCandidate> =
+                self.heard_b.candidates.lock().unwrap()[sent_b..].to_vec();
+            sent_a += from_a.len();
+            sent_b += from_b.len();
+            for candidate in from_a {
+                self.b
+                    .add_ice_candidate(candidate)
+                    .await
+                    .expect("b takes a's candidate");
+            }
+            for candidate in from_b {
+                self.a
+                    .add_ice_candidate(candidate)
+                    .await
+                    .expect("a takes b's candidate");
+            }
+            let connected = *self.heard_b.state.lock().unwrap() == Some(ConnectionState::Connected);
+            if connected && done() {
+                return;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(15),
+                "{what} within 15 s: state {:?}",
+                self.heard_b.state.lock().unwrap(),
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn close(&self) {
+        self.a.close();
+        self.b.close();
+        assert_eq!(self.a.connection_state(), ConnectionState::Closed);
+    }
+}
+
+fn tone(hz: f64, played: PlayedLevel) -> Arc<WebRtc> {
+    WebRtc::new(Audio::Tone {
+        hz,
+        played,
+        cues: Arc::new(|_| {}),
+    })
+    .expect("WebRTC starts")
+}
+
+#[test]
+fn a_tone_sent_is_played_on_the_other_side() {
+    let (_, sender_played) = level();
+    let (heard_level, receiver_played) = level();
+    let sender = tone(440.0, sender_played);
+    let receiver = tone(0.0, receiver_played);
+    block_on(async {
+        let microphone = sender.open_microphone().expect("a microphone track");
+        let linked = Linked::new(&sender, &receiver, MediaKind::Audio, microphone).await;
+        assert!(
+            linked.b.receiver_track(linked.section).is_some(),
+            "the section has a track"
+        );
+        linked
+            .until("the tone was played", || {
+                *heard_level.lock().unwrap() > 0.05
+            })
+            .await;
+        let stats = linked
+            .b
+            .stats(StatsOf::Connection)
+            .await
+            .expect("statistics");
+        assert!(
+            stats.contains("\"inbound-rtp\""),
+            "the receiver counts what it received"
+        );
+        linked.close();
+    });
+}
+
+#[test]
+fn the_input_volume_scales_what_is_sent() {
+    let (_, sender_played) = level();
+    let (heard_level, receiver_played) = level();
+    let sender = tone(440.0, sender_played);
+    let receiver = tone(0.0, receiver_played);
+    // The tone is a quarter of full scale, whose root mean square is about 0.18 as sent.
+    sender.set_input_volume(0.25);
+    block_on(async {
+        let microphone = sender.open_microphone().expect("a microphone track");
+        let linked = Linked::new(&sender, &receiver, MediaKind::Audio, microphone).await;
+        linked
+            .until("the quieter tone was played", || {
+                *heard_level.lock().unwrap() > 0.02
+            })
+            .await;
+        // Long enough for the level to settle where it will stay.
+        std::thread::sleep(Duration::from_secs(1));
+        let loudest = *heard_level.lock().unwrap();
+        assert!(
+            loudest < 0.09,
+            "the tone played at {loudest}, louder than a quarter of its volume"
+        );
+        linked.close();
+    });
+}
+
+/// What a watch saw: how many frames, and of the last, its size and whether its picture's left
+/// side was darker than its right (the pattern's ramp rises to the right).
+#[derive(Default)]
+struct Seen {
+    frames: usize,
+    size: (u32, u32),
+    rising: usize,
+}
+
+fn seeing() -> (Arc<Mutex<Seen>>, aspen_client_webrtc::FrameSink) {
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let kept = seen.clone();
+    (
+        seen,
+        Box::new(move |frame: VideoFrame<'_>| {
+            let (width, height) = (frame.width as usize, frame.height as usize);
+            assert_eq!(frame.bgra.len(), width * height * 4);
+            let row = height / 2;
+            let blue = |x: usize| frame.bgra[(row * width + x) * 4];
+            let mut seen = kept.lock().unwrap();
+            seen.frames += 1;
+            seen.size = (frame.width, frame.height);
+            // The bar is 16 pixels wide, so it covers at most one of these in a frame.
+            if blue(width / 4) < blue(width * 3 / 4) {
+                seen.rising += 1;
+            }
+        }),
+    )
+}
+
+#[test]
+fn a_picture_sent_is_drawn_on_the_other_side() {
+    let (_, played) = level();
+    let sender = tone(0.0, played.clone());
+    let receiver = tone(0.0, played);
+    block_on(async {
+        let camera = sender
+            .open_camera(&CameraChoice::Pattern)
+            .expect("a pattern track");
+        let (preview, preview_sink) = seeing();
+        let _preview = sender
+            .watch(&camera, false, None, preview_sink)
+            .expect("the sent track is watched");
+        let linked = Linked::new(&sender, &receiver, MediaKind::Video, camera).await;
+        let received = linked
+            .b
+            .receiver_track(linked.section)
+            .expect("the section has a track");
+        let (seen, sink) = seeing();
+        let watch = receiver
+            .watch(&received, false, None, sink)
+            .expect("the received track is watched");
+        linked
+            .until("30 frames were drawn", || seen.lock().unwrap().frames >= 30)
+            .await;
+        {
+            let seen = seen.lock().unwrap();
+            let (width, height) = seen.size;
+            assert!(
+                width > 0 && width * 9 == height * 16,
+                "a frame of the camera's shape arrived, {width}x{height}"
+            );
+            assert!(
+                seen.rising * 10 >= seen.frames * 8,
+                "the picture arrived the right way round: {} of {} rising",
+                seen.rising,
+                seen.frames
+            );
+        }
+        assert!(preview.lock().unwrap().frames >= 30, "the preview is drawn");
+        let stats = linked
+            .b
+            .stats(StatsOf::Connection)
+            .await
+            .expect("statistics");
+        let decoded = frames_decoded(&stats);
+        assert!(decoded >= 30, "the receiver decoded {decoded} frames");
+        drop(watch);
+        let after = seen.lock().unwrap().frames;
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            seen.lock().unwrap().frames,
+            after,
+            "no frame reaches a watch that was dropped"
+        );
+        linked.close();
+    });
+}
+
+#[test]
+fn a_preview_of_oneself_is_mirrored() {
+    let (_, played) = level();
+    let webrtc = tone(0.0, played);
+    let camera = webrtc
+        .open_camera(&CameraChoice::Pattern)
+        .expect("a pattern track");
+    let (mirrored, sink) = seeing();
+    let _watch = webrtc
+        .watch(&camera, true, None, sink)
+        .expect("the track is watched");
+    let started = Instant::now();
+    while mirrored.lock().unwrap().frames < 10 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the pattern made no frames"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let seen = mirrored.lock().unwrap();
+    assert!(
+        seen.rising * 10 <= seen.frames * 2,
+        "a mirrored ramp falls to the right: {} of {} rising",
+        seen.rising,
+        seen.frames
+    );
+}
+
+/// The frames the statistics report says a video receiver decoded.
+fn frames_decoded(stats: &str) -> u64 {
+    let report: serde_json::Value = serde_json::from_str(stats).expect("statistics are JSON");
+    let entries: Vec<&serde_json::Value> = match &report {
+        serde_json::Value::Array(entries) => entries.iter().collect(),
+        serde_json::Value::Object(entries) => entries.values().collect(),
+        _ => Vec::new(),
+    };
+    entries
+        .into_iter()
+        .filter(|entry| entry["type"] == "inbound-rtp" && entry["kind"] == "video")
+        .filter_map(|entry| entry["framesDecoded"].as_u64())
+        .sum()
+}
+
+#[test]
+fn a_camera_asked_of_a_machine_without_one_is_none() {
+    let (_, played) = level();
+    let webrtc = tone(0.0, played);
+    // A machine with a camera would open it, so this asserts only where the system lists none.
+    if webrtc.cameras().is_empty() {
+        for choice in [None, Some("no such camera".to_string())] {
+            assert_eq!(
+                webrtc.open_camera(&CameraChoice::Device(choice)),
+                Err(CameraError::NoCamera)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_shared_screen_is_drawn_on_the_other_side_and_lets_go_of_its_listener() {
+    let (_, played) = level();
+    let sender = tone(0.0, played.clone());
+    let receiver = tone(0.0, played);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let kept = told.clone();
+    let screen = sender
+        .open_screen(
+            ScreenChoice::Pattern,
+            Box::new(move |state| kept.lock().unwrap().push(state)),
+        )
+        .expect("a screen track");
+    assert_eq!(*told.lock().unwrap(), vec![ShareState::Started]);
+    block_on(async {
+        let linked = Linked::new(&sender, &receiver, MediaKind::Video, screen.clone()).await;
+        let received = linked
+            .b
+            .receiver_track(linked.section)
+            .expect("the section has a track");
+        let (seen, sink) = seeing();
+        let _watch = receiver
+            .watch(&received, false, None, sink)
+            .expect("the received track is watched");
+        linked
+            .until("30 frames of the screen were drawn", || {
+                seen.lock().unwrap().frames >= 30
+            })
+            .await;
+        linked.close();
+    });
+    sender.close_track(&screen);
+    let started = Instant::now();
+    // The listener goes with the source, once nothing holds the track.
+    while Arc::strong_count(&told) > 1 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the share's listener was kept after its track was let go"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(*told.lock().unwrap(), vec![ShareState::Started]);
+}
+
+#[test]
+fn a_watch_with_a_bound_gets_frames_within_it_of_the_same_shape() {
+    let (_, played) = level();
+    let webrtc = tone(0.0, played);
+    let camera = webrtc
+        .open_camera(&CameraChoice::Pattern)
+        .expect("a pattern track");
+    let (seen, sink) = seeing();
+    let _watch = webrtc
+        .watch(&camera, false, Some((400, 400)), sink)
+        .expect("the track is watched");
+    let started = Instant::now();
+    while seen.lock().unwrap().frames < 3 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the pattern made no frames"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // 1920 by 1080 fitted within 400 by 400, to even sizes.
+    assert_eq!(seen.lock().unwrap().size, (400, 224));
+}
+
+#[test]
+fn a_cue_is_played_without_a_call_and_its_playout_ends() {
+    let (_, played) = level();
+    let (heard_level, cues) = level();
+    let factory = WebRtc::new(Audio::Tone {
+        hz: 0.0,
+        played,
+        cues,
+    })
+    .expect("WebRTC starts");
+    // Half a second of 1 kHz at a quarter of full scale, whose root mean square is about 0.18.
+    let cue: Vec<i16> = (0..24_000)
+        .map(|at| {
+            (8192.0 * (2.0 * std::f64::consts::PI * 1000.0 * f64::from(at) / 48_000.0).sin()) as i16
+        })
+        .collect();
+    factory.play(&cue);
+    let started = Instant::now();
+    while *heard_level.lock().unwrap() < 0.1 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the cue was not played"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Past its end, and the quarter seconds its playout is let run after, nothing more plays.
+    std::thread::sleep(Duration::from_millis(1500));
+    *heard_level.lock().unwrap() = 0.0;
+    std::thread::sleep(Duration::from_millis(500));
+    let after = *heard_level.lock().unwrap();
+    assert!(after < 0.01, "{after} played after the cue ended");
+}

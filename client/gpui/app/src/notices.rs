@@ -19,6 +19,7 @@ use aspen_client_core::sync::Sync;
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::{CommunityId, PollId, UserId};
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Icon as KitIcon, h_flex};
 use gpui_kit::*;
@@ -86,6 +87,7 @@ pub fn notice(
     };
     Some(
         h_flex()
+            .flex_row_dir(cx)
             .items_start()
             .gap_2()
             .text_sm()
@@ -127,13 +129,15 @@ fn naming(
                 person_chip(("notice-person", at), message.author, place, sync, cx)
             }
         });
-    words_and(pieces)
+    words_and(pieces, cx)
 }
 
-/// Pieces of one line, laid one after another and wrapping between them.
-fn words_and(pieces: impl IntoIterator<Item = AnyElement>) -> AnyElement {
+/// Pieces of one line, laid one after another in the reading direction and wrapping between
+/// them.
+fn words_and(pieces: impl IntoIterator<Item = AnyElement>, cx: &App) -> AnyElement {
     div()
         .flex()
+        .flex_row_dir(cx)
         .flex_wrap()
         .items_baseline()
         .whitespace_normal()
@@ -174,8 +178,11 @@ fn poll_closed(poll: PollId, sync: &Sync, on_jump: &OnJump, cx: &App) -> AnyElem
         .tab_index(0)
         .on_click(move |_, window, cx| on_jump(target, window, cx))
         .child(tr::poll::show_poll());
-    words_and([
-        div().mr_1().child(said).into_any_element(),
-        link.into_any_element(),
-    ])
+    words_and(
+        [
+            div().me(rems(0.25), cx).child(said).into_any_element(),
+            link.into_any_element(),
+        ],
+        cx,
+    )
 }

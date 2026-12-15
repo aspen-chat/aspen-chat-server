@@ -1,0 +1,297 @@
+//! One account's call engine: `voice_client::engine::Engine` on the desktop's network, WebRTC,
+//! and files, acting as the account's session, and the tracks it sends: the microphone, the
+//! camera, and a shared screen. Each track this opens is closed once the engine lets it go, the
+//! voice server refuses it, or the call is left, so the system shows a device in use only while
+//! it is. The engine runs on a thread of its own and tells `observer` of each snapshot there;
+//! everything here is called on the UI thread, where the account's `Client` lives.
+
+use aspen_client_core::net::Client;
+use aspen_client_io::Io;
+use aspen_client_io::call::{CallCredentials, CallNetwork, PathFiles};
+use aspen_client_webrtc::{Audio, CameraChoice, CameraError, ScreenChoice, ShareEvents, WebRtc};
+use aspen_wire::ChannelId;
+use futures::future::LocalBoxFuture;
+use std::cell::RefCell;
+use std::sync::Arc;
+use voice_client::call::{Options, Platform};
+use voice_client::engine::Engine;
+use voice_client::peer_connection::TrackId;
+use voice_client::state::{CallObserver, CallState};
+use voice_protocol::signal::MediaSource;
+
+pub struct CallEngine {
+    engine: Engine,
+    webrtc: Arc<WebRtc>,
+    microphone: RefCell<Option<Opened>>,
+    camera: RefCell<Option<Opened>>,
+    /// The screen being shared, from when the portal's picker opens.
+    screen: RefCell<Option<Opened>>,
+}
+
+/// A track this opened for the engine.
+struct Opened {
+    track: TrackId,
+    /// Whether a snapshot has shown the engine holding it. Until one has, a snapshot without it
+    /// is from before it was given, not the engine letting it go.
+    held: bool,
+    /// Whether a snapshot since it was asked for has shown no refusal of its source. Until one
+    /// has, a refusal shown is of an earlier ask; each snapshot is observed in order, so the
+    /// one that clears an earlier refusal is seen before any refusal of this ask.
+    clear: bool,
+    /// Whether it has been given to the engine: a screen is once the user picks what to share.
+    given: bool,
+}
+
+/// What became of a track at a snapshot.
+enum Fate {
+    Kept,
+    /// The engine let it go, or the voice server refused it: it is closed.
+    Closed,
+}
+
+impl CallEngine {
+    /// Starts an engine acting as `client`'s session, with `audio` as its microphone and
+    /// speakers. The future answers the engine's asks for the session token, and must run on
+    /// this thread for as long as the engine does; it ends once the engine has.
+    pub fn start(
+        io: &Io,
+        client: &Client,
+        audio: Audio,
+        observer: Arc<dyn CallObserver>,
+    ) -> Result<(CallEngine, LocalBoxFuture<'static, ()>), String> {
+        CallEngine::start_with(io, client, WebRtc::new(audio)?, observer)
+    }
+
+    /// Starts an engine as `start` does, on a WebRTC made already, which the account's device
+    /// lists and choices use too.
+    pub fn start_with(
+        io: &Io,
+        client: &Client,
+        webrtc: Arc<WebRtc>,
+        observer: Arc<dyn CallObserver>,
+    ) -> Result<(CallEngine, LocalBoxFuture<'static, ()>), String> {
+        let network = CallNetwork::new(io)?;
+        let (credentials, answering) = CallCredentials::new(client.clone());
+        let engine = Engine::start(
+            Platform {
+                http: network.clone(),
+                sockets: network,
+                peer_connections: webrtc.clone(),
+                files: PathFiles::new(io),
+            },
+            Options {
+                api_url: client.base_url().to_owned(),
+                credentials,
+                loopback_plain_text: client.loopback_plain_text(),
+                random: Box::new(Options::system_random),
+            },
+            observer,
+        );
+        Ok((
+            CallEngine {
+                engine,
+                webrtc,
+                microphone: RefCell::new(None),
+                camera: RefCell::new(None),
+                screen: RefCell::new(None),
+            },
+            answering,
+        ))
+    }
+
+    pub fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    /// Joins `channel`'s call, leaving any other, with the microphone opened first if it is not
+    /// already. A microphone that cannot be opened is no microphone, and the engine says so if
+    /// the channel lets the user speak.
+    pub fn join(&self, channel: ChannelId) {
+        let mut microphone = self.microphone.borrow_mut();
+        if microphone.is_none() {
+            let track = self.webrtc.open_microphone();
+            self.engine.set_microphone(track.clone());
+            *microphone = track.map(|track| Opened {
+                track,
+                held: false,
+                clear: true,
+                given: true,
+            });
+        }
+        self.engine.join(channel.0);
+    }
+
+    /// Leaves the call, and closes every track opened for it.
+    pub fn leave(&self) {
+        self.engine.leave();
+        self.engine.set_microphone(None);
+        for opened in [&self.microphone, &self.camera, &self.screen] {
+            if let Some(opened) = opened.borrow_mut().take() {
+                self.webrtc.close_track(&opened.track);
+            }
+        }
+    }
+
+    /// Opens a camera, `choice`, and sends it, unless one is open already. `refused` is whether
+    /// the latest snapshot observed shows the voice server's refusal of an earlier camera, which
+    /// this clears.
+    pub fn start_camera(&self, choice: &CameraChoice, refused: bool) -> Result<(), CameraError> {
+        let mut camera = self.camera.borrow_mut();
+        if camera.is_some() {
+            return Ok(());
+        }
+        let track = self.webrtc.open_camera(choice)?;
+        if refused {
+            self.engine.clear_source_refusal();
+        }
+        self.engine.start_source(MediaSource::Camera, track.clone());
+        *camera = Some(Opened {
+            track,
+            held: false,
+            clear: !refused,
+            given: true,
+        });
+        Ok(())
+    }
+
+    pub fn stop_camera(&self) {
+        if let Some(camera) = self.camera.borrow_mut().take() {
+            self.engine.stop_source(MediaSource::Camera);
+            self.webrtc.close_track(&camera.track);
+        }
+    }
+
+    /// The camera track open, sent or about to be.
+    pub fn camera(&self) -> Option<TrackId> {
+        Some(self.camera.borrow().as_ref()?.track.clone())
+    }
+
+    /// Opens the portal's picker (or the pattern, `choice`) for a screen to share, unless a
+    /// share is under way; `events` hears what becomes of it, which the caller answers with
+    /// `picked` or `stop_share`. False when WebRTC made no track. `refused` is as `start_camera`'s.
+    pub fn start_share(&self, choice: ScreenChoice, events: ShareEvents, refused: bool) -> bool {
+        let mut screen = self.screen.borrow_mut();
+        if screen.is_some() {
+            return true;
+        }
+        let Some(track) = self.webrtc.open_screen(choice, events) else {
+            return false;
+        };
+        if refused {
+            self.engine.clear_source_refusal();
+        }
+        *screen = Some(Opened {
+            track,
+            held: false,
+            clear: !refused,
+            given: false,
+        });
+        true
+    }
+
+    /// The user picked what to share in `track`'s picker: it is sent.
+    pub fn picked(&self, track: &TrackId) {
+        if let Some(screen) = self.screen.borrow_mut().as_mut()
+            && screen.track == *track
+            && !screen.given
+        {
+            screen.given = true;
+            self.engine.start_source(MediaSource::Screen, track.clone());
+        }
+    }
+
+    /// `track`'s share ended before it was sent (the picker declined, or the capture failed) or
+    /// after (the system's own stop control), or the user stopped it (`None`).
+    pub fn stop_share(&self, track: Option<&TrackId>) {
+        let mut screen = self.screen.borrow_mut();
+        if track.is_some_and(|track| screen.as_ref().is_none_or(|held| held.track != *track)) {
+            return;
+        }
+        if let Some(held) = screen.take() {
+            if held.given {
+                self.engine.stop_source(MediaSource::Screen);
+            }
+            self.webrtc.close_track(&held.track);
+        }
+    }
+
+    /// Whether `track`, the screen shared, has been picked and given to the engine.
+    pub fn given(&self, track: &TrackId) -> bool {
+        self.screen
+            .borrow()
+            .as_ref()
+            .is_some_and(|screen| screen.track == *track && screen.given)
+    }
+
+    /// The screen track open, from when the picker opens.
+    pub fn screen(&self) -> Option<TrackId> {
+        Some(self.screen.borrow().as_ref()?.track.clone())
+    }
+
+    /// Follows a snapshot of the engine's, each in order: a microphone it has let go of, since
+    /// the call joined does not let the user speak, is closed, as is a camera or a screen it
+    /// stopped sending or the voice server refused.
+    pub fn observe(&self, state: &CallState) {
+        self.follow(
+            &self.microphone,
+            state,
+            |track| state.microphone.as_ref() == Some(track),
+            None,
+        );
+        for (opened, source) in [
+            (&self.camera, MediaSource::Camera),
+            (&self.screen, MediaSource::Screen),
+        ] {
+            self.follow(
+                opened,
+                state,
+                |track| {
+                    state
+                        .sources
+                        .iter()
+                        .any(|sent| sent.source == source && sent.track == *track)
+                },
+                Some(source),
+            );
+        }
+    }
+
+    fn follow(
+        &self,
+        opened: &RefCell<Option<Opened>>,
+        state: &CallState,
+        holds: impl Fn(&TrackId) -> bool,
+        source: Option<MediaSource>,
+    ) {
+        let mut opened = opened.borrow_mut();
+        let Some(held) = opened.as_mut() else {
+            return;
+        };
+        let refused = source.is_some_and(|source| {
+            state
+                .source_refused
+                .as_ref()
+                .is_some_and(|refusal| refusal.source == source)
+        });
+        let fate = if holds(&held.track) {
+            held.held = true;
+            Fate::Kept
+        } else if held.held || (held.given && held.clear && refused) {
+            Fate::Closed
+        } else {
+            Fate::Kept
+        };
+        if !refused {
+            held.clear = true;
+        }
+        if let Fate::Closed = fate
+            && let Some(closed) = opened.take()
+        {
+            self.webrtc.close_track(&closed.track);
+        }
+    }
+
+    pub fn webrtc(&self) -> &Arc<WebRtc> {
+        &self.webrtc
+    }
+}

@@ -1,0 +1,230 @@
+//! Who is in a voice channel's call, under the channel in the sidebar (`VoiceParticipants.tsx`):
+//! each person's small picture, ringed in green while they speak, their name, and marks for on
+//! hold, muted, deafened, sharing a screen, and muted for this user. Past
+//! [`VOICE_LIST_LIMIT`], those who spoke most recently, and how many more there are. A press
+//! shows the person's card; where this build has calls, a right click on someone else opens how
+//! loud they are to this user.
+
+use crate::avatar::{AvatarSize, avatar};
+use crate::icons::Icon;
+use crate::person_chip::name_in;
+use crate::profile_card::{self, Place};
+use crate::theme::ActiveTokens as _;
+use aspen_client_core::i18n::tr;
+use aspen_client_core::preferences::user_muted;
+use aspen_client_core::store::VoiceParticipantState;
+use aspen_client_core::sync::Sync;
+use aspen_client_core::voice_list::{VOICE_LIST_LIMIT, visible_participants};
+use aspen_wire::{ChannelId, CommunityId};
+use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::component::{Icon as KitIcon, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+/// The people in `channel`'s call, or `None` while nobody is in it.
+pub fn list(
+    sync: &Sync,
+    channel: ChannelId,
+    community: Option<CommunityId>,
+    #[cfg(calls)] calls: &Entity<super::live::Calls>,
+    cx: &App,
+) -> Option<AnyElement> {
+    let (shown, more) = {
+        let store = sync.store();
+        let voice = store.channel_voice(channel);
+        let shown: Vec<VoiceParticipantState> =
+            visible_participants(&voice.participants, VOICE_LIST_LIMIT)
+                .into_iter()
+                .cloned()
+                .collect();
+        let more = voice.participants.len() - shown.len();
+        (shown, more)
+    };
+    if shown.is_empty() {
+        return None;
+    }
+    let tokens = cx.tokens();
+    let rows: Vec<AnyElement> = shown
+        .iter()
+        .map(|participant| {
+            row(
+                sync,
+                participant,
+                community,
+                #[cfg(calls)]
+                calls,
+                cx,
+            )
+        })
+        .collect();
+    Some(
+        v_flex()
+            .id(ElementId::Name(format!("voice-{}", channel.0).into()))
+            .role(Role::List)
+            .aria_label(tr::voice::participants_label())
+            .mb_1()
+            .ms(px(24.), cx)
+            .gap_0p5()
+            .children(rows)
+            .when(more > 0, |list| {
+                list.child(
+                    div()
+                        .px_2()
+                        .text_xs()
+                        .text_color(tokens.ink_faint)
+                        .child(tr::voice::more_participants(more as u64)),
+                )
+            })
+            .into_any_element(),
+    )
+}
+
+/// A person's picture, ringed while they speak; the ring's room is kept while they do not, so
+/// nothing moves as it comes and goes.
+pub fn ringed(picture: AnyElement, speaking: bool, name: &str, cx: &App) -> AnyElement {
+    let tokens = cx.tokens();
+    div()
+        .id("ring")
+        .flex_none()
+        .rounded_full()
+        .border_2()
+        .p(px(1.))
+        .border_color(if speaking {
+            tokens.online
+        } else {
+            Rgba::default()
+        })
+        .test_support()
+        .when(speaking, |ring| {
+            ring.role(Role::Image).aria_label(tr::voice::speaking(name))
+        })
+        .child(picture)
+        .into_any_element()
+}
+
+/// A mark beside a person: `icon` in `color`, named `label`.
+pub fn mark(icon: Icon, label: String, color: Rgba) -> AnyElement {
+    div()
+        .id(SharedString::from(label.clone()))
+        .flex_none()
+        .test_support()
+        .role(Role::Image)
+        .aria_label(label)
+        .child(KitIcon::new(icon).size(px(14.)).text_color(color))
+        .into_any_element()
+}
+
+fn row(
+    sync: &Sync,
+    participant: &VoiceParticipantState,
+    community: Option<CommunityId>,
+    #[cfg(calls)] calls: &Entity<super::live::Calls>,
+    cx: &App,
+) -> AnyElement {
+    let tokens = cx.tokens();
+    let user = participant.user;
+    let name = name_in(user, community, sync);
+    let (icon, me, blocked) = {
+        let store = sync.store();
+        (
+            store.user(user).and_then(|held| held.icon),
+            store.me().is_some_and(|me| me.id == user),
+            store.blocked(user),
+        )
+    };
+    let muted_for_me = !me && sync.preferences().device(&user_muted(user));
+    let color = crate::manage::colors::name_color(sync, user, community, cx);
+    let place = Place {
+        community,
+        channel: Some(participant.channel),
+    };
+    let card_sync = sync.clone();
+    let person = div()
+        .id(ElementId::Name(format!("voice-person-{}", user.0).into()))
+        .flex_row_dir(cx)
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(px(6.))
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|style| style.text_color(tokens.ink))
+        .test_support()
+        .role(Role::Button)
+        .aria_label(tr::profile::show(&name))
+        .on_click(move |_, window, cx| profile_card::open(&card_sync, user, place, window, cx))
+        .child(ringed(
+            avatar(&name, icon, AvatarSize::Sm, sync, cx),
+            participant.speaking,
+            &name,
+            cx,
+        ))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .when_some(color, |name, color| name.text_color(color))
+                .child(name.clone()),
+        );
+    let row = div()
+        .id(ElementId::Name(format!("voice-row-{}", user.0).into()))
+        .flex_row_dir(cx)
+        .items_center()
+        .gap(px(6.))
+        .px_2()
+        .py_0p5()
+        .text_sm()
+        .text_color(tokens.ink_muted)
+        .role(Role::ListItem)
+        .child(person)
+        .when(participant.held, |row| {
+            row.child(mark(
+                Icon::PhonePause,
+                tr::voice::held_mark(),
+                tokens.ink_faint,
+            ))
+        })
+        .when(participant.muted, |row| {
+            row.child(mark(
+                Icon::MicrophoneSlash,
+                tr::voice::muted_mark(),
+                tokens.ink_faint,
+            ))
+        })
+        .when(participant.deafened, |row| {
+            row.child(mark(
+                Icon::HeadphonesSlash,
+                tr::voice::deafened_mark(),
+                tokens.ink_faint,
+            ))
+        })
+        .when(participant.sharing_screen, |row| {
+            row.child(mark(
+                Icon::Monitor,
+                tr::voice::sharing_mark(),
+                tokens.accent,
+            ))
+        })
+        .map(|row| {
+            if blocked {
+                row.child(mark(
+                    Icon::Prohibit,
+                    tr::blocking::blocked(),
+                    tokens.ink_faint,
+                ))
+            } else if muted_for_me {
+                row.child(mark(
+                    Icon::SpeakerSlash,
+                    tr::voice::muted_for_you_mark(),
+                    tokens.danger,
+                ))
+            } else {
+                row
+            }
+        });
+    #[cfg(calls)]
+    if !me {
+        return super::menu::with_participant_menu(row, sync, calls, user, name, blocked);
+    }
+    row.into_any_element()
+}

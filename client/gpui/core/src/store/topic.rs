@@ -3,6 +3,7 @@
 
 use aspen_wire::{
     AttachmentId, BulkBanId, CategoryId, ChannelId, CommunityId, IconId, MessageId, PollId, UserId,
+    VoiceSessionId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -193,4 +194,6 @@ pub(crate) enum Touched {
     Read(ChannelId),
     /// A poll, and the caller's votes and write-ins on it.
     Poll(PollId),
+    /// A call: the session, who is in it, and whom it rings.
+    Voice(VoiceSessionId),
 }

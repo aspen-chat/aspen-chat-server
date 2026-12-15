@@ -519,7 +519,7 @@ fn text_card(drawing: &MediaDrawing, text: &TextFile, cx: &App) -> AnyElement {
                     .px_3()
                     .py_2()
                     .font_family(crate::fonts::CODE_FAMILY)
-                    .text_size(rems(0.765625))
+                    .text_size(crate::message_text::CODE)
                     .whitespace_nowrap()
                     .child(shown)
             };

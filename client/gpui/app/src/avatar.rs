@@ -18,9 +18,11 @@ use gpui_kit::*;
 /// How large a picture is drawn, as the TypeScript client's `Avatar` sizes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AvatarSize {
-    /// The pictures on a closed folder of the rail.
+    /// The pictures on a closed folder of the rail, the author of the message a reply answers, a
+    /// voter, and a person in the list of who you have blocked.
     Xs,
-    /// The author of a message shown inside another.
+    /// The author of a message shown inside another, and someone in a call under its voice
+    /// channel.
     Sm,
     /// A person beside their DM in the list.
     Md,

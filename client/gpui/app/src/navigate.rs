@@ -16,11 +16,11 @@ pub type Navigate = Rc<dyn Fn(Destination, &mut Window, &mut App)>;
 
 /// Follows a link in a message, `href` as written, that leads to `target`: a route of the home
 /// or an invite of it opens here, and any other page or address the system's browser opens.
-/// `home_domain` is the home's as a link names it (host and port, in lower case).
+/// `home_names` are the names the home goes by (`Sync::home_names`).
 pub fn follow(
     target: LinkTarget,
     href: &str,
-    home_domain: &str,
+    home_names: &[String],
     navigate: &Navigate,
     window: &mut Window,
     cx: &mut App,
@@ -31,7 +31,7 @@ pub fn follow(
             None => message_link_url(href),
         },
         LinkTarget::Invite { code, domain } => {
-            match invite_destination(&code, &domain, home_domain) {
+            match invite_destination(&code, &domain, home_names) {
                 Some(destination) => return navigate(destination, window, cx),
                 // Another deployment's invite opens on its own web client, which this client,
                 // signed in to its home alone, cannot join for the reader.

@@ -81,7 +81,8 @@ fn settled_within(
 
 /// Presses the link in the newest message of the conversation whose message box is labelled
 /// `box_label` until the screen is `done`: the message posted from another session may not
-/// have arrived when first pressed.
+/// have arrived when first pressed. A press that left the conversation is not pressed again:
+/// what it opened may take longer than one wait to finish arriving.
 fn follow_newest_link(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -89,6 +90,12 @@ fn follow_newest_link(
     mut done: impl FnMut(&mut Window) -> bool,
 ) {
     for _ in 0..5 {
+        let still_here = cx
+            .update_window(window, |_, window, _| shows(window, box_label))
+            .unwrap();
+        if !still_here {
+            break;
+        }
         click_newest_text(cx, window, box_label, px(20.));
         if settled_within(cx, window, Duration::from_secs(2), &mut done) {
             return;

@@ -1,0 +1,204 @@
+//! The desktop's WebRTC for the call engine (`voice_client`): its `PeerConnectionFactory`,
+//! `PeerConnection`, and `DataChannel` over Google's WebRTC, the library
+//! `scripts/webrtc_build.py build --platform linux` builds from Google's source at the pinned
+//! milestone, as the phones' layers implement them over the same library in Swift and Kotlin.
+//! Media stays inside WebRTC: tracks are named to the engine by id, the microphone and speakers
+//! are WebRTC's own audio device module (PulseAudio, which PipeWire serves too), and its audio
+//! processing cancels the call's echo, as on the phones. Cameras are WebRTC's capture module
+//! (V4L2), and a video track's frames reach the app through `WebRtc::watch`.
+//!
+//! WebRTC is reached through a C shim of our own (`shim/`), since the library is built against
+//! Chromium's libc++, which no Rust binding can name. Where the library was not built, the crate
+//! builds without it (`build.rs`) and `WebRtc::new` says so. On wasm32 the crate is empty: the web
+//! build's WebRTC is the browser's.
+
+#![cfg(not(target_arch = "wasm32"))]
+
+#[cfg(webrtc_linked)]
+mod linked;
+
+use std::sync::Arc;
+
+/// Told the root mean square of what a tone factory would have played, from 0 to 1.
+pub type PlayedLevel = Arc<dyn Fn(f64) + Send + Sync>;
+
+/// Where a factory's audio comes from and goes.
+#[derive(Clone)]
+pub enum Audio {
+    /// The system's microphone and speakers.
+    System,
+    /// A tone of `hz` as the microphone, and what would be played measured instead of played,
+    /// told to `played` as its root mean square each tenth of a second, from 0 to 1, and the
+    /// call's cues (`WebRtc::play`) likewise to `cues`: how a check proves sound crosses a call,
+    /// or a cue is played, without a sound card or a person. The microphone's echo cancellation
+    /// stays on; its noise suppression and gain control, which would fade and level a steady
+    /// tone, are off.
+    Tone {
+        hz: f64,
+        played: PlayedLevel,
+        cues: PlayedLevel,
+    },
+}
+
+/// A microphone, speaker, or camera the system lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    /// Its place in the list, by which a microphone or speaker is chosen.
+    pub index: u16,
+    /// The system's name for it, for display.
+    pub name: String,
+    /// The system's id for it, which outlasts a change of its place in the list, and by which a
+    /// camera is chosen.
+    pub id: String,
+}
+
+/// Where a camera track's picture comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CameraChoice {
+    /// The camera of this id (`WebRtc::cameras`) if it opens, else the first of the others that
+    /// does.
+    Device(Option<String>),
+    /// A bar moving across a grey ramp, made rather than captured: how a check sends video where
+    /// there is no camera, and knows a frame that arrives is new.
+    Pattern,
+}
+
+/// Why no camera track was opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CameraError {
+    /// The system lists no camera.
+    NoCamera,
+    /// No camera would start, each named with why in WebRTC's words: in use by a program that
+    /// holds it alone, or not readable by this user.
+    Failed(String),
+}
+
+/// Where a shared screen's picture comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenChoice {
+    /// A screen or window the user picks in the desktop's own picker (xdg-desktop-portal's
+    /// ScreenCast, over PipeWire), which the system draws and the app never sees.
+    Portal,
+    /// The camera's pattern as a screen, started at once: for checks, which must never open a
+    /// picker on the desktop they run on.
+    Pattern,
+}
+
+/// What became of a share, told from its capture thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShareState {
+    /// Its first frame arrived: the user picked what to share.
+    Started,
+    /// The user closed the picker without picking.
+    Declined,
+    /// It failed, or ended from outside the app (the system's own stop control, or the portal
+    /// gone).
+    Ended,
+}
+
+/// Told what becomes of a share.
+pub type ShareEvents = Box<dyn Fn(ShareState) + Send + Sync>;
+
+/// A frame of a watched video track.
+pub struct VideoFrame<'a> {
+    pub width: u32,
+    pub height: u32,
+    /// BGRA, `width * 4` bytes to a row, top row first, upright.
+    pub bgra: &'a [u8],
+    /// When it is to be shown (a received frame) or was captured (one sent), in microseconds of
+    /// WebRTC's monotonic clock.
+    pub timestamp_us: i64,
+}
+
+/// Told each frame of a watched track, on WebRTC's thread, one frame at a time.
+pub type FrameSink = Box<dyn Fn(VideoFrame<'_>) + Send + Sync>;
+
+#[cfg(webrtc_linked)]
+pub use linked::{VideoWatch, WebRtc};
+
+/// Whether this build carries WebRTC.
+pub const AVAILABLE: bool = cfg!(webrtc_linked);
+
+#[cfg(not(webrtc_linked))]
+mod unlinked {
+    use super::{Audio, CameraChoice, CameraError, Device, FrameSink, ScreenChoice, ShareEvents};
+    use async_trait::async_trait;
+    use std::sync::Arc;
+    use voice_client::peer_connection::{
+        Configuration, PeerConnection, PeerConnectionError, PeerConnectionFactory,
+        PeerConnectionKind, PeerConnectionObserver, TrackId,
+    };
+
+    /// This build has no WebRTC: `new` refuses, so nothing else is ever called.
+    pub enum WebRtc {}
+
+    /// Never made: no `WebRtc` exists to watch with.
+    pub enum VideoWatch {}
+
+    impl WebRtc {
+        pub fn new(_audio: Audio) -> Result<Arc<Self>, String> {
+            Err("this build of Aspen was made without WebRTC, so it cannot join calls".into())
+        }
+
+        pub fn open_microphone(&self) -> Option<TrackId> {
+            match *self {}
+        }
+
+        pub fn close_track(&self, _track: &TrackId) {
+            match *self {}
+        }
+
+        pub fn devices(&self, _recording: bool) -> Vec<Device> {
+            match *self {}
+        }
+
+        pub fn cameras(&self) -> Vec<Device> {
+            match *self {}
+        }
+
+        pub fn open_camera(&self, _choice: &CameraChoice) -> Result<TrackId, CameraError> {
+            match *self {}
+        }
+
+        pub fn watch(
+            &self,
+            _track: &TrackId,
+            _mirror: bool,
+            _bound: Option<(u32, u32)>,
+            _sink: FrameSink,
+        ) -> Option<VideoWatch> {
+            match *self {}
+        }
+
+        pub fn open_screen(&self, _choice: ScreenChoice, _events: ShareEvents) -> Option<TrackId> {
+            match *self {}
+        }
+
+        pub fn use_device(&self, _recording: bool, _index: Option<u16>) -> bool {
+            match *self {}
+        }
+
+        pub fn play(&self, _samples: &[i16]) {
+            match *self {}
+        }
+
+        pub fn set_input_volume(&self, _gain: f64) {
+            match *self {}
+        }
+    }
+
+    #[async_trait]
+    impl PeerConnectionFactory for WebRtc {
+        async fn create(
+            &self,
+            _kind: PeerConnectionKind,
+            _configuration: Configuration,
+            _observer: Arc<dyn PeerConnectionObserver>,
+        ) -> Result<Arc<dyn PeerConnection>, PeerConnectionError> {
+            match *self {}
+        }
+    }
+}
+
+#[cfg(not(webrtc_linked))]
+pub use unlinked::{VideoWatch, WebRtc};

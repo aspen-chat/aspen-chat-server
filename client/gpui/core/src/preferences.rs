@@ -13,6 +13,7 @@
 //! code reading it.
 
 use crate::net::Storage;
+use aspen_wire::UserId;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -302,6 +303,168 @@ pub const NAME_COLORS: DevicePreference<bool> = Preference {
     parse: Value::as_bool,
     scope: PhantomData,
 };
+
+/// The loudest a person's voice, or a call's own volume, may be set: a gain, 1 being as sent.
+pub const MAX_USER_VOLUME: f64 = 2.;
+
+/// A volume as kept: a gain from 0 to [`MAX_USER_VOLUME`].
+fn parse_volume(raw: &Value) -> Option<f64> {
+    raw.as_f64()
+        .filter(|gain| (0. ..=MAX_USER_VOLUME).contains(gain))
+}
+
+/// How loud calls play on this install, everyone's voice and shared sound alike: a gain laid
+/// over each person's own volume.
+pub const OUTPUT_VOLUME: DevicePreference<f64> = Preference {
+    key: Cow::Borrowed("audio.outputVolume"),
+    fallback: || 1.,
+    parse: parse_volume,
+    scope: PhantomData,
+};
+
+/// How loud `user`'s voice is to this user alone.
+pub fn user_volume(user: UserId) -> DevicePreference<f64> {
+    Preference {
+        key: Cow::Owned(format!("voice.volume.{}", user.0)),
+        fallback: || 1.,
+        parse: parse_volume,
+        scope: PhantomData,
+    }
+}
+
+/// Whether this user has silenced `user`'s voice for themself, keeping their volume.
+pub fn user_muted(user: UserId) -> DevicePreference<bool> {
+    Preference {
+        key: Cow::Owned(format!("voice.muted.{}", user.0)),
+        fallback: || false,
+        parse: Value::as_bool,
+        scope: PhantomData,
+    }
+}
+
+/// How loud `user`'s voice plays: nothing while muted for this user, else their volume.
+pub fn effective_user_volume(preferences: &PreferenceStore, user: UserId) -> f64 {
+    if preferences.device(&user_muted(user)) {
+        0.
+    } else {
+        preferences.device(&user_volume(user))
+    }
+}
+
+/// How loud this user's microphone is sent: a gain over what it captures, 1 as captured.
+pub const INPUT_VOLUME: DevicePreference<f64> = Preference {
+    key: Cow::Borrowed("audio.inputVolume"),
+    fallback: || 1.,
+    parse: parse_volume,
+    scope: PhantomData,
+};
+
+/// The microphone calls capture.
+pub const AUDIO_INPUT: DevicePreference<DeviceChoice> = Preference {
+    key: Cow::Borrowed("audio.input"),
+    fallback: || DeviceChoice::Default,
+    parse: DeviceChoice::parse,
+    scope: PhantomData,
+};
+
+/// The camera calls send, when the user turns it on.
+pub const VIDEO_INPUT: DevicePreference<DeviceChoice> = Preference {
+    key: Cow::Borrowed("video.input"),
+    fallback: || DeviceChoice::Default,
+    parse: DeviceChoice::parse,
+    scope: PhantomData,
+};
+
+/// The speaker calls play through.
+pub const AUDIO_OUTPUT: DevicePreference<DeviceChoice> = Preference {
+    key: Cow::Borrowed("audio.output"),
+    fallback: || DeviceChoice::Default,
+    parse: DeviceChoice::parse,
+    scope: PhantomData,
+};
+
+/// The most UTF-16 code units a device's id is kept with, and its label cut to, as the
+/// TypeScript client counts a string's length.
+const DEVICE_ID_MAX: usize = 512;
+const DEVICE_LABEL_MAX: usize = 256;
+
+/// A chosen microphone, speaker, or camera. Its id and its label are both kept: an id can change
+/// (a browser salts its ids, and a device plugged into another port may be named anew), so when
+/// the id is no longer among the devices the label finds it again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceChoice {
+    /// Whatever the system routes to, kept as `"default"`.
+    Default,
+    Named {
+        id: String,
+        label: String,
+    },
+}
+
+impl DeviceChoice {
+    /// A choice as kept, or `None` when it is not one: an id of 1 to [`DEVICE_ID_MAX`] code
+    /// units and a label, which is cut to [`DEVICE_LABEL_MAX`].
+    pub fn parse(raw: &Value) -> Option<DeviceChoice> {
+        if raw.as_str() == Some("default") {
+            return Some(DeviceChoice::Default);
+        }
+        let id = raw.get("id")?.as_str()?;
+        let label = raw.get("label")?.as_str()?;
+        let units = id.encode_utf16().count();
+        if units == 0 || units > DEVICE_ID_MAX {
+            return None;
+        }
+        Some(DeviceChoice::Named {
+            id: id.to_owned(),
+            label: utf16_prefix(label, DEVICE_LABEL_MAX).to_owned(),
+        })
+    }
+
+    /// The device of `devices`, each an id and a label, that the choice means: the one of its
+    /// id, else the first whose label, not empty, is its label; `None` for the system's default
+    /// or a device that is gone.
+    pub fn resolve<'a>(
+        &self,
+        devices: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Option<&'a str> {
+        let DeviceChoice::Named { id, label } = self else {
+            return None;
+        };
+        let devices: Vec<(&str, &str)> = devices.into_iter().collect();
+        devices
+            .iter()
+            .find(|(held, _)| held == id)
+            .or_else(|| {
+                devices
+                    .iter()
+                    .find(|(_, held)| !held.is_empty() && held == label)
+            })
+            .map(|(held, _)| *held)
+    }
+}
+
+impl Serialize for DeviceChoice {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            DeviceChoice::Default => serializer.serialize_str("default"),
+            DeviceChoice::Named { id, label } => {
+                serde_json::json!({ "id": id, "label": label }).serialize(serializer)
+            }
+        }
+    }
+}
+
+/// The longest start of `text` within `units` UTF-16 code units that ends between characters.
+fn utf16_prefix(text: &str, units: usize) -> &str {
+    let mut counted = 0;
+    for (at, character) in text.char_indices() {
+        counted += character.len_utf16();
+        if counted > units {
+            return &text[..at];
+        }
+    }
+    text
+}
 
 /// The tints a rail folder may take; `Accent` is the palette's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
@@ -712,6 +875,11 @@ mod tests {
             ("MESSAGE_SPACING", account(&MESSAGE_SPACING)),
             ("DESKTOP_NOTIFICATIONS", device(&DESKTOP_NOTIFICATIONS)),
             ("NOTIFICATION_SOUNDS", device(&NOTIFICATION_SOUNDS)),
+            ("OUTPUT_VOLUME", device(&OUTPUT_VOLUME)),
+            ("INPUT_VOLUME", device(&INPUT_VOLUME)),
+            ("AUDIO_INPUT", device(&AUDIO_INPUT)),
+            ("VIDEO_INPUT", device(&VIDEO_INPUT)),
+            ("AUDIO_OUTPUT", device(&AUDIO_OUTPUT)),
         ];
         let listed = vectors["preferences"].as_array().unwrap();
         assert_eq!(
@@ -728,6 +896,38 @@ mod tests {
                 assert_eq!(listed[field], definition[field], "{name}'s {field}");
             }
             // A number is the same whole or not (`1` and `1.0`), as JSON reads it.
+            match (listed["fallback"].as_f64(), definition["fallback"].as_f64()) {
+                (Some(listed), Some(defined)) => assert_eq!(listed, defined, "{name}'s fallback"),
+                _ => assert_eq!(
+                    listed["fallback"], definition["fallback"],
+                    "{name}'s fallback"
+                ),
+            }
+        }
+
+        assert_eq!(vectors["maxUserVolume"].as_f64(), Some(MAX_USER_VOLUME));
+        let user = UserId(uuid::Uuid::from_u128(1));
+        let per_user = [
+            ("userVolume", device(&user_volume(user))),
+            ("userMuted", device(&user_muted(user))),
+        ];
+        let listed = vectors["perUser"].as_array().unwrap();
+        assert_eq!(
+            listed.len(),
+            per_user.len(),
+            "every per-user preference is listed"
+        );
+        for (name, definition) in per_user {
+            let listed = listed
+                .iter()
+                .find(|listed| listed["name"] == name)
+                .unwrap_or_else(|| panic!("{name} is not in the vectors"));
+            let key = listed["key"]
+                .as_str()
+                .unwrap()
+                .replace("{user}", &user.0.to_string());
+            assert_eq!(definition["key"], key, "{name}'s key");
+            assert_eq!(listed["scope"], definition["scope"], "{name}'s scope");
             match (listed["fallback"].as_f64(), definition["fallback"].as_f64()) {
                 (Some(listed), Some(defined)) => assert_eq!(listed, defined, "{name}'s fallback"),
                 _ => assert_eq!(
@@ -765,6 +965,41 @@ mod tests {
                     "{name}'s {field}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn device_choices_read_and_resolve_as_the_vectors_say() {
+        let vectors: Value =
+            serde_json::from_str(include_str!("../../../../spec/preference_vectors.json")).unwrap();
+        for case in vectors["deviceChoices"].as_array().unwrap() {
+            let parsed = DeviceChoice::parse(&case["raw"]);
+            assert_eq!(
+                parsed.map(|parsed| json!(parsed)).unwrap_or(Value::Null),
+                case["parsed"],
+                "{}",
+                case["raw"]
+            );
+        }
+        for case in vectors["deviceResolution"].as_array().unwrap() {
+            let choice = DeviceChoice::parse(&case["choice"]).expect("a choice");
+            let devices: Vec<(&str, &str)> = case["devices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|device| {
+                    (
+                        device["id"].as_str().unwrap(),
+                        device["label"].as_str().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                json!(choice.resolve(devices)),
+                case["resolved"],
+                "{}",
+                case["choice"]
+            );
         }
     }
 }

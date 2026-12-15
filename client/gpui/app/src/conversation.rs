@@ -9,11 +9,12 @@ mod unsent;
 
 use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
 use crate::composer::Composer;
+use crate::embed::{self, BrowserView};
 use crate::failure::failure_text;
 use crate::gallery::Gallery;
 use crate::home::rows::{RowKey, row_key};
 use crate::icons::Icon;
-use crate::link_cards::{self, CardDrawing, OnRevealCard};
+use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
 use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
@@ -164,6 +165,9 @@ pub struct Conversation {
     /// of the window.
     revealed_files: HashMap<MessageId, HashSet<AttachmentId>>,
     revealed_cards: HashMap<MessageId, HashSet<String>>,
+    /// The video players the reader has started in each message of the window, by the address
+    /// of their card's link. A player goes with its message when the window lets it go.
+    players: HashMap<MessageId, HashMap<String, Entity<BrowserView>>>,
     /// The pictures open over the conversation.
     gallery: Option<Entity<Gallery>>,
     /// Whether the deployment's files may be read over plain HTTP (`Client::loopback_plain_text`).
@@ -284,7 +288,9 @@ impl Conversation {
             .and_then(|url| url.host_str().map(str::to_owned))
             .unwrap_or_default();
         let hosts = KnownHosts {
-            home: home_host(sync.client().base_url()).into_iter().collect(),
+            home: route::home_host(sync.client().base_url())
+                .into_iter()
+                .collect(),
             foreign: Vec::new(),
         };
         let weak = cx.entity().downgrade();
@@ -349,6 +355,7 @@ impl Conversation {
             waits: Waits::default(),
             revealed_files: HashMap::new(),
             revealed_cards: HashMap::new(),
+            players: HashMap::new(),
             gallery: None,
             loopback,
             hostname,
@@ -532,6 +539,7 @@ impl Conversation {
         self.revealed.retain(|key| held.contains(&key.message));
         self.revealed_files.retain(|id, _| held.contains(id));
         self.revealed_cards.retain(|id, _| held.contains(id));
+        self.players.retain(|id, _| held.contains(id));
         self.waits.retain(|id| held.contains(id));
         if self
             .editing
@@ -553,12 +561,12 @@ impl Conversation {
                 cx.notify();
             }
             Clicked::Open { target, href } => {
-                let home = self.hosts.home.first().cloned().unwrap_or_default();
+                let homes = self.sync.home_names();
                 let navigate = self.navigate.clone();
                 // The view holding this one may replace it, which it cannot while this is
                 // borrowed.
                 window.defer(cx, move |window, cx| {
-                    navigate::follow(target, &href, &home, &navigate, window, cx)
+                    navigate::follow(target, &href, &homes, &navigate, window, cx)
                 });
             }
         }
@@ -697,9 +705,9 @@ impl Conversation {
 
     /// Brings `message` of this conversation into view, reading the history around it when the
     /// window lacks it, and holds it in the middle of the view (or its beginning at the top,
-    /// when it is taller) whatever loads around or inside it, until the reader scrolls, and flashes it. The one
-    /// way a conversation is opened at a message: a reply's line, a link, a jump from elsewhere.
-    /// A read around it replaces any read of the latest still on its way.
+    /// when it is taller) whatever loads around or inside it, until the reader scrolls, and
+    /// flashes it. The one way a conversation is opened at a message: a reply's line, a link, a
+    /// jump from elsewhere. A read around it replaces any read of the latest still on its way.
     pub fn jump_to(&mut self, message: MessageId, cx: &mut Context<Self>) {
         self.linked = Some(message);
         if let Some(at) = self.ids.iter().position(|id| *id == message) {
@@ -1128,7 +1136,7 @@ impl Conversation {
         }
         let rem = window.rem_size();
         let width = f32::from(bounds.size.width);
-        // The `text_sm` messages are set in, at the reader's size and spacing; an average
+        // The size messages are set in, at the reader's size and spacing; an average
         // character of the sans faces is about half the text's size.
         let font = f32::from(self.text.sized(message_text::BODY).to_pixels(rem));
         let body =
@@ -1528,8 +1536,8 @@ impl Conversation {
             return self
                 .row_frame(id, starter, cx)
                 .w_full()
-                .pl(BESIDE_COLUMN)
-                .pr(ROW_END)
+                .ps(BESIDE_COLUMN, cx)
+                .pe(ROW_END, cx)
                 .py_1p5()
                 .child(notice)
                 .into_any_element();
@@ -1607,7 +1615,7 @@ impl Conversation {
                 };
                 let body = div()
                     .w_full()
-                    .text_sm()
+                    .text_size(message_text::BODY)
                     .child(markdown::body(&self.document(message), &drawing, cx))
                     .into_any_element();
                 Some(match message.kind {
@@ -1638,7 +1646,7 @@ impl Conversation {
             (target.clone(), self.on_chosen.clone(), self.sync.clone());
         let message_menu: MessageMenu =
             Rc::new(move |popup| message_actions::menu(popup, &menu_target, &on_chosen, &sync));
-        let (no_files, no_cards) = (HashSet::new(), HashSet::new());
+        let (no_files, no_cards, no_players) = (HashSet::new(), HashSet::new(), HashMap::new());
         let files = attachments::draw(
             &MediaDrawing {
                 message,
@@ -1653,17 +1661,7 @@ impl Conversation {
             &media,
             cx,
         );
-        let this = self.this.clone();
-        let on_reveal: OnRevealCard = Rc::new(move |url, _, cx| {
-            let _ = this.update(cx, |conversation, cx| {
-                conversation
-                    .revealed_cards
-                    .entry(id)
-                    .or_default()
-                    .insert(url);
-                cx.notify();
-            });
-        });
+        let (on_reveal, on_play) = self.card_callbacks(id);
         let cards = link_cards::cards(
             &CardDrawing {
                 message: id,
@@ -1671,6 +1669,8 @@ impl Conversation {
                 column,
                 revealed: self.revealed_cards.get(&id).unwrap_or(&no_cards),
                 on_reveal,
+                playing: self.players.get(&id).unwrap_or(&no_players),
+                on_play,
                 waits: &self.waits,
             },
             &media.cards,
@@ -1863,11 +1863,12 @@ impl Conversation {
         v_flex()
             .w_full()
             .gap_1()
-            .child(div().w_full().text_sm().child(markdown::body(
-                &self.document(held),
-                &drawing,
-                cx,
-            )))
+            .child(
+                div()
+                    .w_full()
+                    .text_size(message_text::BODY)
+                    .child(markdown::body(&self.document(held), &drawing, cx)),
+            )
             .children(view_thread_link(
                 held.channel_id,
                 store,
@@ -1894,6 +1895,35 @@ impl Conversation {
                 }
             });
         }
+    }
+
+    /// What a message's cards do when a spoilered one is revealed, and when a video's play
+    /// control is pressed: each keeps its answer for message `id` while the window holds it.
+    fn card_callbacks(&self, id: MessageId) -> (OnRevealCard, OnPlayCard) {
+        let this = self.this.clone();
+        let on_reveal: OnRevealCard = Rc::new(move |url, _, cx| {
+            let _ = this.update(cx, |conversation, cx| {
+                conversation
+                    .revealed_cards
+                    .entry(id)
+                    .or_default()
+                    .insert(url);
+                cx.notify();
+            });
+        });
+        let this = self.this.clone();
+        let on_play: OnPlayCard = Rc::new(move |play, _, cx| {
+            let _ = this.update(cx, |conversation, cx| {
+                let player = embed::player(play.src, play.title, play.outside, cx);
+                conversation
+                    .players
+                    .entry(id)
+                    .or_default()
+                    .insert(play.url, player);
+                cx.notify();
+            });
+        });
+        (on_reveal, on_play)
     }
 
     /// A message that begins its author's group: the line of what it replies to, then its
@@ -1924,7 +1954,15 @@ impl Conversation {
             {
                 self.ask_for(original, cx);
             }
-            replies::line(message, original, community, store, &self.on_jump, cx)
+            replies::line(
+                message,
+                original,
+                community,
+                store,
+                &self.sync,
+                &self.on_jump,
+                cx,
+            )
         });
         let theme = cx.theme();
         v_flex()
@@ -1974,8 +2012,8 @@ impl Conversation {
                                             author.to_string(),
                                             place,
                                         )
-                                        .text_sm()
-                                        .font_semibold()
+                                        .text_size(message_text::BODY)
+                                        .font_medium()
                                         .when_some(
                                             crate::manage::colors::name_color(
                                                 &self.sync,
@@ -1989,6 +2027,7 @@ impl Conversation {
                                     .when(message.kind == MessageKind::ThreadEcho, |line| {
                                         line.child(
                                             h_flex()
+                                                .flex_row_dir(cx)
                                                 .gap_1()
                                                 .whitespace_nowrap()
                                                 .text_xs()
@@ -2040,6 +2079,7 @@ impl Conversation {
             }))
             .child(
                 h_flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .gap_2()
                     .text_xs()
@@ -2335,15 +2375,4 @@ fn drop_veil(cx: &App) -> impl IntoElement {
         });
     veil.style().visibility = Some(Visibility::Hidden);
     veil
-}
-
-/// The home deployment's address as a link names it: host and port, the port left out where it
-/// is the scheme's own, in lower case (`KnownHosts`).
-pub(crate) fn home_host(base_url: &str) -> Option<String> {
-    let url = url::Url::parse(base_url).ok()?;
-    let host = url.host_str()?.to_lowercase();
-    Some(match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host,
-    })
 }

@@ -5,7 +5,6 @@
 //! `ChannelScreen`'s missing states).
 
 use super::{Home, landing};
-use crate::conversation::home_host;
 use crate::joining::invite::InviteScreen;
 use crate::navigate::aspen_link_page;
 use crate::saved::LOOPBACK_PLAIN_TEXT;
@@ -226,9 +225,7 @@ impl Home {
         let Some(url) = app_link(url) else {
             return log::info!("not opening a link the app does not take");
         };
-        let homes: Vec<String> = home_host(self.sync.client().base_url())
-            .into_iter()
-            .collect();
+        let homes = self.sync.home_names();
         let Some(link) = aspen_link(url, &homes, LOOPBACK_PLAIN_TEXT) else {
             return self.show_missing(Absent::Route, window, cx);
         };

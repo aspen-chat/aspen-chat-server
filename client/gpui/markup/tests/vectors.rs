@@ -2,10 +2,13 @@
 //! `spec/reply_preview_vectors.json`, and `spec/emoji_completion_vectors.json`'s `queryAt`,
 //! which the TypeScript client runs too (`markupVectors.test.ts`, `maskSpoilers.test.ts`,
 //! `replyPreview.test.ts`, `emojiCompletionVectors.test.ts`), so the two read every message
-//! alike, and `spec/markup/pasted_invites.json`, which `inviteCode.test.ts` runs, so the two
-//! read a pasted invite alike. Each file's `description` says what its cases hold.
+//! alike; `spec/markup/pasted_invites.json`, which `inviteCode.test.ts` runs, so the two read a
+//! pasted invite alike; and `spec/markup/share_links.json`, which `links.test.ts` runs, so the
+//! two share the same links. Each file's `description` says what its cases hold.
 
-use aspen_client_markup::links::{SelfLinkTarget, SelfRoute, pasted_invite};
+use aspen_client_markup::links::{
+    SelfLinkTarget, SelfRoute, channel_url, community_url, message_url, pasted_invite,
+};
 use aspen_client_markup::reply_preview::{REPLY_PREVIEW_MAX_CHARS, reply_preview};
 use aspen_client_markup::syntax::{Align, Kind, MentionKind, Node};
 use aspen_client_markup::{
@@ -232,6 +235,25 @@ fn links_lead_where_the_vectors_say() {
         }
     }
     report(failures, cases.len());
+}
+
+#[test]
+fn shared_links_are_made_as_the_vectors_say() {
+    let file = spec("markup/share_links.json");
+    let cases = vectors(&file);
+    assert!(!cases.is_empty());
+    for case in cases {
+        let name = string(&case["name"]);
+        let base = string(&case["base"]);
+        let community = case["community"].as_str();
+        let made = match (case["channel"].as_str(), case["message"].as_str()) {
+            (Some(channel), Some(message)) => message_url(base, community, channel, message),
+            (Some(channel), None) => channel_url(base, community, channel),
+            (None, None) => community_url(base, community.expect("a community's id")),
+            (None, Some(_)) => panic!("{name}: a message names its channel"),
+        };
+        assert_eq!(made.as_deref(), Some(string(&case["url"])), "{name}");
+    }
 }
 
 #[test]

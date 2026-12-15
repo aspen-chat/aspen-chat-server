@@ -323,24 +323,11 @@ fn an_invite_made_given_a_new_end_and_revoked_is_held_so_at_once() {
     assert!(h.sync.store().invite("mine").is_none());
 }
 
-/// What `GET /auth/methods` says, naming the deployment `domain` among deployments.
-fn methods(domain: Option<&str>) -> Response {
-    json(
-        200,
-        json!({
-            "federationDomain": domain, "identityProviders": [], "passkeys": null,
-            "protocol": { "version": 1, "minimum": 1 }, "push": null,
-            "registrationInviteRequired": false,
-            "software": { "name": "aspen", "version": "1" }, "twoFactorRequired": false,
-        }),
-    )
-}
-
 #[test]
-fn invite_links_are_under_the_web_client_and_name_the_deployment() {
+fn invite_links_are_under_the_web_client_and_name_the_deployment_as_its_bootstrap_read_it() {
     let mut h = live(
         |request| {
-            (path(request) == "/api/v1/auth/methods").then(|| methods(Some("chat.example:8443")))
+            (path(request) == "/api/v1/auth/methods").then(|| methods(Some("Chat.Example:8443")))
         },
         vec![],
     );
@@ -349,6 +336,36 @@ fn invite_links_are_under_the_web_client_and_name_the_deployment() {
         links.link("Xy9"),
         format!("{ORIGIN}/invite/Xy9?at=chat.example:8443")
     );
+    // Read once, with the bootstrap, and not again for the links.
+    assert_eq!(h.asked("/api/v1/auth/methods"), 1);
+    // The home goes by that name as well as by the address this client reaches it at, so the
+    // invites it shares open here.
+    let homes = h.sync.home_names();
+    assert_eq!(
+        homes,
+        vec![
+            crate::route::home_host(ORIGIN).unwrap(),
+            "chat.example:8443".to_owned()
+        ]
+    );
+    assert_eq!(
+        crate::route::invite_destination("Xy9", "chat.example:8443", &homes),
+        Some(crate::route::Destination::Invite("Xy9".to_owned()))
+    );
+    h.run();
+}
+
+#[test]
+fn a_home_outside_federation_goes_by_its_address_alone() {
+    let mut h = live(|_| None, vec![]);
+    assert_eq!(
+        h.sync.home_names(),
+        vec![crate::route::home_host(ORIGIN).unwrap()]
+    );
+    assert_eq!(
+        h.pool.run_until(h.sync.invite_links(None)).link("abc"),
+        format!("{ORIGIN}/invite/abc")
+    );
     h.run();
 }
 
@@ -356,7 +373,6 @@ fn invite_links_are_under_the_web_client_and_name_the_deployment() {
 fn invite_links_fall_back_to_the_page_then_the_app_and_name_no_deployment_that_cannot_say() {
     let deployment_fails = |request: &Request| match path(request).as_str() {
         "/api/v1/deployment" => Some(problem(404, "notFound")),
-        "/api/v1/auth/methods" => Some(problem(404, "notFound")),
         _ => None,
     };
     let mut h = harness(deployment_fails, vec![]);

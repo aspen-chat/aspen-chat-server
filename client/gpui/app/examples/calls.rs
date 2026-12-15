@@ -1,0 +1,388 @@
+//! Drives calls headlessly against a running deployment and its voice server, saving a PNG of
+//! each state: `cargo run -p aspen_gpui --example calls -- http://127.0.0.1:19540 <directory>`.
+//! Two accounts share a community with a voice channel. The second joins its call first from a
+//! call engine of its own, speaking a tone; the first, in the app, sees them listed under the
+//! channel and speaking, joins by pressing the channel, and the two must hear each other's tones
+//! (each side's played level, measured rather than played), see each other, mute and deafen, and
+//! set the other's volume and mute them for themself. Then video: the other sends a camera, whose
+//! picture the app draws in their tile; the app turns its camera on, which shows in its own tile
+//! and whose frames the other counts as they arrive; and the app shares a screen, which shows
+//! above the tiles and whose frames the other counts too. The microphone's arrow and Settings
+//! offer the devices and volumes. The other leaves, which the app must play the call's leaving
+//! sound for (`voice_client::sounds`), and then the first leaves. The app's calls speak a tone
+//! (`CallAudio`), and send a pattern as their camera (`CallCamera`) and screen (`CallScreen`), so
+//! the machine's microphone, cameras, and screen are never opened. The deployment must allow
+//! registration without an invite. A development build only, since the address is plain HTTP at
+//! this machine, and one with WebRTC.
+
+#[path = "support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "what the drivers share serves each driver's part of the app; this one's is not all"
+)]
+mod support;
+
+use aspen_client_core::i18n::tr;
+use aspen_client_io::Io;
+use aspen_client_webrtc::{Audio, CameraChoice, PlayedLevel, ScreenChoice, VideoWatch};
+use aspen_gpui::calls::engine::CallEngine;
+use aspen_gpui::calls::live::{CallAudio, CallCamera, CallScreen};
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
+use gpui_kit::*;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use support::drive::{click_label, linger, press, save, settle, sign_in};
+use voice_client::sounds::SoundCue;
+use voice_client::state::{CallObserver, CallState, CallStatus};
+use voice_protocol::signal::{MediaSource, WatchedVideo};
+
+/// A played level at or above this is the other side's tone; silence measures 0.
+const HEARD: f64 = 0.05;
+/// The most a silenced side may play.
+const QUIET: f64 = 0.01;
+/// How long a side silenced at its sender is let play what was already on its way, and what the
+/// receiver's loss concealment makes of the gap, before it is listened to.
+const DRAIN: Duration = Duration::from_millis(1000);
+/// How long a silenced side is listened to.
+const SILENCE: Duration = Duration::from_millis(1500);
+
+/// How many frames of a video the far side must receive, a second's worth of the pattern's 30 a
+/// second.
+const FRAMES: usize = 30;
+
+/// The loudest a side has played.
+#[derive(Default)]
+struct Loudest(Mutex<f64>);
+
+impl Loudest {
+    fn sink(self: &Arc<Self>) -> PlayedLevel {
+        let loudest = Arc::clone(self);
+        Arc::new(move |level| {
+            let mut held = loudest.0.lock().unwrap();
+            *held = held.max(level);
+        })
+    }
+
+    fn get(&self) -> f64 {
+        *self.0.lock().unwrap()
+    }
+
+    fn reset(&self) {
+        *self.0.lock().unwrap() = 0.;
+    }
+}
+
+/// The second account's engine's latest snapshot.
+#[derive(Default)]
+struct Latest(Mutex<CallState>);
+
+impl CallObserver for Latest {
+    fn state_changed(&self, state: &CallState) {
+        *self.0.lock().unwrap() = state.clone();
+    }
+
+    fn play_sound(&self, _cue: SoundCue) {}
+}
+
+/// Has the second account's engine watch the app user's `source` and counts its frames as they
+/// arrive, once the voice server has given it a section for them.
+fn count_frames(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    engine: &CallEngine,
+    state: &Latest,
+    source: MediaSource,
+) -> (VideoWatch, Arc<AtomicUsize>) {
+    let user = state.0.lock().unwrap().participants[0].user;
+    engine
+        .engine()
+        .set_watched(vec![WatchedVideo { user, source }]);
+    let mut track = None;
+    settle(cx, window, |_| {
+        track = state
+            .0
+            .lock()
+            .unwrap()
+            .videos
+            .iter()
+            .find(|video| video.user == user && video.source == source)
+            .map(|video| video.track.clone());
+        track.is_some()
+    });
+    let frames = Arc::new(AtomicUsize::new(0));
+    let counted = frames.clone();
+    let watch = engine
+        .webrtc()
+        .watch(
+            &track.unwrap(),
+            false,
+            None,
+            Box::new(move |_| {
+                counted.fetch_add(1, Ordering::Relaxed);
+            }),
+        )
+        .expect("the received track is held");
+    (watch, frames)
+}
+
+/// Right-clicks the element labelled `label` in the sidebar.
+fn right_click_in_sidebar(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    cx.update_window(window, |_, window, cx| {
+        let center = window
+            .within(SIDEBAR)
+            .find_by_label(label)
+            .bounds()
+            .center();
+        window.pointer_move(center, None, cx);
+        window.pointer_down(center, MouseButton::Right, cx);
+        window.pointer_up(center, MouseButton::Right, cx);
+    })
+    .unwrap();
+}
+
+fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    settle(cx, window, |window| {
+        window.try_find_by_label(label).is_some()
+    });
+}
+
+fn gone(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    settle(cx, window, |window| {
+        window.try_find_by_label(label).is_none()
+    });
+}
+
+/// The sidebar, where the people in a call are listed under its channel. A person's name and
+/// marks show on the call's screen too, and their name in the conversation's join notices.
+const SIDEBAR: &str = "sidebar";
+
+fn sidebar_shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    settle(cx, window, |window| {
+        window.within(SIDEBAR).try_find_by_label(label).is_some()
+    });
+}
+
+fn sidebar_gone(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    settle(cx, window, |window| {
+        window.within(SIDEBAR).try_find_by_label(label).is_none()
+    });
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let origin = args.next().expect("the deployment's origin");
+    let screens = PathBuf::from(args.next().expect("a directory for the screens"));
+    std::fs::create_dir_all(&screens).unwrap();
+    let io = Io::new().unwrap();
+    let (first, second) = (
+        support::register(&io, &origin),
+        support::register(&io, &origin),
+    );
+    let channel = support::voice_community(&io, &origin, &first, &second);
+
+    let mut cx = support::drive::app();
+    let app_heard = Arc::new(Loudest::default());
+    let app_cues = Arc::new(Loudest::default());
+    cx.update(|cx| {
+        cx.set_global(CallAudio(Audio::Tone {
+            hz: 440.,
+            played: app_heard.sink(),
+            cues: app_cues.sink(),
+        }));
+        cx.set_global(CallCamera(CameraChoice::Pattern));
+        cx.set_global(CallScreen(ScreenChoice::Pattern));
+    });
+    let window = sign_in(&mut cx, &io, &origin, &first);
+    shows(&mut cx, window, "Lounge");
+    save(&mut cx, window, &screens, "01-voice-channel");
+
+    // The second account joins first, from an engine of its own, speaking a tone.
+    let other = support::signed_in(&io, &origin, &second);
+    let other_heard = Arc::new(Loudest::default());
+    let other_state = Arc::new(Latest::default());
+    let (other_engine, answering) = CallEngine::start(
+        &io,
+        &other,
+        Audio::Tone {
+            hz: 660.,
+            played: other_heard.sink(),
+            cues: Arc::new(|_| {}),
+        },
+        other_state.clone(),
+    )
+    .expect("the second account's call engine starts");
+    cx.update(|cx| cx.foreground_executor().spawn(answering).detach());
+    other_engine.join(channel);
+    sidebar_shows(&mut cx, window, &tr::profile::show(&second));
+    sidebar_shows(&mut cx, window, &tr::voice::speaking(&second));
+    save(&mut cx, window, &screens, "02-someone-speaking");
+
+    // Pressing the channel joins its call and shows its screen.
+    click_label(&mut cx, window, "Lounge");
+    shows(&mut cx, window, &tr::voice::connected());
+    // Connecting plays the call's joining sound.
+    settle(&mut cx, window, |_| app_cues.get() >= HEARD);
+    println!("the app played its joining at {:.3}", app_cues.get());
+    shows(&mut cx, window, &tr::voice::leave_call_button());
+    settle(&mut cx, window, |_| {
+        app_heard.get() >= HEARD && other_heard.get() >= HEARD
+    });
+    println!(
+        "the app played the other's tone at {:.3}, the other played the app's at {:.3}",
+        app_heard.get(),
+        other_heard.get()
+    );
+    sidebar_shows(&mut cx, window, &tr::voice::speaking(&first));
+    {
+        let seen = other_state.0.lock().unwrap();
+        assert_eq!(seen.status, CallStatus::Connected);
+        assert_eq!(seen.participants.len(), 1, "the other sees the app's user");
+    }
+    save(&mut cx, window, &screens, "03-in-the-call");
+
+    // The microphone's arrow offers its choice and how loud it is sent, as Settings does.
+    click_label(&mut cx, window, &tr::voice::microphone_options());
+    shows(&mut cx, window, &tr::voice::input_volume());
+    shows(&mut cx, window, &tr::settings::system_default());
+    save(&mut cx, window, &screens, "04-microphone-options");
+    click_label(&mut cx, window, &tr::settings::system_default());
+    gone(&mut cx, window, &tr::voice::input_volume());
+    click_label(&mut cx, window, &tr::settings::title());
+    shows(&mut cx, window, &tr::settings::speaker());
+    shows(&mut cx, window, &tr::voice::output_volume());
+    save(&mut cx, window, &screens, "04-audio-settings");
+    press(&mut cx, window, "escape");
+    gone(&mut cx, window, &tr::voice::output_volume());
+
+    // Muting shows at once, and the server's word reaches the list.
+    click_label(&mut cx, window, &tr::voice::mute());
+    shows(&mut cx, window, &tr::voice::unmute());
+    sidebar_shows(&mut cx, window, &tr::voice::muted_mark());
+    settle(&mut cx, window, |_| {
+        other_state.0.lock().unwrap().participants[0].muted
+    });
+    linger(&mut cx, window, DRAIN);
+    other_heard.reset();
+    linger(&mut cx, window, SILENCE);
+    assert!(
+        other_heard.get() < QUIET,
+        "the app's user is heard at {:.3} muted",
+        other_heard.get()
+    );
+    click_label(&mut cx, window, &tr::voice::deafen());
+    shows(&mut cx, window, &tr::voice::undeafen());
+    sidebar_shows(&mut cx, window, &tr::voice::deafened_mark());
+    save(&mut cx, window, &screens, "05-muted-and-deafened");
+    click_label(&mut cx, window, &tr::voice::undeafen());
+    shows(&mut cx, window, &tr::voice::deafen());
+    click_label(&mut cx, window, &tr::voice::unmute());
+    shows(&mut cx, window, &tr::voice::mute());
+    sidebar_gone(&mut cx, window, &tr::voice::muted_mark());
+    // Each still speaks to the server while hearing the other.
+    sidebar_shows(&mut cx, window, &tr::voice::speaking(&first));
+    sidebar_shows(&mut cx, window, &tr::voice::speaking(&second));
+
+    // The other's menu: their volume, and muting them for this user alone.
+    right_click_in_sidebar(&mut cx, window, &tr::profile::show(&second));
+    shows(&mut cx, window, &tr::voice::mute_for_me());
+    save(&mut cx, window, &screens, "06-participant-menu");
+    click_label(&mut cx, window, &tr::voice::mute_for_me());
+    sidebar_shows(&mut cx, window, &tr::voice::muted_for_you_mark());
+    save(&mut cx, window, &screens, "07-muted-for-me");
+    // Muted for this user, the other plays at nothing here, and again once unmuted.
+    app_heard.reset();
+    linger(&mut cx, window, SILENCE);
+    assert!(
+        app_heard.get() < QUIET,
+        "the other still plays at {:.3} muted for this user",
+        app_heard.get()
+    );
+    right_click_in_sidebar(&mut cx, window, &tr::profile::show(&second));
+    click_label(&mut cx, window, &tr::voice::unmute_for_me());
+    sidebar_gone(&mut cx, window, &tr::voice::muted_for_you_mark());
+    settle(&mut cx, window, |_| app_heard.get() >= HEARD);
+
+    // The other's camera shows in their tile, in place of their avatar.
+    other_engine
+        .start_camera(&CameraChoice::Pattern, false)
+        .expect("the pattern opens");
+    shows(&mut cx, window, &tr::voice::users_camera(&second));
+    // The app's camera shows in its own tile, and reaches the other.
+    click_label(&mut cx, window, &tr::voice::camera_on());
+    shows(&mut cx, window, &tr::voice::camera_off());
+    shows(&mut cx, window, &tr::voice::users_camera(&first));
+    let (camera_watch, camera_frames) = count_frames(
+        &mut cx,
+        window,
+        &other_engine,
+        &other_state,
+        MediaSource::Camera,
+    );
+    settle(&mut cx, window, |_| {
+        camera_frames.load(Ordering::Relaxed) >= FRAMES
+    });
+    println!(
+        "the other received {} frames of the app's camera",
+        camera_frames.load(Ordering::Relaxed)
+    );
+    save(&mut cx, window, &screens, "08-cameras");
+
+    // A screen shared shows above the tiles, and reaches the other.
+    click_label(&mut cx, window, &tr::voice::share_screen());
+    shows(&mut cx, window, &tr::voice::stop_sharing());
+    shows(&mut cx, window, &tr::voice::your_screen());
+    let (screen_watch, screen_frames) = count_frames(
+        &mut cx,
+        window,
+        &other_engine,
+        &other_state,
+        MediaSource::Screen,
+    );
+    settle(&mut cx, window, |_| {
+        screen_frames.load(Ordering::Relaxed) >= FRAMES
+    });
+    println!(
+        "the other received {} frames of the app's screen",
+        screen_frames.load(Ordering::Relaxed)
+    );
+    save(&mut cx, window, &screens, "09-sharing");
+    drop((camera_watch, screen_watch));
+
+    // Stopping each takes its picture away, here and at the other.
+    click_label(&mut cx, window, &tr::voice::stop_sharing());
+    shows(&mut cx, window, &tr::voice::share_screen());
+    gone(&mut cx, window, &tr::voice::your_screen());
+    click_label(&mut cx, window, &tr::voice::camera_off());
+    shows(&mut cx, window, &tr::voice::camera_on());
+    gone(&mut cx, window, &tr::voice::users_camera(&first));
+    other_engine.stop_camera();
+    gone(&mut cx, window, &tr::voice::users_camera(&second));
+    settle(&mut cx, window, |_| {
+        other_state.0.lock().unwrap().participants[0]
+            .sources
+            .iter()
+            .all(|sent| sent.source == MediaSource::Microphone)
+    });
+
+    // The other leaving plays the call's leaving sound here.
+    app_cues.reset();
+    other_engine.leave();
+    sidebar_gone(&mut cx, window, &tr::profile::show(&second));
+    settle(&mut cx, window, |_| app_cues.get() >= HEARD);
+    println!("the app played the other leaving at {:.3}", app_cues.get());
+    drop(other_engine);
+
+    // Leaving takes the call bar away and the user out of the list, and its sound is played
+    // after the call's own playout has stopped.
+    app_cues.reset();
+    click_label(&mut cx, window, &tr::voice::leave());
+    gone(&mut cx, window, &tr::voice::call_bar_label());
+    settle(&mut cx, window, |_| app_cues.get() >= HEARD);
+    println!("the app played its leaving at {:.3}", app_cues.get());
+    sidebar_gone(&mut cx, window, &tr::profile::show(&first));
+    linger(&mut cx, window, Duration::from_millis(300));
+    save(&mut cx, window, &screens, "10-left");
+    println!("calls driver passed");
+}

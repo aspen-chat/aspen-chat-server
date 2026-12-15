@@ -283,8 +283,8 @@ impl Sync {
         Ok(())
     }
 
-    /// Marks each of `channels` that is unread read to its newest message: a category's from
-    /// its menu. The store moves at once; the positions are reported together, as many to a
+    /// Marks each of `channels` that is unread read to its newest message: a category's or a
+    /// community's, from its menu. The store moves at once; the positions are reported together, as many to a
     /// request as the deployment takes.
     pub async fn mark_channels_read(&self, channels: &[ChannelId]) -> Result<(), Error> {
         let positions: Vec<ReadPosition> = {

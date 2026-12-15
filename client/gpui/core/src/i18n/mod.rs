@@ -677,6 +677,13 @@ pub fn call_length_in(tag: &str, seconds: u64) -> String {
     call_length_with(&Durations::of(&locale), &list_formatter(&locale), seconds)
 }
 
+/// A wait in whole seconds, named in full in the shown language ("5 seconds"), as the
+/// TypeScript client writes how long a refused call request must wait (`Intl.NumberFormat` with
+/// `unit: "second"` and `unitDisplay: "long"`).
+pub fn seconds(seconds: u64) -> String {
+    Durations::write(&current().durations.second, seconds)
+}
+
 fn call_length_with(units: &Durations, lists: &icu_list::ListFormatter, seconds: u64) -> String {
     let hours = seconds / 3600;
     let minutes = seconds % 3600 / 60;
