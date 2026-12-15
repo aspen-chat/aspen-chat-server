@@ -1,8 +1,8 @@
 use crate::age_gate;
 use crate::home::Home;
 use crate::saved::Saved;
-use crate::sign_in::SignedIn;
-use crate::signed_out::SignedOut;
+use crate::security::gates::{Enrollment, Verification};
+use crate::signed_out::{SignedIn, SignedOut};
 use crate::theme::{self, Choices, Look};
 use aspen_client_core::age_gate::{AgeSignal, Gate, gate_after, store_age_answer};
 use aspen_client_core::i18n::tr;
@@ -14,7 +14,7 @@ use aspen_client_io::{Io, Profile};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, StyledExt, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -23,7 +23,8 @@ use std::rc::Rc;
 const HELD_LINKS: usize = 8;
 
 /// The window's content: the age gate, opening the saved sign-ins, signing in, then the
-/// deployment signed in to, until its session ends.
+/// deployment signed in to, until its session ends, with what the session owes the deployment
+/// shown in its place until that is met.
 pub struct Root {
     io: Io,
     profile: Profile,
@@ -58,13 +59,55 @@ enum Screen {
         signed_out: Entity<SignedOut>,
         _signed_in: Subscription,
     },
+    /// Signed in: the app, or what the session owes the deployment first.
     Home {
-        home: Entity<Home>,
-        /// Holds the listener that reports the session's end, however it ends: signing out
-        /// here, or the deployment refusing the refresh token.
+        shown: Shown,
+        client: Client,
+        /// Holds the listener that reports each change to the session: its end, however it
+        /// ends (signing out here, or the deployment refusing the refresh token), and what it
+        /// owes the deployment.
         _session: net::Subscription,
-        _ended: Task<()>,
+        _changes: Task<()>,
     },
+}
+
+/// What a session shows (`AccountView`).
+enum Shown {
+    App(Entity<Home>),
+    /// A second factor the deployment requires, which comes first when both are owed.
+    Enrolling(Entity<Enrollment>),
+    /// A verified email address the deployment requires.
+    Verifying(Entity<Verification>),
+}
+
+/// Which of [`Shown`]'s screens a session shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owed {
+    Nothing,
+    SecondFactor,
+    VerifiedAddress,
+}
+
+impl Owed {
+    fn of(session: &net::Session) -> Owed {
+        if session.two_factor_enrollment_required {
+            Owed::SecondFactor
+        } else if session.email_verification_required {
+            Owed::VerifiedAddress
+        } else {
+            Owed::Nothing
+        }
+    }
+}
+
+impl Shown {
+    fn owed(&self) -> Owed {
+        match self {
+            Shown::App(_) => Owed::Nothing,
+            Shown::Enrolling(_) => Owed::SecondFactor,
+            Shown::Verifying(_) => Owed::VerifiedAddress,
+        }
+    }
 }
 
 impl Root {
@@ -211,6 +254,8 @@ impl Root {
             &signed_out,
             window,
             |root, _, SignedIn(client), window, cx| {
+                // A sign-in code's dialog may have signed in; nothing of signing in stays open.
+                window.close_all_dialogs(cx);
                 root.screen = Self::home(
                     root.io.clone(),
                     root.profile.storage.clone(),
@@ -230,7 +275,8 @@ impl Root {
 
     /// Opens `url`, a link the system handed the app (an `aspen://app/…` link opened while it
     /// runs, or the one it was launched with), and brings the window to the front: at once in
-    /// the deployment signed in to, or once one is.
+    /// the deployment signed in to or on the signed-out screens that take it, or once a
+    /// deployment is signed in to.
     pub fn open_link(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         window.activate_window();
         if self.links.len() == HELD_LINKS {
@@ -240,12 +286,30 @@ impl Root {
         self.open_links(window, cx);
     }
 
+    /// Opens the links held: in the app once it shows; while signed out, those the signed-out
+    /// screens take (a sign-in code, a registration link), the rest held until a session is.
     fn open_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Screen::Home { home, .. } = &self.screen else {
-            return;
-        };
-        for url in std::mem::take(&mut self.links) {
-            home.update(cx, |home, cx| home.open_app_link(&url, window, cx));
+        match &self.screen {
+            Screen::Home {
+                shown: Shown::App(home),
+                ..
+            } => {
+                for url in std::mem::take(&mut self.links) {
+                    home.update(cx, |home, cx| home.open_app_link(&url, window, cx));
+                }
+            }
+            Screen::SignedOut { signed_out, .. } => {
+                let signed_out = signed_out.clone();
+                self.links.retain(|url| {
+                    !signed_out.update(cx, |signed_out, cx| signed_out.open_link(url, window, cx))
+                });
+            }
+            Screen::AgeChecking { .. }
+            | Screen::AgeQuestion
+            | Screen::AgeRefused
+            | Screen::Opening { .. }
+            | Screen::Refused { .. }
+            | Screen::Home { .. } => {}
         }
     }
 
@@ -258,26 +322,81 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Screen {
-        let (ended, mut ends) = mpsc::unbounded();
+        let (changed, mut changes) = mpsc::unbounded();
         let session = client.subscribe(Rc::new(move |session| {
-            if session.is_none() {
-                let _ = ended.unbounded_send(());
-            }
+            let _ = changed.unbounded_send(session.as_ref().map(|session| Owed::of(session)));
         }));
-        let ended = cx.spawn_in(window, async move |root, cx| {
-            if ends.next().await.is_some() {
-                let _ = root.update_in(cx, |root, window, cx| {
-                    let saved = root.saved.clone().expect("Home follows opening");
-                    root.screen = Self::signed_out(&saved, window, cx);
+        let changes = cx.spawn_in(window, async move |root, cx| {
+            while let Some(first) = changes.next().await {
+                // Only the latest of what was told since the window last ran matters.
+                let mut latest = first;
+                while let Ok(next) = changes.try_recv() {
+                    latest = next;
+                }
+                let followed = root.update_in(cx, |root, window, cx| {
+                    root.follow_session(latest, window, cx);
                     cx.notify();
                 });
+                if followed.is_err() || latest.is_none() {
+                    break;
+                }
             }
         });
+        let owed = client.session().as_ref().map_or(Owed::Nothing, Owed::of);
+        let shown = Self::signed_in(owed, &io, &storage, &client, window, cx);
         Screen::Home {
-            home: cx.new(|cx| Home::new(io, storage, client, window, cx)),
+            shown,
+            client,
             _session: session,
-            _ended: ended,
+            _changes: changes,
         }
+    }
+
+    /// The screen for a session owing `owed`. The app is made afresh each time a gate lifts, as
+    /// nothing of it ran while the session could do nothing else.
+    fn signed_in(
+        owed: Owed,
+        io: &Io,
+        storage: &Rc<dyn Storage>,
+        client: &Client,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Shown {
+        let (io, client) = (io.clone(), client.clone());
+        match owed {
+            Owed::Nothing => {
+                let storage = storage.clone();
+                Shown::App(cx.new(|cx| Home::new(io, storage, client, window, cx)))
+            }
+            Owed::SecondFactor => {
+                Shown::Enrolling(cx.new(|cx| Enrollment::new(client, io, window, cx)))
+            }
+            Owed::VerifiedAddress => {
+                Shown::Verifying(cx.new(|cx| Verification::new(client, io, window, cx)))
+            }
+        }
+    }
+
+    /// Follows a change to the signed-in session: signed out when it ended, else the screen for
+    /// what it owes now.
+    fn follow_session(&mut self, owed: Option<Owed>, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Home { shown, client, .. } = &self.screen else {
+            return;
+        };
+        let Some(owed) = owed else {
+            let saved = self.saved.clone().expect("Home follows opening");
+            self.screen = Self::signed_out(&saved, window, cx);
+            return;
+        };
+        if shown.owed() == owed {
+            return;
+        }
+        let client = client.clone();
+        let next = Self::signed_in(owed, &self.io, &self.profile.storage, &client, window, cx);
+        if let Screen::Home { shown, .. } = &mut self.screen {
+            *shown = next;
+        }
+        self.open_links(window, cx);
     }
 
     fn refused(&self, unreadable: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -347,7 +466,10 @@ impl Render for Root {
         // Titled after where the reader is, no more closely than a community, as the TypeScript
         // client titles its page (`documentTitle.ts`).
         let page = match &self.screen {
-            Screen::Home { home, .. } => Some(home.read(cx).sidebar_title()),
+            Screen::Home {
+                shown: Shown::App(home),
+                ..
+            } => Some(home.read(cx).sidebar_title()),
             _ => None,
         }
         .filter(|page| !page.is_empty());
@@ -359,7 +481,13 @@ impl Render for Root {
             window.set_window_title(&title);
             self.title = title;
         }
-        let home = matches!(self.screen, Screen::Home { .. });
+        let home = matches!(
+            self.screen,
+            Screen::Home {
+                shown: Shown::App(_),
+                ..
+            }
+        );
         let content = match &self.screen {
             Screen::AgeChecking { .. } => div().into_any_element(),
             Screen::AgeQuestion => age_gate::question(
@@ -381,7 +509,11 @@ impl Render for Root {
                 .into_any_element(),
             Screen::Refused { unreadable } => self.refused(*unreadable, cx),
             Screen::SignedOut { signed_out, .. } => signed_out.clone().into_any_element(),
-            Screen::Home { home, .. } => home.clone().into_any_element(),
+            Screen::Home { shown, .. } => match shown {
+                Shown::App(home) => home.clone().into_any_element(),
+                Shown::Enrolling(enrollment) => enrollment.clone().into_any_element(),
+                Shown::Verifying(verification) => verification.clone().into_any_element(),
+            },
         };
         // Home marks its own main region, the conversation, beside its sidebars; every other
         // screen is the main region whole.

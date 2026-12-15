@@ -159,6 +159,28 @@ pub struct PluginEvent {
 
 pub type PluginEventListener = Rc<dyn Fn(&PluginEvent)>;
 
+/// Told the topics of each change to the store, as [`SyncListener::changed`] is, while the store
+/// is being written: it may not update a view there and then.
+pub type ChangeListener = Rc<dyn Fn(&[Topic])>;
+
+/// Stops a change listener being called when dropped.
+#[must_use = "the listener is unregistered when this is dropped"]
+pub struct ChangeSubscription {
+    sync: Weak<Inner>,
+    id: u64,
+}
+
+impl Drop for ChangeSubscription {
+    fn drop(&mut self) {
+        if let Some(inner) = self.sync.upgrade() {
+            inner
+                .change_listeners
+                .borrow_mut()
+                .retain(|(id, _)| *id != self.id);
+        }
+    }
+}
+
 /// What the stream says that the user's own call acts on, of which the store keeps nothing for
 /// it ([`Sync::on_call_event`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +226,8 @@ struct Inner {
     listener: RefCell<Option<Rc<dyn SyncListener>>>,
     plugin_listeners: RefCell<Vec<(u64, PluginEventListener)>>,
     next_plugin_listener: Cell<u64>,
+    change_listeners: RefCell<Vec<(u64, ChangeListener)>>,
+    next_change_listener: Cell<u64>,
     call_listener: RefCell<Option<CallEventListener>>,
     state: RefCell<State>,
     /// The session's uploads, which outlast a resync but not `stop`.
@@ -402,6 +426,8 @@ impl Sync {
                 listener: RefCell::new(None),
                 plugin_listeners: RefCell::default(),
                 next_plugin_listener: Cell::new(0),
+                change_listeners: RefCell::default(),
+                next_change_listener: Cell::new(0),
                 call_listener: RefCell::new(None),
                 state: RefCell::new(State::default()),
                 uploads: RefCell::default(),
@@ -416,6 +442,19 @@ impl Sync {
         self.0.next_plugin_listener.set(id + 1);
         self.0.plugin_listeners.borrow_mut().push((id, listener));
         PluginEventSubscription {
+            sync: Rc::downgrade(&self.0),
+            id,
+        }
+    }
+
+    /// Calls `listener` with the topics of each change to the store, until the subscription
+    /// drops, beside the one [`Sync::listen`] names: for a view that follows a little of the
+    /// store from outside the home, such as a dialog.
+    pub fn on_change(&self, listener: ChangeListener) -> ChangeSubscription {
+        let id = self.0.next_change_listener.get();
+        self.0.next_change_listener.set(id + 1);
+        self.0.change_listeners.borrow_mut().push((id, listener));
+        ChangeSubscription {
             sync: Rc::downgrade(&self.0),
             id,
         }
@@ -574,6 +613,16 @@ impl Sync {
         let listener = self.0.listener.borrow().clone();
         if let Some(listener) = listener {
             listener.changed(&topics);
+        }
+        let watching: Vec<ChangeListener> = self
+            .0
+            .change_listeners
+            .borrow()
+            .iter()
+            .map(|(_, listener)| listener.clone())
+            .collect();
+        for listener in watching {
+            listener(&topics);
         }
         result
     }

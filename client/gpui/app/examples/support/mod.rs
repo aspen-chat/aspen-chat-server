@@ -22,7 +22,7 @@ use std::rc::Rc;
 pub const PASSWORD: &str = "correct horse battery staple";
 
 /// A client of the deployment at `origin`, keeping its session in memory.
-fn client(io: &Io, origin: &str) -> Client {
+pub fn client(io: &Io, origin: &str) -> Client {
     Client::new(ClientOptions {
         base_url: origin.into(),
         loopback_plain_text: true,

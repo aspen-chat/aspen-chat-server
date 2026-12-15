@@ -260,14 +260,13 @@ impl Client {
                 status: _,
                 two_factor_enrollment_required,
                 user_id,
-            } => LoginOutcome::SignedIn(self.adopt(Session {
+            } => LoginOutcome::SignedIn(self.adopt(Session::issued(
                 user_id,
                 refresh_token,
                 session_token,
-                session_token_expires: session_token_expires.to_rfc3339(),
+                session_token_expires,
                 two_factor_enrollment_required,
-                email_verification_required: false,
-            })),
+            ))),
             LoginResult::Variant1 {
                 methods,
                 status: _,
@@ -293,14 +292,13 @@ impl Client {
                 },
             ))
             .await?;
-        Ok(self.adopt(Session {
-            user_id: signed_in.user_id,
-            refresh_token: signed_in.refresh_token,
-            session_token: signed_in.session_token,
-            session_token_expires: signed_in.session_token_expires.to_rfc3339(),
-            two_factor_enrollment_required: signed_in.two_factor_enrollment_required,
-            email_verification_required: false,
-        }))
+        Ok(self.adopt(Session::issued(
+            signed_in.user_id,
+            signed_in.refresh_token,
+            signed_in.session_token,
+            signed_in.session_token_expires,
+            signed_in.two_factor_enrollment_required,
+        )))
     }
 
     /// Stores the credentials of a completed sign-in, however it was made.

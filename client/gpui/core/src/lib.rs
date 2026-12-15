@@ -7,6 +7,7 @@ pub mod channel_list;
 pub mod community_settings;
 pub mod composer;
 pub mod crop;
+pub mod device_link;
 pub mod dms;
 pub mod emoji;
 pub mod groups;

@@ -26,6 +26,8 @@ rustls-platform-verifier = "0.7.1"
 serde_json = "1"
 tokio = { version = "1.44.2", features = ["rt-multi-thread", "time", "net", "fs", "io-util"] }
 tokio-tungstenite = { version = "0.28.0", features = ["rustls-tls-native-roots"] }
+# Reads what the browser asks of the loopback listener a hand-off returns to.
+url = "2"
 voice_client.workspace = true
 
 [target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
@@ -65,6 +67,7 @@ web-sys = { version = "0.3", features = [
     "Headers",
     "Location",
     "MessageEvent",
+    "Navigator",
     "ReadableStream",
     "ReadableStreamDefaultReader",
     "Request",

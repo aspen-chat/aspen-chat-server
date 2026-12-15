@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { thisDeviceName } from "./deviceName";
+import vectors from "../../../../../../spec/device_name_vectors.json";
+import { browserOf, systemOf, thisDeviceName } from "./deviceName";
 
 const join = (app: string, system: string | null) =>
   system === null ? app : `${app} on ${system}`;
+
+describe("spec/device_name_vectors.json", () => {
+  it.each(vectors.cases)("reads $userAgent", ({ userAgent, system, browser }) => {
+    expect(systemOf(userAgent)).toBe(system);
+    expect(browserOf(userAgent)).toBe(browser);
+  });
+});
 
 describe("thisDeviceName", () => {
   it("names the browser and system on the web", () => {

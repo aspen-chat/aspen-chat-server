@@ -10,7 +10,8 @@
 //!   to compile here;
 //! - every enum typify writes for a string schema reads a value it does not know as
 //!   `Unrecognized`, as `aspen_wire`'s `#[open]` enums do in this client (`unknown_values`), and a
-//!   test made here from both schema documents holds every string enum they name to it.
+//!   test made here from both schema documents holds every string enum they name to it; only the
+//!   one-valued fields telling an untagged enum's variants apart stay closed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -203,7 +204,13 @@ fn generate_types(
 /// variant `aspen_wire`'s `#[open]` gives its own, and takes its `Display` away, as
 /// `wire_name_traits!` has none in this client: an unrecognized value has no name, so the client
 /// shows each value in words of its own and cannot show one by its wire name by mistake.
+///
+/// A one-valued enum that tells apart the variants of an untagged enum (a `oneOf` whose options
+/// each hold a `const`, such as `DeviceLinkClaim`'s `status`) stays closed: serde tries an
+/// untagged enum's variants in order and takes the first that reads, so an open discriminator
+/// would let the first variant read every answer.
 fn open_string_enums(file: &mut syn::File) {
+    let discriminators = untagged_field_types(file);
     let mut opened = BTreeSet::new();
     for item in &mut file.items {
         let syn::Item::Enum(item) = item else {
@@ -214,6 +221,7 @@ fn open_string_enums(file: &mut syn::File) {
                 .variants
                 .iter()
                 .all(|variant| matches!(variant.fields, syn::Fields::Unit))
+            || (item.variants.len() == 1 && discriminators.contains(&item.ident))
         {
             continue;
         }
@@ -245,6 +253,37 @@ fn open_string_enums(file: &mut syn::File) {
         );
         !(displays && of_opened)
     });
+}
+
+/// The types of the fields of every `#[serde(untagged)]` enum's variants.
+fn untagged_field_types(file: &syn::File) -> BTreeSet<syn::Ident> {
+    let mut types = BTreeSet::new();
+    for item in &file.items {
+        let syn::Item::Enum(item) = item else {
+            continue;
+        };
+        let untagged = item.attrs.iter().any(|attribute| {
+            let mut untagged = false;
+            if attribute.path().is_ident("serde") {
+                let _ = attribute.parse_nested_meta(|meta| {
+                    untagged |= meta.path.is_ident("untagged");
+                    Ok(())
+                });
+            }
+            untagged
+        });
+        if !untagged {
+            continue;
+        }
+        for field in item.variants.iter().flat_map(|variant| &variant.fields) {
+            if let syn::Type::Path(path) = &field.ty
+                && let Some(ident) = path.path.get_ident()
+            {
+                types.insert(ident.clone());
+            }
+        }
+    }
+    types
 }
 
 /// Whether a schema is a string enum: `enum` of strings, or a `oneOf` of such and of `const`

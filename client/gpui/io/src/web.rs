@@ -606,3 +606,11 @@ impl Stream for Frames {
         Pin::new(&mut self.frames).poll_next(cx)
     }
 }
+
+/// The browser's `User-Agent`, which says which browser and system the page runs in; empty where
+/// the page has no window.
+pub fn user_agent() -> String {
+    web_sys::window()
+        .and_then(|window| window.navigator().user_agent().ok())
+        .unwrap_or_default()
+}

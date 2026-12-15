@@ -132,4 +132,27 @@ mod tests {
         assert_eq!(empty.user_communities.map(|list| list.len()), Some(0));
         assert_eq!(serde_json::to_string(&absent).unwrap(), "{}");
     }
+
+    /// An untagged enum's variants are told apart by their one-valued fields, so each answer
+    /// reads as its own variant rather than the first, and a status no variant names is refused.
+    #[test]
+    fn an_untagged_answer_reads_as_its_own_variant() {
+        let read = |text: &str| serde_json::from_str::<crate::DeviceLinkClaim>(text);
+        assert!(matches!(
+            read(r#"{"status":"waiting"}"#),
+            Ok(crate::DeviceLinkClaim::Variant0 { .. })
+        ));
+        assert!(matches!(
+            read(r#"{"status":"scanned","deviceName":"Phone"}"#),
+            Ok(crate::DeviceLinkClaim::Variant1 { .. })
+        ));
+        assert!(matches!(
+            read(
+                r#"{"status":"confirmAccount","userId":"0193b3a0-0000-7000-8000-000000000001",
+                    "userName":"kate","displayName":null,"icon":null}"#
+            ),
+            Ok(crate::DeviceLinkClaim::Variant2 { .. })
+        ));
+        assert!(read(r#"{"status":"aStatusNoDeploymentSends"}"#).is_err());
+    }
 }

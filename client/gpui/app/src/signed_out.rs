@@ -1,25 +1,59 @@
 //! The screens shown while no one is signed in: choosing the deployment where the app has none of
 //! its own, then its welcome above the sign-in form, ending with the notice that Aspen is not for
-//! minors and the deployment's Privacy Policy and Terms of Use. The TypeScript client's
-//! `ServerGate` (`App.tsx`), `SignedOut` (`RootLayout.tsx`), and `InsecurePage`;
+//! minors and the deployment's Privacy Policy and Terms of Use. Below the welcome is one form at a
+//! time: signing in, creating an account, resetting a password, the account an identity
+//! provider's first sign-in offers, or a sign-in code opened as a link. The TypeScript client's
+//! `ServerGate` (`App.tsx`), `SignedOut` (`RootLayout.tsx`), `AuthForms`, and `InsecurePage`;
 //! `client/docs/architecture/sign-in.md` describes them.
 
-use crate::saved::Saved;
+use crate::device_link::{Left, Taking, caution};
+use crate::new_account::{ProviderAccount, Register};
+use crate::password_reset::PasswordReset;
+use crate::saved::{LOOPBACK_PLAIN_TEXT, Saved};
 use crate::server_form::{ServerForm, ServerFormEvent};
-use crate::sign_in::{SignIn, SignedIn};
+use crate::sign_in::SignIn;
 use crate::spoken::said;
 use crate::welcome::{ChangeServer, Welcome, aspen_icon, icon_size};
+use aspen_client_api::AccountOffer;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::host_of;
+use aspen_client_core::net::{self, Client, PendingAccount, host_of};
+use aspen_client_core::route::{app_link, aspen_link, home_host};
 use aspen_client_core::signed_out::StartingServer;
+use aspen_client_markup::links::AspenLink;
+use futures::StreamExt as _;
+use futures::channel::mpsc;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
+use std::rc::Rc;
+
+/// Told once a session is stored, however it was made: a password, a passkey, an identity
+/// provider, another device, or a new account.
+pub struct SignedIn(pub Client);
+
+/// Where a signed-out form sends its person next.
+pub enum Go {
+    /// Back to signing in, saying what was done, or why it was left.
+    SignIn {
+        notice: Option<String>,
+        error: Option<String>,
+    },
+    Register,
+    ResetPassword,
+    /// The account an identity provider's first sign-in offers to make.
+    ProviderAccount {
+        offer: AccountOffer,
+        account: PendingAccount,
+    },
+}
 
 pub struct SignedOut {
     saved: Saved,
     /// The deployment chosen, once one is.
     server: Option<String>,
+    /// A sign-in code opened as a link before any deployment was chosen, opened once the
+    /// deployment it names is.
+    held_link: Option<(String, String)>,
     view: View,
 }
 
@@ -31,9 +65,32 @@ enum View {
         _form: Subscription,
     },
     Server {
+        client: Client,
         welcome: Entity<Welcome>,
-        sign_in: Entity<SignIn>,
-        _subscriptions: [Subscription; 2],
+        form: Form,
+        _welcome: Subscription,
+        /// Follows the form's [`Go`], or its leaving.
+        _form: Option<Subscription>,
+        /// Holds the listener told when a session is stored.
+        _session: net::Subscription,
+        _signing_in: Task<()>,
+    },
+}
+
+/// The form below a deployment's welcome.
+enum Form {
+    SignIn(Entity<SignIn>),
+    Register(Entity<Register>),
+    ResetPassword(Entity<PasswordReset>),
+    ProviderAccount(Entity<ProviderAccount>),
+    /// A sign-in code opened as a link, which replaces the forms until its person leaves it.
+    DeviceLink(Entity<Taking>),
+    /// A sign-in code naming another deployment: moving there waits for the person to agree,
+    /// shown its host, since anyone can make a code naming any server. Nothing is sent to that
+    /// server before.
+    Switch {
+        server: String,
+        id: String,
     },
 }
 
@@ -44,6 +101,7 @@ impl SignedOut {
         let mut signed_out = SignedOut {
             saved,
             server: None,
+            held_link: None,
             view: View::Insecure(String::new()),
         };
         match signed_out.saved.starting_server() {
@@ -63,6 +121,11 @@ impl SignedOut {
                 ServerFormEvent::Chosen(origin) => {
                     signed_out.saved.remember_server(origin);
                     signed_out.show_server(origin.clone(), window, cx);
+                    if let Some((server, id)) = signed_out.held_link.take()
+                        && server == *origin
+                    {
+                        signed_out.take_link(server, id, window, cx);
+                    }
                 }
                 ServerFormEvent::Cancelled => {
                     let origin = signed_out
@@ -85,7 +148,6 @@ impl SignedOut {
         let offers_change = !self.saved.server_is_fixed();
         let saved = self.saved.clone();
         let welcome = cx.new(|cx| Welcome::new(saved, client.clone(), offers_change, cx));
-        let sign_in = cx.new(|cx| SignIn::new(client, window, cx));
         let changing = cx.subscribe_in(
             &welcome,
             window,
@@ -94,15 +156,232 @@ impl SignedOut {
                 cx.notify();
             },
         );
-        let signed_in = cx.subscribe(&sign_in, |_, _, SignedIn(client), cx| {
-            cx.emit(SignedIn(client.clone()));
+        let (stored, mut storing) = mpsc::unbounded();
+        let session = client.subscribe(Rc::new(move |session| {
+            if session.is_some() {
+                let _ = stored.unbounded_send(());
+            }
+        }));
+        let signed_in = client.clone();
+        let signing_in = cx.spawn(async move |signed_out, cx| {
+            if storing.next().await.is_some() {
+                let _ = signed_out.update(cx, |_, cx| cx.emit(SignedIn(signed_in)));
+            }
         });
+        let (form, subscription) = self.sign_in_form(&client, None, None, window, cx);
         self.server = Some(origin);
         self.view = View::Server {
+            client,
             welcome,
-            sign_in,
-            _subscriptions: [changing, signed_in],
+            form,
+            _welcome: changing,
+            _form: Some(subscription),
+            _session: session,
+            _signing_in: signing_in,
         };
+    }
+
+    fn sign_in_form(
+        &mut self,
+        client: &Client,
+        notice: Option<String>,
+        error: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Form, Subscription) {
+        let io = self.saved.io.clone();
+        let client = client.clone();
+        let form = cx.new(|cx| SignIn::new(client, io, notice, error, window, cx));
+        let subscription = self.follow(&form, window, cx);
+        (Form::SignIn(form), subscription)
+    }
+
+    /// Moves to the form `go` names when `form` says to.
+    fn follow<T: EventEmitter<Go>>(
+        &mut self,
+        form: &Entity<T>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(form, window, |signed_out, _, go: &Go, window, cx| {
+            signed_out.go(go, window, cx);
+            cx.notify();
+        })
+    }
+
+    fn go(&mut self, go: &Go, window: &mut Window, cx: &mut Context<Self>) {
+        let View::Server { client, .. } = &self.view else {
+            return;
+        };
+        let client = client.clone();
+        let (form, subscription) = match go {
+            Go::SignIn { notice, error } => {
+                self.sign_in_form(&client, notice.clone(), error.clone(), window, cx)
+            }
+            Go::Register => {
+                let form = cx.new(|cx| Register::new(client, None, window, cx));
+                let subscription = self.follow(&form, window, cx);
+                (Form::Register(form), subscription)
+            }
+            Go::ResetPassword => {
+                let form = cx.new(|cx| PasswordReset::new(client, window, cx));
+                let subscription = self.follow(&form, window, cx);
+                (Form::ResetPassword(form), subscription)
+            }
+            Go::ProviderAccount { offer, account } => {
+                let (offer, account) = (offer.clone(), account.clone());
+                let form = cx.new(|cx| ProviderAccount::new(client, offer, account, window, cx));
+                let subscription = self.follow(&form, window, cx);
+                (Form::ProviderAccount(form), subscription)
+            }
+        };
+        self.show_form(form, Some(subscription));
+    }
+
+    fn show_form(&mut self, shown: Form, subscription: Option<Subscription>) {
+        if let View::Server { form, _form, .. } = &mut self.view {
+            *form = shown;
+            *_form = subscription;
+        }
+    }
+
+    /// Opens `url`, a link the system handed the app, where it opens while no one is signed in:
+    /// a sign-in code, and a registration link for the deployment chosen, whose create-account
+    /// form it fills in. `false` for a link that waits for a session.
+    pub fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let homes: Vec<String> = self
+            .server
+            .as_deref()
+            .and_then(home_host)
+            .into_iter()
+            .collect();
+        let Some(link) = app_link(url).and_then(|url| aspen_link(url, &homes, LOOPBACK_PLAIN_TEXT))
+        else {
+            return false;
+        };
+        match link {
+            AspenLink::DeviceLink { server, id } => {
+                match &self.view {
+                    View::Insecure(_) => return false,
+                    View::Choosing { form, .. } => {
+                        form.update(cx, |form, cx| form.offer(server.clone(), window, cx));
+                        self.held_link = Some((server, id));
+                    }
+                    View::Server { client, .. }
+                        if client.base_url() != server && !self.saved.server_is_fixed() =>
+                    {
+                        self.show_form(Form::Switch { server, id }, None);
+                    }
+                    View::Server { .. } => self.take_link(server, id, window, cx),
+                }
+                cx.notify();
+                true
+            }
+            AspenLink::Registration { code, domain } => {
+                if domain.is_some_and(|domain| !homes.contains(&domain)) {
+                    return false;
+                }
+                let View::Server { client, .. } = &self.view else {
+                    return false;
+                };
+                let client = client.clone();
+                let form = cx.new(|cx| Register::new(client, Some(code), window, cx));
+                let subscription = self.follow(&form, window, cx);
+                self.show_form(Form::Register(form), Some(subscription));
+                cx.notify();
+                true
+            }
+            AspenLink::Invite { .. } | AspenLink::Channel { .. } | AspenLink::Dm { .. } => false,
+        }
+    }
+
+    /// Shows the sign-in code `id` of `server` in place of the forms.
+    fn take_link(
+        &mut self,
+        server: String,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let View::Server { client, .. } = &self.view else {
+            return;
+        };
+        let (client, io) = (client.clone(), self.saved.io.clone());
+        let taking = cx.new(|cx| Taking::new(client, io, server, id, None, false, window, cx));
+        let subscription = cx.subscribe_in(&taking, window, |signed_out, _, Left, window, cx| {
+            signed_out.go(
+                &Go::SignIn {
+                    notice: None,
+                    error: None,
+                },
+                window,
+                cx,
+            );
+            cx.notify();
+        });
+        self.show_form(Form::DeviceLink(taking), Some(subscription));
+    }
+
+    /// Moves to `server`, which a sign-in code named, and shows the code there.
+    fn switch(&mut self, server: String, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.saved.remember_server(&server);
+        self.show_server(server.clone(), window, cx);
+        self.take_link(server, id, window, cx);
+        cx.notify();
+    }
+
+    fn switch_prompt(&self, server: &str, id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let here = self.server.as_deref().map(host_of).unwrap_or_default();
+        let host = host_of(server);
+        let (server, id) = (server.to_owned(), id.to_owned());
+        v_flex()
+            .w_full()
+            .max_w(rems(24.))
+            .gap_4()
+            .child(
+                said(
+                    "device-link-switch-prompt",
+                    tr::device_link::switch_server_prompt(&host, here),
+                )
+                .font_weight(FontWeight::MEDIUM)
+                .test_support(),
+            )
+            .child(caution(
+                "device-link-switch-warning",
+                tr::device_link::switch_server_warning(),
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .justify_end()
+                    .child(
+                        Button::new("device-link-switch-back")
+                            .outline()
+                            .label(tr::device_link::back())
+                            .on_click(cx.listener(|signed_out, _, window, cx| {
+                                signed_out.go(
+                                    &Go::SignIn {
+                                        notice: None,
+                                        error: None,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("device-link-switch")
+                            .primary()
+                            .label(tr::device_link::switch_server(host))
+                            .on_click(cx.listener(move |signed_out, _, window, cx| {
+                                signed_out.switch(server.clone(), id.clone(), window, cx)
+                            })),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// The deployment's Privacy Policy and Terms of Use, offered whether or not it has published
@@ -182,15 +461,29 @@ impl Render for SignedOut {
         let (content, footer) = match &self.view {
             View::Insecure(origin) => (Self::insecure(origin, window, cx), None),
             View::Choosing { form, .. } => (form.clone().into_any_element(), None),
-            View::Server {
-                welcome, sign_in, ..
-            } => (
+            View::Server { welcome, form, .. } => (
                 v_flex()
                     .w_full()
                     .gap_4()
                     .items_center()
                     .child(welcome.clone())
-                    .child(sign_in.clone())
+                    .child(match form {
+                        Form::SignIn(form) => form.clone().into_any_element(),
+                        Form::Register(form) => form.clone().into_any_element(),
+                        Form::ResetPassword(form) => form.clone().into_any_element(),
+                        Form::ProviderAccount(form) => form.clone().into_any_element(),
+                        Form::DeviceLink(taking) => v_flex()
+                            .w_full()
+                            .max_w(rems(24.))
+                            .gap_4()
+                            .child(crate::sign_in::title(
+                                "device-link-heading",
+                                tr::device_link::screen_heading(),
+                            ))
+                            .child(taking.clone())
+                            .into_any_element(),
+                        Form::Switch { server, id } => self.switch_prompt(server, id, cx),
+                    })
                     .into_any_element(),
                 self.server.as_deref().map(|origin| {
                     v_flex()

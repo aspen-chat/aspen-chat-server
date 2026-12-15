@@ -13,6 +13,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::route::{Destination, app_link, aspen_link, aspen_link_destination};
 use aspen_client_core::store::Missing;
 use aspen_client_core::sync::Status;
+use aspen_client_markup::links::AspenLink;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Channel;
 use aspen_wire::{ChannelId, MessageId};
@@ -232,9 +233,12 @@ impl Home {
         if let Some(destination) = aspen_link_destination(&link, &homes) {
             return self.go(destination, window, cx);
         }
+        if let AspenLink::DeviceLink { server, id } = link {
+            let client = self.sync.client().clone();
+            return crate::device_link::open_link(&client, &self.io, server, id, window, cx);
+        }
         match aspen_link_page(&link) {
             Some(page) => cx.open_url(&page),
-            // A sign-in code: approving one is not offered in this client.
             None => log::info!("not opening a link this client has no screen for"),
         }
     }

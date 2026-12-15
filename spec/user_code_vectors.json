@@ -1,0 +1,23 @@
+{
+  "description": "A sign-in code's user code as each client reads what was typed before sending it (the TypeScript client's normalizeUserCode in src/features/auth/userCode.ts, the GPUI client's aspen_client_core::device_link::normalize_user_code): in compatibility form (NFKC), white space and hyphens dropped, ASCII letters in capitals, and then eight letters of RFC 8628's base-20 alphabet (the server's device_link::CODE_ALPHABET) or nothing, `null`, since the server counts every code it is sent that matches nothing against the person typing.",
+  "cases": [
+    { "typed": "bcdf-ghjk", "code": "BCDFGHJK" },
+    { "typed": " BcDf GhJk\n", "code": "BCDFGHJK" },
+    { "typed": "B-C-D-F-G-H-J-K", "code": "BCDFGHJK" },
+    { "typed": "ＢCDF－GHJK", "code": "BCDFGHJK" },
+    { "typed": "ｂｃｄｆ　ｇｈｊｋ", "code": "BCDFGHJK" },
+    { "typed": "BCDF GHJK", "code": "BCDFGHJK" },
+    { "typed": "BCDF\tGHJK\r\n", "code": "BCDFGHJK" },
+    { "typed": "﻿BCDFGHJK", "code": "BCDFGHJK" },
+    { "typed": "zxwv-tsrq", "code": "ZXWVTSRQ" },
+    { "typed": "BCDF-GHJ", "code": null },
+    { "typed": "BCDF-GHJKL", "code": null },
+    { "typed": "ABCD-FGHJ", "code": null },
+    { "typed": "YBCD-FGHJ", "code": null },
+    { "typed": "0BCD-FGHJ", "code": null },
+    { "typed": "ΒCDF-GHJK", "code": null },
+    { "typed": "BCDF–GHJK", "code": null },
+    { "typed": "BCDF_GHJK", "code": null },
+    { "typed": "", "code": null }
+  ]
+}

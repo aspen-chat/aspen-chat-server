@@ -7,15 +7,22 @@
 //! through `Rc`. A shell gives the I/O: a native shell sends requests on a runtime of its own
 //! and hands each answer back, and the web build sends them with the browser's `fetch`.
 
+mod auth;
 mod client;
 mod clock;
 mod device;
+mod handoff;
 mod problem;
+mod security;
 mod session;
 mod storage;
 pub mod stream;
 mod vault;
 
+pub use auth::{
+    DeviceLinkClaimed, DeviceLinkTaken, NewAccount, PasskeyOutcome, PasskeyRequest, PendingAccount,
+    ProviderOutcome, options_fit, takes,
+};
 pub use client::{
     Client, ClientOptions, LoginOutcome, PluginAnswer, PluginRouteCall, RATE_LIMIT_RETRY_MAX,
     SessionListener, Subscription,
@@ -27,7 +34,12 @@ pub use device::{
     DEVICE_HEADER, DeviceCredentialStore, MAX_PUZZLE_BITS, MemoryDeviceCredentialStore,
     PUZZLE_TIME_LIMIT, PuzzleRefusal, PuzzleSolver, RENEWAL_HEADER, SlicedSolver,
 };
+pub use handoff::{
+    HANDOFF_TIMEOUT, HandoffOutcome, HandoffReturn, Listening, Loopback, OpenBrowser, RETURN_PATH,
+    handoff_page_url, parse_handoff_return, pkce_challenge, pkce_pair, rp_id_fits,
+};
 pub use problem::{Code, Error, Problem, failure_text};
+pub use security::me;
 pub use session::{MemorySessionStore, Session, SessionStore};
 pub use storage::{
     MemoryStorage, SERVER_URL_KEY, Storage, StorageClockOffsetStore, StorageDeviceCredentialStore,
