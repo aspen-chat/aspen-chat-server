@@ -43,6 +43,11 @@ the other's files or both run the same vectors.
   the document changes. `pnpm codegen:regen` in `client/` writes the document afresh, so after a
   server change the GPUI client fails to compile where the server's API no longer fits it, as the
   TypeScript client does.
+- **Merge patches.** A `PATCH` body the server writes with `#[merge_patch]` (`aspen_wire`'s own
+  update requests already do) says an absent field is unchanged and `null` clears it, which typify's
+  `Option<T>` cannot tell apart. `api`'s build script makes each field of such a body that is
+  optional and admits `null` an `Option<Option<T>>`, as `message_gen` does: `None` is left out and
+  `Some(None)` is written as `null`.
 - **Values a newer deployment adds.** A deployment may add a value to any string enum (the API
   changes only by addition), and the TypeScript client, which holds them as strings, takes one it
   does not know in its stride. So this client builds `aspen_wire` with `unknown_values` (in the
