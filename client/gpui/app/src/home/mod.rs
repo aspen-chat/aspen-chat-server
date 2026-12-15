@@ -241,9 +241,10 @@ impl Home {
         if let Some(thread) = &self.thread {
             thread.update(cx, |thread, cx| thread.changed(&topics, window, cx));
         }
-        // A volume, a mute for this user, or a block may have changed.
+        // A volume, a device chosen, a mute for this user, or a block may have changed.
         #[cfg(calls)]
-        self.calls.update(cx, |calls, _| calls.volumes_changed());
+        self.calls
+            .update(cx, |calls, cx| calls.preferences_changed(cx));
         cx.notify();
     }
 

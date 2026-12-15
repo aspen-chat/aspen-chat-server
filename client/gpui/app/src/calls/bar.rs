@@ -5,6 +5,7 @@
 //! them only listen. Under the buttons, a mute or deafen the voice server refused, and why the
 //! camera or the screen is not sent, each until it is dismissed.
 
+use super::devices::{self, Kind};
 use super::live::{Calls, CameraFailure, ShareFailure};
 use crate::icons::Icon;
 use crate::theme::ActiveTokens as _;
@@ -127,7 +128,7 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
             .border_t_1()
             .border_color(tokens.line)
             .child(place)
-            .child(controls(calls, cx))
+            .child(controls(calls, sync, cx))
             .children(refused.map(|refusal| {
                 let text = match refusal.retry_after_seconds {
                     Some(wait) => tr::voice::state_refused_wait(i18n::seconds(wait)),
@@ -176,14 +177,17 @@ fn problem(
         .into_any_element()
 }
 
-/// Mute, deafen, the camera, share, and leave, each an equal share of the row.
-fn controls(calls: &Entity<Calls>, cx: &App) -> AnyElement {
+/// Mute, deafen, the camera, share, and leave, each an equal share of the row; mute, deafen,
+/// and the camera each with an arrow at their end choosing their device (`devices::arrow`),
+/// mute's only while it is a button.
+fn controls(calls: &Entity<Calls>, sync: &Sync, cx: &App) -> AnyElement {
     let tokens = cx.tokens();
     let held = calls.read(cx);
     let state = held.state();
     let (muted, deafened) = (state.muted, state.deafened);
     let connected = state.status == CallStatus::Connected && held.unavailable().is_none();
     let listening_only = !state.grants.speak && state.status == CallStatus::Connected;
+    let mute_pressable = !state.server_muted && !listening_only;
     let mute: AnyElement = if state.server_muted {
         mark(
             Icon::MicrophoneSlash,
@@ -312,14 +316,29 @@ fn controls(calls: &Entity<Calls>, cx: &App) -> AnyElement {
             .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.leave(cx)))
             .into_any_element()
     };
+    let with_arrow = |control: AnyElement, kind: Option<Kind>| {
+        div()
+            .flex_1()
+            .relative()
+            .child(control)
+            .children(kind.map(|kind| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .flex()
+                    .items_center()
+                    .child(devices::arrow(kind, sync, calls))
+            }))
+    };
     h_flex()
         .gap_2()
-        .children(
-            [Some(mute), Some(deafen), camera, share, Some(leave)]
-                .into_iter()
-                .flatten()
-                .map(|control| div().flex_1().child(control)),
-        )
+        .child(with_arrow(mute, mute_pressable.then_some(Kind::Microphone)))
+        .child(with_arrow(deafen, Some(Kind::Speaker)))
+        .children(camera.map(|camera| with_arrow(camera, Some(Kind::Camera))))
+        .children(share.map(|share| with_arrow(share, None)))
+        .child(with_arrow(leave, None))
         .into_any_element()
 }
 

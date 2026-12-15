@@ -13,11 +13,14 @@ use super::engine::CallEngine;
 use super::video::Videos;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{
-    DeviceChoice, OUTPUT_VOLUME, VIDEO_INPUT, effective_user_volume,
+    AUDIO_INPUT, AUDIO_OUTPUT, DeviceChoice, INPUT_VOLUME, OUTPUT_VOLUME, VIDEO_INPUT,
+    effective_user_volume,
 };
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
-use aspen_client_webrtc::{Audio, CameraChoice, CameraError, ScreenChoice, ShareState};
+use aspen_client_webrtc::{
+    Audio, CameraChoice, CameraError, Device, ScreenChoice, ShareState, WebRtc,
+};
 use aspen_wire::{ChannelId, UserId};
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -63,6 +66,37 @@ pub struct CallScreen(pub ScreenChoice);
 
 impl Global for CallScreen {}
 
+/// The devices the system lists, as last asked (`Calls::list_devices`).
+#[derive(Clone, Debug, Default)]
+pub struct Devices {
+    pub microphones: Vec<Device>,
+    pub speakers: Vec<Device>,
+    pub cameras: Vec<Device>,
+}
+
+/// The device preferences as last given to WebRTC.
+#[derive(Clone, PartialEq)]
+struct Applied {
+    input: DeviceChoice,
+    output: DeviceChoice,
+    input_volume: f64,
+    camera: DeviceChoice,
+}
+
+/// The device of `devices` that `choice` means, by `DeviceChoice::resolve`; `None` for the
+/// system's default, a device that is gone, and a name that more than one device has, since
+/// a device known only by its name cannot be told from another of that name.
+pub fn chosen<'a>(choice: &DeviceChoice, devices: &'a [Device]) -> Option<&'a Device> {
+    let id = choice.resolve(
+        devices
+            .iter()
+            .map(|device| (device.id.as_str(), device.name.as_str())),
+    )?;
+    let mut matching = devices.iter().filter(|device| device.id == id);
+    let device = matching.next()?;
+    matching.next().is_none().then_some(device)
+}
+
 /// Why the camera is not sent, until dismissed or tried again (`CameraProblem` in the
 /// TypeScript client). A desktop asks no permission of its cameras, so none is denied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +122,11 @@ pub enum ShareFailure {
 pub struct Calls {
     sync: Sync,
     io: Io,
+    /// The account's WebRTC, made by the first join or the first listing of devices, and the
+    /// engine's from then on.
+    webrtc: Option<Arc<WebRtc>>,
+    devices: Devices,
+    applied: Option<Applied>,
     engine: Option<CallEngine>,
     state: CallState,
     /// What the call bar says in place of a call when the engine could not start (the log says
@@ -120,6 +159,9 @@ impl Calls {
         Calls {
             sync,
             io,
+            webrtc: None,
+            devices: Devices::default(),
+            applied: None,
             engine: None,
             state: CallState::default(),
             unavailable: None,
@@ -216,10 +258,103 @@ impl Calls {
         }
     }
 
-    /// Tells the engine of each person's volume again, after one of the volume preferences
-    /// changed.
-    pub fn volumes_changed(&mut self) {
+    /// Follows the preferences again, after one may have changed: each person's volume, and
+    /// the devices and input volume, each told to WebRTC only when it changed. A camera on
+    /// moves to the one chosen now.
+    pub fn preferences_changed(&mut self, cx: &mut Context<Self>) {
         self.apply_volumes();
+        if self.apply_devices() {
+            let camera = self
+                .engine
+                .as_ref()
+                .is_some_and(|engine| engine.camera().is_some());
+            if camera {
+                self.stop_camera(cx);
+                self.start_camera(cx);
+            }
+        }
+    }
+
+    /// The devices the system lists, as `list_devices` last read them.
+    pub fn devices(&self) -> &Devices {
+        &self.devices
+    }
+
+    /// Reads the system's devices again, as a list of them opens; nothing where WebRTC cannot
+    /// start.
+    pub fn list_devices(&mut self, cx: &mut Context<Self>) {
+        let webrtc = match self.webrtc(cx) {
+            Ok(webrtc) => webrtc,
+            Err(reason) => {
+                log::warn!("no devices are listed, as WebRTC could not start: {reason}");
+                return;
+            }
+        };
+        self.devices = Devices {
+            microphones: webrtc.devices(true),
+            speakers: webrtc.devices(false),
+            cameras: webrtc.cameras(),
+        };
+        cx.notify();
+    }
+
+    /// The account's WebRTC, made now if it is not yet, with the devices chosen.
+    fn webrtc(&mut self, cx: &mut Context<Self>) -> Result<Arc<WebRtc>, String> {
+        if let Some(webrtc) = &self.webrtc {
+            return Ok(webrtc.clone());
+        }
+        let audio = cx
+            .try_global::<CallAudio>()
+            .map_or(Audio::System, |audio| audio.0.clone());
+        let webrtc = WebRtc::new(audio)?;
+        self.webrtc = Some(webrtc.clone());
+        self.apply_devices();
+        Ok(webrtc)
+    }
+
+    /// Gives WebRTC the microphone, the speaker, and the input volume chosen, those that
+    /// changed since it was last given them; whether the camera chosen changed.
+    fn apply_devices(&mut self) -> bool {
+        let Some(webrtc) = &self.webrtc else {
+            return false;
+        };
+        let wanted = {
+            let preferences = self.sync.preferences();
+            Applied {
+                input: preferences.device(&AUDIO_INPUT),
+                output: preferences.device(&AUDIO_OUTPUT),
+                input_volume: preferences.device(&INPUT_VOLUME),
+                camera: preferences.device(&VIDEO_INPUT),
+            }
+        };
+        let before = self.applied.replace(wanted.clone());
+        if before.as_ref() == Some(&wanted) {
+            return false;
+        }
+        for (recording, choice, was) in [
+            (
+                true,
+                &wanted.input,
+                before.as_ref().map(|before| &before.input),
+            ),
+            (
+                false,
+                &wanted.output,
+                before.as_ref().map(|before| &before.output),
+            ),
+        ] {
+            if was != Some(choice) {
+                let devices = webrtc.devices(recording);
+                let index = chosen(choice, &devices).map(|device| device.index);
+                if !webrtc.use_device(recording, index) {
+                    log::warn!("the audio device module refused device {index:?}");
+                }
+            }
+        }
+        if before.as_ref().map(|before| before.input_volume) != Some(wanted.input_volume) {
+            webrtc.set_input_volume(wanted.input_volume);
+        }
+        before.is_some_and(|before| before.camera != wanted.camera)
     }
 
     /// The voice channel whose screen shows now, if any; video is watched while it is the
@@ -264,19 +399,9 @@ impl Calls {
         self.camera_failure = None;
         let choice = cx.try_global::<CallCamera>().map_or_else(
             || {
-                let chosen = self.sync.preferences().device(&VIDEO_INPUT);
+                let choice = self.sync.preferences().device(&VIDEO_INPUT);
                 let cameras = engine.webrtc().cameras();
-                let id = match chosen {
-                    DeviceChoice::Default => None,
-                    named @ DeviceChoice::Named { .. } => named
-                        .resolve(
-                            cameras
-                                .iter()
-                                .map(|camera| (camera.id.as_str(), camera.name.as_str())),
-                        )
-                        .map(str::to_owned),
-                };
-                CameraChoice::Device(id)
+                CameraChoice::Device(chosen(&choice, &cameras).map(|camera| camera.id.clone()))
             },
             |camera| camera.0.clone(),
         );
@@ -470,13 +595,11 @@ impl Calls {
 
     fn start(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let (snapshots, mut received) = mpsc::unbounded::<CallState>();
-        let audio = cx
-            .try_global::<CallAudio>()
-            .map_or(Audio::System, |audio| audio.0.clone());
-        let (engine, answering) = CallEngine::start(
+        let webrtc = self.webrtc(cx)?;
+        let (engine, answering) = CallEngine::start_with(
             &self.io,
             self.sync.client(),
-            audio,
+            webrtc,
             Arc::new(Forward(snapshots)),
         )?;
         self.engine = Some(engine);

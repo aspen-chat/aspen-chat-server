@@ -778,9 +778,12 @@ impl WebRtc {
         self.tracks.remove(&track.0);
     }
 
-    /// The microphones (`recording`) or the speakers the audio device module lists.
+    /// The microphones (`recording`) or the speakers the audio device module lists. PulseAudio's
+    /// module lists the system's default first, as index 0, which is left out here, since
+    /// choosing no device (`use_device` with `None`) is that; and it gives no device an id, so
+    /// each is known by its name, which two devices may share.
     pub fn devices(&self, recording: bool) -> Vec<Device> {
-        let mut devices = Vec::new();
+        let mut devices: Vec<Device> = Vec::new();
         // SAFETY: a live factory; `devices` is the `Vec<Device>` `awr_device` writes.
         unsafe {
             ffi::awr_factory_devices(
@@ -789,6 +792,12 @@ impl WebRtc {
                 (&raw mut devices).cast(),
             )
         };
+        devices.retain(|device| device.index != 0);
+        for device in &mut devices {
+            if device.id.is_empty() {
+                device.id.clone_from(&device.name);
+            }
+        }
         devices
     }
 

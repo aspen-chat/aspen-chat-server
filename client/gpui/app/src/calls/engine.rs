@@ -59,7 +59,17 @@ impl CallEngine {
         audio: Audio,
         observer: Arc<dyn CallObserver>,
     ) -> Result<(CallEngine, LocalBoxFuture<'static, ()>), String> {
-        let webrtc = WebRtc::new(audio)?;
+        CallEngine::start_with(io, client, WebRtc::new(audio)?, observer)
+    }
+
+    /// Starts an engine as `start` does, on a WebRTC made already, which the account's device
+    /// lists and choices use too.
+    pub fn start_with(
+        io: &Io,
+        client: &Client,
+        webrtc: Arc<WebRtc>,
+        observer: Arc<dyn CallObserver>,
+    ) -> Result<(CallEngine, LocalBoxFuture<'static, ()>), String> {
         let network = CallNetwork::new(io)?;
         let (credentials, answering) = CallCredentials::new(client.clone());
         let engine = Engine::start(

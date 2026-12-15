@@ -617,13 +617,13 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a
   circle (`core::crop`) whose square is cut and uploaded as a PNG of at most 512 pixels.
 - **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, in its
-  order: the account, notifications, the language, appearance (palette, colour scheme, contrast,
-  message text size, line spacing, name colours), messages, privacy, and the people blocked, with
-  About and Sign out at its foot. Each is kept where `preferences.md` keeps it: the palette, scheme,
-  and contrast on the install (`theme::Choices`), the device's preferences with the device, and the
-  account's with the account. Blocked users open in a dialog of their own, drawn a row at a time as
-  the list scrolls and searched by name or handle without regard to case or accents
-  (`core::profile::finds`).
+  order: the account, audio and video (on the builds with calls; see Calls), notifications, the
+  language, appearance (palette, colour scheme, contrast, message text size, line spacing, name
+  colours), messages, privacy, and the people blocked, with About and Sign out at its foot. Each is
+  kept where `preferences.md` keeps it: the palette, scheme, and contrast on the install
+  (`theme::Choices`), the device's preferences with the device, and the account's with the account.
+  Blocked users open in a dialog of their own, drawn a row at a time as the list scrolls and
+  searched by name or handle without regard to case or accents (`core::profile::finds`).
 - **The language** (`app::language`) is the install's choice until the account's preferences are
   read, and the account's after (`FollowLanguagePreference`); automatic follows the system's
   languages through `sys-locale`. Showing one sets the catalogue and the layout's direction.
@@ -726,9 +726,21 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   `audio.outputVolume`, or nothing for someone silenced (blocked here or on another deployment the
   user uses), told again whenever a preference or a block changes. Drivers give the app a tone for a
   microphone through the `CallAudio` global, and the pattern for a camera and a screen through
-  `CallCamera` and `CallScreen`. `--example calls` drives it against a deployment with a second
-  account in the call, which sends the app a camera and counts the frames of the app's camera and
-  share it receives.
+  `CallCamera` and `CallScreen`.
+
+  The microphone, the speaker, and the camera are chosen in Settings' Audio and video and behind the
+  arrow at the end of the call bar's mute, deafen, and camera (`calls::devices`), with the input and
+  output volumes, as device preferences under the TypeScript client's keys (`audio.input`,
+  `audio.output`, `video.input`, `audio.inputVolume`, `audio.outputVolume`), each choice kept by id
+  and label and found again by `DeviceChoice::resolve`, which `spec/preference_vectors.json` holds
+  to the TypeScript client's `resolveDevice`. A device remembered but not connected stays chosen,
+  shown as such. The account's WebRTC is made by the first join or the first list of devices, and is
+  given each choice as it changes (`Calls::preferences_changed`); a camera on moves to the one
+  chosen. PulseAudio gives its devices no id, so a microphone or speaker is known by its name, and a
+  name two devices share chooses neither but the system's default, since the two cannot be told
+  apart. `--example calls` drives it against a deployment with a second account in the call, which
+  sends the app a camera and counts the frames of the app's camera and share it receives, and opens
+  the microphone's arrow and Settings' Audio and video.
 
 - **Threads.** WebRTC runs its own network and signalling threads; the engine runs on a thread of
   its own. Completions resolve the engine's futures from WebRTC's threads, and a track or connection

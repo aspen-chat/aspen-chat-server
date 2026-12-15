@@ -90,6 +90,8 @@ impl Home {
         });
         let (edit_sync, edit_io) = (self.sync.clone(), self.io.clone());
         let (settings_sync, settings_io) = (self.sync.clone(), self.io.clone());
+        #[cfg(calls)]
+        let settings_calls = self.calls.clone();
         div()
             .flex_row_dir(cx)
             .flex_none()
@@ -122,7 +124,14 @@ impl Home {
                     .accessibility_label(tr::settings::title())
                     .tooltip(tr::settings::title())
                     .on_click(move |_, window, cx| {
-                        crate::settings::open(&settings_sync, &settings_io, window, cx)
+                        crate::settings::open(
+                            &settings_sync,
+                            &settings_io,
+                            #[cfg(calls)]
+                            &settings_calls,
+                            window,
+                            cx,
+                        )
                     }),
             )
             .into_any_element()

@@ -7,12 +7,12 @@
 //! set the other's volume and mute them for themself. Then video: the other sends a camera, whose
 //! picture the app draws in their tile; the app turns its camera on, which shows in its own tile
 //! and whose frames the other counts as they arrive; and the app shares a screen, which shows
-//! above the tiles and whose frames the other counts too. Then the first leaves. The app's calls
-//! speak a tone (`CallAudio`), and send a pattern as their camera (`CallCamera`) and screen
-//! (`CallScreen`), so the machine's microphone, cameras, and screen are never opened. The
-//! deployment
-//! must allow registration without an invite. A development build only, since the address is
-//! plain HTTP at this machine, and one with WebRTC.
+//! above the tiles and whose frames the other counts too. The microphone's arrow and Settings
+//! offer the devices and volumes. Then the first leaves. The app's calls speak a tone
+//! (`CallAudio`), and send a pattern as their camera (`CallCamera`) and screen (`CallScreen`), so
+//! the machine's microphone, cameras, and screen are never opened. The deployment must allow
+//! registration without an invite. A development build only, since the address is plain HTTP at
+//! this machine, and one with WebRTC.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -32,7 +32,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use support::drive::{click_label, linger, save, settle, sign_in};
+use support::drive::{click_label, linger, press, save, settle, sign_in};
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, CallStatus};
 use voice_protocol::signal::{MediaSource, WatchedVideo};
@@ -235,6 +235,20 @@ fn main() {
     }
     save(&mut cx, window, &screens, "03-in-the-call");
 
+    // The microphone's arrow offers its choice and how loud it is sent, as Settings does.
+    click_label(&mut cx, window, &tr::voice::microphone_options());
+    shows(&mut cx, window, &tr::voice::input_volume());
+    shows(&mut cx, window, &tr::settings::system_default());
+    save(&mut cx, window, &screens, "04-microphone-options");
+    click_label(&mut cx, window, &tr::settings::system_default());
+    gone(&mut cx, window, &tr::voice::input_volume());
+    click_label(&mut cx, window, &tr::settings::title());
+    shows(&mut cx, window, &tr::settings::speaker());
+    shows(&mut cx, window, &tr::voice::output_volume());
+    save(&mut cx, window, &screens, "04-audio-settings");
+    press(&mut cx, window, "escape");
+    gone(&mut cx, window, &tr::voice::output_volume());
+
     // Muting shows at once, and the server's word reaches the list.
     click_label(&mut cx, window, &tr::voice::mute());
     shows(&mut cx, window, &tr::voice::unmute());
@@ -253,7 +267,7 @@ fn main() {
     click_label(&mut cx, window, &tr::voice::deafen());
     shows(&mut cx, window, &tr::voice::undeafen());
     sidebar_shows(&mut cx, window, &tr::voice::deafened_mark());
-    save(&mut cx, window, &screens, "04-muted-and-deafened");
+    save(&mut cx, window, &screens, "05-muted-and-deafened");
     click_label(&mut cx, window, &tr::voice::undeafen());
     shows(&mut cx, window, &tr::voice::deafen());
     click_label(&mut cx, window, &tr::voice::unmute());
@@ -266,10 +280,10 @@ fn main() {
     // The other's menu: their volume, and muting them for this user alone.
     right_click_in_sidebar(&mut cx, window, &tr::profile::show(&second));
     shows(&mut cx, window, &tr::voice::mute_for_me());
-    save(&mut cx, window, &screens, "05-participant-menu");
+    save(&mut cx, window, &screens, "06-participant-menu");
     click_label(&mut cx, window, &tr::voice::mute_for_me());
     sidebar_shows(&mut cx, window, &tr::voice::muted_for_you_mark());
-    save(&mut cx, window, &screens, "06-muted-for-me");
+    save(&mut cx, window, &screens, "07-muted-for-me");
     // Muted for this user, the other plays at nothing here, and again once unmuted.
     app_heard.reset();
     linger(&mut cx, window, SILENCE);
@@ -306,7 +320,7 @@ fn main() {
         "the other received {} frames of the app's camera",
         camera_frames.load(Ordering::Relaxed)
     );
-    save(&mut cx, window, &screens, "07-cameras");
+    save(&mut cx, window, &screens, "08-cameras");
 
     // A screen shared shows above the tiles, and reaches the other.
     click_label(&mut cx, window, &tr::voice::share_screen());
@@ -326,7 +340,7 @@ fn main() {
         "the other received {} frames of the app's screen",
         screen_frames.load(Ordering::Relaxed)
     );
-    save(&mut cx, window, &screens, "08-sharing");
+    save(&mut cx, window, &screens, "09-sharing");
     drop((camera_watch, screen_watch));
 
     // Stopping each takes its picture away, here and at the other.
@@ -350,7 +364,7 @@ fn main() {
     gone(&mut cx, window, &tr::voice::call_bar_label());
     sidebar_gone(&mut cx, window, &tr::profile::show(&first));
     linger(&mut cx, window, Duration::from_millis(300));
-    save(&mut cx, window, &screens, "09-left");
+    save(&mut cx, window, &screens, "10-left");
     settle(&mut cx, window, |_| {
         other_state.0.lock().unwrap().participants.is_empty()
     });

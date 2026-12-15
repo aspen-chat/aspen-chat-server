@@ -8,6 +8,8 @@
 #[cfg(calls)]
 pub mod bar;
 #[cfg(calls)]
+pub mod devices;
+#[cfg(calls)]
 pub mod engine;
 #[cfg(calls)]
 pub mod live;
