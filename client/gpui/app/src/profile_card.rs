@@ -633,7 +633,7 @@ impl ProfileCard {
 }
 
 /// A small badge beside a name: Bot, or System.
-fn badge(id: &'static str, text: String, cx: &App) -> impl IntoElement {
+pub(crate) fn badge(id: impl Into<ElementId>, text: String, cx: &App) -> impl IntoElement {
     let tokens = cx.tokens();
     div()
         .id(id)
@@ -990,6 +990,27 @@ impl Render for ProfileCard {
             .children(roles)
             .children(nickname_form)
             .children(actions)
+            .when(crate::copy_id::on(&self.sync), |card| {
+                let bot = self
+                    .sync
+                    .store()
+                    .user(self.user)
+                    .is_some_and(|held| held.bot);
+                let thing = if bot {
+                    crate::copy_id::IdThing::Bot
+                } else {
+                    crate::copy_id::IdThing::User
+                };
+                card.child(
+                    h_flex()
+                        .justify_end()
+                        .child(crate::copy_id::CopyIdButton::new(
+                            "card-copy-id",
+                            self.user,
+                            thing,
+                        )),
+                )
+            })
             .into_any_element()
     }
 }

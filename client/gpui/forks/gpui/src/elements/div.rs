@@ -1499,6 +1499,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Aspen fork: set the order a column header's table is sorted by it, as `aria-sort` does;
+    /// `None` for a column that sorts but is not sorted by now.
+    fn aria_sort(mut self, sort: Option<accesskit::SortDirection>) -> Self {
+        self.interactivity().aria.sort = sort;
+        self
+    }
+
     /// Set the heading level of this element.
     fn aria_level(mut self, level: usize) -> Self {
         self.interactivity().aria.level = Some(level);
@@ -2207,6 +2214,8 @@ pub(crate) struct AriaProperties {
     pub(crate) value: Option<SharedString>,
     pub(crate) placeholder: Option<SharedString>,
     pub(crate) orientation: Option<accesskit::Orientation>,
+    /// Aspen fork: see `aria_sort`.
+    pub(crate) sort: Option<accesskit::SortDirection>,
     pub(crate) level: Option<usize>,
     pub(crate) position_in_set: Option<usize>,
     pub(crate) size_of_set: Option<usize>,
@@ -3734,6 +3743,9 @@ impl Interactivity {
         }
         if let Some(orientation) = self.aria.orientation {
             node.set_orientation(orientation);
+        }
+        if let Some(sort) = self.aria.sort {
+            node.set_sort_direction(sort);
         }
         if let Some(level) = self.aria.level {
             node.set_level(level);

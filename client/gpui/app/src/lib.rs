@@ -2,6 +2,7 @@
 //! `aspen_client_core` and draw it; what they say is the shared catalogue's (`tr`).
 
 mod activity;
+mod admin;
 mod age_gate;
 mod announce;
 mod attachments;
@@ -10,6 +11,7 @@ mod blocking;
 pub mod calls;
 mod composer;
 mod conversation;
+mod copy_id;
 mod custom_emoji;
 mod date_field;
 mod edit_profile;

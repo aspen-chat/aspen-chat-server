@@ -130,6 +130,7 @@ the other's files or both run the same vectors.
   | `spec/permission_vectors.json`                  | `core/src/community_settings.rs`                    | `packages/protocol/test/permissions.test.ts`                                                          |
   | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                           | `packages/app/src/theme/nameColors.test.ts`                                                           |
   | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                            | `packages/app/src/features/messages/callLength.test.ts`                                               |
+  | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                 | `packages/app/src/i18n/messages.test.ts`                                                              |
 
 ## Text
 
@@ -388,6 +389,34 @@ checks every request itself.
 `app/examples/moderation.rs` drives these headlessly against a deployment, with a second account
 showing what a member is not offered, checks what each change leaves there, and saves a screen of
 each state.
+
+## The dashboard
+
+`app/src/admin/` is the Administration Dashboard (`AdminDashboard.tsx`), opened from the tile under
+the rail's communities that `admin::offered` draws only for someone holding a deployment role with a
+dashboard permission; the tile counts the open reports for a reviewer. While it is open the sidebar
+holds its tabs, under its own resizable width (`ADMIN_RAIL`), and the main pane the tab chosen.
+Which tabs are offered is `core::admin` (`allowed_tabs`, `tab_shown`), from the caller's deployment
+permissions; the deployment checks every request itself. A change to them, or a report opened or
+closed, redraws it (`Topic::Admin`, `Topic::Reports`).
+
+- **The directories** (`admin::directory`): users and communities, searched after a pause in typing,
+  sorted by the column headings (announced as sorted through the fork's `aria_sort`), and paged by
+  offset, as the deployment's directories are. A user's row lists their DMs and bans them from the
+  deployment or lifts the ban; a community's row counts what banning it would reach, then hides or
+  erases it after a second confirmation (`Sync::take_down_community`, which forgets it from the
+  store).
+- **The moderation log** (`admin::moderation_log`) names each entry's moderator, action
+  (`admin::action_name`, whose words `spec/moderation_actions.json` holds to the server's list), the
+  message, person, or name it was about, and the community and channel or DM, each a link while it
+  stands and marked deleted once it is gone. It pages by cursor.
+- **The ID wizard** (`app::copy_id`), on in Settings' developer mode, adds Copy ID last to the menus
+  of communities, channels, categories, messages, and call participants, to the profile card, and as
+  a column of the dashboard's tables (`PreferenceStore::id_wizard`).
+
+`app/examples/dashboard.rs` drives it against a deployment, granting its administrator the
+deployment's top role through the operator command it is given, and checks what each change leaves
+there; `app/examples/a11y.rs` audits its tabs when it is given that command too.
 
 ## The browser
 
@@ -695,16 +724,17 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
 - **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, in its
   order: the account, audio and video (on the builds with calls; see Calls), notifications, the
   language, appearance (palette, colour scheme, contrast, message text size, line spacing, name
-  colours), messages, accessibility, privacy, and the people blocked, with About and Sign out at its
-  foot. Each is kept where `preferences.md` keeps it: the palette, scheme, and contrast on the
-  install (`theme::Choices`), the device's preferences with the device, and the account's with the
-  account. Contrast: System follows the system's contrast (`app::system_contrast`): on Linux the XDG
-  desktop portal's `org.freedesktop.appearance` `contrast`, read when the window opens and followed
-  as it changes, a desktop with no portal or one that refuses the read drawing Standard; on macOS
-  and Windows GPUI reports no contrast setting, so System draws Standard there. Neither client
-  follows the system's text size on a desktop (the TypeScript client does only on iOS), so this one
-  does not either. Blocked users open in a dialog of their own, drawn a row at a time as the list
-  scrolls and searched by name or handle without regard to case or accents (`core::profile::finds`).
+  colours), messages, accessibility, privacy, the people blocked, and developer mode, with About and
+  Sign out at its foot. Each is kept where `preferences.md` keeps it: the palette, scheme, and
+  contrast on the install (`theme::Choices`), the device's preferences with the device, and the
+  account's with the account. Contrast: System follows the system's contrast
+  (`app::system_contrast`): on Linux the XDG desktop portal's `org.freedesktop.appearance`
+  `contrast`, read when the window opens and followed as it changes, a desktop with no portal or one
+  that refuses the read drawing Standard; on macOS and Windows GPUI reports no contrast setting, so
+  System draws Standard there. Neither client follows the system's text size on a desktop (the
+  TypeScript client does only on iOS), so this one does not either. Blocked users open in a dialog
+  of their own, drawn a row at a time as the list scrolls and searched by name or handle without
+  regard to case or accents (`core::profile::finds`).
 - **The language** (`app::language`) is the install's choice until the account's preferences are
   read, and the account's after (`FollowLanguagePreference`); automatic follows the system's
   languages through `sys-locale`. Showing one sets the catalogue and the layout's direction.

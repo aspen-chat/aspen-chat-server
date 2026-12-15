@@ -65,7 +65,8 @@ fn room_for(sync: &Sync, held: usize) -> usize {
 impl Home {
     /// Shows the DMs in place of a community's channels, with none open until one is chosen.
     pub(super) fn choose_dms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dms && self.missing.is_none() {
+        let closed = self.close_admin();
+        if self.dms && self.missing.is_none() && !closed {
             return;
         }
         self.dms = true;
@@ -86,6 +87,7 @@ impl Home {
         let focused = focus.is_focused(window) && window.last_input_was_keyboard();
         let label = place_label(&tr::dms::label(), marks);
         let tooltip: SharedString = tr::dms::label().into();
+        let shown = self.dms && self.admin.is_none();
         div()
             .id("rail-dms")
             .relative()
@@ -98,7 +100,7 @@ impl Home {
             .test_support()
             .role(Role::Link)
             .aria_label(label)
-            .aria_selected(self.dms)
+            .aria_selected(shown)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_click(cx.listener(|home, _: &ClickEvent, window, cx| home.choose_dms(window, cx)))
             .on_key_down(cx.listener(|home, event: &KeyDownEvent, window, cx| {
@@ -120,7 +122,7 @@ impl Home {
                             .size(px(48.))
                             .rounded_full()
                             .map(|tile| {
-                                if self.dms {
+                                if shown {
                                     tile.bg(tokens.accent).text_color(tokens.accent_contrast)
                                 } else {
                                     tile.bg(tokens.surface_raised).text_color(tokens.ink_muted)
@@ -128,7 +130,7 @@ impl Home {
                             })
                             .child(KitIcon::new(Icon::ChatsTeardrop).size(px(24.))),
                     )
-                    .children(ring(self.dms, focused, false, true, tokens.accent))
+                    .children(ring(shown, focused, false, true, tokens.accent))
                     .children(corner_badge(tags, cx)),
             )
             .into_any_element()

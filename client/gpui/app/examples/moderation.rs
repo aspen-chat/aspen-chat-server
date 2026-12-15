@@ -34,7 +34,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
-use support::drive::{click, click_label, hover_newest, linger, save, sign_in, type_into};
+use support::drive::{click, click_label, hover_newest, linger, reveal, save, sign_in, type_into};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -85,48 +85,11 @@ fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
         .unwrap();
 }
 
-/// Scrolls the settings' tab panel, by the wheel, until the control labelled `label` lies inside
-/// it, as a person would before clicking it.
-fn reveal(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    shows(cx, window, label);
-    for _ in 0..60 {
-        let step = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                let panel = window.find_all_by_role(Role::TabPanel).into_iter().next()?;
-                let target = window.try_find_by_label(label)?;
-                let (inside, at) = (panel.bounds(), target.bounds().center());
-                let step = if at.y > inside.bottom() - px(8.) {
-                    -120.
-                } else if at.y < inside.top() + px(8.) {
-                    120.
-                } else {
-                    return None;
-                };
-                window.dispatch_event(
-                    PlatformInput::Scroll(ScrollEvent {
-                        position: inside.center(),
-                        delta: ScrollDelta::Pixels(point(px(0.), px(step))),
-                        modifiers: Modifiers::default(),
-                        touch_phase: TouchPhase::Moved,
-                        source: ScrollSource::Pointer,
-                    }),
-                    cx,
-                );
-                Some(())
-            })
-            .unwrap();
-        if step.is_none() {
-            return;
-        }
-        cx.run_until_parked();
-    }
-    panic!("{label} never scrolled into view");
-}
-
 /// Scrolls `label` into view, then clicks it.
 fn press_in_panel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    reveal(cx, window, label);
+    reveal(cx, window, label, |window| {
+        window.find_all_by_role(Role::TabPanel).into_iter().next()
+    });
     click_label(cx, window, label);
 }
 

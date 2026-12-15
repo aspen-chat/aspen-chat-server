@@ -576,6 +576,12 @@ fn category_name(category: PluralCategory) -> &'static str {
     }
 }
 
+/// The catalogue's key at `path`, for a key named by data (an action the server writes), or
+/// `None` when English has no string there.
+pub fn key_at(path: &str) -> Option<Key> {
+    ENGLISH_TEMPLATES.with(|templates| templates.get_key_value(path).map(|(key, _)| Key(key)))
+}
+
 /// `key`'s template in the shown language with `values` in its arguments and each plural's
 /// form chosen by its number. A placeholder given no value is left as written; a template that
 /// cannot be formatted (a plural given no number, a translation that is not valid MessageFormat)

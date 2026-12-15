@@ -1,11 +1,14 @@
 //! Audits the app as a screen reader on Linux reads it: through AT-SPI, from AccessKit's Unix
 //! adapter, inside a D-Bus session of its own (`support/atspi.rs`):
-//! `cargo run -p aspen_gpui --example a11y -- http://127.0.0.1:19620 <directory>`.
+//! `cargo run -p aspen_gpui --example a11y -- http://127.0.0.1:19620 <directory> [operator command…]`.
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
 //! (signing in, the conversation, a message's menu, a dialog, Settings), audits each by the rules
 //! in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked to be
 //! the same in every palette, scheme, and contrast, so the rules hold in each; the colours are
 //! held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
+//! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
+//! Lite), it gives the account the deployment's top role with `admin grant` and audits the
+//! Administration Dashboard's tabs too; without it, it says it left them out.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
 //! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
 //! `gi.repository.Atspi`.
@@ -91,14 +94,72 @@ fn expect_heard(auditor: &mut atspi::Auditor, step: &str, expected: &[String]) {
     }
 }
 
+/// The dashboard's tabs this client draws, each opened from its rail of tabs and audited.
+fn dashboard(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    auditor: &mut atspi::Auditor,
+    audit: &impl Fn(&mut HeadlessAppContext, &mut atspi::Auditor, &str, Value) -> Value,
+) {
+    settle(cx, window, |window| {
+        !window.find_all_by_label(&tr::admin::open()).is_empty()
+    });
+    click_label(cx, window, &tr::admin::open());
+    for (tab, screen, shown) in [
+        (
+            tr::admin::users(),
+            "dashboard-users",
+            tr::admin::search_users(),
+        ),
+        (
+            tr::admin::communities(),
+            "dashboard-communities",
+            tr::admin::search_communities(),
+        ),
+        (
+            tr::admin::moderation_log(),
+            "dashboard-moderation-log",
+            tr::admin::moderation_log_hint(),
+        ),
+    ] {
+        settle(cx, window, |window| {
+            window
+                .find_all_by_label(&tab)
+                .iter()
+                .any(|element| element.role() == Some(Role::Link))
+        });
+        cx.update_window(window, |_, window, cx| {
+            let link = support::drive::find_with_role(window, &tab, Role::Link);
+            support::drive::click(window, &link, cx);
+        })
+        .unwrap();
+        settle(cx, window, |window| {
+            !window.find_all_by_label(&shown).is_empty()
+        });
+        linger(cx, window, Duration::from_secs(1));
+        audit(cx, auditor, screen, json!({}));
+    }
+}
+
 fn main() {
     atspi::own_session();
     let mut args = std::env::args().skip(1);
     let origin = args.next().expect("the deployment's origin");
     let directory = PathBuf::from(args.next().expect("the directory to save screens in"));
+    let operator: Vec<String> = args.collect();
     std::fs::create_dir_all(&directory).unwrap();
     let io = Io::new().unwrap();
     let name = support::register(&io, &origin);
+    if !operator.is_empty() {
+        let status = std::process::Command::new(&operator[0])
+            .args(&operator[1..])
+            .args(["admin", "grant", &name])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("running the operator command");
+        assert!(status.success(), "admin grant failed: {status}");
+    }
     let other = support::register(&io, &origin);
     let seeded = support::seed_community(&io, &origin, &name, &other);
 
@@ -251,6 +312,12 @@ fn main() {
         "arrival",
         &[tr::notifications::announced(&other, arriving)],
     );
+
+    if operator.is_empty() {
+        println!("the dashboard was not audited: no operator command was given");
+    } else {
+        dashboard(&mut cx, window, &mut auditor, &audit);
+    }
 
     let violations = unexplained(auditor.finish());
     if !violations.is_empty() {

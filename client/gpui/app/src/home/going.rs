@@ -59,6 +59,7 @@ impl Home {
         self.reading = None;
         self.missing = None;
         self.invite = None;
+        self.close_admin();
         match destination {
             Destination::Home => {
                 self.dms = false;

@@ -77,6 +77,12 @@ impl RecordStore {
         }
     }
 
+    /// Lets go of a community taken down from the dashboard whose events the caller does not
+    /// read, not being a member, as its deletion event would.
+    pub fn forget_taken_down(&mut self, id: CommunityId) {
+        self.batch(|store| store.remove_community(id));
+    }
+
     pub(super) fn remove_community(&mut self, id: CommunityId) {
         self.touch_record(Touched::Community(id));
         let channels: Vec<ChannelId> = self

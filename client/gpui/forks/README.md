@@ -88,6 +88,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     keyboard does (`press_click_listeners_from_a11y`). 0.3.0 presses the pointer at the element's
     centre, which lands on nothing, or on something else, when the element is scrolled out of its
     view or covered, so a screen reader cannot press a check box below the fold of a dialog.
+  - `StatefulInteractiveElement::aria_sort` (and `SortDirection`, re-exported) says which way a
+    column heading sorts its table, written into the node as AccessKit's sort direction and into the
+    debug tree as `sort`. 0.3.0 has no way to set it, so a sorted table reads as unsorted.
   - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
     to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
     through AT-SPI.
@@ -527,11 +530,14 @@ cargo test
     `container-live` attribute names the politeness, and the region itself also says `live`. 0.19.1
     announces a live region's changes but says nothing of it otherwise, so a reader browsing the
     tree cannot tell the announcer from any other group.
+  - A sorted column heading says which way in its `sort` attribute (`sort_name`: `ascending`,
+    `descending`, or `other`), as Chromium says `aria-sort` to AT-SPI. 0.19.1 says nothing of a
+    sort, so a reader cannot tell which column a table is sorted by.
 
   Its manifest has a `[workspace]` table, marked.
 
 - **Upstream's own fix:** none yet. Drop this fork when GPUI's Linux platform moves to an AccessKit
-  adapter that says both; run its tests against it first.
+  adapter that says each; run its tests against it first.
 
 ### Running its tests
 

@@ -122,6 +122,11 @@ impl PreferenceStore {
         preference.read(self.account.get(preference.key.as_ref()))
     }
 
+    /// Whether the ID wizard offers to copy ids (`useIdWizard`): only while developer mode is on.
+    pub fn id_wizard(&self) -> bool {
+        self.account(&DEVELOPER_MODE) && self.account(&ID_WIZARD)
+    }
+
     /// When the account preferences held were written, as the deployment said.
     pub fn updated_at(&self) -> Option<DateTime<Utc>> {
         self.updated_at
@@ -668,6 +673,21 @@ pub const CHANNEL_LIST: PaneSizing = PaneSizing {
     max: 440.,
 };
 
+/// The Administration Dashboard's rail of tabs, sized as the channel list is.
+pub const ADMIN_RAIL: PaneSizing = PaneSizing {
+    preference: Preference {
+        key: Cow::Borrowed("layout.adminRail.width"),
+        fallback: || None,
+        parse: |raw| pane_width(raw).map(Some),
+        scope: PhantomData,
+    },
+    version: 1,
+    fallback: 312.,
+    coarse_fallback: 352.,
+    min: 200.,
+    max: 440.,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1000,7 +1020,7 @@ mod tests {
             }
         }
 
-        let panes = [("CHANNEL_LIST", &CHANNEL_LIST)];
+        let panes = [("CHANNEL_LIST", &CHANNEL_LIST), ("ADMIN_RAIL", &ADMIN_RAIL)];
         let listed = vectors["panes"].as_array().unwrap();
         assert_eq!(listed.len(), panes.len(), "every pane sized is listed");
         for (name, sizing) in panes {

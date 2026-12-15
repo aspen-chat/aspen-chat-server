@@ -256,6 +256,69 @@ pub fn settle(
     }
 }
 
+/// Scrolls the scroller `scroller` finds, by the wheel, until the first element labelled `label`
+/// lies inside it, as a person would before clicking it. Waits for both to be drawn first.
+pub fn reveal(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    label: &str,
+    scroller: impl Fn(&Window) -> Option<ElementSnapshot>,
+) {
+    settle(cx, window, |window| {
+        scroller(window).is_some() && !window.find_all_by_label(label).is_empty()
+    });
+    for _ in 0..80 {
+        let step = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let inside = scroller(window)?.bounds();
+                let at = window.find_all_by_label(label).first()?.bounds().center();
+                let step = if at.y > inside.bottom() - px(16.) {
+                    -80.
+                } else if at.y < inside.top() + px(16.) {
+                    80.
+                } else {
+                    return None;
+                };
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: inside.center(),
+                        delta: ScrollDelta::Pixels(point(px(0.), px(step))),
+                        modifiers: Modifiers::default(),
+                        touch_phase: TouchPhase::Moved,
+                        source: ScrollSource::Pointer,
+                    }),
+                    cx,
+                );
+                Some(())
+            })
+            .unwrap();
+        if step.is_none() {
+            return;
+        }
+        cx.run_until_parked();
+    }
+    panic!("{label} never scrolled into view");
+}
+
+/// Settings' scrolled sections, for [`reveal`].
+pub fn settings_scroller(window: &Window) -> Option<ElementSnapshot> {
+    window
+        .find_all_by_role(Role::ScrollView)
+        .into_iter()
+        .find(|element| within(element, "settings"))
+}
+
+/// Whether `element` lies inside the element whose id is the name `id`, or the name `id` with
+/// a number.
+pub fn within(element: &ElementSnapshot, id: &str) -> bool {
+    element.path().iter().any(|on| match on {
+        ElementId::Name(name) => name.as_ref() == id,
+        ElementId::NamedInteger(name, _) => name.as_ref() == id,
+        _ => false,
+    })
+}
+
 /// Runs the app, real time passing, for `duration`: for what arrives with no sign to wait on.
 pub fn linger(cx: &mut HeadlessAppContext, window: AnyWindowHandle, duration: Duration) {
     let started = Instant::now();

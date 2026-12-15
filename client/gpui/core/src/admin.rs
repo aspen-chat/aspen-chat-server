@@ -169,6 +169,15 @@ pub fn actor_kind_of(
     }
 }
 
+/// What the moderation log calls `action`, the name the server writes, or that name itself for
+/// an action this build has no words for (a newer deployment's).
+pub fn action_name(action: &str) -> String {
+    match crate::i18n::key_at(&format!("admin.moderationActions.{action}")) {
+        Some(key) => crate::i18n::format(key, &[]),
+        None => action.to_owned(),
+    }
+}
+
 /// The caller's rank among the deployment's roles: their highest role's position, 0 with none.
 pub fn rank_of(roles: &[DeploymentRole], mine: &[DeploymentRoleId]) -> i32 {
     roles
@@ -499,5 +508,22 @@ mod tests {
         assert!(!last.more);
         let empty = OffsetPage::<i32>::of(Vec::new(), 15);
         assert!(!empty.more && empty.rows.is_empty());
+    }
+
+    #[test]
+    fn every_action_the_log_records_has_words() {
+        let spec: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../spec/moderation_actions.json")).unwrap();
+        let actions = spec["actions"].as_array().unwrap();
+        assert!(!actions.is_empty());
+        for action in actions {
+            let action = action.as_str().unwrap();
+            let path = format!("admin.moderationActions.{action}");
+            assert!(
+                crate::i18n::key_at(&path).is_some(),
+                "{action} has no words"
+            );
+        }
+        assert_eq!(action_name("someNewerAction"), "someNewerAction");
     }
 }

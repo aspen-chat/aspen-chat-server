@@ -8,12 +8,13 @@ mod channels;
 mod dms;
 mod going;
 mod header;
-mod marks;
+pub(crate) mod marks;
 mod pane;
 mod rail;
 pub(crate) mod rows;
 mod user_bar;
 
+use crate::admin::Dashboard;
 use crate::conversation::{Conversation, OpenThread};
 use crate::failure::failure_text;
 use crate::joining::invite::InviteScreen;
@@ -25,12 +26,13 @@ use crate::navigate::Navigate;
 use crate::plugin_channel::{PluginChannel, PluginChannelEvent, plugin_channel};
 use crate::theme::ActiveTokens as _;
 use crate::threads::{CloseThread, ThreadPanel};
+use aspen_client_core::admin::AdminTab;
 use aspen_client_core::channel_list::landing_channel;
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{Client, Spawn, Storage};
 use aspen_client_core::notify_rules::is_dm;
-use aspen_client_core::preferences::{CHANNEL_LIST, LANGUAGE};
+use aspen_client_core::preferences::{ADMIN_RAIL, CHANNEL_LIST, LANGUAGE};
 use aspen_client_core::route::Destination;
 use aspen_client_core::store::{RecordStore, Topic};
 use aspen_client_core::sync::{PresenceWatch, Status, Sync, SyncListener};
@@ -113,6 +115,8 @@ pub struct Home {
     rail: RailState,
     /// The rail's DMs entry.
     dms_focus: FocusHandle,
+    /// The rail's way to the dashboard.
+    admin_focus: FocusHandle,
     list: ListState,
     /// Reading the page of DMs after those listed.
     older_dms: Option<Task<()>>,
@@ -139,6 +143,11 @@ pub struct Home {
     /// DM calls' rings: the incoming call, the ringtone and dial tone, and when the next runs
     /// out.
     pub(crate) rings: crate::calls::rings::Rings,
+    /// The Administration Dashboard, shown in place of the channel list and the channel while
+    /// open, and the redraw each of its changes asks for.
+    admin: Option<(Entity<Dashboard>, Subscription)>,
+    /// The dashboard's rail of tabs' width.
+    admin_pane: Pane,
 }
 
 impl Home {
@@ -223,6 +232,7 @@ impl Home {
             presence: None,
             rail: RailState::default(),
             dms_focus: cx.focus_handle(),
+            admin_focus: cx.focus_handle(),
             list: ListState::default(),
             older_dms: None,
             pane: Pane::new(CHANNEL_LIST, cx),
@@ -238,6 +248,8 @@ impl Home {
             full_screen: Default::default(),
             language_followed: false,
             rings: crate::calls::rings::Rings::default(),
+            admin: None,
+            admin_pane: Pane::new(ADMIN_RAIL, cx),
         }
     }
 
@@ -263,6 +275,9 @@ impl Home {
         }
         if let Some((plugin, _)) = &self.plugin {
             plugin.update(cx, |plugin, cx| plugin.changed(&topics, cx));
+        }
+        if let Some((admin, _)) = &self.admin {
+            admin.update(cx, |admin, cx| admin.changed(&topics, cx));
         }
         // A volume, a device chosen, a mute for this user, or a block may have changed.
         #[cfg(calls)]
@@ -346,10 +361,12 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let closed = self.close_admin();
         if self.community == Some(community)
             && !self.dms
             && self.missing.is_none()
             && self.invite.is_none()
+            && !closed
         {
             return;
         }
@@ -469,6 +486,7 @@ impl Home {
             .store()
             .channel(channel)
             .and_then(|held| held.community);
+        self.close_admin();
         self.dms = community.is_none();
         if community.is_some() {
             self.community = community;
@@ -480,6 +498,7 @@ impl Home {
     /// Opens a channel pressed in the list; a voice channel's call is joined too, unless the
     /// caller is in it or joining it already.
     fn press_channel(&mut self, channel: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_admin();
         self.open(Some(channel), window, cx);
         #[cfg(calls)]
         if self.voice_channel() == Some(channel) && crate::calls::may_join(&self.sync, channel) {
@@ -508,6 +527,7 @@ impl Home {
 
     /// Shows the caller's DM `dm` among their DMs, as a profile card's Message does.
     pub(crate) fn show_dm(&mut self, dm: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_admin();
         self.dms = true;
         self.open(Some(dm), window, cx);
         cx.notify();
@@ -545,6 +565,32 @@ impl Home {
         }));
         self.thread = Some(thread);
         cx.notify();
+    }
+
+    /// Opens the Administration Dashboard at `tab`, or at the tab it shows already, in place of
+    /// the channel list and the channel.
+    pub(crate) fn open_admin(&mut self, tab: Option<AdminTab>, cx: &mut Context<Self>) {
+        match &self.admin {
+            Some((admin, _)) => {
+                if let Some(tab) = tab {
+                    admin.update(cx, |admin, cx| admin.choose(tab, cx));
+                }
+            }
+            None => {
+                let (sync, io, navigate) =
+                    (self.sync.clone(), self.io.clone(), self.navigate.clone());
+                let admin = cx.new(|cx| Dashboard::new(sync, io, navigate, tab, cx));
+                let redraw = cx.observe(&admin, |_, _, cx| cx.notify());
+                self.admin = Some((admin, redraw));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Closes the dashboard, which a move to a community, a channel, or the DMs does; whether
+    /// it was open.
+    fn close_admin(&mut self) -> bool {
+        self.admin.take().is_some()
     }
 
     fn close_thread(&mut self, cx: &mut Context<Self>) {
@@ -751,25 +797,47 @@ impl Render for Home {
         };
         #[cfg(not(calls))]
         let full_screen: Option<AnyElement> = None;
-        let width = self.pane.width(&self.sync);
-        let edge = self.pane.edge(
-            tr::layout::channel_list(),
-            &self.sync,
-            |home: &mut Home| &mut home.pane,
-            window,
-            cx,
-        );
+        let admin = self.admin.as_ref().map(|(admin, _)| admin.clone());
+        let (sidebar_header, channel_list, header, main, width, edge) = match admin {
+            Some(admin) => {
+                let (rail, content) =
+                    admin.update(cx, |admin, cx| (admin.rail(cx), admin.content(window, cx)));
+                let edge = self.admin_pane.edge(
+                    tr::admin::tabs(),
+                    &self.sync,
+                    |home: &mut Home| &mut home.admin_pane,
+                    window,
+                    cx,
+                );
+                let width = self.admin_pane.width(&self.sync);
+                (div().into_any_element(), rail, None, content, width, edge)
+            }
+            None => {
+                let edge = self.pane.edge(
+                    tr::layout::channel_list(),
+                    &self.sync,
+                    |home: &mut Home| &mut home.pane,
+                    window,
+                    cx,
+                );
+                let width = self.pane.width(&self.sync);
+                (sidebar_header, channel_list, header, main, width, edge)
+            }
+        };
+        let thread = self.thread.clone().filter(|_| self.admin.is_none());
         div()
             .relative()
             .flex_row_dir(cx)
             .size_full()
             .on_drag_move(cx.listener(|home, event: &DragMoveEvent<EdgeDrag>, _, cx| {
-                if home.pane.dragged(event.event.position.x, cx) {
+                let at = event.event.position.x;
+                if home.pane.dragged(at, cx) | home.admin_pane.dragged(at, cx) {
                     cx.notify();
                 }
             }))
             .on_drop(cx.listener(|home, _: &EdgeDrag, _, cx| {
                 home.pane.dropped(&home.sync);
+                home.admin_pane.dropped(&home.sync);
                 cx.notify();
             }))
             .child(crate::activity::listener(&self.sync))
@@ -803,7 +871,7 @@ impl Render for Home {
                     .children(status)
                     .child(main),
             )
-            .children(self.thread.clone())
+            .children(thread)
             .children(full_screen)
     }
 }

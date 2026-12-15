@@ -10,12 +10,12 @@ use aspen_client_api::operations::{
     self as ops, ListCommunitiesQuery, ListUserDmsQuery, ListUsersQuery, ReadModerationLogQuery,
 };
 use aspen_client_api::{
-    AdminAccess, AdminCommunityEntry, AdminOverview, AdminUserBan, AdminUserEntry,
-    DeploymentRoleOrderRequest, Included, ModerationEntry, ProblemCode, UserBanOutcome,
-    UserBanRequest,
+    AdminAccess, AdminCommunityEntry, AdminOverview, AdminUserBan, AdminUserEntry, CommunityReach,
+    CommunityTakedown, CommunityTakedownRequest, DeploymentRoleOrderRequest, Included,
+    ModerationEntry, ProblemCode, UserBanOutcome, UserBanRequest,
 };
 use aspen_wire::message_enum::{Channel, DeploymentRole};
-use aspen_wire::{DeploymentRoleId, UserId};
+use aspen_wire::{CommunityId, DeploymentRoleId, UserId};
 
 /// What a directory asks for: a page of its rows, searched by name, in an order.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -118,6 +118,36 @@ impl Sync {
         };
         let page = self.0.client.call(ops::list_communities(&asked)).await?;
         Ok(OffsetPage::of(page.data, query.size))
+    }
+
+    /// How many a community's takedown reaches: its members, and those of them a ban by the
+    /// caller would. Takes Moderate any community.
+    pub async fn community_reach(&self, community: CommunityId) -> Result<CommunityReach, Error> {
+        self.0
+            .client
+            .call(ops::get_community_reach(&community))
+            .await
+    }
+
+    /// Takes a community down: deleted for everyone, what it held hidden or erased, and its
+    /// members banned when asked. A community whose events the caller does not read is let go of
+    /// here, as its deletion event would. Takes Moderate any community, and Ban users to ban.
+    pub async fn take_down_community(
+        &self,
+        community: CommunityId,
+        request: &CommunityTakedownRequest,
+    ) -> Result<CommunityTakedown, Error> {
+        let outcome = self
+            .0
+            .client
+            .call(ops::take_down_community(&community, request))
+            .await?;
+        self.write(|store| {
+            if !store.is_member(community) {
+                store.forget_taken_down(community);
+            }
+        });
+        Ok(outcome)
     }
 
     /// Bans someone from the deployment: their sign-ins end, and they cannot sign in until the
