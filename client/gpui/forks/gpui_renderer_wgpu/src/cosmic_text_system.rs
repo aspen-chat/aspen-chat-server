@@ -5,7 +5,7 @@ use cosmic_text::{
 };
 use gpui::{
     Bounds, DevicePixels, FallbackFontClass, Font, FontFallbacks, FontFeatures, FontId,
-    FontMetrics, FontRun, GlyphId, IsZero as _, LineLayout, MissingGlyph, MissingGlyphSink, Pixels,
+    FontMetrics, FontRun, GlyphId, GlyphMetrics, IsZero as _, LineLayout, MissingGlyph, MissingGlyphSink, Pixels,
     PlatformTextSystem, RenderGlyphParams, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ShapedGlyph,
     ShapedRun, SharedString, Size, TextRenderingMode, point, size,
 };
@@ -1047,7 +1047,8 @@ impl CosmicTextSystemState {
             )
         });
 
-        let mut runs: Vec<ShapedRun> = Vec::new();
+        // Aspen fork: each run's glyphs with their metrics, which GPUI lays lines out from.
+        let mut runs: Vec<(FontId, Vec<ShapedGlyph>, Vec<GlyphMetrics>)> = Vec::new();
         for glyph in &layout.glyphs {
             let mut font_id = FontId(glyph.metadata);
             let mut loaded_font = self.loaded_font(font_id);
@@ -1081,18 +1082,28 @@ impl CosmicTextSystemState {
                 is_emoji: loaded_font.has_color_glyphs,
             };
 
-            if let Some(last_run) = runs
+            let metrics = GlyphMetrics {
+                pen_x: glyph.x.into(),
+                advance: glyph.w.into(),
+            };
+            if let Some((_, glyphs, run_metrics)) = runs
                 .last_mut()
-                .filter(|last_run| last_run.font_id == font_id)
+                .filter(|(run_font_id, ..)| *run_font_id == font_id)
             {
-                last_run.glyphs.push(shaped_glyph);
+                glyphs.push(shaped_glyph);
+                run_metrics.push(metrics);
             } else {
-                runs.push(ShapedRun {
-                    font_id,
-                    glyphs: gpui::ShapedGlyphs::from_vec(vec![shaped_glyph]),
-                });
+                runs.push((font_id, vec![shaped_glyph], vec![metrics]));
             }
         }
+
+        let runs: Vec<ShapedRun> = runs
+            .into_iter()
+            .map(|(font_id, glyphs, metrics)| ShapedRun {
+                font_id,
+                glyphs: gpui::ShapedGlyphs::from_vec_with_metrics(glyphs, metrics),
+            })
+            .collect();
 
         if let Some((sink, missing_glyphs)) = self.missing_glyph_sink.as_ref().zip(missing_glyphs) {
             sink.report(missing_glyphs);

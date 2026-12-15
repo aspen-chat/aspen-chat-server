@@ -1,4 +1,6 @@
-use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
+use crate::{
+    Bounds, FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px,
+};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use itertools::Itertools;
 use smallvec::SmallVec;
@@ -15,6 +17,7 @@ use std::{
 };
 
 use super::LineWrapper;
+use super::clusters::{Clusters, Row};
 
 /// A laid out and styled line of text
 #[derive(Default, Debug)]
@@ -47,6 +50,21 @@ pub struct ShapedRun {
 pub struct ShapedGlyphs {
     glyphs: Vec<ShapedGlyph>,
     order: GlyphIndexOrder,
+    /// Aspen fork: each glyph's [`GlyphMetrics`], where the text system gave them all; empty
+    /// where it did not.
+    metrics: Vec<GlyphMetrics>,
+}
+
+/// Aspen fork: where the shaper put a glyph's pen and how far the glyph moved it, which its
+/// position (the pen and the glyph's offset from it, together) does not say. GPUI lays out
+/// lines from these where a text system gives them (`clusters.rs`); `ShapedGlyph` cannot carry
+/// them, as every platform's text system builds it field by field.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GlyphMetrics {
+    /// The pen's position along the line before the glyph, its offset not added.
+    pub pen_x: Pixels,
+    /// How far the glyph moves the pen: nothing for a mark set on its base.
+    pub advance: Pixels,
 }
 
 /// Order of source byte indices when visiting glyphs in paint order.
@@ -95,7 +113,25 @@ impl ShapedGlyphs {
                 break;
             }
         }
-        Self { glyphs, order }
+        Self {
+            glyphs,
+            order,
+            metrics: Vec::new(),
+        }
+    }
+
+    /// Aspen fork: [`Self::from_vec`], with each glyph's metrics, one for each glyph.
+    pub fn from_vec_with_metrics(glyphs: Vec<ShapedGlyph>, metrics: Vec<GlyphMetrics>) -> Self {
+        assert_eq!(glyphs.len(), metrics.len(), "one glyph's metrics for each glyph");
+        Self {
+            metrics,
+            ..Self::from_vec(glyphs)
+        }
+    }
+
+    /// Aspen fork: each glyph's metrics, where the text system gave them.
+    pub fn metrics(&self) -> Option<&[GlyphMetrics]> {
+        (!self.metrics.is_empty() || self.glyphs.is_empty()).then_some(&self.metrics)
     }
 
     /// Create an empty sequence with room for at least `capacity` glyphs.
@@ -103,6 +139,7 @@ impl ShapedGlyphs {
         Self {
             glyphs: Vec::with_capacity(capacity),
             order: GlyphIndexOrder::Constant,
+            metrics: Vec::new(),
         }
     }
 
@@ -111,17 +148,21 @@ impl ShapedGlyphs {
         self.glyphs
     }
 
+    /// The glyphs' positions, to move them. Aspen fork: their metrics no longer hold.
     pub(crate) fn positions_mut(&mut self) -> impl Iterator<Item = &mut Point<Pixels>> {
+        self.metrics.clear();
         self.glyphs.iter_mut().map(|glyph| &mut glyph.position)
     }
 
-    /// Append a glyph in paint order.
+    /// Append a glyph in paint order. Aspen fork: a glyph without metrics leaves the sequence
+    /// without them.
     pub fn push(&mut self, glyph: ShapedGlyph) {
         if let Some(last) = self.last() {
             self.order = self
                 .order
                 .combine(GlyphIndexOrder::between(last.index, glyph.index));
         }
+        self.metrics.clear();
         self.glyphs.push(glyph);
     }
 
@@ -133,6 +174,14 @@ impl ShapedGlyphs {
                 .combine(GlyphIndexOrder::between(last.index, first.index));
         }
         self.order = self.order.combine(std::mem::take(&mut other.order));
+        // Aspen fork: metrics are kept while both sides have them.
+        match (self.metrics(), other.metrics()) {
+            (Some(_), Some(_)) => self.metrics.append(&mut other.metrics),
+            _ => {
+                self.metrics.clear();
+                other.metrics.clear();
+            }
+        }
         self.glyphs.append(&mut other.glyphs);
     }
 
@@ -141,6 +190,9 @@ impl ShapedGlyphs {
         for glyph in &mut self.glyphs {
             glyph.index += text_offset;
             glyph.position.x += x_offset;
+        }
+        for metrics in &mut self.metrics {
+            metrics.pen_x += x_offset;
         }
     }
 
@@ -179,14 +231,18 @@ impl ShapedGlyphs {
                 self.order
             }
         };
+        // Aspen fork: the halves of a split line keep no metrics; a line is laid out from them
+        // before it is split.
         (
             Self {
                 glyphs: left.to_vec(),
                 order: order(left),
+                metrics: Vec::new(),
             },
             Self {
                 glyphs: right.iter().map(rebase).collect(),
                 order: order(right),
+                metrics: Vec::new(),
             },
         )
     }
@@ -246,6 +302,22 @@ pub struct ShapedGlyph {
 }
 
 impl LineLayout {
+    /// Aspen fork: whether the text system gave every glyph's [`GlyphMetrics`], from which GPUI
+    /// lays the line out itself.
+    pub fn has_metrics(&self) -> bool {
+        self.runs.iter().all(|run| run.glyphs.metrics().is_some())
+    }
+
+    /// Aspen fork: where a row starting at `boundary` (or the line, with none) starts drawing
+    /// from: the pen of its first glyph where it has metrics, and the glyph's position otherwise.
+    pub(crate) fn pen_at(&self, boundary: WrapBoundary) -> Pixels {
+        let run = &self.runs[boundary.run_ix];
+        run.glyphs.metrics().map_or_else(
+            || run.glyphs[boundary.glyph_ix].position.x,
+            |metrics| metrics[boundary.glyph_ix].pen_x,
+        )
+    }
+
     /// The index for the character at the given x coordinate
     pub fn index_for_x(&self, x: Pixels) -> Option<usize> {
         if x >= self.width {
@@ -482,6 +554,30 @@ pub struct WrappedLineLayout {
 
     /// The width of the line, if it was wrapped
     pub wrap_width: Option<Pixels>,
+
+    /// Aspen fork: the rows its text is laid out in, from its clusters, where the text system
+    /// gave each glyph's metrics. `unwrapped_layout` is then the rows end to end, each reordered
+    /// on its own, and `wrap_boundaries` where each starts. `None` where the text system did not,
+    /// and the line's glyphs are as it placed them, wrapped from the line it drew.
+    pub(crate) rows: Option<Arc<Rows>>,
+}
+
+/// Aspen fork: a wrapped line's clusters, and the rows they are laid out in.
+#[derive(Debug)]
+pub(crate) struct Rows {
+    pub(crate) clusters: Clusters,
+    pub(crate) rows: Vec<Row>,
+}
+
+impl Rows {
+    /// The row a caret at `index` is drawn in: the first that holds it or ends at it, so that an
+    /// index where the text wraps is drawn at the end of the row before.
+    pub(crate) fn row_of(&self, index: usize) -> usize {
+        self.rows
+            .iter()
+            .position(|row| index <= row.range.end)
+            .unwrap_or(self.rows.len().saturating_sub(1))
+    }
 }
 
 /// A boundary at which a line was wrapped
@@ -571,6 +667,25 @@ impl WrappedLineLayout {
         closest: bool,
     ) -> Result<usize, usize> {
         let wrapped_line_ix = (position.y / line_height) as usize;
+        // Aspen fork: from the rows' clusters, in either direction.
+        if let Some(rows) = &self.rows {
+            let Some(row) = rows.rows.get(wrapped_line_ix) else {
+                return Err(self.len());
+            };
+            let clusters = &rows.clusters;
+            return if closest {
+                let index = clusters.closest_index(row, position.x);
+                if position.x < Pixels::ZERO || position.x >= row.width {
+                    Err(index)
+                } else {
+                    Ok(index)
+                }
+            } else {
+                clusters
+                    .index_at(row, position.x)
+                    .ok_or_else(|| clusters.closest_index(row, position.x))
+            };
+        }
 
         let wrapped_line_start_index;
         let wrapped_line_start_x;
@@ -622,8 +737,118 @@ impl WrappedLineLayout {
         }
     }
 
+    /// Aspen fork: what a selection of `range` covers, from the line's origin: in each row, each
+    /// run of adjacent clusters with a grapheme selected, as wide as it is drawn, and as tall as
+    /// the row's line box and the ink of the row's glyphs, so marks stacked above or below the
+    /// line are covered. `ink` gives a glyph's ink from its origin on the baseline (as
+    /// [`crate::TextSystem::glyph_ink`] does). In bidirectional text a row can hold several.
+    pub fn selection_bounds(
+        &self,
+        range: Range<usize>,
+        line_height: Pixels,
+        ink: impl Fn(FontId, GlyphId, bool) -> Bounds<Pixels>,
+    ) -> Vec<Bounds<Pixels>> {
+        let mut bounds = Vec::new();
+        if range.is_empty() {
+            return bounds;
+        }
+        let Some(rows) = &self.rows else {
+            // Without the rows' clusters, from where the ends are drawn, a span per row.
+            let (Some(start), Some(end)) = (
+                self.position_for_index(range.start, line_height),
+                self.position_for_index(range.end, line_height),
+            ) else {
+                return bounds;
+            };
+            let rows = self.wrap_boundaries.len() + 1;
+            let first = (start.y / line_height).round() as usize;
+            let last = (end.y / line_height).round() as usize;
+            for row in first..=last.min(rows - 1) {
+                let left = if row == first { start.x } else { Pixels::ZERO };
+                let right = if row == last { end.x } else { self.width() };
+                let top = line_height * row as f32;
+                bounds.push(Bounds::from_corners(
+                    point(left.min(right), top),
+                    point(left.max(right), top + line_height),
+                ));
+            }
+            return bounds;
+        };
+        let layout = &self.unwrapped_layout;
+        let baseline = (line_height - layout.ascent - layout.descent) / 2. + layout.ascent;
+        for (row_ix, row) in rows.rows.iter().enumerate() {
+            let spans = rows.clusters.selected_spans(row, range.clone());
+            if spans.is_empty() {
+                continue;
+            }
+            let mut top = line_height * row_ix as f32;
+            let mut bottom = top + line_height;
+            for (font_id, glyph_id, is_emoji, position) in rows.clusters.row_glyphs(row) {
+                let glyph = ink(font_id, glyph_id, is_emoji);
+                if glyph.size.height > Pixels::ZERO {
+                    let glyph_top = line_height * row_ix as f32 + baseline + position.y
+                        + glyph.origin.y;
+                    top = top.min(glyph_top);
+                    bottom = bottom.max(glyph_top + glyph.size.height);
+                }
+            }
+            for span in spans {
+                bounds.push(Bounds::from_corners(
+                    point(span.start, top),
+                    point(span.end, bottom),
+                ));
+            }
+        }
+        bounds
+    }
+
+    /// Aspen fork: the grapheme boundary a caret at `index` moves to with the arrow key towards
+    /// the left (`left`) or the right, within its row: the next drawn that way, whatever the
+    /// text's direction. `None` at the row's edge that way, or where the text system gave no
+    /// glyph metrics.
+    pub fn visual_neighbor(&self, index: usize, left: bool) -> Option<usize> {
+        let rows = self.rows.as_ref()?;
+        let row = &rows.rows[rows.row_of(index)];
+        rows.clusters.visual_neighbor(row, index, left)
+    }
+
+    /// Aspen fork: whether the line's paragraph runs right to left, its first strong letter
+    /// deciding (UAX #9, P2 and P3); its rows then align to the right, as a browser aligns text
+    /// whose direction is `auto` to its start.
+    pub fn is_rtl(&self) -> bool {
+        self.rows.as_ref().is_some_and(|rows| rows.clusters.is_rtl())
+    }
+
+    /// Aspen fork: the byte ranges of the line's rows, in order.
+    pub fn row_ranges(&self) -> Vec<Range<usize>> {
+        match &self.rows {
+            Some(rows) => rows.rows.iter().map(|row| row.range.clone()).collect(),
+            None => {
+                let mut starts: Vec<usize> = std::iter::once(0)
+                    .chain(self.wrap_boundaries.iter().map(|boundary| {
+                        self.unwrapped_layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index
+                    }))
+                    .collect();
+                starts.push(self.len());
+                starts.windows(2).map(|pair| pair[0]..pair[1]).collect()
+            }
+        }
+    }
+
     /// Returns the pixel position for the given byte index.
     pub fn position_for_index(&self, index: usize, line_height: Pixels) -> Option<Point<Pixels>> {
+        // Aspen fork: from the rows' clusters, in either direction.
+        if let Some(rows) = &self.rows {
+            if index > self.len() {
+                return None;
+            }
+            let row_ix = rows.row_of(index);
+            let row = &rows.rows[row_ix];
+            return Some(point(
+                rows.clusters.caret_x(row, index),
+                line_height * row_ix as f32,
+            ));
+        }
         let mut line_start_ix = 0;
         let line_end_indices = self
             .wrap_boundaries
@@ -836,21 +1061,43 @@ impl LineLayoutCache {
             drop(state);
             let text = SharedString::from(text);
             let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
-            let wrap_boundaries = if let Some(wrap_width) = wrap_width {
-                unwrapped_layout.compute_wrap_boundaries(
-                    text.as_ref(),
+            // Aspen fork: where the text system gave each glyph's metrics, the text is wrapped in
+            // reading order and each row reordered on its own (`clusters.rs`).
+            let layout = if unwrapped_layout.has_metrics() {
+                let clusters = Clusters::new(&text, &unwrapped_layout, None);
+                let rows = match wrap_width {
+                    Some(wrap_width) => clusters.wrap(
+                        wrap_width,
+                        max_lines,
+                        LineWrapper::break_indices(text.as_ref()),
+                    ),
+                    None => vec![clusters.row()],
+                };
+                let (laid_out, wrap_boundaries) = clusters.lay_out(&rows, &unwrapped_layout);
+                Arc::new(WrappedLineLayout {
+                    unwrapped_layout: Arc::new(laid_out),
+                    wrap_boundaries,
                     wrap_width,
-                    max_lines,
-                    &mut self.wrap_scratch.borrow_mut(),
-                )
+                    rows: Some(Arc::new(Rows { clusters, rows })),
+                })
             } else {
-                SmallVec::new()
+                let wrap_boundaries = if let Some(wrap_width) = wrap_width {
+                    unwrapped_layout.compute_wrap_boundaries(
+                        text.as_ref(),
+                        wrap_width,
+                        max_lines,
+                        &mut self.wrap_scratch.borrow_mut(),
+                    )
+                } else {
+                    SmallVec::new()
+                };
+                Arc::new(WrappedLineLayout {
+                    unwrapped_layout,
+                    wrap_boundaries,
+                    wrap_width,
+                    rows: None,
+                })
             };
-            let layout = Arc::new(WrappedLineLayout {
-                unwrapped_layout,
-                wrap_boundaries,
-                wrap_width,
-            });
             let key = Arc::new(CacheKey {
                 text,
                 font_size,
@@ -915,6 +1162,11 @@ impl LineLayoutCache {
 
             if let Some(force_width) = force_width {
                 apply_force_width_to_layout(&mut layout, force_width);
+            } else if layout.has_metrics() {
+                // Aspen fork: the line's clusters placed in the order UAX #9 gives, not the order
+                // the text system's own bidi algorithm chose.
+                let clusters = Clusters::new(&text, &layout, None);
+                layout = clusters.lay_out(&[clusters.row()], &layout).0;
             }
 
             let key = Arc::new(CacheKey {

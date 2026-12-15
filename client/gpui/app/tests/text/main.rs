@@ -110,6 +110,8 @@ struct Glyph {
     index: usize,
     x: f32,
     y: f32,
+    /// Where its pen starts, where the text system gave it, or else its position.
+    pen: f32,
 }
 
 /// A line as GPUI lays it out, and its clusters: each byte's cluster is the last cluster start at
@@ -125,12 +127,17 @@ impl Line {
             .runs
             .iter()
             .flat_map(|run| {
-                run.glyphs.iter().map(|glyph| Glyph {
+                run.glyphs.iter().enumerate().map(|(ix, glyph)| Glyph {
                     font: run.font_id,
                     id: glyph.id.0,
                     index: glyph.index,
                     x: glyph.position.x.into(),
                     y: glyph.position.y.into(),
+                    pen: run
+                        .glyphs
+                        .metrics()
+                        .map_or(glyph.position.x, |metrics| metrics[ix].pen_x)
+                        .into(),
                 })
             })
             .collect();
@@ -365,12 +372,12 @@ fn visual_clusters(line: &Line, bidi: &reference::Bidi, range: Range<usize>) -> 
     clusters
 }
 
-/// Where each cluster of `glyphs` starts on the left, by its start: its leftmost glyph's position.
+/// Where each cluster of `glyphs` starts on the left, by its start: its leftmost glyph's pen.
 fn lefts(glyphs: &[Glyph]) -> BTreeMap<usize, f32> {
     let mut lefts = BTreeMap::new();
     for glyph in glyphs {
         let left = lefts.entry(glyph.index).or_insert(f32::INFINITY);
-        *left = f32::min(*left, glyph.x);
+        *left = f32::min(*left, glyph.pen);
     }
     lefts
 }
@@ -434,8 +441,9 @@ fn bidi_order_matches_uax9() {
     report.finish();
 }
 
-/// The rows of a wrapped line as GPUI paints them, aligned to the start (`paint_line`): each row
-/// the glyphs from one wrap boundary to the next, each placed from the boundary's glyph.
+/// The rows of a wrapped line as GPUI paints them, aligned to the left (`paint_line`): each row
+/// the glyphs from one wrap boundary to the next, placed from the boundary glyph's pen where the
+/// text system gave glyph metrics, and from the glyph where it did not.
 fn rows(text: &str, wrapped: &WrappedLine) -> Vec<Vec<Glyph>> {
     let layout = &wrapped.unwrapped_layout;
     let mut boundaries = wrapped.wrap_boundaries.iter().peekable();
@@ -450,14 +458,23 @@ fn rows(text: &str, wrapped: &WrappedLine) -> Vec<Vec<Glyph>> {
             {
                 boundaries.next();
                 rows.push(Vec::new());
-                anchor = x;
+                anchor = run
+                    .glyphs
+                    .metrics()
+                    .map_or(x, |metrics| metrics[glyph_ix].pen_x.into());
             }
+            let pen: f32 = run
+                .glyphs
+                .metrics()
+                .map_or(glyph.position.x, |metrics| metrics[glyph_ix].pen_x)
+                .into();
             rows.last_mut().unwrap().push(Glyph {
                 font: run.font_id,
                 id: glyph.id.0,
                 index: glyph.index,
                 x: x - anchor,
                 y: glyph.position.y.into(),
+                pen: pen - anchor,
             });
         }
     }
