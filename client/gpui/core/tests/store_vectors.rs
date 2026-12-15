@@ -192,11 +192,13 @@ fn apply(store: &mut RecordStore, write: &str, args: &Value) -> Outcome {
             field(args, "atLatest")?,
             since(args)?,
         ),
+        // The TypeScript client's store has no watched message, so its vectors name none.
         "prependWindow" => store.prepend_window(
             field(args, "channel")?,
             field(args, "messages")?,
             field(args, "hasOlder")?,
             since(args)?,
+            None,
         ),
         "appendWindow" => store.append_window(
             field(args, "channel")?,

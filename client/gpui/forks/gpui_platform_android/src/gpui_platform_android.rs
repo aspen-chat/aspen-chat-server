@@ -59,6 +59,9 @@ mod a11y;
 // Aspen fork: back from the key, the button, and the predictive back gesture.
 #[cfg(target_os = "android")]
 mod back;
+// Aspen fork: links open in the app the system chooses.
+#[cfg(target_os = "android")]
+mod browse;
 #[cfg(target_os = "android")]
 mod callback_slot;
 #[cfg(target_os = "android")]

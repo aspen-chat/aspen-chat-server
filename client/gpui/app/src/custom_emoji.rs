@@ -128,8 +128,9 @@ pub fn write_room(written: &mut String, len: usize) -> Range<usize> {
     start..end
 }
 
-/// A line of text with emoji drawn over the room kept for each. Assistive technology reads the
-/// line with each emoji's `:name:` where its room is.
+/// A line of text with emoji drawn over the room kept for each, and keys over ranges of it that
+/// the keyboard reaches (`with_keys`). Assistive technology reads the line with each emoji's
+/// `:name:` where its room is.
 pub struct EmojiText {
     id: ElementId,
     text: InteractiveText,
@@ -137,8 +138,15 @@ pub struct EmojiText {
     glyphs: Vec<(Range<usize>, AnyElement)>,
     /// Which of `glyphs` the last prepaint placed, which paint draws.
     placed: Vec<bool>,
+    keys: Vec<(Range<usize>, Option<MakeKey>)>,
+    /// The keys the last prepaint made and placed, which paint draws.
+    made: Vec<AnyElement>,
     spoken: SharedString,
 }
+
+/// Makes a key of a line of text: an element that takes `FocusHandle`'s focus, drawn over the
+/// range of the text it stands for, filling the space it is given.
+pub type MakeKey = Box<dyn FnOnce(FocusHandle) -> AnyElement>;
 
 impl EmojiText {
     /// `text`, whose layout is `layout`, with each of `glyphs` drawn over the byte range of its
@@ -156,8 +164,21 @@ impl EmojiText {
             text,
             placed: vec![false; glyphs.len()],
             glyphs,
+            keys: Vec::new(),
+            made: Vec::new(),
             spoken: spoken.into(),
         }
+    }
+
+    /// Draws each of `keys` over its range of the text, from its start to its end or, where the
+    /// range wraps, to the end of its first line. Each key's focus handle is kept while the line
+    /// is drawn, so a key focused stays focused from frame to frame.
+    pub fn with_keys(mut self, keys: Vec<(Range<usize>, MakeKey)>) -> EmojiText {
+        self.keys = keys
+            .into_iter()
+            .map(|(range, make)| (range, Some(make)))
+            .collect();
+        self
     }
 }
 
@@ -233,6 +254,42 @@ impl Element for EmojiText {
             );
             *placed = true;
         }
+        if !self.keys.is_empty() {
+            self.made.clear();
+            let handles = window.with_optional_element_state(
+                id,
+                |handles: Option<Option<Vec<FocusHandle>>>, _| {
+                    let mut handles = handles.flatten().unwrap_or_default();
+                    handles.resize_with(self.keys.len(), || cx.focus_handle());
+                    (handles.clone(), Some(handles))
+                },
+            );
+            for ((room, make), focus) in self.keys.iter_mut().zip(handles) {
+                let (Some(start), Some(end), Some(make)) = (
+                    self.layout.position_for_index(room.start),
+                    self.layout.position_for_index(room.end),
+                    make.take(),
+                ) else {
+                    continue;
+                };
+                let right = if end.y == start.y {
+                    end.x
+                } else {
+                    bounds.right()
+                };
+                if right <= start.x {
+                    continue;
+                }
+                let mut key = make(focus);
+                key.prepaint_as_root(
+                    start,
+                    size(right - start.x, line_height).map(AvailableSpace::Definite),
+                    window,
+                    cx,
+                );
+                self.made.push(key);
+            }
+        }
         hitbox
     }
 
@@ -252,6 +309,9 @@ impl Element for EmojiText {
             if *placed {
                 glyph.paint(window, cx);
             }
+        }
+        for key in &mut self.made {
+            key.paint(window, cx);
         }
     }
 }

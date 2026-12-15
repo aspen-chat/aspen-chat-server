@@ -24,6 +24,8 @@ gpui-kit.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 indexmap = "2"
 log = "0.4"
+# Renders a QR code's SVG to the PNG it is saved as; GPUI draws SVGs with the same version.
+resvg = { version = "0.49", default-features = false }
 # Writes the preferences Settings changes, whose setters take any serializable value.
 serde = "1"
 serde_json = "1"
@@ -60,6 +62,8 @@ fastrand = "2"
 gpui-kit = { workspace = true, features = ["test-support"] }
 gpui_renderer_wgpu = "=0.3.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Reads a saved QR code back, as a scanner would.
+rqrr = "0.11"
 serde = "1"
 serde_json = "1"
 ttf-parser = "0.25"

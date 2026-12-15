@@ -16,6 +16,7 @@
 mod actions;
 mod composing;
 mod conversations;
+mod joining;
 mod kept;
 mod live;
 mod manage;
@@ -24,12 +25,14 @@ mod on_demand;
 mod preferences;
 mod profile;
 mod reads;
+mod shown;
 mod sidebar;
 mod uploads;
 
 pub use actions::Edited;
 pub use composing::{MEMBER_SEARCH_PAGE, can_send_held_again};
 pub use conversations::{Echoed, REACTORS_PAGE};
+pub use joining::InviteLookup;
 pub use kept::{Load, MessagePage, PollMade, SAVED_PAGE, VOTERS_PAGE};
 pub use live::{
     PRESENCE_POLL, PRESENCE_READ_MS, PresenceWatch, TYPING_EXPIRY_MS, TYPING_REFRESH_MS, Viewing,
@@ -38,8 +41,9 @@ pub use live::{
 pub use manage::OverrideTarget;
 pub use reads::{
     ACCESS_RELOAD_SPREAD, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS, MESSAGE_PAGE_SIZE, READ_REPORT,
-    Reply, Sent,
+    Reply, Sent, Watched,
 };
+pub use shown::{Shown, ShownSet};
 pub use uploads::{
     FailureCause, LocalFile, MAX_FILE_NAME_CHARS, PictureSize, Upload, UploadKey, UploadState,
     fitted_file_name,
@@ -272,6 +276,8 @@ struct State {
     attachment_loads: HashSet<AttachmentId>,
     /// The warnings whose warned message is being read.
     warned_loads: HashSet<MessageId>,
+    /// The messages whose links are being read.
+    link_loads: HashSet<MessageId>,
 }
 
 impl Default for State {
@@ -326,6 +332,7 @@ impl Default for State {
             poll_loads: HashSet::new(),
             attachment_loads: HashSet::new(),
             warned_loads: HashSet::new(),
+            link_loads: HashSet::new(),
         }
     }
 }

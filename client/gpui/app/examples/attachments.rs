@@ -15,23 +15,22 @@
 )]
 mod support;
 
-use aspen_client_api::Method;
 use aspen_client_api::operations::{self, CreateMessageAnswer, GetMessageQuery};
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{Client, Request, Transport};
+use aspen_client_core::net::Client;
 use aspen_client_io::Io;
 use aspen_wire::message_enum::Message;
 use aspen_wire::{AttachmentId, ChannelId, CustomEmojiId};
 use futures::executor::block_on;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
-use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+use image::ImageFormat;
 use serde_json::json;
-use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{click, click_label, linger, save, settle};
+use support::{picture, upload};
 
 /// The page and the video whose previews the deployment fetches.
 const PAGE: &str = "https://en.wikipedia.org/wiki/Aspen";
@@ -351,42 +350,6 @@ fn community(me: &Client) -> (aspen_wire::CommunityId, ChannelId) {
     (community, channel)
 }
 
-/// Uploads `bytes` as a file named `name` of type `mime_type`, with `more` of the upload's
-/// fields, as the app does: reserved, sent to storage, and confirmed.
-fn upload(
-    me: &Client,
-    io: &Io,
-    bytes: Vec<u8>,
-    name: &str,
-    mime_type: &str,
-    more: serde_json::Value,
-) -> AttachmentId {
-    let mut body = json!({ "fileName": name, "mimeType": mime_type, "byteSize": bytes.len() });
-    if let (Some(body), Some(more)) = (body.as_object_mut(), more.as_object()) {
-        body.extend(more.clone());
-    }
-    let handle = block_on(me.call(operations::init_attachment_upload(&request(body))))
-        .expect("reserving the upload");
-    let stored = block_on(io.send(Request {
-        method: Method::Put,
-        url: handle.upload_url.clone(),
-        headers: vec![(
-            "content-type".into(),
-            handle.content_type.clone().unwrap_or_else(|| mime_type.into()),
-        )],
-        body: Some(bytes),
-    }))
-    .expect("sending the file to storage");
-    assert!(
-        (200..300).contains(&stored.status),
-        "storage refused {name}: {}",
-        stored.status
-    );
-    block_on(me.call(operations::confirm_attachment_upload(&handle.id)))
-        .expect("confirming the upload");
-    handle.id
-}
-
 /// Waits until the server has made the previews of `attachments`.
 fn wait_for_previews(me: &Client, attachments: &[AttachmentId]) {
     let started = Instant::now();
@@ -511,24 +474,6 @@ fn until(
         .unwrap();
         panic!("waited in vain for {what}");
     }
-}
-
-/// A picture of `width` by `height` shading from `color` to its complement, encoded as `format`.
-fn picture(width: u32, height: u32, format: ImageFormat, color: [u8; 3]) -> Vec<u8> {
-    let image = RgbImage::from_fn(width, height, |x, y| {
-        let along = x as f32 / width as f32;
-        let down = y as f32 / height as f32;
-        let mix = |channel: u8| {
-            let from = f32::from(channel);
-            (from + (255. - 2. * from) * (along + down) / 2.) as u8
-        };
-        Rgb([mix(color[0]), mix(color[1]), mix(color[2])])
-    });
-    let mut bytes = Cursor::new(Vec::new());
-    DynamicImage::ImageRgb8(image)
-        .write_to(&mut bytes, format)
-        .unwrap();
-    bytes.into_inner()
 }
 
 /// A second of silence as a WAV file.

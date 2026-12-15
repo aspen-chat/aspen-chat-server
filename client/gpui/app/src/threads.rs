@@ -11,11 +11,12 @@ use crate::composer::Composer;
 use crate::conversation::Conversation;
 use crate::failure::say_failure;
 use crate::icons::Icon;
+use crate::navigate::Navigate;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::store::{Missing, RecordStore, Topic};
-use aspen_client_core::sync::Sync;
+use aspen_client_core::sync::{Shown, Sync};
 use aspen_client_core::threads::summary;
 use aspen_client_io::Io;
 use aspen_wire::{ChannelId, MessageId};
@@ -129,6 +130,7 @@ pub struct ThreadPanel {
     sync: Sync,
     io: Io,
     drafts: Drafts,
+    navigate: Navigate,
     /// The channel's conversation, which draws the starter.
     parent: WeakEntity<Conversation>,
     parent_channel: ChannelId,
@@ -137,6 +139,8 @@ pub struct ThreadPanel {
     following: Option<Task<()>>,
     /// Whether the starter was asked for, so it is asked for once.
     asked: bool,
+    /// Keeps the starter, drawn at the panel's head, while the panel is open.
+    _starter: Shown,
 }
 
 impl ThreadPanel {
@@ -147,6 +151,7 @@ impl ThreadPanel {
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        navigate: Navigate,
         parent: &Entity<Conversation>,
         parent_channel: ChannelId,
         starter: MessageId,
@@ -161,22 +166,26 @@ impl ThreadPanel {
             &sync,
             &io,
             &drafts,
+            &navigate,
             parent_channel,
             starter,
             thread,
             window,
             cx,
         );
+        let shown_starter = sync.show(Topic::Message(starter));
         ThreadPanel {
             sync,
             io,
             drafts,
+            navigate,
             parent: parent.downgrade(),
             parent_channel,
             starter,
             body,
             following: None,
             asked: false,
+            _starter: shown_starter,
         }
     }
 
@@ -185,6 +194,7 @@ impl ThreadPanel {
         sync: &Sync,
         io: &Io,
         drafts: &Drafts,
+        navigate: &Navigate,
         parent_channel: ChannelId,
         starter: MessageId,
         thread: Option<ChannelId>,
@@ -195,10 +205,12 @@ impl ThreadPanel {
         match thread {
             Some(thread) => {
                 sync.ensure_channel(thread);
+                let navigate = navigate.clone();
                 Body::Thread {
                     thread,
-                    conversation: cx
-                        .new(|cx| Conversation::thread(sync, io, drafts, thread, window, cx)),
+                    conversation: cx.new(|cx| {
+                        Conversation::thread(sync, io, drafts, navigate, thread, window, cx)
+                    }),
                 }
             }
             None => Body::New {
@@ -237,6 +249,7 @@ impl ThreadPanel {
                 &self.sync,
                 &self.io,
                 &self.drafts,
+                &self.navigate,
                 self.parent_channel,
                 self.starter,
                 named,

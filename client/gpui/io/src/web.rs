@@ -274,6 +274,28 @@ impl Io {
 }
 
 impl Io {
+    /// Saves `bytes`, a file this app made, of the media type `mime`, as the browser saves a
+    /// download named `name`.
+    pub fn save_bytes(
+        &self,
+        name: String,
+        bytes: Vec<u8>,
+        mime: &'static str,
+    ) -> LocalBoxFuture<'static, Result<(), crate::SaveFailure>> {
+        let saved = (|| {
+            let unwritten = |value: JsValue| crate::SaveFailure::Unwritten(said(value));
+            let parts = js_sys::Array::of1(&Uint8Array::from(bytes.as_slice()));
+            let options = web_sys::BlobPropertyBag::new();
+            options.set_type(mime);
+            let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
+                .map_err(unwritten)?;
+            download(&blob, &name)
+        })();
+        futures::future::ready(saved).boxed_local()
+    }
+}
+
+impl Io {
     /// Asks the reader for files to send, through the browser's own picker (an
     /// `<input type="file" multiple>`), and reads each whole: the web build holds a file's bytes
     /// in memory while it uploads. Nothing when the picker is closed without a choice.
@@ -356,10 +378,18 @@ async fn save_media(url: &str, name: &str) -> Result<(), crate::SaveFailure> {
         .map_err(|_| SaveFailure::Unreadable)?
         .dyn_into()
         .map_err(unwritten)?;
-    let address = web_sys::Url::create_object_url_with_blob(&blob).map_err(unwritten)?;
-    let document = window
+    download(&blob, name)
+}
+
+/// Hands `blob` to the browser as a download named `name`.
+fn download(blob: &web_sys::Blob, name: &str) -> Result<(), crate::SaveFailure> {
+    use crate::SaveFailure;
+    let unwritten = |value: JsValue| SaveFailure::Unwritten(said(value));
+    let document = window()
+        .map_err(SaveFailure::Unwritten)?
         .document()
         .ok_or_else(|| SaveFailure::Unwritten("this page has no document".into()))?;
+    let address = web_sys::Url::create_object_url_with_blob(blob).map_err(unwritten)?;
     let anchor: web_sys::HtmlAnchorElement = document
         .create_element("a")
         .map_err(unwritten)?

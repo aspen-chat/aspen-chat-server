@@ -46,12 +46,18 @@ pub fn from_menu(
 }
 
 /// An alert under a form, saying why its last try failed.
-pub(crate) fn failed(id: &'static str, error: Option<String>, cx: &App) -> Option<AnyElement> {
+pub(crate) fn failed(
+    id: impl Into<ElementId>,
+    error: Option<String>,
+    cx: &App,
+) -> Option<AnyElement> {
     let theme = cx.theme();
     error.map(|error| {
         div()
             .id(id)
+            .test_support()
             .role(Role::Alert)
+            .aria_label(error.clone())
             .text_sm()
             .text_color(theme.danger)
             .child(error)

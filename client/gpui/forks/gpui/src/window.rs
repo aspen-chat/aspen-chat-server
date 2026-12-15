@@ -7,25 +7,25 @@ use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
-    Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
-    BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
-    Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
-    Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
-    GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
-    KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex,
-    Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
-    MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
-    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
-    PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
-    RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X,
-    SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation,
-    SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
-    SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
-    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
-    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
-    WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
+    AbsoluteLength, Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App,
+    AppContext, Arena, Asset, AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile,
+    AvailableSpace, Background, BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners,
+    CursorHideMode, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
+    DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
+    Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference,
+    IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
+    LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
+    MouseMoveEvent, MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
+    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
+    Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
+    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
+    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
+    SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
+    SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
+    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
+    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
+    WindowTextSystem, WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
 };
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
@@ -1033,6 +1033,30 @@ impl std::ops::Deref for ElementIdStack {
     }
 }
 
+/// Aspen fork: how [`Window::with_text_scale`] scales text.
+///
+/// Only text sized in rems is scaled: a size in pixels is meant as it is. Spacing, borders, and
+/// pictures keep their sizes, though they may be in rems, as a platform's own text size leaves
+/// them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextScale {
+    /// What each text size in rems is multiplied by.
+    pub size: f32,
+    /// What each line height is multiplied by, beyond following its text's size.
+    pub line_height: f32,
+}
+
+impl TextScale {
+    fn apply(self, style: &mut TextStyle, rem_size: Pixels) {
+        if !matches!(style.font_size, AbsoluteLength::Rems(_)) {
+            return;
+        }
+        let line_height = style.line_height.to_pixels(style.font_size, rem_size);
+        style.font_size = (style.font_size.to_pixels(rem_size) * self.size).into();
+        style.line_height = (line_height * self.size * self.line_height).into();
+    }
+}
+
 pub(crate) struct DeferredDraw {
     current_view: EntityId,
     priority: usize,
@@ -1532,6 +1556,8 @@ pub struct Window {
     /// This is used by `with_rem_size` to allow rendering an element tree with
     /// a given rem size.
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
+    /// Aspen fork: the text scales of `with_text_scale` in force, innermost last.
+    text_scale_stack: SmallVec<[TextScale; 2]>,
     pub(crate) viewport_size: Size<Pixels>,
     layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
@@ -2743,6 +2769,7 @@ impl Window {
             text_rendering_mode: cx.text_rendering_mode.clone(),
             rem_size: px(16.),
             rem_size_override_stack: SmallVec::new(),
+            text_scale_stack: SmallVec::new(),
             viewport_size: content_size,
             layout_engine: Some(TaffyLayoutEngine::new()),
             root: None,
@@ -3127,14 +3154,32 @@ impl Window {
 
     /// The current text style. Which is composed of all the style refinements provided to `with_text_style`.
     ///
-    /// Aspen fork: on top of the window's base text style (`set_base_text_style`).
+    /// Aspen fork: on top of the window's base text style (`set_base_text_style`), and scaled
+    /// by the innermost `with_text_scale`.
     pub fn text_style(&self) -> TextStyle {
         let mut style = TextStyle::default();
         style.refine(&self.base_text_style);
         for refinement in &self.text_style_stack {
             style.refine(refinement);
         }
+        if let Some(scale) = self.text_scale_stack.last() {
+            scale.apply(&mut style, self.rem_size());
+        }
         style
+    }
+
+    /// Aspen fork: draws what `f` draws with its text scaled by `scale`, as a reader's own text
+    /// size scales part of a window. Called around each phase of an element (its layout,
+    /// prepaint, and paint) so all of them see the same sizes. An element drawn deferred, as an
+    /// overlay is, keeps the window's own sizes.
+    pub fn with_text_scale<F, R>(&mut self, scale: TextScale, f: F) -> R
+    where
+        F: FnOnce(&mut Self) -> R,
+    {
+        self.text_scale_stack.push(scale);
+        let result = f(self);
+        self.text_scale_stack.pop();
+        result
     }
 
     /// Check if the platform window is maximized.
@@ -8971,6 +9016,39 @@ mod tests {
         WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
         prelude::FluentBuilder as _, px, size,
     };
+
+    // Aspen fork: the tests of the fork's own changes.
+    #[gpui::test]
+    fn test_aspen_text_scale_scales_text_sized_in_rems(cx: &mut TestAppContext) {
+        use crate::{TextScale, TextStyleRefinement, relative, rems};
+        let window = cx.add_window(|_, _| EmptyView);
+        window
+            .update(cx, |_, window, _| {
+                window.set_rem_size(px(16.));
+                let scale = TextScale {
+                    size: 1.5,
+                    line_height: 1.2,
+                };
+                window.text_style_stack.push(TextStyleRefinement {
+                    font_size: Some(rems(0.875).into()),
+                    line_height: Some(relative(1.5)),
+                    ..Default::default()
+                });
+                let scaled = window.with_text_scale(scale, |window| window.text_style());
+                assert_eq!(scaled.font_size, px(21.).into());
+                assert_eq!(scaled.line_height_in_pixels(px(16.)), px(38.));
+                assert_eq!(window.text_style().font_size, rems(0.875).into());
+
+                window.text_style_stack.push(TextStyleRefinement {
+                    font_size: Some(px(16.).into()),
+                    ..Default::default()
+                });
+                let in_pixels = window.with_text_scale(scale, |window| window.text_style());
+                assert_eq!(in_pixels.font_size, px(16.).into());
+                assert_eq!(in_pixels.line_height, relative(1.5));
+            })
+            .unwrap();
+    }
 
     #[gpui::test]
     async fn test_focus_handle_release(cx: &mut TestAppContext) {

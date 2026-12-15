@@ -127,6 +127,82 @@ the other's files or both run the same vectors.
   | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                           | `packages/app/src/theme/nameColors.test.ts`                                                           |
   | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                            | `packages/app/src/features/messages/callLength.test.ts`                                               |
 
+## The message list
+
+`app::conversation` draws a channel's window of messages, the store's (300 at most, more while the
+stream adds to a window at the latest), in GPUI's `list`, which lays out only the rows near the view
+and holds the view by the row at its top and an offset into it. It does what the TypeScript client's
+`listScroller.ts`, `historyPaging.ts`, and `messageRows.ts` do:
+
+- **Holding still.** The store's window is taken into the list as splices of the runs of messages
+  that came or went (`core::paging::splices`), never by laying the list out afresh, so a page read
+  above the view, a picture arriving, or a row above it changing height moves nothing in view. A
+  list at its end stays there while the window reaches the latest; at the end of a window short of
+  it, the list is held by the row at its top (`ListState::hold_end`), so a page read below comes
+  below the view. A message jumped to (`Conversation::jump_to`, the one way to open the list at a
+  message) is held in the middle of the view through every layout until the reader scrolls (the gpui
+  fork's `ListState::scroll_to_center_item`), and a list scrolled back keeps its bottom edge as it
+  loses height to a growing draft (`ListState::shrinking_keeps_bottom_edge`).
+- **History.** A page is read within `LOAD_AHEAD_SCREENS` of the end the reader is heading for, by
+  the wheel, the Page keys, or focus moving between rows, never at the end behind them, and within
+  `LOAD_UNSURE_SCREENS` of either end while which way is unknown (`core::paging`). A page that would
+  drop rows on screen, or within two screens of it, waits. The list measures only the rows it has
+  laid out, so how far an end lies counts each of the others as one line of text, the least a row
+  takes, and a page is read no later than it would be knowing every height. `paging`'s tests hold
+  these distances, and the Page keys' overlap, to the TypeScript client's.
+- **What the store keeps.** The conversation tells the store what it draws (`Sync::show`, through a
+  `ShownSet`): its window, and the messages its rows draw from outside it, what a reply answers and
+  the reply an echo repeats; a thread's panel holds its starter. The store's trims spare them while
+  they are drawn.
+- **Keyboard and assistive technology.** Of the rows themselves, one is a stop of the Tab key: the
+  row focus is in, else the row it last went into while that is on screen, else the newest on
+  screen, settled once each frame is laid out. The controls inside rows are stops of their own, as
+  in the TypeScript client, and a row the keyboard moves focus into is brought into view. On a row
+  itself Up and Down move to the row before and after, and Home and End to the first and last the
+  window holds; the last brought into view leaves the list at its end, following what arrives, as
+  scrolling there does (the gpui fork's `ListState::scroll_to_reveal_item`). Focus anywhere in a row
+  shows its actions as the pointer does, and Shift+F10 or the Menu key opens its menu; a message
+  being edited offers none, and a system notice, a row like the rest, has neither actions nor menu.
+  Each row is an article, and a row continuing its author's group is labelled with the author and
+  time it does not show. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s
+  keys) that Enter, Space, or a click reveals, and its words are not read out until then. The list
+  is a scroll view with a scroll bar; Page Up and Page Down, and assistive technology's scrolling,
+  move it a screen at a time.
+- **The reader's message text size and spacing** (`MESSAGE_TEXT_SIZE`, `MESSAGE_SPACING`, see
+  [preferences.md](preferences.md)) are `app::message_text::MessageText`, which the rows, the
+  messages waiting to send under them, and the message box are drawn at. Its `scaled` draws an
+  element with the window's text scaled (the gpui fork's `Window::with_text_scale`): text sized in
+  rems, which is all of a message's (names, times, reactions, bodies, replies' lines), grows by the
+  size over 16 pixels, and every line height by that and the spacing, while spacing, borders, and
+  pictures keep their sizes. A custom emoji's picture in a reaction, sized to match text, follows
+  the size (`MessageText::sized`), and a body's paragraphs part by what a line's height adds to its
+  text (`paragraph_gap`). The message box and a message being edited are drawn by `field` at the
+  size but never below 16 pixels. Settings' samples are drawn the same way. The list's estimates
+  (the groups' metrics and how far an end lies) follow both, and a change redraws every row while
+  the list keeps the row at the top of the view there (`ListState::remeasure`, which keeps its place
+  in proportion).
+
+What differs from the TypeScript client:
+
+- **Rows far from the view are not drawn**, so assistive technology reaches only the rows near it,
+  and Tab reaches the list only at a row on screen.
+- **A row's actions are drawn only while it is engaged**, with nothing standing in for them, so
+  Shift+Tab into a row from after it reaches the row, not the last of its actions.
+- **A page read above never drops the newest message the reader can see** (`sync::Watched`, which
+  the conversation keeps current and `RecordStore::prepend_window` respects): when the view has
+  moved, or messages have arrived at the latest, since the page was asked for, the page gives up its
+  oldest instead. The TypeScript client's store drops the newest past its cap whatever the reader is
+  looking at.
+- **Sizes settle in the frame they change in**, so the list has no bursts of resizing to wait out.
+- **The typing line, the channel mana bar, saved messages, and the scheduled list keep the app's
+  text size.** The TypeScript client draws them at the message text size too, and sizes the foot of
+  the channel list beside the typing line to match (`composer-foot-height`); this client's foot is
+  of fixed height (`app::foot`).
+
+`app/examples/list.rs` drives these against a deployment: reading a long channel back and down
+again, holding still meanwhile, jumping to what a reply answers, a growing draft, the keyboard, and
+the message text size and spacing written from another device.
+
 ## What a message shows besides its text
 
 `core::media` sorts a message's attachments and link previews as `Attachments.tsx` and
@@ -376,6 +452,126 @@ state.
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
 
+## Links
+
+A link in a message is read by `markup::links` as the TypeScript client's `MessageLink` reads it,
+and pressed, `app::navigate::follow` takes it where it leads:
+
+- **A route of the home** opens here: `core::route` maps it to a `Destination`, which `Home::go`
+  shows, as `selfLinkRoute` and the router do. A channel or DM the store lacks is read first
+  (`Sync::read_channel`), and a read that fails for another reason than its not being there says so
+  with Try again and a way home, as `RouteError` does; a thread opens beside its channel; a message
+  opens its channel around it (`Conversation::show_linked`), its row flashed in the accent's soft
+  tint (held while motion is reduced) until the reader scrolls. A community the caller is not in, a
+  channel they may not see, and a DM not theirs are said in place of the channel, as
+  `CommunityScreen` and `ChannelScreen` say them.
+- **An invite of the home** opens its invite screen, and a registration link its community invite's,
+  or home (see Getting into a community).
+- **What this client has no screen for** (the dashboard, adding a bot, attributions, another
+  deployment, which this client does not sign in to) opens in the system's browser, at the
+  deployment's web client; another deployment's invite opens on that deployment's web client.
+- **Any other page or mail address** opens in the system's browser, checked by
+  `core::safe_url::message_link_url` first.
+
+A link to a route of a deployment the reader uses is drawn as a chip naming what it leads to rather
+than its address, as `SelfLink` draws it (`core::route::link_names`): the names of the community,
+the channel or the DM's people, and whose message, from the outside in between carets, each a word
+for what it is while the store lacks it, led by the domain where the deployment is not the home. A
+DM the store lacks is read for its name. The address is its tooltip. A row is laid out again when a
+record its chips are named by changes (`route::link_topics`). The chip has no menu of its own (Copy
+link, Open original link); right-clicking it opens the message's.
+
+A message that links to others shows each beneath it as `LinkedMessages` does
+(`app/src/conversation/linked.rs`): its author, its time as the way to it, then its text, files, and
+link cards with nothing to act on, or a line saying it was deleted or is not the reader's to see.
+What a link finds comes with the history it was read in; for a message that arrived by event or was
+edited, `Sync::ensure_links` reads the message's links once, and a link that read does not answer,
+or every link of a message gone or refused, is marked `Missing::Link`, shown as unavailable.
+
+### Links the system hands the app
+
+The desktop app takes `aspen://app/…` links, the ones invites and sign-in codes are shared as where
+a deployment names no web client, as the Electron app does (`appLinks.ts`): from its command line,
+from macOS's open-URL events, and from later launches. One instance runs at a time
+(`desktop/src/instance.rs`): a launch while one runs hands it its link, or asks it to come to the
+front, and quits. They meet at a local socket made for the user alone: on Unix in a directory of the
+app's data directory checked to be the user's and closed to others; on Windows a named pipe named
+after the user's SID and session, made as the first of its name and reachable by that SID alone,
+whose server a launch checks runs as the same user before handing it anything. Where the socket is
+not the user's, the launch runs on its own and hands nothing over. Only links that start
+`aspen://app/` and are at most 2048 UTF-16 code units long are taken (`core::route::app_link`), and
+the window comes to the front for each.
+
+`Root::open_link` holds a link until a deployment is signed in to, then `Home::open_app_link` reads
+it as `parseAspenLink` does (`core::route::aspen_link`, over `markup::links::aspen_link`, held to it
+by `spec/markup/aspen_links.json`): a channel, DM, invite, or registration link of the home opens
+its screen; another deployment's opens on that deployment's web client; and a link naming no route
+of the app says there is nothing there, with a way home, as `NotFound` does. A sign-in code opens
+nothing, as this client has no screen to approve one.
+
+Nothing registers the scheme with the system, which is the installers' to do, and the GPUI apps have
+none yet; until then a link reaches the app only on its command line.
+
+`app/examples/links.rs` presses each kind of link headlessly against a deployment, and the way to a
+message linked to, and saves a screen of where each leads and of what each link finds; then hands
+the app links to a channel, an invite, and no page.
+
+## Getting into a community
+
+`app/src/joining/` holds what `features/invites` and `features/communities` do in the TypeScript
+client. Someone in no community sees the empty home (`Home.tsx`): why, a button that makes one, and
+the join form. The rail ends in Add a community, a dialog that makes one or joins one
+(`AddCommunityDialog`); signing in at another server, its third choice there, this client does not
+do. The join form reads what is pasted as `parseInvite` does (`markup::links::pasted_invite`, held
+to it by `spec/markup/pasted_invites.json`): a code or a link of the home opens its invite screen,
+and another deployment's invite opens on that deployment's web client.
+
+The invite screen (`InviteScreen`, `joining::invite`) reads the invite with its community
+(`Sync::lookup_invite`), its end judged by the deployment's clock, and waits for the caller's first
+read of what they hold, since whether they are already in the community is the store's to say. It
+offers to join (`Sync::join_community`, which holds the membership and reads the community whole),
+to open a community the caller is in, or says the invite has expired or is unknown. Joining goes to
+the community's landing channel. A registration link opened signed in reads its community invite
+(`Sync::registration_community_invite`) and goes on to that invite's screen, or home. Making a
+community (`Sync::create_community`) holds it and its maker's membership from the answer, as the
+deployment tells of the membership alone, then reads it whole and opens it.
+
+The deployment drops the stream of someone who joins a community no stream of that server reads, and
+the client resumes, so a join is followed by a moment of reconnecting.
+
+A community's invites (`InviteManager`, `joining::invites`) open from the user-plus button in the
+channels' header, for holders of Create invites or Manage invites, and from Add new…'s people
+choice, as `InviteDialog` and `AddDialog` open them. It makes an invite lasting a week, a day, an
+hour, or for ever, counted on the deployment's clock, with a code of the maker's choosing where they
+hold Manage invites; lists the invites a page at a time, a further page by the cursor the last gave
+(`Sync::load_invites`); and on each offers its link to copy, its QR code, a new end, and revoking to
+its maker and to holders of Manage invites (`core::invite_links`). An invite's end is judged against
+when the list opened, a label rather than a timer. Without Manage invites the deployment lists the
+caller's own alone, so the list is read again when that permission changes. Links are made under the
+deployment's web client as `GET /deployment` names it, naming the deployment with `?at=` where
+`GET /auth/methods` gives it a federation domain (`Sync::invite_links`); where the profile cannot be
+read, under the page in a browser and `aspen://app` in the apps, as `shareUrl` makes them. No link
+or code shows before the deployment has answered.
+
+A QR code (`core::qr`, drawn by `app::qr`) is laid out as `qrDrawing.ts` lays it out
+([QR codes](qr-codes.md)): error correction high, a four-module quiet zone, black on white whatever
+the theme, and the modules under the middle patch left light for Aspen's line mark. The mark is the
+TypeScript client's own file, `client/brand/aspen-mark-line.svg`, which both read. The modules are
+painted as quads, each a whole number of the screen's pixels across, and the mark is drawn over them
+as an image. Download saves the code as the same SVG document `qrSvgDocument` writes, or as a
+1024-pixel PNG rendered from it with resvg, through the system's save dialog (a download in a
+browser). `core::qr`'s tests read codes of every size the app makes back with rqrr, the patch empty
+and the mark left out, and `app::qr`'s read a saved PNG back with the mark drawn.
+
+Dual invites (an invite that also makes an account), a registration invite's code, and scanning a
+code with a phone's camera are not built.
+
+`app/examples/joining.rs` drives the empty home, joining with a pasted code, making a community from
+the rail, an invite expired, revoked, and of a community the reader is in, and a community's
+invites: a member's own alone, and its owner's, making one with a code and an end, reading its QR
+code back from the screen, copying its link, changing its end, and revoking it, checking what the
+deployment holds after each.
+
 ## Polls and system notices
 
 - **A poll** is drawn in its message by `app::polls::card`, an entity kept while its row is drawn
@@ -524,14 +720,16 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
 
 ## Forks
 
-Four crates are built from copies under `client/gpui/forks/`. Three are put in place of the
-published ones by `[patch.crates-io]`: `gpui_renderer_wgpu`, whose text system draws a variable font
-at the weight asked for and paints COLRv1 colour glyphs; `markdown` (markdown-rs), which reads `*`
-and `_` written against each other as micromark does; and `accesskit_android`, which sends Android
-no accessibility event while accessibility is off. The fourth, `gpui_platform_android`, is GPUI's
-Android platform, which `aspen-android` names by path (see Android). Each changes as little as it
-can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its own
-directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
+Five crates are built from copies under `client/gpui/forks/`. Four are put in place of the published
+ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input counts as the
+pointer's, a base text style for the window, a scale of the text within part of it, and what the
+message list needs to hold the view still; `gpui_renderer_wgpu`, whose text system draws a variable
+font at the weight asked for and paints COLRv1 colour glyphs; `markdown` (markdown-rs), which reads
+`*` and `_` written against each other as micromark does; and `accesskit_android`, which sends
+Android no accessibility event while accessibility is off. The fourth, `gpui_platform_android`, is
+GPUI's Android platform, which `aspen-android` names by path (see Android). Each changes as little
+as it can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its
+own directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
 dropped.
 
 ## Android

@@ -10,6 +10,7 @@ use crate::avatar::{AvatarSize, avatar};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::hint;
+use crate::message_text::{self, MessageText};
 use crate::theme::{self, ActiveTokens as _, Choices, ContrastChoice, Look, Palette, SchemeChoice};
 use aspen_client_core::i18n::{self, ACCENTED, AUTOMATIC, MIRRORED, tr};
 use aspen_client_core::identity::{handle_of, shown_name};
@@ -392,6 +393,7 @@ impl Settings {
             preferences.device(&NAME_COLORS),
         );
         drop(preferences);
+        let text = MessageText::new(size, spacing);
         let view = cx.entity().downgrade();
         let palettes = {
             let view = view.clone();
@@ -504,9 +506,11 @@ impl Settings {
                 },
             ))
             .child(
-                div()
-                    .text_size(px(f32::from(size)))
-                    .child(tr::settings::message_text_size_sample()),
+                text.scaled(
+                    div()
+                        .text_sm()
+                        .child(tr::settings::message_text_size_sample()),
+                ),
             )
             .child(hint(tr::settings::message_text_size_hint(), cx))
             .child(radio_choices(
@@ -521,12 +525,13 @@ impl Settings {
                 },
             ))
             .child(
-                v_flex()
-                    .text_sm()
-                    .line_height(relative(1.5 * spacing as f32))
-                    .gap(rems(0.5 * spacing as f32))
-                    .child(tr::settings::message_spacing_sample())
-                    .child(tr::settings::message_spacing_sample_paragraph()),
+                text.scaled(
+                    v_flex()
+                        .text_sm()
+                        .gap(text.paragraph_gap(message_text::BODY))
+                        .child(tr::settings::message_spacing_sample())
+                        .child(tr::settings::message_spacing_sample_paragraph()),
+                ),
             )
             .child(hint(tr::settings::message_spacing_hint(), cx))
             .child(toggle(

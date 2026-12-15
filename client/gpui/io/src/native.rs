@@ -314,6 +314,27 @@ fn file_chunks(
 }
 
 impl Io {
+    /// Writes `bytes`, a file this app made, to `path`.
+    pub fn save_bytes(
+        &self,
+        path: std::path::PathBuf,
+        bytes: Vec<u8>,
+    ) -> LocalBoxFuture<'static, Result<(), crate::SaveFailure>> {
+        let unwritten = |error: std::io::Error| crate::SaveFailure::Unwritten(error.to_string());
+        let saving =
+            self.run(async move { tokio::fs::write(&path, bytes).await.map_err(unwritten) });
+        async move {
+            saving.await.unwrap_or_else(|| {
+                Err(unwritten(std::io::Error::from(
+                    std::io::ErrorKind::Interrupted,
+                )))
+            })
+        }
+        .boxed_local()
+    }
+}
+
+impl Io {
     /// Saves the file at `url` from a deployment's storage to `path`, read without credentials
     /// and written as it arrives, so a file of any size is never held whole. What was written of
     /// a file that fails partway is removed.

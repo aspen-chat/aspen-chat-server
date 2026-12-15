@@ -1,10 +1,11 @@
-//! The bars at the head of the panes: the community's name over its channels (`SidebarHeader`)
-//! and the open channel's over the conversation (`ChannelHeader.tsx`). Every pane's head bar is
-//! at least as tall as the others and centres what it holds, so the rules under bars side by side
-//! meet in one line.
+//! The bars at the head of the panes: the community's name over its channels, with its invites
+//! and settings (`SidebarHeader`), and the open channel's over the conversation
+//! (`ChannelHeader.tsx`). Every pane's head bar is at least as tall as the others and centres what
+//! it holds, so the rules under bars side by side meet in one line.
 
 use super::Home;
 use crate::icons::Icon;
+use crate::joining::invites::{offers_invites, open_invites};
 use crate::manage::settings::open_settings;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::channel_list::{GlyphKind, glyph_kind};
@@ -101,6 +102,22 @@ impl Home {
                                 open_settings(&also, &also_io, community, window, cx)
                             })
                     })),
+            )
+            .children(
+                self.community
+                    .filter(|community| offers_invites(&self.sync, *community))
+                    .map(|community| {
+                        let sync = self.sync.clone();
+                        Button::new("community-invite")
+                            .ghost()
+                            .small()
+                            .icon(Icon::UserPlus)
+                            .accessibility_label(tr::invite_people())
+                            .tooltip(tr::invite_people())
+                            .on_click(move |_, window, cx| {
+                                open_invites(&sync, community, window, cx)
+                            })
+                    }),
             )
             .children(self.community.map(|community| {
                 let (sync, io) = (self.sync.clone(), self.io.clone());

@@ -130,7 +130,7 @@ fn a_window_read_past_its_cap_drops_from_the_other_end() {
             .collect()
     };
     store.replace_window(cid(1), page(1000), true, true, None);
-    store.prepend_window(cid(1), page(800), true, None);
+    store.prepend_window(cid(1), page(800), true, None, None);
     let window = store.messages(cid(1)).expect("a window");
     assert_eq!(window.ids.len(), WINDOW_MAX_MESSAGES);
     assert_eq!(window.ids.first(), Some(&mid(800)));
@@ -143,6 +143,54 @@ fn a_window_read_past_its_cap_drops_from_the_other_end() {
     assert_eq!(window.ids.last(), Some(&mid(1299)));
     assert!(window.has_older);
     assert!(store.message(mid(800)).is_none(), "the oldest are let go");
+}
+
+#[test]
+fn a_page_read_above_never_drops_the_newest_message_in_view() {
+    let (mut store, _) = store();
+    let page = |from: usize, len: usize| -> Vec<Message> {
+        (from..from + len)
+            .map(|n| message(n, 1, json!({})))
+            .collect()
+    };
+    store.replace_window(cid(1), page(1000, 250), true, true, None);
+    // Arrivals while the page is read, watched at the foot of the view.
+    for n in 1250..1260 {
+        store.apply_event(created(message(n, 1, json!({}))));
+    }
+    store.prepend_window(cid(1), page(900, 100), true, None, Some(mid(1259)));
+    let window = store.messages(cid(1)).expect("a window");
+    assert!(window.at_latest, "the window stays at the latest");
+    assert!(window.has_older);
+    assert_eq!(window.ids.len(), WINDOW_MAX_MESSAGES);
+    assert_eq!(
+        window.ids.last(),
+        Some(&mid(1259)),
+        "what is in view is kept"
+    );
+    assert_eq!(
+        window.ids.first(),
+        Some(&mid(960)),
+        "the page gives up its oldest"
+    );
+    assert!(store.message(mid(959)).is_none());
+
+    // With the view well above what the page drops, the newest go.
+    store.prepend_window(cid(1), page(900, 60), true, None, Some(mid(1100)));
+    let window = store.messages(cid(1)).expect("a window");
+    assert!(!window.at_latest);
+    assert_eq!(window.ids.first(), Some(&mid(900)));
+    assert_eq!(window.ids.last(), Some(&mid(1199)));
+
+    // The first message dropped is the one watched: it stays.
+    store.prepend_window(cid(1), page(850, 50), true, None, Some(mid(1150)));
+    let window = store.messages(cid(1)).expect("a window");
+    assert_eq!(
+        window.ids.first(),
+        Some(&mid(900)),
+        "the page gave up all of itself"
+    );
+    assert_eq!(window.ids.last(), Some(&mid(1199)));
 }
 
 #[test]
@@ -519,7 +567,7 @@ fn a_message_evicted_takes_what_was_kept_for_it_but_a_poll_shown_apart() {
     store.apply_event(poll_created(1199));
     store.subscribe(Topic::Poll(parse(json!(poll_id(1199)))));
     store.take_changes();
-    store.prepend_window(cid(1), page(800), true, None);
+    store.prepend_window(cid(1), page(800), true, None, None);
     assert!(store.message(mid(1198)).is_none(), "the newest are let go");
     let changes = store.take_changes();
     assert!(changes.contains(&Topic::HeldThreadOf(mid(1198))));
@@ -559,6 +607,24 @@ fn links_into_a_channel_removed_find_it_unavailable_though_no_window_held_it() {
     assert_eq!(
         store.linked_message(mid(5)).map(|link| link.state),
         Some(LinkedState::Unavailable)
+    );
+}
+
+#[test]
+fn a_link_found_after_being_missed_is_no_longer_missing() {
+    let (mut store, _) = store();
+    store.mark_missing(Missing::Link(mid(5)));
+    store.ingest(
+        Included {
+            linked_messages: Some(vec![link(5, "deleted")]),
+            ..Included::default()
+        },
+        None,
+    );
+    assert!(!store.missing(Missing::Link(mid(5))));
+    assert_eq!(
+        store.linked_message(mid(5)).map(|link| link.state),
+        Some(LinkedState::Deleted)
     );
 }
 

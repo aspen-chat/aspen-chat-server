@@ -11,9 +11,11 @@ use aspen_client_core::net::{
     ThreadSolver, Transport,
 };
 use aspen_client_io::Io;
-use aspen_wire::{ChannelId, CommunityId, CustomEmojiId, MessageId};
+use aspen_wire::{AttachmentId, ChannelId, CommunityId, CustomEmojiId, MessageId};
 use futures::executor::block_on;
+use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use serde_json::json;
+use std::io::Cursor;
 use std::rc::Rc;
 
 /// Every account the examples register signs in with this.
@@ -230,4 +232,58 @@ pub fn custom_emoji(
     )))
     .expect("adding the emoji")
     .id
+}
+
+/// Uploads `bytes` as a file named `name` of type `mime_type`, with `more` of the upload's
+/// fields, as the app does: reserved, sent to storage, and confirmed.
+pub fn upload(
+    me: &Client,
+    io: &Io,
+    bytes: Vec<u8>,
+    name: &str,
+    mime_type: &str,
+    more: serde_json::Value,
+) -> AttachmentId {
+    let mut body = json!({ "fileName": name, "mimeType": mime_type, "byteSize": bytes.len() });
+    if let (Some(body), Some(more)) = (body.as_object_mut(), more.as_object()) {
+        body.extend(more.clone());
+    }
+    let handle = block_on(me.call(operations::init_attachment_upload(&request(body))))
+        .expect("reserving the upload");
+    let stored = block_on(io.send(Request {
+        method: Method::Put,
+        url: handle.upload_url.clone(),
+        headers: vec![(
+            "content-type".into(),
+            handle.content_type.clone().unwrap_or_else(|| mime_type.into()),
+        )],
+        body: Some(bytes),
+    }))
+    .expect("sending the file to storage");
+    assert!(
+        (200..300).contains(&stored.status),
+        "storage refused {name}: {}",
+        stored.status
+    );
+    block_on(me.call(operations::confirm_attachment_upload(&handle.id)))
+        .expect("confirming the upload");
+    handle.id
+}
+
+/// A picture of `width` by `height` shading from `color` to its complement, encoded as `format`.
+pub fn picture(width: u32, height: u32, format: ImageFormat, color: [u8; 3]) -> Vec<u8> {
+    let image = RgbImage::from_fn(width, height, |x, y| {
+        let along = x as f32 / width as f32;
+        let down = y as f32 / height as f32;
+        let mix = |channel: u8| {
+            let from = f32::from(channel);
+            (from + (255. - 2. * from) * (along + down) / 2.) as u8
+        };
+        Rgb([mix(color[0]), mix(color[1]), mix(color[2])])
+    });
+    let mut bytes = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(image)
+        .write_to(&mut bytes, format)
+        .unwrap();
+    bytes.into_inner()
 }
