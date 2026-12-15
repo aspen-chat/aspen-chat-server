@@ -22,12 +22,24 @@ const KEYRING_USER: &str = "sessions";
 const MAGIC: &[u8; 4] = b"ASV1";
 const NONCE_LEN: usize = 24;
 
-/// The app's data directory on this device, made if it is not there.
+/// What the app is called where the system names its directories.
+pub const APP_NAME: &str = "Aspen GPUI";
+
+/// The variable naming a profile directory of its own to run with, in place of the app's data
+/// directory, as the Electron app's drivers give it one: its storage, saved sign-ins, and log.
+pub const PROFILE_VARIABLE: &str = "ASPEN_DESKTOP_USER_DATA";
+
+/// The app's data directory on this device, or the profile [`PROFILE_VARIABLE`] names, made if
+/// it is not there.
 #[cfg(not(target_os = "android"))]
 pub fn data_dir() -> Result<PathBuf, String> {
-    let dirs = directories::ProjectDirs::from("com", "aspen-chat", "Aspen GPUI")
-        .ok_or("this system names no home directory to keep the app's data in")?;
-    let dir = dirs.data_dir().to_owned();
+    let dir = match std::env::var_os(PROFILE_VARIABLE) {
+        Some(dir) => PathBuf::from(dir),
+        None => directories::ProjectDirs::from("com", "aspen-chat", APP_NAME)
+            .ok_or("this system names no home directory to keep the app's data in")?
+            .data_dir()
+            .to_owned(),
+    };
     std::fs::create_dir_all(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     Ok(dir)
 }

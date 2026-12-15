@@ -13,6 +13,7 @@ members = [
     "browser_protocol",
     "embed_shell",
     "webrtc",
+    "attributions",
 ]
 # Each fork is a workspace of its own (`forks/README.md`); the one a member names by path, rather
 # than patches in, would otherwise be taken for a member.

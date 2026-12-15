@@ -42,12 +42,16 @@ pub enum Setting {
     UserAppearancePalette,
     #[strum(serialize = "user.appearance.contrast")]
     UserAppearanceContrast,
+    #[strum(serialize = "user.appearance.zoom")]
+    UserAppearanceZoom,
     #[strum(serialize = "user.appearance.messageTextSize")]
     UserAppearanceMessageTextSize,
     #[strum(serialize = "user.appearance.messageSpacing")]
     UserAppearanceMessageSpacing,
     #[strum(serialize = "user.appearance.nameColors")]
     UserAppearanceNameColors,
+    #[strum(serialize = "user.appearance.titleBar")]
+    UserAppearanceTitleBar,
     #[strum(serialize = "user.messages.emoticons")]
     UserMessagesEmoticons,
     #[strum(serialize = "user.accessibility.announce")]
@@ -97,6 +101,8 @@ impl Setting {
 pub struct UserContext {
     /// A build with calls, which chooses the microphone, speaker, and camera.
     pub calls: bool,
+    /// A platform whose reader may keep the system's title bar (`title_bar::CHOOSABLE`).
+    pub title_bar: bool,
 }
 
 fn nowhere() -> Vec<String> {
@@ -121,6 +127,10 @@ fn appearance() -> Vec<String> {
 
 fn with_calls(context: &UserContext) -> super::Availability {
     offered_if(context.calls)
+}
+
+fn with_title_bar(context: &UserContext) -> super::Availability {
+    offered_if(context.title_bar)
 }
 
 /// A user setting with no tab, hint, or tags.
@@ -225,6 +235,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
             appearance,
         )
     },
+    user(Setting::UserAppearanceZoom, tr::settings::zoom, appearance),
     Entry {
         hint: Some(tr::settings::message_text_size_hint),
         ..user(
@@ -246,6 +257,15 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         ..user(
             Setting::UserAppearanceNameColors,
             tr::settings::name_colors,
+            appearance,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::title_bar_hint),
+        availability: Some(with_title_bar),
+        ..user(
+            Setting::UserAppearanceTitleBar,
+            tr::settings::title_bar,
             appearance,
         )
     },

@@ -297,6 +297,21 @@ const NOT_SHIPPED =
 const LICENSES_DIR = /^licen[cs]es$/i;
 
 /**
+ * How a package's files are read, by name: `spec/attribution_license_file_vectors.json` holds
+ * these and the GPUI client's (`client/gpui/attributions/src/license_files.rs`) to the same names.
+ */
+export const licenseNames = {
+  /** Whether a file so named is a license text: named as one, and not source code or data. */
+  isLicenseFile: (name: string) => LICENSE_FILE.test(name) && !NOT_A_TEXT.test(name),
+  /** Whether a file so named may be a text at all, inside a directory of licenses. */
+  isText: (name: string) => !NOT_A_TEXT.test(name),
+  /** Whether what a directory so named holds ships in nothing, so it is not searched. */
+  isUnshipped: (name: string) => NOT_SHIPPED.test(name),
+  /** Whether a directory so named holds license texts, every one of which counts. */
+  isLicensesDirectory: (name: string) => LICENSES_DIR.test(name),
+};
+
+/**
  * The license files in `dir` and in its directories down to `depth`, where crates keep the C
  * sources they vendor, as paths relative to it, in a stable order.
  */
@@ -309,12 +324,12 @@ export function licenseFiles(dir: string, depth: number): string[] {
       const full = join(path, entry.name);
       const isDir = entry.isDirectory() || (entry.isSymbolicLink() && statSync(full).isDirectory());
       if (isDir) {
-        if (LICENSES_DIR.test(entry.name)) {
+        if (licenseNames.isLicensesDirectory(entry.name)) {
           visit(full, level + 1, true);
-        } else if (level < depth && !NOT_SHIPPED.test(entry.name)) {
+        } else if (level < depth && !licenseNames.isUnshipped(entry.name)) {
           visit(full, level + 1, false);
         }
-      } else if ((all || LICENSE_FILE.test(entry.name)) && !NOT_A_TEXT.test(entry.name)) {
+      } else if (all ? licenseNames.isText(entry.name) : licenseNames.isLicenseFile(entry.name)) {
         out.push(relative(dir, full).split(sep).join("/"));
       }
     }

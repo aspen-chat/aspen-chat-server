@@ -8,13 +8,14 @@
 
 use crate::device_link::{Left, Taking, caution};
 use crate::new_account::{ProviderAccount, Register};
+use crate::pages::{self, Page};
 use crate::password_reset::PasswordReset;
 use crate::saved::{LOOPBACK_PLAIN_TEXT, Saved};
 use crate::server_form::{ServerForm, ServerFormEvent};
 use crate::sign_in::SignIn;
 use crate::spoken::said;
 use crate::welcome::{ChangeServer, Welcome, aspen_icon, icon_size};
-use aspen_client_api::AccountOffer;
+use aspen_client_api::{AccountOffer, DocumentKind};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{self, Client, PendingAccount, host_of};
 use aspen_client_core::route::{app_link, aspen_link, home_host};
@@ -65,6 +66,7 @@ enum View {
         _form: Subscription,
     },
     Server {
+        /// The chosen deployment's, which its policies are read through too.
         client: Client,
         welcome: Entity<Welcome>,
         form: Form,
@@ -385,15 +387,17 @@ impl SignedOut {
     }
 
     /// The deployment's Privacy Policy and Terms of Use, offered whether or not it has published
-    /// them, since the page says when it has not. They open in the browser at the deployment's
-    /// web client, which shares its origin.
-    fn policies(origin: &str, cx: &App) -> impl IntoElement {
-        let link = |id: &'static str, label: String, path: &'static str| {
-            let address = format!("{origin}{path}");
+    /// them, since the page says when it has not. Each opens in place of this screen.
+    fn policies(client: &Client, cx: &App) -> impl IntoElement {
+        let link = |id: &'static str, label: String, kind: DocumentKind| {
+            let client = client.clone();
             Button::new(id)
                 .link()
                 .label(label)
-                .on_click(move |_, _, cx| cx.open_url(&address))
+                .on_click(move |_, window, cx| {
+                    let client = client.clone();
+                    pages::open(Page::Document { kind, client }, window, cx)
+                })
         };
         h_flex()
             .id("policies")
@@ -408,12 +412,12 @@ impl SignedOut {
             .child(link(
                 "privacy-policy",
                 tr::documents::privacy_policy(),
-                "/privacy",
+                DocumentKind::PrivacyPolicy,
             ))
             .child(link(
                 "terms-of-use",
                 tr::documents::terms_of_use(),
-                "/terms",
+                DocumentKind::TermsOfUse,
             ))
             .test_support()
     }
@@ -461,7 +465,12 @@ impl Render for SignedOut {
         let (content, footer) = match &self.view {
             View::Insecure(origin) => (Self::insecure(origin, window, cx), None),
             View::Choosing { form, .. } => (form.clone().into_any_element(), None),
-            View::Server { welcome, form, .. } => (
+            View::Server {
+                client,
+                welcome,
+                form,
+                ..
+            } => (
                 v_flex()
                     .w_full()
                     .gap_4()
@@ -485,13 +494,13 @@ impl Render for SignedOut {
                         Form::Switch { server, id } => self.switch_prompt(server, id, cx),
                     })
                     .into_any_element(),
-                self.server.as_deref().map(|origin| {
+                Some(
                     v_flex()
                         .gap_3()
                         .items_center()
                         .child(Self::child_safety(cx))
-                        .child(Self::policies(origin, cx))
-                }),
+                        .child(Self::policies(client, cx)),
+                ),
             ),
         };
         div()

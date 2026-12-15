@@ -299,7 +299,9 @@ impl WindowState {
         // notification stack after every dialog, including embedded Base forms.
         let priority = 11 + root.read(cx).active_dialogs.len();
         // Keep toasts out from under the system bars and the on-screen keyboard.
-        let safe_insets = window_border::window_safe_insets(window);
+        let mut safe_insets = window_border::window_safe_insets(window);
+        // Aspen fork: below the title bar the application draws.
+        safe_insets.top += window_border::title_bar_height(window, cx);
 
         Some(
             deferred(

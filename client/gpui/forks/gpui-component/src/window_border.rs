@@ -105,6 +105,41 @@ fn client_frame_insets(shadow_size: Pixels, tiling: &Tiling) -> Edges<Pixels> {
     insets
 }
 
+/// Aspen fork: the height of the title bar each window's application draws across its top, by
+/// window, which the kit's overlays (dialogs, sheets, notifications) start below, so they leave
+/// it undimmed and its window buttons within reach, as a system title bar is left.
+#[derive(Default)]
+struct TitleBarHeights(std::collections::HashMap<gpui::WindowId, Pixels>);
+
+impl gpui::Global for TitleBarHeights {}
+
+/// Aspen fork: says `window` draws a title bar `height` tall across its top (zero for none),
+/// which the kit's overlays start below from the next frame on.
+pub fn set_title_bar_height(window: &Window, height: Pixels, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let heights = &mut cx.default_global::<TitleBarHeights>().0;
+    if height > px(0.) {
+        heights.insert(id, height);
+    } else {
+        heights.remove(&id);
+    }
+}
+
+/// Aspen fork: what [`set_title_bar_height`] last said of `window`.
+pub(crate) fn title_bar_height(window: &Window, cx: &App) -> Pixels {
+    cx.try_global::<TitleBarHeights>()
+        .and_then(|heights| heights.0.get(&window.window_handle().window_id()).copied())
+        .unwrap_or_default()
+}
+
+/// Aspen fork: [`window_paddings`] with the title bar the application draws, where the kit's
+/// overlays start.
+pub(crate) fn overlay_paddings(window: &Window, cx: &App) -> Edges<Pixels> {
+    let mut paddings = window_paddings(window);
+    paddings.top += title_bar_height(window, cx);
+    paddings
+}
+
 /// Get the window paddings.
 pub fn window_paddings(window: &Window) -> Edges<Pixels> {
     let shadow_size = window.client_inset().unwrap_or(SHADOW_SIZE);
@@ -428,6 +463,42 @@ fn cursor_style_for_resize_edge(edge: ResizeEdge) -> CursorStyle {
 
 #[cfg(test)]
 mod tests {
+    // Aspen fork: overlays start below the title bar each window says it draws.
+    #[gpui::test]
+    fn overlays_start_below_the_title_bar_a_window_draws(cx: &mut gpui::TestAppContext) {
+        struct Empty;
+        impl gpui::Render for Empty {
+            fn render(
+                &mut self,
+                _: &mut Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl gpui::IntoElement {
+                gpui::div()
+            }
+        }
+        let first = cx.add_window(|_, _| Empty);
+        let second = cx.add_window(|_, _| Empty);
+        first
+            .update(cx, |_, window, cx| {
+                let plain = window_paddings(window);
+                set_title_bar_height(window, px(32.), cx);
+                assert_eq!(overlay_paddings(window, cx).top, plain.top + px(32.));
+                assert_eq!(overlay_paddings(window, cx).left, plain.left);
+            })
+            .unwrap();
+        second
+            .update(cx, |_, window, cx| {
+                assert_eq!(title_bar_height(window, cx), px(0.));
+            })
+            .unwrap();
+        first
+            .update(cx, |_, window, cx| {
+                set_title_bar_height(window, px(0.), cx);
+                assert_eq!(overlay_paddings(window, cx), window_paddings(window));
+            })
+            .unwrap();
+    }
+
     #[test]
     fn corners_round_only_next_to_untiled_edges() {
         use super::corner_radii;

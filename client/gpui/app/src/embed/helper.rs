@@ -14,7 +14,7 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::{BufReader, BufWriter};
+use std::io::{BufRead as _, BufReader, BufWriter};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::rc::Rc;
@@ -336,8 +336,22 @@ fn spawn() -> std::io::Result<Started> {
     let mut child = std::process::Command::new(&path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::piped())
         .spawn()?;
+    let errors = child.stderr.take().expect("its errors are piped");
+    // Its lines go to the app's log, under a target of their own (the desktop app's log file
+    // names them `browser`). The thread ends when the helper does.
+    std::thread::Builder::new()
+        .name("aspen-browser-errors".into())
+        .spawn(move || {
+            for line in BufReader::new(errors).lines() {
+                match line {
+                    Ok(line) if line.trim().is_empty() => {}
+                    Ok(line) => log::info!(target: super::LOG_TARGET, "{line}"),
+                    Err(_) => break,
+                }
+            }
+        })?;
     Ok(Started {
         input: child.stdin.take().expect("its input is piped"),
         output: child.stdout.take().expect("its output is piped"),
@@ -393,7 +407,11 @@ fn read_events(output: ChildStdout, mut child: Child, sender: UnboundedSender<In
         }
     }
     let _ = sender.unbounded_send(Incoming::Ended { heard });
-    let _ = child.wait();
+    match child.wait() {
+        Ok(status) if status.success() => log::info!(target: super::LOG_TARGET, "ended"),
+        Ok(status) => log::warn!(target: super::LOG_TARGET, "ended: {status}"),
+        Err(error) => log::warn!(target: super::LOG_TARGET, "could not be waited for: {error}"),
+    }
 }
 
 /// A frame's BGRA pixels as an image GPUI draws, whose pixels it takes as BGRA.

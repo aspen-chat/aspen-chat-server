@@ -251,7 +251,7 @@ impl Bodies {
                 hosts: &self.hosts,
                 revealed: &self.revealed,
                 on_click: self.on_click.clone(),
-                sync: &self.sync,
+                sync: Some(&self.sync),
                 loopback: self.loopback,
                 text: MessageText::of(&self.sync),
             };

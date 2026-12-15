@@ -1053,6 +1053,7 @@
     "appVersionModified": "{version}, built from {commit} with changes",
     "desktop": "Desktop app",
     "desktopVersion": "Electron {electron}, Chromium {chrome}",
+    "desktopVersionGpui": "GPUI {gpui}",
     "phone": "Phone app",
     "phoneVersion": "{platform} app {version} (build {build})",
     "android": "Android",

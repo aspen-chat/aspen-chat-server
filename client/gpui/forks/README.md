@@ -94,6 +94,18 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
     to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
     through AT-SPI.
+  - The test platform's window answers `get_title` with the title last set, so a driver reads the
+    window's title (`Window::window_title`) as it reads a platform window's. 0.3.0 answers an empty
+    title.
+  - A window zooms as a browser zooms a page (`Window::set_zoom`, `Window::zoom`): it draws at its
+    display's scale times the zoom, so its viewport is that many times fewer pixels across and its
+    layout reflows. What the platform measures (input events, the content size, the pointer, insets,
+    the visible viewport, and the points and bounds its input handler is asked about) is divided
+    into the window's units on its way in, and what the window hands the platform in its own units
+    (the IME's position, the client inset and corner radii, the window menu's and the traffic
+    lights' positions, the input region, the exclusive zone) is multiplied on its way out. The
+    window's own geometry (`bounds`, `resize`, `WindowOptions::window_bounds`) stays in the
+    platform's units. 0.3.0 has no zoom: `rem_size` scales what is sized in rems and nothing else.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -112,7 +124,8 @@ GPUI repository and do not compile here. Run them with the fork's sources laid o
 GPUI at `v0.3.0`:
 
 ```sh
-cp client/gpui/forks/gpui/src/window.rs <gpui>/crates/gpui/src/
+cp client/gpui/forks/gpui/src/window.rs client/gpui/forks/gpui/src/platform.rs \
+  <gpui>/crates/gpui/src/
 cp client/gpui/forks/gpui/src/elements/div.rs client/gpui/forks/gpui/src/elements/list.rs \
   <gpui>/crates/gpui/src/elements/
 cp client/gpui/forks/gpui/src/platform/test/window.rs <gpui>/crates/gpui/src/platform/test/
@@ -580,12 +593,16 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     repeats the name is not said again as the description. 1.0.0 shows no tooltip for a button named
     alone and says a differing tooltip after the name, so a pointer and a screen reader can be told
     different things.
+  - `set_title_bar_height` says a window's application draws a title bar of that height across its
+    top, and the overlays the kit draws (dialogs, sheets, notifications) start below it, so a dialog
+    leaves the title bar undimmed and its window buttons within reach, as a system title bar is
+    left. 1.0.0 lays its overlays over the whole window.
 
   Its manifest has a `[workspace]` table, marked.
 
 - **Upstream's own fix:** none yet. Drop this fork when a release of gpui-kit names its Close
-  buttons in the app's language, and call what it offers from `language.rs`, and keeps an icon-only
-  button's name and tooltip one text.
+  buttons in the app's language, and call what it offers from `language.rs`, keeps an icon-only
+  button's name and tooltip one text, and starts its overlays below an application's title bar.
 
 ### Running its tests
 
@@ -595,12 +612,12 @@ over a checkout of gpui-kit at `9c586e3a`, with the client's toolchain:
 
 ```sh
 cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.rs} \
-  <gpui-kit>/crates/component/src/
+  client/gpui/forks/gpui-component/src/{root.rs,window_border.rs} <gpui-kit>/crates/component/src/
 cp client/gpui/forks/gpui-component/src/dialog/dialog.rs <gpui-kit>/crates/component/src/dialog/
 cp client/gpui/forks/gpui-component/src/button/button.rs <gpui-kit>/crates/component/src/button/
 cp client/gpui/forks/gpui-component/src/popover.rs <gpui-kit>/crates/component/src/
 cp client/gpui/forks/gpui-component/src/menu/dropdown_menu.rs <gpui-kit>/crates/component/src/menu/
 cp client/gpui/forks/gpui-base/src/popover.rs <gpui-kit>/crates/base/src/
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib -- \
-  button:: dialog:: alert:: sheet:: notification:: popover:: menu::)
+  button:: dialog:: alert:: sheet:: notification:: popover:: menu:: window_border::)
 ```

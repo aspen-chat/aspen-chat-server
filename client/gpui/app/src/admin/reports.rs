@@ -560,7 +560,7 @@ impl Reports {
             hosts: &self.hosts,
             revealed: &self.revealed,
             on_click: self.on_click.clone(),
-            sync: &self.sync,
+            sync: Some(&self.sync),
             loopback: self.sync.client().loopback_plain_text(),
             text: MessageText::default(),
         };

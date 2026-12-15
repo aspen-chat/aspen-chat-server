@@ -1595,6 +1595,9 @@ pub struct Window {
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
+    /// Aspen fork: how much larger than the platform's own scale this window draws
+    /// ([`Window::set_zoom`]).
+    zoom: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
@@ -2612,7 +2615,10 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        let event = window.input_from_platform(event);
+                        window.dispatch_event(event, cx)
+                    })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -2649,7 +2655,9 @@ impl Window {
                 // updated, in which case the event stays with GPUI.
                 handle
                     .update(&mut cx, |_, window, _| {
-                        window.hit_test_native_view(position)
+                        window.hit_test_native_view(
+                            position.map(|length| window.from_platform(length)),
+                        )
                     })
                     .ok()
                     .flatten()
@@ -2801,6 +2809,7 @@ impl Window {
             modifiers,
             capslock,
             scale_factor,
+            zoom: 1.,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
@@ -3200,7 +3209,8 @@ impl Window {
     /// surface be moved out of others' exclusive zones, and -1 ignores reserved
     /// space and may extend under other surfaces. (Wayland layer-shell windows only)
     pub fn set_exclusive_zone(&self, zone: Pixels) {
-        self.platform_window.set_exclusive_zone(zone);
+        self.platform_window
+            .set_exclusive_zone(self.to_platform(zone));
     }
 
     /// Set which anchored edge a layer-shell surface's exclusive zone applies to.
@@ -3226,7 +3236,13 @@ impl Window {
     /// - `Some(&[])` is an empty region, so the window receives no pointer or touch input.
     /// - `None` resets the region to the default, so the whole window receives input again.
     pub fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
-        self.platform_window.set_input_region(region);
+        let region = region.map(|region| {
+            region
+                .iter()
+                .map(|bounds| bounds.map(|length| self.to_platform(length)))
+                .collect::<Vec<_>>()
+        });
+        self.platform_window.set_input_region(region.as_deref());
     }
 
     /// Return the `WindowBounds` to indicate that how a window should be opened
@@ -3505,16 +3521,22 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        let scale_factor = self.platform_window.scale_factor();
+        let scale_factor = self.platform_window.scale_factor() * self.zoom;
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
         }
-        self.viewport_size = self.platform_window.content_size();
+        self.viewport_size = self
+            .platform_window
+            .content_size()
+            .map(|length| self.from_platform(length));
         cx.sync_window_update_display(self);
-        self.mouse_position = self.platform_window.mouse_position();
+        self.mouse_position = self
+            .platform_window
+            .mouse_position()
+            .map(|length| self.from_platform(length));
 
         self.refresh();
 
@@ -3596,7 +3618,16 @@ impl Window {
 
     /// Returns the regions of this window obscured by system UI and the keyboard.
     pub fn insets(&self) -> WindowInsets {
-        self.platform_window.insets()
+        let WindowInsets {
+            safe_area,
+            ime,
+            corner_radii,
+        } = self.platform_window.insets();
+        WindowInsets {
+            safe_area: safe_area.map(|length| self.from_platform(*length)),
+            ime: ime.map(|length| self.from_platform(*length)),
+            corner_radii: corner_radii.map(|length| self.from_platform(*length)),
+        }
     }
 
     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
@@ -3677,7 +3708,9 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.visual_viewport_bounds()
+        self.platform_window
+            .visual_viewport_bounds()
+            .map(|length| self.from_platform(length))
     }
 
     /// Returns a conservative rectangle avoiding platform-known obscured content.
@@ -3685,7 +3718,7 @@ impl Window {
     /// Intersects the visual viewport with the full layout area inset by system
     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
-        let insets = self.platform_window.insets().effective();
+        let insets = self.insets().effective();
         let viewport = self.viewport_size();
         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
@@ -3738,7 +3771,8 @@ impl Window {
 
     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
     pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
+        self.platform_window
+            .show_window_menu(position.map(|length| self.to_platform(length)))
     }
 
     /// Handle window movement for Linux and macOS.
@@ -3752,12 +3786,14 @@ impl Window {
     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
     pub fn set_client_inset(&mut self, inset: Pixels) {
         self.client_inset = Some(inset);
-        self.platform_window.set_client_inset(inset);
+        self.platform_window
+            .set_client_inset(self.to_platform(inset));
     }
 
     /// Sets the client-drawn corner radii so platform effects can match the window's shape.
     pub fn set_client_corner_radii(&mut self, radii: Corners<Pixels>) {
-        self.platform_window.set_client_corner_radii(radii);
+        self.platform_window
+            .set_client_corner_radii(radii.map(|length| self.to_platform(*length)));
     }
 
     /// Returns the client_inset value by [`Self::set_client_inset`].
@@ -3794,7 +3830,8 @@ impl Window {
     /// Sets the position of the macOS traffic light buttons.
     #[cfg(target_os = "macos")]
     pub fn set_traffic_light_position(&self, position: Point<Pixels>) {
-        self.platform_window.set_traffic_light_position(position);
+        self.platform_window
+            .set_traffic_light_position(position.map(|length| self.to_platform(length)));
     }
 
     /// Shows or hides the native macOS titlebar, including the traffic light buttons.
@@ -3869,6 +3906,155 @@ impl Window {
     /// be rendered as two pixels on screen.
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    /// Aspen fork: how much larger than the platform's own scale this window draws, 1 unless
+    /// [`Window::set_zoom`] said otherwise.
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// Aspen fork: zooms the window as a browser zooms a page. The window draws at its display's
+    /// scale times `zoom`, so its viewport is that many times fewer pixels across and its layout
+    /// reflows to fit, as at a display scale that much larger: text and images are drawn at the
+    /// resolution they are shown at, not magnified. Everything the platform measures (input,
+    /// the content size, the pointer, insets) is divided into the window's units on its way in,
+    /// and what the window hands the platform in its own units (the IME's position, the client
+    /// inset, the window menu's position) is multiplied on its way out, so elements, their
+    /// hitboxes, and the accessibility tree's bounds all agree. The window's own geometry
+    /// ([`Window::bounds`], [`Window::resize`], [`WindowOptions::window_bounds`]) stays in the
+    /// platform's units, as a browser's zoom leaves its window's size alone.
+    ///
+    /// Call it as the window is built to draw its first frame at the zoom. A `zoom` that is not
+    /// finite and positive is taken as 1.
+    pub fn set_zoom(&mut self, zoom: f32, cx: &mut App) {
+        let zoom = if zoom.is_finite() && zoom > 0. {
+            zoom
+        } else {
+            1.
+        };
+        if self.zoom != zoom {
+            self.zoom = zoom;
+            self.bounds_changed(cx);
+        }
+    }
+
+    /// Aspen fork: a length the platform measured, in this window's units.
+    pub(crate) fn from_platform(&self, length: Pixels) -> Pixels {
+        Pixels(length.0 / self.zoom)
+    }
+
+    /// Aspen fork: a length in this window's units, as the platform measures it.
+    pub(crate) fn to_platform(&self, length: Pixels) -> Pixels {
+        length * self.zoom
+    }
+
+    /// Aspen fork: `event` as the platform measured it, in this window's units. Every position
+    /// is divided by the zoom, and so is a scroll measured in pixels, so content scrolls as far
+    /// under the pointer as the wheel or the trackpad moved.
+    fn input_from_platform(&self, mut event: PlatformInput) -> PlatformInput {
+        use crate::{
+            BackGestureEvent, LongPressEvent, MouseDownEvent, MouseExitEvent, MousePressureEvent,
+            PinchEvent, ScrollDelta, ScrollEvent, TouchDragEvent,
+        };
+        if self.zoom == 1. {
+            return event;
+        }
+        let zoom = self.zoom;
+        let unzoom = |at: &mut Point<Pixels>| *at = at.map(|length| Pixels(length.0 / zoom));
+        match &mut event {
+            PlatformInput::KeyDown(_)
+            | PlatformInput::KeyUp(_)
+            | PlatformInput::ModifiersChanged(_)
+            | PlatformInput::FileDrop(FileDropEvent::Exited | FileDropEvent::Ended) => {}
+            PlatformInput::MouseDown(MouseDownEvent {
+                position,
+                button: _,
+                modifiers: _,
+                click_count: _,
+                first_mouse: _,
+            }) => unzoom(position),
+            PlatformInput::MouseUp(MouseUpEvent {
+                position,
+                button: _,
+                modifiers: _,
+                click_count: _,
+            }) => unzoom(position),
+            PlatformInput::MousePressure(MousePressureEvent {
+                position,
+                pressure: _,
+                stage: _,
+                modifiers: _,
+            }) => unzoom(position),
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: _,
+                modifiers: _,
+            }) => unzoom(position),
+            PlatformInput::MouseExited(MouseExitEvent {
+                position,
+                pressed_button: _,
+                modifiers: _,
+            }) => unzoom(position),
+            PlatformInput::Scroll(ScrollEvent {
+                position,
+                delta,
+                modifiers: _,
+                touch_phase: _,
+                source: _,
+            }) => {
+                unzoom(position);
+                match delta {
+                    ScrollDelta::Pixels(pixels) => unzoom(pixels),
+                    ScrollDelta::Lines(_) => {}
+                }
+            }
+            PlatformInput::Pinch(PinchEvent {
+                position,
+                delta: _,
+                modifiers: _,
+                phase: _,
+            }) => unzoom(position),
+            PlatformInput::LongPress(LongPressEvent {
+                phase: _,
+                start_position,
+                position,
+            }) => {
+                unzoom(start_position);
+                unzoom(position);
+            }
+            PlatformInput::TouchDrag(TouchDragEvent {
+                phase: _,
+                start_position,
+                position,
+            }) => {
+                unzoom(start_position);
+                unzoom(position);
+            }
+            PlatformInput::BackGesture(BackGestureEvent {
+                phase: _,
+                start_position,
+                progress: _,
+            }) => unzoom(start_position),
+            PlatformInput::FileDrop(
+                FileDropEvent::Entered { position, paths: _ }
+                | FileDropEvent::Pending { position }
+                | FileDropEvent::Submit { position },
+            ) => unzoom(position),
+            PlatformInput::Touch(TouchEvent {
+                id: _,
+                phase: _,
+                position,
+                predicted_position,
+                force: _,
+            }) => {
+                unzoom(position);
+                if let Some(predicted) = predicted_position {
+                    unzoom(predicted);
+                }
+            }
+        }
+        event
     }
 
     /// Overrides the display scale factor for tests.
@@ -7774,7 +7960,9 @@ impl Window {
         self.on_next_frame(|window, cx| {
             if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                 if let Some(bounds) = input_handler.selected_bounds(window, cx) {
-                    window.platform_window.update_ime_position(bounds);
+                    window
+                        .platform_window
+                        .update_ime_position(bounds.map(|length| window.to_platform(length)));
                 }
                 window.platform_window.set_input_handler(input_handler);
             }
@@ -9031,6 +9219,100 @@ mod tests {
     };
 
     // Aspen fork: the tests of the fork's own changes.
+    #[gpui::test]
+    fn test_aspen_window_title_reads_back(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| EmptyView);
+        window
+            .update(cx, |_, window, _| {
+                assert_eq!(window.window_title(), "");
+                window.set_window_title("Privacy Policy · Aspen");
+                assert_eq!(window.window_title(), "Privacy Policy · Aspen");
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn test_aspen_zoom_draws_larger_and_measures_input_in_the_window_s_units(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::{InteractiveElement as _, Modifiers, MouseDownEvent};
+        use std::{cell::RefCell, rc::Rc};
+
+        struct Target(Rc<RefCell<Vec<Point<Pixels>>>>);
+
+        impl Render for Target {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let presses = self.0.clone();
+                div().size_full().child(
+                    div()
+                        .id("target")
+                        .absolute()
+                        .left(px(100.))
+                        .top(px(100.))
+                        .size(px(50.))
+                        .on_mouse_down(MouseButton::Left, move |event, _, _| {
+                            presses.borrow_mut().push(event.position)
+                        }),
+                )
+            }
+        }
+
+        let presses = Rc::new(RefCell::new(Vec::new()));
+        let window = cx.add_window({
+            let presses = presses.clone();
+            |_, _| Target(presses)
+        });
+        let (viewport, scale) = window
+            .update(cx, |_, window, cx| {
+                let normal = (window.viewport_size(), window.scale_factor());
+                window.set_zoom(2., cx);
+                normal
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |_, window, _| {
+                assert_eq!(window.zoom(), 2.);
+                assert_eq!(window.scale_factor(), scale * 2.);
+                assert_eq!(
+                    window.viewport_size(),
+                    size(viewport.width * 0.5, viewport.height * 0.5)
+                );
+            })
+            .unwrap();
+        let mut platform_window = cx.test_window(window.into());
+        let press = |platform_window: &mut crate::TestWindow, x: f32, y: f32| {
+            platform_window.simulate_input(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(x), px(y)),
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }));
+            platform_window.simulate_input(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: point(px(x), px(y)),
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }));
+        };
+        // At twice the size the target covers 200 to 300 of the platform's pixels, not 100 to
+        // 150.
+        press(&mut platform_window, 120., 120.);
+        press(&mut platform_window, 250., 260.);
+        cx.run_until_parked();
+        assert_eq!(*presses.borrow(), [point(px(125.), px(130.))]);
+
+        window
+            .update(cx, |_, window, cx| {
+                window.set_zoom(f32::NAN, cx);
+                assert_eq!(window.zoom(), 1.);
+                assert_eq!(window.viewport_size(), viewport);
+                assert_eq!(window.scale_factor(), scale);
+            })
+            .unwrap();
+    }
+
     #[gpui::test]
     fn test_aspen_text_scale_scales_text_sized_in_rems(cx: &mut TestAppContext) {
         use crate::{TextScale, TextStyleRefinement, relative, rems};
