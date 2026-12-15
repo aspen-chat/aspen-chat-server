@@ -1,0 +1,399 @@
+{
+  "description": "What the activity feed decides on the client, which both clients make alike: the TypeScript client's (src/features/activity/filter.ts, unread.ts, threads.ts) and the GPUI client's (aspen_client_core::activity) both pass. `tabs` are the feed's tabs in the order they stand, the first the one it opens on until another is chosen. `hiddenKeys` are the keys `activity.hidden` (a device preference of what is left out, so a community joined later shows) remembers each part of the feed by: a deployment (`domain` null for the home), one of its communities, or its DMs. `readFilter` is what a deployment is asked for given what is hidden and the communities the reader belongs to there, for a `view` of the server's (none for the Unread tab's threads), `null` when nothing of it shows; `noCommunity` is the community no one belongs to, named where every community is hidden and only the DMs show. `shows` says whether a message of `community` (null for a DM) on `domain` shows. `unreadEntries` are the Unread tab's entries, newest first: every unread channel and DM (`channels`, each deployment's whole) and each followed thread with unread replies (`threads`, each deployment's replies read so far, newest first, `exhausted` once it has no more to give), a thread once, where its newest reply stands, and nothing older than the oldest reply of a deployment with more to give. `foldThreads` folds the feed's messages (newest first, `threads` naming the channels that are threads as `key/channelId`) so a thread stands once, where its newest reply does. Ids are UUIDv7s, which order by time compared as text.",
+  "tabs": ["unread", "mentions", "dms", "threads", "all"],
+  "noCommunity": "00000000-0000-0000-0000-000000000000",
+  "hiddenKeys": [
+    { "part": { "kind": "deployment", "domain": null }, "key": "deployment:" },
+    { "part": { "kind": "deployment", "domain": "far.example" }, "key": "deployment:far.example" },
+    {
+      "part": {
+        "kind": "community",
+        "domain": null,
+        "community": "0190000a-0000-7000-8000-00000000000a"
+      },
+      "key": "community::0190000a-0000-7000-8000-00000000000a"
+    },
+    {
+      "part": {
+        "kind": "community",
+        "domain": "far.example",
+        "community": "0190000a-0000-7000-8000-00000000000a"
+      },
+      "key": "community:far.example:0190000a-0000-7000-8000-00000000000a"
+    },
+    { "part": { "kind": "dms", "domain": null }, "key": "dms:" },
+    { "part": { "kind": "dms", "domain": "far.example" }, "key": "dms:far.example" }
+  ],
+  "readFilter": [
+    {
+      "name": "everything while nothing is hidden",
+      "hidden": [],
+      "domain": null,
+      "communities": [
+        "0190000a-0000-7000-8000-00000000000a",
+        "0190000a-0000-7000-8000-00000000000b"
+      ],
+      "expected": { "dms": true }
+    },
+    {
+      "name": "nothing of a hidden deployment",
+      "hidden": ["deployment:far.example"],
+      "domain": "far.example",
+      "communities": ["0190000a-0000-7000-8000-00000000000a"],
+      "expected": null
+    },
+    {
+      "name": "another deployment's part leaves this one whole",
+      "hidden": ["deployment:far.example"],
+      "domain": null,
+      "communities": ["0190000a-0000-7000-8000-00000000000a"],
+      "expected": { "dms": true }
+    },
+    {
+      "name": "the communities that show once one is hidden",
+      "hidden": ["community::0190000a-0000-7000-8000-00000000000a"],
+      "domain": null,
+      "communities": [
+        "0190000a-0000-7000-8000-00000000000a",
+        "0190000a-0000-7000-8000-00000000000b"
+      ],
+      "expected": { "dms": true, "communities": ["0190000a-0000-7000-8000-00000000000b"] }
+    },
+    {
+      "name": "no community for the DMs' view",
+      "hidden": ["community::0190000a-0000-7000-8000-00000000000a"],
+      "domain": null,
+      "communities": [
+        "0190000a-0000-7000-8000-00000000000a",
+        "0190000a-0000-7000-8000-00000000000b"
+      ],
+      "view": "dms",
+      "expected": { "dms": true }
+    },
+    {
+      "name": "nothing for the DMs' view where DMs are hidden",
+      "hidden": ["dms:"],
+      "domain": null,
+      "communities": ["0190000a-0000-7000-8000-00000000000a"],
+      "view": "dms",
+      "expected": null
+    },
+    {
+      "name": "the communities without DMs where DMs are hidden",
+      "hidden": ["dms:"],
+      "domain": null,
+      "communities": ["0190000a-0000-7000-8000-00000000000a"],
+      "view": "all",
+      "expected": { "dms": false }
+    },
+    {
+      "name": "DMs alone by a community no one belongs to",
+      "hidden": ["community::0190000a-0000-7000-8000-00000000000a"],
+      "domain": null,
+      "communities": ["0190000a-0000-7000-8000-00000000000a"],
+      "expected": { "dms": true, "communities": ["00000000-0000-0000-0000-000000000000"] }
+    },
+    {
+      "name": "nothing once every community and the DMs are hidden",
+      "hidden": ["community::0190000a-0000-7000-8000-00000000000a", "dms:"],
+      "domain": null,
+      "communities": ["0190000a-0000-7000-8000-00000000000a"],
+      "expected": null
+    },
+    {
+      "name": "a deployment's DMs apart from another's",
+      "hidden": ["dms:far.example"],
+      "domain": null,
+      "communities": [],
+      "expected": { "dms": true }
+    },
+    {
+      "name": "the far deployment's DMs hidden",
+      "hidden": ["dms:far.example"],
+      "domain": "far.example",
+      "communities": ["0190000a-0000-7000-8000-00000000000a"],
+      "expected": { "dms": false }
+    },
+    {
+      "name": "a deployment the reader belongs to no community of",
+      "hidden": ["dms:"],
+      "domain": null,
+      "communities": [],
+      "view": "mentions",
+      "expected": { "dms": false }
+    }
+  ],
+  "shows": [
+    {
+      "hidden": ["deployment:far.example"],
+      "domain": "far.example",
+      "community": null,
+      "expected": false
+    },
+    { "hidden": ["deployment:far.example"], "domain": null, "community": null, "expected": true },
+    {
+      "hidden": ["community::0190000a-0000-7000-8000-00000000000a"],
+      "domain": null,
+      "community": "0190000a-0000-7000-8000-00000000000a",
+      "expected": false
+    },
+    {
+      "hidden": ["community::0190000a-0000-7000-8000-00000000000a"],
+      "domain": null,
+      "community": "0190000a-0000-7000-8000-00000000000b",
+      "expected": true
+    },
+    {
+      "hidden": ["community::0190000a-0000-7000-8000-00000000000a"],
+      "domain": "far.example",
+      "community": "0190000a-0000-7000-8000-00000000000a",
+      "expected": true
+    },
+    { "hidden": ["dms:"], "domain": null, "community": null, "expected": false },
+    {
+      "hidden": ["dms:"],
+      "domain": null,
+      "community": "0190000a-0000-7000-8000-00000000000a",
+      "expected": true
+    }
+  ],
+  "unreadEntries": [
+    {
+      "name": "channels and threads together by their newest unread message",
+      "channels": [
+        {
+          "key": "",
+          "channelId": "0190000c-0000-7000-8000-000000000001",
+          "newest": "0190000f-0000-7000-8000-000000000003"
+        },
+        {
+          "key": "far",
+          "channelId": "0190000c-0000-7000-8000-000000000002",
+          "newest": "0190000f-0000-7000-8000-000000000005"
+        }
+      ],
+      "threads": [
+        {
+          "key": "",
+          "exhausted": true,
+          "messages": [
+            {
+              "id": "0190000f-0000-7000-8000-000000000004",
+              "channelId": "0190000c-0000-7000-8000-000000000010"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "key": "far",
+          "channelId": "0190000c-0000-7000-8000-000000000002",
+          "newest": "0190000f-0000-7000-8000-000000000005",
+          "thread": false
+        },
+        {
+          "key": "",
+          "channelId": "0190000c-0000-7000-8000-000000000010",
+          "newest": "0190000f-0000-7000-8000-000000000004",
+          "thread": true
+        },
+        {
+          "key": "",
+          "channelId": "0190000c-0000-7000-8000-000000000001",
+          "newest": "0190000f-0000-7000-8000-000000000003",
+          "thread": false
+        }
+      ]
+    },
+    {
+      "name": "a thread once, where its newest reply stands",
+      "channels": [],
+      "threads": [
+        {
+          "key": "",
+          "exhausted": true,
+          "messages": [
+            {
+              "id": "0190000f-0000-7000-8000-000000000009",
+              "channelId": "0190000c-0000-7000-8000-000000000010"
+            },
+            {
+              "id": "0190000f-0000-7000-8000-000000000007",
+              "channelId": "0190000c-0000-7000-8000-000000000011"
+            },
+            {
+              "id": "0190000f-0000-7000-8000-000000000006",
+              "channelId": "0190000c-0000-7000-8000-000000000010"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "key": "",
+          "channelId": "0190000c-0000-7000-8000-000000000010",
+          "newest": "0190000f-0000-7000-8000-000000000009",
+          "thread": true
+        },
+        {
+          "key": "",
+          "channelId": "0190000c-0000-7000-8000-000000000011",
+          "newest": "0190000f-0000-7000-8000-000000000007",
+          "thread": true
+        }
+      ]
+    },
+    {
+      "name": "the same thread id apart on two deployments",
+      "channels": [],
+      "threads": [
+        {
+          "key": "",
+          "exhausted": true,
+          "messages": [
+            {
+              "id": "0190000f-0000-7000-8000-000000000002",
+              "channelId": "0190000c-0000-7000-8000-000000000010"
+            }
+          ]
+        },
+        {
+          "key": "far",
+          "exhausted": true,
+          "messages": [
+            {
+              "id": "0190000f-0000-7000-8000-000000000001",
+              "channelId": "0190000c-0000-7000-8000-000000000010"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "key": "",
+          "channelId": "0190000c-0000-7000-8000-000000000010",
+          "newest": "0190000f-0000-7000-8000-000000000002",
+          "thread": true
+        },
+        {
+          "key": "far",
+          "channelId": "0190000c-0000-7000-8000-000000000010",
+          "newest": "0190000f-0000-7000-8000-000000000001",
+          "thread": true
+        }
+      ]
+    },
+    {
+      "name": "nothing older than the replies of a deployment with more to give",
+      "channels": [
+        {
+          "key": "",
+          "channelId": "0190000c-0000-7000-8000-000000000003",
+          "newest": "0190000f-0000-7000-8000-000000000008"
+        },
+        {
+          "key": "",
+          "channelId": "0190000c-0000-7000-8000-000000000004",
+          "newest": "0190000f-0000-7000-8000-000000000002"
+        }
+      ],
+      "threads": [
+        {
+          "key": "",
+          "exhausted": false,
+          "messages": [
+            {
+              "id": "0190000f-0000-7000-8000-000000000006",
+              "channelId": "0190000c-0000-7000-8000-000000000010"
+            }
+          ]
+        },
+        {
+          "key": "far",
+          "exhausted": true,
+          "messages": [
+            {
+              "id": "0190000f-0000-7000-8000-000000000003",
+              "channelId": "0190000c-0000-7000-8000-000000000011"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "key": "",
+          "channelId": "0190000c-0000-7000-8000-000000000003",
+          "newest": "0190000f-0000-7000-8000-000000000008",
+          "thread": false
+        },
+        {
+          "key": "",
+          "channelId": "0190000c-0000-7000-8000-000000000010",
+          "newest": "0190000f-0000-7000-8000-000000000006",
+          "thread": true
+        }
+      ]
+    },
+    {
+      "name": "a deployment with more to give but nothing read yet holds nothing back",
+      "channels": [
+        {
+          "key": "",
+          "channelId": "0190000c-0000-7000-8000-000000000004",
+          "newest": "0190000f-0000-7000-8000-000000000002"
+        }
+      ],
+      "threads": [{ "key": "", "exhausted": false, "messages": [] }],
+      "expected": [
+        {
+          "key": "",
+          "channelId": "0190000c-0000-7000-8000-000000000004",
+          "newest": "0190000f-0000-7000-8000-000000000002",
+          "thread": false
+        }
+      ]
+    }
+  ],
+  "foldThreads": [
+    {
+      "name": "a thread's replies stand once, where the newest stands",
+      "threads": [
+        "/0190000c-0000-7000-8000-000000000010",
+        "far/0190000c-0000-7000-8000-000000000010"
+      ],
+      "messages": [
+        {
+          "key": "",
+          "id": "0190000f-0000-7000-8000-000000000009",
+          "channelId": "0190000c-0000-7000-8000-000000000010"
+        },
+        {
+          "key": "",
+          "id": "0190000f-0000-7000-8000-000000000008",
+          "channelId": "0190000c-0000-7000-8000-000000000001"
+        },
+        {
+          "key": "",
+          "id": "0190000f-0000-7000-8000-000000000007",
+          "channelId": "0190000c-0000-7000-8000-000000000010"
+        },
+        {
+          "key": "far",
+          "id": "0190000f-0000-7000-8000-000000000006",
+          "channelId": "0190000c-0000-7000-8000-000000000010"
+        },
+        {
+          "key": "",
+          "id": "0190000f-0000-7000-8000-000000000005",
+          "channelId": "0190000c-0000-7000-8000-000000000001"
+        }
+      ],
+      "expected": [
+        { "key": "", "id": "0190000f-0000-7000-8000-000000000009", "thread": true },
+        { "key": "", "id": "0190000f-0000-7000-8000-000000000008", "thread": false },
+        { "key": "far", "id": "0190000f-0000-7000-8000-000000000006", "thread": true },
+        { "key": "", "id": "0190000f-0000-7000-8000-000000000005", "thread": false }
+      ]
+    }
+  ]
+}

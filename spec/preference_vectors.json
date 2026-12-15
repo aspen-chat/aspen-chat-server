@@ -1,8 +1,20 @@
 {
-  "description": "The preferences both clients keep, which each reads where the other wrote them: the TypeScript client's definitions (packages/protocol/src/preferences.ts, and the panes of src/features/layout/paneSizes.ts) and the GPUI client's (aspen_client_core::preferences) both pass. A preference is named as both clients name its definition, with its key, its scope (`account`, kept on the deployment, or `device`, kept by the install), and what it reads as when nothing usable is kept. A pane's width is a device preference under `key`, kept with the pane's layout version, and read within `min` and `max`; `fallback` is its width by default and `coarseFallback` under a coarse pointer. A device preference is kept in the platform's storage (web storage in a browser) under `storagePrefix` and its key. A rail folder's tint is one of `folderColors`, in the order its menu offers them; the message text size is one of `messageTextSizes` and the message spacing one of `messageSpacings`, smallest first. A preference kept for each other person (`perUser`) is named as the function that makes it, and its key is written with `{user}` for their user id; a volume is a gain from 0 to `maxUserVolume`. The GPUI client defines a subset of the TypeScript client's preferences, and every one it defines is here. A device choice (`deviceChoices`) is kept as `default`, whatever the system routes to, or as the device's id and label: an id of 1 to 512 UTF-16 code units, and a label cut to its first 256; anything else reads as nothing kept. `deviceResolution` says which of the devices at hand a choice means: the one of its id, else the first whose label, not empty, is its label, else none (`null`, as the system's default).",
+  "description": "The preferences both clients keep, which each reads where the other wrote them: the TypeScript client's definitions (packages/protocol/src/preferences.ts, and the panes of src/features/layout/paneSizes.ts, and the activity feed's in src/features/activity/filter.ts) and the GPUI client's (aspen_client_core::preferences) both pass. A preference is named as both clients name its definition, with its key, its scope (`account`, kept on the deployment, or `device`, kept by the install), and what it reads as when nothing usable is kept. A pane's width is a device preference under `key`, kept with the pane's layout version, and read within `min` and `max`; `fallback` is its width by default and `coarseFallback` under a coarse pointer. A device preference is kept in the platform's storage (web storage in a browser) under `storagePrefix` and its key. A rail folder's tint is one of `folderColors`, in the order its menu offers them; the message text size is one of `messageTextSizes` and the message spacing one of `messageSpacings`, smallest first. A preference kept for each other person (`perUser`) is named as the function that makes it, and its key is written with `{user}` for their user id; a volume is a gain from 0 to `maxUserVolume`. The GPUI client defines a subset of the TypeScript client's preferences, and every one it defines is here. A device choice (`deviceChoices`) is kept as `default`, whatever the system routes to, or as the device's id and label: an id of 1 to 512 UTF-16 code units, and a label cut to its first 256; anything else reads as nothing kept. `deviceResolution` says which of the devices at hand a choice means: the one of its id, else the first whose label, not empty, is its label, else none (`null`, as the system's default).",
   "storagePrefix": "aspen.preference.",
   "folderColors": ["accent", "sky", "violet", "rose", "amber", "slate"],
   "preferences": [
+    {
+      "name": "ACTIVITY_TAB",
+      "key": "activity.tab",
+      "scope": "device",
+      "fallback": "unread"
+    },
+    {
+      "name": "ACTIVITY_HIDDEN",
+      "key": "activity.hidden",
+      "scope": "device",
+      "fallback": []
+    },
     {
       "name": "RAIL_ORDER",
       "key": "rail.order",

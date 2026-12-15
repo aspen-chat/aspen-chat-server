@@ -1,0 +1,339 @@
+//! Drives the personal pages headlessly against a running deployment: the activity feed's tabs,
+//! marking read from it, its filters, and saved messages, checking what the deployment holds
+//! after each change and saving a PNG of each state:
+//! `cargo run -p aspen_gpui --example personal -- http://127.0.0.1:19740 <directory>`.
+//! Registers two accounts who share a community, so the deployment must allow registration
+//! without an invite. A development build only, since the address is plain HTTP at this machine.
+
+#[path = "support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "what the drivers share serves each driver's part of the app; this one's is not all"
+)]
+mod support;
+
+use aspen_client_api::ActivityView;
+use aspen_client_api::operations;
+use aspen_client_api::operations::{
+    ReadActivityQuery, ReadSavedMessagesQuery, ReplyInThreadAnswer,
+};
+use aspen_client_core::i18n::tr;
+use aspen_client_core::net::Client;
+use aspen_client_io::Io;
+use aspen_wire::{MessageId, UserId};
+use futures::executor::block_on;
+use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
+use gpui_kit::*;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use support::drive::{click, linger, save, sign_in};
+
+/// Where the screens are saved, and the screen of a wait that times out.
+static SCREENS: OnceLock<PathBuf> = OnceLock::new();
+
+/// Runs the app, real time passing, until `done` holds of a rendered frame. A wait that times out
+/// saves the screen as `failed.png` and names every labelled element, to show where it stopped.
+fn settle(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    mut done: impl FnMut(&mut Window) -> bool,
+) {
+    let started = Instant::now();
+    loop {
+        cx.run_until_parked();
+        let ready = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                done(window)
+            })
+            .unwrap();
+        if ready {
+            return;
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            save(cx, window, SCREENS.get().unwrap(), "failed");
+            let labels = cx
+                .update_window(window, |_, window, _| {
+                    window
+                        .elements()
+                        .iter()
+                        .filter_map(|element| element.label().map(str::to_owned))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap();
+            panic!("the screen never showed {what}; its labels are {labels:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Runs the app, real time passing, until the deployment holds what `holds` looks for.
+fn until_held<T>(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    mut read: impl FnMut() -> T,
+    holds: impl Fn(&T) -> bool,
+) -> T {
+    let started = Instant::now();
+    loop {
+        linger(cx, window, Duration::from_millis(100));
+        let value = read();
+        if holds(&value) {
+            return value;
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            save(cx, window, SCREENS.get().unwrap(), "failed");
+            panic!("the deployment never held {what}");
+        }
+    }
+}
+
+/// A request as JSON names its fields.
+fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+/// Whether `element` lies inside the element whose id is the name `id`.
+fn within(element: &ElementSnapshot, id: &str) -> bool {
+    element
+        .path()
+        .iter()
+        .any(|on| matches!(on, ElementId::Name(name) if name.as_ref() == id))
+}
+
+fn found(
+    window: &Window,
+    label: &str,
+    keep: impl Fn(&ElementSnapshot) -> bool,
+) -> Vec<ElementSnapshot> {
+    window
+        .find_all_by_label(label)
+        .into_iter()
+        .filter(|element| keep(element))
+        .collect()
+}
+
+/// Clicks the one element labelled `label` that `keep` keeps, where others share the label.
+fn click_where(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    label: &str,
+    keep: impl Fn(&ElementSnapshot) -> bool,
+) {
+    cx.update_window(window, |_, window, cx| {
+        let mut found = found(window, label, keep);
+        assert_eq!(found.len(), 1, "{} elements labelled {label}", found.len());
+        click(window, &found.pop().unwrap(), cx);
+    })
+    .unwrap();
+}
+
+fn shows(window: &Window, label: &str) -> bool {
+    !window.find_all_by_label(label).is_empty()
+}
+
+/// What a tab's count of entries must be.
+type Entries = fn(usize) -> bool;
+
+/// How many entries of the page offer to go to what they show.
+fn goes(window: &Window) -> usize {
+    window.find_all_by_label(&tr::pins::jump()).len()
+}
+
+/// How many messages `client` has saved, as the deployment holds them.
+fn saves(client: &Client) -> usize {
+    block_on(client.call(operations::read_saved_messages(
+        &ReadSavedMessagesQuery::default(),
+    )))
+    .expect("reading the saved messages")
+    .data
+    .len()
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let origin = args.next().expect("the deployment's origin");
+    let directory = PathBuf::from(args.next().expect("the directory to save screens in"));
+    std::fs::create_dir_all(&directory).unwrap();
+    SCREENS.set(directory.clone()).unwrap();
+    let io = Io::new().unwrap();
+    let (me, pal) = (
+        support::register(&io, &origin),
+        support::register(&io, &origin),
+    );
+    let seeded = support::seed_community(&io, &origin, &me, &pal);
+    let mine = support::signed_in(&io, &origin, &me);
+    let theirs = support::signed_in(&io, &origin, &pal);
+    let my_id: UserId = mine.session().expect("signed in").user_id;
+    // The reader has read the seeded conversation; what follows is news to them.
+    block_on(mine.call(operations::put_read_state(
+        &seeded.channel,
+        &request(json!({ "lastRead": seeded.newest })),
+    )))
+    .expect("reading general");
+    // A thread the reader starts, which they follow, and their friend answers.
+    let reply = |client: &Client, content: &str| match block_on(client.call(
+        operations::reply_in_thread(&seeded.newest, &request(json!({ "content": content }))),
+    ))
+    .expect("replying in the thread")
+    {
+        ReplyInThreadAnswer::Status201(message) => message,
+        ReplyInThreadAnswer::Status202(_) => panic!("the reply was held"),
+    };
+    let started = reply(&mine, "Starting a thread about the release");
+    let thread = started.channel_id;
+    reply(&theirs, "A reply in the thread, from the other side");
+    let mention: MessageId = support::post(
+        &io,
+        &origin,
+        &pal,
+        &seeded.channel,
+        &format!("Hey <@{}>, the release notes need your eyes", my_id.0),
+    );
+    for saved in [seeded.newest, mention] {
+        block_on(mine.call(operations::save_message(&saved))).expect("saving");
+    }
+
+    let mut cx = support::drive::app();
+    let window = sign_in(&mut cx, &io, &origin, &me);
+    settle(&mut cx, window, "general", |window| {
+        shows(window, &tr::message_placeholder("general"))
+    });
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+
+    activity(&mut cx, window, &mine, &seeded, mention, thread, &directory);
+    saved(&mut cx, window, &mine, &directory);
+}
+
+/// The activity feed: each tab, Mark all read, and the filters.
+fn activity(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    mine: &Client,
+    seeded: &support::Seeded,
+    mention: MessageId,
+    thread: aspen_wire::ChannelId,
+    directory: &Path,
+) {
+    click_where(cx, window, &tr::activity::open(), |element| {
+        within(element, "rail")
+    });
+    // The channel's entry, with its count, and the thread's.
+    settle(cx, window, "the Unread tab's entries", |window| {
+        shows(window, &tr::activity::mark_all_read())
+            && shows(window, &tr::activity::unread_count(1))
+            && goes(window) == 2
+    });
+    save(cx, window, directory, "activity-unread");
+
+    // Mentions holds the mention; Threads the thread's entry; All a page of what the other
+    // said, the thread's replies folded into one entry; DMs nothing.
+    let tabs: [(String, &str, Entries); 4] = [
+        (tr::activity::tab_mentions(), "activity-mentions", |goes| {
+            goes == 1
+        }),
+        (tr::activity::tab_threads(), "activity-threads", |goes| {
+            goes == 1
+        }),
+        (tr::activity::tab_dms(), "activity-dms", |goes| goes == 0),
+        (tr::activity::tab_all(), "activity-all", |goes| goes > 2),
+    ];
+    for (tab, file, entries) in tabs {
+        click_where(cx, window, &tab, |_| true);
+        settle(cx, window, &tab, |window| {
+            !shows(window, &tr::activity::mark_all_read())
+                && entries(goes(window))
+                && (goes(window) > 0 || shows(window, &tr::activity::none_dms()))
+        });
+        save(cx, window, directory, file);
+    }
+
+    // On All, the filters leave the community out: nothing of it shows, and the DMs have
+    // nothing.
+    let community_name = block_on(mine.call(operations::get_channel(&seeded.channel)))
+        .ok()
+        .and_then(|channel| channel.community)
+        .and_then(|community| {
+            block_on(mine.call(operations::get_community(&community, &Default::default()))).ok()
+        })
+        .map(|community| community.data.name)
+        .expect("the community's name");
+    click_where(cx, window, &community_name, |element| {
+        within(element, "activity-filters")
+    });
+    settle(cx, window, "the feed with the community hidden", |window| {
+        shows(window, &tr::activity::none())
+    });
+    save(cx, window, directory, "activity-filtered");
+    click_where(cx, window, &community_name, |element| {
+        within(element, "activity-filters")
+    });
+    settle(cx, window, "the feed with the community shown", |window| {
+        goes(window) > 2
+    });
+
+    // Mark all read, from the Unread tab, moves the channel's and the thread's positions.
+    click_where(cx, window, &tr::activity::tab_unread(), |_| true);
+    settle(cx, window, "Mark all read", |window| {
+        shows(window, &tr::activity::mark_all_read())
+    });
+    click_where(cx, window, &tr::activity::mark_all_read(), |_| true);
+    until_held(
+        cx,
+        window,
+        "general read to the mention",
+        || {
+            block_on(mine.call(operations::get_read_state(&seeded.channel)))
+                .expect("reading general's position")
+                .last_read
+        },
+        |read| *read >= mention,
+    );
+    until_held(
+        cx,
+        window,
+        "the thread read",
+        || {
+            block_on(mine.call(operations::read_activity(&ReadActivityQuery {
+                filter_view: Some(ActivityView::Threads),
+                filter_unread: Some(true),
+                ..Default::default()
+            })))
+            .expect("reading the unread replies")
+            .data
+            .iter()
+            .any(|reply| reply.channel_id == thread)
+        },
+        |unread| !unread,
+    );
+    settle(cx, window, "nothing unread", |window| {
+        shows(window, &tr::activity::none_unread())
+    });
+    save(cx, window, directory, "activity-read");
+}
+
+/// Saved messages: both saves listed, and one removed.
+fn saved(cx: &mut HeadlessAppContext, window: AnyWindowHandle, mine: &Client, directory: &Path) {
+    click_where(cx, window, &tr::saved::open(), |element| {
+        within(element, "personal-rail")
+    });
+    settle(cx, window, "two saved messages", |window| {
+        window.find_all_by_label(&tr::saved::remove()).len() == 2
+    });
+    save(cx, window, directory, "saved");
+    cx.update_window(window, |_, window, cx| {
+        let first = window.find_all_by_label(&tr::saved::remove()).remove(0);
+        click(window, &first, cx);
+    })
+    .unwrap();
+    until_held(cx, window, "one save", || saves(mine), |count| *count == 1);
+    settle(cx, window, "one saved message", |window| {
+        window.find_all_by_label(&tr::saved::remove()).len() == 1
+    });
+    save(cx, window, directory, "saved-removed");
+}

@@ -3,6 +3,7 @@
 
 use super::{Load, Status, Sync, WindowLoad};
 use crate::net::Error;
+use crate::store::RecordStore;
 use aspen_client_api::operations::{self as ops, GetCommunityQuery, ListChannelMessagesQuery};
 use aspen_client_api::{CommunityInclude, HeldMessage, Included, MessageInclude, ReadStateUpdate};
 use aspen_wire::message_enum::request::MessageCreateRequest;
@@ -539,26 +540,7 @@ impl Sync {
     pub fn mark_read(&self, channel: ChannelId, message: MessageId) {
         let moved = self.write(|store| {
             store.release_unread_hold(channel);
-            let thread = store
-                .channel(channel)
-                .is_some_and(|channel| channel.ty == aspen_wire::channel::ChannelType::Thread);
-            if thread {
-                if store
-                    .thread_read(channel)
-                    .is_some_and(|read| message <= read)
-                {
-                    return false;
-                }
-                store.set_thread_read(channel, message);
-                return true;
-            }
-            match store.read_state(channel) {
-                Some(state) if message > state.last_read => {
-                    store.set_last_read(channel, message);
-                    true
-                }
-                _ => false,
-            }
+            read_in_store(store, channel, message)
         });
         if !moved {
             return;
@@ -707,4 +689,34 @@ pub(super) fn ingest_message_read(
     let memberships = included.user_communities.take().unwrap_or_default();
     store.ingest(included, Some(since));
     store.note_memberships(memberships, Some(since));
+}
+
+/// Moves the caller's position in `channel` up to `message` in the store, a thread's apart from
+/// a channel's, answering whether it moved: a position only moves forward, and a channel whose
+/// read state is not held has none to move.
+pub(super) fn read_in_store(
+    store: &mut RecordStore,
+    channel: ChannelId,
+    message: MessageId,
+) -> bool {
+    let thread = store
+        .channel(channel)
+        .is_some_and(|channel| channel.ty == aspen_wire::channel::ChannelType::Thread);
+    if thread {
+        if store
+            .thread_read(channel)
+            .is_some_and(|read| message <= read)
+        {
+            return false;
+        }
+        store.set_thread_read(channel, message);
+        return true;
+    }
+    match store.read_state(channel) {
+        Some(state) if message > state.last_read => {
+            store.set_last_read(channel, message);
+            true
+        }
+        _ => false,
+    }
 }

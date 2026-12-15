@@ -20,14 +20,17 @@ use gpui_kit::*;
 /// The least height of a pane's head bar, its rule included (`pane-head-height`): the taller of
 /// its title's 1.5rem line and its 1.75rem icon buttons, in 0.75rem of padding above and below,
 /// over a 1px rule.
-pub(super) fn head_height(window: &Window) -> Pixels {
+pub(crate) fn head_height(window: &Window) -> Pixels {
     window.rem_size() * 3.25 + px(1.)
 }
 
 impl Home {
-    /// What the sidebar is titled, and so named as a region: the community's name, or Direct
-    /// messages.
+    /// What the sidebar is titled, and so named as a region: the community's name, Direct
+    /// messages, or the personal page's heading.
     pub(crate) fn sidebar_title(&self) -> String {
+        if self.personal.is_some() {
+            return self.personal_page.heading();
+        }
         if self.dms {
             return tr::dms::label();
         }

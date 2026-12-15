@@ -24,6 +24,7 @@ use aspen_client_core::dms::{dm_title_of, other_recipients};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::notify_rules::{UnreadPlace, is_dm};
+use aspen_client_core::route::Destination;
 use aspen_client_core::sync::{Status, Sync};
 use aspen_wire::channel::ChannelType;
 use aspen_wire::{ChannelId, UserId};
@@ -65,7 +66,7 @@ fn room_for(sync: &Sync, held: usize) -> usize {
 impl Home {
     /// Shows the DMs in place of a community's channels, with none open until one is chosen.
     pub(super) fn choose_dms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dms && self.missing.is_none() {
+        if self.dms && self.missing.is_none() && self.personal.is_none() {
             return;
         }
         self.dms = true;
@@ -76,62 +77,49 @@ impl Home {
     /// The rail's entry for the DMs, above the communities, marked as a community is for what
     /// is unread in them.
     pub(super) fn dms_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let tokens = cx.tokens();
         let marks = {
             let store = self.sync.store();
             RailMarks::read(&store, store.do_not_disturb()).of(&store, UnreadPlace::Dms)
         };
-        let PlaceMarks { unread, tags } = marks;
-        let focus = self.dms_focus.clone();
-        let focused = focus.is_focused(window) && window.last_input_was_keyboard();
-        let label = place_label(&tr::dms::label(), marks);
-        let tooltip: SharedString = tr::dms::label().into();
-        div()
-            .id("rail-dms")
-            .relative()
-            .flex()
-            .justify_center()
-            .w(px(56.))
-            .py_1()
-            .cursor_pointer()
-            .track_focus(&focus)
-            .test_support()
-            .role(Role::Link)
-            .aria_label(label)
-            .aria_selected(self.dms)
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .on_click(cx.listener(|home, _: &ClickEvent, window, cx| home.choose_dms(window, cx)))
-            .on_key_down(cx.listener(|home, event: &KeyDownEvent, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    home.choose_dms(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .when(unread, |tile| tile.child(unread_dot(cx)))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(48.))
-                            .rounded_full()
-                            .map(|tile| {
-                                if self.dms {
-                                    tile.bg(tokens.accent).text_color(tokens.accent_contrast)
-                                } else {
-                                    tile.bg(tokens.surface_raised).text_color(tokens.ink_muted)
-                                }
-                            })
-                            .child(KitIcon::new(Icon::ChatsTeardrop).size(px(24.))),
-                    )
-                    .children(ring(self.dms, focused, false, true, tokens.accent))
-                    .children(corner_badge(tags, cx)),
-            )
-            .into_any_element()
+        let current = self.dms && self.personal.is_none();
+        round_entry(
+            RoundEntry {
+                id: "rail-dms",
+                label: place_label(&tr::dms::label(), marks),
+                tooltip: tr::dms::label(),
+                icon: Icon::ChatsTeardrop,
+                current,
+                marks,
+                focus: self.dms_focus.clone(),
+            },
+            cx.listener(|home, _: &(), window, cx| home.choose_dms(window, cx)),
+            window,
+            cx,
+        )
+    }
+
+    /// The rail's first entry, above the DMs': the activity feed, and the saved messages beside
+    /// it, ringed while either is open.
+    pub(super) fn personal_entry(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let current = self.personal.is_some();
+        round_entry(
+            RoundEntry {
+                id: "rail-activity",
+                label: tr::activity::open(),
+                tooltip: tr::activity::open(),
+                icon: Icon::Tray,
+                current,
+                marks: PlaceMarks::default(),
+                focus: self.personal_focus.clone(),
+            },
+            cx.listener(|home, _: &(), window, cx| home.go(Destination::Activity, window, cx)),
+            window,
+            cx,
+        )
     }
 
     /// "Direct messages", heading the DMs, with the button that starts one.
@@ -740,4 +728,87 @@ impl Home {
             .child(div().text_sm().child(tr::dms::empty_hint()))
             .into_any_element()
     }
+}
+
+/// What a round entry at the head of the rail shows.
+struct RoundEntry {
+    id: &'static str,
+    label: String,
+    tooltip: String,
+    icon: Icon,
+    /// Whether what it opens is shown, which rings it.
+    current: bool,
+    marks: PlaceMarks,
+    focus: FocusHandle,
+}
+
+/// One of the round entries at the head of the rail (`railLinkClass`): a link, pressed by a
+/// click, Enter, or Space, filled with the accent while what it opens is shown.
+fn round_entry(
+    entry: RoundEntry,
+    on_press: impl Fn(&(), &mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let tokens = cx.tokens();
+    let RoundEntry {
+        id,
+        label,
+        tooltip,
+        icon,
+        current,
+        marks,
+        focus,
+    } = entry;
+    let PlaceMarks { unread, tags } = marks;
+    let focused = focus.is_focused(window) && window.last_input_was_keyboard();
+    let tooltip: SharedString = tooltip.into();
+    let on_press = std::rc::Rc::new(on_press);
+    let keyed = on_press.clone();
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .justify_center()
+        .w(px(56.))
+        .py_1()
+        .cursor_pointer()
+        .track_focus(&focus)
+        .test_support()
+        .role(Role::Link)
+        .aria_label(label)
+        .aria_selected(current)
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .on_click(move |_: &ClickEvent, window, cx| on_press(&(), window, cx))
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                keyed(&(), window, cx);
+                cx.stop_propagation();
+            }
+        })
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .when(unread, |tile| tile.child(unread_dot(cx)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(48.))
+                        .rounded_full()
+                        .map(|tile| {
+                            if current {
+                                tile.bg(tokens.accent).text_color(tokens.accent_contrast)
+                            } else {
+                                tile.bg(tokens.surface_raised).text_color(tokens.ink_muted)
+                            }
+                        })
+                        .child(KitIcon::new(icon).size(px(24.))),
+                )
+                .children(ring(current, focused, false, true, tokens.accent))
+                .children(corner_badge(tags, cx)),
+        )
+        .into_any_element()
 }

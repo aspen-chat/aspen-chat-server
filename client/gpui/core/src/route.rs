@@ -33,6 +33,11 @@ pub enum Destination {
     },
     /// `/dms`: the caller's DMs.
     Dms,
+    /// `/activity`: the activity feed, which spans the deployments the reader uses, so is never
+    /// under one.
+    Activity,
+    /// `/saved`: the reader's saved messages, as the activity feed is.
+    Saved,
     /// `/invite/{code}`: what an invite of the home leads to, to join it.
     Invite(String),
     /// `/register?invite={code}` signed in: the community invite a dual registration invite

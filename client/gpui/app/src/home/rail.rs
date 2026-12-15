@@ -537,7 +537,10 @@ impl Home {
         if !cx.has_active_drag() {
             self.rail.drop_at = None;
         }
-        let current = self.community.filter(|_| !self.dms).map(key_of);
+        let current = self
+            .community
+            .filter(|_| !self.dms && self.personal.is_none())
+            .map(key_of);
         let stop = self
             .rail
             .rows
@@ -570,6 +573,7 @@ impl Home {
             .bg(tokens.surface_rail)
             .border_e(px(1.), cx)
             .border_color(tokens.line)
+            .child(self.personal_entry(window, cx))
             .child(self.dms_entry(window, cx))
             .child(
                 div()

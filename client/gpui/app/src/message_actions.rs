@@ -5,7 +5,7 @@
 //! offers everything, the quick reactions first and deleting last, away from the rest.
 
 use crate::failure::say_failure;
-use crate::icons::Icon;
+use crate::icons::{Icon, Weight};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::reactions::{open_reactions, pick_reaction, quick_row};
 use aspen_client_core::i18n::tr;
@@ -182,6 +182,43 @@ pub fn bar(
                 .on_click(chosen(Chosen::Thread)),
             )
         })
+        .child({
+            let (saved, sync) = (sync.store().is_saved(target.message), sync.clone());
+            let message = target.message;
+            button("save", save_glyph(saved), save_label(saved))
+                .on_click(move |_, window, cx| toggle_saved(&sync, message, window, cx))
+        })
+        .when_some(pin_state(target, sync), |row, pinned| {
+            let (sync, message) = (sync.clone(), target.message);
+            row.child(
+                button("pin", pin_glyph(pinned), pin_label(pinned))
+                    .disabled(pinned.is_none())
+                    .on_click(move |_, window, cx| {
+                        set_pinned(&sync, message, pinned != Some(true), window, cx)
+                    }),
+            )
+        })
+        .when(target.has_reactions, |row| {
+            let (message, community, sync) = (target.message, target.community, sync.clone());
+            row.child(
+                button("view-reactions", Icon::Users.into(), tr::view_reactions()).on_click(
+                    move |_, window, cx| {
+                        open_reactions(message, community, None, &sync, window, cx)
+                    },
+                ),
+            )
+        })
+        .when_some(target.echo_target.clone(), |row, parent| {
+            let (message, sync) = (target.message, sync.clone());
+            row.child(
+                button(
+                    "echo",
+                    Icon::ArrowSquareOut.into(),
+                    tr::threads::echo_to_parent(&parent),
+                )
+                .on_click(move |_, window, cx| echo(&sync, message, &parent, window, cx)),
+            )
+        })
         .when(target.actions.edit, |row| {
             row.child(
                 button("edit", Icon::PencilSimple.into(), tr::edit_message())
@@ -253,11 +290,30 @@ pub fn menu(popup: PopupMenu, target: &Target, on_chosen: &OnChosen, sync: &Sync
                     .on_click(chosen(Chosen::Thread)),
             )
         })
-        .when_some(target.echo_target.clone(), |popup, parent| {
+        .item({
+            let (saved, saving) = (sync.store().is_saved(message), sync.clone());
+            PopupMenuItem::new(save_label(saved))
+                .icon(save_glyph(saved))
+                .on_click(move |_, window, cx| toggle_saved(&saving, message, window, cx))
+        })
+        .when_some(unread_from, |popup, channel| {
             popup.item(
-                PopupMenuItem::new(tr::threads::echo_to_parent(&parent))
-                    .icon(Icon::ArrowSquareOut)
-                    .on_click(move |_, window, cx| echo(&echoing, message, &parent, window, cx)),
+                PopupMenuItem::new(tr::mark_unread())
+                    .icon(Icon::EnvelopeSimple)
+                    .on_click(move |_, window, cx| {
+                        crate::unread::mark_unread(&marking, channel, Some(message), window, cx)
+                    }),
+            )
+        })
+        .when_some(pin_state(target, &sync), |popup, pinned| {
+            let pinning = sync.clone();
+            popup.item(
+                PopupMenuItem::new(pin_label(pinned))
+                    .icon(pin_glyph(pinned))
+                    .disabled(pinned.is_none())
+                    .on_click(move |_, window, cx| {
+                        set_pinned(&pinning, message, pinned != Some(true), window, cx)
+                    }),
             )
         })
         .when(target.has_reactions, |popup| {
@@ -269,13 +325,11 @@ pub fn menu(popup: PopupMenu, target: &Target, on_chosen: &OnChosen, sync: &Sync
                     }),
             )
         })
-        .when_some(unread_from, |popup, channel| {
+        .when_some(target.echo_target.clone(), |popup, parent| {
             popup.item(
-                PopupMenuItem::new(tr::mark_unread())
-                    .icon(Icon::EnvelopeSimple)
-                    .on_click(move |_, window, cx| {
-                        crate::unread::mark_unread(&marking, channel, Some(message), window, cx)
-                    }),
+                PopupMenuItem::new(tr::threads::echo_to_parent(&parent))
+                    .icon(Icon::ArrowSquareOut)
+                    .on_click(move |_, window, cx| echo(&echoing, message, &parent, window, cx)),
             )
         })
         .when(target.actions.edit, |popup| {
@@ -320,6 +374,101 @@ pub fn menu(popup: PopupMenu, target: &Target, on_chosen: &OnChosen, sync: &Sync
                     .on_click(move |_, window, cx| confirm_delete(message, &sync, window, cx)),
             )
         })
+}
+
+/// The bookmark Save message shows: filled while the message is saved.
+fn save_glyph(saved: bool) -> Glyph {
+    if saved {
+        Glyph::new(Icon::BookmarkSimple.weight(Weight::Fill))
+    } else {
+        Icon::BookmarkSimple.into()
+    }
+}
+
+fn save_label(saved: bool) -> String {
+    if saved {
+        tr::saved::unsave()
+    } else {
+        tr::saved::save()
+    }
+}
+
+/// Saves `message` for the reader, or stops saving it (`SaveButton.tsx`).
+fn toggle_saved(sync: &Sync, message: MessageId, window: &mut Window, cx: &mut App) {
+    let saved = sync.store().is_saved(message);
+    set_saved(sync, message, !saved, window, cx);
+}
+
+/// Saves `message` for the reader, or, without `saved`, stops saving it. A refusal, such as
+/// having saved as many as the deployment keeps, is said with its reason.
+pub fn set_saved(sync: &Sync, message: MessageId, saved: bool, window: &mut Window, cx: &mut App) {
+    let sync = sync.clone();
+    window
+        .spawn(cx, async move |cx| {
+            if let Err(error) = sync.set_saved(message, saved).await {
+                let problem = crate::failure::failure_text(&error, sync.client().base_url());
+                let _ = cx.update(|window, cx| {
+                    window.push_notification(
+                        Notification::new().message(tr::saved::save_failed(problem)),
+                        cx,
+                    )
+                });
+            }
+        })
+        .detach();
+}
+
+/// Whether the message is pinned, for a reader who may pin in its channel: `Some(None)` while
+/// the channel's pins are read, when Pin is offered but cannot be pressed yet. Asks for the
+/// pins the first time.
+fn pin_state(target: &Target, sync: &Sync) -> Option<Option<bool>> {
+    if !target.actions.pin {
+        return None;
+    }
+    let channel = sync.store().message(target.message)?.channel_id;
+    let pinned = sync
+        .store()
+        .pins(channel)
+        .map(|pins| pins.iter().any(|pin| pin.message_id == target.message));
+    if pinned.is_none() {
+        // Read once however many ask, the read driven by the sync; pin events keep them after.
+        drop(sync.load_pins(channel));
+    }
+    Some(pinned)
+}
+
+fn pin_glyph(pinned: Option<bool>) -> Glyph {
+    if pinned == Some(true) {
+        Icon::PushPinSlash.into()
+    } else {
+        Icon::PushPin.into()
+    }
+}
+
+fn pin_label(pinned: Option<bool>) -> String {
+    if pinned == Some(true) {
+        tr::pins::unpin()
+    } else {
+        tr::pins::pin()
+    }
+}
+
+/// Pins `message` in its channel, or unpins it; a refusal is said.
+pub fn set_pinned(
+    sync: &Sync,
+    message: MessageId,
+    pinned: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let sync = sync.clone();
+    window
+        .spawn(cx, async move |cx| {
+            if let Err(error) = sync.set_pinned(message, pinned).await {
+                let _ = cx.update(|window, cx| say_failure(&sync, &error, window, cx));
+            }
+        })
+        .detach();
 }
 
 /// Shows the thread reply `message` in its thread's parent channel, `parent` as the reader knows

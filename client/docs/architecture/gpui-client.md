@@ -130,6 +130,8 @@ the other's files or both run the same vectors.
   | `spec/permission_vectors.json`                  | `core/src/community_settings.rs`                    | `packages/protocol/test/permissions.test.ts`                                                          |
   | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                           | `packages/app/src/theme/nameColors.test.ts`                                                           |
   | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                            | `packages/app/src/features/messages/callLength.test.ts`                                               |
+  | `spec/activity_vectors.json`                    | `core/src/activity.rs`                              | `packages/app/src/features/activity/activityVectors.test.ts`                                          |
+  | `spec/search_vectors.json`                      | `core/src/search.rs`                                | `packages/app/src/features/search/searchVectors.test.ts`                                              |
 
 ## Text
 
@@ -522,6 +524,39 @@ state.
   said in a toast once the dialog has gone, where the TypeScript client says it in the picker.
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
+
+## Activity and saved messages
+
+The rail's first entry, above the DMs', opens the reader's personal pages (`app/src/personal/`,
+`Destination::Activity` and `Destination::Saved`): the activity feed and their saved messages, shown
+in place of the channels and the conversation until something else opens. The sidebar becomes the
+page's rail, its heading, the links between the two pages, the feed's filters on the activity page,
+and the user bar at its foot; the page scrolls only downwards, in a column of at most 48rem. Both
+list messages out of their channels through `app/src/listed.rs`, whose row shows the author, the
+time, where it was said (`aspen_client_core::place`), a way to it, the row's own actions, and the
+message drawn as its channel draws it, its text, poll, files, and link cards (`Bodies`, which keeps
+what the reader revealed and the gallery they opened). Right-clicking a row offers the same by name,
+with copying its text and its link. A message by someone the reader blocked is not quoted, and one
+the deployment says is gone or not theirs leaves its list.
+
+The feed's tab (`ACTIVITY_TAB`) and what it leaves out (`ACTIVITY_HIDDEN`) are device preferences,
+and what to ask the deployment for because of them, the Unread tab's entries, and a thread's replies
+folded into one entry are decided in `aspen_client_core::activity`, which
+`spec/activity_vectors.json` holds to the TypeScript client's answers. The feed is read with
+`Sync::read_activity`, a page at a time, until a page carries no cursor; a message that arrives live
+joins its top when `RecordStore::in_activity` and the filter hold it (the home passes the sync's
+arrivals on). Unread lists the channels and DMs the store holds unread and the followed threads the
+`threads` view gives with `filter[unread]`, each with its five latest unread messages or replies
+read through `load_latest`; Mark read moves one position and Mark all read reports every shown
+position through `Sync::mark_many_read`, as many to a request as the deployment takes, then reads
+the feed afresh. A thread's entry carries its own message box, kept by its thread so what is written
+survives the entry moving up. Saved messages are read a page of `SAVED_PAGE` at a time as far as the
+saves shown, each removable from its row; saving and pinning are also in every message's actions,
+the bookmark filled while saved. The GPUI client signs in to one deployment, so the feed and the
+saves are that deployment's alone; merging several, as the TypeScript client does, would go through
+`aspen_client_core::search::merge`, which `spec/search_vectors.json` holds. `--example personal`
+drives the feed's tabs, its filters, Mark all read, and the saved page, checking what the deployment
+holds after each.
 
 ## Links
 
