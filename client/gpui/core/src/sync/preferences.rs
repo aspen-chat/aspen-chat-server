@@ -29,9 +29,8 @@ impl Sync {
     /// answers once it has; the `userPreferencesChanged` it announces then changes nothing here.
     pub async fn set_account_preferences(&self, values: &[AccountValue]) -> Result<(), Error> {
         let me = String::from("@me");
-        let answer = self
-            .0
-            .client
+        let home = self.0.preferences_home.as_ref().unwrap_or(&self.0.client);
+        let answer = home
             .call(ops::update_preferences(
                 &me,
                 &UserPreferencesPatch(PreferenceStore::patch(values)),
@@ -50,8 +49,12 @@ impl Sync {
         self.tell_preferences(changed);
     }
 
-    /// Forgets the account's preferences as the store forgets what it holds.
+    /// Forgets the account's preferences as the store forgets what it holds, unless they are
+    /// the home's.
     pub(super) fn clear_account_preferences(&self) {
+        if self.0.preferences_home.is_some() {
+            return;
+        }
         let changed = self.0.preferences.borrow_mut().clear_account();
         self.tell_preferences(changed);
     }
@@ -59,7 +62,7 @@ impl Sync {
     /// Reads the account's preferences again when another device wrote them after those held
     /// were written. The values stay out of the event stream, which everyone receives.
     pub(super) fn preferences_written(&self, written: DateTime<Utc>) {
-        if !self.0.preferences.borrow().stale_at(written) {
+        if self.0.preferences_home.is_some() || !self.0.preferences.borrow().stale_at(written) {
             return;
         }
         let generation = self.0.state.borrow().generation;

@@ -200,6 +200,20 @@ pub enum CallEvent {
 
 pub type CallEventListener = Rc<dyn Fn(CallEvent)>;
 
+/// What the home says of the user's other deployments ([`Sync::on_foreign`]), of which the store
+/// keeps nothing: following it is the app's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForeignNotice {
+    /// The user is now in a DM on another deployment (`foreignDmJoined`); `channel` is that
+    /// deployment's id. Sign in there if this device is not, and read the DM.
+    Dm { domain: String, channel: ChannelId },
+    /// The user now signs in to another deployment (`used`), or no longer does
+    /// (`foreignDeploymentsChanged`), after a device's first sign-in there or its leaving.
+    Deployments { domain: String, used: bool },
+}
+
+pub type ForeignListener = Rc<dyn Fn(ForeignNotice)>;
+
 /// Stops a plugin event listener being called when dropped.
 #[must_use = "the listener is unregistered when this is dropped"]
 pub struct PluginEventSubscription {
@@ -223,7 +237,13 @@ struct Inner {
     runtime: Rc<dyn Runtime>,
     spawn: Spawn,
     store: RefCell<RecordStore>,
-    preferences: RefCell<PreferenceStore>,
+    /// The user's preferences: this sync's own, or the home's for a sync of another deployment,
+    /// since preferences are the user's and kept at home.
+    preferences: Rc<RefCell<PreferenceStore>>,
+    /// Where the account's preferences are read and written: `None` for this sync's own
+    /// deployment, the home's client for a sync of another, which then neither reads nor
+    /// clears them.
+    preferences_home: Option<Client>,
     stream: EventStream,
     listener: RefCell<Option<Rc<dyn SyncListener>>>,
     plugin_listeners: RefCell<Vec<(u64, PluginEventListener)>>,
@@ -231,6 +251,7 @@ struct Inner {
     change_listeners: RefCell<Vec<(u64, ChangeListener)>>,
     next_change_listener: Cell<u64>,
     call_listener: RefCell<Option<CallEventListener>>,
+    foreign_listener: RefCell<Option<ForeignListener>>,
     state: RefCell<State>,
     /// The session's uploads, which outlast a resync but not `stop`.
     uploads: RefCell<uploads::Uploads>,
@@ -402,6 +423,32 @@ impl Sync {
         spawn: Spawn,
         storage: Rc<dyn Storage>,
     ) -> Result<Sync, String> {
+        let preferences = Rc::new(RefCell::new(PreferenceStore::new(storage)));
+        Sync::made(client, runtime, connector, spawn, preferences, None)
+    }
+
+    /// A sync of another deployment the user signs in to from `home`, sharing the home's
+    /// preferences (the TypeScript client's `preferences` option of `AspenSync`).
+    pub fn abroad(
+        client: Client,
+        runtime: Rc<dyn Runtime>,
+        connector: Rc<dyn crate::net::stream::Connector>,
+        spawn: Spawn,
+        home: &Sync,
+    ) -> Result<Sync, String> {
+        let preferences = Rc::clone(&home.0.preferences);
+        let home = Some(home.client().clone());
+        Sync::made(client, runtime, connector, spawn, preferences, home)
+    }
+
+    fn made(
+        client: Client,
+        runtime: Rc<dyn Runtime>,
+        connector: Rc<dyn crate::net::stream::Connector>,
+        spawn: Spawn,
+        preferences: Rc<RefCell<PreferenceStore>>,
+        preferences_home: Option<Client>,
+    ) -> Result<Sync, String> {
         let url = event_stream_url(client.base_url())
             .ok_or_else(|| format!("{} has no event stream address", client.base_url()))?;
         let clock_runtime = runtime.clone();
@@ -424,13 +471,15 @@ impl Sync {
                 runtime,
                 spawn,
                 store: RefCell::new(store),
-                preferences: RefCell::new(PreferenceStore::new(storage)),
+                preferences,
+                preferences_home,
                 listener: RefCell::new(None),
                 plugin_listeners: RefCell::default(),
                 next_plugin_listener: Cell::new(0),
                 change_listeners: RefCell::default(),
                 next_change_listener: Cell::new(0),
                 call_listener: RefCell::new(None),
+                foreign_listener: RefCell::new(None),
                 state: RefCell::new(State::default()),
                 uploads: RefCell::default(),
             }
@@ -466,6 +515,12 @@ impl Sync {
     /// before.
     pub fn on_call_event(&self, listener: CallEventListener) {
         *self.0.call_listener.borrow_mut() = Some(listener);
+    }
+
+    /// Calls `listener` with what the home says of the user's other deployments; one at a time,
+    /// replacing any before.
+    pub fn on_foreign(&self, listener: ForeignListener) {
+        *self.0.foreign_listener.borrow_mut() = Some(listener);
     }
 
     /// What the views are told by; one at a time, replacing any before.
@@ -777,7 +832,12 @@ impl Sync {
             client.call(ops::read_saves()),
             client.call(ops::read_follows()),
             client.call(ops::read_presence_override()),
-            client.call(ops::get_preferences(&me)),
+            async {
+                match self.0.preferences_home {
+                    None => client.call(ops::get_preferences(&me)).await.map(Some),
+                    Some(_) => Ok(None),
+                }
+            },
             client.call(ops::auth_methods(&AuthMethodsHeaders::default())),
             // Read with each bootstrap, so a deployment upgraded meanwhile is held to its own.
             client.deployment_profile(),
@@ -929,7 +989,9 @@ impl Sync {
             })
         });
         self.retain_uploads(&waited_for);
-        self.install_account_preferences(preferences);
+        if let Some(preferences) = preferences {
+            self.install_account_preferences(preferences);
+        }
     }
 
     /// Bootstraps again later when what failed passes: no answer, or the deployment busy,
@@ -1182,6 +1244,28 @@ impl Sync {
             });
             return;
         }
+        let foreign = match event {
+            ServerEvent::ForeignDmJoined {
+                domain, channel, ..
+            } => Some(ForeignNotice::Dm { domain, channel }),
+            ServerEvent::ForeignDeploymentsChanged { domain, used } => {
+                Some(ForeignNotice::Deployments { domain, used })
+            }
+            event => {
+                self.apply_live(event, orphaned);
+                None
+            }
+        };
+        if let Some(notice) = foreign {
+            let listener = self.0.foreign_listener.borrow().clone();
+            if let Some(listener) = listener {
+                listener(notice);
+            }
+        }
+    }
+
+    /// Applies an event the store keeps something of, and whatever follows from it.
+    fn apply_live(&self, event: ServerEvent, orphaned: Vec<ChannelId>) {
         let resync_community = match &event {
             ServerEvent::CommunityResync { community } => Some(*community),
             _ => None,
@@ -1357,7 +1441,8 @@ struct BootstrapRead {
     saves: Option<aspen_client_api::ListedSavedMessage>,
     follows: Option<aspen_client_api::ListedThreadFollow>,
     chosen_presence: Option<aspen_client_api::PresenceOverrideState>,
-    preferences: aspen_client_api::UserPreferences,
+    /// `None` for a sync of another deployment, whose preferences are the home's.
+    preferences: Option<aspen_client_api::UserPreferences>,
     federation_domain: Option<String>,
 }
 

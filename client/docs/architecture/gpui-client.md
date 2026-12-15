@@ -138,6 +138,8 @@ the other's files or both run the same vectors.
   | `spec/activity_vectors.json`                    | `core/src/activity.rs`                              | `packages/app/src/features/activity/activityVectors.test.ts`                                          |
   | `spec/search_vectors.json`                      | `core/src/search.rs`                                | `packages/app/src/features/search/searchVectors.test.ts`                                              |
   | `spec/settings_search_vectors.json`             | `core/src/settings_search.rs`                       | `packages/app/src/features/settings-search/match.test.ts`                                             |
+  | `spec/accounts_vectors.json`                    | `core/src/accounts.rs`                              | `packages/protocol/test/accountsVectors.test.ts`                                                      |
+  | `spec/protocol_vectors.json`                    | `core/src/protocol.rs`                              | `packages/protocol/test/protocolVectors.test.ts`                                                      |
 
 ## Text
 

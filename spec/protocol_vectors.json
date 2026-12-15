@@ -1,0 +1,29 @@
+{
+  "$comment": "Which version of the Aspen protocol a client and a deployment speak to each other in (spec/federation.md), and the client's own range, which a client checks a deployment shares before signing in there. The TypeScript client's protocol.ts (packages/protocol/test/protocolVectors.test.ts) and the GPUI client's core::protocol both run every case.",
+  "client": { "version": 1, "minimum": 1 },
+  "commonVersion": [
+    { "a": { "version": 1, "minimum": 1 }, "b": { "version": 1, "minimum": 1 }, "common": 1 },
+    { "a": { "version": 3, "minimum": 1 }, "b": { "version": 5, "minimum": 2 }, "common": 3 },
+    { "a": { "version": 5, "minimum": 2 }, "b": { "version": 3, "minimum": 1 }, "common": 3 },
+    { "a": { "version": 2, "minimum": 1 }, "b": { "version": 4, "minimum": 3 }, "common": null },
+    { "a": { "version": 1, "minimum": 1 }, "b": { "version": 7, "minimum": 2 }, "common": null },
+    { "a": { "version": 4, "minimum": 4 }, "b": { "version": 9, "minimum": 1 }, "common": 4 }
+  ],
+  "supports": [
+    {
+      "protocol": { "version": 1, "minimum": 1, "capabilities": ["org.example.x"] },
+      "capability": "org.example.x",
+      "supported": true
+    },
+    {
+      "protocol": { "version": 1, "minimum": 1, "capabilities": ["org.example.x"] },
+      "capability": "org.example",
+      "supported": false
+    },
+    {
+      "protocol": { "version": 1, "minimum": 1 },
+      "capability": "org.example.x",
+      "supported": false
+    }
+  ]
+}
