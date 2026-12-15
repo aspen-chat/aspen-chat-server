@@ -532,6 +532,11 @@ impl Sync {
         &self.0.client
     }
 
+    /// Whether `other` is a handle to this same sync, not merely one of the same deployment.
+    pub fn is(&self, other: &Sync) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
     /// What is held, to read. Never hold it across a call into the sync, which may write.
     pub fn store(&self) -> Ref<'_, RecordStore> {
         self.0.store.borrow()
@@ -564,6 +569,12 @@ impl Sync {
             names.push(domain);
         }
         names
+    }
+
+    /// The deployment's name among deployments, once a bootstrap has read it; `None` before
+    /// then, and where it takes no part in federation, whose users cannot sign in elsewhere.
+    pub fn federation_domain(&self) -> Option<String> {
+        self.0.state.borrow().federation_domain.clone()
     }
 
     /// Bootstraps, then connects the event stream. Safe to call again after `Failed`.

@@ -65,10 +65,12 @@ fn room_for(sync: &Sync, held: usize) -> usize {
 
 impl Home {
     /// Shows the DMs in place of a community's channels, with none open until one is chosen.
+    /// The DMs shown are the home's.
     pub(super) fn choose_dms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dms && self.missing.is_none() && self.personal.is_none() {
+        if self.dms && self.shown.is_none() && self.missing.is_none() && self.personal.is_none() {
             return;
         }
+        self.show_deployment(None, window, cx);
         self.dms = true;
         self.open(None, window, cx);
         cx.notify();

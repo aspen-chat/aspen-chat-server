@@ -15,6 +15,7 @@ use crate::named_menu::NamedDropdownMenu as _;
 use crate::settings_search::{Setting, anchor};
 use crate::spoken;
 use crate::theme::{self, ActiveTokens as _, Choices, ContrastChoice, Look, Palette, SchemeChoice};
+use aspen_client_core::deployments::Deployments;
 use aspen_client_core::i18n::{self, ACCENTED, AUTOMATIC, MIRRORED, tr};
 use aspen_client_core::identity::{handle_of, shown_name};
 use aspen_client_core::net::Storage;
@@ -44,6 +45,7 @@ use std::rc::Rc;
 pub fn open(
     sync: &Sync,
     io: &Io,
+    deployments: &Deployments<Sync>,
     #[cfg(calls)] calls: &Entity<crate::calls::live::Calls>,
     window: &mut Window,
     cx: &mut App,
@@ -58,6 +60,8 @@ pub fn open(
         Settings {
             sync: sync.clone(),
             io: io.clone(),
+            deployments: deployments.clone(),
+            other_servers: cx.new(|cx| crate::servers::OtherServers::new(deployments.clone(), cx)),
             #[cfg(calls)]
             audio,
             search,
@@ -86,6 +90,9 @@ pub fn install(storage: Rc<dyn Storage>, cx: &mut App) {
 pub struct Settings {
     sync: Sync,
     io: Io,
+    /// The account's other deployments, which signing out leaves.
+    deployments: Deployments<Sync>,
+    other_servers: Entity<crate::servers::OtherServers>,
     #[cfg(calls)]
     audio: AudioSettings,
     /// The settings search's field (`settings_search`).
@@ -293,13 +300,19 @@ impl Settings {
         self.set_account(&LANGUAGE, &choice, window, cx);
     }
 
-    /// Revokes the session. `Root` leaves the signed-in screen when the client reports the
-    /// session ended, as it does for a refresh token the deployment refuses, so nothing more is
+    /// Revokes the session, after the account's sessions at its other deployments, so signing
+    /// out at home signs out everywhere. `Root` leaves the signed-in screen when the client
+    /// reports the session ended, as it does for a refresh token the deployment refuses, so nothing more is
     /// done here; Settings closes as the request starts, which is left to run on its own.
     fn sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let client = self.sync.client().clone();
+        let deployments = self.deployments.clone();
         window.close_all_dialogs(cx);
-        cx.spawn(async move |_, _| client.logout().await).detach();
+        cx.spawn(async move |_, _| {
+            deployments.sign_out_all().await;
+            client.logout().await
+        })
+        .detach();
     }
 
     /// Takes the reader to `setting`, which the search picked: empties the field, which brings
@@ -750,7 +763,10 @@ impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.search.read(cx).value().to_string();
         let found = (!query.trim().is_empty()).then(|| {
-            let context = crate::settings_search::index::UserContext { calls: cfg!(calls) };
+            let context = crate::settings_search::index::UserContext {
+                calls: cfg!(calls),
+                other_servers: self.other_servers.read(cx).any(),
+            };
             let found = crate::settings_search::find(
                 crate::settings_search::index::USER_SETTINGS,
                 &query,
@@ -796,6 +812,10 @@ impl Render for Settings {
         );
         let accessibility = self.accessibility(cx);
         let blocked = self.blocked(cx);
+        let other_servers = self.other_servers.read(cx).any().then(|| {
+            section("settings-servers", tr::deployments::other_servers(), cx)
+                .child(self.other_servers.clone())
+        });
         let sync = self.sync.clone();
         // The sections scroll and the foot stays in view, within the window's height less the
         // dialog's margins and title.
@@ -822,7 +842,11 @@ impl Render for Settings {
                             .child(messages)
                             .child(accessibility)
                             .child(privacy)
-                            .child(anchor(Setting::UserBlocked, blocked, cx)),
+                            .child(anchor(Setting::UserBlocked, blocked, cx))
+                            .children(
+                                other_servers
+                                    .map(|servers| anchor(Setting::UserOtherServers, servers, cx)),
+                            ),
                     })
                     .test_support(),
             )

@@ -108,12 +108,15 @@ struct Entry<S> {
     _session: Option<Subscription>,
 }
 
+/// Told whenever any deployment's status changes, or one is added or let go of.
+type Listener = Rc<dyn Fn()>;
+
 struct Inner<S> {
     options: DeploymentsOptions<S>,
     /// In the order they were opened.
     entries: RefCell<IndexMap<String, Entry<S>>>,
     next_entry: Cell<u64>,
-    listeners: RefCell<Vec<(u64, Rc<dyn Fn()>)>>,
+    listeners: RefCell<Vec<(u64, Listener)>>,
     next_listener: Cell<u64>,
     /// Increments on every start and stop, so a stale async step can notice and bail.
     generation: Cell<u64>,

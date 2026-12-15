@@ -60,6 +60,7 @@ mod search;
 mod security;
 mod selectable;
 mod server_form;
+mod servers;
 mod settings;
 mod settings_search;
 mod sideways;

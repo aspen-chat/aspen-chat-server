@@ -57,6 +57,17 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The account's own pages are the home's; a community, a channel, or an invite is of the
+        // deployment shown, whose views' links name its routes (`Sync::home_names`).
+        match destination {
+            Destination::Home | Destination::Dms | Destination::Activity | Destination::Saved => {
+                self.show_deployment(None, window, cx);
+            }
+            Destination::Community(_)
+            | Destination::Channel { .. }
+            | Destination::Invite(_)
+            | Destination::Registration(_) => {}
+        }
         self.going = None;
         self.reading = None;
         self.missing = None;
@@ -249,6 +260,8 @@ impl Home {
         let Some(url) = app_link(url) else {
             return log::info!("not opening a link the app does not take");
         };
+        // A link from outside the app names the home's routes.
+        self.show_deployment(None, window, cx);
         let homes = self.sync.home_names();
         let Some(link) = aspen_link(url, &homes, LOOPBACK_PLAIN_TEXT) else {
             return self.show_missing(Absent::Route, window, cx);

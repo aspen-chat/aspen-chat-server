@@ -4,10 +4,11 @@ use crate::saved::Saved;
 use crate::security::gates::{Enrollment, Verification};
 use crate::signed_out::{SignedIn, SignedOut};
 use crate::theme::{self, Choices, Look};
+use aspen_client_core::accounts::{Account, PRIMARY_ACCOUNT};
 use aspen_client_core::age_gate::{AgeSignal, Gate, gate_after, store_age_answer};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{
-    self, Client, Runtime, SessionVault, Spawn, Storage, VaultBackend, VaultOpening,
+    self, Client, Runtime, SessionVault, Spawn, VaultBackend, VaultOpening,
 };
 use aspen_client_core::signed_out::StartingServer;
 use aspen_client_io::{Io, Profile};
@@ -233,13 +234,9 @@ impl Root {
             self.profile.page_origin.clone(),
         );
         self.screen = match saved.starting_server() {
-            StartingServer::Known(server) if saved.has_session() => Self::home(
-                self.io.clone(),
-                self.profile.storage.clone(),
-                saved.client(server),
-                window,
-                cx,
-            ),
+            StartingServer::Known(server) if saved.has_session() => {
+                Self::home(&saved, saved.client(server), window, cx)
+            }
             StartingServer::Known(_) | StartingServer::Ask | StartingServer::InsecurePage(_) => {
                 Self::signed_out(&saved, window, cx)
             }
@@ -256,13 +253,8 @@ impl Root {
             |root, _, SignedIn(client), window, cx| {
                 // A sign-in code's dialog may have signed in; nothing of signing in stays open.
                 window.close_all_dialogs(cx);
-                root.screen = Self::home(
-                    root.io.clone(),
-                    root.profile.storage.clone(),
-                    client.clone(),
-                    window,
-                    cx,
-                );
+                let saved = root.saved.clone().expect("signing in follows opening");
+                root.screen = Self::home(&saved, client.clone(), window, cx);
                 root.open_links(window, cx);
                 cx.notify();
             },
@@ -313,15 +305,8 @@ impl Root {
         }
     }
 
-    /// The deployment `client` signed in to; `storage` is the install's, where its device
-    /// preferences are kept.
-    fn home(
-        io: Io,
-        storage: Rc<dyn Storage>,
-        client: Client,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Screen {
+    /// The deployment `client` signed in to, of the install's `saved` sign-ins.
+    fn home(saved: &Saved, client: Client, window: &mut Window, cx: &mut Context<Self>) -> Screen {
         let (changed, mut changes) = mpsc::unbounded();
         let session = client.subscribe(Rc::new(move |session| {
             let _ = changed.unbounded_send(session.as_ref().map(|session| Owed::of(session)));
@@ -343,7 +328,7 @@ impl Root {
             }
         });
         let owed = client.session().as_ref().map_or(Owed::Nothing, Owed::of);
-        let shown = Self::signed_in(owed, &io, &storage, &client, window, cx);
+        let shown = Self::signed_in(owed, saved, &client, window, cx);
         Screen::Home {
             shown,
             client,
@@ -356,17 +341,25 @@ impl Root {
     /// nothing of it ran while the session could do nothing else.
     fn signed_in(
         owed: Owed,
-        io: &Io,
-        storage: &Rc<dyn Storage>,
+        saved: &Saved,
         client: &Client,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Shown {
-        let (io, client) = (io.clone(), client.clone());
+        let (io, client) = (saved.io.clone(), client.clone());
         match owed {
             Owed::Nothing => {
-                let storage = storage.clone();
-                Shown::App(cx.new(|cx| Home::new(io, storage, client, window, cx)))
+                let storage = saved.storage().clone();
+                let account = Account {
+                    id: PRIMARY_ACCOUNT.to_owned(),
+                    server_url: client.base_url().to_owned(),
+                };
+                let user = client
+                    .session()
+                    .expect("a session that owes nothing is held")
+                    .user_id;
+                let abroad = saved.abroad(&account, user);
+                Shown::App(cx.new(|cx| Home::new(io, storage, client, abroad, window, cx)))
             }
             Owed::SecondFactor => {
                 Shown::Enrolling(cx.new(|cx| Enrollment::new(client, io, window, cx)))
@@ -392,7 +385,8 @@ impl Root {
             return;
         }
         let client = client.clone();
-        let next = Self::signed_in(owed, &self.io, &self.profile.storage, &client, window, cx);
+        let saved = self.saved.clone().expect("Home follows opening");
+        let next = Self::signed_in(owed, &saved, &client, window, cx);
         if let Screen::Home { shown, .. } = &mut self.screen {
             *shown = next;
         }

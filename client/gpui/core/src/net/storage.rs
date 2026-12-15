@@ -36,18 +36,25 @@ impl Storage for MemoryStorage {
 /// `SERVER_URL_KEY`.
 pub const SERVER_URL_KEY: &str = "aspen.serverUrl";
 
-/// The device credential of the deployment at `host` (its URL's host and port), in a
-/// [`Storage`], under the key the TypeScript client keeps it by.
+/// An account's device credential for one deployment, in a [`Storage`], under the key the
+/// TypeScript client keeps it by ([`crate::accounts::device_key`]).
 pub struct StorageDeviceCredentialStore {
     storage: Rc<dyn Storage>,
     key: String,
 }
 
 impl StorageDeviceCredentialStore {
+    /// The first account's credential for the deployment at `base_url`.
     pub fn new(storage: Rc<dyn Storage>, base_url: &url::Url) -> Self {
+        Self::of(storage, base_url, crate::accounts::PRIMARY_ACCOUNT)
+    }
+
+    /// The credential of the account this install knows as `account` for the deployment at
+    /// `base_url`.
+    pub fn of(storage: Rc<dyn Storage>, base_url: &url::Url, account: &str) -> Self {
         StorageDeviceCredentialStore {
             storage,
-            key: format!("aspen.device.{}", host(base_url)),
+            key: crate::accounts::device_key(&host(base_url), account),
         }
     }
 }

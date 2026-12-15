@@ -136,6 +136,12 @@ pub enum ShareFailure {
     Unsent,
 }
 
+/// A call is being joined: any other deployment's the user is in is left
+/// (`Home::make_calls`).
+pub struct Joining;
+
+impl EventEmitter<Joining> for Calls {}
+
 pub struct Calls {
     sync: Sync,
     io: Io,
@@ -275,6 +281,11 @@ impl Calls {
         &self.state
     }
 
+    /// The deployment's sync these calls are of.
+    pub fn sync(&self) -> &Sync {
+        &self.sync
+    }
+
     /// Why this build or machine cannot join calls, after a join found it could not.
     pub fn unavailable(&self) -> Option<&str> {
         self.unavailable.as_deref()
@@ -311,6 +322,7 @@ impl Calls {
         }
         if let Some(engine) = &self.engine {
             engine.join(channel);
+            cx.emit(Joining);
         }
         cx.notify();
     }

@@ -56,6 +56,8 @@ pub enum Setting {
     UserPrivacyTyping,
     #[strum(serialize = "user.blocked")]
     UserBlocked,
+    #[strum(serialize = "user.otherServers")]
+    UserOtherServers,
     #[strum(serialize = "community.tab.overview")]
     CommunityTabOverview,
     #[strum(serialize = "community.name")]
@@ -93,6 +95,8 @@ impl Setting {
 pub struct UserContext {
     /// A build with calls, which chooses the microphone, speaker, and camera.
     pub calls: bool,
+    /// The account signs in at other servers, which Settings lists.
+    pub other_servers: bool,
 }
 
 fn nowhere() -> Vec<String> {
@@ -268,6 +272,14 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
     Entry {
         hint: Some(tr::blocking::blocked_users_hint),
         ..user(Setting::UserBlocked, tr::blocking::blocked_users, nowhere)
+    },
+    Entry {
+        availability: Some(|context| offered_if(context.other_servers)),
+        ..user(
+            Setting::UserOtherServers,
+            tr::deployments::other_servers,
+            nowhere,
+        )
     },
 ];
 

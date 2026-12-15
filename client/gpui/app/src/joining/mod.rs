@@ -11,6 +11,7 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, labelled};
 use crate::navigate::{Navigate, invite_page};
+use crate::servers::{OtherServerForm, Servers};
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
@@ -223,14 +224,18 @@ pub enum AddStep {
     Choose,
     Create,
     Join,
+    /// Signing in at another server (`crate::servers::OtherServerForm`).
+    Server,
 }
 
-/// Getting into a community in two steps (`AddCommunityDialog`): choose between making one and
-/// joining one with an invite, then name it or give the invite. Signing in at another server,
-/// which the TypeScript client offers a third, this client does not do.
+/// Getting into a community in two steps (`AddCommunityDialog`): choose between making one,
+/// joining one with an invite, and, where the home takes part in federation, signing in at
+/// another server, then name it, give the invite, or name the server.
 pub struct AddCommunity {
     sync: Sync,
     navigate: Navigate,
+    /// `None` where the home takes no part in federation, so there is no other server to add.
+    servers: Option<Servers>,
     step: AddStep,
     form: Option<AnyView>,
 }
@@ -248,6 +253,10 @@ impl AddCommunity {
                 cx.new(|cx| JoinForm::new(sync, navigate, true, window, cx))
                     .into(),
             ),
+            AddStep::Server => self.servers.clone().map(|servers| {
+                cx.new(|cx| OtherServerForm::new(servers, window, cx))
+                    .into()
+            }),
         };
         self.step = step;
         cx.notify();
@@ -261,6 +270,7 @@ impl Render for AddCommunity {
             AddStep::Choose => None,
             AddStep::Create => Some(tr::create_community()),
             AddStep::Join => Some(tr::join_community()),
+            AddStep::Server => Some(tr::deployments::use_other()),
         };
         if let (Some(heading), Some(form)) = (heading, self.form.clone()) {
             return v_flex()
@@ -287,20 +297,27 @@ impl Render for AddCommunity {
                 .child(form);
         }
         let options = [
-            (
+            Some((
                 AddStep::Create,
                 tr::create_community(),
                 tr::create_community_hint(),
-            ),
-            (
+            )),
+            Some((
                 AddStep::Join,
                 tr::join_community(),
                 tr::join_community_hint(),
-            ),
+            )),
+            self.servers.as_ref().map(|_| {
+                (
+                    AddStep::Server,
+                    tr::deployments::use_other(),
+                    tr::deployments::use_other_hint(),
+                )
+            }),
         ];
         v_flex()
             .gap_2()
-            .children(options.into_iter().map(|(step, title, help)| {
+            .children(options.into_iter().flatten().map(|(step, title, help)| {
                 v_flex()
                     .id(SharedString::from(format!("add-community-{step:?}")))
                     .role(Role::Button)
@@ -331,6 +348,7 @@ impl Render for AddCommunity {
 pub fn open_add_community(
     sync: &Sync,
     navigate: &Navigate,
+    servers: Option<Servers>,
     step: AddStep,
     window: &mut Window,
     cx: &mut App,
@@ -338,6 +356,7 @@ pub fn open_add_community(
     let view = cx.new(|_| AddCommunity {
         sync: sync.clone(),
         navigate: navigate.clone(),
+        servers,
         step: AddStep::Choose,
         form: None,
     });
@@ -387,7 +406,7 @@ pub fn empty_home(
                     .primary()
                     .label(tr::create_community())
                     .on_click(move |_, window, cx| {
-                        open_add_community(&sync, &navigate, AddStep::Create, window, cx)
+                        open_add_community(&sync, &navigate, None, AddStep::Create, window, cx)
                     }),
             ),
         )

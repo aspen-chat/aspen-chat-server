@@ -9,6 +9,10 @@
 //! the deployment keeps its share of the order as the order of the caller's memberships. A
 //! community's menu, from a right click, is `CommunityMenu`'s ([`Home::community_menu`]).
 //!
+//! Every deployment the account is signed in to stands on the one rail (`useSources`), another
+//! deployment's communities marked with a globe and named with their deployment; choosing one
+//! shows that deployment (`abroad`). Each deployment keeps its own communities' order.
+//!
 //! The rail is one list: the arrow keys move among its rows, Alt with an arrow moves the row
 //! focused ([`step_in_rail`]), Enter opens a community or opens and closes a folder, and the
 //! Menu key or Shift+F10 opens the menu of the row focused.
@@ -18,7 +22,7 @@ use super::rows::{RowKey, Rows, row_key};
 use super::{DragGhost, Home, with_menu};
 use crate::avatar::{AvatarSize, avatar};
 use crate::failure::say_failure;
-use crate::icons::Icon;
+use crate::icons::{Icon, Weight};
 use crate::joining::invites::{offers_invites, open_invites};
 use crate::joining::{AddStep, open_add_community};
 use crate::manage::menus::{self, LevelOf};
@@ -85,6 +89,8 @@ pub(super) struct RailDrag {
 }
 
 struct Place {
+    /// The domain of the deployment it is on; `None` for the home.
+    domain: Option<String>,
     id: CommunityId,
     key: String,
 }
@@ -98,6 +104,9 @@ impl RailEntry for Place {
 /// What the rail shows of one community.
 #[derive(Clone)]
 struct Shown {
+    domain: Option<String>,
+    /// Its deployment's.
+    sync: Sync,
     id: CommunityId,
     key: String,
     name: String,
@@ -129,19 +138,21 @@ impl Row {
     }
 }
 
-/// A community's key on the rail. Every community here is on the deployment signed in to,
-/// which is the rail's home.
-fn key_of(community: CommunityId) -> String {
-    rail_key(None, &community.0.to_string())
+/// A community's key on the rail, `domain` naming the deployment it is on (`None` for the
+/// home).
+fn key_of(domain: Option<&str>, community: CommunityId) -> String {
+    rail_key(domain, &community.0.to_string())
 }
 
-fn places(store: &RecordStore) -> Vec<Place> {
+/// The communities `store` holds, of the deployment named `domain`.
+fn places_in(store: &RecordStore, domain: Option<&str>) -> Vec<Place> {
     store
         .communities()
         .iter()
         .map(|community| Place {
+            domain: domain.map(str::to_owned),
             id: community.id,
-            key: key_of(community.id),
+            key: key_of(domain, community.id),
         })
         .collect()
 }
@@ -170,12 +181,43 @@ fn color_name(color: FolderColor) -> String {
 }
 
 impl Home {
+    /// Every deployment the account is signed in to, the home first, with its domain.
+    fn sources(&self) -> Vec<(Option<String>, Sync)> {
+        let abroad = self
+            .deployments
+            .list()
+            .into_iter()
+            .map(|deployment| deployment.domain);
+        std::iter::once(None)
+            .chain(abroad.map(Some))
+            .filter_map(|domain| {
+                let sync = self.sync_at(domain.as_deref())?;
+                Some((domain, sync))
+            })
+            .collect()
+    }
+
+    /// The rail key of the community shown, while one is.
+    fn current_key(&self) -> Option<String> {
+        self.community
+            .filter(|_| !self.dms && self.personal.is_none())
+            .map(|community| key_of(self.shown.as_deref(), community))
+    }
+
+    /// Every community on the rail, of every deployment.
+    fn places(&self) -> Vec<Place> {
+        self.sources()
+            .iter()
+            .flat_map(|(domain, sync)| places_in(&sync.store(), domain.as_deref()))
+            .collect()
+    }
+
     /// The rail's arrangement: the one being saved, else the account's.
     fn rail_layout(&self) -> RailLayout {
         if let Some((_, moved)) = &self.rail.moved {
             return moved.clone();
         }
-        let preferences = self.sync.preferences();
+        let preferences = self.home_sync.preferences();
         RailLayout {
             order: preferences.account(&RAIL_ORDER),
             folders: preferences.account(&RAIL_FOLDERS),
@@ -188,19 +230,34 @@ impl Home {
         change: impl FnOnce(&[RailUnit<'_, Place>]) -> Option<RailLayout>,
     ) -> Option<RailLayout> {
         let layout = self.rail_layout();
-        let store = self.sync.store();
-        let places = places(&store);
+        let places = self.places();
         change(&arrange(&places, &layout))
     }
 
     fn rail_rows(&self) -> Vec<Row> {
         let layout = self.rail_layout();
-        let store = self.sync.store();
-        let places = places(&store);
-        let marks = RailMarks::read(&store, store.do_not_disturb());
+        let sources: Vec<(Option<String>, Sync, RailMarks)> = self
+            .sources()
+            .into_iter()
+            .map(|(domain, sync)| {
+                let marks = {
+                    let store = sync.store();
+                    RailMarks::read(&store, store.do_not_disturb())
+                };
+                (domain, sync, marks)
+            })
+            .collect();
+        let places = self.places();
         let shown = |place: &Place| {
+            let (_, sync, marks) = sources
+                .iter()
+                .find(|(domain, ..)| *domain == place.domain)
+                .expect("each place is of a source");
+            let store = sync.store();
             let community = store.community(place.id);
             Shown {
+                domain: place.domain.clone(),
+                sync: sync.clone(),
                 id: place.id,
                 key: place.key.clone(),
                 name: community.map(|c| c.name.clone()).unwrap_or_default(),
@@ -208,6 +265,7 @@ impl Home {
                 marks: marks.of(&store, UnreadPlace::Community(place.id)),
             }
         };
+        let current = self.current_key();
         let mut rows = Vec::new();
         for unit in arrange(&places, &layout) {
             match unit {
@@ -219,8 +277,9 @@ impl Home {
                     let members: Vec<Shown> = entries.iter().map(|place| shown(place)).collect();
                     let each: Vec<PlaceMarks> = members.iter().map(|m| m.marks).collect();
                     let current = !folder.open
-                        && !self.dms
-                        && members.iter().any(|m| Some(m.id) == self.community);
+                        && members
+                            .iter()
+                            .any(|m| current.as_deref() == Some(m.key.as_str()));
                     let open = folder.open;
                     let color = folder.color;
                     rows.push(Row::Folder {
@@ -256,30 +315,44 @@ impl Home {
         self.rail.saves += 1;
         let save = self.rail.saves;
         self.rail.moved = Some((save, layout.clone()));
-        let ordered: Option<Vec<CommunityId>> = reordered.then(|| {
-            let store = self.sync.store();
-            let places = places(&store);
+        // Each deployment keeps the order of its own communities.
+        let ordered: Vec<(Sync, Vec<CommunityId>)> = if reordered {
+            let places = self.places();
             let units = arrange(&places, &layout);
-            sequence(&units)
-                .iter()
-                .filter_map(|key| places.iter().find(|place| place.key == *key))
-                .map(|place| place.id)
+            let sequence = sequence(&units);
+            self.sources()
+                .into_iter()
+                .map(|(domain, sync)| {
+                    let ids = sequence
+                        .iter()
+                        .filter_map(|key| places.iter().find(|place| place.key == *key))
+                        .filter(|place| place.domain == domain)
+                        .map(|place| place.id)
+                        .collect();
+                    (sync, ids)
+                })
                 .collect()
-        });
-        let sync = self.sync.clone();
+        } else {
+            Vec::new()
+        };
+        let home_sync = self.home_sync.clone();
         cx.spawn_in(window, async move |home, cx| {
             let values = [
                 AccountValue::new(&RAIL_ORDER, &layout.order),
                 AccountValue::new(&RAIL_FOLDERS, &layout.folders),
             ];
-            let saved = sync.set_account_preferences(&values).await;
-            let reordered = match ordered {
-                Some(ordered) => sync.reorder_communities(&ordered).await,
-                None => Ok(()),
-            };
+            let mut failures = Vec::new();
+            if let Err(error) = home_sync.set_account_preferences(&values).await {
+                failures.push((home_sync.clone(), error));
+            }
+            for (sync, ids) in ordered {
+                if let Err(error) = sync.reorder_communities(&ids).await {
+                    failures.push((sync, error));
+                }
+            }
             let _ = home.update_in(cx, |home, window, cx| {
-                if let Err(error) = saved.and(reordered) {
-                    say_failure(&home.sync, &error, window, cx);
+                if let Some((sync, error)) = failures.first() {
+                    say_failure(sync, error, window, cx);
                 }
                 if home.rail.moved.as_ref().is_some_and(|(at, _)| *at == save) {
                     home.rail.moved = None;
@@ -433,7 +506,7 @@ impl Home {
         &self,
         shown: &Shown,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
-        let (sync, io) = (self.sync.clone(), self.io.clone());
+        let (sync, io) = (shown.sync.clone(), self.io.clone());
         let (community, name, unread) = (shown.id, shown.name.clone(), shown.marks.unread);
         move |popup, window, cx| {
             let (channels, leaves) = {
@@ -538,17 +611,14 @@ impl Home {
         if !cx.has_active_drag() {
             self.rail.drop_at = None;
         }
-        let current = self
-            .community
-            .filter(|_| !self.dms && self.personal.is_none())
-            .map(key_of);
+        let current = self.current_key();
         let stop = self
             .rail
             .rows
             .stop(&keys, current.as_deref(), window)
             .map(str::to_owned);
         let count = rows.len();
-        let loading = count == 0 && self.sync.status() == Status::Bootstrapping;
+        let loading = count == 0 && self.home_sync.status() == Status::Bootstrapping;
         let drawn: Vec<AnyElement> = rows
             .into_iter()
             .enumerate()
@@ -628,16 +698,30 @@ impl Home {
             .hover(|tile| tile.border_color(tokens.accent).text_color(tokens.accent))
             .focusable()
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .on_click(cx.listener(|home, _: &ClickEvent, window, cx| {
-                open_add_community(&home.sync, &home.navigate, AddStep::Choose, window, cx)
-            }))
+            .on_click(
+                cx.listener(|home, _: &ClickEvent, window, cx| home.add_community(window, cx)),
+            )
             .on_key_down(cx.listener(|home, event: &KeyDownEvent, window, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    open_add_community(&home.sync, &home.navigate, AddStep::Choose, window, cx);
+                    home.add_community(window, cx);
                     cx.stop_propagation();
                 }
             }))
             .child(KitIcon::new(Icon::Plus).size(px(22.)))
+    }
+
+    /// Opens the add dialog of the home, which a community made or joined there opens in.
+    fn add_community(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_deployment(None, window, cx);
+        let servers = self.servers(cx);
+        open_add_community(
+            &self.home_sync,
+            &self.navigate,
+            servers,
+            AddStep::Choose,
+            window,
+            cx,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -662,8 +746,8 @@ impl Home {
             .map(|(_, side)| *side);
         let (label, drag_label, selected, expanded) = match &row {
             Row::Community { shown, .. } => (
-                place_label(&shown.name, shown.marks),
-                tr::drag_community(&shown.name),
+                place_label(&rail_name(shown), shown.marks),
+                tr::drag_community(rail_name(shown)),
                 current == Some(shown.key.as_str()),
                 None,
             ),
@@ -759,15 +843,12 @@ impl Home {
                         home.toggle_folder(&id, window, cx);
                     }
                     None => {
-                        let community = home
-                            .sync
-                            .store()
-                            .communities()
-                            .iter()
-                            .find(|c| key_of(c.id) == click_key)
-                            .map(|c| c.id);
-                        if let Some(community) = community {
-                            home.choose_community(community, window, cx);
+                        let place = home
+                            .places()
+                            .into_iter()
+                            .find(|place| place.key == click_key);
+                        if let Some(place) = place {
+                            home.choose_place(place.domain.as_deref(), place.id, window, cx);
                         }
                     }
                 }
@@ -820,7 +901,7 @@ impl Home {
             ),
             Row::Community { shown, .. } => with_menu(
                 format!("rail-{key}"),
-                tr::mute::options(&shown.name),
+                tr::mute::options(rail_name(shown)),
                 row_element,
                 self.community_menu(shown),
             ),
@@ -844,10 +925,11 @@ impl Home {
                 &shown.name,
                 shown.icon,
                 AvatarSize::Lg,
-                &self.sync,
+                &shown.sync,
                 cx,
             ))
             .children(ring(current, focused, drop_on, true, tokens.accent))
+            .when(shown.domain.is_some(), |tile| tile.child(foreign_mark(cx)))
             .children(corner_badge(shown.marks.tags, cx))
     }
 
@@ -880,7 +962,7 @@ impl Home {
             let pictures: Vec<AnyElement> = members
                 .iter()
                 .take(4)
-                .map(|member| avatar(&member.name, member.icon, AvatarSize::Xs, &self.sync, cx))
+                .map(|member| avatar(&member.name, member.icon, AvatarSize::Xs, &member.sync, cx))
                 .collect();
             let mut pictures = pictures.into_iter();
             let pair = |pictures: &mut std::vec::IntoIter<AnyElement>| {
@@ -946,6 +1028,31 @@ impl Home {
                     .child(button),
             )
     }
+}
+
+/// What the rail calls a community: its name, and another deployment's with that deployment's.
+fn rail_name(shown: &Shown) -> String {
+    match &shown.domain {
+        None => shown.name.clone(),
+        Some(domain) => tr::deployments::community_at(&shown.name, domain),
+    }
+}
+
+/// The mark on another deployment's community (`ForeignMark`): a globe over its top end corner,
+/// hidden from assistive technology, which hears the deployment in the community's name.
+fn foreign_mark(cx: &App) -> Div {
+    let tokens = cx.tokens();
+    div()
+        .absolute()
+        .top(px(-4.))
+        .inset_e(px(-4.), cx)
+        .p(px(2.))
+        .rounded_full()
+        .border_2()
+        .border_color(tokens.surface_rail)
+        .bg(tokens.surface_raised)
+        .text_color(tokens.ink_muted)
+        .child(KitIcon::new(Icon::GlobeSimple.weight(Weight::Bold)).size(px(12.)))
 }
 
 /// The ring around a tile: the accent's, out from it, around the community shown, a drop

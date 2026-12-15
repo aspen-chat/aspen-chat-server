@@ -23,12 +23,12 @@ impl Home {
     /// The user bar, as tall as a channel's foot beside it at rest ([`foot_height`]).
     pub(super) fn footer(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens();
-        let me = self.sync.store().me().cloned();
+        let me = self.home_sync.store().me().cloned();
         let presence_menu = me.map(|me| {
             let name = shown_name(&me).to_owned();
             let status = me.online_status;
             let line = me.status.as_ref().map(status_line);
-            let (sync, io) = (self.sync.clone(), self.io.clone());
+            let (sync, io) = (self.home_sync.clone(), self.io.clone());
             let menu_name = tr::presence::change(status_name(status));
             let menu_sync = sync.clone();
             let menu_io = io.clone();
@@ -90,10 +90,11 @@ impl Home {
                     presence::menu(popup, &sync, &io, window, cx)
                 })
         });
-        let (edit_sync, edit_io) = (self.sync.clone(), self.io.clone());
-        let (settings_sync, settings_io) = (self.sync.clone(), self.io.clone());
+        let (edit_sync, edit_io) = (self.home_sync.clone(), self.io.clone());
+        let (settings_sync, settings_io) = (self.home_sync.clone(), self.io.clone());
         #[cfg(calls)]
-        let settings_calls = self.calls.clone();
+        let settings_calls = self.home_calls.clone();
+        let deployments = self.deployments.clone();
         div()
             .flex_row_dir(cx)
             .flex_none()
@@ -129,6 +130,7 @@ impl Home {
                         crate::settings::open(
                             &settings_sync,
                             &settings_io,
+                            &deployments,
                             #[cfg(calls)]
                             &settings_calls,
                             window,
