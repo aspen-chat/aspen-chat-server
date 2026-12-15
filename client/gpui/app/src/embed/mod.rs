@@ -1,6 +1,7 @@
-//! Pages the app shows inside itself: a provider's player in a video card, and a plugin's view
-//! of a channel. Each is a [`BrowserView`], which puts the page in the shell of
-//! `aspen_embed_shell`, framed as the TypeScript client frames it.
+//! Pages the app shows inside itself: a provider's player in a video card, a plugin's view of a
+//! channel, and a mail the deployment wrote (the newsletter's preview). Each is a
+//! [`BrowserView`], which puts the page in the shell of `aspen_embed_shell`, framed as the
+//! TypeScript client frames it.
 //!
 //! On the desktop the page is drawn by the browser helper (`helper`, `view`). Where there is no
 //! helper (the web build, phones until their system web view hosts the shell), a view says the
@@ -27,6 +28,7 @@ pub use unavailable::BrowserView;
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 pub use view::BrowserView;
 
+use aspen_client_core::i18n::tr;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::*;
@@ -59,6 +61,13 @@ pub fn player(
     cx: &mut App,
 ) -> Entity<BrowserView> {
     cx.new(|cx| BrowserView::new(Page::Player { src, title }, outside, None, None, cx))
+}
+
+/// A view of a mail the deployment wrote, `html`, as it will be sent (the newsletter's preview),
+/// named `title` for assistive technology. It runs nothing, and has no page of its own to open
+/// elsewhere where it cannot be shown.
+pub fn mail(html: String, title: String, cx: &mut App) -> Entity<BrowserView> {
+    cx.new(|cx| BrowserView::new(Page::Mail { html, title }, None, None, None, cx))
 }
 
 /// Whether the page may have `url` opened in the system's browser: an `http` or `https` address,
@@ -97,7 +106,12 @@ pub(crate) fn notice(text: String, action: Option<NoticeAction>, cx: &App) -> An
         .p_4()
         .bg(cx.theme().muted)
         .text_color(cx.theme().foreground)
-        .child(div().max_w(rems(32.)).text_center().child(text))
+        .child(
+            crate::spoken::said("embed-notice", text)
+                .max_w(rems(32.))
+                .text_center()
+                .test_support(),
+        )
         .children(action.map(|action| {
             Button::new("embed-action")
                 .primary()
@@ -105,6 +119,23 @@ pub(crate) fn notice(text: String, action: Option<NoticeAction>, cx: &App) -> An
                 .on_click(move |_, window, cx| (action.run)(window, cx))
         }))
         .into_any_element()
+}
+
+/// What stands in for a page this build cannot draw: the page's own address to open in the
+/// system's browser when it has one (`outside`), or, for a page that lives only here (a plugin's
+/// view, a mail preview), what would bring the built-in browser back.
+pub(crate) fn unavailable(outside: Option<String>, cx: &App) -> AnyElement {
+    match outside {
+        Some(outside) => notice(
+            tr::embed::unavailable(),
+            Some(NoticeAction::new(
+                tr::embed::open_in_browser(),
+                move |_, cx| cx.open_url(&outside),
+            )),
+            cx,
+        ),
+        None => notice(tr::embed::unavailable_here(), None, cx),
+    }
 }
 
 #[cfg(test)]

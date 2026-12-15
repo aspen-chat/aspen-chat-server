@@ -1,8 +1,7 @@
 //! A view where this build has no browser to draw the page with: it says the page cannot be
-//! shown here and offers the system's browser.
+//! shown here, and offers the system's browser when the page has an address there.
 
-use super::{EmbedEvent, NoticeAction, Page, Port, notice};
-use aspen_client_core::i18n::tr;
+use super::{EmbedEvent, Page, Port};
 use gpui_kit::*;
 
 pub struct BrowserView {
@@ -31,15 +30,6 @@ impl BrowserView {
 
 impl Render for BrowserView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let outside = self.outside.clone();
-        notice(
-            tr::embed::unavailable(),
-            outside.map(|outside| {
-                NoticeAction::new(tr::embed::open_in_browser(), move |_, cx| {
-                    cx.open_url(&outside)
-                })
-            }),
-            cx,
-        )
+        super::unavailable(self.outside.clone(), cx)
     }
 }

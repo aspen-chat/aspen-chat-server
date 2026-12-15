@@ -60,8 +60,13 @@
         },
       });
     }
-    // Every listener is in place before the frame begins to load.
-    frame.src = config.src;
+    // Every listener is in place before the frame begins to load. A written frame (a mail) is
+    // given its document rather than an address.
+    if (config.srcdoc !== null) {
+      frame.srcdoc = config.srcdoc;
+    } else {
+      frame.src = config.src;
+    }
     document.body.append(frame);
   });
 })();

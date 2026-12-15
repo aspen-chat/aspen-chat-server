@@ -126,11 +126,12 @@ the other's files or both run the same vectors.
   defines, its storage prefix, the folder tints, and the channel list's sizing are in
   `spec/preference_vectors.json`, which each client's definitions are tested against.
 - **The frames and the plugin bridge.** `spec/embed_frames.json` holds the attributes of the iframe
-  a provider's player and a plugin's view are put in (`VideoCard.tsx`, `PluginChannel.tsx`, through
-  `features/layout/frames.ts`), which `aspen_embed_shell` gives its frame too, and
-  `spec/plugin_view_bridge.json` the theme's tokens a view is handed, the most people it may ask
-  after, and where the view fonts are served, which `PluginChannel.tsx` and `viewFonts.ts` read and
-  `aspen_client_core::plugin_view`'s tests hold its constants to.
+  a provider's player, a plugin's view, and the newsletter's preview of a mail are put in
+  (`VideoCard.tsx`, `PluginChannel.tsx`, `Newsletter.tsx`, through `features/layout/frames.ts`), and
+  the document a mail is written into its frame as (`mailDocument`), which `aspen_embed_shell` gives
+  its frame too, and `spec/plugin_view_bridge.json` the theme's tokens a view is handed, the most
+  people it may ask after, and where the view fonts are served, which `PluginChannel.tsx` and
+  `viewFonts.ts` read and `aspen_client_core::plugin_view`'s tests hold its constants to.
 - **The vectors.** Each file in `spec/` below is run by a test on each side, so neither changes what
   it does without the other:
 
@@ -505,8 +506,10 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
   this build does not know, and a delete asks first.
 - **Newsletter** (`admin::newsletter`): the posts, drafts first, each draft opened in an editor that
   saves it, mails it to the administrator alone (saving it first), or sends it to every subscriber
-  after asking, and deleted; a sent post opens fixed. The preview draws the saved body's Markdown as
-  a document is drawn, not the mail's HTML, which the app cannot draw.
+  after asking, and deleted; a sent post opens fixed. The preview shows the mail the deployment
+  wrote from the saved body (`NewsletterPost.html`) in the embedded browser, written into a frame
+  that runs nothing (`embed::mail`, the shell's `Page::Mail`), as the TypeScript client's sandboxed
+  iframe shows it.
 - **Federation** (`admin::federation`): this deployment's domain, protocol, and key, or that it
   takes no part; its gates, of which a save sends only what changed
   (`core::deployment_admin::Gates`); a deployment added and contacted at once; and the directory of
@@ -557,13 +560,15 @@ that command too.
 
 ## The browser
 
-A provider's player in a video card and a plugin's view of a channel are web pages, which the app
-shows inside itself. On the desktop they are drawn by CEF (the Chromium Embedded Framework), in a
-helper process, `aspen-browser`, so the app never links CEF: the app spawns the helper from beside
-its own executable (or from `ASPEN_BROWSER`) the first time a page is shown, and it exits once no
-page has been open for a minute (`embed::helper`). On the web build and on phones the view says the
-page cannot be shown here and offers the system's browser (`embed::unavailable`); phones are to host
-the same shell in their system web view.
+A provider's player in a video card, a plugin's view of a channel, and the newsletter's preview are
+web pages, which the app shows inside itself. On the desktop they are drawn by CEF (the Chromium
+Embedded Framework), in a helper process, `aspen-browser`, so the app never links CEF: the app
+spawns the helper from beside its own executable (or from `ASPEN_BROWSER`) the first time a page is
+shown, and it exits once no page has been open for a minute (`embed::helper`). On the web build and
+on phones the view says the page cannot be shown here and offers the system's browser
+(`embed::unavailable`), as does a desktop whose helper is missing or will not start; a page with no
+address of its own there (a plugin's view, a mail) says what brings the helper back instead. Phones
+are to host the same shell in their system web view.
 
 - **The protocol.** `aspen_browser_protocol`'s commands and events, as postcard frames over the
   helper's standard input and output. The app opens a view by `ViewId`, sizes it, and passes on the
@@ -573,10 +578,12 @@ the same shell in their system web view.
   missing one.
 - **The shell.** Every page is put in an iframe in a shell page the helper serves itself, at
   `https://embed.aspen.invalid`, with the frame attributes `spec/embed_frames.json` holds, so a page
-  runs in the sandbox, and with the opaque origin, the TypeScript client gives it. The shell's
-  scripts are inline, allowed by their hashes alone. What is specific to the host is one small
-  transport script (`browser/src/host.js`, which posts to the shell's own origin): how the page
-  reaches the app (`aspenHost.send`) and how the app reaches the page (`aspenShell.receive`).
+  runs in the sandbox, and with the opaque origin, the TypeScript client gives it. A mail is not
+  loaded but written into its frame (`srcdoc`), which keeps the shell's policy, so the shell lets a
+  mail's pictures load as the web client's policy lets its preview's. The shell's scripts are
+  inline, allowed by their hashes alone. What is specific to the host is one small transport script
+  (`browser/src/host.js`, which posts to the shell's own origin): how the page reaches the app
+  (`aspenHost.send`) and how the app reaches the page (`aspenShell.receive`).
 - **Chromium's settings.** The main frame never leaves the shell; a popup or a link opening a new
   window goes to the system's browser for `http` and `https` alone. Downloads, file pickers, and
   permission prompts are refused. The profile is kept in memory. The shell's origin may let its

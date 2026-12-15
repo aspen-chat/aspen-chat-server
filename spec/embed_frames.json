@@ -1,5 +1,5 @@
 {
-  "$comment": "The attributes of the frames the clients put other sites' pages in: a provider's video player (VideoCard.tsx) and a plugin's view of a channel (PluginChannel.tsx). The TypeScript client gives its iframes these values, and the GPUI client's shell page (aspen_embed_shell::frames) gives them to its iframe, whichever browser hosts it, so a page runs in the same sandbox, with the same opaque origin, in either.",
+  "$comment": "The attributes of the frames the clients put pages in: a provider's video player (VideoCard.tsx), a plugin's view of a channel (PluginChannel.tsx), and a mail the deployment wrote, shown as it will be sent (Newsletter.tsx's preview), which runs nothing and reaches nothing of the page around it. The TypeScript client gives its iframes these values, and the GPUI client's shell page (aspen_embed_shell::frames) gives them to its iframe, whichever browser hosts it, so a page runs in the same sandbox, with the same opaque origin, in either. mailDocument is the document a mail is written into its frame as, its markup in place of {html}.",
   "player": {
     "sandbox": "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation",
     "allow": "autoplay; fullscreen; picture-in-picture; encrypted-media",
@@ -8,5 +8,10 @@
   "pluginView": {
     "sandbox": "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox",
     "referrerPolicy": "no-referrer"
-  }
+  },
+  "mail": {
+    "sandbox": "",
+    "referrerPolicy": "no-referrer"
+  },
+  "mailDocument": "<!doctype html><meta charset=\"utf-8\"><body style=\"font-family:system-ui,sans-serif;margin:16px;line-height:1.5\">{html}</body>"
 }

@@ -177,6 +177,20 @@ fn newsletter(
             .iter()
             .any(|element| element.role() == Some(Role::Region))
     });
+    // A driver starts no browser helper, and a mail has no address of its own to open elsewhere.
+    settle(
+        cx,
+        window,
+        "the preview's notice, offering no browser",
+        |window| {
+            !window
+                .find_all_by_label(&tr::embed::unavailable_here())
+                .is_empty()
+                && window
+                    .find_all_by_label(&tr::embed::open_in_browser())
+                    .is_empty()
+        },
+    );
     save(cx, window, directory, "newsletter-saved");
 
     // The subject is changed.
