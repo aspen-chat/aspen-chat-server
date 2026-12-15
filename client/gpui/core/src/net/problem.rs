@@ -131,7 +131,11 @@ impl fmt::Display for Error {
         match self {
             Error::Problem(problem) => {
                 let code = match &problem.code {
-                    Code::Known(code) => code.to_string(),
+                    // Never `Unrecognized`, which parsing does not give: it is `Unknown`.
+                    Code::Known(code) => serde_json::to_value(code)
+                        .ok()
+                        .and_then(|name| name.as_str().map(str::to_owned))
+                        .unwrap_or_default(),
                     Code::Unknown(code) => code.clone(),
                 };
                 write!(f, "{} {code}: {}", problem.status, problem.title)?;

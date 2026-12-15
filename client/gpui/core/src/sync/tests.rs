@@ -2177,3 +2177,42 @@ fn a_block_whose_reread_is_refused_reads_everything_again() {
     assert!(h.heard.statuses.borrow().contains(&Status::Resyncing));
     assert_eq!(h.asked("/api/v1/users/@me"), bootstraps + 1);
 }
+
+#[test]
+fn an_override_saved_here_keeps_the_permissions_a_newer_deployment_added() {
+    use aspen_wire::RoleId;
+    use aspen_wire::message_enum::ChannelOverride;
+    use aspen_wire::message_enum::server_event::ChannelOverrideEvent;
+    use aspen_wire::permissions::Permissions;
+    const ROLE: &str = "eeeeeeee-eeee-7eee-8eee-000000000001";
+    let role: RoleId = serde_json::from_value(json!(ROLE)).unwrap();
+    let channel: ChannelId = serde_json::from_value(json!(CHANNEL)).unwrap();
+    let mut h = live(|_| None, vec![]);
+    let held: ChannelOverride = serde_json::from_value(json!({
+        "channel": CHANNEL,
+        "role": ROLE,
+        "allow": ["sendMessages", "moderateForums"],
+        "deny": ["attachFiles", "pinThreads"],
+    }))
+    .unwrap();
+    h.sync
+        .on_event(ServerEvent::ChannelOverride(ChannelOverrideEvent::Create(
+            held,
+        )));
+    h.run();
+    let saving = h.sync.set_override(
+        OverrideTarget::Channel(channel),
+        role,
+        Some((Permissions::ADD_REACTIONS, Permissions::empty())),
+    );
+    let _ = h.pool.run_until(saving);
+    let sent = h.requests(&format!("/api/v1/channels/{CHANNEL}/overrides/{ROLE}"));
+    let [request] = &sent[..] else {
+        panic!("sent {sent:?} of {:?}", h.script.paths());
+    };
+    let body: Value = serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        body,
+        json!({ "allow": ["addReactions", "moderateForums"], "deny": ["pinThreads"] })
+    );
+}

@@ -62,6 +62,8 @@ fn aspect_name(aspect: ProfileAspect) -> String {
         ProfileAspect::Status => tr::reports::aspects::status(),
         ProfileAspect::Bio => tr::reports::aspects::bio(),
         ProfileAspect::Pronouns => tr::reports::aspects::pronouns(),
+        // `aspect_list` names only the aspects this build knows.
+        ProfileAspect::Unrecognized => String::new(),
     }
 }
 

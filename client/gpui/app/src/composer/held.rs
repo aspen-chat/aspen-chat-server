@@ -58,7 +58,8 @@ fn key(what: &str, id: HeldMessageId) -> ElementId {
 fn shown(entry: &HeldEntry, store: &RecordStore, community: Option<CommunityId>) -> String {
     let message = &entry.message;
     let kind = match message.kind {
-        HeldKind::Message => None,
+        // A kind this build cannot name is shown by its text alone.
+        HeldKind::Message | HeldKind::Unrecognized => None,
         HeldKind::Command => Some(tr::held::kind::command()),
         HeldKind::Edit => Some(tr::held::kind::edit()),
         HeldKind::Poll => Some(tr::held::kind::poll()),

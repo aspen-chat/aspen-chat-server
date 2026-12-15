@@ -17,7 +17,7 @@ encoding_rs = "0.8"
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 url = "2"
 aspen_locale = { path = "../../../server/locale", default-features = false }
-aspen_wire = { path = "../../../server/wire" }
+aspen_wire.workspace = true
 fixed_decimal = { version = "0.7", features = ["ryu"] }
 icu_calendar = "2"
 icu_datetime = "2"

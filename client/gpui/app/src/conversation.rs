@@ -1151,7 +1151,8 @@ impl Conversation {
                     | MessageKind::Call
                     | MessageKind::MissedCall
                     | MessageKind::MemberJoined
-                    | MessageKind::CommunityGrew => body,
+                    | MessageKind::CommunityGrew
+                    | MessageKind::Unrecognized => body,
                 })
             }
         };

@@ -39,9 +39,11 @@ fn shown(store: &RecordStore, channel: ChannelId) -> Vec<&ScheduledMessage> {
         .into_iter()
         .filter(|scheduled| match scheduled.status {
             ScheduledStatus::Uploading => false,
+            // One whose state this build cannot read is still listed, so it can be cancelled.
             ScheduledStatus::Scheduled
             | ScheduledStatus::WaitingForMana
-            | ScheduledStatus::Failed => true,
+            | ScheduledStatus::Failed
+            | ScheduledStatus::Unrecognized => true,
         })
         .collect()
 }
@@ -338,7 +340,9 @@ impl ScheduledList {
                             .text_xs(),
                         ),
                 ),
-            ScheduledStatus::Scheduled | ScheduledStatus::Uploading => h_flex()
+            ScheduledStatus::Scheduled
+            | ScheduledStatus::Uploading
+            | ScheduledStatus::Unrecognized => h_flex()
                 .items_start()
                 .gap_1p5()
                 .text_color(theme.muted_foreground)

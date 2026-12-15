@@ -683,6 +683,8 @@ impl BulkBanDialog {
             BulkBanStatus::Done => (tr::bulk_ban::status::done(), true, false),
             BulkBanStatus::Stopped => (tr::bulk_ban::status::stopped(), true, true),
             BulkBanStatus::Failed => (tr::bulk_ban::status::failed(), true, true),
+            // As the TypeScript client reads one it cannot name: ended, and unsaid.
+            BulkBanStatus::Unrecognized => (String::new(), true, false),
         };
         v_flex()
             .gap_3()

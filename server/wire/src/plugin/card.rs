@@ -91,6 +91,7 @@ pub struct CardButton {
 }
 
 /// How a card's button is drawn.
+#[crate::open]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ButtonStyle {

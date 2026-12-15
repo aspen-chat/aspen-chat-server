@@ -23,7 +23,8 @@ pub const MEMBER_SEARCH_PAGE: i64 = 20;
 pub fn can_send_held_again(entry: &HeldEntry) -> bool {
     match entry.message.kind {
         HeldKind::Message | HeldKind::Edit | HeldKind::Echo => true,
-        HeldKind::Command | HeldKind::Poll => false,
+        // What a newer deployment holds that this build cannot read, it cannot send again.
+        HeldKind::Command | HeldKind::Poll | HeldKind::Unrecognized => false,
     }
 }
 
@@ -104,7 +105,7 @@ impl Sync {
                 }
                 None
             }
-            HeldKind::Command | HeldKind::Poll => return Ok(None),
+            HeldKind::Command | HeldKind::Poll | HeldKind::Unrecognized => return Ok(None),
         };
         self.write(|store| store.forget_held_message(held));
         Ok(sent)
