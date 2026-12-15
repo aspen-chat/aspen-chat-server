@@ -10,6 +10,8 @@ gpui/target
 gpui/targets
 # Written by `gpui/icons/icons.py`, whose JSON is the format it keeps.
 gpui/icons/manifest.json
+# Written by `gpui/api/baseline.py`, one line to a schema.
+gpui/api/baseline.json
 # The OBS Project's release as `fetch:libobs` lays it out, which `check-libobs.mjs` holds to be
 # exactly as published.
 packages/desktop/native/libobs/

@@ -23,7 +23,10 @@ use aspen_client_api::{
     TotpConfirmation, TotpEnrollment, operations,
 };
 use aspen_client_core::i18n::{self, tr};
-use aspen_client_core::net::{Client, Error, PasskeyOutcome, PasskeyRequest, ProviderOutcome, me};
+use aspen_client_core::net::{
+    Client, Error, PasskeyOutcome, PasskeyRequest, ProviderOutcome, has_password,
+    linked_identities, me, offered_providers,
+};
 use aspen_client_core::qr::QrDrawing;
 use aspen_client_core::store::Topic;
 use aspen_client_core::sync::{ChangeSubscription, Sync};
@@ -200,7 +203,7 @@ impl SecurityPanel {
             let methods = client.auth_methods().await;
             let _ = panel.update(cx, |panel, cx| {
                 if let Ok(methods) = methods {
-                    panel.offered = methods.identity_providers;
+                    panel.offered = offered_providers(&methods).to_vec();
                     panel.passkeys_offered = methods.passkeys.is_some();
                 }
                 cx.notify();
@@ -300,7 +303,7 @@ impl SecurityPanel {
                 )
             })
             .collect();
-        let has_password = self.settings.as_ref().is_none_or(|s| s.has_password);
+        let has_password = self.settings.as_ref().is_none_or(has_password);
         let first = if has_password { &current } else { &new };
         first.update(cx, |input, cx| input.focus(window, cx));
         self.password_done = None;
@@ -316,7 +319,7 @@ impl SecurityPanel {
     }
 
     fn submit_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let has_password = self.settings.as_ref().is_none_or(|s| s.has_password);
+        let has_password = self.settings.as_ref().is_none_or(has_password);
         let limits = self.client.known_limits();
         let Some(form) = &mut self.password else {
             return;
@@ -650,7 +653,7 @@ impl SecurityPanel {
     }
 
     fn password_section(&self, settings: &SecuritySettings, cx: &mut Context<Self>) -> AnyElement {
-        let has_password = settings.has_password;
+        let has_password = has_password(settings);
         let body = match &self.password {
             None => h_flex()
                 .gap_2()
@@ -1029,7 +1032,7 @@ impl SecurityPanel {
         settings: &SecuritySettings,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let linked = &settings.identities;
+        let linked = linked_identities(settings);
         let unlinked: Vec<&OfferedIdentityProvider> = self
             .offered
             .iter()

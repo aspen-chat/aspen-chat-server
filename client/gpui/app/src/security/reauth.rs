@@ -12,7 +12,9 @@ use aspen_client_api::{
     TypedSecondFactor,
 };
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{Client, Error, PasskeyRequest, ProviderOutcome};
+use aspen_client_core::net::{
+    Client, Error, PasskeyRequest, ProviderOutcome, has_password, linked_identities,
+};
 use aspen_client_io::Io;
 use futures::channel::oneshot;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -98,7 +100,7 @@ impl ReauthDialog {
             } else {
                 Typed::Nothing
             }
-        } else if settings.has_password {
+        } else if has_password(&settings) {
             Typed::Password
         } else {
             Typed::Nothing
@@ -260,7 +262,7 @@ impl Render for ReauthDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = &self.settings;
         let two_factor = settings.two_factor_enabled;
-        let passwordless = !settings.has_password;
+        let passwordless = !has_password(settings);
         let passkey = (two_factor || passwordless)
             && !settings.passkeys.is_empty()
             && crate::handoff::loopback(&self.io).is_some();
@@ -305,7 +307,7 @@ impl Render for ReauthDialog {
                     .on_click(cx.listener(|dialog, _, window, cx| dialog.switch_factor(window, cx)))
             }))
             .children(failed("reauth-error", self.error.clone(), cx))
-            .children(settings.identities.iter().map(|identity| {
+            .children(linked_identities(settings).iter().map(|identity| {
                 let provider = identity.provider;
                 Button::new(SharedString::from(format!("reauth-provider-{provider}")))
                     .outline()

@@ -1,26 +1,30 @@
 //! The caller's sign-in and security settings, read as every deployment version writes them.
 
 use super::{Client, Error};
-use aspen_client_api::{AuthMethods, Call, SecuritySettings, operations};
+use aspen_client_api::{
+    AuthMethods, LinkedIdentity, OfferedIdentityProvider, SecuritySettings, operations,
+};
 
 /// Who every security request names: nobody reads or changes anyone else's.
 pub fn me() -> String {
     "@me".to_owned()
 }
 
-/// Reads `body` as the security settings, filling in what a deployment older than identity
-/// providers leaves out: it has a password, and no linked identities.
-fn read_security(_status: u16, body: &[u8]) -> serde_json::Result<SecuritySettings> {
-    let mut settings: serde_json::Value = serde_json::from_slice(body)?;
-    if let Some(fields) = settings.as_object_mut() {
-        fields
-            .entry("hasPassword")
-            .or_insert(serde_json::Value::Bool(true));
-        fields
-            .entry("identities")
-            .or_insert(serde_json::Value::Array(Vec::new()));
-    }
-    serde_json::from_value(settings)
+/// Whether the account has a password; one on a deployment that predates accounts without one
+/// does (`hasPassword` in the TypeScript client's `security/api.ts`).
+pub fn has_password(settings: &SecuritySettings) -> bool {
+    settings.has_password.unwrap_or(true)
+}
+
+/// The identity providers linked to the account; none on a deployment that predates them.
+pub fn linked_identities(settings: &SecuritySettings) -> &[LinkedIdentity] {
+    settings.identities.as_deref().unwrap_or_default()
+}
+
+/// The identity providers `GET /auth/methods` offers, in its order; none from a deployment that
+/// predates them (`offeredProviders`).
+pub fn offered_providers(methods: &AuthMethods) -> &[OfferedIdentityProvider] {
+    methods.identity_providers.as_deref().unwrap_or_default()
 }
 
 impl Client {
@@ -33,31 +37,14 @@ impl Client {
 
     /// The caller's security settings (`GET /users/@me/security`).
     pub async fn security_settings(&self) -> Result<SecuritySettings, Error> {
-        let Call {
-            method,
-            operation,
-            path,
-            query,
-            headers,
-            body,
-            decode: _,
-        } = operations::get_security(&me());
-        self.call(Call::new(
-            method,
-            operation,
-            path,
-            query,
-            headers,
-            body,
-            read_security,
-        ))
-        .await
+        self.call(operations::get_security(&me())).await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::read_security;
+    use super::{has_password, linked_identities};
+    use aspen_client_api::SecuritySettings;
 
     const NEWER: &str = r#"{
         "hasPassword": false,
@@ -83,15 +70,15 @@ mod tests {
         let fields = older.as_object_mut().unwrap();
         fields.remove("hasPassword");
         fields.remove("identities");
-        let settings = read_security(200, older.to_string().as_bytes()).unwrap();
-        assert!(settings.has_password);
-        assert!(settings.identities.is_empty());
+        let settings: SecuritySettings = serde_json::from_value(older).unwrap();
+        assert!(has_password(&settings));
+        assert!(linked_identities(&settings).is_empty());
     }
 
     #[test]
     fn a_newer_deployment_is_read_as_it_says() {
-        let settings = read_security(200, NEWER.as_bytes()).unwrap();
-        assert!(!settings.has_password);
-        assert_eq!(settings.identities[0].provider_name, "Example");
+        let settings: SecuritySettings = serde_json::from_str(NEWER).unwrap();
+        assert!(!has_password(&settings));
+        assert_eq!(linked_identities(&settings)[0].provider_name, "Example");
     }
 }

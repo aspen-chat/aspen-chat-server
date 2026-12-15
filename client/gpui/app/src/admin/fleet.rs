@@ -315,7 +315,8 @@ impl FleetHealth {
 
     fn nats(&self, cx: &App) -> Option<AnyElement> {
         let fleet = self.read.data.as_ref()?;
-        let body = match &fleet.nats_memory {
+        // A deployment that predates the figures gives none; one whose NATS is away, `null`.
+        let body = match fleet.nats_memory.as_ref()? {
             None => note("admin-nats-unread", tr::admin::nats_memory_unread(), cx),
             Some(memory) => nats_figures(memory, self.read.at_ms, cx),
         };

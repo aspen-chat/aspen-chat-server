@@ -66,6 +66,21 @@ the other's files or both run the same vectors.
   `community_settings::names_keeping` sends the names this build does not know back beside the ones
   it does. `api`'s `open_enums` test walks every string enum `openapi.yaml` and `event_schema.json`
   name and fails on one whose type refuses or rewrites a value it does not know.
+- **Properties an older deployment leaves out.** A client may be newer than its deployment, so a
+  property a schema requires now may be one an older deployment never sends, which the TypeScript
+  client reads as `undefined`. `api/baseline.json` holds the properties each schema requires as the
+  oldest deployment this client reads writes them, and `api`'s build script makes every property a
+  schema it generates requires beyond that one that may be absent: `Option<T>`, or
+  `Option<Option<T>>` where `null` says something else (`Fleet.natsMemory`: absent from a deployment
+  that predates the figures, `null` while NATS is away). So a read from an older deployment never
+  fails for want of one, and code that reads one says what its absence shows, as the TypeScript
+  client does where it reads the same property (the stream sizes and the NATS figures hidden, a
+  password assumed, no identity providers). A property the server adds later is absent-able here
+  without anyone remembering to make it so; the build fails on a property the baseline names that
+  the document no longer requires, and on a schema it names that the document lacks.
+  `api/baseline.py <openapi.yaml>` writes the baseline, moved forward only once no deployment older
+  than that document is read, with `--late` for a property the document requires that one still read
+  leaves out. `aspen_wire`'s records are the server's to mark (`#[message_gen(default)]`).
 - **The strings.** `core`'s build script reads the TypeScript client's catalogue,
   `client/packages/app/src/i18n/locales/*.json`, as written, and makes a function for each string,
   taking the arguments its English template names; the templates are ICU MessageFormat, formatted
@@ -459,14 +474,15 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
   told to take no new calls, and removed, each with the id and NATS user it must be given; and the
   fleet's health, read again every 10 seconds: the API servers, the voice servers' reports, those
   reporting under an id no one registered, the database's latency charted by percentile and read
-  again every minute, and the memory NATS keeps the streams in.
+  again every minute, and the memory NATS keeps the streams in, which a deployment that predates the
+  figures leaves out.
 - **Jobs** (`admin::jobs`), read again every 5 seconds, and **file transfers** (`admin::transfers`),
   paged by cursor and narrowed to one person by `admin::user_picker`, which searches the user
   directory.
 - **Settings** (`admin::settings`): the deployment's display name and icon (picked and cropped as a
   profile picture is), its Privacy Policy and Terms of Use published or withdrawn, and its policies,
   of which a save sends only what changed. An empty display name or stream size is sent as `null`,
-  which clears it.
+  which clears it; a deployment that predates the stream sizes is offered none.
 - **Registration invites** (`admin::invites`): one made with its uses, expiry, note, and, for a dual
   invite, the community it also joins; its link (`invite_links::registration_path`) shown with a QR
   code once made; and the invites with the first of revoked, used up, expired, or usable that holds

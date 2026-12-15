@@ -13,7 +13,11 @@
 //!   test made here from both schema documents holds every string enum they name to it; only the
 //!   one-valued fields telling an untagged enum's variants apart stay closed;
 //! - every field of a `PATCH` body that `null` clears is an `Option<Option<T>>`, as
-//!   `message_gen`'s update requests are, so a patch can say "unchanged", "set", and "cleared".
+//!   `message_gen`'s update requests are, so a patch can say "unchanged", "set", and "cleared";
+//! - every property a schema requires that the oldest deployment the client reads does not send
+//!   (`baseline.json`, written by `baseline.py`) may be absent: `None` when it is, so a read from
+//!   an older deployment never fails for want of it and the code reading it says what its
+//!   absence shows.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -22,6 +26,7 @@ use heck::{ToSnakeCase, ToUpperCamelCase};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use serde_json::Value;
+use syn::ext::IdentExt as _;
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -52,7 +57,21 @@ fn main() {
         }
     }
 
-    let types = generate_types(schemas, &replaced, cleared_fields(&document, &replaced));
+    let baseline_path = manifest.join("baseline.json");
+    println!("cargo::rerun-if-changed={}", baseline_path.display());
+    let baseline: BTreeMap<String, BTreeSet<String>> = serde_json::from_str(
+        &std::fs::read_to_string(&baseline_path)
+            .unwrap_or_else(|e| panic!("{}: {e}", baseline_path.display())),
+    )
+    .expect("baseline.json maps each schema to the properties it requires");
+    let late = late_fields(schemas, &replaced, &baseline);
+
+    let types = generate_types(
+        schemas,
+        &replaced,
+        cleared_fields(&document, &replaced),
+        late,
+    );
     let operations = generate_operations(&document, schemas);
     let events: Value = serde_json::from_str(
         &std::fs::read_to_string(&events_path)
@@ -178,6 +197,7 @@ fn generate_types(
     schemas: &serde_json::Map<String, Value>,
     replaced: &BTreeMap<String, String>,
     cleared: BTreeMap<String, BTreeSet<String>>,
+    late: BTreeMap<String, BTreeSet<String>>,
 ) -> TokenStream {
     let text = serde_json::to_string(schemas)
         .unwrap()
@@ -205,6 +225,13 @@ fn generate_types(
         patches.0.is_empty(),
         "typify wrote no field for these merge patch properties: {:?}",
         patches.0
+    );
+    let mut late = LateFields(late);
+    syn::visit_mut::VisitMut::visit_file_mut(&mut late, &mut file);
+    assert!(
+        late.0.is_empty(),
+        "typify wrote no field for these properties the baseline lacks: {:?}",
+        late.0
     );
     open_string_enums(&mut file);
     quote!(#file)
@@ -426,6 +453,129 @@ impl syn::visit_mut::VisitMut for AbsentLists {
         if optional {
             let ty = &field.ty;
             field.ty = syn::parse_quote!(::std::option::Option<#ty>);
+        }
+    }
+}
+
+/// The properties each schema this crate generates requires beyond those the baseline says the
+/// oldest deployment the client reads sends, by typify's name for the schema and the property's
+/// name on the wire. A schema the baseline does not name is newer than it, and comes only from
+/// deployments that send it whole.
+fn late_fields(
+    schemas: &serde_json::Map<String, Value>,
+    replaced: &BTreeMap<String, String>,
+    baseline: &BTreeMap<String, BTreeSet<String>>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    for name in baseline.keys() {
+        assert!(
+            schemas.contains_key(name),
+            "baseline.json names {name}, which openapi.yaml does not have; if it was renamed, \
+             rename it in baseline.json"
+        );
+    }
+    let mut late = BTreeMap::new();
+    for (name, schema) in schemas {
+        if replaced.contains_key(name) {
+            continue;
+        }
+        let Some(sent) = baseline.get(name) else {
+            continue;
+        };
+        let required: BTreeSet<String> = schema["required"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        if let Some(loosened) = sent.difference(&required).next() {
+            panic!(
+                "openapi.yaml no longer requires {name}.{loosened}, which the baseline says every \
+                 deployment sends: within a version nothing required is taken away \
+                 (spec/federation.md)"
+            );
+        }
+        let fields: BTreeSet<String> = required.difference(sent).cloned().collect();
+        if !fields.is_empty() {
+            late.insert(type_name(name), fields);
+        }
+    }
+    late
+}
+
+/// Lets each property in [`late_fields`] be absent: a field typify writes as `T` becomes an
+/// `Option<T>`, and one it writes as `Option<T>` for a nullable property an
+/// `Option<Option<T>>` read by `aspen_wire::double_option`, whose `Some(None)` is `null`. Each
+/// field it changes is taken from the map, so what is left names a property typify wrote no
+/// field for.
+struct LateFields(BTreeMap<String, BTreeSet<String>>);
+
+impl syn::visit_mut::VisitMut for LateFields {
+    fn visit_item_struct_mut(&mut self, item: &mut syn::ItemStruct) {
+        let name = item.ident.to_string();
+        let Some(properties) = self.0.get_mut(&name) else {
+            return;
+        };
+        for field in &mut item.fields {
+            let Some(ident) = &field.ident else {
+                continue;
+            };
+            let mut wire = ident.unraw().to_string();
+            for attribute in &field.attrs {
+                if attribute.path().is_ident("serde") {
+                    let _ = attribute.parse_nested_meta(|meta| {
+                        if meta.path.is_ident("rename") {
+                            wire = meta.value()?.parse::<syn::LitStr>()?.value();
+                        } else if meta.input.peek(syn::Token![=]) {
+                            meta.value()?.parse::<syn::Expr>()?;
+                        }
+                        Ok(())
+                    });
+                }
+            }
+            if !properties.remove(&wire) {
+                continue;
+            }
+            let nullable = matches!(
+                &field.ty,
+                syn::Type::Path(path) if path.path.segments.last().is_some_and(|last| last.ident == "Option")
+            );
+            field.attrs.retain_mut(|attribute| {
+                if !attribute.path().is_ident("serde") {
+                    return true;
+                }
+                let metas = attribute
+                    .parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                    )
+                    .expect("typify's serde attributes parse");
+                let kept: syn::punctuated::Punctuated<syn::Meta, syn::Token![,]> = metas
+                    .into_iter()
+                    .filter(|meta| !meta.path().is_ident("deserialize_with"))
+                    .collect();
+                *attribute = syn::parse_quote!(#[serde(#kept)]);
+                !kept.is_empty()
+            });
+            let ty = &field.ty;
+            field.ty = syn::parse_quote!(::std::option::Option<#ty>);
+            field.attrs.push(syn::parse_quote!(
+                #[doc = " `None` from a deployment older than it (`baseline.json`)."]
+            ));
+            field.attrs.push(if nullable {
+                syn::parse_quote!(#[serde(
+                    default,
+                    deserialize_with = "::aspen_wire::double_option",
+                    skip_serializing_if = "::std::option::Option::is_none"
+                )])
+            } else {
+                syn::parse_quote!(#[serde(
+                    default,
+                    skip_serializing_if = "::std::option::Option::is_none"
+                )])
+            });
+        }
+        if properties.is_empty() {
+            self.0.remove(&name);
         }
     }
 }
