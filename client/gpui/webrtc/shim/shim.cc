@@ -1,0 +1,966 @@
+// The shim's implementation over WebRTC's native API (`shim.h` says what crosses and how).
+
+#include "shim.h"
+
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "api/audio/audio_device.h"
+#include "api/audio/builtin_audio_processing_builder.h"
+#include "api/audio/create_audio_device_module.h"
+#include "api/audio_codecs/builtin_audio_decoder_factory.h"
+#include "api/audio_codecs/builtin_audio_encoder_factory.h"
+#include "api/create_modular_peer_connection_factory.h"
+#include "api/enable_media.h"
+#include "api/environment/environment.h"
+#include "api/environment/environment_factory.h"
+#include "api/jsep.h"
+#include "api/media_stream_interface.h"
+#include "api/peer_connection_interface.h"
+#include "api/priority.h"
+#include "api/rtc_error.h"
+#include "api/rtp_parameters.h"
+#include "api/rtp_transceiver_interface.h"
+#include "api/scoped_refptr.h"
+#include "api/set_local_description_observer_interface.h"
+#include "api/set_remote_description_observer_interface.h"
+#include "api/stats/rtc_stats_collector_callback.h"
+#include "api/stats/rtc_stats_report.h"
+#include "api/video_codecs/video_decoder_factory_template.h"
+#include "api/video_codecs/video_decoder_factory_template_dav1d_adapter.h"
+#include "api/video_codecs/video_decoder_factory_template_libvpx_vp8_adapter.h"
+#include "api/video_codecs/video_decoder_factory_template_libvpx_vp9_adapter.h"
+#include "api/video_codecs/video_encoder_factory_template.h"
+#include "api/video_codecs/video_encoder_factory_template_libaom_av1_adapter.h"
+#include "api/video_codecs/video_encoder_factory_template_libvpx_vp8_adapter.h"
+#include "api/video_codecs/video_encoder_factory_template_libvpx_vp9_adapter.h"
+#include "modules/audio_device/include/test_audio_device.h"
+#include "rtc_base/logging.h"
+#include "rtc_base/ssl_adapter.h"
+#include "rtc_base/thread.h"
+
+namespace {
+
+std::string text(AwrStr s) {
+  return s.len == 0 ? std::string() : std::string(s.ptr, s.len);
+}
+
+void set(void* out, const std::string& value) {
+  awr_string_set(out, value.data(), value.size());
+}
+
+void fail(void* error, const webrtc::RTCError& e) {
+  std::string message = e.message();
+  if (message.empty()) {
+    message = webrtc::ToString(e.type());
+  }
+  set(error, message);
+}
+
+void complete(void* completion, bool ok, const std::string& value) {
+  awr_complete(completion, ok ? 1 : 0, value.data(), value.size());
+}
+
+// A tone of `hz` at a quarter of full scale, as a microphone, for checks: what arrives at the
+// other side is then known.
+class ToneCapturer : public webrtc::TestAudioDeviceModule::Capturer {
+ public:
+  explicit ToneCapturer(double hz) : hz_(hz) {}
+  int SamplingFrequency() const override { return kRate; }
+  int NumChannels() const override { return 1; }
+  bool Capture(webrtc::BufferT<int16_t>* buffer) override {
+    const size_t samples = webrtc::TestAudioDeviceModule::SamplesPerFrame(kRate);
+    buffer->SetData(samples, [&](std::span<int16_t> data) {
+      for (int16_t& sample : data) {
+        sample = static_cast<int16_t>(8192.0 * std::sin(phase_));
+        phase_ += 2.0 * M_PI * hz_ / kRate;
+        if (phase_ > 2.0 * M_PI) {
+          phase_ -= 2.0 * M_PI;
+        }
+      }
+      return samples;
+    });
+    return true;
+  }
+
+ private:
+  static constexpr int kRate = 48000;
+  const double hz_;
+  double phase_ = 0;
+};
+
+// Measures what a tone factory would have played, a tenth of a second at a time.
+class LevelRenderer : public webrtc::TestAudioDeviceModule::Renderer {
+ public:
+  explicit LevelRenderer(void* played) : played_(played) {}
+  int SamplingFrequency() const override { return kRate; }
+  int NumChannels() const override { return 1; }
+  bool Render(std::span<const int16_t> data) override {
+    for (int16_t sample : data) {
+      const double x = sample / 32768.0;
+      sum_ += x * x;
+    }
+    counted_ += data.size();
+    if (counted_ >= kRate / 10) {
+      if (played_ != nullptr) {
+        awr_played(played_, std::sqrt(sum_ / counted_));
+      }
+      sum_ = 0;
+      counted_ = 0;
+    }
+    return true;
+  }
+
+ private:
+  static constexpr int kRate = 48000;
+  void* const played_;
+  double sum_ = 0;
+  size_t counted_ = 0;
+};
+
+webrtc::RtpTransceiverDirection direction_of(int32_t direction) {
+  switch (direction) {
+    case 0:
+      return webrtc::RtpTransceiverDirection::kSendRecv;
+    case 1:
+      return webrtc::RtpTransceiverDirection::kSendOnly;
+    case 2:
+      return webrtc::RtpTransceiverDirection::kRecvOnly;
+    default:
+      return webrtc::RtpTransceiverDirection::kInactive;
+  }
+}
+
+std::optional<webrtc::SdpType> sdp_type_of(int32_t kind) {
+  switch (kind) {
+    case 0:
+      return webrtc::SdpType::kOffer;
+    case 1:
+      return webrtc::SdpType::kAnswer;
+    case 2:
+      return webrtc::SdpType::kRollback;
+    case 3:
+      return webrtc::SdpType::kPrAnswer;
+    default:
+      return std::nullopt;
+  }
+}
+
+int32_t kind_of(webrtc::SdpType type) {
+  switch (type) {
+    case webrtc::SdpType::kOffer:
+      return 0;
+    case webrtc::SdpType::kAnswer:
+      return 1;
+    case webrtc::SdpType::kRollback:
+      return 2;
+    case webrtc::SdpType::kPrAnswer:
+      return 3;
+  }
+  return -1;
+}
+
+int32_t priority_number(webrtc::Priority priority) {
+  switch (priority) {
+    case webrtc::Priority::kVeryLow:
+      return 0;
+    case webrtc::Priority::kLow:
+      return 1;
+    case webrtc::Priority::kMedium:
+      return 2;
+    case webrtc::Priority::kHigh:
+      return 3;
+  }
+  return 1;
+}
+
+webrtc::Priority priority_of(int32_t number) {
+  switch (number) {
+    case 0:
+      return webrtc::Priority::kVeryLow;
+    case 2:
+      return webrtc::Priority::kMedium;
+    case 3:
+      return webrtc::Priority::kHigh;
+    default:
+      return webrtc::Priority::kLow;
+  }
+}
+
+// Writes what the caller set of `from` into `to`, leaving the rest as it was.
+void apply(const AwrEncoding& from, webrtc::RtpEncodingParameters& to) {
+  if (from.rid.len > 0) {
+    to.rid = text(from.rid);
+  }
+  if (from.active >= 0) {
+    to.active = from.active != 0;
+  }
+  if (from.max_bitrate >= 0) {
+    to.max_bitrate_bps = static_cast<int>(from.max_bitrate);
+  }
+  if (from.max_framerate >= 0) {
+    to.max_framerate = from.max_framerate;
+  }
+  if (from.scale_resolution_down_by >= 0) {
+    to.scale_resolution_down_by = from.scale_resolution_down_by;
+  }
+  if (from.network_priority >= 0) {
+    to.network_priority = priority_of(from.network_priority);
+  }
+  if (from.bitrate_priority >= 0) {
+    to.bitrate_priority = from.bitrate_priority;
+  }
+}
+
+void tell(void* out, const webrtc::RtpEncodingParameters& encoding) {
+  AwrEncoding e;
+  e.rid = AwrStr{encoding.rid.data(), encoding.rid.size()};
+  e.active = encoding.active ? 1 : 0;
+  e.max_bitrate = encoding.max_bitrate_bps ? *encoding.max_bitrate_bps : -1;
+  e.max_framerate = encoding.max_framerate ? *encoding.max_framerate : -1;
+  e.scale_resolution_down_by =
+      encoding.scale_resolution_down_by ? *encoding.scale_resolution_down_by : -1;
+  e.network_priority = priority_number(encoding.network_priority);
+  e.bitrate_priority = encoding.bitrate_priority;
+  awr_encoding(out, &e);
+}
+
+webrtc::PeerConnectionInterface::IceServers servers_of(const AwrIceServer* servers,
+                                                       size_t count) {
+  webrtc::PeerConnectionInterface::IceServers made;
+  for (size_t i = 0; i < count; ++i) {
+    webrtc::PeerConnectionInterface::IceServer server;
+    for (size_t u = 0; u < servers[i].url_count; ++u) {
+      server.urls.push_back(text(servers[i].urls[u]));
+    }
+    server.username = text(servers[i].username);
+    server.password = text(servers[i].credential);
+    made.push_back(std::move(server));
+  }
+  return made;
+}
+
+class Observer;
+
+// WebRTC's warnings and errors, handed to Rust's `log` (`awr_log`); nothing reaches stderr.
+class ToRust : public webrtc::LogSink {
+ public:
+  void OnLogMessage(const std::string& message) override {
+    awr_log(webrtc::LS_WARNING, message.data(), message.size());
+  }
+  void OnLogMessage(absl::string_view message, webrtc::LoggingSeverity severity) override {
+    awr_log(severity, message.data(), message.size());
+  }
+  void OnLogMessage(const std::string& message, webrtc::LoggingSeverity severity) override {
+    awr_log(severity, message.data(), message.size());
+  }
+};
+
+}  // namespace
+
+struct AwrTrack {
+  webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> track;
+};
+
+struct AwrFactory {
+  std::unique_ptr<webrtc::Thread> network;
+  std::unique_ptr<webrtc::Thread> signaling;
+  webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm;
+  webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> factory;
+};
+
+struct AwrDc;
+
+namespace {
+
+class ChannelObserver : public webrtc::DataChannelObserver {
+ public:
+  ChannelObserver(webrtc::DataChannelInterface* channel, void* events)
+      : channel_(channel), events_(events) {}
+  void OnStateChange() override {
+    awr_dc_state_changed(events_, static_cast<int32_t>(channel_->state()));
+  }
+  void OnMessage(const webrtc::DataBuffer& buffer) override {
+    awr_dc_message(events_, buffer.binary ? 1 : 0, buffer.data.data(), buffer.data.size());
+  }
+  void OnBufferedAmountChange(uint64_t sent) override {
+    const uint64_t now = channel_->buffered_amount();
+    const uint64_t before = now + sent;
+    const uint64_t threshold = threshold_.load();
+    if (before > threshold && now <= threshold) {
+      awr_dc_low(events_);
+    }
+  }
+  void set_threshold(uint64_t bytes) { threshold_.store(bytes); }
+
+ private:
+  webrtc::DataChannelInterface* const channel_;
+  void* const events_;
+  std::atomic<uint64_t> threshold_{0};
+};
+
+}  // namespace
+
+struct AwrDc {
+  webrtc::scoped_refptr<webrtc::DataChannelInterface> channel;
+  std::unique_ptr<ChannelObserver> observer;
+  uint64_t threshold = 0;
+};
+
+namespace {
+
+class Observer : public webrtc::PeerConnectionObserver {
+ public:
+  explicit Observer(void* events) : events_(events) {}
+  void OnSignalingChange(webrtc::PeerConnectionInterface::SignalingState) override {}
+  void OnDataChannel(webrtc::scoped_refptr<webrtc::DataChannelInterface> channel) override {
+    auto* dc = new AwrDc{std::move(channel), nullptr, 0};
+    awr_pc_data_channel(events_, dc);
+  }
+  void OnIceGatheringChange(webrtc::PeerConnectionInterface::IceGatheringState) override {}
+  void OnIceCandidate(const webrtc::IceCandidate* candidate) override {
+    const std::string mid = candidate->sdp_mid();
+    const std::string sdp = candidate->ToString();
+    const std::string ufrag = candidate->candidate().username();
+    awr_pc_candidate(events_, mid.data(), mid.size(), candidate->sdp_mline_index(), sdp.data(),
+                     sdp.size(), ufrag.data(), ufrag.size());
+  }
+  void OnConnectionChange(webrtc::PeerConnectionInterface::PeerConnectionState state) override {
+    awr_pc_state(events_, static_cast<int32_t>(state));
+  }
+
+ private:
+  void* const events_;
+};
+
+class Described : public webrtc::CreateSessionDescriptionObserver {
+ public:
+  explicit Described(void* completion) : completion_(completion) {}
+  void OnSuccess(webrtc::SessionDescriptionInterface* desc) override {
+    std::unique_ptr<webrtc::SessionDescriptionInterface> owned(desc);
+    std::string sdp;
+    owned->ToString(&sdp);
+    complete(completion_, true, sdp);
+  }
+  void OnFailure(webrtc::RTCError error) override {
+    complete(completion_, false, error.message());
+  }
+
+ private:
+  void* const completion_;
+};
+
+class LocalSet : public webrtc::SetLocalDescriptionObserverInterface {
+ public:
+  explicit LocalSet(void* completion) : completion_(completion) {}
+  void OnSetLocalDescriptionComplete(webrtc::RTCError error) override {
+    complete(completion_, error.ok(), error.message());
+  }
+
+ private:
+  void* const completion_;
+};
+
+class RemoteSet : public webrtc::SetRemoteDescriptionObserverInterface {
+ public:
+  explicit RemoteSet(void* completion) : completion_(completion) {}
+  void OnSetRemoteDescriptionComplete(webrtc::RTCError error) override {
+    complete(completion_, error.ok(), error.message());
+  }
+
+ private:
+  void* const completion_;
+};
+
+class StatsDelivered : public webrtc::RTCStatsCollectorCallback {
+ public:
+  explicit StatsDelivered(void* completion) : completion_(completion) {}
+  void OnStatsDelivered(
+      const webrtc::scoped_refptr<const webrtc::RTCStatsReport>& report) override {
+    complete(completion_, true, report->ToJson());
+  }
+
+ private:
+  void* const completion_;
+};
+
+}  // namespace
+
+struct AwrPc {
+  std::unique_ptr<Observer> observer;
+  webrtc::scoped_refptr<webrtc::PeerConnectionInterface> pc;
+  // The transceivers by number, in the order first seen: a transceiver keeps its proxy for the
+  // connection's life, so the pointer tells it apart.
+  std::mutex lock;
+  std::vector<webrtc::scoped_refptr<webrtc::RtpTransceiverInterface>> transceivers;
+  // The parameters last read of each sender, which `SetParameters` must be given back.
+  std::vector<std::optional<webrtc::RtpParameters>> parameters;
+
+  uint32_t number(const webrtc::scoped_refptr<webrtc::RtpTransceiverInterface>& transceiver) {
+    for (size_t i = 0; i < transceivers.size(); ++i) {
+      if (transceivers[i].get() == transceiver.get()) {
+        return static_cast<uint32_t>(i);
+      }
+    }
+    transceivers.push_back(transceiver);
+    parameters.emplace_back();
+    return static_cast<uint32_t>(transceivers.size() - 1);
+  }
+
+  webrtc::scoped_refptr<webrtc::RtpTransceiverInterface> at(uint32_t number) {
+    std::lock_guard<std::mutex> held(lock);
+    if (number >= transceivers.size()) {
+      return nullptr;
+    }
+    return transceivers[number];
+  }
+};
+
+namespace {
+std::unique_ptr<webrtc::SessionDescriptionInterface> description_of(int32_t kind,
+                                                                    AwrStr sdp,
+                                                                    std::string* error) {
+  auto type = sdp_type_of(kind);
+  if (!type) {
+    *error = "no such description kind";
+    return nullptr;
+  }
+  if (*type == webrtc::SdpType::kRollback) {
+    return webrtc::CreateRollbackSessionDescription();
+  }
+  webrtc::SdpParseError parse;
+  auto made = webrtc::CreateSessionDescription(*type, text(sdp), &parse);
+  if (made == nullptr) {
+    *error = "the description could not be read: " + parse.description + " (" + parse.line + ")";
+  }
+  return made;
+}
+}  // namespace
+
+extern "C" {
+
+AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played) {
+  static std::once_flag initialized;
+  std::call_once(initialized, [] {
+    webrtc::LoggingConfig logging;
+    logging.set_min_severity(webrtc::LS_WARNING);
+    logging.set_debug_severity(webrtc::LS_NONE);
+    logging.set_log_to_stderr(false);
+    logging.AddSink(std::make_unique<ToRust>());
+    webrtc::InitializeLogging(std::move(logging));
+    webrtc::InitializeSSL();
+  });
+  auto made = std::make_unique<AwrFactory>();
+  made->network = webrtc::Thread::CreateWithSocketServer();
+  made->network->SetName("aspen-webrtc-network", nullptr);
+  made->signaling = webrtc::Thread::Create();
+  made->signaling->SetName("aspen-webrtc-signaling", nullptr);
+  if (!made->network->Start() || !made->signaling->Start()) {
+    return nullptr;
+  }
+  webrtc::Environment env = webrtc::CreateEnvironment();
+  // The audio device module is made on the thread that drives it, the worker's, which is the
+  // network thread.
+  made->adm = made->network->BlockingCall([&]() -> webrtc::scoped_refptr<webrtc::AudioDeviceModule> {
+    if (audio == AWR_AUDIO_TONE) {
+      return webrtc::TestAudioDeviceModule::Create(
+          env, std::make_unique<ToneCapturer>(tone_hz), std::make_unique<LevelRenderer>(played));
+    }
+    return webrtc::CreateAudioDeviceModule(env, webrtc::AudioDeviceModule::kPlatformDefaultAudio);
+  });
+  if (made->adm == nullptr) {
+    return nullptr;
+  }
+  webrtc::PeerConnectionFactoryDependencies deps;
+  deps.network_thread = made->network.get();
+  deps.signaling_thread = made->signaling.get();
+  deps.env = env;
+  deps.adm = made->adm;
+  deps.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
+  deps.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
+  deps.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
+  deps.video_encoder_factory = std::make_unique<webrtc::VideoEncoderFactoryTemplate<
+      webrtc::LibvpxVp8EncoderTemplateAdapter, webrtc::LibvpxVp9EncoderTemplateAdapter,
+      webrtc::LibaomAv1EncoderTemplateAdapter>>();
+  deps.video_decoder_factory = std::make_unique<webrtc::VideoDecoderFactoryTemplate<
+      webrtc::LibvpxVp8DecoderTemplateAdapter, webrtc::LibvpxVp9DecoderTemplateAdapter,
+      webrtc::Dav1dDecoderTemplateAdapter>>();
+  webrtc::EnableMedia(deps);
+  made->factory = webrtc::CreateModularPeerConnectionFactory(std::move(deps));
+  if (made->factory == nullptr) {
+    return nullptr;
+  }
+  return made.release();
+}
+
+void awr_factory_destroy(AwrFactory* factory) {
+  if (factory == nullptr) {
+    return;
+  }
+  factory->factory = nullptr;
+  // The module is released on its own thread, as it was made.
+  factory->network->BlockingCall([&] { factory->adm = nullptr; });
+  delete factory;
+}
+
+AwrTrack* awr_factory_microphone(AwrFactory* factory, AwrStr id) {
+  webrtc::AudioOptions options;
+  options.echo_cancellation = true;
+  options.auto_gain_control = true;
+  options.noise_suppression = true;
+  options.highpass_filter = true;
+  auto source = factory->factory->CreateAudioSource(options);
+  auto track = factory->factory->CreateAudioTrack(text(id), source.get());
+  if (track == nullptr) {
+    return nullptr;
+  }
+  return new AwrTrack{track};
+}
+
+int32_t awr_factory_devices(AwrFactory* factory, int32_t recording, void* out) {
+  return factory->network->BlockingCall([&]() -> int32_t {
+    auto* adm = factory->adm.get();
+    const int16_t count = recording ? adm->RecordingDevices() : adm->PlayoutDevices();
+    if (count < 0) {
+      return 0;
+    }
+    for (int16_t i = 0; i < count; ++i) {
+      char name[webrtc::kAdmMaxDeviceNameSize] = {};
+      char guid[webrtc::kAdmMaxGuidSize] = {};
+      const int32_t read = recording ? adm->RecordingDeviceName(i, name, guid)
+                                     : adm->PlayoutDeviceName(i, name, guid);
+      if (read != 0) {
+        continue;
+      }
+      awr_device(out, i, name, strnlen(name, sizeof(name)), guid, strnlen(guid, sizeof(guid)));
+    }
+    return 1;
+  });
+}
+
+int32_t awr_factory_use_device(AwrFactory* factory, int32_t recording, int32_t index) {
+  return factory->network->BlockingCall([&]() -> int32_t {
+    auto* adm = factory->adm.get();
+    const uint16_t device = index < 0 ? 0 : static_cast<uint16_t>(index);
+    if (recording) {
+      const bool running = adm->Recording();
+      if (running) {
+        adm->StopRecording();
+      }
+      const bool set = adm->SetRecordingDevice(device) == 0;
+      if (running) {
+        adm->InitRecording();
+        adm->StartRecording();
+      }
+      return set ? 1 : 0;
+    }
+    const bool running = adm->Playing();
+    if (running) {
+      adm->StopPlayout();
+    }
+    const bool set = adm->SetPlayoutDevice(device) == 0;
+    if (running) {
+      adm->InitPlayout();
+      adm->StartPlayout();
+    }
+    return set ? 1 : 0;
+  });
+}
+
+AwrPc* awr_pc_create(AwrFactory* factory,
+                     const AwrIceServer* servers,
+                     size_t server_count,
+                     int32_t relay_only,
+                     void* events,
+                     void* error) {
+  webrtc::PeerConnectionInterface::RTCConfiguration config;
+  config.sdp_semantics = webrtc::SdpSemantics::kUnifiedPlan;
+  config.bundle_policy = webrtc::PeerConnectionInterface::kBundlePolicyMaxBundle;
+  config.rtcp_mux_policy = webrtc::PeerConnectionInterface::kRtcpMuxPolicyRequire;
+  config.type = relay_only ? webrtc::PeerConnectionInterface::kRelay
+                           : webrtc::PeerConnectionInterface::kAll;
+  config.servers = servers_of(servers, server_count);
+  auto made = std::make_unique<AwrPc>();
+  made->observer = std::make_unique<Observer>(events);
+  webrtc::PeerConnectionDependencies deps(made->observer.get());
+  auto pc = factory->factory->CreatePeerConnectionOrError(config, std::move(deps));
+  if (!pc.ok()) {
+    fail(error, pc.error());
+    return nullptr;
+  }
+  made->pc = pc.MoveValue();
+  return made.release();
+}
+
+void awr_pc_destroy(AwrPc* pc) {
+  if (pc == nullptr) {
+    return;
+  }
+  pc->pc->Close();
+  {
+    std::lock_guard<std::mutex> held(pc->lock);
+    pc->transceivers.clear();
+  }
+  pc->pc = nullptr;
+  delete pc;
+}
+
+void awr_pc_create_offer(AwrPc* pc, int32_t ice_restart, void* completion) {
+  webrtc::PeerConnectionInterface::RTCOfferAnswerOptions options;
+  options.ice_restart = ice_restart != 0;
+  pc->pc->CreateOffer(webrtc::make_ref_counted<Described>(completion).get(), options);
+}
+
+void awr_pc_create_answer(AwrPc* pc, void* completion) {
+  pc->pc->CreateAnswer(webrtc::make_ref_counted<Described>(completion).get(),
+                       webrtc::PeerConnectionInterface::RTCOfferAnswerOptions());
+}
+
+
+void awr_pc_set_local_description(AwrPc* pc, int32_t kind, AwrStr sdp, void* completion) {
+  std::string error;
+  auto description = description_of(kind, sdp, &error);
+  if (description == nullptr) {
+    complete(completion, false, error);
+    return;
+  }
+  pc->pc->SetLocalDescription(std::move(description),
+                              webrtc::make_ref_counted<LocalSet>(completion));
+}
+
+void awr_pc_set_remote_description(AwrPc* pc, int32_t kind, AwrStr sdp, void* completion) {
+  std::string error;
+  auto description = description_of(kind, sdp, &error);
+  if (description == nullptr) {
+    complete(completion, false, error);
+    return;
+  }
+  pc->pc->SetRemoteDescription(std::move(description),
+                               webrtc::make_ref_counted<RemoteSet>(completion));
+}
+
+void awr_pc_add_ice_candidate(AwrPc* pc,
+                              AwrStr mid,
+                              int32_t mline_index,
+                              AwrStr candidate,
+                              void* completion) {
+  webrtc::SdpParseError parse;
+  auto made = webrtc::IceCandidate::Create(text(mid), mline_index, text(candidate), &parse);
+  if (made == nullptr) {
+    complete(completion, false, "the candidate could not be read: " + parse.description);
+    return;
+  }
+  pc->pc->AddIceCandidate(std::move(made), std::function<void(webrtc::RTCError)>(
+                                               [completion](webrtc::RTCError error) {
+                                                 complete(completion, error.ok(), error.message());
+                                               }));
+}
+
+void awr_pc_stats(AwrPc* pc, int32_t of, uint32_t transceiver, void* completion) {
+  auto callback = webrtc::make_ref_counted<StatsDelivered>(completion);
+  if (of == 0) {
+    pc->pc->GetStats(callback.get());
+    return;
+  }
+  auto found = pc->at(transceiver);
+  if (found == nullptr) {
+    complete(completion, false, "no such transceiver");
+    return;
+  }
+  if (of == 1) {
+    pc->pc->GetStats(found->sender(), callback);
+  } else {
+    pc->pc->GetStats(found->receiver(), callback);
+  }
+}
+
+int32_t awr_pc_local_description(AwrPc* pc, void* sdp) {
+  const webrtc::SessionDescriptionInterface* local = pc->pc->local_description();
+  if (local == nullptr) {
+    return -1;
+  }
+  std::string written;
+  local->ToString(&written);
+  set(sdp, written);
+  return kind_of(local->GetType());
+}
+
+int32_t awr_pc_signaling_state(AwrPc* pc) {
+  return static_cast<int32_t>(pc->pc->signaling_state());
+}
+
+int32_t awr_pc_connection_state(AwrPc* pc) {
+  return static_cast<int32_t>(pc->pc->peer_connection_state());
+}
+
+int64_t awr_pc_add_transceiver(AwrPc* pc,
+                               int32_t kind,
+                               AwrTrack* track,
+                               int32_t direction,
+                               AwrStr stream_id,
+                               const AwrEncoding* encodings,
+                               size_t encoding_count,
+                               void* error) {
+  webrtc::RtpTransceiverInit init;
+  init.direction = direction_of(direction);
+  if (stream_id.len > 0) {
+    init.stream_ids.push_back(text(stream_id));
+  }
+  for (size_t i = 0; i < encoding_count; ++i) {
+    webrtc::RtpEncodingParameters encoding;
+    apply(encodings[i], encoding);
+    init.send_encodings.push_back(std::move(encoding));
+  }
+  auto made = track != nullptr
+                  ? pc->pc->AddTransceiver(track->track, init)
+                  : pc->pc->AddTransceiver(
+                        kind == 0 ? webrtc::MediaType::AUDIO : webrtc::MediaType::VIDEO, init);
+  if (!made.ok()) {
+    fail(error, made.error());
+    return -1;
+  }
+  std::lock_guard<std::mutex> held(pc->lock);
+  return pc->number(made.value());
+}
+
+int32_t awr_pc_transceiver_mid(AwrPc* pc, uint32_t transceiver, void* mid) {
+  auto found = pc->at(transceiver);
+  if (found == nullptr) {
+    return 0;
+  }
+  auto read = found->mid();
+  if (!read || read->empty()) {
+    return 0;
+  }
+  set(mid, *read);
+  return 1;
+}
+
+int64_t awr_pc_transceiver_by_mid(AwrPc* pc, AwrStr mid) {
+  const std::string wanted = text(mid);
+  for (const auto& transceiver : pc->pc->GetTransceivers()) {
+    auto read = transceiver->mid();
+    if (read && *read == wanted) {
+      std::lock_guard<std::mutex> held(pc->lock);
+      return pc->number(transceiver);
+    }
+  }
+  return -1;
+}
+
+int32_t awr_pc_set_direction(AwrPc* pc, uint32_t transceiver, int32_t direction, void* error) {
+  auto found = pc->at(transceiver);
+  if (found == nullptr) {
+    set(error, "no such transceiver");
+    return 0;
+  }
+  auto result = found->SetDirectionWithError(direction_of(direction));
+  if (!result.ok()) {
+    fail(error, result);
+    return 0;
+  }
+  return 1;
+}
+
+int32_t awr_pc_stop_transceiver(AwrPc* pc, uint32_t transceiver, void* error) {
+  auto found = pc->at(transceiver);
+  if (found == nullptr) {
+    set(error, "no such transceiver");
+    return 0;
+  }
+  auto result = found->StopStandard();
+  if (!result.ok()) {
+    fail(error, result);
+    return 0;
+  }
+  return 1;
+}
+
+int32_t awr_pc_remove_track(AwrPc* pc, uint32_t transceiver, void* error) {
+  auto found = pc->at(transceiver);
+  if (found == nullptr) {
+    set(error, "no such transceiver");
+    return 0;
+  }
+  auto result = pc->pc->RemoveTrackOrError(found->sender());
+  if (!result.ok()) {
+    fail(error, result);
+    return 0;
+  }
+  return 1;
+}
+
+int32_t awr_pc_replace_track(AwrPc* pc, uint32_t transceiver, AwrTrack* track, void* error) {
+  auto found = pc->at(transceiver);
+  if (found == nullptr) {
+    set(error, "no such transceiver");
+    return 0;
+  }
+  if (!found->sender()->SetTrack(track != nullptr ? track->track.get() : nullptr)) {
+    set(error, "the sender's track could not be replaced");
+    return 0;
+  }
+  return 1;
+}
+
+int32_t awr_pc_sender_parameters(AwrPc* pc, uint32_t transceiver, void* out, void* error) {
+  auto found = pc->at(transceiver);
+  if (found == nullptr) {
+    set(error, "no such transceiver");
+    return 0;
+  }
+  webrtc::RtpParameters read = found->sender()->GetParameters();
+  for (const auto& encoding : read.encodings) {
+    tell(out, encoding);
+  }
+  std::lock_guard<std::mutex> held(pc->lock);
+  pc->parameters[transceiver] = std::move(read);
+  return 1;
+}
+
+int32_t awr_pc_set_sender_parameters(AwrPc* pc,
+                                     uint32_t transceiver,
+                                     const AwrEncoding* encodings,
+                                     size_t encoding_count,
+                                     void* error) {
+  auto found = pc->at(transceiver);
+  if (found == nullptr) {
+    set(error, "no such transceiver");
+    return 0;
+  }
+  std::optional<webrtc::RtpParameters> kept;
+  {
+    std::lock_guard<std::mutex> held(pc->lock);
+    kept = std::move(pc->parameters[transceiver]);
+    pc->parameters[transceiver].reset();
+  }
+  webrtc::RtpParameters written = kept ? std::move(*kept) : found->sender()->GetParameters();
+  for (size_t i = 0; i < encoding_count && i < written.encodings.size(); ++i) {
+    apply(encodings[i], written.encodings[i]);
+  }
+  auto result = found->sender()->SetParameters(written);
+  if (!result.ok()) {
+    fail(error, result);
+    return 0;
+  }
+  return 1;
+}
+
+AwrTrack* awr_pc_receiver_track(AwrPc* pc, uint32_t transceiver) {
+  auto found = pc->at(transceiver);
+  if (found == nullptr) {
+    return nullptr;
+  }
+  auto track = found->receiver()->track();
+  if (track == nullptr) {
+    return nullptr;
+  }
+  return new AwrTrack{track};
+}
+
+int32_t awr_pc_set_receiver_volume(AwrPc* pc, uint32_t transceiver, double volume, void* error) {
+  auto found = pc->at(transceiver);
+  if (found == nullptr) {
+    set(error, "no such transceiver");
+    return 0;
+  }
+  auto track = found->receiver()->track();
+  if (track == nullptr || track->kind() != webrtc::MediaStreamTrackInterface::kAudioKind) {
+    set(error, "the transceiver receives no audio");
+    return 0;
+  }
+  auto* audio = static_cast<webrtc::AudioTrackInterface*>(track.get());
+  audio->GetSource()->SetVolume(volume);
+  return 1;
+}
+
+int32_t awr_pc_set_configuration(AwrPc* pc,
+                                 const AwrIceServer* servers,
+                                 size_t server_count,
+                                 int32_t relay_only,
+                                 void* error) {
+  auto config = pc->pc->GetConfiguration();
+  config.servers = servers_of(servers, server_count);
+  config.type = relay_only ? webrtc::PeerConnectionInterface::kRelay
+                           : webrtc::PeerConnectionInterface::kAll;
+  auto result = pc->pc->SetConfiguration(config);
+  if (!result.ok()) {
+    fail(error, result);
+    return 0;
+  }
+  return 1;
+}
+
+AwrDc* awr_pc_create_data_channel(AwrPc* pc, AwrStr label, void* events, void* error) {
+  webrtc::DataChannelInit init;
+  init.ordered = true;
+  auto made = pc->pc->CreateDataChannelOrError(text(label), &init);
+  if (!made.ok()) {
+    fail(error, made.error());
+    return nullptr;
+  }
+  auto* dc = new AwrDc{made.MoveValue(), nullptr, 0};
+  awr_dc_observe(dc, events);
+  return dc;
+}
+
+void awr_dc_observe(AwrDc* dc, void* events) {
+  dc->observer = std::make_unique<ChannelObserver>(dc->channel.get(), events);
+  dc->observer->set_threshold(dc->threshold);
+  dc->channel->RegisterObserver(dc->observer.get());
+}
+
+int32_t awr_dc_send(AwrDc* dc, int32_t binary, const uint8_t* data, size_t len) {
+  if (dc->channel->state() != webrtc::DataChannelInterface::kOpen) {
+    return 0;
+  }
+  webrtc::CopyOnWriteBuffer buffer(data, len);
+  return dc->channel->Send(webrtc::DataBuffer(buffer, binary != 0)) ? 1 : 0;
+}
+
+uint64_t awr_dc_buffered_amount(AwrDc* dc) {
+  return dc->channel->buffered_amount();
+}
+
+void awr_dc_set_low_threshold(AwrDc* dc, uint64_t bytes) {
+  dc->threshold = bytes;
+  if (dc->observer) {
+    dc->observer->set_threshold(bytes);
+  }
+}
+
+int32_t awr_dc_state(AwrDc* dc) {
+  return static_cast<int32_t>(dc->channel->state());
+}
+
+void awr_dc_close(AwrDc* dc) {
+  dc->channel->Close();
+}
+
+void awr_dc_destroy(AwrDc* dc) {
+  if (dc == nullptr) {
+    return;
+  }
+  if (dc->observer) {
+    dc->channel->UnregisterObserver();
+  }
+  delete dc;
+}
+
+void awr_track_id(AwrTrack* track, void* id) {
+  set(id, track->track->id());
+}
+
+void awr_track_destroy(AwrTrack* track) {
+  delete track;
+}
+
+}  // extern "C"

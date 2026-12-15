@@ -209,6 +209,8 @@ flowchart TB
     gpui_markup["aspen_client_markup<br/>client/gpui/markup: a message's Markdown"]
     gpui_api["aspen_client_api<br/>client/gpui/api: generated<br/>from openapi.yaml"]
     gpui_kit[/"gpui-kit (crates.io)<br/>GPUI 0.3.0's controls"/]
+    gpui_webrtc["aspen_client_webrtc<br/>client/gpui/webrtc: the call engine's<br/>WebRTC, through a C shim"]
+    libwebrtc[/"libwebrtc<br/>Google's, built from source by<br/>scripts/webrtc_build.py"/]
 
     subgraph gpui_browser["Pages inside the app: players, plugins' views"]
         gpui_helper["aspen-browser<br/>client/gpui/browser: the helper<br/>process, CEF off screen"]
@@ -229,6 +231,7 @@ flowchart TB
         gpui_wire["aspen_wire<br/>records, requests, events, ids"]
         gpui_locale["aspen_locale<br/>pseudo-locales"]
         gpui_limits["aspen_limits<br/>the device puzzle"]
+        gpui_voice_client["voice_client<br/>the call engine"]
     end
 
     gpui_desktop & gpui_web --> gpui_app & gpui_io & gpui_kit
@@ -239,6 +242,8 @@ flowchart TB
     gpui_io --> gpui_core
     gpui_core --> gpui_api & gpui_wire & gpui_locale & gpui_limits
     gpui_api --> gpui_wire
+    gpui_webrtc --> gpui_voice_client & libwebrtc
+    gpui_voice_client --> gpui_wire
     gpui_markup --> fork_markdown
     gpui_kit -- "through gpui_platform's<br/>Linux and web backends" --> fork_renderer
     gpui_android --> gpui_app & gpui_io & gpui_kit & fork_platform_android
