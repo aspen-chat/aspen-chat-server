@@ -20,7 +20,8 @@ use gpui_kit::*;
 pub enum AvatarSize {
     /// The pictures on a closed folder of the rail.
     Xs,
-    /// The author of a message shown inside another.
+    /// The author of a message shown inside another, and someone in a call under its voice
+    /// channel.
     Sm,
     /// A person beside their DM in the list.
     Md,

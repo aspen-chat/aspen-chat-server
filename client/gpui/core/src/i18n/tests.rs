@@ -304,3 +304,12 @@ fn a_calls_length_is_written_in_the_shown_language() {
     assert_eq!(call_length(3600), "1 hour");
     show(resolve(ENGLISH, &[]));
 }
+
+#[test]
+fn a_wait_is_written_in_whole_seconds_in_the_shown_language() {
+    show(resolve("es", &[]));
+    assert_eq!(seconds(90), "90 segundos");
+    show(resolve(ENGLISH, &[]));
+    assert_eq!(seconds(1), "1 second");
+    assert_eq!(seconds(90), "90 seconds");
+}

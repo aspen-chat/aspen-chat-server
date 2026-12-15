@@ -11,6 +11,7 @@ use aspen_wire::{ChannelId, CommunityId, UserId, VoiceSessionId};
 use chrono::{DateTime, Utc};
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
+use std::collections::HashMap;
 
 /// Someone in a call, as the stream last told of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -282,11 +283,28 @@ impl RecordStore {
             self.put_voice_session(session);
         }
         if let Some(participants) = participants {
-            for (id, _) in &read {
-                self.voice_participants.insert(*id, IndexMap::new());
-            }
+            // Whether someone speaks comes only from the stream, so a read keeps it, and when
+            // they last began, for each participant it still brings.
+            let before: HashMap<VoiceSessionId, Participants> = read
+                .iter()
+                .filter_map(|(id, _)| {
+                    self.voice_participants
+                        .insert(*id, IndexMap::new())
+                        .map(|held| (*id, held))
+                })
+                .collect();
             for participant in participants {
+                let (session, user) = (participant.session, participant.user);
                 self.put_voice_participant(participant);
+                if let Some(held) = before.get(&session).and_then(|held| held.get(&user))
+                    && let Some(read) = self
+                        .voice_participants
+                        .get_mut(&session)
+                        .and_then(|participants| participants.get_mut(&user))
+                {
+                    read.speaking = held.speaking;
+                    read.last_spoke_at = held.last_spoke_at;
+                }
             }
             for (_, channel) in &read {
                 self.touch(Topic::Voice(*channel));

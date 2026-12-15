@@ -120,6 +120,11 @@ pub struct Home {
     _arrivals: Subscription,
     /// Tells the sync when the window gains and loses focus ([`crate::activity`]).
     _focus: Subscription,
+    /// The account's call, and the redraw each of its changes asks for.
+    #[cfg(calls)]
+    calls: Entity<crate::calls::live::Calls>,
+    #[cfg(calls)]
+    _calls_changed: Subscription,
     /// Whether the account's language has been shown since its preferences were first read;
     /// until then each change is checked for their arrival, which announces no key when the
     /// account has never chosen.
@@ -168,6 +173,10 @@ impl Home {
         Media::install(&io, cx);
         let arrivals = Media::global(cx).arrivals().clone();
         let arrivals = cx.subscribe(&arrivals, |_, _, _: &Arrived, cx| cx.notify());
+        #[cfg(calls)]
+        let calls = cx.new(|_| crate::calls::live::Calls::new(sync.clone(), io.clone()));
+        #[cfg(calls)]
+        let calls_changed = cx.observe(&calls, |_, _, cx| cx.notify());
         let home = cx.entity().downgrade();
         let opened: Opened = Rc::new(move |channel, window, cx| {
             let _ = home.update(cx, |home, cx| home.open(Some(channel), window, cx));
@@ -204,6 +213,10 @@ impl Home {
             _notes: notes,
             _arrivals: arrivals,
             _focus: focus,
+            #[cfg(calls)]
+            calls,
+            #[cfg(calls)]
+            _calls_changed: calls_changed,
             language_followed: false,
         }
     }
@@ -228,6 +241,9 @@ impl Home {
         if let Some(thread) = &self.thread {
             thread.update(cx, |thread, cx| thread.changed(&topics, window, cx));
         }
+        // A volume, a mute for this user, or a block may have changed.
+        #[cfg(calls)]
+        self.calls.update(cx, |calls, _| calls.volumes_changed());
         cx.notify();
     }
 
@@ -282,9 +298,9 @@ impl Home {
         cx.notify();
     }
 
-    /// Opens `channel`: its header, and beneath it a text channel's or a DM's conversation. A
-    /// voice or a plugin's channel shows its header alone, as this client has neither calls nor
-    /// plugins' views.
+    /// Opens `channel`: its header, and beneath it a text channel's or a DM's conversation, or a
+    /// voice channel's screen (drawn as the window renders). A plugin's channel shows its header
+    /// alone, as this client has no plugins' views of channels yet.
     fn open(&mut self, channel: Option<ChannelId>, window: &mut Window, cx: &mut Context<Self>) {
         self.going = None;
         self.reading = None;
@@ -319,6 +335,43 @@ impl Home {
         self.close_thread(cx);
         self.presence = channel.map(|channel| self.sync.watch_channel_presence(channel));
         cx.notify();
+    }
+
+    /// The open channel, when it is a voice channel.
+    fn voice_channel(&self) -> Option<ChannelId> {
+        self.channel.filter(|channel| {
+            self.sync
+                .store()
+                .channel(*channel)
+                .is_some_and(|held| held.ty == ChannelType::Voice)
+        })
+    }
+
+    /// Opens `channel` where it is: among its community's channels, or among the DMs, as the
+    /// call bar's place does.
+    #[cfg(calls)]
+    fn open_channel(&mut self, channel: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
+        let community = self
+            .sync
+            .store()
+            .channel(channel)
+            .and_then(|held| held.community);
+        self.dms = community.is_none();
+        if community.is_some() {
+            self.community = community;
+        }
+        self.open(Some(channel), window, cx);
+        cx.notify();
+    }
+
+    /// Opens a channel pressed in the list; a voice channel's call is joined too, unless the
+    /// caller is in it or joining it already.
+    fn press_channel(&mut self, channel: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(Some(channel), window, cx);
+        #[cfg(calls)]
+        if self.voice_channel() == Some(channel) {
+            self.calls.update(cx, |calls, cx| calls.join(channel, cx));
+        }
     }
 
     /// Shows the caller's DM `dm` among their DMs, as a profile card's Message does.
@@ -505,8 +558,31 @@ impl Render for Home {
                 let join = self.join_form(window, cx);
                 empty_home(&self.sync, &self.navigate, &join, cx)
             }
-            (None, None, None) => div().flex_1().into_any_element(),
+            (None, None, None) => match self.voice_channel() {
+                Some(channel) => crate::calls::screen::screen(
+                    &self.sync,
+                    channel,
+                    #[cfg(calls)]
+                    &self.calls,
+                    cx,
+                ),
+                None => div().flex_1().into_any_element(),
+            },
         };
+        #[cfg(calls)]
+        let call_bar = {
+            let home = cx.entity().downgrade();
+            crate::calls::bar::bar(
+                &self.calls,
+                &self.sync,
+                std::rc::Rc::new(move |channel, window, cx| {
+                    let _ = home.update(cx, |home, cx| home.open_channel(channel, window, cx));
+                }),
+                cx,
+            )
+        };
+        #[cfg(not(calls))]
+        let call_bar: Option<AnyElement> = None;
         let width = self.pane.width(&self.sync);
         let edge = self.pane.edge(
             tr::layout::channel_list(),
@@ -541,6 +617,7 @@ impl Render for Home {
                     .border_color(tokens.line)
                     .child(sidebar_header)
                     .child(channel_list)
+                    .children(call_bar)
                     .child(footer)
                     .child(edge),
             )

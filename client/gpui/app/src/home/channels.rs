@@ -584,7 +584,14 @@ impl Home {
                     .list
                     .rows
                     .handle(&key, stop.as_deref() == Some(key.as_str()), cx);
-                self.channel_row(listed, category, at, count, &focus, arrange, window, cx)
+                let row =
+                    self.channel_row(listed, category, at, count, &focus, arrange, window, cx);
+                match self.call_participants(listed, cx) {
+                    Some(participants) => {
+                        v_flex().child(row).child(participants).into_any_element()
+                    }
+                    None => row,
+                }
             })
             .collect();
         let list_keys = keys.clone();
@@ -852,11 +859,9 @@ impl Home {
                     .border_1()
                     .border_color(Hsla::from(tokens.accent).opacity(0.5))
             })
-            .on_click(
-                cx.listener(move |home, _: &ClickEvent, window, cx| {
-                    home.open(Some(id), window, cx)
-                }),
-            )
+            .on_click(cx.listener(move |home, _: &ClickEvent, window, cx| {
+                home.press_channel(id, window, cx)
+            }))
             .child(label)
             .children(line)
             .when(arrange, |row| {
@@ -898,6 +903,23 @@ impl Home {
             format!("channel-{key}"),
             row,
             self.channel_menu(id, &listed.name, listed.ty),
+        )
+    }
+}
+
+impl Home {
+    /// Who is in a listed voice channel's call, beneath its row.
+    fn call_participants(&self, listed: &Listed, cx: &App) -> Option<AnyElement> {
+        if listed.ty != ChannelType::Voice {
+            return None;
+        }
+        crate::calls::participants::list(
+            &self.sync,
+            listed.id,
+            self.community,
+            #[cfg(calls)]
+            &self.calls,
+            cx,
         )
     }
 }

@@ -1,23 +1,29 @@
-# Building WebRTC for the mobile apps
+# Building WebRTC for the call engine
 
-The mobile apps' call engine (`voice_client`) links Google's WebRTC library, built from Google's
-source at one pinned milestone with `scripts/webrtc_build.py`, which drives Google's own build
-tools. The apps link no prebuilt package: what parses media from the network on a phone is source we
-chose, moved to a newer milestone on our own schedule.
+The call engine (`voice_client`) runs on Google's WebRTC library in the mobile apps and in the GPUI
+client's desktop build, built from Google's source at one pinned milestone with
+`scripts/webrtc_build.py`, which drives Google's own build tools. Nothing links a prebuilt package:
+what parses media from the network is source we chose, moved to a newer milestone on our own
+schedule.
 
 | What                 | Where                                                                      |
 | -------------------- | -------------------------------------------------------------------------- |
 | The pinned milestone | `WEBRTC_BRANCH` and `WEBRTC_MILESTONE` in `scripts/webrtc_build.py`        |
 | iOS                  | Built on a Mac: `WebRTC.xcframework`, device arm64 and simulator arm64     |
 | Android              | Built on Linux: `libwebrtc.aar`, `arm64-v8a`, `armeabi-v7a`, and `x86_64`  |
+| The Linux desktop    | Built on Linux: `linux-x64/`, a static library, its headers, and its flags |
 | The checkout         | `~/webrtc-build` (`--root`), 30 GB and more, beside Google's `depot_tools` |
 | The artifact         | `target/webrtc/` (`--out`)                                                 |
 
 ```
 scripts/webrtc_build.py checkout          fetch, or move the checkout to the pinned branch
-scripts/webrtc_build.py build --jobs 3    build this machine's platform
+scripts/webrtc_build.py build --jobs 3    build this machine's phone platform
+scripts/webrtc_build.py build --platform linux
+                                          build the Linux desktop library
 scripts/webrtc_build.py package           pack the Android archive again from the last build
-scripts/webrtc_build.py status
+scripts/webrtc_build.py package --platform linux
+                                          pack the desktop library again from the last build
+scripts/webrtc_build.py status [--platform linux]
 ```
 
 A first `checkout` fetches the source and its dependency tree without history (about 25 minutes and
@@ -28,6 +34,29 @@ the checkout between builds.
 takes up to 1.5 GB while it compiles, so a machine with 8 GB builds at 3: on an 8 GB M1 Mac both iOS
 slices build in about 17 minutes that way, with free memory at the floor but swap left as it was. A
 16 GB machine needs no cap.
+
+## The Linux desktop library
+
+`--platform linux` builds from the Android checkout, whose dependency tree holds the Linux host's as
+well (its `.gclient` names `unix` beside `android`), in `src/out_linux`, with `LINUX_GN_ARGS`: a
+release build without tests, tools, protobuf, or WebRTC's own Rust (whose standard library would
+collide with the GPUI client's), with RTTI, and otherwise Google's configuration: Chromium's clang,
+Debian's sysroot, and Chromium's libc++ in its own namespace (`std::__Cr`). It takes about a minute
+and a half on 24 jobs here. `target/webrtc/linux-x64/` then holds:
+
+- `lib/libwebrtc.a`: the library, with the objects of what a static library leaves to the executable
+  added (`LINUX_OBJECT_DIRS`): libc++ and its ABI library, and the test audio device module whose
+  tone the GPUI client's checks speak with. They are appended, never put in place of a member of the
+  same name, since an archive names members by base name alone and libc++'s `random.o` would replace
+  WebRTC's.
+- `include/`: the headers of the directories in `LINUX_HEADER_DIRS`, libc++'s among them.
+- `build.json`: the milestone, the GN arguments, and the definitions, include directories, and flags
+  `gn desc` gives for `//pc:peer_connection`. A header read with other definitions lays its classes
+  out differently, so whatever compiles against the library takes its definitions from here.
+
+The GPUI client's `aspen_client_webrtc` crate compiles its C shim against these with the system's
+clang and links the archive (`client/docs/architecture/gpui-client.md`, Calls). The shim speaks C to
+Rust, so nothing of libstdc++ is linked beside the archive's libc++.
 
 ## In continuous integration
 

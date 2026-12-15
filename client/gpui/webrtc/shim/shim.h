@@ -1,0 +1,193 @@
+// The C interface `aspen_client_webrtc` reaches Google's WebRTC through. WebRTC is C++ compiled
+// against Chromium's libc++ (`std::__Cr`), which the Rust side cannot name, so nothing of C++
+// crosses: objects are opaque pointers, strings are pointer and length, and what WebRTC tells
+// asynchronously reaches Rust through the `awr_*` functions Rust exports (declared at the foot),
+// each given back the context pointer Rust handed in. Every function here may be called from any
+// thread; those that touch a peer connection go through WebRTC's own proxies, which run the call
+// on its signalling thread and wait for it.
+
+#ifndef ASPEN_WEBRTC_SHIM_H_
+#define ASPEN_WEBRTC_SHIM_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct AwrFactory AwrFactory;
+typedef struct AwrPc AwrPc;
+typedef struct AwrDc AwrDc;
+typedef struct AwrTrack AwrTrack;
+
+typedef struct {
+  const char* ptr;
+  size_t len;
+} AwrStr;
+
+typedef struct {
+  const AwrStr* urls;
+  size_t url_count;
+  AwrStr username;
+  AwrStr credential;
+} AwrIceServer;
+
+// One encoding of a sender. A field the caller leaves unset is negative (or, for `rid`, empty).
+typedef struct {
+  AwrStr rid;
+  // -1 unset, else 0 or 1.
+  int32_t active;
+  int64_t max_bitrate;
+  double max_framerate;
+  double scale_resolution_down_by;
+  // -1 unset, else 0 very low, 1 low, 2 medium, 3 high.
+  int32_t network_priority;
+  // The bitrate priority, WebRTC's `bitrate_priority`; negative unset.
+  double bitrate_priority;
+} AwrEncoding;
+
+// Where the audio of a factory's connections comes from and goes.
+enum {
+  // The system's microphone and speakers, through WebRTC's own audio device module.
+  AWR_AUDIO_SYSTEM = 0,
+  // A tone as the microphone, and what would be played measured rather than played: for checks.
+  AWR_AUDIO_TONE = 1,
+};
+
+AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played);
+void awr_factory_destroy(AwrFactory* factory);
+
+// A new audio track of the factory's microphone, with echo cancellation, noise suppression, and
+// automatic gain on.
+AwrTrack* awr_factory_microphone(AwrFactory* factory, AwrStr id);
+
+// The factory's audio devices: each written as `awr_device(out, index, name, id)`. `recording`
+// chooses the microphones, otherwise the speakers. Answers false where the module cannot list.
+int32_t awr_factory_devices(AwrFactory* factory, int32_t recording, void* out);
+// Moves the factory's microphone or speakers to the device of that index (-1: the system's
+// default), restarting it if it was running. Answers false when the module refused.
+int32_t awr_factory_use_device(AwrFactory* factory, int32_t recording, int32_t index);
+
+// A peer connection: unified plan, `max-bundle`, RTCP multiplexed. `events` is handed to every
+// `awr_pc_*` callback. On failure answers null and writes why to `error` (`awr_string_set`).
+AwrPc* awr_pc_create(AwrFactory* factory,
+                     const AwrIceServer* servers,
+                     size_t server_count,
+                     int32_t relay_only,
+                     void* events,
+                     void* error);
+// Closes the connection, after which no callback names its `events`, and frees it.
+void awr_pc_destroy(AwrPc* pc);
+
+// Each of these answers through `awr_complete(completion, ok, text)`, once: the SDP for the
+// first two, the statistics report as JSON for `awr_pc_stats`, the error's text on failure.
+void awr_pc_create_offer(AwrPc* pc, int32_t ice_restart, void* completion);
+void awr_pc_create_answer(AwrPc* pc, void* completion);
+// `kind`: 0 offer, 1 answer, 2 rollback, 3 provisional answer.
+void awr_pc_set_local_description(AwrPc* pc, int32_t kind, AwrStr sdp, void* completion);
+void awr_pc_set_remote_description(AwrPc* pc, int32_t kind, AwrStr sdp, void* completion);
+void awr_pc_add_ice_candidate(AwrPc* pc,
+                              AwrStr mid,
+                              int32_t mline_index,
+                              AwrStr candidate,
+                              void* completion);
+// `of`: 0 the connection, 1 a transceiver's sender, 2 its receiver.
+void awr_pc_stats(AwrPc* pc, int32_t of, uint32_t transceiver, void* completion);
+
+// Answers the kind of the local description (as above) and writes its SDP, or -1 when none.
+int32_t awr_pc_local_description(AwrPc* pc, void* sdp);
+// 0 stable, 1 have-local-offer, 2 have-local-pranswer, 3 have-remote-offer,
+// 4 have-remote-pranswer, 5 closed.
+int32_t awr_pc_signaling_state(AwrPc* pc);
+// 0 new, 1 connecting, 2 connected, 3 disconnected, 4 failed, 5 closed.
+int32_t awr_pc_connection_state(AwrPc* pc);
+
+// `kind`: 0 audio, 1 video. `direction`: 0 sendrecv, 1 sendonly, 2 recvonly, 3 inactive.
+// `track` may be null. Answers the transceiver's number, or -1 with `error` written.
+int64_t awr_pc_add_transceiver(AwrPc* pc,
+                               int32_t kind,
+                               AwrTrack* track,
+                               int32_t direction,
+                               AwrStr stream_id,
+                               const AwrEncoding* encodings,
+                               size_t encoding_count,
+                               void* error);
+// Writes the transceiver's mid; answers false when it has none.
+int32_t awr_pc_transceiver_mid(AwrPc* pc, uint32_t transceiver, void* mid);
+// The number of the transceiver with this mid, or -1.
+int64_t awr_pc_transceiver_by_mid(AwrPc* pc, AwrStr mid);
+// Each of these answers true, or false with `error` written.
+int32_t awr_pc_set_direction(AwrPc* pc, uint32_t transceiver, int32_t direction, void* error);
+int32_t awr_pc_stop_transceiver(AwrPc* pc, uint32_t transceiver, void* error);
+int32_t awr_pc_remove_track(AwrPc* pc, uint32_t transceiver, void* error);
+int32_t awr_pc_replace_track(AwrPc* pc, uint32_t transceiver, AwrTrack* track, void* error);
+// Reads the sender's parameters, keeping them for `awr_pc_set_sender_parameters`, and writes each
+// encoding as `awr_encoding(out, encoding)`.
+int32_t awr_pc_sender_parameters(AwrPc* pc, uint32_t transceiver, void* out, void* error);
+int32_t awr_pc_set_sender_parameters(AwrPc* pc,
+                                     uint32_t transceiver,
+                                     const AwrEncoding* encodings,
+                                     size_t encoding_count,
+                                     void* error);
+// The track the transceiver's receiver plays, or null.
+AwrTrack* awr_pc_receiver_track(AwrPc* pc, uint32_t transceiver);
+int32_t awr_pc_set_receiver_volume(AwrPc* pc, uint32_t transceiver, double volume, void* error);
+int32_t awr_pc_set_configuration(AwrPc* pc,
+                                 const AwrIceServer* servers,
+                                 size_t server_count,
+                                 int32_t relay_only,
+                                 void* error);
+// An ordered, reliable data channel, read by `events` from the start; null with `error` written.
+AwrDc* awr_pc_create_data_channel(AwrPc* pc, AwrStr label, void* events, void* error);
+
+// A data channel the other side opened starts with no reader; this sets one, which then hears
+// what arrived before it too.
+void awr_dc_observe(AwrDc* dc, void* events);
+int32_t awr_dc_send(AwrDc* dc, int32_t binary, const uint8_t* data, size_t len);
+uint64_t awr_dc_buffered_amount(AwrDc* dc);
+void awr_dc_set_low_threshold(AwrDc* dc, uint64_t bytes);
+// 0 connecting, 1 open, 2 closing, 3 closed.
+int32_t awr_dc_state(AwrDc* dc);
+void awr_dc_close(AwrDc* dc);
+void awr_dc_destroy(AwrDc* dc);
+
+void awr_track_id(AwrTrack* track, void* id);
+void awr_track_destroy(AwrTrack* track);
+
+#ifdef __cplusplus
+}  // extern "C"
+#endif
+
+// What Rust exports for the shim to call.
+#ifdef __cplusplus
+extern "C" {
+#endif
+void awr_string_set(void* out, const char* data, size_t len);
+void awr_complete(void* completion, int32_t ok, const char* data, size_t len);
+void awr_device(void* out, int32_t index, const char* name, size_t name_len, const char* id,
+                size_t id_len);
+void awr_encoding(void* out, const AwrEncoding* encoding);
+void awr_pc_state(void* events, int32_t state);
+void awr_pc_candidate(void* events,
+                      const char* mid,
+                      size_t mid_len,
+                      int32_t mline_index,
+                      const char* candidate,
+                      size_t candidate_len,
+                      const char* ufrag,
+                      size_t ufrag_len);
+void awr_pc_data_channel(void* events, AwrDc* channel);
+void awr_dc_state_changed(void* events, int32_t state);
+void awr_dc_message(void* events, int32_t binary, const uint8_t* data, size_t len);
+void awr_dc_low(void* events);
+// One of WebRTC's log lines, of its severity (2 warning, 3 error).
+void awr_log(int32_t severity, const char* message, size_t len);
+// What a tone factory would have played, as its root mean square over the last tenth of a
+// second, from 0 to 1.
+void awr_played(void* played, double rms);
+#ifdef __cplusplus
+}  // extern "C"
+#endif
+
+#endif  // ASPEN_WEBRTC_SHIM_H_

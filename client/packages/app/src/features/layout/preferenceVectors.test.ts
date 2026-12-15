@@ -40,6 +40,24 @@ describe("the preferences both clients keep", () => {
     }).toEqual({ key, scope, fallback });
   });
 
+  it("raises a volume no further than the vectors", () => {
+    expect(protocol.MAX_USER_VOLUME).toBe(vectors.maxUserVolume);
+  });
+
+  it.each(vectors.perUser)("defines $name as $key", ({ name, key, scope, fallback }) => {
+    const user = "00000000-0000-7000-8000-000000000001";
+    const make = (
+      protocol as unknown as Record<string, (user: string) => PreferenceDefinition<unknown>>
+    )[name];
+    expect(make).toBeDefined();
+    const definition = make?.(user);
+    expect({
+      key: definition?.key,
+      scope: definition?.scope,
+      fallback: definition?.fallback,
+    }).toEqual({ key: key.replace("{user}", user), scope, fallback });
+  });
+
   it.each(vectors.panes)(
     "sizes $name under $key",
     ({ name, key, version, fallback, coarseFallback, min, max }) => {

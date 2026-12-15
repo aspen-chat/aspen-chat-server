@@ -1,5 +1,7 @@
 //! Generates the palettes from the TypeScript client's `styles.css` (see `build/palettes.rs`), and
-//! the icons from `client/gpui/icons/manifest.json` (see `build/icons.rs`).
+//! the icons from `client/gpui/icons/manifest.json` (see `build/icons.rs`), and sets `calls` on
+//! the builds that have calls: the desktops, as `Cargo.toml` gives them the call engine and
+//! WebRTC (a build where the two differ does not compile).
 
 #[path = "build/icons.rs"]
 mod icons;
@@ -9,6 +11,13 @@ mod palettes;
 use std::path::{Path, PathBuf};
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(calls)");
+    let family = std::env::var("CARGO_CFG_TARGET_FAMILY").unwrap_or_default();
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if !family.split(',').any(|family| family == "wasm") && os != "android" && os != "ios" {
+        println!("cargo::rustc-cfg=calls");
+    }
+
     let styles = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/app/src/styles.css");
     println!("cargo::rerun-if-changed={}", styles.display());
     println!("cargo::rerun-if-changed=build/palettes.rs");

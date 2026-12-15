@@ -1,5 +1,6 @@
 import type { VoiceParticipantState } from "@aspen/protocol";
 import { describe, expect, it } from "vitest";
+import spec from "../../../../../../spec/voice_list_vectors.json";
 import {
   CALL_TILES_LIMIT,
   tiledParticipants,
@@ -21,6 +22,32 @@ function person(n: number, lastSpokeAt: number | null): VoiceParticipantState {
     lastSpokeAt,
   };
 }
+
+interface VectorPerson {
+  user: string;
+  joinedAt: string;
+  lastSpokeAt: number | null;
+}
+
+function fromVector({ user, joinedAt, lastSpokeAt }: VectorPerson): VoiceParticipantState {
+  return { ...person(0, lastSpokeAt), user, joinedAt };
+}
+
+describe("spec/voice_list_vectors.json", () => {
+  it.each(spec.visible)("visible: $name", ({ limit, participants, shown }) => {
+    const chosen = visibleParticipants(participants.map(fromVector), limit);
+    expect(chosen.map((p) => p.user)).toEqual(shown);
+  });
+
+  it.each(spec.tiled)("tiled: $name", ({ limit, watched, participants, shown }) => {
+    const chosen = tiledParticipants(
+      participants.map(fromVector),
+      (user) => watched.includes(user),
+      limit,
+    );
+    expect(chosen.map((p) => p.user)).toEqual(shown);
+  });
+});
 
 describe("visibleParticipants", () => {
   it("shows everyone in join order up to the limit", () => {

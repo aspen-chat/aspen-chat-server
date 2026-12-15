@@ -43,3 +43,4 @@ pub mod sync;
 #[cfg(test)]
 mod testing;
 pub mod threads;
+pub mod voice_list;

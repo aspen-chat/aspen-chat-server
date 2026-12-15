@@ -23,6 +23,7 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `browser` (`aspen-browser`)                      | The desktop's browser helper: a process of its own linking CEF, which draws pages off screen for the app (see The browser).                                                                                  |
 | `browser_protocol` (`aspen_browser_protocol`)    | What the app and the helper say to each other over the helper's standard input and output.                                                                                                                   |
 | `embed_shell` (`aspen_embed_shell`)              | The shell page a shown page is framed in, and the plugin bridge's script, for any browser that hosts it.                                                                                                     |
+| `webrtc` (`aspen_client_webrtc`)                 | The call engine's WebRTC on the desktop: `voice_client`'s peer-connection traits over Google's library, through a C shim (see Calls).                                                                        |
 | `desktop` (`aspen-desktop`), `web` (`aspen-web`) | The shells: a native window on each desktop and on iOS, and the WebAssembly module `web/build.py` binds to `web/index.html`.                                                                                 |
 | `android` (`aspen-android`)                      | The Android shell: the native library the APK's activity loads, and the Gradle project and `android/build.py` that build the APK around it.                                                                  |
 
@@ -634,6 +635,65 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   signal for a window hidden or shown, so only focus says so.
 
 `app/examples/profiles.rs` drives these against a deployment as the other drivers do.
+
+## Calls
+
+Calls run the same engine the phones do, `voice_client`, which owns the call's signalling,
+negotiation, sources, and state; the desktop gives it what its platform interface asks for, as the
+phones' Swift and Kotlin layers do, and draws its `CallState`.
+
+- **WebRTC.** `aspen_client_webrtc` implements `voice_client::peer_connection` over Google's
+  library, built from source at the pinned milestone by
+  `scripts/webrtc_build.py build --platform linux`
+  ([WebRTC builds](../../../docs/development/webrtc-build.md#the-linux-desktop-library)). The
+  library is built against Chromium's own libc++, which no Rust binding can name, so the crate
+  reaches it through a shim of its own (`webrtc/shim/`) that speaks C: opaque handles, strings as
+  pointer and length, and completions and events called back into Rust by the functions
+  `webrtc/src/linked.rs` exports. `build.rs` compiles the shim with the system's clang against the
+  library's headers and its libc++, with the definitions the library was built with (`build.json`),
+  and links the archive statically. Without the library (`ASPEN_WEBRTC_DIR`, or
+  `target/webrtc/linux-x64` at the repository root) the crate builds without it, and `WebRtc::new`
+  says the build cannot join calls; `ASPEN_WEBRTC_REQUIRED` makes that a build error instead.
+- **Sound.** The microphone and speakers are WebRTC's own audio device module (PulseAudio, which
+  PipeWire serves too), and its audio processing (AEC3, gain control, noise suppression) cleans the
+  microphone, as on the phones. A factory made with `Audio::Tone` speaks a tone and measures what it
+  would play instead, which is how a check proves sound crosses a call with no sound card or person:
+  `webrtc/tests/loopback.rs` sends a tone between two connections in one process and requires it
+  played on the other side.
+- **The rest of the platform.** `aspen_client_io::call` gives the engine its HTTP and WebSockets on
+  the runtime, TLS, and timeouts the app's own requests use (the engine's HTTP follows no redirect),
+  the session token, asked of the account's `Client` on the UI thread (`CallCredentials`, whose
+  answering future the UI thread runs), and files by path for transfers. `calls::engine::CallEngine`
+  puts these together for one account, and opens the microphone on joining and closes it on leaving
+  or once the engine lets it go, so the system shows it in use only during a call.
+  `--example call_audio` joins two such engines with tones to a call on a deployment's voice server
+  and checks each plays the other's.
+- **The window.** The app's `build.rs` sets `cfg(calls)` on the desktop targets, those the engine
+  and WebRTC are dependencies of; elsewhere the call screen and the lists of who is in a call still
+  draw, without the buttons that join. `calls::live::Calls` holds one engine per signed-in account,
+  started on the first join, and the latest `CallState`; it is drawn in three places:
+  - under each voice channel in the sidebar, who is in its call (`calls::participants`), from the
+    store's record of the channel's call (`voiceSession`, `voiceParticipant`, and `voiceSpeaking`
+    events), so it shows whether or not the reader is in the call, in the order and to the limit
+    `spec/voice_list_vectors.json` holds both clients to: a picture ringed while its owner speaks,
+    the name, and marks for on hold, muted, deafened, sharing, blocked, and muted for the reader;
+  - the call bar above the account's footer while a call is joined or failing (`calls::bar`): its
+    status, its channel (pressed, it opens it), mute, deafen, and leave;
+  - the call screen in place of the conversation while a voice channel is open (`calls::screen`):
+    Join or Leave Call, and a tile for each participant.
+
+  Pressing a voice channel opens it and joins its call. A right click on another participant opens
+  their volume (0 to 200%) and Mute for me, kept in the account's preferences under the TypeScript
+  client's keys (`voice.volume.{user}`, `voice.muted.{user}`, held together by
+  `spec/preference_vectors.json`); the gain the engine is given for each is that volume times
+  `audio.outputVolume`, or nothing for someone blocked, told again whenever a preference or a block
+  changes. Drivers give the app a tone for a microphone through the `CallAudio` global.
+  `--example calls` drives it against a deployment with a second account in the call.
+
+- **Threads.** WebRTC runs its own network and signalling threads; the engine runs on a thread of
+  its own. Completions resolve the engine's futures from WebRTC's threads, and a track or connection
+  keeps its factory alive, since a track's proxy calls into the factory's signalling thread when it
+  is released.
 
 ## Forks
 

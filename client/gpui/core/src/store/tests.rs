@@ -998,3 +998,41 @@ fn a_poll_closed_by_request_replaces_the_one_held_and_drops_votes_on_answers_gon
     store.update_poll(record("poll", json!({"id": poll_id(2)})));
     assert!(store.poll(other).is_none());
 }
+
+#[test]
+fn a_read_of_a_call_keeps_who_speaks_in_it() {
+    let (mut store, clock) = store();
+    let call = json!({"id": voice_session_id(1), "session": voice_session_id(1)});
+    store.apply_event(voice_created("voiceSession", call.clone()));
+    let participant = |n: usize| {
+        let mut laid = call.clone();
+        merge(&mut laid, json!({"user": user_id(n)}));
+        laid
+    };
+    store.apply_event(voice_created("voiceParticipant", participant(2)));
+    store.apply_event(voice_created("voiceParticipant", participant(3)));
+    clock.set(5_000);
+    store.apply_event(ServerEvent::VoiceSpeaking {
+        channel: cid(1),
+        user: uid(2),
+        speaking: true,
+    });
+    store.ingest(
+        Included {
+            voice_sessions: Some(vec![record("voiceSession", call.clone())]),
+            voice_participants: Some(vec![
+                record("voiceParticipant", participant(2)),
+                record("voiceParticipant", participant(3)),
+            ]),
+            ..Included::default()
+        },
+        None,
+    );
+    let voice = store.channel_voice(cid(1));
+    let spoken: Vec<(bool, Option<i64>)> = voice
+        .participants
+        .iter()
+        .map(|participant| (participant.speaking, participant.last_spoke_at))
+        .collect();
+    assert_eq!(spoken, vec![(true, Some(5_000)), (false, None)]);
+}
