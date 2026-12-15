@@ -278,7 +278,12 @@ fn sending(cx: &App) -> bool {
             .homes
             .iter()
             .filter_map(WeakEntity::upgrade)
-            .any(|home| home.read(cx).sync().uploads_sending())
+            .any(|home| {
+                home.read(cx)
+                    .every_sync()
+                    .iter()
+                    .any(|sync| sync.uploads_sending())
+            })
     })
 }
 
@@ -324,7 +329,7 @@ fn tell_hidden(cx: &mut App) {
     shell.keep(Kept { told: true, ..kept });
 }
 
-/// The call under any account, which the tray's menu mutes.
+/// The call under any account, on any deployment, which the tray's menu mutes.
 #[cfg(calls)]
 fn call(cx: &App) -> Option<(Entity<crate::calls::live::Calls>, TrayCall)> {
     use voice_client::state::CallStatus;
@@ -333,8 +338,8 @@ fn call(cx: &App) -> Option<(Entity<crate::calls::live::Calls>, TrayCall)> {
         .homes
         .iter()
         .filter_map(WeakEntity::upgrade)
-        .find_map(|home| {
-            let calls = home.read(cx).calls().clone();
+        .flat_map(|home| home.read(cx).every_calls())
+        .find_map(|calls| {
             let state = calls.read(cx).state();
             let in_call = match state.status {
                 CallStatus::Joining
@@ -348,7 +353,7 @@ fn call(cx: &App) -> Option<(Entity<crate::calls::live::Calls>, TrayCall)> {
                 can_mute: !state.server_muted
                     && (state.grants.speak || state.status != CallStatus::Connected),
             };
-            in_call.then_some((calls, tray))
+            in_call.then(|| (calls.clone(), tray))
         })
 }
 

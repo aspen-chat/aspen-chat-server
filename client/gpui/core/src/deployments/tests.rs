@@ -1,0 +1,387 @@
+use super::*;
+use crate::net::{
+    ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, Request, Response, Session,
+    SessionStore,
+};
+use crate::testing::{Script, ScriptedTransport, Solved, TestRuntime, json, path, problem};
+use futures::executor::LocalPool;
+use futures::task::LocalSpawnExt;
+use serde_json::json;
+use std::collections::HashMap;
+
+const HOME: &str = "https://home.example";
+const LATER: &str = "2030-01-01T00:00:00Z";
+const USER: &str = "0190f0a0-0000-7000-8000-000000000001";
+
+/// Stands in for a deployment's sync, noting what it was told.
+#[derive(Clone, Default)]
+struct FakeSync(Rc<RefCell<Vec<&'static str>>>);
+
+impl DeploymentSync for FakeSync {
+    fn start(&self) {
+        self.0.borrow_mut().push("start");
+    }
+
+    fn stop(&self) {
+        self.0.borrow_mut().push("stop");
+    }
+}
+
+fn session() -> Session {
+    Session {
+        user_id: serde_json::from_value(json!(USER)).unwrap(),
+        refresh_token: "refresh".into(),
+        session_token: "token".into(),
+        session_token_expires: LATER.into(),
+        two_factor_enrollment_required: false,
+        email_verification_required: false,
+    }
+}
+
+fn methods(version: u32, minimum: u32) -> Response {
+    json(
+        200,
+        json!({
+            "federationDomain": null, "identityProviders": [], "passkeys": null,
+            "protocol": { "version": version, "minimum": minimum }, "push": null,
+            "registrationInviteRequired": false,
+            "software": { "name": "aspen", "version": "1" }, "twoFactorRequired": false,
+        }),
+    )
+}
+
+fn signed_in() -> Response {
+    json(
+        200,
+        json!({
+            "userId": USER, "refreshToken": "r", "sessionToken": "abroad",
+            "sessionTokenExpires": LATER, "twoFactorEnrollmentRequired": false,
+        }),
+    )
+}
+
+/// The home, every other deployment, and what each was asked.
+struct Harness {
+    deployments: Deployments<FakeSync>,
+    pool: LocalPool,
+    runtime: Rc<TestRuntime>,
+    home: Rc<Script>,
+    /// Each other deployment's script, by domain, made as its client is.
+    abroad: Rc<RefCell<HashMap<String, Rc<Script>>>>,
+    /// Each sync made, by the domain of its client.
+    syncs: Rc<RefCell<Vec<(String, FakeSync)>>>,
+    stopped: Rc<Cell<usize>>,
+}
+
+fn client(base_url: &str, script: &Rc<Script>, runtime: &Rc<TestRuntime>, held: bool) -> Client {
+    let sessions = MemorySessionStore::default();
+    if held {
+        sessions.save(&session());
+    }
+    Client::new(ClientOptions {
+        base_url: base_url.into(),
+        loopback_plain_text: false,
+        transport: Rc::new(ScriptedTransport(Rc::clone(script))),
+        runtime: Rc::clone(runtime) as Rc<dyn Runtime>,
+        sessions: Box::new(sessions),
+        devices: Box::new(MemoryDeviceCredentialStore::default()),
+        clock: None,
+        solver: Rc::new(Solved(None)),
+    })
+    .unwrap()
+}
+
+/// `listed` are the deployments the home lists; `abroad` answers each other deployment's
+/// requests, given its domain.
+fn harness(listed: &[&str], abroad: impl Fn(&str, &Request) -> Response + 'static) -> Harness {
+    let runtime = TestRuntime::new(1_800_000_000_000, 0.5);
+    let listed: Vec<serde_json::Value> = listed
+        .iter()
+        .map(|domain| json!({ "domain": domain, "firstUsedAt": LATER, "lastUsedAt": LATER }))
+        .collect();
+    let home = Script::new(move |request| match path(request).as_str() {
+        "/api/v1/users/@me/foreign-deployments" => json(200, json!({ "data": listed })),
+        "/api/v1/auth/assertions" => {
+            let audience: serde_json::Value =
+                serde_json::from_slice(request.body.as_deref().unwrap_or(b"{}")).unwrap();
+            json(
+                200,
+                json!({
+                    "assertion": format!("for {}", audience["audience"].as_str().unwrap()),
+                    "audience": audience["audience"], "expiresAt": LATER,
+                }),
+            )
+        }
+        forget if forget.starts_with("/api/v1/users/@me/foreign-deployments/") => Response {
+            status: 204,
+            headers: Vec::new(),
+            body: Vec::new(),
+        },
+        _ => problem(404, "notFound"),
+    });
+    let scripts: Rc<RefCell<HashMap<String, Rc<Script>>>> = Rc::default();
+    let syncs: Rc<RefCell<Vec<(String, FakeSync)>>> = Rc::default();
+    let stopped = Rc::new(Cell::new(0));
+    let pool = LocalPool::new();
+    let spawner = pool.spawner();
+    let abroad = Rc::new(abroad);
+    let deployments = Deployments::new(DeploymentsOptions {
+        home: client(HOME, &home, &runtime, true),
+        client: Box::new({
+            let (scripts, runtime) = (Rc::clone(&scripts), Rc::clone(&runtime));
+            move |domain| {
+                let answer = Rc::clone(&abroad);
+                let named = domain.to_owned();
+                let script = Script::new(move |request| answer(&named, request));
+                scripts
+                    .borrow_mut()
+                    .insert(domain.to_owned(), Rc::clone(&script));
+                client(&deployment_url(domain), &script, &runtime, false)
+            }
+        }),
+        sync: Box::new({
+            let syncs = Rc::clone(&syncs);
+            move |client| {
+                let sync = FakeSync::default();
+                syncs
+                    .borrow_mut()
+                    .push((client.base_url().to_owned(), sync.clone()));
+                sync
+            }
+        }),
+        sync_stopped: Box::new({
+            let stopped = Rc::clone(&stopped);
+            move |_| stopped.set(stopped.get() + 1)
+        }),
+        runtime: Rc::clone(&runtime) as Rc<dyn Runtime>,
+        spawn: Rc::new(move |work| spawner.spawn_local(work).unwrap()),
+    });
+    Harness {
+        deployments,
+        pool,
+        runtime,
+        home,
+        abroad: scripts,
+        syncs,
+        stopped,
+    }
+}
+
+/// Answers as a deployment of protocol version 1 that signs in by assertion.
+fn welcoming(_: &str, request: &Request) -> Response {
+    match path(request).as_str() {
+        "/api/v1/auth/methods" => methods(1, 1),
+        "/api/v1/auth/federated-sign-in" => signed_in(),
+        "/api/v1/auth/logout" => Response {
+            status: 204,
+            headers: Vec::new(),
+            body: Vec::new(),
+        },
+        _ => problem(404, "notFound"),
+    }
+}
+
+impl Harness {
+    fn start(&mut self) {
+        let deployments = self.deployments.clone();
+        self.pool.run_until(deployments.start());
+    }
+
+    fn status(&self, domain: &str) -> Option<DeploymentStatus> {
+        self.deployments.get(domain).map(|d| d.status)
+    }
+
+    fn sent_to(&self, domain: &str) -> Vec<String> {
+        self.abroad.borrow()[domain].paths()
+    }
+}
+
+#[test]
+fn signs_in_to_each_deployment_the_home_lists_with_an_assertion_and_starts_its_sync() {
+    let mut h = harness(&["b.example", "c.example:8443"], welcoming);
+    h.start();
+    assert_eq!(h.status("b.example"), Some(DeploymentStatus::Ready));
+    assert_eq!(h.status("c.example:8443"), Some(DeploymentStatus::Ready));
+    assert_eq!(
+        h.sent_to("b.example"),
+        ["/api/v1/auth/methods", "/api/v1/auth/federated-sign-in"]
+    );
+    let signed_in = h.home.sent.borrow();
+    let audiences: Vec<String> = signed_in
+        .iter()
+        .filter(|request| path(request) == "/api/v1/auth/assertions")
+        .map(|request| String::from_utf8(request.body.clone().unwrap()).unwrap())
+        .collect();
+    assert_eq!(audiences.len(), 2);
+    assert!(audiences.iter().any(|body| body.contains("c.example:8443")));
+    let syncs = h.syncs.borrow();
+    assert_eq!(syncs.len(), 2);
+    assert!(syncs.iter().any(|(url, _)| url == "https://c.example:8443"));
+    assert!(syncs.iter().all(|(_, sync)| *sync.0.borrow() == ["start"]));
+    let b = h.deployments.get("b.example").unwrap();
+    assert_eq!(b.client.session().unwrap().session_token, "abroad");
+}
+
+#[test]
+fn a_deployment_sharing_no_protocol_version_is_not_signed_in_to() {
+    let mut h = harness(&["new.example"], |_, request| {
+        match path(request).as_str() {
+            "/api/v1/auth/methods" => methods(4, 2),
+            _ => problem(404, "notFound"),
+        }
+    });
+    h.start();
+    assert_eq!(
+        h.status("new.example"),
+        Some(DeploymentStatus::Incompatible)
+    );
+    assert_eq!(h.sent_to("new.example"), ["/api/v1/auth/methods"]);
+    assert!(h.syncs.borrow().is_empty());
+    let joined = h.pool.run_until(h.deployments.join("new.example", None));
+    assert!(matches!(joined, Err(Refusal::Incompatible)));
+}
+
+#[test]
+fn a_refusal_fails_with_the_reason_and_joining_tries_again() {
+    let refuse = Rc::new(Cell::new(true));
+    let refusing = Rc::clone(&refuse);
+    let mut h = harness(&["b.example"], move |domain, request| {
+        if refusing.get() && path(request) == "/api/v1/auth/federated-sign-in" {
+            problem(403, "federationRefused")
+        } else {
+            welcoming(domain, request)
+        }
+    });
+    h.start();
+    let failed = h.deployments.get("b.example").unwrap();
+    assert_eq!(failed.status, DeploymentStatus::Failed);
+    assert!(matches!(
+        failed.failure,
+        Some(Failure::Refused(ref error)) if error.is(aspen_client_api::ProblemCode::FederationRefused)
+    ));
+    refuse.set(false);
+    let joined = h
+        .pool
+        .run_until(h.deployments.join("b.example", Some("invite".into())))
+        .unwrap();
+    assert_eq!(joined.status, DeploymentStatus::Ready);
+    assert_eq!(joined.failure, None);
+    let sent = h.abroad.borrow()["b.example"].sent.borrow().clone();
+    assert!(
+        sent.last()
+            .and_then(|request| request.body.clone())
+            .and_then(|body| String::from_utf8(body).ok())
+            .is_some_and(|body| body.contains("\"inviteCode\":\"invite\""))
+    );
+}
+
+#[test]
+fn a_lost_session_is_replaced_through_the_home_once_per_interval() {
+    let mut h = harness(&["b.example"], welcoming);
+    h.start();
+    let first = h.syncs.borrow()[0].1.clone();
+    // It ends within the interval of the one just made: nothing is asked for.
+    h.deployments
+        .get("b.example")
+        .unwrap()
+        .client
+        .forget_session();
+    h.pool.run_until_stalled();
+    assert_eq!(*first.0.borrow(), ["start", "stop"]);
+    assert_eq!(h.stopped.get(), 1);
+    let failed = h.deployments.get("b.example").unwrap();
+    assert_eq!(failed.status, DeploymentStatus::Failed);
+    assert_eq!(failed.failure, Some(Failure::SignedOut));
+    assert_eq!(h.syncs.borrow().len(), 1);
+    // Past the interval, one ending is replaced, with a sync of its own.
+    let joined = h.pool.run_until(h.deployments.join("b.example", None));
+    assert!(joined.is_ok());
+    h.runtime
+        .now
+        .set(h.runtime.now.get() + REACQUIRE_INTERVAL_MS);
+    h.deployments
+        .get("b.example")
+        .unwrap()
+        .client
+        .forget_session();
+    h.pool.run_until_stalled();
+    assert_eq!(h.status("b.example"), Some(DeploymentStatus::Ready));
+    assert_eq!(h.syncs.borrow().len(), 3);
+    let signed_in = h
+        .sent_to("b.example")
+        .iter()
+        .filter(|sent| *sent == "/api/v1/auth/federated-sign-in")
+        .count();
+    assert_eq!(signed_in, 3);
+}
+
+#[test]
+fn following_the_home_signs_in_or_out_and_leaves_alone_what_is_in_use() {
+    let mut h = harness(&["b.example"], welcoming);
+    h.start();
+    // Already used here: nothing more is asked.
+    h.deployments.follow("b.example", true);
+    h.pool.run_until_stalled();
+    assert_eq!(h.sent_to("b.example").len(), 2);
+    // Another device began using one.
+    h.deployments.follow("c.example", true);
+    h.pool.run_until_stalled();
+    assert_eq!(h.status("c.example"), Some(DeploymentStatus::Ready));
+    // Another device left one: signed out here, without asking the home to forget it.
+    h.deployments.follow("b.example", false);
+    h.pool.run_until_stalled();
+    assert_eq!(h.status("b.example"), None);
+    assert_eq!(
+        h.sent_to("b.example").last().map(String::as_str),
+        Some("/api/v1/auth/logout")
+    );
+    assert!(
+        !h.home
+            .paths()
+            .iter()
+            .any(|sent| sent.starts_with("/api/v1/users/@me/foreign-deployments/"))
+    );
+    // One never used is nothing to leave.
+    h.deployments.follow("d.example", false);
+    assert_eq!(h.deployments.list().len(), 1);
+}
+
+#[test]
+fn leaving_signs_out_there_and_asks_the_home_to_forget_it() {
+    let mut h = harness(&["b.example", "c.example"], welcoming);
+    h.start();
+    let left = h.pool.run_until(h.deployments.leave("b.example"));
+    assert_eq!(left, Ok(()));
+    assert_eq!(h.status("b.example"), None);
+    assert_eq!(h.stopped.get(), 1);
+    assert!(
+        h.home
+            .paths()
+            .contains(&"/api/v1/users/@me/foreign-deployments/b.example".to_owned())
+    );
+    let deployments = h.deployments.clone();
+    h.pool.run_until(deployments.sign_out_all());
+    assert!(h.deployments.list().is_empty());
+    assert_eq!(h.stopped.get(), 2);
+    assert_eq!(
+        h.sent_to("c.example").last().map(String::as_str),
+        Some("/api/v1/auth/logout")
+    );
+}
+
+#[test]
+fn listeners_hear_each_change() {
+    let mut h = harness(&["b.example"], welcoming);
+    let heard = Rc::new(Cell::new(0));
+    let counting = Rc::clone(&heard);
+    let subscription = h
+        .deployments
+        .subscribe(Rc::new(move || counting.set(counting.get() + 1)));
+    h.start();
+    assert!(heard.get() >= 2);
+    drop(subscription);
+    let before = heard.get();
+    h.deployments.stop();
+    assert_eq!(heard.get(), before);
+    assert!(h.deployments.list().is_empty());
+}

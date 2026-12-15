@@ -1,3 +1,7 @@
+mod accounts;
+
+pub use accounts::{AccountEntry, AccountsHandle, ActingAs};
+
 use crate::age_gate;
 use crate::attributions::AttributionsPage;
 use crate::documents::DocumentPage;
@@ -8,15 +12,17 @@ use crate::security::gates::{Enrollment, Verification};
 use crate::signed_out::{SignedIn, SignedOut};
 use crate::theme::{self, Choices, Look};
 use crate::title_bar;
+use aspen_client_core::accounts::{Account, AccountRegistry, PRIMARY_ACCOUNT};
 use aspen_client_core::age_gate::{AgeSignal, Gate, gate_after, store_age_answer};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{
-    self, Client, Runtime, SessionVault, Spawn, Storage, VaultBackend, VaultOpening,
+    self, Client, Runtime, SessionVault, Spawn, VaultBackend, VaultOpening,
 };
 use aspen_client_core::signed_out::StartingServer;
 use aspen_client_io::{Io, Profile};
 use futures::StreamExt;
 use futures::channel::mpsc;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, StyledExt, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -28,12 +34,20 @@ const HELD_LINKS: usize = 8;
 
 /// The window's content: the age gate, opening the saved sign-ins, signing in, then the
 /// deployment signed in to, until its session ends, with what the session owes the deployment
-/// shown in its place until that is met.
+/// shown in its place until that is met. With several accounts on (`accounts.md`), each signed
+/// in stays connected behind the one in front, whose screen is the window's.
 pub struct Root {
     io: Io,
     profile: Profile,
     /// Set once the saved sign-ins are open, or the app goes on without them.
     saved: Option<Saved>,
+    /// The install's accounts, once the saved sign-ins are open.
+    registry: Option<AccountRegistry>,
+    /// The account in front in this window, whose screen `screen` is.
+    front: Account,
+    /// Every other account held, with its screen while it is signed in; one signed out has its
+    /// screen made when it comes to the front.
+    behind: Vec<(Account, Option<Screen>)>,
     screen: Screen,
     /// Links the system handed the app before a deployment was signed in to, opened once one
     /// is, oldest first.
@@ -160,6 +174,12 @@ impl Root {
             io,
             profile,
             saved: None,
+            registry: None,
+            front: Account {
+                id: PRIMARY_ACCOUNT.to_owned(),
+                server_url: String::new(),
+            },
+            behind: Vec::new(),
             screen: Screen::AgeQuestion,
             links: Vec::new(),
             gate_focus: cx.focus_handle(),
@@ -269,37 +289,83 @@ impl Root {
             vault,
             self.profile.page_origin.clone(),
         );
-        self.screen = match saved.starting_server() {
-            StartingServer::Known(server) if saved.has_session() => Self::home(
-                self.io.clone(),
-                self.profile.storage.clone(),
-                saved.client(server),
-                window,
-                cx,
-            ),
-            StartingServer::Known(_) | StartingServer::Ask | StartingServer::InsecurePage(_) => {
-                Self::signed_out(&saved, window, cx)
-            }
-        };
-        self.saved = Some(saved);
+        let registry = AccountRegistry::new(self.profile.storage.clone());
+        let state = registry.state(&Self::chosen_server(&saved));
+        self.saved = Some(saved.clone());
+        // Those behind are made first, so the one in front is the window's last word on what
+        // its screen registers.
+        self.behind = state
+            .accounts
+            .iter()
+            .filter(|account| account.id != state.front)
+            .map(|account| {
+                let saved = saved.for_account(account);
+                let screen = match saved.starting_server() {
+                    StartingServer::Known(server) if saved.has_session() => {
+                        Some(Self::home(&saved, saved.client(server), window, cx))
+                    }
+                    StartingServer::Known(_)
+                    | StartingServer::Ask
+                    | StartingServer::InsecurePage(_) => None,
+                };
+                (account.clone(), screen)
+            })
+            .collect();
+        self.front = state
+            .accounts
+            .iter()
+            .find(|account| account.id == state.front)
+            .cloned()
+            .expect("the account in front is one of those held");
+        self.registry = Some(registry);
+        self.screen = self.account_screen(&self.front.clone(), window, cx);
+        self.settle_front(window, cx);
+        self.note_accounts(cx);
         self.open_links(window, cx);
     }
 
+    /// The server the install chose last, which the first account is on while several accounts
+    /// are off; empty while none was.
+    fn chosen_server(saved: &Saved) -> String {
+        match saved.starting_server() {
+            StartingServer::Known(server) => server,
+            StartingServer::Ask | StartingServer::InsecurePage(_) => String::new(),
+        }
+    }
+
+    /// The screen `account` opens on: its home while a session is kept for it, and else the
+    /// screens that sign in.
+    fn account_screen(
+        &mut self,
+        account: &Account,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Screen {
+        let saved = self
+            .saved
+            .as_ref()
+            .expect("accounts follow opening")
+            .for_account(account);
+        match saved.starting_server() {
+            StartingServer::Known(server) if saved.has_session() => {
+                Self::home(&saved, saved.client(server), window, cx)
+            }
+            StartingServer::Known(_) | StartingServer::Ask | StartingServer::InsecurePage(_) => {
+                Self::signed_out(&saved, window, cx)
+            }
+        }
+    }
+
     fn signed_out(saved: &Saved, window: &mut Window, cx: &mut Context<Self>) -> Screen {
+        let account = saved.account().clone();
         let signed_out = cx.new(|cx| SignedOut::new(saved.clone(), window, cx));
         let signed_in = cx.subscribe_in(
             &signed_out,
             window,
-            |root, _, SignedIn(client), window, cx| {
+            move |root, _, SignedIn(client), window, cx| {
                 // A sign-in code's dialog may have signed in; nothing of signing in stays open.
                 window.close_all_dialogs(cx);
-                root.screen = Self::home(
-                    root.io.clone(),
-                    root.profile.storage.clone(),
-                    client.clone(),
-                    window,
-                    cx,
-                );
+                root.signed_in_as(&account, client.clone(), window, cx);
                 root.open_links(window, cx);
                 cx.notify();
             },
@@ -350,15 +416,9 @@ impl Root {
         }
     }
 
-    /// The deployment `client` signed in to; `storage` is the install's, where its device
-    /// preferences are kept.
-    fn home(
-        io: Io,
-        storage: Rc<dyn Storage>,
-        client: Client,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Screen {
+    /// The deployment `client` signed in to, of the install's `saved` sign-ins.
+    fn home(saved: &Saved, client: Client, window: &mut Window, cx: &mut Context<Self>) -> Screen {
+        let account = saved.account().id.clone();
         let (changed, mut changes) = mpsc::unbounded();
         let session = client.subscribe(Rc::new(move |session| {
             let _ = changed.unbounded_send(session.as_ref().map(|session| Owed::of(session)));
@@ -371,7 +431,7 @@ impl Root {
                     latest = next;
                 }
                 let followed = root.update_in(cx, |root, window, cx| {
-                    root.follow_session(latest, window, cx);
+                    root.follow_session(&account, latest, window, cx);
                     cx.notify();
                 });
                 if followed.is_err() || latest.is_none() {
@@ -380,7 +440,7 @@ impl Root {
             }
         });
         let owed = client.session().as_ref().map_or(Owed::Nothing, Owed::of);
-        let shown = Self::signed_in(owed, &io, &storage, &client, window, cx);
+        let shown = Self::signed_in(owed, saved, &client, window, cx);
         Screen::Home {
             shown,
             client,
@@ -393,17 +453,27 @@ impl Root {
     /// nothing of it ran while the session could do nothing else.
     fn signed_in(
         owed: Owed,
-        io: &Io,
-        storage: &Rc<dyn Storage>,
+        saved: &Saved,
         client: &Client,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Shown {
-        let (io, client) = (io.clone(), client.clone());
+        let (io, client) = (saved.io.clone(), client.clone());
         match owed {
             Owed::Nothing => {
-                let storage = storage.clone();
-                Shown::App(cx.new(|cx| Home::new(io, storage, client, window, cx)))
+                let storage = saved.storage().clone();
+                let user = client
+                    .session()
+                    .expect("a session that owes nothing is held")
+                    .user_id;
+                let abroad = saved.abroad(user);
+                let accounts = AccountsHandle::new(cx.entity().downgrade(), saved.account());
+                let home =
+                    cx.new(|cx| Home::new(io, storage, client, abroad, accounts, window, cx));
+                // The account in front draws what the others hold too (the switcher's marks,
+                // another account's call bar), so the window redraws as any of them changes.
+                cx.observe(&home, |_, _, cx| cx.notify()).detach();
+                Shown::App(home)
             }
             Owed::SecondFactor => {
                 Shown::Enrolling(cx.new(|cx| Enrollment::new(client, io, window, cx)))
@@ -414,26 +484,45 @@ impl Root {
         }
     }
 
-    /// Follows a change to the signed-in session: signed out when it ended, else the screen for
-    /// what it owes now.
-    fn follow_session(&mut self, owed: Option<Owed>, window: &mut Window, cx: &mut Context<Self>) {
-        let Screen::Home { shown, client, .. } = &self.screen else {
+    /// Follows a change to `account`'s session: signed out when it ended, else the screen for
+    /// what it owes now. An account behind that is signed out is kept as signed out, its screen
+    /// made when it comes to the front.
+    fn follow_session(
+        &mut self,
+        account: &str,
+        owed: Option<Owed>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((held, front)) = self.held(account) else {
+            return;
+        };
+        let saved = self
+            .saved
+            .as_ref()
+            .expect("Home follows opening")
+            .for_account(&held);
+        let Some(Screen::Home { shown, client, .. }) = self.screen_of(account) else {
             return;
         };
         let Some(owed) = owed else {
-            let saved = self.saved.clone().expect("Home follows opening");
-            self.screen = Self::signed_out(&saved, window, cx);
+            let signed_out = front.then(|| Self::signed_out(&saved, window, cx));
+            self.set_screen(account, signed_out);
+            self.note_accounts(cx);
             return;
         };
         if shown.owed() == owed {
             return;
         }
         let client = client.clone();
-        let next = Self::signed_in(owed, &self.io, &self.profile.storage, &client, window, cx);
-        if let Screen::Home { shown, .. } = &mut self.screen {
+        let next = Self::signed_in(owed, &saved, &client, window, cx);
+        if let Some(Screen::Home { shown, .. }) = self.screen_of(account) {
             *shown = next;
         }
-        self.open_links(window, cx);
+        self.settle_front(window, cx);
+        if front {
+            self.open_links(window, cx);
+        }
     }
 
     /// The home of the deployment signed in to, while it is shown: not while a gate the session
@@ -629,6 +718,19 @@ impl Render for Root {
                 .child(content)
                 .into_any_element()
         };
+        // An account that must sign in, or owes its deployment something, shows its screen with
+        // the switcher over it, so the window can go back to another. A page of the app's own
+        // (About, a document) covers every account, so it goes without.
+        let switcher = (!home && self.page.is_none())
+            .then(|| self.switcher_over(cx))
+            .flatten()
+            .map(|switcher| {
+                div()
+                    .absolute()
+                    .bottom(px(16.))
+                    .inset_s(px(16.), cx)
+                    .child(switcher)
+            });
         // A phone's status and navigation bars, a display cutout, and the soft keyboard cover
         // these edges (none on a desktop). The background is drawn beneath them and everything
         // else is kept clear of them, so the message box stays above the keyboard.
@@ -663,7 +765,13 @@ impl Render for Root {
                     .pr(insets.right)
                     .pb(insets.bottom)
                     .pl(insets.left)
-                    .child(content)
+                    .child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .child(content)
+                            .children(switcher),
+                    )
                     .child(crate::announce::announcer(cx)),
             )
     }

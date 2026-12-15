@@ -14,6 +14,10 @@ use aspen_wire::permissions::Permissions;
 pub enum Setting {
     #[strum(serialize = "user.account")]
     UserAccount,
+    #[strum(serialize = "user.accounts")]
+    UserAccounts,
+    #[strum(serialize = "user.accounts.useSeveral")]
+    UserAccountsUseSeveral,
     #[strum(serialize = "user.audio")]
     UserAudio,
     #[strum(serialize = "user.audio.microphone")]
@@ -66,6 +70,8 @@ pub enum Setting {
     UserPrivacyTyping,
     #[strum(serialize = "user.blocked")]
     UserBlocked,
+    #[strum(serialize = "user.otherServers")]
+    UserOtherServers,
     #[strum(serialize = "user.developer.mode")]
     UserDeveloperMode,
     #[strum(serialize = "user.developer.idWizard")]
@@ -107,6 +113,8 @@ impl Setting {
 pub struct UserContext {
     /// A build with calls, which chooses the microphone, speaker, and camera.
     pub calls: bool,
+    /// The account signs in at other servers, which Settings lists.
+    pub other_servers: bool,
     /// A platform whose reader may keep the system's title bar (`title_bar::CHOOSABLE`).
     pub title_bar: bool,
     pub desktop: Desktop,
@@ -185,6 +193,15 @@ const fn user(
 /// Everything Settings (`settings.rs`) holds that its search finds, in its order.
 pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
     user(Setting::UserAccount, tr::settings::account, nowhere),
+    user(Setting::UserAccounts, tr::accounts::heading, nowhere),
+    Entry {
+        hint: Some(tr::accounts::use_several_hint),
+        ..user(
+            Setting::UserAccountsUseSeveral,
+            tr::accounts::use_several,
+            || vec![tr::accounts::heading()],
+        )
+    },
     Entry {
         availability: Some(with_calls),
         ..user(Setting::UserAudio, tr::settings::audio, nowhere)
@@ -354,6 +371,14 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
     Entry {
         hint: Some(tr::blocking::blocked_users_hint),
         ..user(Setting::UserBlocked, tr::blocking::blocked_users, nowhere)
+    },
+    Entry {
+        availability: Some(|context| offered_if(context.other_servers)),
+        ..user(
+            Setting::UserOtherServers,
+            tr::deployments::other_servers,
+            nowhere,
+        )
     },
     Entry {
         hint: Some(tr::bots::developer_mode_hint),

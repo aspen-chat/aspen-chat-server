@@ -1,0 +1,144 @@
+{
+  "$comment": "How an install's list of accounts (`aspen.accounts`) is read, and where each account's sessions are kept. The TypeScript client's AccountRegistry and session keys (packages/protocol/test/accountsVectors.test.ts) and the GPUI client's core::accounts both run every case. `kept` is what storage holds under `aspen.accounts` (null for nothing), `chosen` the server the install chose, `state` what the registry answers.",
+  "reading": [
+    {
+      "name": "nothing kept holds the first account on the chosen server",
+      "kept": null,
+      "chosen": "https://home.example",
+      "state": {
+        "enabled": false,
+        "front": "primary",
+        "accounts": [{ "id": "primary", "serverUrl": "https://home.example" }]
+      }
+    },
+    {
+      "name": "while off, the one account follows the chosen server",
+      "kept": "{\"version\":1,\"enabled\":false,\"front\":\"local\",\"accounts\":[{\"id\":\"local\",\"serverUrl\":\"https://a.example\"}]}",
+      "chosen": "https://b.example",
+      "state": {
+        "enabled": false,
+        "front": "local",
+        "accounts": [{ "id": "local", "serverUrl": "https://b.example" }]
+      }
+    },
+    {
+      "name": "while on, every account keeps its own server",
+      "kept": "{\"version\":1,\"enabled\":true,\"front\":\"local\",\"accounts\":[{\"id\":\"primary\",\"serverUrl\":\"https://a.example\"},{\"id\":\"local\",\"serverUrl\":\"https://b.example\"}]}",
+      "chosen": "https://c.example",
+      "state": {
+        "enabled": true,
+        "front": "local",
+        "accounts": [
+          { "id": "primary", "serverUrl": "https://a.example" },
+          { "id": "local", "serverUrl": "https://b.example" }
+        ]
+      }
+    },
+    {
+      "name": "turned on with none listed holds the first account",
+      "kept": "{\"version\":1,\"enabled\":true,\"front\":null,\"accounts\":[]}",
+      "chosen": "https://home.example",
+      "state": {
+        "enabled": true,
+        "front": "primary",
+        "accounts": [{ "id": "primary", "serverUrl": "https://home.example" }]
+      }
+    },
+    {
+      "name": "text that is not JSON is nothing kept",
+      "kept": "not json",
+      "chosen": "https://home.example",
+      "state": {
+        "enabled": false,
+        "front": "primary",
+        "accounts": [{ "id": "primary", "serverUrl": "https://home.example" }]
+      }
+    },
+    {
+      "name": "null is nothing kept",
+      "kept": "null",
+      "chosen": "https://home.example",
+      "state": {
+        "enabled": false,
+        "front": "primary",
+        "accounts": [{ "id": "primary", "serverUrl": "https://home.example" }]
+      }
+    },
+    {
+      "name": "another version is nothing kept",
+      "kept": "{\"version\":2,\"enabled\":true,\"accounts\":[{\"id\":\"a\",\"serverUrl\":\"https://a.example\"}]}",
+      "chosen": "https://home.example",
+      "state": {
+        "enabled": false,
+        "front": "primary",
+        "accounts": [{ "id": "primary", "serverUrl": "https://home.example" }]
+      }
+    },
+    {
+      "name": "accounts that are not a list are nothing kept",
+      "kept": "{\"version\":1,\"enabled\":true,\"accounts\":{}}",
+      "chosen": "https://home.example",
+      "state": {
+        "enabled": false,
+        "front": "primary",
+        "accounts": [{ "id": "primary", "serverUrl": "https://home.example" }]
+      }
+    },
+    {
+      "name": "malformed and repeated entries are dropped, and a front not held is the first",
+      "kept": "{\"version\":1,\"enabled\":true,\"front\":\"gone\",\"accounts\":[{\"id\":\"a\",\"serverUrl\":\"https://home.example\"},{\"id\":\"a\",\"serverUrl\":\"https://other.example\"},{\"id\":3},null,{\"id\":\"\",\"serverUrl\":\"https://x.example\"}]}",
+      "chosen": "https://home.example",
+      "state": {
+        "enabled": true,
+        "front": "a",
+        "accounts": [{ "id": "a", "serverUrl": "https://home.example" }]
+      }
+    },
+    {
+      "name": "no more than five are held",
+      "kept": "{\"version\":1,\"enabled\":true,\"front\":\"f\",\"accounts\":[{\"id\":\"a\",\"serverUrl\":\"https://a.example\"},{\"id\":\"b\",\"serverUrl\":\"https://a.example\"},{\"id\":\"c\",\"serverUrl\":\"https://a.example\"},{\"id\":\"d\",\"serverUrl\":\"https://a.example\"},{\"id\":\"e\",\"serverUrl\":\"https://a.example\"},{\"id\":\"f\",\"serverUrl\":\"https://a.example\"}]}",
+      "chosen": "https://a.example",
+      "state": {
+        "enabled": true,
+        "front": "a",
+        "accounts": [
+          { "id": "a", "serverUrl": "https://a.example" },
+          { "id": "b", "serverUrl": "https://a.example" },
+          { "id": "c", "serverUrl": "https://a.example" },
+          { "id": "d", "serverUrl": "https://a.example" },
+          { "id": "e", "serverUrl": "https://a.example" }
+        ]
+      }
+    }
+  ],
+  "keys": [
+    {
+      "account": { "id": "primary", "serverUrl": "https://home.example" },
+      "session": "aspen.session",
+      "foreign": [
+        { "homeUser": "user", "domain": "b.example", "key": "aspen.session.user@b.example" },
+        {
+          "homeUser": "another",
+          "domain": "b.example:8443",
+          "key": "aspen.session.another@b.example:8443"
+        }
+      ]
+    },
+    {
+      "account": { "id": "local", "serverUrl": "https://home.example" },
+      "session": "aspen.session.account.local",
+      "foreign": [
+        {
+          "homeUser": "user",
+          "domain": "b.example",
+          "key": "aspen.session.account.local@b.example"
+        },
+        {
+          "homeUser": "another",
+          "domain": "b.example",
+          "key": "aspen.session.account.local@b.example"
+        }
+      ]
+    }
+  ]
+}

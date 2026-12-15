@@ -139,6 +139,8 @@ the other's files or both run the same vectors.
   | `spec/activity_vectors.json`                    | `core/src/activity.rs`                              | `packages/app/src/features/activity/activityVectors.test.ts`                                          |
   | `spec/search_vectors.json`                      | `core/src/search.rs`                                | `packages/app/src/features/search/searchVectors.test.ts`                                              |
   | `spec/settings_search_vectors.json`             | `core/src/settings_search.rs`                       | `packages/app/src/features/settings-search/match.test.ts`                                             |
+  | `spec/accounts_vectors.json`                    | `core/src/accounts.rs`                              | `packages/protocol/test/accountsVectors.test.ts`                                                      |
+  | `spec/protocol_vectors.json`                    | `core/src/protocol.rs`                              | `packages/protocol/test/protocolVectors.test.ts`                                                      |
   | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                 | `packages/app/src/i18n/messages.test.ts`                                                              |
   | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                 | `packages/app/attributions/plugin.test.ts`                                                            |
   | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                          | `packages/desktop/src/main/autostartEntry.test.ts`                                                    |
@@ -406,10 +408,11 @@ each state.
 `app/src/admin/` is the Administration Dashboard (`AdminDashboard.tsx`), opened from the tile under
 the rail's communities that `admin::offered` draws only for someone holding a deployment role with a
 dashboard permission; the tile counts the open reports for a reviewer. While it is open the sidebar
-holds its tabs, under its own resizable width (`ADMIN_RAIL`), and the main pane the tab chosen.
-Which tabs are offered is `core::admin` (`allowed_tabs`, `tab_shown`), from the caller's deployment
-permissions; the deployment checks every request itself. A change to them, or a report opened or
-closed, redraws it (`Topic::Admin`, `Topic::Reports`).
+holds its tabs, under its own resizable width (`ADMIN_RAIL`), and the main pane the tab chosen. It
+is the home's: opening it while another deployment is shown shows the home first, and the tile
+follows the home's permissions. Which tabs are offered is `core::admin` (`allowed_tabs`,
+`tab_shown`), from the caller's deployment permissions; the deployment checks every request itself.
+A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Topic::Reports`).
 
 - **The directories** (`admin::directory`): users and communities, searched after a pause in typing,
   sorted by the column headings (announced as sorted through the fork's `aria_sort`), and paged by
@@ -608,12 +611,12 @@ header's picture would be. The channel and DM headers' pin control (`app/src/pin
 channel's pins, newest first, through the same rows, with Unpin for those who may pin there; going
 to one closes the list. The list is the store's, read the first time it shows and kept by `pin`
 events; a pin of a message the store lacks drops every held list, and the list shown reads its own
-again as it is drawn. The GPUI client signs in to one deployment, so the feed and the saves are that
-deployment's alone; merging several, as the TypeScript client does, would go through
-`aspen_client_core::search::merge`, which `spec/search_vectors.json` holds. `--example personal`
-drives the feed's tabs, its filters, Mark all read, the saved page, the saved mark, the pins list
-with Unpin and going to a pin, and a thread's starter heading its replies, checking what the
-deployment holds after each; `--example a11y` audits the pins, the feed, and the saved page.
+again as it is drawn. The feed and the saves are the home's alone; merging the other deployments'
+in, as the TypeScript client does, would go through `aspen_client_core::search::merge`, which
+`spec/search_vectors.json` holds. `--example personal` drives the feed's tabs, its filters, Mark all
+read, the saved page, the saved mark, the pins list with Unpin and going to a pin, and a thread's
+starter heading its replies, checking what the deployment holds after each; `--example a11y` audits
+the pins, the feed, and the saved page.
 
 ## Message search
 
@@ -627,7 +630,7 @@ beside it; a search given up or failed part way keeps where it had read to, and 
 from there. Each result is a plain-text preview, its spoilers masked before its tags are read as
 names (`mask_spoilers`, `decode_tags`), clamped to three lines, with where it was said
 (`aspen_client_core::place`), and going to it closes the dialog and opens it in place, a reply in
-its thread. The client signs in to one deployment, so there is no searching every deployment.
+its thread. It searches the deployment shown, not every deployment the account uses.
 `--example personal` searches by words and by whom they tag and goes to a result; `--example a11y`
 audits the dialog with its results.
 
@@ -647,9 +650,9 @@ and pressed, `app::navigate::follow` takes it where it leads:
 - **An invite of the home** opens its invite screen, and a registration link its community invite's,
   or home (see Getting into a community).
 - **The home's attributions** open in place of the screen (see The shell around the app).
-- **What this client has no screen for** (the dashboard, adding a bot, another deployment, which
-  this client does not sign in to) opens in the system's browser, at the deployment's web client;
-  another deployment's invite opens on that deployment's web client.
+- **What this client has no screen for** (the dashboard, adding a bot, a route of another
+  deployment) opens in the system's browser, at the deployment's web client; another deployment's
+  invite opens on that deployment's web client.
 - **Any other page or mail address** opens in the system's browser, checked by
   `core::safe_url::message_link_url` first.
 
@@ -918,6 +921,52 @@ it.
 `app/examples/signin.rs` drives each of these against a deployment as the other drivers do, changing
 its settings with its operator command and reading its mail from Mailpit.
 
+## Other deployments and several accounts
+
+`client/docs/architecture/deployments.md` and `accounts.md` describe what both clients do; here is
+where this one does it.
+
+- **Other deployments** (`aspen_client_core::deployments::Deployments`): the home's list of the
+  other deployments the account uses is read as `Home` opens and followed on
+  `foreignDeploymentsChanged`; each is signed in to by an assertion from the home, only where it
+  shares a protocol version with this client (`core::protocol`), and gets a sync of its own
+  (`Sync::abroad`), its session kept under the account's key for that domain (`Saved::abroad`).
+  `Home` holds the home's sync, which the account's own things act on (the user bar, Settings, DMs,
+  the feed, saved messages, rings), and the sync shown: choosing another deployment's community on
+  the rail shows that deployment (`home::abroad`), and a link, the DMs, the feed, or the saved page
+  shows the home again first. The rail holds every deployment's communities in the account's order,
+  another deployment's marked with a globe and named "{community} at {domain}". The add dialog's
+  last option (`servers::OtherServerForm`), offered only where the home takes part in federation
+  (`Sync::federation_domain`), signs in at another server with an invite there, asking for a
+  registration invite when that server asks; Settings lists the other servers and leaves one,
+  pressed twice (`servers::OtherServers`). What counts as using the app is told to every deployment
+  signed in to, and signing out signs out of each before the home.
+- **Several accounts** (`Root`, `root::accounts`): Settings' Accounts section turns them on, lists
+  them with Switch and Sign out (pressed twice), adds one, and asks before turning them off, which
+  signs out every account but the one in front. `Root` keeps the install's accounts
+  (`aspen_client_core::accounts::AccountRegistry`), the one in front, whose screen is the window's,
+  and those behind, each signed in with a `Home` of its own, connected, or kept signed out until it
+  comes to the front; what each keeps is under its own keys (`Saved::for_account`). The switcher at
+  the foot of the rail (`home::switcher`), drawn over the signed-out and owed screens too (not over
+  a page of the app's own) while several are held, lists every account with its unread tags and
+  offers Add account, which opens the sign-in screen's own forms in a dialog: an account already
+  held, or one past `MAX_ACCOUNTS`, is signed out again and refused. Signing one out ends its
+  sessions at home and everywhere from there and lets go of it, the window moving to the next. Only
+  the account in front reports activity, follows its own language, and opens profile cards
+  (`Home::set_front`); the message box says which account it posts as while several are held
+  (`home::acting_as`). An account behind still rings: answering brings it to the front, and its
+  call's bar shows over the account in front, following it bringing its account forward.
+- **Not yet**: a route of another deployment (`/at/{domain}/…`) and the links naming one, DM lists
+  mixing deployments, the feed, saved messages, and search across deployments, a foreign
+  registration invite in the join form opening the add-a-server form, each window remembering its
+  own account in front and each account its last route, a ring naming its account, and a call of an
+  account behind drawn full screen.
+
+`app/examples/accounts.rs` drives both against two deployments that federate, reached over HTTPS:
+adding a server with an invite, joining and posting there, leaving it, then adding an account of the
+other deployment, switching back, signing it out, and turning several accounts off. `--example a11y`
+audits Settings' accounts, the add dialog, and the switcher's menu.
+
 ## The shell around the app
 
 - **About Aspen** (`app::about`), from Settings' foot, shows what `AboutDialog` shows: the
@@ -980,16 +1029,16 @@ its settings with its operator command and reading its mail from Mailpit.
   shell alike, so a build that installs none closes its window as before. On Linux the tray is a
   StatusNotifierItem served by `ksni` on a thread of its own (`desktop/src/tray.rs`), drawn from
   `packages/desktop/build/icons/`: clicking it shows the window, and its menu holds Show or Hide,
-  Mute microphone during a call under any account (ticked while muted, greyed where the reader
-  cannot unmute), and Quit, in the app's language and its direction. A close that would end the app
-  (hiding turned off, or the tray's Quit) asks first while a message waits for files still
-  uploading, and choosing to keep uploading ends the quit. A second launch, or a link the system
-  hands the app, shows the hidden window. Opening at sign-in is the XDG autostart entry
-  `aspen-gpui.desktop` (`desktop/src/autostart.rs`, the same text as the Electron app's,
-  `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the Electron app's, and
-  starting the app with `--background`, which opens its window hidden. Settings shows both choices,
-  the second read back from the entry and offered only in a release build outside Flatpak. Windows
-  and macOS have neither hiding nor a tray yet, so their window closes.
+  Mute microphone during a call under any account, on any deployment (ticked while muted, greyed
+  where the reader cannot unmute), and Quit, in the app's language and its direction. A close that
+  would end the app (hiding turned off, or the tray's Quit) asks first while a message, to any
+  deployment, waits for files still uploading, and choosing to keep uploading ends the quit. A
+  second launch, or a link the system hands the app, shows the hidden window. Opening at sign-in is
+  the XDG autostart entry `aspen-gpui.desktop` (`desktop/src/autostart.rs`, the same text as the
+  Electron app's, `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the
+  Electron app's, and starting the app with `--background`, which opens its window hidden. Settings
+  shows both choices, the second read back from the entry and offered only in a release build
+  outside Flatpak. Windows and macOS have neither hiding nor a tray yet, so their window closes.
 - **The log file** (`desktop/src/file_log.rs`, as [the desktop log](desktop-log.md) describes the
   Electron app's): `aspen.log` in the profile's `logs/` directory (`~/Library/Logs/Aspen GPUI` on
   macOS), rolled to `aspen.old.log` at 256 KiB, each entry stamped in UTC to the millisecond, cut at
@@ -1082,8 +1131,10 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   and checks each plays the other's.
 - **The window.** The app's `build.rs` sets `cfg(calls)` on the desktop targets, those the engine
   and WebRTC are dependencies of; elsewhere the call screen and the lists of who is in a call still
-  draw, without the buttons that join. `calls::live::Calls` holds one engine per signed-in account,
-  started on the first join, and the latest `CallState`; it is drawn in three places:
+  draw, without the buttons that join. `calls::live::Calls` holds one engine for each deployment
+  each signed-in account uses, started on the first join, and the latest `CallState`; the user is in
+  one call at a time across them all, so joining one leaves whichever other they are in
+  (`calls::live`'s `Held`). It is drawn in three places:
   - under each voice channel in the sidebar, who is in its call (`calls::participants`), from the
     store's record of the channel's call (`voiceSession`, `voiceParticipant`, and `voiceSpeaking`
     events), so it shows whether or not the reader is in the call, in the order and to the limit

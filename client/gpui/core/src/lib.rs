@@ -2,6 +2,7 @@
 //! toolkit, so its tests run alone, as the TypeScript client's `packages/protocol` is free of
 //! React. Where the two clients must agree, a vector file in `spec/` holds both to the same cases.
 
+pub mod accounts;
 pub mod activity;
 pub mod admin;
 pub mod age_gate;
@@ -10,6 +11,7 @@ pub mod channel_list;
 pub mod community_settings;
 pub mod composer;
 pub mod crop;
+pub mod deployments;
 pub mod device_link;
 pub mod dms;
 pub mod emoji;
@@ -35,6 +37,7 @@ pub mod polls;
 pub mod preferences;
 pub mod presence;
 pub mod profile;
+pub mod protocol;
 pub mod qr;
 pub mod quick_reactions;
 pub mod rail;

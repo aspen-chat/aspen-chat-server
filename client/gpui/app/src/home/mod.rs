@@ -3,7 +3,15 @@
 //! The rail's first entry shows the caller's DMs in place of a community's channels (`dms`).
 //! A thread opened from the conversation shows in a panel beside it ([`ThreadPanel`]), until it
 //! is closed or another channel opens.
+//!
+//! The account's home is one deployment of several it may use (`deployments.md`): it signs in to
+//! the others it names ([`Deployments`]), whose communities stand on the same rail, and choosing
+//! one shows that deployment in place of the home (`sync`), until the home or a community of
+//! another is chosen. What belongs to the account (its profile, Settings, and signing out) acts
+//! on the home whichever deployment is shown (`home_sync`).
 
+mod abroad;
+mod accounts;
 mod channels;
 mod dms;
 mod going;
@@ -27,16 +35,19 @@ use crate::personal::{Page, Personal};
 use crate::plugin_channel::{PluginChannel, PluginChannelEvent, plugin_channel};
 use crate::theme::ActiveTokens as _;
 use crate::threads::{CloseThread, ThreadPanel};
+use abroad::everywhere;
+pub(crate) use accounts::{AccountSummary, acting_as, switcher};
 use aspen_client_core::admin::AdminTab;
 use aspen_client_core::channel_list::landing_channel;
 use aspen_client_core::composer::drafts::Drafts;
+use aspen_client_core::deployments::{Deployments, DeploymentsOptions, DeploymentsSubscription};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{Client, Spawn, Storage};
 use aspen_client_core::notify_rules::is_dm;
 use aspen_client_core::preferences::{ADMIN_RAIL, CHANNEL_LIST, LANGUAGE};
 use aspen_client_core::route::Destination;
 use aspen_client_core::store::{RecordStore, Topic};
-use aspen_client_core::sync::{PresenceWatch, Status, Sync, SyncListener};
+use aspen_client_core::sync::{ForeignNotice, PresenceWatch, Status, Sync, SyncListener};
 use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Message;
@@ -54,15 +65,21 @@ use gpui_kit::*;
 pub(crate) use header::head_height;
 use pane::{EdgeDrag, Pane};
 use rail::RailState;
+use std::cell::Cell;
 use std::rc::Rc;
 
-/// What the sync told, carried to the window's thread. The sync tells its listener while it
-/// writes the store, when no view may be updated, so each note waits for the window's turn.
+/// What a sync told, carried to the window's thread. A sync tells its listener while it writes
+/// the store, when no view may be updated, so each note waits for the window's turn. Every
+/// deployment's sync tells the same notes; topics name records by ids no two deployments share.
 enum Note {
     Changed(Vec<Topic>),
     Status,
     /// A message arrived live, which the activity feed may take in.
     Arrived(Box<Message>),
+    /// What the home said of the account's other deployments.
+    Foreign(ForeignNotice),
+    /// One of the other deployments was signed in to, failed, or was let go of.
+    Deployments,
 }
 
 struct Notes(mpsc::UnboundedSender<Note>);
@@ -84,7 +101,21 @@ impl SyncListener for Notes {
 }
 
 pub struct Home {
+    /// The deployment shown: the home's sync, or another deployment's while one of its
+    /// communities is shown.
     sync: Sync,
+    /// The account's home, which account-wide things act on.
+    home_sync: Sync,
+    /// The domain of the deployment shown; `None` while it is the home.
+    shown: Option<String>,
+    deployments: Deployments<Sync>,
+    _deployments: DeploymentsSubscription<Sync>,
+    /// The window's accounts, which the switcher and Settings act on.
+    accounts: crate::root::AccountsHandle,
+    /// Whether this account is the one the window shows ([`Home::set_front`]).
+    in_front: Rc<Cell<bool>>,
+    /// Every deployment the account is signed in to, the home first.
+    everywhere: crate::activity::Syncs,
     io: Io,
     /// What the caller wrote in each channel's box and did not send, kept on this device.
     drafts: Drafts,
@@ -146,11 +177,20 @@ pub struct Home {
     _arrivals: Subscription,
     /// Tells the sync when the window gains and loses focus ([`crate::activity`]).
     _focus: Subscription,
-    /// The account's call, and the redraw each of its changes asks for.
+    /// The calls of the deployment shown, one of `every_call`.
     #[cfg(calls)]
     calls: Entity<crate::calls::live::Calls>,
+    /// The home's calls, which Settings lists devices through.
     #[cfg(calls)]
-    _calls_changed: Subscription,
+    home_calls: Entity<crate::calls::live::Calls>,
+    /// Each deployment's calls, by domain (`None` for the home), made as each is first shown,
+    /// with the redraw [`Home::make_calls`] subscribes.
+    #[cfg(calls)]
+    every_call: Vec<(
+        Option<String>,
+        Entity<crate::calls::live::Calls>,
+        Subscription,
+    )>,
     #[cfg(calls)]
     full_screen: crate::calls::full_screen::FullScreen,
     /// Whether the account's language has been shown since its preferences were first read;
@@ -168,10 +208,14 @@ pub struct Home {
 }
 
 impl Home {
+    /// The signed-in screen of the account `client` is signed in to; `abroad` makes its
+    /// clients of other deployments.
     pub fn new(
         io: Io,
         storage: Rc<dyn Storage>,
         client: Client,
+        abroad: crate::saved::Abroad,
+        accounts: crate::root::AccountsHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -181,12 +225,43 @@ impl Home {
             client,
             Rc::new(io.clone()),
             Rc::new(io.clone()),
-            spawn,
+            spawn.clone(),
             storage.clone(),
         )
         .expect("a deployment signed in to has an http or https origin");
         let (sender, mut notes) = mpsc::unbounded();
-        sync.listen(Rc::new(Notes(sender)));
+        sync.listen(Rc::new(Notes(sender.clone())));
+        let foreign = sender.clone();
+        sync.on_foreign(Rc::new(move |notice| {
+            let _ = foreign.unbounded_send(Note::Foreign(notice));
+        }));
+        let deployments = {
+            let (home, made_io, made_spawn) = (sync.clone(), io.clone(), spawn.clone());
+            let made_sender = sender.clone();
+            Deployments::new(DeploymentsOptions {
+                home: sync.client().clone(),
+                client: Box::new(move |domain| abroad(domain)),
+                sync: Box::new(move |client| {
+                    let sync = Sync::abroad(
+                        client.clone(),
+                        Rc::new(made_io.clone()),
+                        Rc::new(made_io.clone()),
+                        made_spawn.clone(),
+                        &home,
+                    )
+                    .expect("another deployment is reached over https");
+                    sync.listen(Rc::new(Notes(made_sender.clone())));
+                    sync
+                }),
+                sync_stopped: Box::new(|_| {}),
+                runtime: Rc::new(io.clone()),
+                spawn: spawn.clone(),
+            })
+        };
+        let changed = sender.clone();
+        let deployments_changed = deployments.subscribe(Rc::new(move || {
+            let _ = changed.unbounded_send(Note::Deployments);
+        }));
         let notes = cx.spawn_in(window, async move |home, cx| {
             while let Some(first) = notes.next().await {
                 // Everything told since the window last ran is taken together.
@@ -203,23 +278,27 @@ impl Home {
             }
         });
         sync.start();
-        crate::activity::opened(&sync, window);
-        let focus = crate::activity::follow_focus(&sync, window, cx);
-        crate::profile_card::Reach::register(cx.entity().downgrade(), &io, window, cx);
+        let starting = deployments.clone();
+        spawn(Box::pin(async move { starting.start().await }));
+        let in_front = Rc::new(Cell::new(false));
+        let everywhere = everywhere(&sync, &deployments);
+        // An account behind reports no activity, so it shows as away and its phones may be woken.
+        let attended: crate::activity::Syncs = {
+            let (in_front, everywhere) = (in_front.clone(), everywhere.clone());
+            Rc::new(move || {
+                if in_front.get() {
+                    everywhere()
+                } else {
+                    Vec::new()
+                }
+            })
+        };
+        let focus = crate::activity::follow_focus(attended, window, cx);
         Media::install(&io, cx);
         let arrivals = Media::global(cx).arrivals().clone();
         let arrivals = cx.subscribe(&arrivals, |_, _, _: &Arrived, cx| cx.notify());
         #[cfg(calls)]
-        let calls = cx.new(|cx| crate::calls::live::Calls::new(sync.clone(), io.clone(), cx));
-        #[cfg(calls)]
-        let calls_changed = cx.observe_in(&calls, window, |home, calls, window, cx| {
-            crate::background::refresh(cx);
-            crate::calls::ended::show(&calls, window, cx);
-            home.full_screen.follow(&calls, window, cx);
-            // The dial tone plays only while connected.
-            home.follow_rings(window, cx);
-            cx.notify();
-        });
+        let (calls, calls_changed) = Self::make_calls(&sync, &io, window, cx);
         // Followed once it is made, for the sending guard and the tray.
         let made = cx.entity();
         cx.defer(move |cx| crate::background::follow(&made, cx));
@@ -234,7 +313,14 @@ impl Home {
         let pins =
             cx.new(|cx| crate::pins::Pins::new(sync.clone(), io.clone(), navigate.clone(), cx));
         Home {
-            sync,
+            sync: sync.clone(),
+            home_sync: sync,
+            shown: None,
+            deployments,
+            _deployments: deployments_changed,
+            accounts,
+            in_front,
+            everywhere,
             io,
             drafts: Drafts::new(storage),
             community: None,
@@ -268,9 +354,11 @@ impl Home {
             _arrivals: arrivals,
             _focus: focus,
             #[cfg(calls)]
-            calls,
+            calls: calls.clone(),
             #[cfg(calls)]
-            _calls_changed: calls_changed,
+            home_calls: calls.clone(),
+            #[cfg(calls)]
+            every_call: vec![(None, calls, calls_changed)],
             #[cfg(calls)]
             full_screen: Default::default(),
             language_followed: false,
@@ -280,27 +368,47 @@ impl Home {
         }
     }
 
-    /// The account's sync, whose uploads the sending guard asks after
-    /// ([`crate::background`]).
-    pub(crate) fn sync(&self) -> &Sync {
-        &self.sync
+    /// The sync of every deployment the account is signed in to, the home's first, whose uploads
+    /// the sending guard asks after ([`crate::background`]).
+    pub(crate) fn every_sync(&self) -> Vec<Sync> {
+        std::iter::once(self.home_sync.clone())
+            .chain(
+                self.deployments
+                    .list()
+                    .into_iter()
+                    .filter_map(|deployment| deployment.sync),
+            )
+            .collect()
     }
 
-    /// The account's call, which the tray's menu mutes ([`crate::background`]).
+    /// Each deployment's calls made so far, whichever the tray's menu mutes is in
+    /// ([`crate::background`]).
     #[cfg(calls)]
-    pub(crate) fn calls(&self) -> &Entity<crate::calls::live::Calls> {
-        &self.calls
+    pub(crate) fn every_calls(&self) -> impl Iterator<Item = &Entity<crate::calls::live::Calls>> {
+        self.every_call.iter().map(|(_, calls, _)| calls)
     }
 
     fn noted(&mut self, notes: Vec<Note>, window: &mut Window, cx: &mut Context<Self>) {
         let mut topics = Vec::new();
         let mut arrivals = Vec::new();
+        let mut deployments = false;
         for note in notes {
             match note {
                 Note::Changed(changed) => topics.extend(changed),
                 Note::Status => {}
                 Note::Arrived(message) => arrivals.push(message),
+                Note::Foreign(ForeignNotice::Deployments { domain, used }) => {
+                    self.deployments.follow(&domain, used);
+                }
+                // Signing in there reads the DM with the rest of what the user holds there.
+                Note::Foreign(ForeignNotice::Dm { domain, .. }) => {
+                    self.deployments.follow(&domain, true);
+                }
+                Note::Deployments => deployments = true,
             }
+        }
+        if deployments {
+            self.follow_deployments(window, cx);
         }
         if let Some(personal) = &self.personal {
             personal.update(cx, |personal, cx| {
@@ -311,9 +419,12 @@ impl Home {
             });
         }
         self.arrive(window, cx);
-        if !self.language_followed || topics.contains(&Topic::Preference(LANGUAGE.key.to_string()))
+        // Account preferences are the front account's.
+        if self.in_front.get()
+            && (!self.language_followed
+                || topics.contains(&Topic::Preference(LANGUAGE.key.to_string())))
         {
-            self.language_followed = crate::language::follow_account(&self.sync, cx);
+            self.language_followed = crate::language::follow_account(&self.home_sync, cx);
         }
         self.settle(window, cx);
         if let Some(conversation) = &self.conversation {
@@ -331,36 +442,43 @@ impl Home {
         }
         // A volume, a device chosen, a mute for this user, or a block may have changed.
         #[cfg(calls)]
-        self.calls
-            .update(cx, |calls, cx| calls.preferences_changed(cx));
+        for (_, calls, ..) in &self.every_call {
+            calls.update(cx, |calls, cx| calls.preferences_changed(cx));
+        }
         self.follow_rings(window, cx);
         cx.notify();
     }
 
     /// Decides again what DM calls' rings show (`calls::rings`), as the store or the call
-    /// changes and as a ring runs out.
+    /// changes and as a ring runs out. What rings is the home's DMs' calls.
     pub(crate) fn follow_rings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sync = self.sync.clone();
-        let open_dm = self.channel.filter(|_| self.dms);
+        let sync = self.home_sync.clone();
+        let open_dm = self.channel.filter(|_| self.dms && self.shown.is_none());
         #[cfg(calls)]
-        let joined = self.calls.read(cx).channel();
+        let joined = self.home_calls.read(cx).channel();
         #[cfg(not(calls))]
         let joined = None;
         let channels: Vec<ChannelId> = open_dm.into_iter().chain(joined).collect();
         #[cfg(calls)]
         let (calls, answered) = {
             let home = cx.entity().downgrade();
+            let accounts = self.accounts.clone();
             let answered: crate::calls::rings::incoming::Answered =
                 std::rc::Rc::new(move |accepted, window, cx| {
+                    // Answering a ring of an account behind brings it to the front.
+                    if accepted.is_some() {
+                        accounts.bring_forward(window, cx);
+                    }
                     let _ = home.update(cx, |home, cx| {
                         if let Some(channel) = accepted {
                             home.show_dm(channel, window, cx);
-                            home.calls.update(cx, |calls, cx| calls.join(channel, cx));
+                            home.home_calls
+                                .update(cx, |calls, cx| calls.join(channel, cx));
                         }
                         home.follow_rings(window, cx);
                     });
                 });
-            (self.calls.clone(), answered)
+            (self.home_calls.clone(), answered)
         };
         self.rings.follow(
             &sync,
@@ -584,8 +702,10 @@ impl Home {
         });
     }
 
-    /// Shows the caller's DM `dm` among their DMs, as a profile card's Message does.
+    /// Shows the caller's DM `dm` among the DMs of its deployment, as a profile card's Message
+    /// does.
     pub(crate) fn show_dm(&mut self, dm: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_holder(dm, window, cx);
         self.close_admin();
         self.dms = true;
         self.open(Some(dm), window, cx);
@@ -685,8 +805,14 @@ impl Home {
     }
 
     /// Opens the Administration Dashboard at `tab`, or at the tab it shows already, in place of
-    /// the channel list and the channel.
-    pub(crate) fn open_admin(&mut self, tab: Option<AdminTab>, cx: &mut Context<Self>) {
+    /// the channel list and the channel. The dashboard is the home's, so the home is shown first,
+    /// and the communities and channels the dashboard leads to are the home's.
+    pub(crate) fn open_admin(
+        &mut self,
+        tab: Option<AdminTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match &self.admin {
             Some((admin, _)) => {
                 if let Some(tab) = tab {
@@ -694,8 +820,12 @@ impl Home {
                 }
             }
             None => {
-                let (sync, io, navigate) =
-                    (self.sync.clone(), self.io.clone(), self.navigate.clone());
+                self.show_deployment(None, window, cx);
+                let (sync, io, navigate) = (
+                    self.home_sync.clone(),
+                    self.io.clone(),
+                    self.navigate.clone(),
+                );
                 let admin = cx.new(|cx| Dashboard::new(sync, io, navigate, tab, cx));
                 let redraw = cx.observe(&admin, |_, _, cx| cx.notify());
                 self.admin = Some((admin, redraw));
@@ -896,30 +1026,44 @@ impl Render for Home {
                 (None, None) => div().flex_1().into_any_element(),
             },
         };
+        // The call bar and the full-screen picture are of the user's call, wherever it is.
         #[cfg(calls)]
-        let call_bar = {
-            let home = cx.entity().downgrade();
+        let in_call = self.call_in_progress(cx).and_then(|(domain, calls)| {
+            let sync = self.sync_at(domain.as_deref())?;
+            Some((domain, calls, sync))
+        });
+        #[cfg(calls)]
+        let call_bar = in_call.as_ref().and_then(|(domain, calls, sync)| {
+            let (home, domain) = (cx.entity().downgrade(), domain.clone());
             crate::calls::bar::bar(
-                &self.calls,
-                &self.sync,
+                calls,
+                sync,
                 std::rc::Rc::new(move |channel, window, cx| {
-                    let _ = home.update(cx, |home, cx| home.open_channel(channel, window, cx));
+                    let _ = home.update(cx, |home, cx| {
+                        if home.show_deployment(domain.as_deref(), window, cx) {
+                            home.open_channel(channel, window, cx);
+                        }
+                    });
                 }),
                 cx,
             )
-        };
+        });
+        // Another account's call shows its bar here too; following it brings that account in.
+        #[cfg(calls)]
+        let call_bar = call_bar.or_else(|| {
+            let (calls, sync, open) = self.call_behind(cx)?;
+            crate::calls::bar::bar(&calls, &sync, open, cx)
+        });
         #[cfg(not(calls))]
         let call_bar: Option<AnyElement> = None;
         #[cfg(calls)]
-        let full_screen = {
-            let community = self
-                .calls
+        let full_screen = in_call.as_ref().and_then(|(_, calls, sync)| {
+            let community = calls
                 .read(cx)
                 .channel()
-                .and_then(|channel| self.sync.store().channel(channel)?.community);
-            self.full_screen
-                .render(&self.calls, &self.sync, community, cx)
-        };
+                .and_then(|channel| sync.store().channel(channel)?.community);
+            self.full_screen.render(calls, sync, community, cx)
+        });
         #[cfg(not(calls))]
         let full_screen: Option<AnyElement> = None;
         let admin = self.admin.as_ref().map(|(admin, _)| admin.clone());
@@ -929,12 +1073,12 @@ impl Render for Home {
                     admin.update(cx, |admin, cx| (admin.rail(cx), admin.content(window, cx)));
                 let edge = self.admin_pane.edge(
                     tr::admin::tabs(),
-                    &self.sync,
+                    &self.home_sync,
                     |home: &mut Home| &mut home.admin_pane,
                     window,
                     cx,
                 );
-                let width = self.admin_pane.width(&self.sync);
+                let width = self.admin_pane.width(&self.home_sync);
                 (div().into_any_element(), rail, None, content, width, edge)
             }
             None => {
@@ -962,10 +1106,10 @@ impl Render for Home {
             }))
             .on_drop(cx.listener(|home, _: &EdgeDrag, _, cx| {
                 home.pane.dropped(&home.sync);
-                home.admin_pane.dropped(&home.sync);
+                home.admin_pane.dropped(&home.home_sync);
                 cx.notify();
             }))
-            .child(crate::activity::listener(&self.sync))
+            .child(crate::activity::listener(&self.everywhere))
             .child(rail)
             .child(
                 v_flex()

@@ -36,18 +36,33 @@ impl Storage for MemoryStorage {
 /// `SERVER_URL_KEY`.
 pub const SERVER_URL_KEY: &str = "aspen.serverUrl";
 
-/// The device credential of the deployment at `host` (its URL's host and port), in a
-/// [`Storage`], under the key the TypeScript client keeps it by.
+/// An account's device credential for one deployment, in a [`Storage`], under the key the
+/// TypeScript client keeps it by ([`crate::accounts::device_key`]).
 pub struct StorageDeviceCredentialStore {
     storage: Rc<dyn Storage>,
     key: String,
 }
 
 impl StorageDeviceCredentialStore {
+    /// The first account's credential for the deployment at `base_url`.
     pub fn new(storage: Rc<dyn Storage>, base_url: &url::Url) -> Self {
+        Self::of(storage, base_url, crate::accounts::PRIMARY_ACCOUNT)
+    }
+
+    /// The credential of the account this install knows as `account` for the deployment at
+    /// `base_url`.
+    pub fn of(storage: Rc<dyn Storage>, base_url: &url::Url, account: &str) -> Self {
         StorageDeviceCredentialStore {
             storage,
-            key: format!("aspen.device.{}", host(base_url)),
+            key: crate::accounts::device_key(&host(base_url), account),
+        }
+    }
+
+    /// Forgets an added account's credential once it is no longer held; the first account's is
+    /// the device's own for that deployment and is kept (`forgetDeviceCredential`).
+    pub fn forget(storage: &dyn Storage, base_url: &url::Url, account: &str) {
+        if account != crate::accounts::PRIMARY_ACCOUNT {
+            storage.remove(&crate::accounts::device_key(&host(base_url), account));
         }
     }
 }
@@ -199,5 +214,22 @@ mod tests {
             store.save("credential");
             assert_eq!(storage.get(key).as_deref(), Some("credential"), "{url}");
         }
+    }
+
+    #[test]
+    fn an_added_accounts_credential_is_forgotten_and_the_first_accounts_kept() {
+        let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::default());
+        let url: url::Url = "https://chat.example.org/".parse().unwrap();
+        for account in [crate::accounts::PRIMARY_ACCOUNT, "added"] {
+            StorageDeviceCredentialStore::of(storage.clone(), &url, account).save("credential");
+        }
+        for account in [crate::accounts::PRIMARY_ACCOUNT, "added"] {
+            StorageDeviceCredentialStore::forget(&*storage, &url, account);
+        }
+        assert_eq!(
+            storage.get("aspen.device.chat.example.org").as_deref(),
+            Some("credential")
+        );
+        assert_eq!(storage.get("aspen.device.chat.example.org.added"), None);
     }
 }

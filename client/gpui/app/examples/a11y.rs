@@ -5,11 +5,11 @@
 //! (signing in, creating an account, resetting a password where the deployment sends mail, a
 //! sign-in code, the conversation, a message's menu, a dialog, Settings and its search, Sign-in
 //! and security, a channel's pins, message search, a person's menu, the activity feed, saved
-//! messages, and the question a dialog asks before losing what was typed), audits each by the
-//! rules in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked
-//! to be the same in every palette, scheme, and contrast, so the rules hold in each; the colours
-//! are held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any
-//! violation.
+//! messages, the question a dialog asks before losing what was typed, and several accounts:
+//! Settings listing them, adding one, and the switcher's menu), audits each by the rules in
+//! `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked to be the
+//! same in every palette, scheme, and contrast, so the rules hold in each; the colours are held to
+//! WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
 //! Lite), it gives the account the deployment's top role with `admin grant`, allows that role to
 //! review reports and manage their categories with `admin allow`, and audits the
@@ -514,6 +514,64 @@ fn main() {
     linger(&mut cx, window, Duration::from_millis(500));
     audit(&mut cx, &mut auditor, "unsaved-question", json!({}));
     click_label(&mut cx, window, &tr::unsaved::discard());
+    linger(&mut cx, window, Duration::from_millis(300));
+
+    // Several accounts: Settings listing them, adding one with the sign-in forms, and the
+    // switcher's menu.
+    click_label(&mut cx, window, &tr::settings::title());
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::accounts::use_several())
+            .is_some()
+    });
+    reveal(&mut cx, window, &tr::accounts::use_several());
+    click_label(&mut cx, window, &tr::accounts::use_several());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::accounts::add()).is_some()
+    });
+    reveal(&mut cx, window, &tr::accounts::add());
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "settings-accounts", json!({}));
+    click_label(&mut cx, window, &tr::accounts::add());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::username_label()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "add-account", json!({}));
+    type_into(&mut cx, window, &tr::username_label(), &other);
+    type_into(&mut cx, window, &tr::password_label(), support::PASSWORD);
+    press(&mut cx, window, "enter");
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::accounts::acting_as(&other))
+            .is_some()
+    });
+    click_label(&mut cx, window, &tr::accounts::switch());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::accounts::add()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "account-switcher", json!({}));
+    // Back to the first account, which the dashboard is granted to. It is on its saved messages,
+    // where nothing says which account posts; the dashboard's tile, which only it has, shows it is
+    // in front.
+    cx.update_window(window, |_, window, cx| {
+        let unread = tr::accounts::unread(&name);
+        let item = window
+            .find_all_by_role(Role::MenuItem)
+            .into_iter()
+            .find(|item| {
+                item.label().is_some_and(|label| {
+                    label == name || label == unread || label.starts_with(&format!("{name}, "))
+                })
+            })
+            .unwrap_or_else(|| panic!("no account named {name} in the switcher's menu"));
+        support::drive::click(window, &item, cx);
+    })
+    .unwrap();
+    settle(&mut cx, window, |window| {
+        window.find_all_by_role(Role::MenuItem).is_empty()
+    });
 
     if operator.is_empty() {
         println!("the dashboard was not audited: no operator command was given");

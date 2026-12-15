@@ -2287,6 +2287,102 @@ fn a_plugin_s_events_reach_each_listener_until_it_stops_listening() {
 }
 
 #[test]
+fn the_homes_word_of_other_deployments_reaches_its_listener_and_changes_nothing_held() {
+    let mut h = harness(
+        |_| None,
+        vec![Connection::open(vec![
+            ready(true, None),
+            caught_up(),
+            event(
+                1,
+                json!({ "serverEvent": "foreignDeploymentsChanged", "domain": "b.example", "used": true }),
+            ),
+            event(
+                2,
+                json!({
+                    "serverEvent": "foreignDmJoined", "domain": "b.example", "channel": CHANNEL,
+                    "byName": "ana", "byDisplayName": null,
+                }),
+            ),
+        ])],
+    );
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let noted = Rc::clone(&heard);
+    h.sync
+        .on_foreign(Rc::new(move |notice| noted.borrow_mut().push(notice)));
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live);
+    assert_eq!(
+        *heard.borrow(),
+        [
+            ForeignNotice::Deployments {
+                domain: "b.example".into(),
+                used: true
+            },
+            ForeignNotice::Dm {
+                domain: "b.example".into(),
+                channel: channel_id()
+            },
+        ]
+    );
+    assert!(h.sync.store().channel(channel_id()).is_none());
+}
+
+#[test]
+fn a_sync_abroad_holds_the_homes_preferences_and_neither_reads_nor_clears_them() {
+    use crate::preferences::TYPING_NOTICES;
+    let mut home = live(
+        |request| {
+            (path(request) == "/api/v1/users/@me/preferences").then(|| {
+                json(
+                    200,
+                    json!({ "values": { "privacy.typingNotices": false }, "updatedAt": "2027-01-15T08:00:00Z" }),
+                )
+            })
+        },
+        vec![],
+    );
+    assert!(!home.sync.preferences().account(&TYPING_NOTICES));
+    let script = Script::new(empty);
+    let sessions = MemorySessionStore::default();
+    sessions.save(&home.sync.client().session().unwrap());
+    let client = Client::new(ClientOptions {
+        base_url: "https://b.example".into(),
+        loopback_plain_text: false,
+        transport: Rc::new(ScriptedTransport(Rc::clone(&script))),
+        runtime: Rc::clone(&home.runtime) as Rc<dyn Runtime>,
+        sessions: Box::new(sessions),
+        devices: Box::new(MemoryDeviceCredentialStore::default()),
+        clock: None,
+        solver: Rc::new(Solved(None)),
+    })
+    .unwrap();
+    let spawner = home.pool.spawner();
+    let abroad = Sync::abroad(
+        client,
+        Rc::clone(&home.runtime) as Rc<dyn Runtime>,
+        Scripted::new(vec![Connection::open(vec![ready(true, None), caught_up()])]),
+        Rc::new(move |work| spawner.spawn_local(work).unwrap()),
+        &home.sync,
+    )
+    .unwrap();
+    abroad.start();
+    home.run();
+    assert_eq!(abroad.status(), Status::Live, "{:?}", abroad.last_error());
+    assert!(
+        !script
+            .paths()
+            .iter()
+            .any(|sent| sent.ends_with("/preferences"))
+    );
+    assert!(!abroad.preferences().account(&TYPING_NOTICES));
+    abroad.stop();
+    assert!(home.sync.preferences().account_loaded());
+    assert!(!home.sync.preferences().account(&TYPING_NOTICES));
+}
+
+#[test]
 fn a_topic_is_shown_while_a_subscription_to_it_is_held() {
     let h = harness(|_| None, vec![]);
     let window = Topic::Messages(channel_id());

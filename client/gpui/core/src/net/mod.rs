@@ -11,6 +11,7 @@ mod auth;
 mod client;
 mod clock;
 mod device;
+mod federation;
 mod handoff;
 mod problem;
 mod security;
