@@ -392,6 +392,8 @@ impl Render for Overview {
             member,
             owner,
             tabs: _,
+            ban_members: _,
+            manage_calls: _,
         } = context;
         let danger = cx.theme().danger;
         let typed = self.typed(cx);

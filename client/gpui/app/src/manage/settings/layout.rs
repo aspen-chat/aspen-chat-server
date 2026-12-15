@@ -4,6 +4,7 @@
 //! arrangement at once. Holders of Manage channels move, rename, and delete channels; holders of
 //! Manage categories do the same to categories and make new ones.
 
+use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::home::DragGhost;
 use crate::home::rows::{RowKey, Rows, row_key};
@@ -481,7 +482,7 @@ impl Render for Layout {
                                 let form = cx.new(|cx| {
                                     CreateCategory::new(sync.clone(), community, window, cx)
                                 });
-                                open(tr::new_category().into(), form, window, cx);
+                                open(tr::new_category().into(), form, Enter::InFields, window, cx);
                             }),
                     ),
                 )

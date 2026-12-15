@@ -22,6 +22,7 @@ use super::rows::{RowKey, Rows, row_key};
 use super::{DragGhost, Home, with_menu};
 use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::{self, IdThing};
+use crate::dialogs::Enter;
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::joining::invites::{offers_invites, open_invites};
@@ -436,15 +437,17 @@ impl Home {
     fn rename_folder(&mut self, folder: RailFolder, window: &mut Window, cx: &mut Context<Self>) {
         let home = cx.entity().downgrade();
         let rename = cx.new(|cx| RenameFolder::new(home, folder, window, cx));
-        // Enter in the name confirms the dialog, which saves through `on_ok`: the dialog holds
-        // the only handle to the view, so it is gone once the dialog closes.
+        // Enter in the name saves it, and closes the dialog where there was a change to save.
+        let enter = Enter::submits(&rename, |rename, window, cx| {
+            if rename.save(window, cx) {
+                window.close_dialog(cx);
+            }
+        });
         let form = rename.clone();
-        crate::unsaved::open(&form, window, cx, move |dialog, _, _| {
-            let saving = rename.clone();
+        crate::unsaved::open(&form, enter, window, cx, move |dialog, _, _| {
             dialog
                 .title(tr::folders::rename_heading())
                 .child(rename.clone())
-                .on_ok(move |_, window, cx| saving.update(cx, |rename, cx| rename.save(window, cx)))
         });
     }
 

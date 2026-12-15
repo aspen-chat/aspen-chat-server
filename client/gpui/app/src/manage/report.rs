@@ -5,6 +5,7 @@
 
 use super::{failed, hint, labelled};
 use crate::composer::describe::keep_within;
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::named_menu::NamedDropdownMenu as _;
@@ -380,7 +381,8 @@ pub fn open_report(sync: &Sync, target: ReportTarget, window: &mut Window, cx: &
     };
     let sync = sync.clone();
     let form = cx.new(|cx| ReportForm::new(sync, target, window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    let enter = Enter::submits(&form, ReportForm::send);
+    dialogs::open(window, cx, enter, move |dialog, _, _| {
         dialog.title(title.clone()).w(px(520.)).child(form.clone())
     });
 }

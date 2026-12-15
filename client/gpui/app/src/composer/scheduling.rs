@@ -12,6 +12,7 @@
 //! ([`Composer::take_back_scheduled`]) fills the box with its text, picks, reply, and time.
 
 use super::Composer;
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::foot::CONTROL;
 use crate::icons::Icon;
@@ -164,7 +165,8 @@ impl Composer {
                 cx,
             )
         });
-        window.open_dialog(cx, move |dialog, _, _| {
+        let enter = Enter::submits(&form, ScheduleForm::submit);
+        dialogs::open(window, cx, enter, move |dialog, _, _| {
             dialog.title(tr::scheduled::heading()).child(form.clone())
         });
     }

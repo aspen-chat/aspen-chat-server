@@ -9,6 +9,7 @@
 //! still differs from the record until the deployment's event reaches it. A Cancel button inside
 //! a form would close it by dispatching `Cancel`, as Escape does, so that it asks too.
 
+use crate::dialogs::{self, Enter};
 use aspen_client_core::i18n::tr;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
@@ -24,16 +25,18 @@ pub trait Unsaved: 'static {
 }
 
 /// Opens a dialog over `form`, which `build` titles, sizes, and fills as `open_dialog`'s builder
-/// does, asking before it closes on changes `form` holds unsaved.
+/// does, where Enter does what `enter` says, asking before it closes on changes `form` holds
+/// unsaved.
 pub fn open<F: Unsaved>(
     form: &Entity<F>,
+    enter: Enter,
     window: &mut Window,
     cx: &mut App,
     build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
 ) -> DialogId {
     let opened: Rc<Cell<Option<DialogId>>> = Rc::default();
     let form = form.downgrade();
-    let id = window.open_dialog(cx, {
+    let id = dialogs::open(window, cx, enter, {
         let opened = opened.clone();
         move |dialog, window, cx| {
             let (opened, form) = (opened.clone(), form.clone());

@@ -10,6 +10,7 @@
 //! client leaves it out.
 
 use super::Composer;
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::schedule_form::ScheduleForm;
@@ -24,7 +25,7 @@ use aspen_wire::held::{ScheduledMessage, ScheduledStatus};
 use aspen_wire::{ChannelId, CommunityId, HeldMessageId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -154,7 +155,17 @@ impl Composer {
         // The title is built again each render, so it follows the list from step to step: giving
         // one another time puts Back beside its heading, as the TypeScript client's
         // `DialogHeading` does.
-        window.open_dialog(cx, move |dialog, _, cx| {
+        // Enter schedules the message whose time is being changed, as that step's form does.
+        let changed = list.downgrade();
+        let enter = Enter::Submits(Rc::new(move |window, cx| {
+            let form = changed
+                .upgrade()
+                .and_then(|list| list.read(cx).changing_one());
+            if let Some(form) = form {
+                form.update(cx, |form, cx| form.submit(window, cx));
+            }
+        }));
+        dialogs::open(window, cx, enter, move |dialog, _, cx| {
             let changing = list.read(cx).changing_one().is_some();
             let back = changing.then(|| {
                 let list = list.clone();

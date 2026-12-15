@@ -809,15 +809,16 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   joins its call), Mention, and Copy username; the reader's own Change nickname (which opens their
   card, where the field is), Block (which asks first, as `blocking::confirm_block` does) or Unblock,
   Report profile, and Report nickname; and the Roles submenu, Clear nickname, Remove from community
-  (which asks first), and Ban from community. Mention writes the person's tag into the box of the
-  channel the menu opened in, as a picked tag (`Composer::insert_tag`), where that box is shown
-  (`Home::composer_in`: the conversation's or the open thread's) and the reader may post and tag
-  members there. A member whose membership the reader does not hold is read as the menu opens, where
-  the reader could act on members, and the menu is built again (`PopupMenu::rebuild`) when it
-  arrives. Choosing a role closes the menu, where the TypeScript client's submenu stays open for
-  another. Ban from the deployment and Copy ID (the ID wizard's) are not offered yet.
-  `--example personal` opens a member's menu on their name, copies their username, and mentions
-  them; `--example a11y` audits it.
+  (which asks first), Ban from community, and Ban from this server (for a holder of Ban users, on a
+  user of this deployment, opening the dashboard's `admin::users::open_user_ban`); then, while the
+  ID wizard is on, Copy user ID (or bot ID), which a call's participant menu ends with too. Mention
+  writes the person's tag into the box of the channel the menu opened in, as a picked tag
+  (`Composer::insert_tag`), where that box is shown (`Home::composer_in`: the conversation's or the
+  open thread's) and the reader may post and tag members there. A member whose membership the reader
+  does not hold is read as the menu opens, where the reader could act on members, and the menu is
+  built again (`PopupMenu::rebuild`) when it arrives. Choosing a role closes the menu, where the
+  TypeScript client's submenu stays open for another. `--example personal` opens a member's menu on
+  their name, copies their username, and mentions them; `--example a11y` audits it.
 - **Dialogs that save** open through `app::unsaved::open` (`UnsavedChangesGuard.tsx`), their form
   saying whether it holds what the reader typed and has not saved (`unsaved::Unsaved`). Asked to
   close then (its X, Escape, or a press beside it, each of which reaches the dialog's `on_cancel`),
@@ -827,6 +828,17 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   settings (the Overview's name and the role being edited), and a channel's or category's access (a
   preset or roles not applied, Advanced's settings not saved). `--example personal` types in the
   profile editor, closes it, keeps it, and discards it; `--example a11y` audits the question.
+- **Enter in a dialog** does what the web client's form submission does there, and never closes a
+  dialog by itself: every dialog opens through `app::dialogs::open` with an `Enter`, and
+  `app/clippy.toml` refuses gpui-kit's `open_dialog` and `Dialog::on_ok` everywhere else, so none
+  can leave it undecided. A dialog that is one form in the web client (`onSubmit`) runs its main
+  button's action (`Enter::Submits`: the profile editor, a report, scheduling a message, the
+  scheduled list's edit, a folder's name, a file's description, search); one whose fields are each a
+  form submits from the field Enter is pressed in (`Enter::InFields`: Sign-in and security,
+  reauthentication, typing a device-link code, adding an account or a community, invites, a poll,
+  adding a channel or category, naming one, the profile card's nickname, community settings); and
+  one that is not a form ignores it (`Enter::Nothing`), its buttons the only way out.
+  `--example integration` presses Enter in one of each.
 - **The caller's profile** (`app::edit_profile`): the picture, display name, pronouns, status with
   its emoji, and bio, each cut to the deployment's `Limits`, saved as one merge patch
   (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a
@@ -854,10 +866,11 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   label holds them come first. While something is typed, what it finds is listed in place of the
   surface's content, each with where it lives; one the reader may not use is marked Access Denied (a
   permission they lack) or Not Available (this build, account, or deployment does not offer it) and
-  cannot be picked. Picking one empties the field, opens its tab, and, once its anchor is drawn
-  (within ten seconds, for a tab read from the server), scrolls its middle to its scroller's middle
-  and outlines it in the accent colour for a second. The outline goes at once, where the TypeScript
-  client's fades, and focus stays where it was, where that client's moves into the setting.
+  cannot be picked. Picking one empties the field, opens its tab and the dialog it lives in (Sign-in
+  and security, `SettingDialog`), and, once its anchor is drawn (within ten seconds, for a tab read
+  from the server), scrolls its middle to its scroller's middle and outlines it in the accent colour
+  for a second. The outline goes at once, where the TypeScript client's fades, and focus stays where
+  it was, where that client's moves into the setting.
 
   Each surface has an index (`settings_search::index`: `USER_SETTINGS`, `COMMUNITY_SETTINGS`) of
   entries named by the TypeScript client's ids, with the context that decides who may use each
@@ -868,9 +881,12 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   (`settings_search::field`) and its results (`settings_search::results`) where the surface draws
   its content, and calls `Reveal::go` with its scroller's `ScrollHandle` on a pick.
   `every_setting_is_indexed_and_anchored_once` fails on a variant in no index or in two, and on one
-  anchored nowhere or twice. `--example personal` searches both surfaces, for nothing, for what the
-  owner may not use, and for what lies below the fold, which it checks is scrolled into view;
-  `--example a11y` audits the results.
+  anchored nowhere or twice, and `scripts/check_lockstep.py settings-search-ids` on a variant whose
+  id no index of the TypeScript client's has. An entry in a dialog names it (`dialog`), and the
+  dialog's opener takes the setting to go to and calls `Reveal::go` with its own scroller.
+  `--example personal` searches both surfaces, for nothing, for what the owner may not use, and for
+  what lies below the fold, which it checks is scrolled into view; `--example a11y` audits the
+  results.
 
 - **The language** (`app::language`) is the install's choice until the account's preferences are
   read, and the account's after (`FollowLanguagePreference`); automatic follows the system's

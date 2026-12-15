@@ -10,6 +10,7 @@
 //! (`preferences.md`).
 
 use crate::avatar::{AvatarSize, avatar};
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::home::AccountSummary;
 use crate::icons::Icon;
@@ -17,7 +18,7 @@ use crate::manage::hint;
 use crate::message_text::{self, MessageText};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::root::AccountsHandle;
-use crate::settings_search::{Setting, anchor};
+use crate::settings_search::{Pick, Setting, SettingDialog, anchor};
 use crate::spoken;
 use crate::theme::{self, ActiveTokens as _, Choices, ContrastChoice, Look, Palette, SchemeChoice};
 use aspen_client_core::accounts::MAX_ACCOUNTS;
@@ -77,7 +78,7 @@ pub fn open(
             _searching: searching,
         }
     });
-    window.open_dialog(cx, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
         dialog
             .w(px(560.))
             .title(tr::settings::title())
@@ -364,12 +365,19 @@ impl Settings {
         accounts.sign_out(accounts.account(), window, cx);
     }
 
-    /// Takes the reader to `setting`, which the search picked: empties the field, which brings
-    /// the sections back, and reveals it among them.
-    fn go(&mut self, setting: Setting, window: &mut Window, cx: &mut Context<Self>) {
+    /// Takes the reader to what the search picked: empties the field, which brings the sections
+    /// back, and reveals the setting among them, or in the dialog it lives in, opened over them.
+    fn go(&mut self, pick: Pick<()>, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
-        crate::settings_search::Reveal::go(setting, self.scroll.clone(), window, cx);
+        match pick.dialog {
+            None => {
+                crate::settings_search::Reveal::go(pick.setting, self.scroll.clone(), window, cx)
+            }
+            Some(SettingDialog::Security) => {
+                crate::security::open(&self.sync, &self.io, Some(pick.setting), window, cx)
+            }
+        }
     }
 
     fn account(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -406,17 +414,19 @@ impl Settings {
                             }),
                     )
             }))
-            .child(
+            .child(anchor(
+                Setting::UserSecurity,
                 div().child(
                     Button::new("settings-security")
                         .outline()
                         .icon(Icon::ShieldCheck)
                         .label(tr::security::open())
                         .on_click(move |_, window, cx| {
-                            crate::security::open(&security_sync, &security_io, window, cx)
+                            crate::security::open(&security_sync, &security_io, None, window, cx)
                         }),
                 ),
-            )
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -1108,6 +1118,11 @@ impl Render for Settings {
                 other_servers: self.other_servers.read(cx).any(),
                 title_bar: crate::title_bar::CHOOSABLE,
                 desktop: crate::background::offered(cx),
+                home: !self
+                    .sync
+                    .store()
+                    .me()
+                    .is_some_and(|me| me.home_domain.is_some()),
             };
             let found = crate::settings_search::find(
                 crate::settings_search::index::USER_SETTINGS,
@@ -1117,9 +1132,9 @@ impl Render for Settings {
             let view = cx.entity().downgrade();
             crate::settings_search::results(
                 found,
-                move |setting, _, window, cx| {
+                move |pick, window, cx| {
                     let _ = view.update(cx, |settings: &mut Settings, cx| {
-                        settings.go(setting, window, cx)
+                        settings.go(pick, window, cx)
                     });
                 },
                 cx,
@@ -1231,7 +1246,7 @@ impl Render for Settings {
 /// scrolled, so the thousands the deployment allows open as quickly as a few.
 fn open_blocked(sync: &Sync, window: &mut Window, cx: &mut App) {
     let list = cx.new(|cx| BlockedUsers::new(sync.clone(), window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
         dialog
             .w(px(440.))
             .title(tr::blocking::blocked_users())

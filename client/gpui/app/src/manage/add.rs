@@ -7,6 +7,7 @@
 
 use super::access::{ChoosesPreset, PresetOption, preset_choices};
 use super::{failed, hint, labelled};
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::joining::invites::InviteManager;
@@ -578,7 +579,7 @@ pub fn open_add(
         opened,
         step: Step::Choose,
     });
-    window.open_dialog(cx, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::InFields, move |dialog, _, _| {
         dialog.title(title.clone()).child(view.clone())
     });
 }

@@ -8,6 +8,7 @@ mod members;
 mod overview;
 mod roles;
 
+use crate::dialogs::Enter;
 use crate::settings_search::index::{COMMUNITY_SETTINGS, CommunityContext};
 use crate::settings_search::{Reveal, Setting, anchor};
 use aspen_client_core::community_settings::{CommunityTab, community_tabs_for};
@@ -147,9 +148,9 @@ impl Render for CommunitySettings {
             let view = cx.entity().downgrade();
             let results = crate::settings_search::results(
                 found,
-                move |setting, tab, window, cx| {
+                move |pick, window, cx| {
                     let _ = view.update(cx, |settings: &mut CommunitySettings, cx| {
-                        settings.go(setting, tab, window, cx)
+                        settings.go(pick.setting, pick.tab, window, cx)
                     });
                 },
                 cx,
@@ -237,7 +238,9 @@ pub fn open_settings(
     let sync = sync.clone();
     // Titled as the community is named now, which a rename in the dialog changes.
     let guarded = settings.clone();
-    crate::unsaved::open(&guarded, window, cx, move |dialog, _, _| {
+    // Each tab's fields save on Enter: the Overview's name and the Roles editor's.
+    let enter = Enter::InFields;
+    crate::unsaved::open(&guarded, enter, window, cx, move |dialog, _, _| {
         let name = sync
             .store()
             .community(community)

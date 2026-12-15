@@ -7,6 +7,7 @@
 pub mod invite;
 pub mod invites;
 
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, labelled};
@@ -361,13 +362,9 @@ pub fn open_add_community(
         form: None,
     });
     view.update(cx, |view, cx| view.go(step, window, cx));
-    // Enter in a field sends that field's form, which closes the dialog once it is done; the
-    // dialog's own Enter would close it first, dropping what was being sent.
-    window.open_dialog(cx, move |dialog, _, _| {
-        dialog
-            .title(tr::add_community())
-            .child(view.clone())
-            .on_ok(|_, _, _| false)
+    // Enter in a field sends that field's form, which closes the dialog once it is done.
+    dialogs::open(window, cx, Enter::InFields, move |dialog, _, _| {
+        dialog.title(tr::add_community()).child(view.clone())
     });
 }
 

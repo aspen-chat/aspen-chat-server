@@ -5,6 +5,7 @@
 //! fields both share ([`BanFields`]).
 
 use super::{failed, hint, labelled};
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::named_menu::NamedDropdownMenu as _;
@@ -388,7 +389,7 @@ pub fn open_ban(
     let title = tr::members::ban_heading(&name);
     let (sync, io) = (sync.clone(), io.clone());
     let dialog = cx.new(|cx| BanDialog::new(sync, io, community, user, name, initial, window, cx));
-    window.open_dialog(cx, move |dialog_box, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog_box, _, _| {
         dialog_box
             .title(title.clone())
             .w(px(520.))
@@ -770,7 +771,7 @@ pub fn open_bulk_ban(
 ) {
     let (sync, io) = (sync.clone(), io.clone());
     let dialog = cx.new(|cx| BulkBanDialog::new(sync, io, community, window, cx));
-    window.open_dialog(cx, move |dialog_box, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog_box, _, _| {
         dialog_box
             .title(tr::bulk_ban::heading())
             .w(px(600.))

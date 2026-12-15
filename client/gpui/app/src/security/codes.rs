@@ -3,6 +3,7 @@
 //! that the account has a second factor, which lifts a deployment's requirement to add one and
 //! with it the enrollment screen.
 
+use crate::dialogs::{self, Enter};
 use crate::files::save_made;
 use crate::icons::Icon;
 use crate::theme::ActiveTokens as _;
@@ -21,8 +22,8 @@ pub fn show(client: &Client, io: &Io, codes: Vec<String>, window: &mut Window, c
         codes,
         copied: false,
     });
-    window.open_dialog(cx, move |dialog, _, _| {
-        super::closes_by_its_buttons(dialog)
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
+        dialog
             .w(px(440.))
             .title(tr::security::codes_heading())
             .close_button(false)

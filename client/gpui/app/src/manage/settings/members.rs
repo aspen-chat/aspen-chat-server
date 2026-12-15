@@ -15,6 +15,7 @@ use crate::manage::{failed, hint, labelled};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::profile_card::Place;
 use crate::replies::person_name;
+use crate::settings_search::{Setting, anchor};
 use crate::spoken;
 use aspen_client_core::community_settings::{BanChoice, assignable_roles, member_moderation};
 use aspen_client_core::i18n::tr;
@@ -654,7 +655,11 @@ impl Render for Members {
                     )
                     .child(hint(tr::bulk_ban::open_hint(), cx))
             }))
-            .children(may_ban.then(|| self.banned(cx)))
-            .children(self.voice_muted.clone())
+            .children(may_ban.then(|| anchor(Setting::CommunityBanned, self.banned(cx), cx)))
+            .children(
+                self.voice_muted
+                    .clone()
+                    .map(|muted| anchor(Setting::CommunityVoiceMuted, muted, cx)),
+            )
     }
 }

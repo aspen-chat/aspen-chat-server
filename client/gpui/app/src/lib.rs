@@ -20,6 +20,7 @@ mod copy_id;
 mod custom_emoji;
 mod date_field;
 mod device_link;
+mod dialogs;
 mod documents;
 mod edit_profile;
 pub mod embed;

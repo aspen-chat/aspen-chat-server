@@ -38,6 +38,10 @@ name it does not know is refused.
 - `sent`: every type that derives `Serialize` and a schema (`ToSchema`, `JsonSchema`) and holds an
   `Option` carries `#[sent]`, which makes the options it always writes required in its schemas,
   or is listed in `NOT_SENT` with its reason.
+- `settings-search-ids`: every setting the GPUI client's settings search finds (`Setting` in
+  `client/gpui/app/src/settings_search/index.rs`) is named by an id of the TypeScript client's
+  indexes (`client/packages/app/src/features/settings-search/`), so both clients call one setting
+  one thing.
 
 It reads files alone and needs PyYAML (`python3-yaml`) for the YAML it reads. Formats with no
 parser in Python (Mermaid, HCL, Rust, Caddy, Xcode's project file, `.strings`) are read by patterns
@@ -1012,6 +1016,76 @@ def sent() -> None:
     finish(findings)
 
 
+# --- settings-search-ids ---------------------------------------------------------------------
+
+GPUI_SETTINGS = REPO / "client" / "gpui" / "app" / "src" / "settings_search" / "index.rs"
+TS_SETTINGS = REPO / "client" / "packages" / "app" / "src" / "features" / "settings-search"
+GPUI_SETTING_ENUM = re.compile(r"^pub enum Setting \{\n(.*?)^\}$", re.MULTILINE | re.DOTALL)
+GPUI_SETTING_ID = re.compile(r'^    #\[strum\(serialize = "([^"]+)"\)\]$')
+GPUI_SETTING_VARIANT = re.compile(r"^    ([A-Z]\w*),$")
+# An index is the array `settingIndex<…>()([ … ])` holds; its entries are written as objects
+# (`id: "…"`) or through a helper whose first argument is the id (`tab("…", …)`).
+TS_INDEX = re.compile(r"\bsettingIndex<[^\n]*>\(\)\(\[\n(.*?)^\]\);$", re.MULTILINE | re.DOTALL)
+TS_INDEX_ID = re.compile(r'^\s*(?:\{\s*)?id: "([^"]+)",|^\s*\w+\("([^"]+)",')
+
+
+def gpui_setting_ids() -> list[str]:
+    """The id of each variant of the GPUI client's `Setting`, which its strum name is."""
+    enum = GPUI_SETTING_ENUM.search(read(GPUI_SETTINGS))
+    if enum is None:
+        raise Unreadable(f"{named(GPUI_SETTINGS)} no longer defines `pub enum Setting {{ … }}`")
+    ids, pending = [], None
+    for line in enum.group(1).splitlines():
+        if line.strip() == "" or line.strip().startswith("///"):
+            continue
+        attribute, variant = GPUI_SETTING_ID.fullmatch(line), GPUI_SETTING_VARIANT.fullmatch(line)
+        if attribute is not None and pending is None:
+            pending = attribute.group(1)
+        elif variant is not None and pending is not None:
+            ids.append(pending)
+            pending = None
+        else:
+            raise Unreadable(
+                f"{named(GPUI_SETTINGS)}: cannot read `{line.strip()}` as a `Setting` variant under its "
+                '`#[strum(serialize = "…")]`'
+            )
+    if pending is not None or not ids:
+        raise Unreadable(f"{named(GPUI_SETTINGS)}: `Setting` has no variants, or an id with no variant under it")
+    return ids
+
+
+def typescript_setting_ids() -> set[str]:
+    """Every id of the TypeScript client's settings search indexes."""
+    ids, indexes = set(), 0
+    for source in sorted(TS_SETTINGS.glob("*.ts")):
+        for index in TS_INDEX.finditer(read(source)):
+            indexes += 1
+            for line in index.group(1).splitlines():
+                found = TS_INDEX_ID.match(line)
+                if found is not None:
+                    ids.add(found.group(1) or found.group(2))
+                elif re.search(r"\bid\b", line) and not re.search(r"\bid\(", line):
+                    raise Unreadable(f"{named(source)}: cannot read the id in `{line.strip()}`")
+    if indexes == 0 or not ids:
+        raise Unreadable(f"{named(TS_SETTINGS)} holds no `settingIndex<…>()([ … ]);` with ids")
+    return ids
+
+
+def settings_search_ids() -> None:
+    """The settings search finds the same settings in both clients by the same ids: a reader of
+    either client's index, or of the anchors, finds the setting the other means, and a setting
+    one client adds under a new name is caught before the two diverge."""
+    known = typescript_setting_ids()
+    findings = [
+        f"{named(GPUI_SETTINGS)}: `{setting}` is no id of the TypeScript client's settings search "
+        f"({named(TS_SETTINGS)}): name it by the id the TypeScript client's index gives the same setting, "
+        "or add the setting there first"
+        for setting in gpui_setting_ids()
+        if setting not in known
+    ]
+    finish(findings)
+
+
 RULES: dict[str, Callable[[], None]] = {
     "postgres-minimum": postgres_minimum,
     "postgres-extensions": postgres_extensions_rule,
@@ -1028,6 +1102,7 @@ RULES: dict[str, Callable[[], None]] = {
     "diesel-cli": diesel_cli,
     "limits-enforced": limits_enforced,
     "sent": sent,
+    "settings-search-ids": settings_search_ids,
 }
 
 

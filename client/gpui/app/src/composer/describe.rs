@@ -70,7 +70,7 @@ impl Describe {
         }
     }
 
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_owned();
         (self.on_save)(text, window, cx);
         window.close_dialog(cx);

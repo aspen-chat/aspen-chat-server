@@ -11,9 +11,11 @@ pub mod codes;
 pub mod gates;
 pub mod reauth;
 
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
+use crate::settings_search::{Reveal, Setting, anchor};
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::{
     ChangePasswordRequest, IdentityProviderPurpose, LinkedIdentity, OfferedIdentityProvider,
@@ -29,7 +31,6 @@ use aspen_client_io::Io;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::Dialog;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
@@ -40,15 +41,9 @@ use std::rc::Rc;
 /// How wide the authenticator's QR code is shown, at most (`QrCode`'s default).
 const TOTP_CODE_SIZE: f32 = 160.;
 
-/// Keeps `dialog` open on Enter. A single-line input lets Enter through to the dialog's Confirm,
-/// which closes a dialog with no `on_ok`; these dialogs' forms submit on Enter themselves, and
-/// close only through their own buttons.
-pub(crate) fn closes_by_its_buttons(dialog: Dialog) -> Dialog {
-    dialog.on_ok(|_, _, _| false)
-}
-
-/// Opens Sign-in and security over what is open, for the account `sync` signs in.
-pub fn open(sync: &Sync, io: &Io, window: &mut Window, cx: &mut App) {
+/// Opens Sign-in and security over what is open, for the account `sync` signs in, and goes to
+/// `setting`, one of its sections the settings search picked, once it is drawn.
+pub fn open(sync: &Sync, io: &Io, setting: Option<Setting>, window: &mut Window, cx: &mut App) {
     let panel = cx.new(|cx| {
         SecurityPanel::new(
             sync.client().clone(),
@@ -58,21 +53,24 @@ pub fn open(sync: &Sync, io: &Io, window: &mut Window, cx: &mut App) {
             cx,
         )
     });
-    window.open_dialog(cx, move |dialog, window, _| {
+    let scroll = ScrollHandle::new();
+    let tracked = scroll.clone();
+    dialogs::open(window, cx, Enter::InFields, move |dialog, window, _| {
         let room = (window.viewport_size().height - px(200.)).max(px(240.));
-        closes_by_its_buttons(dialog)
-            .w(px(520.))
-            .title(tr::security::title())
-            .child(
-                div()
-                    .id("security-scroll")
-                    .role(Role::ScrollView)
-                    .max_h(room)
-                    .overflow_y_scroll()
-                    .child(panel.clone())
-                    .test_support(),
-            )
+        dialog.w(px(520.)).title(tr::security::title()).child(
+            div()
+                .id("security-scroll")
+                .role(Role::ScrollView)
+                .max_h(room)
+                .overflow_y_scroll()
+                .track_scroll(&tracked)
+                .child(panel.clone())
+                .test_support(),
+        )
     });
+    if let Some(setting) = setting {
+        Reveal::go(setting, scroll, window, cx);
+    }
 }
 
 /// What a change ends with, beyond reading the settings again.
@@ -1270,19 +1268,40 @@ impl Render for SecurityPanel {
             .child(div().text_sm().child(status))
             .children(failed("security-error", self.error.clone(), cx))
             .when(!foreign, |this| {
-                this.child(self.password_section(&settings, cx))
+                let password = self.password_section(&settings, cx);
+                this.child(anchor(Setting::UserSecurityPassword, password, cx))
             })
-            .child(self.authenticator_section(&settings, window, cx))
-            .child(self.passkeys_section(&settings, cx))
+            .child(anchor(
+                Setting::UserSecurityAuthenticator,
+                self.authenticator_section(&settings, window, cx),
+                cx,
+            ))
+            .child(anchor(
+                Setting::UserSecurityPasskeys,
+                self.passkeys_section(&settings, cx),
+                cx,
+            ))
             .when(!foreign, |this| {
-                this.children(self.identities_section(&settings, cx))
+                this.children(
+                    self.identities_section(&settings, cx)
+                        .map(|identities| anchor(Setting::UserSecurityIdentities, identities, cx)),
+                )
             })
-            .child(self.recovery_section(&settings, cx))
+            .child(anchor(
+                Setting::UserSecurityRecovery,
+                self.recovery_section(&settings, cx),
+                cx,
+            ))
             .when(!foreign && !enrolling, |this| {
-                this.child(self.devices_section(cx))
-                    .child(self.sign_ins_section(cx))
+                let devices = self.devices_section(cx);
+                let sign_ins = self.sign_ins_section(cx);
+                this.child(anchor(Setting::UserSecurityDevices, devices, cx))
+                    .child(anchor(Setting::UserSecuritySignIns, sign_ins, cx))
             })
-            .when(!foreign, |this| this.child(self.delete_section(cx)))
+            .when(!foreign, |this| {
+                let delete = self.delete_section(cx);
+                this.child(anchor(Setting::UserSecurityDeleteAccount, delete, cx))
+            })
             .into_any_element()
     }
 }

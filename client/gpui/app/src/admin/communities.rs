@@ -6,6 +6,7 @@ use super::directory::{Column, Directory, Load, Shape};
 use super::parts::{Cell, Width};
 use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::IdThing;
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::manage::bans::BanFields;
 use crate::manage::{Send, failed, hint, labelled, open_confirm};
@@ -192,7 +193,7 @@ fn open_ban(
     let title = tr::admin::ban_community_heading(&community.name);
     let (sync, id, name) = (sync.clone(), community.id, community.name.clone());
     let dialog = cx.new(|cx| CommunityBan::new(sync, id, name, banned, window, cx));
-    window.open_dialog(cx, move |dialog_box, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog_box, _, _| {
         dialog_box
             .title(title.clone())
             .w(px(560.))

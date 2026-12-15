@@ -145,6 +145,7 @@ pub mod incoming {
 
     use super::in_force;
     use crate::avatar::{AvatarSize, avatar};
+    use crate::dialogs::{self, Enter};
     use crate::icons::Icon;
     use aspen_client_core::dms::dm_title_of;
     use aspen_client_core::i18n::tr;
@@ -256,7 +257,7 @@ pub mod incoming {
                 told(accepted.then_some(channel), window, cx);
             })
         };
-        window.open_dialog(cx, move |dialog, _, cx| {
+        dialogs::open(window, cx, Enter::Nothing, move |dialog, _, cx| {
             let (heading, place, name, icon) = {
                 let store = sync.store();
                 let caller = store.user(ring.caller);

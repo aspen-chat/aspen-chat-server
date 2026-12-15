@@ -4,10 +4,10 @@
 //! in. Either may type the user code another device shows instead, and a sign-in code opened as
 //! a link (`aspen://app/device-link`) is taken as a typed one is.
 
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
-use crate::security::closes_by_its_buttons;
 use crate::security::reauth::with_reauth;
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::{
@@ -81,8 +81,8 @@ pub fn other_device_buttons(client: &Client, io: &Io) -> Div {
 /// Shows a new sign-in code in a dialog headed `heading`.
 pub fn open_code(client: &Client, io: &Io, heading: String, window: &mut Window, cx: &mut App) {
     let code = cx.new(|cx| CodeShown::new(client.clone(), io.clone(), window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
-        closes_by_its_buttons(dialog)
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
+        dialog
             .w(px(400.))
             .title(heading.clone())
             .child(code.clone())
@@ -92,8 +92,8 @@ pub fn open_code(client: &Client, io: &Io, heading: String, window: &mut Window,
 /// Asks for the user code another device shows, in a dialog that goes on as that code's screen.
 pub fn open_typing(client: &Client, io: &Io, window: &mut Window, cx: &mut App) {
     let typing = cx.new(|cx| Typing::new(client.clone(), io.clone(), window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
-        closes_by_its_buttons(dialog)
+    dialogs::open(window, cx, Enter::InFields, move |dialog, _, _| {
+        dialog
             .w(px(400.))
             .title(tr::device_link::type_heading())
             .child(typing.clone())
@@ -121,8 +121,8 @@ pub fn open_link(
             cx,
         )
     });
-    window.open_dialog(cx, move |dialog, _, _| {
-        closes_by_its_buttons(dialog)
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
+        dialog
             .w(px(400.))
             .title(tr::device_link::screen_heading())
             .child(screen.clone())

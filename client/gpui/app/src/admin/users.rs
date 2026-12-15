@@ -8,6 +8,7 @@ use super::directory::{Column, Directory, Load, Shape};
 use super::parts::{Cell, CursorLog, LoadPage, Read, Width};
 use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::IdThing;
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::bans::{BanFields, ban_terms_line, when};
@@ -602,16 +603,10 @@ impl Users {
 
     fn open_ban(&mut self, entry: &AdminUserEntry, window: &mut Window, cx: &mut Context<Self>) {
         let name = entry.display_name.clone().unwrap_or(entry.name.clone());
-        let title = tr::deployments::ban_heading(&name);
-        let (sync, io, user, bot) = (self.sync.clone(), self.io.clone(), entry.id, entry.bot);
-        let banned = cx.entity().downgrade();
-        let dialog = cx.new(|cx| UserBan::new(sync, io, user, name, bot, banned, window, cx));
-        window.open_dialog(cx, move |dialog_box, _, _| {
-            dialog_box
-                .title(title.clone())
-                .w(px(520.))
-                .child(dialog.clone())
-        });
+        let banned = Some(cx.entity().downgrade());
+        open_user_ban(
+            &self.sync, &self.io, entry.id, name, entry.bot, banned, window, cx,
+        );
     }
 
     fn open_dms(
@@ -624,7 +619,7 @@ impl Users {
         let title = tr::admin::user_dms_heading(&name);
         let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
         let list = cx.new(|cx| UserDms::new(sync, navigate, user, cx));
-        window.open_dialog(cx, move |dialog_box, _, _| {
+        dialogs::open(window, cx, Enter::Nothing, move |dialog_box, _, _| {
             dialog_box
                 .title(title.clone())
                 .w(px(360.))
@@ -637,6 +632,30 @@ impl Render for Users {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         v_flex().gap_4().child(self.directory.clone())
     }
+}
+
+/// Opens [`UserBan`] for `user`, shown as `name`; `banned`, a directory listing them, is read
+/// again once they are banned.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_user_ban(
+    sync: &Sync,
+    io: &Io,
+    user: UserId,
+    name: String,
+    bot: bool,
+    banned: Option<WeakEntity<Users>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title = tr::deployments::ban_heading(&name);
+    let (sync, io) = (sync.clone(), io.clone());
+    let dialog = cx.new(|cx| UserBan::new(sync, io, user, name, bot, banned, window, cx));
+    dialogs::open(window, cx, Enter::Nothing, move |dialog_box, _, _| {
+        dialog_box
+            .title(title.clone())
+            .w(px(520.))
+            .child(dialog.clone())
+    });
 }
 
 /// Bans someone from the whole deployment (`UserBanDialog`): a reason they are told when they
@@ -655,7 +674,7 @@ pub struct UserBan {
     standing: Option<AdminUserBan>,
     pending: bool,
     error: Option<String>,
-    banned: WeakEntity<Users>,
+    banned: Option<WeakEntity<Users>>,
     _standing: Task<()>,
 }
 
@@ -667,7 +686,7 @@ impl UserBan {
         user: UserId,
         name: String,
         bot: bool,
-        banned: WeakEntity<Users>,
+        banned: Option<WeakEntity<Users>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -734,7 +753,9 @@ impl UserBan {
                     };
                     window.close_dialog(cx);
                     window.push_notification(Notification::new().message(said), cx);
-                    let _ = dialog.banned.update(cx, |users, cx| users.reload(cx));
+                    if let Some(banned) = &dialog.banned {
+                        let _ = banned.update(cx, |users, cx| users.reload(cx));
+                    }
                 }
                 Err(error) => {
                     dialog.pending = false;

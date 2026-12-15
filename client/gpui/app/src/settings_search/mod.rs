@@ -2,15 +2,16 @@
 //! finds its settings by what they are called, what their hints say, where they live, and their
 //! tags, in the language shown, matched as `aspen_client_core::settings_search` matches them.
 //! While something is typed, what it finds is listed in place of the surface's content, what the
-//! reader may not use marked and not to be picked. Picking one empties the field, opens its tab,
-//! and once it is drawn scrolls it to the middle of its scroller and outlines it for
-//! [`HIGHLIGHT_HOLD`].
+//! reader may not use marked and not to be picked. Picking one empties the field, opens its tab
+//! and the dialog it lives in ([`SettingDialog`]), and once it is drawn scrolls it to the middle
+//! of its scroller and outlines it for [`HIGHLIGHT_HOLD`].
 //!
 //! Each surface has an index of its own ([`index`]), and every entry is drawn somewhere as an
 //! [`anchor`]: the element the search goes to. To add a setting to a surface's search, add a
 //! variant to [`Setting`], an entry naming it to the surface's index, and wrap the control in
 //! `anchor(Setting::…, control, cx)`; `every_setting_is_indexed_and_anchored_once` fails until
-//! all three are there, and on an anchor written twice.
+//! all three are there, and on an anchor written twice. `scripts/check_lockstep.py
+//! settings-search-ids` fails on a [`Setting`] whose id the TypeScript client's indexes lack.
 
 pub mod index;
 
@@ -66,6 +67,13 @@ pub fn offered_if(offered: bool) -> Availability {
     }
 }
 
+/// A dialog a setting lives in, which picking it opens before the setting is looked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingDialog {
+    /// Sign-in and security (`security::open`).
+    Security,
+}
+
 /// One thing a surface's search finds: a control, a section, or a tab, in a surface where
 /// `Context` decides what the reader may use and `Tab` names its tabs.
 pub struct Entry<Context: 'static, Tab: 'static> {
@@ -79,17 +87,27 @@ pub struct Entry<Context: 'static, Tab: 'static> {
     pub tags: Option<fn() -> String>,
     /// The tab it is on, which picking it opens first.
     pub tab: Option<Tab>,
+    /// The dialog it is in, which picking it opens next.
+    pub dialog: Option<SettingDialog>,
     /// Whether the reader may use it; available when `None`.
     pub availability: Option<fn(&Context) -> Availability>,
 }
 
 /// An entry the search found, as it is listed.
 pub struct Found<Tab> {
-    pub id: Setting,
     pub label: String,
     pub place: Vec<String>,
     pub availability: Availability,
+    pub pick: Pick<Tab>,
+}
+
+/// Where picking an entry takes the reader: the tab and the dialog to open, and the setting to
+/// look for in them.
+#[derive(Debug, Clone, Copy)]
+pub struct Pick<Tab> {
+    pub setting: Setting,
     pub tab: Option<Tab>,
+    pub dialog: Option<SettingDialog>,
 }
 
 /// What of `entries` `query` finds, in the language shown, as `context` allows them.
@@ -115,13 +133,16 @@ pub fn find<Context, Tab: Copy>(
             let entry = &entries[at];
             let Described { label, place, .. } = described[at].take()?;
             Some(Found {
-                id: entry.id,
                 label,
                 place,
                 availability: entry
                     .availability
                     .map_or(Availability::Available, |of| of(context)),
-                tab: entry.tab,
+                pick: Pick {
+                    setting: entry.id,
+                    tab: entry.tab,
+                    dialog: entry.dialog,
+                },
             })
         })
         .collect()
@@ -140,7 +161,7 @@ pub fn field(input: &Entity<InputState>) -> impl IntoElement {
 /// nothing did.
 pub fn results<Tab: Copy + 'static>(
     found: Vec<Found<Tab>>,
-    on_pick: impl Fn(Setting, Option<Tab>, &mut Window, &mut App) + 'static,
+    on_pick: impl Fn(Pick<Tab>, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
     let tokens = cx.tokens();
@@ -174,7 +195,8 @@ pub fn results<Tab: Copy + 'static>(
                 .collect::<Vec<_>>()
                 .join(", ");
             let usable = mark.is_none();
-            let (on_pick, id, tab) = (on_pick.clone(), found.id, found.tab);
+            let (on_pick, pick) = (on_pick.clone(), found.pick);
+            let id = pick.setting;
             div()
                 .id(SharedString::from(format!("setting-{}", id.name())))
                 .role(Role::ListItem)
@@ -187,7 +209,7 @@ pub fn results<Tab: Copy + 'static>(
                             row.tab_index(0)
                                 .cursor_pointer()
                                 .hover(|row| row.bg(tokens.surface_hover))
-                                .on_click(move |_, window, cx| on_pick(id, tab, window, cx))
+                                .on_click(move |_, window, cx| on_pick(pick, window, cx))
                         })
                         .px_2()
                         .py_1()

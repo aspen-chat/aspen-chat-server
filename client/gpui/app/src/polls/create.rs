@@ -5,6 +5,7 @@
 //! until they are known, nothing can be added, removed, or sent. A poll made is posted, or held
 //! for the channel's mana, shown under the box as any held message is, and the dialog closes.
 
+use crate::dialogs::{self, Enter};
 use crate::emoji_picker::{self, Clearing};
 use crate::failure::failure_text;
 use crate::icons::Icon;
@@ -45,7 +46,7 @@ const FIRST_OPTIONS: usize = 2;
 pub fn open_create_poll(sync: &Sync, channel: ChannelId, window: &mut Window, cx: &mut App) {
     let sync = sync.clone();
     let form = cx.new(|cx| PollForm::new(sync, channel, window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::InFields, move |dialog, _, _| {
         dialog
             .title(tr::poll::heading())
             .w(px(520.))

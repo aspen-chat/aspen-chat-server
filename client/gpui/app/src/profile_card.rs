@@ -12,6 +12,7 @@
 //! opens the same way from inside another dialog.
 
 use crate::avatar::{AvatarSize, avatar};
+use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::home::Home;
 use crate::icons::Icon;
@@ -86,7 +87,9 @@ pub fn open(sync: &Sync, user: UserId, place: Place, window: &mut Window, cx: &m
     let card = cx.new(|cx| ProfileCard::new(sync.clone(), io, user, place, window, cx));
     let sync = sync.clone();
     let form = card.clone();
-    crate::unsaved::open(&form, window, cx, move |dialog, _, _| {
+    // The nickname field saves on Enter.
+    let enter = Enter::InFields;
+    crate::unsaved::open(&form, enter, window, cx, move |dialog, _, _| {
         let name = called(&sync, user, place.community).unwrap_or_else(tr::unknown_user);
         dialog
             .w(px(360.))

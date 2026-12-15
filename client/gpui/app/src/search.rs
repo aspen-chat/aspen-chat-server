@@ -10,6 +10,7 @@
 //! message where it was said. The client signs in to one deployment, so there is no searching
 //! every deployment; merging several is `aspen_client_core::search::merge`'s.
 
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::listed;
@@ -92,17 +93,12 @@ pub fn button(
                     cx,
                 )
             });
-            // Enter in a field confirms the dialog, which searches through `on_ok` and stays open.
-            window.open_dialog(cx, move |dialog, _, _| {
-                let searching = panel.clone();
+            let enter = Enter::submits(&panel, |panel, window, cx| panel.search(false, window, cx));
+            dialogs::open(window, cx, enter, move |dialog, _, _| {
                 dialog
                     .title(tr::search::heading())
                     .w(px(WIDTH))
                     .child(panel.clone())
-                    .on_ok(move |_, window, cx| {
-                        searching.update(cx, |panel, cx| panel.search(false, window, cx));
-                        false
-                    })
             });
         })
 }

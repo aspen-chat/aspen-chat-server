@@ -6,6 +6,7 @@
 //! to the next account.
 
 use super::{Root, Screen, Shown};
+use crate::dialogs::{self, Enter};
 use crate::home::{AccountSummary, Home};
 use crate::saved::Saved;
 use crate::signed_out::{SignedIn, SignedOut};
@@ -335,14 +336,12 @@ impl Root {
             },
         );
         let form = signing_in.clone();
-        // Enter in a field signs in through the form; the dialog's own Enter would close it
-        // first, dropping the sign-in.
-        window.open_dialog(cx, move |dialog, _, _| {
+        // Enter in a field signs in through the form, which closes the dialog once signed in.
+        dialogs::open(window, cx, Enter::InFields, move |dialog, _, _| {
             dialog
                 .w(px(520.))
                 .title(tr::accounts::add_heading())
                 .child(form.clone())
-                .on_ok(|_, _, _| false)
         });
         // Detached, it lasts as long as the form: a dialog closed without signing in drops both.
         added.detach();

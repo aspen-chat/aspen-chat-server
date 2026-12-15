@@ -3,6 +3,7 @@
 //! policies, and the caller's rights under the licence; and what the build it reads its versions
 //! and attributions from says of itself ([`Shipped`]).
 
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::pages::{self, Page};
 use crate::theme::ActiveTokens as _;
@@ -11,7 +12,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::sync::Sync;
 use aspen_wire::federation::Protocol;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 /// The Mozilla Public License 2.0, which Aspen is under.
@@ -73,7 +74,7 @@ fn protocol_range(protocol: &Protocol) -> String {
 /// Opens About Aspen over Settings.
 pub fn open(sync: &Sync, window: &mut Window, cx: &mut App) {
     let about = cx.new(|cx| About::new(sync.clone(), window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
         dialog
             .w(px(480.))
             .title(tr::about::heading())
