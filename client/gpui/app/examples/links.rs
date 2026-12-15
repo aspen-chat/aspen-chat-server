@@ -396,18 +396,9 @@ fn links_in_messages(
                 "name": "Not yours",
             })))),
     )
-    .expect("making the stranger's community")
-    .id;
-    let their_channel = block_on(
-        stranger
-            .client
-            .call(operations::list_community_channels(&theirs)),
-    )
-    .expect("listing the stranger's channels")
-    .data
-    .first()
-    .expect("a community starts with a channel")
-    .id;
+    .expect("making the stranger's community");
+    let their_channel = support::default_channel(&theirs);
+    let theirs = theirs.id;
     me.post(
         block_on(
             me.client

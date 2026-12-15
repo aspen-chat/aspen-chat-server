@@ -213,8 +213,9 @@ fn seed_sidebar(owner: &Client, guest: &Client, general: ChannelId) -> Seeds {
     let delta = block_on(guest.call(operations::create_community(&request(
         json!({ "name": "Delta" }),
     ))))
-    .expect("making Delta")
-    .id;
+    .expect("making Delta");
+    let delta_general = support::default_channel(&delta);
+    let delta = delta.id;
     let invite = block_on(guest.call(operations::create_invite(&delta, &request(json!({})))))
         .expect("inviting");
     block_on(owner.call(operations::join_community(
@@ -222,11 +223,7 @@ fn seed_sidebar(owner: &Client, guest: &Client, general: ChannelId) -> Seeds {
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining Delta");
-    let lobby = block_on(guest.call(operations::list_community_channels(&delta)))
-        .expect("listing Delta's channels")
-        .data[0]
-        .id;
-    post(guest, lobby, &format!("<@{}> welcome aboard", me.0));
+    post(guest, delta_general, &format!("<@{}> welcome aboard", me.0));
 
     let folder = |members: [CommunityId; 2]| {
         json!([{

@@ -11,6 +11,7 @@ use aspen_client_core::net::{
     ThreadSolver, Transport,
 };
 use aspen_client_io::Io;
+use aspen_wire::message_enum::Community;
 use aspen_wire::{AttachmentId, ChannelId, CommunityId, CustomEmojiId, MessageId};
 use futures::executor::block_on;
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
@@ -70,25 +71,16 @@ pub struct Seeded {
     pub newest: MessageId,
 }
 
-/// Makes a community owned by `owner`, which `other` joins, whose first text channel holds
-/// their conversation: runs of messages by each in turn, among them long ones, several lines,
-/// right-to-left and CJK text, and Markdown, the last of them with reactions.
+/// Makes a community owned by `owner`, which `other` joins, whose default channel (the text
+/// channel it starts with, where the join is announced) holds their conversation: runs of
+/// messages by each in turn, among them long ones, several lines, right-to-left and CJK text, and
+/// Markdown, the last of them with reactions.
 pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded {
     let owner = signed_in(io, origin, owner);
     let other = signed_in(io, origin, other);
     let community = shared_community(&owner, &other);
-    let channels = block_on(owner.call(operations::list_community_channels(&community)))
-        .expect("listing its channels");
-    let channel = match channels.data.first() {
-        Some(channel) => channel.id,
-        None => {
-            block_on(owner.call(operations::create_channel(&request(json!({
-                "community": community, "name": "general", "sortIndex": 0, "ty": "text",
-            })))))
-            .expect("making a channel")
-            .id
-        }
-    };
+    let channel = default_channel(&community);
+    let community = community.id;
     block_on(owner.call(operations::create_channel(&request(json!({
         "community": community, "name": "random", "sortIndex": 1, "ty": "text",
     })))))
@@ -155,21 +147,33 @@ pub fn post(io: &Io, origin: &str, name: &str, channel: &ChannelId, content: &st
 }
 
 /// Makes a community `owner` owns and `other` has joined by an invite.
-fn shared_community(owner: &Client, other: &Client) -> CommunityId {
+fn shared_community(owner: &Client, other: &Client) -> Community {
     let name = format!("Screens {}", fastrand::u16(..));
     let community = block_on(owner.call(operations::create_community(&request(
         json!({ "name": name }),
     ))))
-    .expect("making the community")
-    .id;
-    let invite = block_on(owner.call(operations::create_invite(&community, &request(json!({})))))
-        .expect("inviting");
+    .expect("making the community");
+    let invite = block_on(owner.call(operations::create_invite(
+        &community.id,
+        &request(json!({})),
+    )))
+    .expect("inviting");
     block_on(other.call(operations::join_community(
-        &community,
+        &community.id,
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining");
     community
+}
+
+/// The text channel a community just made starts with, where joins are announced. It is known
+/// by the id the community names, never by its place in a listing of the community's channels,
+/// which says nothing of which is which: the voice channel a community also starts with has the
+/// same sort index.
+pub fn default_channel(community: &Community) -> ChannelId {
+    community
+        .default_channel
+        .expect("a community starts with a text channel")
 }
 
 /// Makes a community owned by `owner`, which `other` joins, with a voice channel, `Lounge`, for
@@ -177,7 +181,7 @@ fn shared_community(owner: &Client, other: &Client) -> CommunityId {
 pub fn voice_community(io: &Io, origin: &str, owner: &str, other: &str) -> ChannelId {
     let owner = signed_in(io, origin, owner);
     let other = signed_in(io, origin, other);
-    let community = shared_community(&owner, &other);
+    let community = shared_community(&owner, &other).id;
     block_on(owner.call(operations::create_channel(&request(json!({
         "community": community, "name": "Lounge", "sortIndex": 1, "ty": "voice",
     })))))
