@@ -87,14 +87,15 @@ impl CallObserver for Latest {
 }
 
 /// Has the second account's engine watch the app user's `source` and counts its frames as they
-/// arrive, once the voice server has given it a section for them.
+/// arrive, once the voice server has given it a section for them. The frames are counted while
+/// the watch is held.
 fn count_frames(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
     engine: &CallEngine,
     state: &Latest,
     source: MediaSource,
-) -> (VideoWatch, Arc<AtomicUsize>) {
+) -> (Option<VideoWatch>, Arc<AtomicUsize>) {
     let user = state.0.lock().unwrap().participants[0].user;
     engine
         .engine()
@@ -113,17 +114,15 @@ fn count_frames(
     });
     let frames = Arc::new(AtomicUsize::new(0));
     let counted = frames.clone();
-    let watch = engine
-        .webrtc()
-        .watch(
-            &track.unwrap(),
-            false,
-            None,
-            Box::new(move |_| {
-                counted.fetch_add(1, Ordering::Relaxed);
-            }),
-        )
-        .expect("the received track is held");
+    let watch = engine.webrtc().watch(
+        &track.unwrap(),
+        false,
+        None,
+        Box::new(move |_| {
+            counted.fetch_add(1, Ordering::Relaxed);
+        }),
+    );
+    assert!(watch.is_some(), "the received track is not held");
     (watch, frames)
 }
 
@@ -309,46 +308,49 @@ fn main() {
         .start_camera(&CameraChoice::Pattern, false)
         .expect("the pattern opens");
     shows(&mut cx, window, &tr::voice::users_camera(&second));
-    // The app's camera shows in its own tile, and reaches the other.
-    click_label(&mut cx, window, &tr::voice::camera_on());
-    shows(&mut cx, window, &tr::voice::camera_off());
-    shows(&mut cx, window, &tr::voice::users_camera(&first));
-    let (camera_watch, camera_frames) = count_frames(
-        &mut cx,
-        window,
-        &other_engine,
-        &other_state,
-        MediaSource::Camera,
-    );
-    settle(&mut cx, window, |_| {
-        camera_frames.load(Ordering::Relaxed) >= FRAMES
-    });
-    println!(
-        "the other received {} frames of the app's camera",
-        camera_frames.load(Ordering::Relaxed)
-    );
-    save(&mut cx, window, &screens, "08-cameras");
+    // The app's camera and screen, each counted at the other while its watch is held, within
+    // this block.
+    {
+        // The app's camera shows in its own tile, and reaches the other.
+        click_label(&mut cx, window, &tr::voice::camera_on());
+        shows(&mut cx, window, &tr::voice::camera_off());
+        shows(&mut cx, window, &tr::voice::users_camera(&first));
+        let (_camera_watch, camera_frames) = count_frames(
+            &mut cx,
+            window,
+            &other_engine,
+            &other_state,
+            MediaSource::Camera,
+        );
+        settle(&mut cx, window, |_| {
+            camera_frames.load(Ordering::Relaxed) >= FRAMES
+        });
+        println!(
+            "the other received {} frames of the app's camera",
+            camera_frames.load(Ordering::Relaxed)
+        );
+        save(&mut cx, window, &screens, "08-cameras");
 
-    // A screen shared shows above the tiles, and reaches the other.
-    click_label(&mut cx, window, &tr::voice::share_screen());
-    shows(&mut cx, window, &tr::voice::stop_sharing());
-    shows(&mut cx, window, &tr::voice::your_screen());
-    let (screen_watch, screen_frames) = count_frames(
-        &mut cx,
-        window,
-        &other_engine,
-        &other_state,
-        MediaSource::Screen,
-    );
-    settle(&mut cx, window, |_| {
-        screen_frames.load(Ordering::Relaxed) >= FRAMES
-    });
-    println!(
-        "the other received {} frames of the app's screen",
-        screen_frames.load(Ordering::Relaxed)
-    );
-    save(&mut cx, window, &screens, "09-sharing");
-    drop((camera_watch, screen_watch));
+        // A screen shared shows above the tiles, and reaches the other.
+        click_label(&mut cx, window, &tr::voice::share_screen());
+        shows(&mut cx, window, &tr::voice::stop_sharing());
+        shows(&mut cx, window, &tr::voice::your_screen());
+        let (_screen_watch, screen_frames) = count_frames(
+            &mut cx,
+            window,
+            &other_engine,
+            &other_state,
+            MediaSource::Screen,
+        );
+        settle(&mut cx, window, |_| {
+            screen_frames.load(Ordering::Relaxed) >= FRAMES
+        });
+        println!(
+            "the other received {} frames of the app's screen",
+            screen_frames.load(Ordering::Relaxed)
+        );
+        save(&mut cx, window, &screens, "09-sharing");
+    }
 
     // Stopping each takes its picture away, here and at the other.
     click_label(&mut cx, window, &tr::voice::stop_sharing());
