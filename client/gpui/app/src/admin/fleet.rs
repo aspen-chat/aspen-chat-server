@@ -46,9 +46,9 @@ pub struct Fleet {
 }
 
 impl Fleet {
-    pub fn new(sync: Sync, io: Io, cx: &mut Context<Self>) -> Self {
+    pub fn new(sync: Sync, io: Io, window: &Window, cx: &mut Context<Self>) -> Self {
         let voice_servers = cx.new(|cx| VoiceServers::new(sync.clone(), cx));
-        let health = cx.new(|cx| FleetHealth::new(sync.clone(), io, cx));
+        let health = cx.new(|cx| FleetHealth::new(sync.clone(), io, window, cx));
         Fleet {
             sync,
             voice_servers,
@@ -84,13 +84,13 @@ fn fleet_of(view: &mut FleetHealth) -> &mut Read<FleetRead> {
 }
 
 impl FleetHealth {
-    fn new(sync: Sync, io: Io, cx: &mut Context<Self>) -> Self {
-        let latency = cx.new(|cx| Latency::new(sync.clone(), io, cx));
+    fn new(sync: Sync, io: Io, window: &Window, cx: &mut Context<Self>) -> Self {
+        let latency = cx.new(|cx| Latency::new(sync.clone(), io, window, cx));
         let mut view = FleetHealth {
             sync,
             read: Read::default(),
             latency,
-            _every: every(cx, FLEET_REFRESH, FleetHealth::reload),
+            _every: every(window, cx, FLEET_REFRESH, FleetHealth::reload),
         };
         view.reload(cx);
         view
@@ -623,14 +623,14 @@ fn latency_of(view: &mut Latency) -> &mut Read<(LatencyRange, Option<DatabaseLat
 }
 
 impl Latency {
-    fn new(sync: Sync, io: Io, cx: &mut Context<Self>) -> Self {
+    fn new(sync: Sync, io: Io, window: &Window, cx: &mut Context<Self>) -> Self {
         let mut view = Latency {
             sync,
             io,
             range: LatencyRange::OneHour,
             read: Read::default(),
             as_table: false,
-            _every: every(cx, LATENCY_REFRESH, Latency::reload),
+            _every: every(window, cx, LATENCY_REFRESH, Latency::reload),
         };
         view.reload(cx);
         view

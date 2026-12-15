@@ -18,7 +18,7 @@ use std::time::Duration;
 
 const ID: &str = "admin-jobs";
 
-/// How often the preview is read again while the tab shows (`JOBS_REFRESH_MS`).
+/// How often the preview is read again while the tab shows and the window is (`JOBS_REFRESH_MS`).
 const JOBS_REFRESH: Duration = Duration::from_secs(5);
 
 fn class_name(class: JobClass) -> String {
@@ -80,15 +80,23 @@ fn read_of(view: &mut Jobs) -> &mut Read<JobsOverview> {
 }
 
 impl Jobs {
-    pub fn new(sync: Sync, io: Io, cx: &mut Context<Self>) -> Self {
+    pub fn new(sync: Sync, io: Io, window: &Window, cx: &mut Context<Self>) -> Self {
         let mut view = Jobs {
             sync,
             io,
             read: Read::default(),
-            _every: every(cx, JOBS_REFRESH, Jobs::reload),
+            _every: every(window, cx, JOBS_REFRESH, Jobs::read_again),
         };
         view.reload(cx);
         view
+    }
+
+    /// Reads again on the timer, unless the last read failed: then the preview waits for Retry,
+    /// as `Jobs.tsx` does, rather than asking a deployment that refused every few seconds.
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        if self.read.error.is_none() {
+            self.reload(cx);
+        }
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {

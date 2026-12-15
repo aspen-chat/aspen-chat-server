@@ -348,3 +348,45 @@ fn a_wait_is_written_in_whole_seconds_in_the_shown_language() {
     assert_eq!(seconds(1), "1 second");
     assert_eq!(seconds(90), "90 seconds");
 }
+
+#[test]
+fn a_size_passes_the_vectors_the_typescript_client_passes() {
+    let spec: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../../spec/size_vectors.json")).unwrap();
+    let vectors = spec["vectors"].as_array().unwrap();
+    assert!(!vectors.is_empty());
+    for vector in vectors {
+        let locale = vector["locale"].as_str().unwrap();
+        let language = if languages().contains(&locale) {
+            locale
+        } else {
+            locale.split('-').next().unwrap()
+        };
+        show(resolve(language, &[locale.to_owned()]));
+        let bytes = vector["bytes"].as_u64().unwrap();
+        assert_eq!(
+            figures::size(bytes),
+            vector["written"].as_str().unwrap(),
+            "{locale} {bytes}"
+        );
+    }
+    show(resolve(ENGLISH, &[]));
+}
+
+/// The languages whose locales write `figures::size`'s units as it does, `B` close up and `kB`,
+/// `MB`, `GB`, and `TB` after a space, as CLDR's narrow byte and short kilobyte and on have them.
+const SIZE_UNIT_LANGUAGES: &[&str] = &["en", "es"];
+
+#[test]
+fn every_language_writes_sizes_in_the_units_size_writes() {
+    for language in languages() {
+        if [ACCENTED, MIRRORED].contains(&language) {
+            continue;
+        }
+        let primary = language.split('-').next().unwrap();
+        assert!(
+            SIZE_UNIT_LANGUAGES.contains(&primary),
+            "{language}: check how CLDR writes its sizes, and teach figures::size its units"
+        );
+    }
+}

@@ -142,16 +142,24 @@ impl<T: 'static> Read<T> {
 }
 
 /// Reads again every `period` for as long as the view lives (`useAdminRead`'s `every`): a tab's
-/// view is dropped when another tab opens, and its task with it.
+/// view is dropped when another tab opens, and its task with it. A tick while `window` is hidden
+/// in the background (`Window::is_shown`) reads nothing, as the TypeScript client's does while
+/// the page is not visible, so the reads resume with the first tick after it is shown again.
 pub fn every<V: 'static>(
+    window: &Window,
     cx: &mut Context<V>,
     period: std::time::Duration,
     reload: fn(&mut V, &mut Context<V>),
 ) -> Task<()> {
-    cx.spawn(async move |view, cx| {
+    cx.spawn_in(window, async move |view, cx| {
         loop {
             cx.background_executor().timer(period).await;
-            if view.update(cx, reload).is_err() {
+            let tick = view.update_in(cx, |view, window, cx| {
+                if window.is_shown() {
+                    reload(view, cx);
+                }
+            });
+            if tick.is_err() {
                 return;
             }
         }
@@ -677,4 +685,57 @@ pub fn typed_count(
     cx: &App,
 ) -> Option<i64> {
     aspen_client_core::admin::parse_count(&typed(input, cx), least, most)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::every;
+    use gpui_kit::{Context, IntoElement, Render, Task, TestAppContext, Window, div};
+    use std::time::Duration;
+
+    const PERIOD: Duration = Duration::from_secs(5);
+
+    struct Ticking {
+        reads: usize,
+        _every: Task<()>,
+    }
+
+    impl Ticking {
+        fn read(&mut self, _: &mut Context<Self>) {
+            self.reads += 1;
+        }
+    }
+
+    impl Render for Ticking {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_timer_reads_nothing_while_the_window_is_hidden(cx: &mut TestAppContext) {
+        let window = cx.add_window(|window, cx| Ticking {
+            reads: 0,
+            _every: every(window, cx, PERIOD, Ticking::read),
+        });
+        let reads = |cx: &mut TestAppContext| window.update(cx, |view, _, _| view.reads).unwrap();
+        let wait = |periods: u32, cx: &mut TestAppContext| {
+            cx.executor().advance_clock(PERIOD * periods);
+            cx.run_until_parked();
+        };
+        wait(1, cx);
+        assert_eq!(reads(cx), 1);
+
+        window
+            .update(cx, |_, window, cx| assert!(window.set_shown(false, cx)))
+            .unwrap();
+        wait(3, cx);
+        assert_eq!(reads(cx), 1);
+
+        window
+            .update(cx, |_, window, cx| assert!(window.set_shown(true, cx)))
+            .unwrap();
+        wait(1, cx);
+        assert_eq!(reads(cx), 2);
+    }
 }

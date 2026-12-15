@@ -1,0 +1,110 @@
+{
+  "description": "How a size in bytes is written in a file transfer's line (formatSize in the TypeScript client, figures::size in the GPUI client): in the largest of B, kB, MB, GB, and TB (powers of 1000) that keeps it at 1 or more, to one place after the point rounded half away from zero, bytes narrow and the rest short, with the numbers as each locale writes them. The TypeScript client's test runs these through Intl, so a vector here is what Intl writes.",
+  "vectors": [
+    {
+      "locale": "en",
+      "bytes": 0,
+      "written": "0B"
+    },
+    {
+      "locale": "en",
+      "bytes": 512,
+      "written": "512B"
+    },
+    {
+      "locale": "en",
+      "bytes": 999,
+      "written": "999B"
+    },
+    {
+      "locale": "en",
+      "bytes": 1000,
+      "written": "1 kB"
+    },
+    {
+      "locale": "en",
+      "bytes": 1250,
+      "written": "1.3 kB"
+    },
+    {
+      "locale": "en",
+      "bytes": 1350,
+      "written": "1.4 kB"
+    },
+    {
+      "locale": "en",
+      "bytes": 999949,
+      "written": "999.9 kB"
+    },
+    {
+      "locale": "en",
+      "bytes": 999960,
+      "written": "1,000 kB"
+    },
+    {
+      "locale": "en",
+      "bytes": 1234567,
+      "written": "1.2 MB"
+    },
+    {
+      "locale": "en",
+      "bytes": 2000000000,
+      "written": "2 GB"
+    },
+    {
+      "locale": "en",
+      "bytes": 5000000000000,
+      "written": "5 TB"
+    },
+    {
+      "locale": "en",
+      "bytes": 2500000000000000,
+      "written": "2,500 TB"
+    },
+    {
+      "locale": "en-GB",
+      "bytes": 1500,
+      "written": "1.5 kB"
+    },
+    {
+      "locale": "en-DE",
+      "bytes": 1500,
+      "written": "1,5 kB"
+    },
+    {
+      "locale": "en-DE",
+      "bytes": 2500000000000000,
+      "written": "2.500 TB"
+    },
+    {
+      "locale": "en-XA",
+      "bytes": 1500,
+      "written": "1.5 kB"
+    },
+    {
+      "locale": "es",
+      "bytes": 1500,
+      "written": "1,5 kB"
+    },
+    {
+      "locale": "es",
+      "bytes": 512,
+      "written": "512B"
+    },
+    {
+      "locale": "es",
+      "bytes": 2500000000000000,
+      "written": "2500 TB"
+    },
+    {
+      "locale": "es-419",
+      "bytes": 1500,
+      "written": "1.5 kB"
+    },
+    {
+      "locale": "es-AR",
+      "bytes": 1234567,
+      "written": "1,2 MB"
+    }
+  ]
+}

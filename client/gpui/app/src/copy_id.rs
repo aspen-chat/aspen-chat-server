@@ -25,6 +25,7 @@ pub enum IdThing {
     Dm,
     Category,
     Community,
+    Invite,
     Bot,
     LogEntry,
     VoiceServer,
@@ -44,6 +45,7 @@ impl IdThing {
             IdThing::Dm => id_of::dm(),
             IdThing::Category => id_of::category(),
             IdThing::Community => id_of::community(),
+            IdThing::Invite => id_of::invite(),
             IdThing::Bot => id_of::bot(),
             IdThing::LogEntry => id_of::log_entry(),
             IdThing::VoiceServer => id_of::voice_server(),
@@ -99,7 +101,8 @@ impl CopyIdButton {
         }
     }
 
-    /// For what is known by a code rather than a UUID (a registration invite), copied as it is.
+    /// For what is known by a code rather than a UUID (an invite, a registration invite), copied
+    /// as it is.
     pub fn code(id: impl Into<ElementId>, code: &str, thing: IdThing) -> Self {
         CopyIdButton {
             id: id.into(),

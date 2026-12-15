@@ -64,8 +64,9 @@ the other's files or both run the same vectors.
   (`Unrecognized(UnrecognizedName)`, up to `UNRECOGNIZED_NAME_CAPACITY` bytes), since a role's
   permissions and an override's allow and deny are replaced whole on save:
   `community_settings::names_keeping` sends the names this build does not know back beside the ones
-  it does. `api`'s `open_enums` test walks every string enum `openapi.yaml` and `event_schema.json`
-  name and fails on one whose type refuses or rewrites a value it does not know.
+  it does. `FederationList` keeps its name too, so a list only a newer deployment knows is shown and
+  sent by it. `api`'s `open_enums` test walks every string enum `openapi.yaml` and
+  `event_schema.json` name and fails on one whose type refuses or rewrites a value it does not know.
 - **Properties an older deployment leaves out.** A client may be newer than its deployment, so a
   property a schema requires now may be one an older deployment never sends, which the TypeScript
   client reads as `undefined`. `api/baseline.json` holds the properties each schema requires as the
@@ -165,6 +166,7 @@ the other's files or both run the same vectors.
   | `spec/chart_vectors.json`                       | `core/src/chart.rs`                                 | `packages/app/src/features/admin/chartScale.test.ts`                                                  |
   | `spec/bot_command_pattern_vectors.json`         | `core/src/composer/commands.rs`                     | `packages/app/src/features/commands/pattern.test.ts`                                                  |
   | `spec/command_description_vectors.json`         | `core/src/composer/commands.rs`                     | `packages/app/src/features/commands/commandLine.test.ts`                                              |
+  | `spec/size_vectors.json`                        | `core/src/i18n/tests.rs`                            | `packages/app/src/features/voice/files.test.ts`                                                       |
   | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                 | `packages/app/attributions/plugin.test.ts`                                                            |
   | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                          | `packages/desktop/src/main/autostartEntry.test.ts`                                                    |
 
@@ -477,13 +479,16 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
   counts, and the growth of users and communities over a chosen range as two line charts.
 - **The server fleet** (`admin::fleet`): the voice servers (`admin::voice_servers`) added, changed,
   told to take no new calls, and removed, each with the id and NATS user it must be given; and the
-  fleet's health, read again every 10 seconds: the API servers, the voice servers' reports, those
-  reporting under an id no one registered, the database's latency charted by percentile and read
-  again every minute, and the memory NATS keeps the streams in, which a deployment that predates the
-  figures leaves out.
-- **Jobs** (`admin::jobs`), read again every 5 seconds, and **file transfers** (`admin::transfers`),
-  paged by cursor and narrowed to one person by `admin::user_picker`, which searches the user
-  directory.
+  fleet's health, read again every 10 seconds while the window shows (`admin::parts::every`, which
+  reads nothing on a tick while the window is hidden in the background): the API servers, the voice
+  servers' reports, those reporting under an id no one registered, the database's latency charted by
+  percentile and read again every minute, and the memory NATS keeps the streams in, which a
+  deployment that predates the figures leaves out.
+- **Jobs** (`admin::jobs`), read again every 5 seconds while the window shows and until a read
+  fails, then again on Retry, and **file transfers** (`admin::transfers`), paged by cursor and
+  narrowed to one person by `admin::user_picker`, which searches the user directory, each file's
+  size in powers of 1000 (`figures::size`, which `spec/size_vectors.json` holds to the TypeScript
+  client's `formatSize`).
 - **Settings** (`admin::settings`): the deployment's display name and icon (picked and cropped as a
   profile picture is), its Privacy Policy and Terms of Use published or withdrawn, and its policies,
   of which a save sends only what changed. An empty display name or stream size is sent as `null`,
@@ -506,8 +511,9 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
   takes no part; its gates, of which a save sends only what changed
   (`core::deployment_admin::Gates`); a deployment added and contacted at once; and the directory of
   those known, keyed by domain, each checked again, put on and taken off the lists in force, its
-  offered key reviewed and accepted, its note changed or cleared, and forgotten. A list a newer
-  deployment names is not offered, since this build cannot name it back.
+  offered key reviewed and accepted, its note changed or cleared, and forgotten. A list in force
+  that only a newer deployment knows is offered by the name the deployment gives it, as the
+  TypeScript client offers it, and sent back by that name.
 - **Identity providers** (`admin::identity_providers`): the providers, each edited in its row's
   place, where a save sends only what changed and never the issuer or client id
   (`core::deployment_admin::ProviderDraft`), and the secret only when asked to replace it; one
@@ -515,9 +521,10 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
   after asking, saying how many accounts lose their link; and the addresses to register at each
   provider, each copied by a button.
 - **The ID wizard** (`app::copy_id`), on in Settings' developer mode, adds Copy ID last to the menus
-  of communities, channels, categories, messages, and call participants, to the profile card, and as
-  a column of the dashboard's tables (`PreferenceStore::id_wizard`). It copies an id as the API
-  writes it, its bare UUID.
+  of communities, channels, categories, messages, and call participants, to the profile card, to
+  each of a community's invites, and as a column of the dashboard's tables
+  (`PreferenceStore::id_wizard`). It copies an id as the API writes it, its bare UUID, and an
+  invite's or a registration invite's code, which is its id.
 - **Bots** (`app::bots`), from Your bots in Settings' developer mode, as `BotsDialog.tsx` has them:
   the user's bots, followed in the store; one made, its token shown once with a copy button; a new
   token, asked twice and reverified; public or private; its picture; its profile, in the user's own

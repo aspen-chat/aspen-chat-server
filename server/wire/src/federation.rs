@@ -272,7 +272,7 @@ pub enum ListKind {
 /// it allows or blocks. Only the lists the gates put in force are read; the others keep
 /// their entries, so switching a gate from an allow list to a block list never turns the
 /// deployments allowed into ones blocked.
-#[crate::open]
+#[crate::open(keep_names)]
 #[derive(
     Debug,
     Clone,

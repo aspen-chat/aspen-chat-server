@@ -53,15 +53,16 @@ pub fn list_parts(list: FederationList) -> Option<(Who, Way, ListKind)> {
         L::BotsImmigrationBlock => (Bots, Coming, Block),
         L::BotsSharedAllow => (Bots, Shared, Allow),
         L::BotsSharedBlock => (Bots, Shared, Block),
-        L::Unrecognized => return None,
+        L::Unrecognized(_) => return None,
     })
 }
 
-/// A list's name (`listNames`); `None` for a list this build does not know.
-pub fn list_name(list: FederationList) -> Option<String> {
+/// A list's name (`listNames`). A list this build does not know (a later deployment's) is named as
+/// the deployment names it, as the TypeScript client's `listHint` names it, never guessed at.
+pub fn list_name(list: FederationList) -> String {
     use FederationList as L;
     use tr::federation::list_names as n;
-    Some(match list {
+    match list {
         L::UsersEmigrationAllow => n::users_emigration_allow(),
         L::UsersEmigrationBlock => n::users_emigration_block(),
         L::UsersImmigrationAllow => n::users_immigration_allow(),
@@ -74,8 +75,8 @@ pub fn list_name(list: FederationList) -> Option<String> {
         L::BotsImmigrationBlock => n::bots_immigration_block(),
         L::BotsSharedAllow => n::bots_shared_allow(),
         L::BotsSharedBlock => n::bots_shared_block(),
-        L::Unrecognized => return None,
-    })
+        L::Unrecognized(name) => name.as_str().to_owned(),
+    }
 }
 
 /// Whose crossings a list governs, which way, and whether it lets through or refuses, as its
@@ -421,14 +422,18 @@ mod tests {
         let unknown: FederationList =
             serde_json::from_value(serde_json::json!("pluginsImmigrationAllow")).unwrap();
         assert_eq!(list_hint(unknown), None);
-        assert_eq!(list_name(unknown), None);
+        assert_eq!(list_name(unknown), "pluginsImmigrationAllow");
+        assert_eq!(
+            serde_json::to_value(unknown).unwrap(),
+            serde_json::json!("pluginsImmigrationAllow"),
+            "written back as it came, to put a deployment on it or take it off"
+        );
     }
 
     #[test]
-    fn every_list_has_a_name_and_parts() {
+    fn every_list_has_parts() {
         for list in FederationList::ALL {
             assert!(list_parts(*list).is_some(), "{list:?}");
-            assert!(list_name(*list).is_some(), "{list:?}");
         }
     }
 }
