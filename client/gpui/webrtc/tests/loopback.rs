@@ -38,6 +38,17 @@ impl PeerConnectionObserver for Heard {
     }
 }
 
+/// Every level told, a tenth of a second each, from the last time the list was emptied.
+fn levels() -> (Arc<Mutex<Vec<f64>>>, PlayedLevel) {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let kept = told.clone();
+    (told, Arc::new(move |rms| kept.lock().unwrap().push(rms)))
+}
+
+fn mean(levels: &[f64]) -> f64 {
+    levels.iter().sum::<f64>() / levels.len().max(1) as f64
+}
+
 fn level() -> (Arc<Mutex<f64>>, PlayedLevel) {
     let loudest = Arc::new(Mutex::new(0.0_f64));
     let kept = loudest.clone();
@@ -186,6 +197,10 @@ fn a_tone_sent_is_played_on_the_other_side() {
     let receiver = tone(0.0, receiver_played);
     block_on(async {
         let microphone = sender.open_microphone().expect("a microphone track");
+        assert!(
+            !sender.recording(),
+            "the microphone was opened for a track not sent"
+        );
         let linked = Linked::new(&sender, &receiver, MediaKind::Audio, microphone).await;
         assert!(
             linked.b.receiver_track(linked.section).is_some(),
@@ -196,6 +211,11 @@ fn a_tone_sent_is_played_on_the_other_side() {
                 *heard_level.lock().unwrap() > 0.05
             })
             .await;
+        assert!(sender.recording(), "the microphone sent is not open");
+        assert!(
+            !receiver.recording(),
+            "the side that sends nothing opened its microphone"
+        );
         let stats = linked
             .b
             .stats(StatsOf::Connection)
@@ -412,6 +432,12 @@ fn a_shared_screen_is_drawn_on_the_other_side_and_lets_go_of_its_listener() {
                 seen.lock().unwrap().frames >= 30
             })
             .await;
+        // A screen watched with no bound arrives whole, as it was shared, so its text reads.
+        linked
+            .until("the screen arrived at the size it was shared", || {
+                seen.lock().unwrap().size == (1920, 1080)
+            })
+            .await;
         linked.close();
     });
     sender.close_track(&screen);
@@ -466,7 +492,10 @@ fn a_cue_is_played_without_a_call_and_its_playout_ends() {
             (8192.0 * (2.0 * std::f64::consts::PI * 1000.0 * f64::from(at) / 48_000.0).sin()) as i16
         })
         .collect();
-    factory.play(&cue);
+    assert!(
+        factory.play(0, &cue, false).is_some(),
+        "the cue was refused"
+    );
     let started = Instant::now();
     while *heard_level.lock().unwrap() < 0.1 {
         assert!(
@@ -481,4 +510,132 @@ fn a_cue_is_played_without_a_call_and_its_playout_ends() {
     std::thread::sleep(Duration::from_millis(500));
     let after = *heard_level.lock().unwrap();
     assert!(after < 0.01, "{after} played after the cue ended");
+}
+
+/// At most two of one sound play at once, a looped one among them, as the TypeScript client's
+/// `MAX_PLAYING_PER_SOUND` allows; another sound still plays, and a looped sound plays until it
+/// is stopped.
+#[test]
+fn two_of_one_sound_play_at_once_and_a_loop_until_stopped() {
+    let (_, played) = level();
+    let (heard_level, cues) = level();
+    let factory = WebRtc::new(Audio::Tone {
+        hz: 0.0,
+        played,
+        cues,
+    })
+    .expect("WebRTC starts");
+    let ring = cue(440.0, 0.5);
+    let looped = factory.play(0, &ring, true).expect("the first is played");
+    assert!(
+        factory.play(0, &ring, false).is_some(),
+        "the second is played"
+    );
+    assert!(factory.play(0, &ring, false).is_none(), "a third is played");
+    assert!(
+        factory.play(1, &ring, false).is_some(),
+        "another sound is refused"
+    );
+    // Well past the half second each lasts, the loop still plays.
+    std::thread::sleep(Duration::from_millis(1500));
+    *heard_level.lock().unwrap() = 0.0;
+    std::thread::sleep(Duration::from_millis(500));
+    let looping = *heard_level.lock().unwrap();
+    assert!(
+        looping > 0.1,
+        "the loop played at {looping} after its first turn"
+    );
+    assert!(
+        factory.play(0, &ring, false).is_some(),
+        "the second ended but stayed counted"
+    );
+    factory.stop_playing(looped);
+    std::thread::sleep(Duration::from_millis(1500));
+    *heard_level.lock().unwrap() = 0.0;
+    std::thread::sleep(Duration::from_millis(500));
+    let after = *heard_level.lock().unwrap();
+    assert!(after < 0.01, "{after} played after the loop was stopped");
+}
+
+/// A tone of `hz` at half of full scale lasting `seconds`.
+fn cue(hz: f64, seconds: f64) -> Vec<i16> {
+    let samples = (48_000.0 * seconds) as usize;
+    (0..samples)
+        .map(|i| (16_384.0 * (2.0 * std::f64::consts::PI * hz * i as f64 / 48_000.0).sin()) as i16)
+        .collect()
+}
+
+/// A second of noise at a quarter of full scale, whose root mean square is about 0.14: a sound
+/// with every frequency in it, as the call's sounds have, which a canceller that had only learnt
+/// one tone's echo would not take out.
+fn noise() -> Vec<i16> {
+    let mut state = 0x2545_f491_u32;
+    (0..48_000)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((state >> 16) as i16) / 4
+        })
+        .collect()
+}
+
+/// The microphone of one side, in the same room as its speakers, hears both the call it plays
+/// and the call's sounds: the echo canceller must take each out of what that side sends, so the
+/// other side hears neither its own voice back nor this side's sounds.
+#[test]
+fn what_one_side_plays_is_not_sent_to_the_other() {
+    let (sent_back, other_played) = levels();
+    let (played_here, here_played) = level();
+    let (cues_here, here_cues) = levels();
+    let here = WebRtc::new(Audio::Room {
+        hz: 0.0,
+        played: here_played,
+        cues: here_cues,
+    })
+    .expect("WebRTC starts");
+    let other = tone(440.0, other_played);
+    block_on(async {
+        let microphone = here.open_microphone().expect("a microphone track");
+        let theirs = other.open_microphone().expect("a microphone track");
+        let sending = Linked::new(&here, &other, MediaKind::Audio, microphone).await;
+        let hearing = Linked::new(&other, &here, MediaKind::Audio, theirs).await;
+        hearing
+            .until("the other's tone was played here", || {
+                *played_here.lock().unwrap() > 0.05
+            })
+            .await;
+        sending
+            .until("this side's sound reaches the other", || true)
+            .await;
+        let sound = here.play(0, &noise(), true).expect("the sound is played");
+        // Long enough for the canceller to have learnt the room; then two seconds are
+        // averaged, since what a canceller leaves comes and goes tenth by tenth.
+        std::thread::sleep(Duration::from_secs(5));
+        sent_back.lock().unwrap().clear();
+        cues_here.lock().unwrap().clear();
+        std::thread::sleep(Duration::from_secs(2));
+        let reached = mean(&sent_back.lock().unwrap());
+        let played = mean(&cues_here.lock().unwrap());
+        here.stop_playing(sound);
+        std::thread::sleep(Duration::from_millis(500));
+        sent_back.lock().unwrap().clear();
+        std::thread::sleep(Duration::from_secs(1));
+        let voice = sent_back
+            .lock()
+            .unwrap()
+            .iter()
+            .copied()
+            .fold(0.0, f64::max);
+        println!(
+            "the sound played at {played:.4} and reached the other at {reached:.4} on average; \
+             the other's voice came back at {voice:.4} at most"
+        );
+        assert!(played > 0.1, "the sound played at {played:.4}");
+        assert!(
+            reached < played / 10.0,
+            "the sound played at {played:.4} reached the other at {reached:.4} on average"
+        );
+        assert!(voice < 0.02, "the other's voice came back at {voice:.4}");
+        sending.close();
+        hearing.close();
+    });
 }

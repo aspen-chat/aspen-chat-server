@@ -119,6 +119,18 @@
       "key": "voice.muted.{user}",
       "scope": "device",
       "fallback": false
+    },
+    {
+      "name": "streamVolume",
+      "key": "voice.streamVolume.{user}",
+      "scope": "device",
+      "fallback": 1
+    },
+    {
+      "name": "streamMuted",
+      "key": "voice.streamMuted.{user}",
+      "scope": "device",
+      "fallback": false
     }
   ],
   "maxUserVolume": 2,

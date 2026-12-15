@@ -272,7 +272,9 @@ impl Home {
         .detach();
     }
 
-    /// A channel's menu. Mark unread, from its newest message by someone else, is offered on a
+    /// A channel's menu. A voice channel's begins with Leave while the user is in its call, or
+    /// else, for someone with Join voice, Join the call and Join muted, each opening it as
+    /// pressing it does. Mark unread, from its newest message by someone else, is offered on a
     /// text channel, a DM, or one a plugin shows that is read to its end, since marking one already
     /// unread would read the rest; Copy link copies the link to share for it.
     pub(super) fn channel_menu(
@@ -280,7 +282,12 @@ impl Home {
         channel: ChannelId,
         name: &str,
         ty: ChannelType,
+        cx: &Context<Self>,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        #[cfg(calls)]
+        let (home, calls) = (cx.entity().downgrade(), self.calls.clone());
+        #[cfg(not(calls))]
+        let _ = cx;
         let sync = self.sync.clone();
         let io = self.io.clone();
         let label = tr::mute::options(name);
@@ -303,8 +310,12 @@ impl Home {
                 &channel.0.to_string(),
             );
             let marking = sync.clone();
+            let popup = popup.accessibility_label(label.clone());
+            #[cfg(calls)]
+            let popup = popup.when(ty == ChannelType::Voice, |popup| {
+                crate::calls::voice_channel_items(popup, &sync, &calls, &home, channel, cx)
+            });
             popup
-                .accessibility_label(label.clone())
                 .when(markable, |popup| {
                     popup.item(
                         PopupMenuItem::new(tr::mark_unread())
@@ -793,7 +804,7 @@ impl Home {
             &listed.name,
             row_group.clone(),
             focused,
-            self.channel_menu(id, &listed.name, listed.ty),
+            self.channel_menu(id, &listed.name, listed.ty, cx),
             cx,
         );
         let label = h_flex_dir(cx)
@@ -906,7 +917,7 @@ impl Home {
             format!("channel-{key}"),
             tr::mute::options(&listed.name),
             row,
-            self.channel_menu(id, &listed.name, listed.ty),
+            self.channel_menu(id, &listed.name, listed.ty, cx),
         )
     }
 }

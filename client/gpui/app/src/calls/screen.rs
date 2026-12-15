@@ -1,8 +1,9 @@
-//! A voice channel's screen, in place of a history (`VoiceScreen.tsx`): everyone in its call as
-//! tiles, up to [`CALL_TILES_LIMIT`] and then how many more, each their picture ringed while
-//! they speak, their name, and their marks; and, where this build has calls, Join while the
-//! user is not in it, or a red Leave Call while they are in it or joining. Leaving only leaves:
-//! nobody can end a call for everyone.
+//! A call's screen (`CallStage` in `VoiceScreen.tsx`), in place of a voice channel's history or
+//! above a DM's messages: everyone in its call as tiles, up to [`CALL_TILES_LIMIT`] and then how
+//! many more, each their picture ringed while they speak, their name, and their marks, then a
+//! darkened tile for each person a DM's call still rings (`calls::rings`); and, where this build
+//! has calls, Join while the user is not in it and may join it (Join voice), or a red Leave Call
+//! while they are in it or joining. Leaving only leaves: nobody can end a call for everyone.
 //!
 //! While the user is in the call, its video shows too: the shared screens above the tiles, one
 //! of them large and the rest as thumbnails to pick from, and each camera in its person's tile
@@ -16,6 +17,7 @@ use crate::icons::Icon;
 use crate::person_chip::name_in;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
+use aspen_client_core::preferences::user_muted;
 use aspen_client_core::store::VoiceParticipantState;
 use aspen_client_core::sync::Sync;
 use aspen_client_core::voice_list::{CALL_TILES_LIMIT, tiled_participants};
@@ -29,12 +31,18 @@ use std::sync::Arc;
 #[cfg(calls)]
 use voice_protocol::signal::MediaSource;
 
-/// A tile's size, a camera's picture at 4:3.
+/// A tile's size, where its person's picture shows.
 const TILE: Size<Pixels> = size(px(200.), px(150.));
 
-/// A shared screen shown large, at most this tall.
+/// A tile showing its person's camera, at 16:9, the shape a camera is asked for, which a camera
+/// of another shape is cropped to (`VoiceScreen.tsx`'s covered tile).
 #[cfg(calls)]
-const FOCUSED_HEIGHT: Pixels = px(480.);
+const CAMERA_TILE: Size<Pixels> = size(px(384.), px(216.));
+
+/// The most of the window's height a shared screen shown large takes, as the TypeScript
+/// client's `max-h-[60vh]`; it is 16:9 within that.
+#[cfg(calls)]
+const FOCUSED_SHARE: f32 = 0.6;
 
 /// A shared screen's thumbnail to pick it by.
 #[cfg(calls)]
@@ -44,6 +52,7 @@ pub fn screen(
     sync: &Sync,
     channel: ChannelId,
     #[cfg(calls)] calls: &Entity<super::live::Calls>,
+    window: &Window,
     cx: &App,
 ) -> AnyElement {
     let tokens = cx.tokens();
@@ -51,7 +60,7 @@ pub fn screen(
     let video = Video::of(sync, calls, channel, cx);
     #[cfg(not(calls))]
     let video = Video;
-    let (community, name, shown, more) = {
+    let (community, join, shown, more) = {
         let store = sync.store();
         let held = store.channel(channel);
         let community = held.and_then(|held| held.community);
@@ -66,17 +75,32 @@ pub fn screen(
         .cloned()
         .collect();
         let more = voice.participants.len() - shown.len();
-        (community, name, shown, more)
+        // A DM's Join names no channel.
+        let join = match held {
+            Some(held) if aspen_client_core::notify_rules::is_dm(held) => tr::voice::join_call(),
+            Some(_) | None => tr::voice::join(name),
+        };
+        (community, join, shown, more)
     };
+    let rung: Vec<AnyElement> = super::rings::rung(sync, channel)
+        .into_iter()
+        .map(|user| ringing_tile(sync, user, community, cx))
+        .collect();
     let tiles: Vec<AnyElement> = shown
         .iter()
         .map(|participant| {
             let camera = video.camera(participant.user);
-            tile(sync, participant, community, camera, cx)
+            #[cfg(calls)]
+            if let Some(camera) = camera {
+                return camera_tile(sync, calls, participant, community, camera, cx);
+            }
+            #[cfg(not(calls))]
+            let _ = camera;
+            tile(sync, participant, community, cx)
         })
         .collect();
     #[cfg(not(calls))]
-    let _ = &name;
+    let _ = &join;
     v_flex()
         .id("voice-screen")
         .flex_1()
@@ -89,15 +113,16 @@ pub fn screen(
             #[cfg(calls)]
             {
                 screen
-                    .child(actions(calls, channel, &name, cx))
-                    .children(screens(&video, calls, community, sync, cx))
+                    .children(actions(sync, calls, channel, &join, cx))
+                    .children(screens(&video, calls, community, sync, window, cx))
             }
             #[cfg(not(calls))]
             {
+                let _ = window;
                 screen
             }
         })
-        .child(if tiles.is_empty() {
+        .child(if tiles.is_empty() && rung.is_empty() {
             div()
                 .flex_1()
                 .flex()
@@ -115,6 +140,7 @@ pub fn screen(
                 .justify_center()
                 .gap_3()
                 .children(tiles)
+                .children(rung)
                 .into_any_element()
         })
         .when(more > 0, |screen| {
@@ -129,34 +155,79 @@ pub fn screen(
         .into_any_element()
 }
 
-/// Join, or Leave Call while the user is in this call or joining it.
+/// A DM's call above its messages (`DmCall.tsx`), while one is under way there or the user is in
+/// it or joining it: the same screen a voice channel's call shows, no taller than a little over
+/// half the pane, so the conversation stays in view. No one moderates it: its people hold no
+/// community permission.
+pub fn dm_call(
+    sync: &Sync,
+    channel: ChannelId,
+    #[cfg(calls)] calls: &Entity<super::live::Calls>,
+    window: &Window,
+    cx: &App,
+) -> Option<AnyElement> {
+    #[cfg(calls)]
+    let here = calls.read(cx).channel() == Some(channel);
+    #[cfg(not(calls))]
+    let here = false;
+    if !here && sync.store().channel_voice(channel).participants.is_empty() {
+        return None;
+    }
+    let tokens = cx.tokens();
+    Some(
+        v_flex()
+            .id("dm-call")
+            .test_support()
+            .role(Role::Region)
+            .aria_label(tr::voice::dm_call_label())
+            .flex_none()
+            .max_h(relative(0.55))
+            .min_h_0()
+            .border_b_1()
+            .border_color(tokens.line)
+            .child(screen(
+                sync,
+                channel,
+                #[cfg(calls)]
+                calls,
+                window,
+                cx,
+            ))
+            .into_any_element(),
+    )
+}
+
+/// Leave Call while the user is in this call or joining it, or `join` while they may join it;
+/// nothing for someone without Join voice, whom the server would refuse.
 #[cfg(calls)]
 fn actions(
+    sync: &Sync,
     calls: &Entity<super::live::Calls>,
     channel: ChannelId,
-    name: &str,
+    join: &str,
     cx: &App,
-) -> AnyElement {
+) -> Option<AnyElement> {
     use gpui_kit::component::button::{Button, ButtonVariants as _};
     use voice_client::state::CallStatus;
     let held = calls.read(cx);
     let here = held.channel() == Some(channel) && held.state().status != CallStatus::Failed;
     let calls = calls.clone();
-    h_flex()
-        .child(if here {
-            Button::new("voice-leave")
-                .danger()
-                .icon(Icon::PhoneDisconnect)
-                .label(tr::voice::leave_call_button())
-                .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.leave(cx)))
-        } else {
-            Button::new("voice-join")
-                .primary()
-                .icon(Icon::Phone)
-                .label(tr::voice::join(name))
-                .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.join(channel, cx)))
-        })
-        .into_any_element()
+    let button = if here {
+        Button::new("voice-leave")
+            .danger()
+            .icon(Icon::PhoneDisconnect)
+            .label(tr::voice::leave_call_button())
+            .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.leave(cx)))
+    } else if super::may_join(sync, channel) {
+        Button::new("voice-join")
+            .primary()
+            .icon(Icon::Phone)
+            .label(join.to_owned())
+            .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.join(channel, cx)))
+    } else {
+        return None;
+    };
+    Some(h_flex().child(button).into_any_element())
 }
 
 /// What of the call's video this screen shows: nothing unless the user is in this call and
@@ -170,6 +241,8 @@ struct Video {
     /// The screens shared, the user's own first (`None`), each with its picture once one has
     /// arrived.
     screens: Vec<(Option<UserId>, Option<Arc<RenderImage>>)>,
+    /// The screen shown large (`Calls::large_screen`).
+    large: Option<Option<UserId>>,
 }
 
 #[cfg(not(calls))]
@@ -191,6 +264,7 @@ impl Video {
             me: None,
             cameras: HashMap::new(),
             screens: Vec::new(),
+            large: None,
         };
         if !calls.video_shown() || calls.channel() != Some(channel) {
             return video;
@@ -198,24 +272,25 @@ impl Video {
         let store = sync.store();
         video.me = store.me().map(|me| me.id);
         video.own_camera = calls.own_camera();
-        if calls.sharing_sent() {
-            video.screens.push((None, calls.own_screen()));
-        }
+        video.screens = calls
+            .screens_shown()
+            .into_iter()
+            .map(|user| {
+                let picture = match user {
+                    None => calls.own_screen(),
+                    Some(user) => calls.picture(user.0, MediaSource::Screen),
+                };
+                (user, picture)
+            })
+            .collect();
+        video.large = calls.large_screen();
         for shown in &calls.state().videos {
             let user = UserId(shown.user);
-            if store.silenced(user) {
-                continue;
-            }
-            match shown.source {
-                MediaSource::Camera => {
-                    if let Some(picture) = calls.picture(shown.user, shown.source) {
-                        video.cameras.insert(user, picture);
-                    }
-                }
-                MediaSource::Screen => video
-                    .screens
-                    .push((Some(user), calls.picture(shown.user, shown.source))),
-                MediaSource::Microphone | MediaSource::ScreenAudio => {}
+            if shown.source == MediaSource::Camera
+                && !store.silenced(user)
+                && let Some(picture) = calls.picture(shown.user, shown.source)
+            {
+                video.cameras.insert(user, picture);
             }
         }
         video
@@ -237,15 +312,15 @@ fn screens(
     calls: &Entity<super::live::Calls>,
     community: Option<CommunityId>,
     sync: &Sync,
+    window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
     let tokens = cx.tokens();
-    let chosen = calls.read(cx).focused_screen();
+    let window_height = window.viewport_size().height;
     let focused = video
         .screens
         .iter()
-        .find(|(user, _)| Some(*user) == chosen)
-        .or(video.screens.first())?;
+        .find(|(user, _)| Some(*user) == video.large)?;
     let label = |user: Option<UserId>| match user {
         None => tr::voice::your_screen(),
         Some(user) => tr::voice::users_screen(name_in(user, community, sync)),
@@ -312,54 +387,39 @@ fn screens(
             .role(Role::Region)
             .aria_label(tr::voice::screens_label())
             .gap_2()
-            .child(div().w_full().h(FOCUSED_HEIGHT).child(picture(
-                &focused.1,
-                format!("voice-screen-{}", key(focused.0)),
-                label(focused.0),
-            )))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .max_h(window_height * FOCUSED_SHARE)
+                    .aspect_ratio(16. / 9.)
+                    .child(picture(
+                        &focused.1,
+                        format!("voice-screen-{}", key(focused.0)),
+                        label(focused.0),
+                    ))
+                    .child(expand_button(
+                        format!("voice-expand-screen-{}", key(focused.0)),
+                        calls,
+                        super::live::Expanded::Screen(focused.0),
+                    )),
+            )
             .children(thumbnails)
             .into_any_element(),
     )
 }
 
-/// A person's tile: their camera's picture, filling the tile, while it shows, else their
-/// avatar, ringed while they speak; and under it their name and marks.
+/// A person's tile: their avatar, ringed while they speak, and under it their name and marks.
 fn tile(
     sync: &Sync,
     participant: &VoiceParticipantState,
     community: Option<CommunityId>,
-    camera: Option<Arc<RenderImage>>,
     cx: &App,
 ) -> AnyElement {
     let tokens = cx.tokens();
     let user = participant.user;
     let name = name_in(user, community, sync);
     let icon = sync.store().user(user).and_then(|held| held.icon);
-    let picture = match camera {
-        Some(camera) => div()
-            .id(ElementId::Name(format!("voice-camera-{}", user.0).into()))
-            .test_support()
-            .role(Role::Image)
-            .aria_label(tr::voice::users_camera(name.clone()))
-            .flex_1()
-            .min_h_0()
-            .rounded_md()
-            .overflow_hidden()
-            .child(img(camera).size_full().object_fit(ObjectFit::Cover))
-            .into_any_element(),
-        None => div()
-            .flex_1()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(ringed(
-                avatar(&name, icon, AvatarSize::Lg, sync, cx),
-                participant.speaking,
-                &name,
-                cx,
-            ))
-            .into_any_element(),
-    };
     v_flex()
         .id(ElementId::Name(format!("voice-tile-{}", user.0).into()))
         .test_support()
@@ -377,41 +437,224 @@ fn tile(
         } else {
             tokens.line
         })
-        .child(picture)
         .child(
-            h_flex()
-                .gap_1()
+            div()
+                .flex_1()
+                .flex()
                 .items_center()
+                .justify_center()
+                .child(ringed(
+                    avatar(&name, icon, AvatarSize::Lg, sync, cx),
+                    participant.speaking,
+                    &name,
+                    cx,
+                )),
+        )
+        .child(
+            marks(sync, participant, name, cx)
                 .text_sm()
-                .child(div().flex_1().min_w_0().truncate().child(name))
-                .when(participant.held, |line| {
-                    line.child(mark(
-                        Icon::PhonePause,
-                        tr::voice::held_mark(),
-                        tokens.ink_faint,
-                    ))
+                .into_any_element(),
+        )
+        .into_any_element()
+}
+
+/// A person's tile while their camera shows: the picture filling it, cropped to its shape,
+/// ringed while they speak, their name and marks over its foot, and a button making it full
+/// screen, as a double click does.
+#[cfg(calls)]
+fn camera_tile(
+    sync: &Sync,
+    calls: &Entity<super::live::Calls>,
+    participant: &VoiceParticipantState,
+    community: Option<CommunityId>,
+    camera: Arc<RenderImage>,
+    cx: &App,
+) -> AnyElement {
+    use super::live::Expanded;
+    let tokens = cx.tokens();
+    let user = participant.user;
+    let name = name_in(user, community, sync);
+    let expanding = calls.clone();
+    div()
+        .id(ElementId::Name(format!("voice-tile-{}", user.0).into()))
+        .test_support()
+        .role(Role::ListItem)
+        .aria_label(name.clone())
+        .relative()
+        .w(CAMERA_TILE.width)
+        .h(CAMERA_TILE.height)
+        .rounded_lg()
+        .overflow_hidden()
+        .bg(black())
+        .border_2()
+        .border_color(if participant.speaking {
+            tokens.online
+        } else {
+            tokens.line
+        })
+        .on_click(move |event, _, cx| {
+            if event.click_count() == 2 {
+                expanding.update(cx, |calls, cx| {
+                    calls.expand(Some(Expanded::Camera(user)), cx)
+                });
+            }
+        })
+        .child(
+            div()
+                .id(ElementId::Name(format!("voice-camera-{}", user.0).into()))
+                .test_support()
+                .role(Role::Image)
+                .aria_label(tr::voice::users_camera(name.clone()))
+                .when(participant.speaking, |picture| {
+                    picture.aria_description(tr::voice::speaking(name.clone()))
                 })
-                .when(participant.muted, |line| {
-                    line.child(mark(
-                        Icon::MicrophoneSlash,
-                        tr::voice::muted_mark(),
-                        tokens.ink_faint,
-                    ))
-                })
-                .when(participant.deafened, |line| {
-                    line.child(mark(
-                        Icon::HeadphonesSlash,
-                        tr::voice::deafened_mark(),
-                        tokens.ink_faint,
-                    ))
-                })
-                .when(participant.sharing_screen, |line| {
-                    line.child(mark(
-                        Icon::Monitor,
-                        tr::voice::sharing_mark(),
-                        tokens.accent,
-                    ))
+                .size_full()
+                .child(img(camera).size_full().object_fit(ObjectFit::Cover)),
+        )
+        .child(
+            marks(sync, participant, name, cx)
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .px_2()
+                .py_1()
+                .text_sm()
+                .text_color(white())
+                .bg(black().opacity(0.6)),
+        )
+        .child(expand_button(
+            format!("voice-expand-camera-{}", user.0),
+            calls,
+            Expanded::Camera(user),
+        ))
+        .into_any_element()
+}
+
+/// The button over a picture that makes it full screen.
+#[cfg(calls)]
+fn expand_button(
+    id: String,
+    calls: &Entity<super::live::Calls>,
+    expanded: super::live::Expanded,
+) -> impl IntoElement {
+    use gpui_kit::component::button::{Button, ButtonVariants as _};
+    use gpui_kit::component::{Icon as KitIcon, Sizable as _};
+    let calls = calls.clone();
+    div()
+        .absolute()
+        .top_2()
+        .right_2()
+        .rounded_md()
+        .bg(black().opacity(0.6))
+        .text_color(white())
+        .child(
+            Button::new(ElementId::Name(id.into()))
+                .ghost()
+                .small()
+                .icon(KitIcon::new(Icon::CornersOut).small().text_color(white()))
+                .accessibility_label(tr::voice::full_screen())
+                .tooltip(tr::voice::full_screen())
+                .on_click(move |_, _, cx| {
+                    calls.update(cx, |calls, cx| calls.expand(Some(expanded), cx));
                 }),
         )
+}
+
+/// A person's name and marks, the sidebar's: on hold, muted, deafened, sharing, and blocked or
+/// else muted for this user.
+fn marks(
+    sync: &Sync,
+    participant: &VoiceParticipantState,
+    name: String,
+    cx: &App,
+) -> Stateful<Div> {
+    let tokens = cx.tokens();
+    let user = participant.user;
+    let (me, blocked) = {
+        let store = sync.store();
+        (
+            store.me().is_some_and(|me| me.id == user),
+            store.blocked(user),
+        )
+    };
+    let muted_for_me = !me && sync.preferences().device(&user_muted(user));
+    h_flex()
+        .id(ElementId::Name(format!("voice-marks-{}", user.0).into()))
+        .gap_1()
+        .items_center()
+        .child(div().flex_1().min_w_0().truncate().child(name))
+        .when(participant.held, |line| {
+            line.child(mark(
+                Icon::PhonePause,
+                tr::voice::held_mark(),
+                tokens.ink_faint,
+            ))
+        })
+        .when(participant.muted, |line| {
+            line.child(mark(
+                Icon::MicrophoneSlash,
+                tr::voice::muted_mark(),
+                tokens.ink_faint,
+            ))
+        })
+        .when(participant.deafened, |line| {
+            line.child(mark(
+                Icon::HeadphonesSlash,
+                tr::voice::deafened_mark(),
+                tokens.ink_faint,
+            ))
+        })
+        .when(participant.sharing_screen, |line| {
+            line.child(mark(
+                Icon::Monitor,
+                tr::voice::sharing_mark(),
+                tokens.accent,
+            ))
+        })
+        .map(|line| {
+            if blocked {
+                line.child(mark(
+                    Icon::Prohibit,
+                    tr::blocking::blocked(),
+                    tokens.ink_faint,
+                ))
+            } else if muted_for_me {
+                line.child(mark(
+                    Icon::SpeakerSlash,
+                    tr::voice::muted_for_you_mark(),
+                    tokens.danger,
+                ))
+            } else {
+                line
+            }
+        })
+}
+
+/// A person a DM's call rings who has not joined: their picture and name, darkened, said to be
+/// ringing.
+fn ringing_tile(sync: &Sync, user: UserId, community: Option<CommunityId>, cx: &App) -> AnyElement {
+    let tokens = cx.tokens();
+    let name = name_in(user, community, sync);
+    let icon = sync.store().user(user).and_then(|held| held.icon);
+    v_flex()
+        .id(ElementId::Name(format!("voice-ringing-{}", user.0).into()))
+        .test_support()
+        .role(Role::ListItem)
+        .aria_label(name.clone())
+        .aria_description(tr::voice::ringing())
+        .w(TILE.width)
+        .h(TILE.height)
+        .p_3()
+        .gap_1()
+        .items_center()
+        .justify_center()
+        .rounded_lg()
+        .bg(tokens.surface_sunken)
+        .border_1()
+        .border_color(tokens.line)
+        .opacity(0.6)
+        .child(avatar(&name, icon, AvatarSize::Lg, sync, cx))
+        .child(div().max_w_full().truncate().text_sm().child(name))
         .into_any_element()
 }

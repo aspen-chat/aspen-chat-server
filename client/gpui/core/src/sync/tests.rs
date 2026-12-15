@@ -2552,3 +2552,61 @@ fn an_override_saved_here_keeps_the_permissions_a_newer_deployment_added() {
         json!({ "allow": ["addReactions", "moderateForums"], "deny": ["pinThreads"] })
     );
 }
+
+#[test]
+fn the_call_hears_of_ended_calls_and_of_server_mutes_of_the_caller_alone() {
+    const SESSION: &str = "dddddddd-dddd-7ddd-8ddd-000000000001";
+    let mute = |user: &str| {
+        json!({
+            "serverEvent": "voiceMute", "type": "create", "community": COMMUNITY, "user": user,
+            "mutedBy": AUTHOR, "mutedAt": SERVER_TIME,
+        })
+    };
+    let told: Rc<RefCell<Vec<CallEvent>>> = Rc::default();
+    let mut h = harness(
+        |_| None,
+        vec![Connection::open(vec![
+            ready(true, None),
+            caught_up(),
+            event(
+                1,
+                json!({
+                    "serverEvent": "voiceSessionEnded", "id": SESSION, "channel": CHANNEL,
+                    "reason": "idle",
+                }),
+            ),
+            event(2, mute(AUTHOR)),
+            event(3, mute(ME)),
+            event(
+                4,
+                json!({
+                    "serverEvent": "voiceMute", "type": "delete", "community": COMMUNITY,
+                    "user": ME,
+                }),
+            ),
+        ])],
+    );
+    let telling = Rc::clone(&told);
+    h.sync
+        .on_call_event(Rc::new(move |event| telling.borrow_mut().push(event)));
+    h.sync.start();
+    h.run();
+    assert_eq!(
+        *told.borrow(),
+        vec![
+            CallEvent::SessionEnded {
+                session: serde_json::from_value(json!(SESSION)).unwrap(),
+                channel: channel_id(),
+                reason: VoiceSessionEndReason::Idle,
+            },
+            CallEvent::ServerMuted {
+                community: community_id(),
+                muted: true,
+            },
+            CallEvent::ServerMuted {
+                community: community_id(),
+                muted: false,
+            },
+        ]
+    );
+}

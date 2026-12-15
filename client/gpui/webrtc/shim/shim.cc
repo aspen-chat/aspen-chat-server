@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -19,6 +20,7 @@
 #include <vector>
 
 #include "api/audio/audio_device.h"
+#include "api/audio/audio_mixer.h"
 #include "api/audio/builtin_audio_processing_builder.h"
 #include "api/audio/create_audio_device_module.h"
 #include "api/audio_codecs/builtin_audio_decoder_factory.h"
@@ -53,6 +55,7 @@
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp8_adapter.h"
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp9_adapter.h"
 #include "modules/audio_device/include/test_audio_device.h"
+#include "modules/audio_mixer/audio_mixer_impl.h"
 #include "modules/desktop_capture/desktop_capture_options.h"
 #include "modules/desktop_capture/desktop_capture_types.h"
 #include "modules/desktop_capture/desktop_capturer.h"
@@ -96,11 +99,61 @@ void complete(void* completion, bool ok, const std::string& value) {
   awr_complete(completion, ok ? 1 : 0, value.data(), value.size());
 }
 
+// What a microphone in the same room as a factory's speakers hears of them (`AWR_AUDIO_ROOM`):
+// everything its call plays, the cues among it, at half its level and a fixed `kDelay` later, as
+// a room's echo is. The delay is counted in samples on both sides, not by when each side's thread
+// happens to run, so the echo's path holds still as a room's does. A check of echo cancellation
+// sends what such a microphone captures and measures what of the room reaches the other side.
+class Room {
+ public:
+  void Played(std::span<const int16_t> data) {
+    std::lock_guard<std::mutex> held(mutex_);
+    for (const int16_t sample : data) {
+      air_[written_ % kHeld] = sample;
+      ++written_;
+    }
+  }
+
+  // Adds to `data` what the room holds of the next `data.size()` samples: silence until the
+  // speakers have played `kDelay` samples, and wherever they have fallen behind the microphone.
+  void Heard(std::span<int16_t> data) {
+    std::lock_guard<std::mutex> held(mutex_);
+    if (!hearing_ && written_ >= kDelay) {
+      hearing_ = true;
+      heard_ = written_ - kDelay;
+    }
+    if (hearing_ && written_ - heard_ >= kHeld) {
+      heard_ = written_ - kDelay;
+    }
+    for (int16_t& sample : data) {
+      if (hearing_) {
+        if (heard_ < written_) {
+          const double mixed = sample + air_[heard_ % kHeld] / 2.0;
+          sample = static_cast<int16_t>(std::clamp(mixed, -32768.0, 32767.0));
+        }
+        ++heard_;
+      }
+    }
+  }
+
+ private:
+  // A fiftieth of a second at 48 kHz, as from speakers a few metres off.
+  static constexpr uint64_t kDelay = 960;
+  // A second at 48 kHz: what was played longer ago than that is let go.
+  static constexpr uint64_t kHeld = 48000;
+  std::mutex mutex_;
+  std::vector<int16_t> air_ = std::vector<int16_t>(kHeld);
+  // Samples the speakers have played, and the next of them the microphone hears.
+  uint64_t written_ = 0;
+  uint64_t heard_ = 0;
+  bool hearing_ = false;
+};
+
 // A tone of `hz` at a quarter of full scale, as a microphone, for checks: what arrives at the
-// other side is then known.
+// other side is then known. In a `room`, what the room holds is heard with it.
 class ToneCapturer : public webrtc::TestAudioDeviceModule::Capturer {
  public:
-  explicit ToneCapturer(double hz) : hz_(hz) {}
+  ToneCapturer(double hz, std::shared_ptr<Room> room) : hz_(hz), room_(std::move(room)) {}
   int SamplingFrequency() const override { return kRate; }
   int NumChannels() const override { return 1; }
   bool Capture(webrtc::BufferT<int16_t>* buffer) override {
@@ -113,6 +166,9 @@ class ToneCapturer : public webrtc::TestAudioDeviceModule::Capturer {
           phase_ -= 2.0 * M_PI;
         }
       }
+      if (room_ != nullptr) {
+        room_->Heard(data);
+      }
       return samples;
     });
     return true;
@@ -121,44 +177,85 @@ class ToneCapturer : public webrtc::TestAudioDeviceModule::Capturer {
  private:
   static constexpr int kRate = 48000;
   const double hz_;
+  const std::shared_ptr<Room> room_;
   double phase_ = 0;
 };
 
-// Measures what a tone factory would have played, a tenth of a second at a time.
-class LevelRenderer : public webrtc::TestAudioDeviceModule::Renderer {
+// What a tone factory's speakers play goes nowhere, or into its `room` where it has one; what it
+// plays is measured as it is mixed (`CueMixer`), where the call's voices are told from its cues.
+class Speaker : public webrtc::TestAudioDeviceModule::Renderer {
  public:
-  explicit LevelRenderer(void* played) : played_(played) {}
+  explicit Speaker(std::shared_ptr<Room> room) : room_(std::move(room)) {}
   int SamplingFrequency() const override { return kRate; }
   int NumChannels() const override { return 1; }
   bool Render(std::span<const int16_t> data) override {
-    for (int16_t sample : data) {
-      const double x = sample / 32768.0;
-      sum_ += x * x;
-    }
-    counted_ += data.size();
-    if (counted_ >= kRate / 10) {
-      if (played_ != nullptr) {
-        awr_played(played_, std::sqrt(sum_ / counted_));
-      }
-      sum_ = 0;
-      counted_ = 0;
+    if (room_ != nullptr) {
+      room_->Played(data);
     }
     return true;
   }
 
  private:
   static constexpr int kRate = 48000;
+  const std::shared_ptr<Room> room_;
+};
+
+// Tells `played` the root mean square of what it is given, from 0 to 1, a tenth of a second at a
+// time; nothing where `played` is null.
+class Meter {
+ public:
+  explicit Meter(void* played) : played_(played) {}
+
+  // `level` is the sum of the squares of `count` samples, each from -1 to 1, lasting `ms`.
+  void Add(double level, size_t count, int ms) {
+    if (played_ == nullptr) {
+      return;
+    }
+    sum_ += level;
+    counted_ += count;
+    elapsed_ms_ += ms;
+    if (elapsed_ms_ >= 100) {
+      awr_played(played_, counted_ == 0 ? 0 : std::sqrt(sum_ / counted_));
+      sum_ = 0;
+      counted_ = 0;
+      elapsed_ms_ = 0;
+    }
+  }
+
+ private:
   void* const played_;
   double sum_ = 0;
   size_t counted_ = 0;
+  int elapsed_ms_ = 0;
 };
 
-// The cues being played, mixed and resampled to whatever rate their audio device module asks.
-class CuePlayer : public webrtc::AudioTransport {
+// The cues being played (`awr_factory_play`): each the samples of a sound, mono at 48 kHz, once
+// or over and over until stopped, mixed into what the call plays by `CueMixer`, or by `CallAdm`
+// while no call plays. No more than `kMaxPlayingPerSound` of one sound play at once, as the
+// TypeScript client's `MAX_PLAYING_PER_SOUND` has it, so a burst of joins cannot pile up a din.
+// What is mixed is told to `played`, where a tone factory has one.
+class Cues {
  public:
-  void Add(std::vector<int16_t> samples) {
+  static constexpr size_t kMaxPlayingPerSound = 2;
+
+  explicit Cues(void* played) : meter_(played) {}
+
+  // Starts `samples` as `sound`; answers its id, or 0 when as many of that sound play already.
+  uint64_t Add(int32_t sound, std::vector<int16_t> samples, bool looped) {
     std::lock_guard<std::mutex> held(mutex_);
-    playing_.push_back(Cue{std::move(samples), 0});
+    const auto playing = std::count_if(playing_.begin(), playing_.end(),
+                                       [sound](const Cue& cue) { return cue.sound == sound; });
+    if (samples.empty() || static_cast<size_t>(playing) >= kMaxPlayingPerSound) {
+      return 0;
+    }
+    const uint64_t id = ++last_id_;
+    playing_.push_back(Cue{id, sound, std::move(samples), looped, 0});
+    return id;
+  }
+
+  void Stop(uint64_t id) {
+    std::lock_guard<std::mutex> held(mutex_);
+    std::erase_if(playing_, [id](const Cue& cue) { return cue.id == id; });
   }
 
   bool Idle() {
@@ -166,64 +263,409 @@ class CuePlayer : public webrtc::AudioTransport {
     return playing_.empty();
   }
 
-  int32_t RecordedDataIsAvailable(const void*,
-                                  size_t,
-                                  size_t,
-                                  size_t,
-                                  uint32_t,
-                                  uint32_t,
-                                  int32_t,
-                                  uint32_t,
-                                  bool,
-                                  uint32_t& new_level) override {
-    new_level = 0;
-    return 0;
-  }
-
-  int32_t NeedMorePlayData(size_t frames,
-                           size_t,
-                           size_t channels,
-                           uint32_t rate,
-                           void* out,
-                           size_t& written,
-                           int64_t* elapsed_time_ms,
-                           int64_t* ntp_time_ms) override {
-    auto* samples = static_cast<int16_t*>(out);
-    const double step = static_cast<double>(kRate) / rate;
+  // Adds the cues' next stretch to `frame`, at its rate and in each of its channels; adds
+  // nothing while no cue plays.
+  void MixInto(webrtc::AudioFrame* frame) {
     std::lock_guard<std::mutex> held(mutex_);
-    for (size_t frame = 0; frame < frames; ++frame) {
+    const size_t frames = frame->samples_per_channel();
+    const int ms = frame->sample_rate_hz() > 0
+                       ? static_cast<int>(frames * 1000 / frame->sample_rate_hz())
+                       : 10;
+    if (playing_.empty() || frame->sample_rate_hz() <= 0) {
+      meter_.Add(0, frames, ms);
+      return;
+    }
+    const size_t channels = frame->num_channels();
+    const double step = static_cast<double>(kRate) / frame->sample_rate_hz();
+    int16_t* samples = frame->mutable_data();
+    double level = 0;
+    for (size_t at = 0; at < frames; ++at) {
       double sum = 0;
       for (Cue& cue : playing_) {
-        const size_t at = static_cast<size_t>(cue.position);
-        if (at < cue.samples.size()) {
-          const double next = at + 1 < cue.samples.size() ? cue.samples[at + 1] : 0;
-          sum += cue.samples[at] + (cue.position - at) * (next - cue.samples[at]);
+        const size_t whole = cue.samples.size();
+        if (cue.looped && cue.position >= whole) {
+          cue.position -= whole;
+        }
+        const auto index = static_cast<size_t>(cue.position);
+        if (index < whole) {
+          const double next =
+              index + 1 < whole ? cue.samples[index + 1] : (cue.looped ? cue.samples[0] : 0);
+          sum += cue.samples[index] + (cue.position - index) * (next - cue.samples[index]);
         }
         cue.position += step;
       }
-      const auto sample = static_cast<int16_t>(std::clamp(sum, -32768.0, 32767.0));
+      level += (sum / 32768.0) * (sum / 32768.0);
       for (size_t channel = 0; channel < channels; ++channel) {
-        samples[frame * channels + channel] = sample;
+        int16_t& out = samples[at * channels + channel];
+        out = static_cast<int16_t>(std::clamp(out + sum, -32768.0, 32767.0));
       }
     }
-    std::erase_if(playing_, [](const Cue& cue) { return cue.position >= cue.samples.size(); });
-    written = frames;
-    *elapsed_time_ms = -1;
-    *ntp_time_ms = -1;
-    return 0;
+    std::erase_if(playing_,
+                  [](const Cue& cue) { return !cue.looped && cue.position >= cue.samples.size(); });
+    meter_.Add(level, frames, ms);
   }
-
-  void PullRenderData(int, int, size_t, size_t, void*, int64_t*, int64_t*) override {}
 
  private:
   static constexpr int kRate = 48000;
   struct Cue {
+    uint64_t id;
+    int32_t sound;
     std::vector<int16_t> samples;
+    bool looped;
     // Where it is, in its own samples.
     double position;
   };
   std::mutex mutex_;
   std::vector<Cue> playing_;
+  uint64_t last_id_ = 0;
+  Meter meter_;
+};
+
+// WebRTC's own mixer of what the call receives, with the cues added to its mix. The echo
+// canceller's reference is this mix, so whatever the microphone picks up of a cue is taken out
+// of what is sent, as it is of the others' voices. A tone factory measures the voices here,
+// before the cues are added.
+class CueMixer : public webrtc::AudioMixer {
+ public:
+  CueMixer(std::shared_ptr<Cues> cues, void* played)
+      : inner_(webrtc::AudioMixerImpl::Create()), cues_(std::move(cues)), voices_(played) {}
+
+  bool AddSource(Source* source) override { return inner_->AddSource(source); }
+  void RemoveSource(Source* source) override { inner_->RemoveSource(source); }
+
+  void Mix(size_t channels, webrtc::AudioFrame* frame) override {
+    inner_->Mix(channels, frame);
+    const size_t count = frame->samples_per_channel();
+    const int ms = frame->sample_rate_hz() > 0
+                       ? static_cast<int>(count * 1000 / frame->sample_rate_hz())
+                       : 10;
+    double voices = 0;
+    if (!frame->muted()) {
+      const int16_t* samples = frame->data();
+      for (size_t at = 0; at < count; ++at) {
+        const double x = samples[at * frame->num_channels()] / 32768.0;
+        voices += x * x;
+      }
+    }
+    voices_.Add(voices, count, ms);
+    cues_->MixInto(frame);
+  }
+
+ private:
+  const webrtc::scoped_refptr<webrtc::AudioMixerImpl> inner_;
+  const std::shared_ptr<Cues> cues_;
+  Meter voices_;
+};
+
+// The call's audio device module as WebRTC sees it. The module itself is set up for as long as
+// the factory lives, not only while the voice engine is (from a call's first peer connection to
+// its last), so its devices can be listed and chosen before a call, and so the cues play through
+// it with no call (`PlayForCues`): its playout runs while the call or a cue needs it, and what it
+// plays comes from the voice engine while the engine is set up, the cues mixed in (`CueMixer`),
+// and otherwise from the cues alone. The devices chosen (`Choose`) hold over the engine's own
+// choice of the default. All but the audio callbacks are used on the module's own thread, the
+// worker's.
+class CallAdm : public webrtc::AudioDeviceModule, private webrtc::AudioTransport {
+ public:
+  CallAdm(webrtc::scoped_refptr<webrtc::AudioDeviceModule> inner, std::shared_ptr<Cues> cues)
+      : inner_(std::move(inner)), cues_(std::move(cues)) {
+    set_up_ = inner_->Init() == 0;
+    if (!set_up_) {
+      RTC_LOG(LS_WARNING) << "the audio device module could not be set up";
+      return;
+    }
+    inner_->RegisterAudioCallback(this);
+    inner_->SetPlayoutDevice(0);
+    inner_->SetRecordingDevice(0);
+  }
+
+  ~CallAdm() override {
+    if (set_up_) {
+      inner_->StopPlayout();
+      inner_->StopRecording();
+      inner_->RegisterAudioCallback(nullptr);
+      inner_->Terminate();
+    }
+  }
+
+  // Plays out for the cues while any is given; false where the module cannot play.
+  bool PlayForCues() {
+    if (!set_up_) {
+      return false;
+    }
+    if (inner_->Playing()) {
+      return true;
+    }
+    return inner_->InitPlayout() == 0 && inner_->StartPlayout() == 0;
+  }
+
+  // Stops a playout kept only for the cues once none plays.
+  void CuesDone() {
+    if (!call_playing_ && inner_->Playing()) {
+      inner_->StopPlayout();
+    }
+  }
+
+  // Records from, or plays out to, device `index` from now on, the call's and the cues' alike;
+  // what runs is restarted on it.
+  bool Choose(bool recording, uint16_t index) {
+    if (recording) {
+      chosen_recording_ = index;
+    } else {
+      chosen_playout_ = index;
+    }
+    return Switch(recording, index) == 0;
+  }
+
+  webrtc::AudioDeviceModule* inner() { return inner_.get(); }
+
+  int32_t Init() override { return set_up_ ? 0 : -1; }
+  // The module stays set up until the factory goes.
+  int32_t Terminate() override { return 0; }
+  bool Initialized() const override { return set_up_; }
+  int32_t RegisterAudioCallback(webrtc::AudioTransport* transport) override {
+    std::lock_guard<std::mutex> held(transport_mutex_);
+    engine_ = transport;
+    return 0;
+  }
+
+  int32_t InitPlayout() override { return inner_->Playing() ? 0 : inner_->InitPlayout(); }
+  int32_t StartPlayout() override {
+    call_playing_ = true;
+    return inner_->Playing() ? 0 : inner_->StartPlayout();
+  }
+  int32_t StopPlayout() override {
+    call_playing_ = false;
+    return cues_->Idle() ? inner_->StopPlayout() : 0;
+  }
+  bool Playing() const override { return call_playing_; }
+  bool PlayoutIsInitialized() const override { return call_playing_ || inner_->PlayoutIsInitialized(); }
+
+  int32_t SetPlayoutDevice(uint16_t index) override {
+    return Switch(false, chosen_playout_.value_or(index));
+  }
+  int32_t SetPlayoutDevice(WindowsDeviceType device) override {
+    if (chosen_playout_.has_value()) {
+      return Switch(false, *chosen_playout_);
+    }
+    return inner_->SetPlayoutDevice(device);
+  }
+  int32_t SetRecordingDevice(uint16_t index) override {
+    return Switch(true, chosen_recording_.value_or(index));
+  }
+  int32_t SetRecordingDevice(WindowsDeviceType device) override {
+    if (chosen_recording_.has_value()) {
+      return Switch(true, *chosen_recording_);
+    }
+    return inner_->SetRecordingDevice(device);
+  }
+
+  int32_t ActiveAudioLayer(AudioLayer* layer) const override {
+    return inner_->ActiveAudioLayer(layer);
+  }
+  int16_t PlayoutDevices() override { return inner_->PlayoutDevices(); }
+  int16_t RecordingDevices() override { return inner_->RecordingDevices(); }
+  int32_t PlayoutDeviceName(uint16_t index,
+                            char name[webrtc::kAdmMaxDeviceNameSize],
+                            char guid[webrtc::kAdmMaxGuidSize]) override {
+    return inner_->PlayoutDeviceName(index, name, guid);
+  }
+  int32_t RecordingDeviceName(uint16_t index,
+                              char name[webrtc::kAdmMaxDeviceNameSize],
+                              char guid[webrtc::kAdmMaxGuidSize]) override {
+    return inner_->RecordingDeviceName(index, name, guid);
+  }
+  int32_t PlayoutIsAvailable(bool* available) override {
+    return inner_->PlayoutIsAvailable(available);
+  }
+  int32_t RecordingIsAvailable(bool* available) override {
+    return inner_->RecordingIsAvailable(available);
+  }
+  int32_t InitRecording() override { return inner_->InitRecording(); }
+  bool RecordingIsInitialized() const override { return inner_->RecordingIsInitialized(); }
+  int32_t StartRecording() override { return inner_->StartRecording(); }
+  int32_t StopRecording() override { return inner_->StopRecording(); }
+  bool Recording() const override { return inner_->Recording(); }
+  int32_t InitSpeaker() override { return inner_->InitSpeaker(); }
+  bool SpeakerIsInitialized() const override { return inner_->SpeakerIsInitialized(); }
+  int32_t InitMicrophone() override { return inner_->InitMicrophone(); }
+  bool MicrophoneIsInitialized() const override { return inner_->MicrophoneIsInitialized(); }
+  int32_t SpeakerVolumeIsAvailable(bool* available) override {
+    return inner_->SpeakerVolumeIsAvailable(available);
+  }
+  int32_t SetSpeakerVolume(uint32_t volume) override { return inner_->SetSpeakerVolume(volume); }
+  int32_t SpeakerVolume(uint32_t* volume) const override { return inner_->SpeakerVolume(volume); }
+  int32_t MaxSpeakerVolume(uint32_t* volume) const override {
+    return inner_->MaxSpeakerVolume(volume);
+  }
+  int32_t MinSpeakerVolume(uint32_t* volume) const override {
+    return inner_->MinSpeakerVolume(volume);
+  }
+  int32_t MicrophoneVolumeIsAvailable(bool* available) override {
+    return inner_->MicrophoneVolumeIsAvailable(available);
+  }
+  int32_t SetMicrophoneVolume(uint32_t volume) override {
+    return inner_->SetMicrophoneVolume(volume);
+  }
+  int32_t MicrophoneVolume(uint32_t* volume) const override {
+    return inner_->MicrophoneVolume(volume);
+  }
+  int32_t MaxMicrophoneVolume(uint32_t* volume) const override {
+    return inner_->MaxMicrophoneVolume(volume);
+  }
+  int32_t MinMicrophoneVolume(uint32_t* volume) const override {
+    return inner_->MinMicrophoneVolume(volume);
+  }
+  int32_t SpeakerMuteIsAvailable(bool* available) override {
+    return inner_->SpeakerMuteIsAvailable(available);
+  }
+  int32_t SetSpeakerMute(bool enable) override { return inner_->SetSpeakerMute(enable); }
+  int32_t SpeakerMute(bool* enabled) const override { return inner_->SpeakerMute(enabled); }
+  int32_t MicrophoneMuteIsAvailable(bool* available) override {
+    return inner_->MicrophoneMuteIsAvailable(available);
+  }
+  int32_t SetMicrophoneMute(bool enable) override { return inner_->SetMicrophoneMute(enable); }
+  int32_t MicrophoneMute(bool* enabled) const override { return inner_->MicrophoneMute(enabled); }
+  int32_t StereoPlayoutIsAvailable(bool* available) const override {
+    return inner_->StereoPlayoutIsAvailable(available);
+  }
+  int32_t SetStereoPlayout(bool enable) override { return inner_->SetStereoPlayout(enable); }
+  int32_t StereoPlayout(bool* enabled) const override { return inner_->StereoPlayout(enabled); }
+  int32_t StereoRecordingIsAvailable(bool* available) const override {
+    return inner_->StereoRecordingIsAvailable(available);
+  }
+  int32_t SetStereoRecording(bool enable) override { return inner_->SetStereoRecording(enable); }
+  int32_t StereoRecording(bool* enabled) const override {
+    return inner_->StereoRecording(enabled);
+  }
+  int32_t PlayoutDelay(uint16_t* delay_ms) const override {
+    return inner_->PlayoutDelay(delay_ms);
+  }
+  bool BuiltInAECIsAvailable() const override { return inner_->BuiltInAECIsAvailable(); }
+  bool BuiltInAGCIsAvailable() const override { return inner_->BuiltInAGCIsAvailable(); }
+  bool BuiltInNSIsAvailable() const override { return inner_->BuiltInNSIsAvailable(); }
+  int32_t EnableBuiltInAEC(bool enable) override { return inner_->EnableBuiltInAEC(enable); }
+  int32_t EnableBuiltInAGC(bool enable) override { return inner_->EnableBuiltInAGC(enable); }
+  int32_t EnableBuiltInNS(bool enable) override { return inner_->EnableBuiltInNS(enable); }
+  int32_t GetPlayoutUnderrunCount() const override { return inner_->GetPlayoutUnderrunCount(); }
+  std::optional<Stats> GetStats() const override { return inner_->GetStats(); }
+
+ private:
+  // Sets the device, stopping what runs on the old one first and starting it again on the new,
+  // as a device is not changed under a running stream.
+  int32_t Switch(bool recording, uint16_t index) {
+    if (recording) {
+      const bool running = inner_->Recording();
+      if (running) {
+        inner_->StopRecording();
+      }
+      const int32_t set = inner_->SetRecordingDevice(index);
+      if (running) {
+        inner_->InitRecording();
+        inner_->StartRecording();
+      }
+      return set;
+    }
+    const bool running = inner_->Playing();
+    if (running) {
+      inner_->StopPlayout();
+    }
+    const int32_t set = inner_->SetPlayoutDevice(index);
+    if (running) {
+      inner_->InitPlayout();
+      inner_->StartPlayout();
+    }
+    return set;
+  }
+
+  // What the module records goes to the voice engine, and nowhere without one.
+  int32_t RecordedDataIsAvailable(const void* samples,
+                                  size_t count,
+                                  size_t bytes_per_sample,
+                                  size_t channels,
+                                  uint32_t rate,
+                                  uint32_t delay_ms,
+                                  int32_t clock_drift,
+                                  uint32_t mic_level,
+                                  bool key_pressed,
+                                  uint32_t& new_mic_level) override {
+    return RecordedDataIsAvailable(samples, count, bytes_per_sample, channels, rate, delay_ms,
+                                   clock_drift, mic_level, key_pressed, new_mic_level,
+                                   std::nullopt);
+  }
+  int32_t RecordedDataIsAvailable(const void* samples,
+                                  size_t count,
+                                  size_t bytes_per_sample,
+                                  size_t channels,
+                                  uint32_t rate,
+                                  uint32_t delay_ms,
+                                  int32_t clock_drift,
+                                  uint32_t mic_level,
+                                  bool key_pressed,
+                                  uint32_t& new_mic_level,
+                                  std::optional<int64_t> capture_time_ns) override {
+    std::lock_guard<std::mutex> held(transport_mutex_);
+    if (engine_ == nullptr) {
+      new_mic_level = mic_level;
+      return 0;
+    }
+    return engine_->RecordedDataIsAvailable(samples, count, bytes_per_sample, channels, rate,
+                                            delay_ms, clock_drift, mic_level, key_pressed,
+                                            new_mic_level, capture_time_ns);
+  }
+
+  // What the module plays comes from the voice engine, whose mix holds the cues; without one,
+  // the cues are played alone.
+  int32_t NeedMorePlayData(size_t count,
+                           size_t bytes_per_sample,
+                           size_t channels,
+                           uint32_t rate,
+                           void* samples,
+                           size_t& count_out,
+                           int64_t* elapsed_time_ms,
+                           int64_t* ntp_time_ms) override {
+    std::lock_guard<std::mutex> held(transport_mutex_);
+    if (engine_ != nullptr) {
+      return engine_->NeedMorePlayData(count, bytes_per_sample, channels, rate, samples,
+                                       count_out, elapsed_time_ms, ntp_time_ms);
+    }
+    alone_.UpdateFrame(0, nullptr, count, static_cast<int>(rate),
+                       webrtc::AudioFrame::kNormalSpeech, webrtc::AudioFrame::kVadUnknown,
+                       channels);
+    cues_->MixInto(&alone_);
+    std::memcpy(samples, alone_.data(), count * channels * sizeof(int16_t));
+    count_out = count;
+    *elapsed_time_ms = -1;
+    *ntp_time_ms = -1;
+    return 0;
+  }
+
+  void PullRenderData(int bits_per_sample,
+                      int rate,
+                      size_t channels,
+                      size_t frames,
+                      void* samples,
+                      int64_t* elapsed_time_ms,
+                      int64_t* ntp_time_ms) override {
+    std::lock_guard<std::mutex> held(transport_mutex_);
+    if (engine_ != nullptr) {
+      engine_->PullRenderData(bits_per_sample, rate, channels, frames, samples, elapsed_time_ms,
+                              ntp_time_ms);
+    }
+  }
+
+  const webrtc::scoped_refptr<webrtc::AudioDeviceModule> inner_;
+  const std::shared_ptr<Cues> cues_;
+  bool set_up_ = false;
+  // Whether the call asked for playout (`StartPlayout`) and has not stopped it since.
+  bool call_playing_ = false;
+  std::optional<uint16_t> chosen_playout_;
+  std::optional<uint16_t> chosen_recording_;
+  // The voice engine's callbacks while it is set up, used on the module's audio threads too.
+  std::mutex transport_mutex_;
+  webrtc::AudioTransport* engine_ = nullptr;
+  // The cues alone, played with no voice engine; on the playout thread only.
+  webrtc::AudioFrame alone_;
 };
 
 webrtc::RtpTransceiverDirection direction_of(int32_t direction) {
@@ -371,18 +813,17 @@ struct AwrTrack {
 };
 
 struct AwrFactory {
-  // Whether the audio is a tone's (`AWR_AUDIO_TONE`).
+  // Whether the audio is a tone's (`AWR_AUDIO_TONE`, or `AWR_AUDIO_ROOM`'s).
   bool tone = false;
   std::unique_ptr<webrtc::Thread> network;
   std::unique_ptr<webrtc::Thread> signaling;
-  webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm;
+  // The call's audio device module, which the cues keep playing out (`awr_factory_play`).
+  webrtc::scoped_refptr<CallAdm> adm;
   // Kept to set the microphone's gain on (`awr_factory_set_input_volume`).
   webrtc::scoped_refptr<webrtc::AudioProcessing> apm;
-  // The cues' own audio device module (`awr_factory_play`), which `cues` feeds; null where none
-  // started, when cues are not played. Used on the network thread only, as are `cue_playout`
-  // and `cue_alive`, which ends the checks that stop its playout once the factory goes.
-  std::unique_ptr<CuePlayer> cues;
-  webrtc::scoped_refptr<webrtc::AudioDeviceModule> cue_adm;
+  std::shared_ptr<Cues> cues;
+  // Whether `adm` plays out for the cues, and `cue_alive`, which ends the checks that stop that
+  // playout once the factory goes. Both are used on the network thread only.
   bool cue_playout = false;
   webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> cue_alive;
   webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> factory;
@@ -837,7 +1278,8 @@ AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played, void
     webrtc::InitializeSSL();
   });
   auto made = std::make_unique<AwrFactory>();
-  made->tone = audio == AWR_AUDIO_TONE;
+  made->tone = audio == AWR_AUDIO_TONE || audio == AWR_AUDIO_ROOM;
+  const std::shared_ptr<Room> room = audio == AWR_AUDIO_ROOM ? std::make_shared<Room>() : nullptr;
   made->network = webrtc::Thread::CreateWithSocketServer();
   made->network->SetName("aspen-webrtc-network", nullptr);
   made->signaling = webrtc::Thread::Create();
@@ -846,38 +1288,31 @@ AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played, void
     return nullptr;
   }
   webrtc::Environment env = webrtc::CreateEnvironment();
+  made->cues = std::make_shared<Cues>(cues_played);
   // The audio device module is made on the thread that drives it, the worker's, which is the
   // network thread.
-  made->adm = made->network->BlockingCall([&]() -> webrtc::scoped_refptr<webrtc::AudioDeviceModule> {
-    if (audio == AWR_AUDIO_TONE) {
-      return webrtc::TestAudioDeviceModule::Create(
-          env, std::make_unique<ToneCapturer>(tone_hz), std::make_unique<LevelRenderer>(played));
+  made->adm = made->network->BlockingCall([&]() -> webrtc::scoped_refptr<CallAdm> {
+    made->cue_alive = webrtc::PendingTaskSafetyFlag::Create();
+    webrtc::scoped_refptr<webrtc::AudioDeviceModule> inner =
+        made->tone ? webrtc::TestAudioDeviceModule::Create(
+                         env, std::make_unique<ToneCapturer>(tone_hz, room),
+                         std::make_unique<Speaker>(room))
+                   : webrtc::CreateAudioDeviceModule(
+                         env, webrtc::AudioDeviceModule::kPlatformDefaultAudio);
+    if (inner == nullptr) {
+      return nullptr;
     }
-    return webrtc::CreateAudioDeviceModule(env, webrtc::AudioDeviceModule::kPlatformDefaultAudio);
+    return webrtc::make_ref_counted<CallAdm>(std::move(inner), made->cues);
   });
   if (made->adm == nullptr) {
     return nullptr;
   }
-  made->cues = std::make_unique<CuePlayer>();
-  made->network->BlockingCall([&] {
-    made->cue_alive = webrtc::PendingTaskSafetyFlag::Create();
-    webrtc::scoped_refptr<webrtc::AudioDeviceModule> cues =
-        audio == AWR_AUDIO_TONE
-            ? webrtc::TestAudioDeviceModule::Create(env, nullptr,
-                                                    std::make_unique<LevelRenderer>(cues_played))
-            : webrtc::CreateAudioDeviceModule(env, webrtc::AudioDeviceModule::kPlatformDefaultAudio);
-    if (cues == nullptr || cues->Init() != 0 || cues->RegisterAudioCallback(made->cues.get()) != 0 ||
-        cues->SetPlayoutDevice(0) != 0) {
-      RTC_LOG(LS_WARNING) << "the call's cues have no audio device module, and are not played";
-      return;
-    }
-    made->cue_adm = cues;
-  });
   webrtc::PeerConnectionFactoryDependencies deps;
   deps.network_thread = made->network.get();
   deps.signaling_thread = made->signaling.get();
   deps.env = env;
   deps.adm = made->adm;
+  deps.audio_mixer = webrtc::make_ref_counted<CueMixer>(made->cues, played);
   deps.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
   deps.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
   made->apm = webrtc::BuiltinAudioProcessingBuilder().Build(env);
@@ -904,27 +1339,26 @@ void awr_factory_destroy(AwrFactory* factory) {
     return;
   }
   factory->factory = nullptr;
-  // The modules are released on their own thread, as they were made.
+  // The module is released on its own thread, as it was made.
   factory->network->BlockingCall([&] {
-    factory->adm = nullptr;
     factory->cue_alive->SetNotAlive();
-    if (factory->cue_adm != nullptr) {
-      factory->cue_adm->StopPlayout();
-      factory->cue_adm->Terminate();
-      factory->cue_adm = nullptr;
+    if (factory->cue_playout) {
+      factory->adm->CuesDone();
     }
+    factory->adm = nullptr;
   });
   delete factory;
 }
 
 namespace {
 
-// Stops the cues' playout once none has played for a quarter of a second, long enough for the
-// device to have played out what it was given; checks again a quarter second later until then.
+// Stops the playout kept for the cues once none has played for a quarter of a second, long
+// enough for the device to have played out what it was given; checks again a quarter second
+// later until then.
 void StopCuesWhenDone(AwrFactory* factory, bool idle_before) {
   const bool idle = factory->cues->Idle();
   if (idle && idle_before) {
-    factory->cue_adm->StopPlayout();
+    factory->adm->CuesDone();
     factory->cue_playout = false;
     return;
   }
@@ -935,22 +1369,30 @@ void StopCuesWhenDone(AwrFactory* factory, bool idle_before) {
 
 }  // namespace
 
-void awr_factory_play(AwrFactory* factory, const int16_t* samples, size_t count) {
-  factory->network->BlockingCall([&] {
-    if (factory->cue_adm == nullptr) {
-      return;
+uint64_t awr_factory_play(AwrFactory* factory,
+                          int32_t sound,
+                          const int16_t* samples,
+                          size_t count,
+                          int32_t looped) {
+  return factory->network->BlockingCall([&]() -> uint64_t {
+    const uint64_t id =
+        factory->cues->Add(sound, std::vector<int16_t>(samples, samples + count), looped != 0);
+    if (id == 0 || factory->cue_playout) {
+      return id;
     }
-    factory->cues->Add(std::vector<int16_t>(samples, samples + count));
-    if (factory->cue_playout) {
-      return;
-    }
-    if (factory->cue_adm->InitPlayout() != 0 || factory->cue_adm->StartPlayout() != 0) {
+    if (!factory->adm->PlayForCues()) {
       RTC_LOG(LS_WARNING) << "the call's cues could not start playing";
-      return;
+      factory->cues->Stop(id);
+      return 0;
     }
     factory->cue_playout = true;
     StopCuesWhenDone(factory, false);
+    return id;
   });
+}
+
+void awr_factory_stop_playing(AwrFactory* factory, uint64_t id) {
+  factory->cues->Stop(id);
 }
 
 AwrTrack* awr_factory_microphone(AwrFactory* factory, AwrStr id) {
@@ -978,7 +1420,7 @@ void awr_factory_set_input_volume(AwrFactory* factory, double gain) {
 
 int32_t awr_factory_devices(AwrFactory* factory, int32_t recording, void* out) {
   return factory->network->BlockingCall([&]() -> int32_t {
-    auto* adm = factory->adm.get();
+    auto* adm = factory->adm->inner();
     const int16_t count = recording ? adm->RecordingDevices() : adm->PlayoutDevices();
     if (count < 0) {
       return 0;
@@ -999,37 +1441,13 @@ int32_t awr_factory_devices(AwrFactory* factory, int32_t recording, void* out) {
 
 int32_t awr_factory_use_device(AwrFactory* factory, int32_t recording, int32_t index) {
   return factory->network->BlockingCall([&]() -> int32_t {
-    auto* adm = factory->adm.get();
     const uint16_t device = index < 0 ? 0 : static_cast<uint16_t>(index);
-    if (recording) {
-      const bool running = adm->Recording();
-      if (running) {
-        adm->StopRecording();
-      }
-      const bool set = adm->SetRecordingDevice(device) == 0;
-      if (running) {
-        adm->InitRecording();
-        adm->StartRecording();
-      }
-      return set ? 1 : 0;
-    }
-    bool set = true;
-    for (auto* module : {adm, factory->cue_adm.get()}) {
-      if (module == nullptr) {
-        continue;
-      }
-      const bool running = module->Playing();
-      if (running) {
-        module->StopPlayout();
-      }
-      set = module->SetPlayoutDevice(device) == 0 && set;
-      if (running) {
-        module->InitPlayout();
-        module->StartPlayout();
-      }
-    }
-    return set ? 1 : 0;
+    return factory->adm->Choose(recording != 0, device) ? 1 : 0;
   });
+}
+
+int32_t awr_factory_recording(AwrFactory* factory) {
+  return factory->network->BlockingCall([&] { return factory->adm->inner()->Recording() ? 1 : 0; });
 }
 
 AwrPc* awr_pc_create(AwrFactory* factory,

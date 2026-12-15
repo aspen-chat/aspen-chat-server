@@ -37,20 +37,48 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
                 CallStatus::Rejoining => tr::voice::rejoining(),
                 CallStatus::Failed => match state.error_kind {
                     Some(ErrorKind::Microphone) => tr::voice::microphone_failed(),
-                    _ => tr::voice::failed(),
+                    Some(
+                        ErrorKind::Offer
+                        | ErrorKind::Server
+                        | ErrorKind::Refused
+                        | ErrorKind::Device,
+                    )
+                    | None => tr::voice::failed(),
                 },
                 CallStatus::Joining | CallStatus::Idle => tr::voice::joining(),
             };
             let detail = match (&state.status, &state.error) {
-                (CallStatus::Failed, Some(error)) => {
-                    Some(match (state.error_kind, state.retry_after_seconds) {
-                        (Some(ErrorKind::Refused), Some(wait)) => {
-                            tr::voice::too_fast(i18n::seconds(wait))
+                (CallStatus::Failed, Some(error)) => Some(match state.error_kind {
+                    Some(ErrorKind::Refused) => state.retry_after_seconds.map_or_else(
+                        || error.clone(),
+                        |wait| tr::voice::too_fast(i18n::seconds(wait)),
+                    ),
+                    Some(
+                        ErrorKind::Offer
+                        | ErrorKind::Microphone
+                        | ErrorKind::Server
+                        | ErrorKind::Device,
+                    )
+                    | None => error.clone(),
+                }),
+                (CallStatus::Failed, None)
+                | (
+                    CallStatus::Idle
+                    | CallStatus::Joining
+                    | CallStatus::Connected
+                    | CallStatus::Rejoining,
+                    _,
+                ) => {
+                    // A DM is named by its people, as its header names it.
+                    let store = sync.store();
+                    store.channel(channel).map(|held| {
+                        if aspen_client_core::notify_rules::is_dm(held) {
+                            aspen_client_core::dms::dm_title_of(&store, held)
+                        } else {
+                            held.name.clone()
                         }
-                        _ => error.clone(),
                     })
                 }
-                _ => sync.store().channel(channel).map(|held| held.name.clone()),
             };
             (status, detail)
         }
@@ -187,7 +215,6 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, cx: &App) -> AnyElement {
     let (muted, deafened) = (state.muted, state.deafened);
     let connected = state.status == CallStatus::Connected && held.unavailable().is_none();
     let listening_only = !state.grants.speak && state.status == CallStatus::Connected;
-    let mute_pressable = !state.server_muted && !listening_only;
     let mute: AnyElement = if state.server_muted {
         mark(
             Icon::MicrophoneSlash,
@@ -334,7 +361,9 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, cx: &App) -> AnyElement {
     };
     h_flex()
         .gap_2()
-        .child(with_arrow(mute, mute_pressable.then_some(Kind::Microphone)))
+        // The microphone's choice and volume stay offered while the server mutes the user or they
+        // listen only: the choice is theirs, and holds once they may speak.
+        .child(with_arrow(mute, Some(Kind::Microphone)))
         .child(with_arrow(deafen, Some(Kind::Speaker)))
         .children(camera.map(|camera| with_arrow(camera, Some(Kind::Camera))))
         .children(share.map(|share| with_arrow(share, None)))

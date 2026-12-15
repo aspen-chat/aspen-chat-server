@@ -1,13 +1,14 @@
 //! voice_client's platform traits over the shim (`shim/shim.h`, which says what crosses).
 
 use crate::{
-    Audio, CameraChoice, CameraError, Device, FrameSink, PlayedLevel, ScreenChoice, ShareEvents,
-    ShareState, VideoFrame,
+    Audio, CameraChoice, CameraError, Device, FrameSink, PlayedLevel, Playing, ScreenChoice,
+    ShareEvents, ShareState, VideoFrame,
 };
 use async_trait::async_trait;
 use futures::channel::oneshot;
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use voice_client::peer_connection::{
@@ -90,6 +91,7 @@ mod ffi {
 
     pub const AWR_AUDIO_SYSTEM: i32 = 0;
     pub const AWR_AUDIO_TONE: i32 = 1;
+    pub const AWR_AUDIO_ROOM: i32 = 2;
 
     unsafe extern "C" {
         pub fn awr_factory_create(
@@ -106,7 +108,15 @@ mod ffi {
             out: *mut c_void,
         ) -> i32;
         pub fn awr_factory_use_device(factory: *mut AwrFactory, recording: i32, index: i32) -> i32;
-        pub fn awr_factory_play(factory: *mut AwrFactory, samples: *const i16, count: usize);
+        pub fn awr_factory_recording(factory: *mut AwrFactory) -> i32;
+        pub fn awr_factory_play(
+            factory: *mut AwrFactory,
+            sound: i32,
+            samples: *const i16,
+            count: usize,
+            looped: i32,
+        ) -> u64;
+        pub fn awr_factory_stop_playing(factory: *mut AwrFactory, id: u64);
         pub fn awr_factory_set_input_volume(factory: *mut AwrFactory, gain: f64);
 
         pub fn awr_pc_create(
@@ -617,6 +627,11 @@ impl WebRtc {
                 hz,
                 Some((Box::new(Played(played)), Box::new(Played(cues)))),
             ),
+            Audio::Room { hz, played, cues } => (
+                ffi::AWR_AUDIO_ROOM,
+                hz,
+                Some((Box::new(Played(played)), Box::new(Played(cues)))),
+            ),
         };
         let pointer = |played: &Played| (&raw const *played).cast_mut().cast::<c_void>();
         let (played_ptr, cues_ptr) = played.as_ref().map_or(
@@ -785,13 +800,33 @@ impl WebRtc {
         })
     }
 
-    /// Plays a cue of the call, mono 16-bit samples at 48 kHz, through the speakers the call
-    /// plays through, on a playout of its own that runs while any cue plays, so a cue given as
-    /// the call ends is heard whole; cues that overlap are mixed. A tone factory measures them
-    /// with what its call would have played.
-    pub fn play(&self, samples: &[i16]) {
+    /// Plays a sound of the call, mono 16-bit samples at 48 kHz, once or, `looped`, over and
+    /// over until stopped, mixed into what the call plays: through the call's speakers, and into
+    /// the echo canceller's reference, which takes it out of what the microphone sends. The
+    /// call's playout is kept running while a sound plays, and started for one, so a sound given
+    /// as the call ends is heard whole. Sounds that overlap are mixed, but at most two of one
+    /// `sound` (the caller's number for it) at once: a third is not played, and answers `None`,
+    /// as does a sound the speakers could not start for. A tone factory measures the sounds
+    /// apart from what its call plays.
+    pub fn play(&self, sound: u32, samples: &[i16], looped: bool) -> Option<Playing> {
+        let sound = i32::try_from(sound).unwrap_or(i32::MAX);
         // SAFETY: a live factory; the shim copies the samples before it returns.
-        unsafe { ffi::awr_factory_play(self.call.raw, samples.as_ptr(), samples.len()) };
+        let id = unsafe {
+            ffi::awr_factory_play(
+                self.call.raw,
+                sound,
+                samples.as_ptr(),
+                samples.len(),
+                i32::from(looped),
+            )
+        };
+        NonZeroU64::new(id).map(Playing)
+    }
+
+    /// Stops a sound `play` started, if it still plays.
+    pub fn stop_playing(&self, playing: Playing) {
+        // SAFETY: a live factory.
+        unsafe { ffi::awr_factory_stop_playing(self.call.raw, playing.0.get()) };
     }
 
     /// Lets a track this opened go once nothing sends it.
@@ -828,6 +863,13 @@ impl WebRtc {
         let index = index.map_or(-1, i32::from);
         // SAFETY: a live factory.
         unsafe { ffi::awr_factory_use_device(self.call.raw, i32::from(recording), index) != 0 }
+    }
+
+    /// Whether the microphone device is open, which it is only while a call sends a microphone
+    /// track (`open_microphone` makes the track, and opens nothing).
+    pub fn recording(&self) -> bool {
+        // SAFETY: a live factory.
+        unsafe { ffi::awr_factory_recording(self.call.raw) != 0 }
     }
 }
 

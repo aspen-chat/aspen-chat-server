@@ -3,7 +3,8 @@
 //! nickname with their display name beside it. Those who may assign roles change a member's
 //! roles below their own highest; those who may remove members, ban them, or clear nicknames do
 //! so to anyone ranked below them, never the owner. Holders of Ban members also ban many at once
-//! by when they joined, and see and lift the bans that stand.
+//! by when they joined, and see and lift the bans that stand; holders of Manage calls see and
+//! lift the community's mutes in calls (`calls::muted_list`).
 
 use crate::failure::failure_text;
 use crate::icons::Icon;
@@ -52,6 +53,9 @@ pub struct Members {
     /// Why the last request about each member, or each ban, failed.
     errors: HashMap<UserId, String>,
     bans_error: Option<String>,
+    /// Who is muted in calls, made when the reader holds Manage calls and let go when they lose
+    /// it, so a list gained while the page is open loads then.
+    voice_muted: Option<Entity<crate::calls::muted_list::MutedList>>,
     _bans: Task<()>,
     _events: [Subscription; 2],
 }
@@ -112,6 +116,7 @@ impl Members {
             pending: HashSet::new(),
             errors: HashMap::new(),
             bans_error: None,
+            voice_muted: None,
             _bans: bans,
             _events: [typed, found],
         }
@@ -563,7 +568,22 @@ impl Members {
 }
 
 impl Render for Members {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let may_mute = self
+            .sync
+            .store()
+            .access(self.community)
+            .is_some_and(|access| access.has(Permissions::MANAGE_CALLS));
+        match (may_mute, self.voice_muted.is_some()) {
+            (true, false) => {
+                let (sync, io, community) = (self.sync.clone(), self.io.clone(), self.community);
+                self.voice_muted = Some(cx.new(|cx| {
+                    crate::calls::muted_list::MutedList::new(sync, io, community, window, cx)
+                }));
+            }
+            (false, true) => self.voice_muted = None,
+            (true, true) | (false, false) => {}
+        }
         let text = self.query.read(cx).value().trim().to_owned();
         let search = self.search.read(cx);
         let may_search = search.may_search();
@@ -635,5 +655,6 @@ impl Render for Members {
                     .child(hint(tr::bulk_ban::open_hint(), cx))
             }))
             .children(may_ban.then(|| self.banned(cx)))
+            .children(self.voice_muted.clone())
     }
 }

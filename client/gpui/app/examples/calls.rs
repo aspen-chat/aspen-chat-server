@@ -5,15 +5,15 @@
 //! channel and speaking, joins by pressing the channel, and the two must hear each other's tones
 //! (each side's played level, measured rather than played), see each other, mute and deafen, and
 //! set the other's volume and mute them for themself. Then video: the other sends a camera, whose
-//! picture the app draws in their tile; the app turns its camera on, which shows in its own tile
-//! and whose frames the other counts as they arrive; and the app shares a screen, which shows
-//! above the tiles and whose frames the other counts too. The microphone's arrow and Settings
-//! offer the devices and volumes. The other leaves, which the app must play the call's leaving
-//! sound for (`voice_client::sounds`), and then the first leaves. The app's calls speak a tone
-//! (`CallAudio`), and send a pattern as their camera (`CallCamera`) and screen (`CallScreen`), so
-//! the machine's microphone, cameras, and screen are never opened. The deployment must allow
-//! registration without an invite. A development build only, since the address is plain HTTP at
-//! this machine, and one with WebRTC.
+//! picture the app draws in their tile and makes full screen and back; the app turns its camera
+//! on, which shows in its own tile and whose frames the other counts as they arrive; and the app
+//! shares a screen, which shows above the tiles and whose frames the other counts too. The
+//! microphone's arrow and Settings offer the devices and volumes. The other leaves, which the app
+//! must play the call's leaving sound for (`voice_client::sounds`), and then the first leaves.
+//! The app's calls speak a tone (`CallAudio`), and send a pattern as their camera (`CallCamera`)
+//! and screen (`CallScreen`), so the machine's microphone, cameras, and screen are never opened.
+//! The deployment must allow registration without an invite. A development build only, since the
+//! address is plain HTTP at this machine, and one with WebRTC.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -308,6 +308,20 @@ fn main() {
         .start_camera(&CameraChoice::Pattern, false)
         .expect("the pattern opens");
     shows(&mut cx, window, &tr::voice::users_camera(&second));
+    // Their tile's button makes the picture full screen, which Escape, F, and the button in its
+    // corner each leave.
+    for leave in [Some("escape"), Some("f"), None] {
+        click_label(&mut cx, window, &tr::voice::full_screen());
+        shows(&mut cx, window, &tr::voice::exit_full_screen());
+        if leave.is_none() {
+            save(&mut cx, window, &screens, "07-full-screen");
+        }
+        match leave {
+            Some(key) => press(&mut cx, window, key),
+            None => click_label(&mut cx, window, &tr::voice::exit_full_screen()),
+        }
+        gone(&mut cx, window, &tr::voice::exit_full_screen());
+    }
     // The app's camera and screen, each counted at the other while its watch is held, within
     // this block.
     {
