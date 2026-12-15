@@ -449,16 +449,35 @@ pub async fn channel_home(
     )))
 }
 
-/// The people in a DM or group DM.
+/// The people in a DM or group DM, as [`dms_recipients`] orders them.
 pub async fn dm_recipients(
     conn: &mut AsyncPgConnection,
     dm: ChannelId,
 ) -> crate::Result<Vec<UserId>> {
-    Ok(dm_recipient::table
-        .select(dm_recipient::user)
-        .filter(dm_recipient::channel.eq(dm))
-        .load(conn)
-        .await?)
+    Ok(dms_recipients(conn, &[dm])
+        .await?
+        .remove(&dm)
+        .unwrap_or_default())
+}
+
+/// The people in each of `dms`, in the order they joined, those who joined together (a group's
+/// founders) by id: the one order every record and event names them in, which both clients name
+/// a group after. A DM with nobody left in it is absent.
+pub async fn dms_recipients(
+    conn: &mut AsyncPgConnection,
+    dms: &[ChannelId],
+) -> crate::Result<HashMap<ChannelId, Vec<UserId>>> {
+    let mut recipients: HashMap<ChannelId, Vec<UserId>> = HashMap::new();
+    for (dm, user) in dm_recipient::table
+        .select((dm_recipient::channel, dm_recipient::user))
+        .filter(dm_recipient::channel.eq_any(dms))
+        .order_by((dm_recipient::joined_at.asc(), dm_recipient::user.asc()))
+        .load::<(ChannelId, UserId)>(conn)
+        .await?
+    {
+        recipients.entry(dm).or_default().push(user);
+    }
+    Ok(recipients)
 }
 
 async fn recipient_subjects(

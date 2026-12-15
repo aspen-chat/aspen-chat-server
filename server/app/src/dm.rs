@@ -218,6 +218,8 @@ pub async fn insert_dm(
     let now = Utc::now();
     let mut recipients = vec![caller];
     recipients.extend(others.iter().copied());
+    // Joined at one instant, so named by id, as `events::dms_recipients` reads them.
+    recipients.sort();
     diesel::insert_into(dm_recipient::table)
         .values(
             recipients
@@ -319,16 +321,7 @@ async fn dms_after(
         .into_iter()
         .map(|c| (c.id, c))
         .collect();
-    let mut recipients: HashMap<ChannelId, Vec<UserId>> = HashMap::new();
-    for (dm, user) in dm_recipient::table
-        .select((dm_recipient::channel, dm_recipient::user))
-        .filter(dm_recipient::channel.eq_any(&order))
-        .order_by(dm_recipient::joined_at.asc())
-        .load::<(ChannelId, UserId)>(conn.as_mut())
-        .await?
-    {
-        recipients.entry(dm).or_default().push(user);
-    }
+    let mut recipients = crate::events::dms_recipients(conn.as_mut(), &order).await?;
     Ok(Paged {
         items: order
             .into_iter()
@@ -460,8 +453,7 @@ pub async fn add_recipient(
                     .set(dm_recipient::joined_at.eq(excluded(dm_recipient::joined_at)))
                     .execute(conn.as_mut())
                     .await?;
-                let mut now = recipients;
-                now.push(user);
+                let now = dm_recipients(conn.as_mut(), dm_id).await?;
                 // The whole record, as a `Create`: the newcomer gains the DM, and everyone else's
                 // copy is replaced by one with the new recipient in it.
                 publish_event(
@@ -679,6 +671,53 @@ mod database_tests {
         let (dms, cursor) = page(&mut conn, None, 4).await;
         assert_eq!(dms, [1, 2, 3, 7]);
         assert_eq!(cursor, None);
+    }
+
+    /// A group's people come in the order they joined, those who founded it together by id,
+    /// whichever read gives them: one DM's, and several DMs' at once, as the DM list and
+    /// sideloads read them.
+    #[tokio::test]
+    async fn a_groups_people_come_in_one_order() {
+        let Some(mut conn) = reader_with(2).await else {
+            return;
+        };
+        // Founders whose ids sort otherwise than they are listed, then one who joined later
+        // with the smallest id of all.
+        let (late, b, c) = (
+            "d3a17000-0000-4000-8000-000000000000",
+            "d3a17000-0000-4000-8000-0000000000ff",
+            "d3a17000-0000-4000-8000-0000000000aa",
+        );
+        let group = dm(1).0;
+        let mut setup = String::new();
+        for user in [late, b, c] {
+            setup.push_str(&format!(
+                r#"INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at)
+                       VALUES ('{user}', '{user}', '', now(), now());"#
+            ));
+        }
+        for user in [b, c] {
+            setup.push_str(&format!(
+                r#"INSERT INTO dm_recipient (channel, "user", joined_at, active_at)
+                       SELECT '{group}', '{user}', joined_at, now() FROM dm_recipient
+                       WHERE channel = '{group}' AND "user" = '{READER}';"#
+            ));
+        }
+        setup.push_str(&format!(
+            r#"INSERT INTO dm_recipient (channel, "user", joined_at, active_at)
+                   VALUES ('{group}', '{late}', now() + interval '1 second', now());"#
+        ));
+        conn.batch_execute(&setup).await.unwrap();
+        let id = |text: &str| UserId(text.parse().unwrap());
+        let mut founders = vec![id(READER), id(b), id(c)];
+        founders.sort();
+        let expected: Vec<UserId> = founders.into_iter().chain([id(late)]).collect();
+        assert_eq!(dm_recipients(&mut conn, dm(1)).await.unwrap(), expected);
+        let both = crate::events::dms_recipients(&mut conn, &[dm(1), dm(2)])
+            .await
+            .unwrap();
+        assert_eq!(both[&dm(1)], expected);
+        assert_eq!(both[&dm(2)], [id(READER)]);
     }
 
     #[test]

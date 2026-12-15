@@ -95,7 +95,7 @@
       "items": {
         "$ref": "#/components/schemas/UserId"
       },
-      "description": "The people in a DM or group DM; empty for every other channel."
+      "description": "The people in a DM or group DM, in the order they joined, those who joined together\n(a group's founders) by id; empty for every other channel."
     },
     "replyCount": {
       "type": "integer",

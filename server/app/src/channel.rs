@@ -11,7 +11,7 @@ use crate::{
     CategoryId, ChannelId, CommunityId, EventScope, Loadable, MaybeLoaded, MessageId, UserId,
     publish_event,
 };
-use aspen_schema::{channel, dm_recipient, message};
+use aspen_schema::{channel, message};
 pub use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum;
 use aspen_wire::message_enum::request::{ChannelCreateRequest, ChannelUpdateRequest};
@@ -22,7 +22,6 @@ use diesel::{
 };
 use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
-use std::collections::HashMap;
 use vecmap::VecMap;
 
 #[derive(Debug, Clone, Selectable, Insertable, Queryable)]
@@ -312,16 +311,7 @@ pub async fn read_channels(
         .filter(channel::id.eq_any(ids).and(channel::deleted_at.is_null()))
         .load(conn.as_mut())
         .await?;
-    let mut recipients: HashMap<ChannelId, Vec<UserId>> = HashMap::new();
-    for (channel, user) in dm_recipient::table
-        .select((dm_recipient::channel, dm_recipient::user))
-        .filter(dm_recipient::channel.eq_any(ids))
-        .order_by((dm_recipient::channel, dm_recipient::joined_at))
-        .load::<(ChannelId, UserId)>(conn.as_mut())
-        .await?
-    {
-        recipients.entry(channel).or_default().push(user);
-    }
+    let mut recipients = crate::events::dms_recipients(conn.as_mut(), ids).await?;
     Ok(channels
         .iter()
         .map(|c| record(c, recipients.remove(&c.id).unwrap_or_default()))

@@ -520,12 +520,18 @@ impl Names {
             tagged_roles.extend(requested.roles);
             emoji_ids.extend(custom_emoji_in(&message.content));
         }
-        let recipient_rows: Vec<(ChannelId, UserId)> = dm_recipient::table
-            .select((dm_recipient::channel, dm_recipient::user))
-            .filter(dm_recipient::channel.eq_any(&place_ids))
-            .filter(dm_recipient::user.ne(reader))
-            .load(conn)
-            .await?;
+        // In the order the app names a group in, the reader left out.
+        let recipient_rows: Vec<(ChannelId, UserId)> =
+            crate::events::dms_recipients(conn, &place_ids)
+                .await?
+                .into_iter()
+                .flat_map(|(channel, users)| {
+                    users
+                        .into_iter()
+                        .filter(|user| *user != reader)
+                        .map(move |user| (channel, user))
+                })
+                .collect();
         tagged_users.extend(recipient_rows.iter().map(|(_, user)| *user));
         tagged_users.sort();
         tagged_users.dedup();

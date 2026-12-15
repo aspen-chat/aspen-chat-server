@@ -6,6 +6,10 @@ DMs and group DMs are channels of type `dm` and `groupDm` that belong to no comm
 
 - Their people are rows of `dm_recipient`.
 - They ride on the channel record as `recipients`, empty for every other channel.
+- `recipients` is in the order they joined, and a group's founders, who join at one instant, by id.
+  Every record and event reads them through `app::events::dms_recipients`, so an open client and a
+  fresh read name a group alike, and so does the email digest. Both clients name a group after its
+  people in this order (`dmName.ts`, `aspen_client_core::dms`).
 
 ## Making and changing them
 

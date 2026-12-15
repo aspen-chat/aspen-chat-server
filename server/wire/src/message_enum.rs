@@ -721,7 +721,8 @@ enum MessageEnumSource {
         /// channel.
         #[message_gen(server_authoritative = "mutable")]
         last_reply_at: Option<chrono::DateTime<Utc>>,
-        /// The people in a DM or group DM; empty for every other channel.
+        /// The people in a DM or group DM, in the order they joined, those who joined together
+        /// (a group's founders) by id; empty for every other channel.
         #[message_gen(server_authoritative = "mutable")]
         recipients: Vec<UserId>,
         /// The overrides a community channel starts with, one per role, written with it so it is

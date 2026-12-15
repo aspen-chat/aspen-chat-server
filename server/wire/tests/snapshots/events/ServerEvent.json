@@ -2016,7 +2016,7 @@
           ]
         },
         "recipients": {
-          "description": "The people in a DM or group DM; empty for every other channel.",
+          "description": "The people in a DM or group DM, in the order they joined, those who joined together\n(a group's founders) by id; empty for every other channel.",
           "type": "array",
           "items": {
             "type": "string",
@@ -2126,7 +2126,7 @@
               "format": "uuid"
             },
             "recipients": {
-              "description": "The people in a DM or group DM; empty for every other channel.",
+              "description": "The people in a DM or group DM, in the order they joined, those who joined together\n(a group's founders) by id; empty for every other channel.",
               "type": [
                 "array",
                 "null"

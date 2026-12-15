@@ -357,7 +357,7 @@ pub async fn read_moderation_log(
     cursor: Option<&str>,
     limit: i64,
 ) -> crate::Result<Paged<ModerationEntry>> {
-    use aspen_schema::{attachment, channel, community, dm_recipient, message, poll_option};
+    use aspen_schema::{attachment, channel, community, message, poll_option};
     let after = cursor.map(log_position).transpose()?;
     let mut conn = state.connection_pool.get().await?;
     let Paged {
@@ -470,16 +470,7 @@ pub async fn read_moderation_log(
         .filter(channel::id.eq_any(&channel_ids))
         .load(conn.as_mut())
         .await?;
-    let mut recipients: HashMap<ChannelId, Vec<UserId>> = HashMap::new();
-    for (channel, user) in dm_recipient::table
-        .select((dm_recipient::channel, dm_recipient::user))
-        .filter(dm_recipient::channel.eq_any(&channel_ids))
-        .order((dm_recipient::channel, dm_recipient::joined_at))
-        .load::<(ChannelId, UserId)>(conn.as_mut())
-        .await?
-    {
-        recipients.entry(channel).or_default().push(user);
-    }
+    let mut recipients = crate::events::dms_recipients(conn.as_mut(), &channel_ids).await?;
     let channels: HashMap<ChannelId, LoggedChannel> = channels
         .into_iter()
         .map(|(id, name, ty, deleted, parent_channel)| {
