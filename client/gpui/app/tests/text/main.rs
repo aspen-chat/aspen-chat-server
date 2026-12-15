@@ -693,7 +693,9 @@ fn marks_sit_on_their_bases() {
             }
         }
         type Marks = Vec<(u32, f32, f32, String)>;
-        let mut clusters: BTreeMap<usize, (Vec<(f32, f32)>, Marks, bool)> = BTreeMap::new();
+        // Each cluster's bases' inks, left and right, its marks, and whether it has a base.
+        type Cluster = (Vec<(f32, f32)>, Marks, bool);
+        let mut clusters: BTreeMap<usize, Cluster> = BTreeMap::new();
         for glyph in &line.glyphs {
             let source = stack.face(glyph.font);
             let face = parse(&source);
@@ -997,7 +999,8 @@ fn selections_cover_what_they_select() {
             let descent: f32 = layout.descent.into();
             let baseline = (LINE_HEIGHT - ascent - descent) / 2. + ascent;
             // Each row's clusters (start, left, advance), and its ink's top and bottom.
-            let measured: Vec<(Vec<(usize, f32, f32)>, f32, f32)> = rows
+            type Row = (Vec<(usize, f32, f32)>, f32, f32);
+            let measured: Vec<Row> = rows
                 .iter()
                 .enumerate()
                 .map(|(row_ix, row)| {

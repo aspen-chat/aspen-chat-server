@@ -84,10 +84,6 @@ impl<'a> Bidi<'a> {
         }
     }
 
-    pub fn paragraph_is_rtl(&self) -> bool {
-        self.info.paragraphs[0].level.is_rtl()
-    }
-
     /// The resolved level of the byte at `index`, before a line's reordering.
     pub fn level(&self, index: usize) -> Level {
         self.info.levels[index]

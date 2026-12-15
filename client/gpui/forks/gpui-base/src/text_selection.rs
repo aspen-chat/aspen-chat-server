@@ -317,7 +317,10 @@ impl TextSelectionRegistration {
 
     /// Uses the order of the TextViews in a complete painted frame. A cached
     /// view keeps that order while only some of its siblings paint again.
-    pub(crate) fn in_paint_order(mut self) -> Self {
+    ///
+    /// Aspen fork: public, so a participant other than a TextView, painted in
+    /// reading order (a message's lines in a list), is ordered so too.
+    pub fn in_paint_order(mut self) -> Self {
         self.paint_order = true;
         self
     }
@@ -504,19 +507,23 @@ fn selection_range_for_run(
         return None;
     }
 
-    let lines = run.layout.line_layouts();
-    project_selection_lines(
-        &run.text,
-        SelectionLayout {
-            lines: &lines,
-            len: run.layout.len(),
-            origin: run.layout.bounds().origin,
-            line_height: run.layout.line_height(),
-            selection_bounds: None,
-        },
-        selection_start,
-        selection_end,
-    )
+    // Aspen fork: the text between the carets the two points place, in logical order, as a
+    // browser selects. Taking the glyphs drawn between the points' x instead selects, in
+    // bidirectional text, graphemes the drag never crossed and misses some it did.
+    let start = run_caret(run, selection_start);
+    let end = run_caret(run, selection_end);
+    let (start, end) = (start.min(end), start.max(end));
+    (start < end).then_some(start..end)
+}
+
+/// Aspen fork: the grapheme boundary of `run` a caret for `point` (in window coordinates) is
+/// placed at: the run's start above it, its end below it, and the boundary drawn nearest to the
+/// point in the row beside it, wherever that row is aligned
+/// ([`TextLayout::closest_index_for_position`]).
+fn run_caret(run: &TextSelectionRun, point: Point<Pixels>) -> usize {
+    match run.layout.closest_index_for_position(point) {
+        Ok(index) | Err(index) => index.min(run.text.len()),
+    }
 }
 
 /// Borrowed layout geometry for projecting a drag selection without repeating
@@ -1513,7 +1520,10 @@ impl TextSelectionHandle {
 
     /// The projected text this participant adds to the window's selected
     /// text, or `None` when it adds none or copies through its own callback.
-    pub(crate) fn projected_copy_text(&self, cx: &App) -> Option<String> {
+    ///
+    /// Aspen fork: public, so a participant other than this crate's own can
+    /// redraw when a projection changes what is copied, as `SelectableText` does.
+    pub fn projected_copy_text(&self, cx: &App) -> Option<String> {
         self.0
             .read(cx)
             .copy_item(0)
@@ -5189,24 +5199,26 @@ mod tests {
             is_emoji: false,
         })
         .collect();
-        let wrapped = Arc::new(WrappedLineLayout {
-            unwrapped_layout: Arc::new(LineLayout {
-                font_size: px(16.),
-                width: px(56.),
-                ascent: px(12.),
-                descent: px(4.),
-                runs: vec![ShapedRun {
-                    font_id: gpui::FontId(0),
-                    glyphs,
-                }],
-                len: text.len(),
-            }),
-            wrap_boundaries: smallvec::smallvec![WrapBoundary {
-                run_ix: 0,
-                glyph_ix: 4,
+        // Aspen fork: GPUI's line layout keeps fields of its own, private to it, so it is made
+        // from its default.
+        let mut line = WrappedLineLayout::default();
+        line.unwrapped_layout = Arc::new(LineLayout {
+            font_size: px(16.),
+            width: px(56.),
+            ascent: px(12.),
+            descent: px(4.),
+            runs: vec![ShapedRun {
+                font_id: gpui::FontId(0),
+                glyphs,
             }],
-            wrap_width: Some(px(32.)),
+            len: text.len(),
         });
+        line.wrap_boundaries = smallvec::smallvec![WrapBoundary {
+            run_ix: 0,
+            glyph_ix: 4,
+        }];
+        line.wrap_width = Some(px(32.));
+        let wrapped = Arc::new(line);
         let lines = [wrapped];
         let layout = SelectionLayout {
             lines: &lines,

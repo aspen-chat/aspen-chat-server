@@ -1,5 +1,6 @@
 //! A visual row whose offsets remain in source UTF-8 bytes.
 use gpui::{App, Pixels, Point, ShapedLine, SharedString, TextAlign, Window, point, px};
+use smallvec::{SmallVec, smallvec};
 use std::{ops::Range, rc::Rc};
 
 use super::cell_index::CellIndex;
@@ -159,6 +160,50 @@ impl InputLine {
                 self.width
             }
         }
+    }
+    /// Aspen fork: what a selection of `range` covers on this row, left to right: a span for
+    /// each run of adjacent selected clusters ([`ShapedLine::selected_spans`]), so a selection
+    /// across a change of direction is drawn over the text it holds rather than from one caret
+    /// to the other. An inlay counts as selected where [`Self::x_for_index`] puts it between
+    /// the selection's carets.
+    pub(crate) fn selected_spans(&self, range: Range<usize>) -> SmallVec<[Range<Pixels>; 2]> {
+        let fragments = match &self.content {
+            Content::Text(line) => return line.selected_spans(range),
+            Content::Inline(fragments) => fragments,
+        };
+        let mut spans: SmallVec<[Range<Pixels>; 2]> = SmallVec::new();
+        for f in fragments {
+            let fragment_spans: SmallVec<[Range<Pixels>; 2]> = if f.range.is_empty() {
+                let at = f.range.start;
+                let selected = (range.start < at || (range.start == at && f.caret_before))
+                    && (at < range.end || (at == range.end && !f.caret_before));
+                if !selected {
+                    continue;
+                }
+                smallvec![f.x..f.x + f.width]
+            } else {
+                let start = range.start.max(f.range.start);
+                let end = range.end.min(f.range.end);
+                if start >= end {
+                    continue;
+                }
+                match (&f.text, &f.cells) {
+                    (Some(line), None) => line
+                        .selected_spans(start - f.range.start..end - f.range.start)
+                        .into_iter()
+                        .map(|span| f.x + span.start..f.x + span.end)
+                        .collect(),
+                    _ => smallvec![f.x_for_index(start)..f.x_for_index(end)],
+                }
+            };
+            for span in fragment_spans {
+                match spans.last_mut() {
+                    Some(last) if (last.end - span.start).abs() < px(0.01) => last.end = span.end,
+                    _ => spans.push(span),
+                }
+            }
+        }
+        spans
     }
     pub(crate) fn closest_index_for_x(&self, x: Pixels) -> usize {
         match &self.content {

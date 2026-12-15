@@ -56,7 +56,8 @@ pub struct ShapedLine {
 }
 
 /// Aspen fork: a shaped line's clusters as one row, found the first time they are asked for, or
-/// `None` where the text system gave no glyph metrics.
+/// `None` where the text system gave no glyph metrics, or the line's length is not its text's
+/// ([`ShapedLine::with_len`]).
 #[derive(Clone, Default, Debug)]
 pub(crate) struct LazyClusters(Arc<OnceLock<Option<(Clusters, Row)>>>);
 
@@ -65,7 +66,7 @@ impl ShapedLine {
         self.clusters
             .0
             .get_or_init(|| {
-                self.layout.has_metrics().then(|| {
+                (self.layout.has_metrics() && self.layout.len == self.text.len()).then(|| {
                     let clusters = Clusters::new(&self.text, &self.layout, None);
                     let row = clusters.row();
                     (clusters, row)

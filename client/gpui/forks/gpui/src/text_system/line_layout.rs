@@ -1,5 +1,6 @@
 use crate::{
-    Bounds, FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px,
+    Bounds, FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, TextAlign,
+    point, px,
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use itertools::Itertools;
@@ -738,6 +739,25 @@ impl WrappedLineLayout {
                     .index_for_x(position_in_unwrapped_line.x)
                     .ok_or(wrapped_line_end_index)
             }
+        }
+    }
+
+    /// Aspen fork: how far right of the line's origin row `row` starts drawing when its rows are
+    /// aligned to `align` in `align_width`, each by its own width, as a wrapped line is painted.
+    pub fn row_offset(&self, row: usize, align: TextAlign, align_width: Pixels) -> Pixels {
+        let layout = &self.unwrapped_layout;
+        let start = row
+            .checked_sub(1)
+            .and_then(|previous| self.wrap_boundaries.get(previous))
+            .map_or(Pixels::ZERO, |boundary| layout.pen_at(*boundary));
+        let end = self
+            .wrap_boundaries
+            .get(row)
+            .map_or(layout.width, |boundary| layout.pen_at(*boundary));
+        match align {
+            TextAlign::Left => Pixels::ZERO,
+            TextAlign::Center => (align_width - (end - start)) / 2.,
+            TextAlign::Right => align_width - (end - start),
         }
     }
 

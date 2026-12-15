@@ -46,7 +46,7 @@ cosmic-text = { path = "forks/cosmic-text" }
 # and a key pressed during a click does not cancel it, where 0.3.0 reads nothing as hovered), and
 # lines laid out from their clusters where the text system gives glyph metrics: in UAX #9's reading
 # order, wrapped at UAX #14's opportunities with ICU4X's dictionaries, carets and selections by
-# grapheme. 0.3.0 lays a line out in the order its text system returns glyphs, which leaves a
+# grapheme, placed where an aligned row is drawn. 0.3.0 lays a line out in the order its text system returns glyphs, which leaves a
 # right-to-left row's wrapped parts in logical order, and breaks Thai, Lao, Khmer, and Myanmar only
 # at spaces.
 gpui = { path = "forks/gpui" }
@@ -55,6 +55,12 @@ gpui = { path = "forks/gpui" }
 # face's default), to shape each line whole with the cosmic-text fork, and to hand GPUI each glyph's
 # pen position and advance, which its line layout places clusters by.
 gpui_renderer_wgpu = { path = "forks/gpui_renderer_wgpu" }
+# gpui-base, gpui-kit's engine, made to draw and move through text in either direction as GPUI's
+# cluster layout lays it out: the input's selection is a box per run of selected clusters, its arrow
+# keys follow the paragraph as Chromium's do, and the window's text selection holds the text between
+# a drag's carets. 1.0.0 draws a selection from its start's caret to its end's, mirrors the arrows
+# only in a right-to-left app, and selects the glyphs drawn between a drag's ends.
+gpui-base = { path = "forks/gpui-base" }
 # HarfRust, which cosmic-text shapes with, made to find a syllable's base as HarfBuzz does where a
 # font forms a consonant's below-base form with a format 3 contextual lookup: 0.5.2 never matches
 # one, so Noto Sans Bengali draws ra-phala (প্র) as a visible virama and a whole র. 0.14.0 has the

@@ -1649,21 +1649,23 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         bounds: &Bounds<Pixels>,
     ) -> Option<Path> {
         let corners = Self::layout_range_corners(&range, last_layout)?;
-        let points = frame_outline_points(&corners);
         let origin = bounds.origin + point(last_layout.text_origin_x, px(0.));
         let mut builder = gpui::PathBuilder::fill();
-        builder.move_to(origin + *points.first()?);
-        for point in points.iter().skip(1) {
-            builder.line_to(origin + *point);
+        for outline in outlines(&corners) {
+            let points = frame_outline_points(outline);
+            builder.move_to(origin + *points.first()?);
+            for point in points.iter().skip(1) {
+                builder.line_to(origin + *point);
+            }
+            builder.close();
         }
-        builder.close();
         builder.build().ok()
     }
 
     /// Project a buffer range through the visible (non-folded) shaped lines.
     /// Half-open intersections give soft-wrap ends their trailing affinity and
     /// prevent ranges on later lines from painting an earlier line's first glyph.
-    fn layout_range_corners(
+    pub(super) fn layout_range_corners(
         range: &Range<usize>,
         last_layout: &LastLayout,
     ) -> Option<Vec<Corners<Point<Pixels>>>> {
@@ -1694,19 +1696,40 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 let newline = is_last && range.start <= end && range.end > end;
                 if start_ix < end_ix || newline {
                     let row_x = line.row_x(row, last_layout.content_width);
-                    let left = row_x + shaped.x_for_index(start_ix.min(end) - offset);
-                    let right = row_x
-                        + if newline {
-                            shaped.width + last_layout.space_width
+                    // Aspen fork: a span per run of selected clusters, left to right, and the
+                    // newline's cell at the paragraph's end, the left of a right-to-left one.
+                    let mut spans: SmallVec<[Range<Pixels>; 2]> = if start_ix < end_ix {
+                        shaped.selected_spans(start_ix - offset..end_ix - offset)
+                    } else {
+                        SmallVec::new()
+                    };
+                    if newline {
+                        let joins = |a: Pixels, b: Pixels| (a - b).abs() < px(0.01);
+                        if line.start_align() == TextAlign::Right {
+                            let cell = -last_layout.space_width..px(0.);
+                            match spans.first_mut() {
+                                Some(first) if joins(first.start, cell.end) => {
+                                    first.start = cell.start
+                                }
+                                _ => spans.insert(0, cell),
+                            }
                         } else {
-                            shaped.x_for_index(end_ix - offset)
-                        };
-                    corners.push(Corners {
-                        top_left: point(left, y),
-                        top_right: point(right, y),
-                        bottom_left: point(left, y + last_layout.line_height),
-                        bottom_right: point(right, y + last_layout.line_height),
-                    });
+                            let cell = shaped.width..shaped.width + last_layout.space_width;
+                            match spans.last_mut() {
+                                Some(last) if joins(last.end, cell.start) => last.end = cell.end,
+                                _ => spans.push(cell),
+                            }
+                        }
+                    }
+                    for span in spans {
+                        let (left, right) = (row_x + span.start, row_x + span.end);
+                        corners.push(Corners {
+                            top_left: point(left, y),
+                            top_right: point(right, y),
+                            bottom_left: point(left, y + last_layout.line_height),
+                            bottom_right: point(right, y + last_layout.line_height),
+                        });
+                    }
                 }
                 offset = end;
                 y += last_layout.line_height;
@@ -1762,24 +1785,28 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     };
                     let origin = bounds.origin + point(last_layout.text_origin_x, px(0.));
                     let corners = pad_frame_corners(&corners, px(1.));
-                    let points = frame_outline_points(&corners)
-                        .into_iter()
-                        .map(|point| origin + point)
-                        .collect::<Vec<_>>();
-                    let (stroke_width, points) =
-                        snap_frame_outline(&points, px(1.), window.scale_factor());
-                    let points = clamp_frame_to_content_mask(points, stroke_width, content_mask);
-                    let Some(first) = points.first().copied() else {
-                        continue;
-                    };
-                    let mut builder = gpui::PathBuilder::stroke(stroke_width);
-                    builder.move_to(first);
-                    for point in points.iter().skip(1) {
-                        builder.line_to(*point);
-                    }
-                    builder.close();
-                    if let Ok(path) = builder.build() {
-                        frames.push((path, color));
+                    // Aspen fork: an outline for each part `outlines` divides the range into.
+                    for outline in outlines(&corners) {
+                        let points = frame_outline_points(outline)
+                            .into_iter()
+                            .map(|point| origin + point)
+                            .collect::<Vec<_>>();
+                        let (stroke_width, points) =
+                            snap_frame_outline(&points, px(1.), window.scale_factor());
+                        let points =
+                            clamp_frame_to_content_mask(points, stroke_width, content_mask);
+                        let Some(first) = points.first().copied() else {
+                            continue;
+                        };
+                        let mut builder = gpui::PathBuilder::stroke(stroke_width);
+                        builder.move_to(first);
+                        for point in points.iter().skip(1) {
+                            builder.line_to(*point);
+                        }
+                        builder.close();
+                        if let Ok(path) = builder.build() {
+                            frames.push((path, color));
+                        }
                     }
                 }
             }
@@ -3916,6 +3943,38 @@ fn print_points_as_svg_path(
             println!("L{},{}", p.x.as_f32() as i32, p.y.as_f32() as i32);
         }
     }
+}
+
+/// Aspen fork: the parts of a range's boxes ([`TextElement::layout_range_corners`], in row
+/// order) that can each be drawn as one outline: a run of rows holding a box each, joined as
+/// [`frame_outline_points`] joins them, and alone each box of a row that holds several, where a
+/// change of direction splits the range.
+fn outlines(corners: &[Corners<Point<Pixels>>]) -> Vec<&[Corners<Point<Pixels>>]> {
+    let mut parts = Vec::new();
+    // Where the run of rows of one box each that the last part holds starts.
+    let mut run: Option<usize> = None;
+    let mut start = 0;
+    while start < corners.len() {
+        let top = corners[start].top_left.y;
+        let end = start
+            + corners[start..]
+                .iter()
+                .take_while(|corner| corner.top_left.y == top)
+                .count();
+        if end - start == 1 {
+            let from = run.unwrap_or(start);
+            if run.is_some() {
+                parts.pop();
+            }
+            parts.push(&corners[from..end]);
+            run = Some(from);
+        } else {
+            parts.extend(corners[start..end].chunks(1));
+            run = None;
+        }
+        start = end;
+    }
+    parts
 }
 
 fn frame_outline_points(corners: &[Corners<Point<Pixels>>]) -> Vec<Point<Pixels>> {

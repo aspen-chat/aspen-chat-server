@@ -1918,7 +1918,8 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             self.renders.fetch_add(1, Ordering::Relaxed);
             div().child(
-                TextView::markdown("stateless-markdown", include_str!("../../../../README.md"))
+                // Aspen fork: the crate's own README; gpui-kit's repository's is not published.
+                TextView::markdown("stateless-markdown", include_str!("../../README.md"))
                     .markdown_block_parser(|_, _| None),
             )
         }

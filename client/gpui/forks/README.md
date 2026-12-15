@@ -66,7 +66,15 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     down to the ink of the row's glyphs, measured by `TextSystem::glyph_ink`), `arrow_neighbor`,
     `is_rtl`, and `row_ranges`. `arrow_neighbor` moves as Chromium moves a caret in a line whose
     direction is `auto`: in logical order, forward towards the paragraph's end. Upstream answers by
-    glyph, left to right.
+    glyph, left to right. A line whose length is not its text's (`ShapedLine::with_len`, which
+    gpui-base's input gives rows it measures itself) is answered as upstream answers it.
+  - A text element places carets and hits, and draws selections, where its rows are drawn when they
+    are aligned (`text-align`): `TextLayout` keeps the alignment it was painted with, and
+    `position_for_index`, `index_for_position`, the new `closest_index_for_position` (the boundary a
+    caret goes to), and the new `selection_bounds` (`WrappedLineLayout::selection_bounds` for each
+    line, in window coordinates) move each row by `WrappedLineLayout::row_offset`. Upstream answers
+    as if every row were at the left, so a link in a right-aligned line answers a click in the wrong
+    place and an emoji drawn over its room lands beside it.
   - `LineWrapper::break_indices` finds break opportunities with ICU4X's dictionary segmenter, so
     Thai, Lao, Khmer, and Myanmar break between words; upstream's breaks them only at spaces.
 
@@ -255,6 +263,60 @@ its own:
 cd client/gpui/forks/harfrust
 cp ../../Cargo.lock .
 cargo test
+```
+
+## `gpui-base`
+
+- **Upstream:** [longbridge/gpui-kit](https://github.com/longbridge/gpui-kit), `crates/gpui-base`,
+  version 1.0.0 as published on crates.io, the engine under gpui-kit's inputs and selectable text.
+  Apache-2.0, `LICENSE-APACHE`.
+- **Imported in:** the commit "GPUI client: import gpui-base 1.0.0 to fork": the published manifest,
+  README, licence, sources, tests, and benches, without cargo's `Cargo.toml.orig` and
+  `.cargo_vcs_info.json`.
+- **What differs:** the input (`src/input/`) draws, reports, and moves through text in either
+  direction as GPUI's cluster layout lays it out:
+  - a selection is drawn as a box over each run of selected clusters in each row
+    (`InputLine::selected_spans`, from `ShapedLine::selected_spans`), rows of one box each joined in
+    one outline (`outlines`), and a selected newline's cell at the paragraph's end, the left of a
+    right-to-left one. Upstream draws a row's selection from its start's caret to its end's, which
+    in bidirectional text covers graphemes that are not selected and leaves out some that are;
+  - `selection_bounds_for_range`, which the platform asks for a selection's boxes, answers with
+    those boxes, where upstream answers none;
+  - the arrow keys follow the paragraph's direction (`arrows_mirrored`) in either layout direction,
+    as Chromium moves a caret in a line whose direction is `auto`. Upstream mirrors them only when
+    the app's layout direction is right to left, so in a left-to-right app Right moves backwards
+    through a right-to-left paragraph's drawing.
+
+  And outside the input, in the window's text selection (`src/text_selection.rs`), which the
+  client's messages take part in:
+  - a run's selection is the text between the carets its two ends place, in logical order
+    (`run_caret`, through GPUI's `TextLayout::closest_index_for_position`), as a browser selects;
+    upstream takes the glyphs drawn between the ends' x, which in bidirectional text selects
+    graphemes the drag never crossed;
+  - `TextSelectionRegistration::in_paint_order` and `TextSelectionHandle::projected_copy_text` are
+    public, so a participant of the client's own is ordered by where it is painted and redraws when
+    what it adds to a copy changes, as the crate's own `SelectableText` does.
+
+  Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
+  `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
+  marked. Two of its unit tests are changed to compile against the `gpui` fork and the published
+  files, each marked: one builds a `WrappedLineLayout`, which has a field of the fork's own, from
+  its default, and one reads the crate's README rather than the repository's.
+
+- **Upstream's own fix:** none. Drop this fork if gpui-base draws and reports selections by cluster
+  and moves its arrows by the paragraph, or if the client moves off gpui-kit.
+
+### Running its tests
+
+The client's checks hold the changes: `composer::tests` (the message box's selection boxes and arrow
+keys) and `selectable::tests` (a message's selection) in `aspen_gpui`, which lay text out with the
+client's fonts. The crate's own unit tests run here, with their `test-support` feature; the input's
+are the ones its changes touch:
+
+```sh
+cd client/gpui/forks/gpui-base
+cp ../../Cargo.lock .
+cargo test --features test-support --lib -- input::
 ```
 
 ## `gpui_platform_android`

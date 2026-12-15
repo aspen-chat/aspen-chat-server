@@ -320,14 +320,16 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// right-to-left paragraph Right moves back toward the start of the text.
     /// The paragraph direction comes from the first strongly directional
     /// character on the caret's line (Unicode bidi rules P2 and P3), so a line
-    /// of numbers, dates or Latin words keeps the logical meaning even in a
-    /// right-to-left layout. Deciding per line rather than per run keeps a
-    /// repeated arrow moving across a run boundary instead of bouncing back.
-    /// Source code stays left to right in any layout direction.
-    pub(super) fn arrows_mirrored(&self, cx: &App) -> bool {
-        crate::LayoutDirection::global(cx).is_rtl()
-            && !self.is_code_editor()
-            && self.line_is_rtl_at(self.active_selection().cursor_offset())
+    /// of numbers, dates or Latin words keeps the logical meaning. Deciding per
+    /// line rather than per run keeps a repeated arrow moving across a run
+    /// boundary instead of bouncing back. Source code stays left to right.
+    ///
+    /// Aspen fork: by the paragraph alone, in either layout direction, as
+    /// Chromium moves a caret through a line whose direction is `auto`
+    /// (`spec/text/caret_vectors.json`): a right-to-left paragraph in a
+    /// left-to-right app moves the same way it does in a right-to-left one.
+    pub(super) fn arrows_mirrored(&self, _cx: &App) -> bool {
+        !self.is_code_editor() && self.line_is_rtl_at(self.active_selection().cursor_offset())
     }
 
     /// Whether the line containing `offset` is a right-to-left paragraph.

@@ -6110,6 +6110,29 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         ))
     }
 
+    /// Aspen fork: a box for each run of selected clusters in each row, as the selection is
+    /// drawn, so a selection across a change of direction is told as the several pieces it is.
+    fn selection_bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Vec<Bounds<Pixels>> {
+        let Some(last_layout) = self.last_layout.as_ref() else {
+            return Vec::new();
+        };
+        let range = self.range_from_utf16(&range_utf16);
+        let origin = bounds.origin + point(last_layout.text_origin_x, px(0.));
+        super::element::TextElement::<M>::layout_range_corners(&range, last_layout)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|corners| {
+                Bounds::from_corners(origin + corners.top_left, origin + corners.bottom_right)
+            })
+            .collect()
+    }
+
     fn character_index_for_point(
         &mut self,
         point: gpui::Point<Pixels>,
@@ -15240,11 +15263,11 @@ mod tests {
         });
         assert_eq!(selection(&mut cx).2, text.find(' ').unwrap());
 
-        // Left to right keeps the logical meaning.
+        // Aspen fork: a left-to-right layout mirrors a right-to-left paragraph too.
         cx.update(|_, cx| crate::LayoutDirection::Ltr.set_global(cx));
         place(&mut cx, 4);
         cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
-        assert_eq!(selection(&mut cx).2, 6);
+        assert_eq!(selection(&mut cx).2, 2);
     }
 
     #[gpui::test]
