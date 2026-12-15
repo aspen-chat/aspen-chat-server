@@ -54,7 +54,8 @@ use crate::net::{Client, Error, Runtime, Spawn, Storage, server_delay};
 use crate::preferences::PreferenceStore;
 use crate::store::{ChosenPresence, RecordStore, Topic};
 use aspen_client_api::operations::{
-    self as ops, ListBlocksQuery, ListDmsQuery, ListHeldMessagesQuery, ListUserCommunitiesQuery,
+    self as ops, AuthMethodsHeaders, ListBlocksQuery, ListDmsQuery, ListHeldMessagesQuery,
+    ListUserCommunitiesQuery,
 };
 use aspen_client_api::{BlockInclude, CommunityInclude, DmInclude};
 use aspen_wire::ephemeral::EphemeralEvent;
@@ -242,6 +243,9 @@ struct State {
     attended_at: Option<i64>,
     attending_sent_at: Option<i64>,
     web_client_build: Option<String>,
+    /// The home's name among deployments (`federationDomain`), in lower case, as the last
+    /// bootstrap read it; `None` before one has, and where the home takes no part in federation.
+    federation_domain: Option<String>,
     /// Whether the caller lets others see that they are typing (`set_typing_notices`).
     typing_notices: bool,
     /// The channels the deployment was told the caller is typing in, and when it was last told.
@@ -312,6 +316,7 @@ impl Default for State {
             attended_at: None,
             attending_sent_at: None,
             web_client_build: None,
+            federation_domain: None,
             typing_notices: true,
             typing_sent: HashMap::new(),
             typing_timer: None,
@@ -420,6 +425,22 @@ impl Sync {
         self.0.state.borrow().web_client_build.clone()
     }
 
+    /// The names a link may give the home by (`KnownHosts`' and `?at=`'s form: host and port, in
+    /// lower case): the address this client reaches it at and, once a bootstrap has read it, its
+    /// name among deployments, which the invites it shares name with `?at=` (`invite_links`)
+    /// and which may differ from that address (behind a proxy, or on a port of its own).
+    pub fn home_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = crate::route::home_host(self.0.client.base_url())
+            .into_iter()
+            .collect();
+        if let Some(domain) = self.0.state.borrow().federation_domain.clone()
+            && !names.contains(&domain)
+        {
+            names.push(domain);
+        }
+        names
+    }
+
     /// Bootstraps, then connects the event stream. Safe to call again after `Failed`.
     pub fn start(&self) {
         let generation = {
@@ -457,6 +478,7 @@ impl Sync {
                 status: state.status,
                 generation: state.generation + 1,
                 web_client_build: state.web_client_build.take(),
+                federation_domain: state.federation_domain.take(),
                 typing_notices: state.typing_notices,
                 viewing: std::mem::take(&mut state.viewing),
                 presence_channels: std::mem::take(&mut state.presence_channels),
@@ -633,6 +655,7 @@ impl Sync {
             follows,
             chosen_presence,
             preferences,
+            methods,
             _profile,
         ) = futures::join!(
             client.call(ops::get_user(&me)),
@@ -675,6 +698,7 @@ impl Sync {
             client.call(ops::read_follows()),
             client.call(ops::read_presence_override()),
             client.call(ops::get_preferences(&me)),
+            client.call(ops::auth_methods(&AuthMethodsHeaders::default())),
             // Read with each bootstrap, so a deployment upgraded meanwhile is held to its own.
             client.deployment_profile(),
         );
@@ -691,6 +715,9 @@ impl Sync {
             follows: optional(follows)?,
             chosen_presence: optional(chosen_presence)?,
             preferences: preferences?,
+            federation_domain: methods?
+                .federation_domain
+                .map(|domain| domain.to_lowercase()),
         })
     }
 
@@ -734,7 +761,9 @@ impl Sync {
             follows,
             chosen_presence,
             preferences,
+            federation_domain,
         } = read;
+        self.0.state.borrow_mut().federation_domain = federation_domain;
         // The files of the messages the deployment holds for their uploads: an upload a
         // message waited for when this sync last listened, whose message has since been posted,
         // cancelled, or dropped, is waited for by nothing.
@@ -1218,6 +1247,7 @@ struct BootstrapRead {
     follows: Option<aspen_client_api::ListedThreadFollow>,
     chosen_presence: Option<aspen_client_api::PresenceOverrideState>,
     preferences: aspen_client_api::UserPreferences,
+    federation_domain: Option<String>,
 }
 
 /// Whether a request failed for what it named not being there: a `404`, a Problem's or bare.

@@ -288,7 +288,9 @@ impl Conversation {
             .and_then(|url| url.host_str().map(str::to_owned))
             .unwrap_or_default();
         let hosts = KnownHosts {
-            home: home_host(sync.client().base_url()).into_iter().collect(),
+            home: route::home_host(sync.client().base_url())
+                .into_iter()
+                .collect(),
             foreign: Vec::new(),
         };
         let weak = cx.entity().downgrade();
@@ -559,12 +561,12 @@ impl Conversation {
                 cx.notify();
             }
             Clicked::Open { target, href } => {
-                let home = self.hosts.home.first().cloned().unwrap_or_default();
+                let homes = self.sync.home_names();
                 let navigate = self.navigate.clone();
                 // The view holding this one may replace it, which it cannot while this is
                 // borrowed.
                 window.defer(cx, move |window, cx| {
-                    navigate::follow(target, &href, &home, &navigate, window, cx)
+                    navigate::follow(target, &href, &homes, &navigate, window, cx)
                 });
             }
         }
@@ -2370,15 +2372,4 @@ fn drop_veil(cx: &App) -> impl IntoElement {
         });
     veil.style().visibility = Some(Visibility::Hidden);
     veil
-}
-
-/// The home deployment's address as a link names it: host and port, the port left out where it
-/// is the scheme's own, in lower case (`KnownHosts`).
-pub(crate) fn home_host(base_url: &str) -> Option<String> {
-    let url = url::Url::parse(base_url).ok()?;
-    let host = url.host_str()?.to_lowercase();
-    Some(match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host,
-    })
 }

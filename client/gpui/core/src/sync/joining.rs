@@ -7,8 +7,8 @@ use crate::invite_links::{InviteLinks, share_base};
 use crate::net::Error;
 use crate::store::PagedList;
 use aspen_client_api::operations::{
-    self as ops, AuthMethodsHeaders, GetInviteQuery, GetRegistrationInviteHeaders,
-    GetRegistrationInviteQuery, ListCommunityInvitesQuery,
+    self as ops, GetInviteQuery, GetRegistrationInviteHeaders, GetRegistrationInviteQuery,
+    ListCommunityInvitesQuery,
 };
 use aspen_client_api::{Included, InviteCreateRequest, InviteInclude};
 use aspen_wire::CommunityId;
@@ -210,17 +210,15 @@ impl Sync {
 
     /// What a community's invites are shared by: the deployment's web client, as its profile
     /// names it (`page`, the web client serving the page in a browser, where the profile cannot
-    /// be read), and its name among deployments, which a link names with `?at=` (none where it
-    /// takes no part in federation, or cannot say).
+    /// be read), and its name among deployments as the bootstrap read it, which a link names
+    /// with `?at=` (none where it takes no part in federation, or before a bootstrap has said).
+    /// It is the name [`Sync::home_names`] knows the home by, so this client opens the invites
+    /// it shares itself.
     pub async fn invite_links(&self, page: Option<String>) -> InviteLinks {
-        let client = &self.0.client;
-        let (profile, methods) = futures::join!(
-            client.deployment_profile(),
-            client.call(ops::auth_methods(&AuthMethodsHeaders::default())),
-        );
+        let profile = self.0.client.deployment_profile().await;
         InviteLinks {
             base: share_base(profile.ok().map(|profile| profile.web_client_url), page),
-            domain: methods.ok().and_then(|methods| methods.federation_domain),
+            domain: self.0.state.borrow().federation_domain.clone(),
         }
     }
 

@@ -7,7 +7,6 @@
 pub mod invite;
 pub mod invites;
 
-use crate::conversation::home_host;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, labelled};
@@ -80,14 +79,13 @@ impl JoinForm {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
-        let home = home_host(self.sync.client().base_url());
-        let homes: Vec<String> = home.iter().cloned().collect();
+        let homes = self.sync.home_names();
         let Some((code, domain)) = pasted_invite(&text, &homes) else {
             self.error = Some(tr::invite_input_invalid());
             cx.notify();
             return;
         };
-        let elsewhere = domain.filter(|domain| Some(domain) != home.as_ref());
+        let elsewhere = domain.filter(|domain| !homes.contains(domain));
         if self.in_dialog {
             window.close_dialog(cx);
         }

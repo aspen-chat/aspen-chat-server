@@ -185,7 +185,8 @@ fn live(
 }
 
 /// A deployment where the caller belongs to nothing, follows nothing, holds nothing back, and
-/// blocks no one, with the built-in limits; it has no admin read to give, and no plugins.
+/// blocks no one, with the built-in limits; it has no admin read to give, and no plugins, and
+/// takes no part in federation.
 fn empty(request: &Request) -> Response {
     match path(request).as_str() {
         "/api/v1/deployment" => json(
@@ -205,8 +206,22 @@ fn empty(request: &Request) -> Response {
         ),
         "/api/v1/users/@me/thread-follows" => json(200, json!({ "data": [] })),
         "/api/v1/users/@me/preferences" => json(200, json!({ "values": {}, "updatedAt": null })),
+        "/api/v1/auth/methods" => methods(None),
         _ => problem(404, "notFound"),
     }
+}
+
+/// What `GET /auth/methods` says, naming the deployment `domain` among deployments.
+fn methods(domain: Option<&str>) -> Response {
+    json(
+        200,
+        json!({
+            "federationDomain": domain, "identityProviders": [], "passkeys": null,
+            "protocol": { "version": 1, "minimum": 1 }, "push": null,
+            "registrationInviteRequired": false,
+            "software": { "name": "aspen", "version": "1" }, "twoFactorRequired": false,
+        }),
+    )
 }
 
 /// A `ready` for a first connection, its replay whole unless `complete` is false, begun at
@@ -293,6 +308,7 @@ fn a_bootstrap_installs_what_it_read_then_the_replay_takes_it_live() {
         "/api/v1/users/@me/blocks",
         "/api/v1/users/@me/thread-follows",
         "/api/v1/deployment",
+        "/api/v1/auth/methods",
     ] {
         assert_eq!(h.asked(read), 1, "{read}");
     }

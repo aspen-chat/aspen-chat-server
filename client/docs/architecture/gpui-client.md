@@ -528,7 +528,12 @@ the join form. The rail ends in Add a community, a dialog that makes one or join
 (`AddCommunityDialog`); signing in at another server, its third choice there, this client does not
 do. The join form reads what is pasted as `parseInvite` does (`markup::links::pasted_invite`, held
 to it by `spec/markup/pasted_invites.json`): a code or a link of the home opens its invite screen,
-and another deployment's invite opens on that deployment's web client.
+and another deployment's invite opens on that deployment's web client. A link names the home by
+either name it goes by (`Sync::home_names`): the address this client reaches it at, or its
+federation domain, which its own invite links name with `?at=` and which may differ from that
+address. The join form, an invite link in a message (`navigate::follow`, through
+`core::route::invite_destination`), and a link handed to the app (`Home::open_app_link`) all judge
+by it, as `InviteScreen` judges `?at=` by the home's federation domain.
 
 The invite screen (`InviteScreen`, `joining::invite`) reads the invite with its community
 (`Sync::lookup_invite`), its end judged by the deployment's clock, and waits for the caller's first
@@ -553,9 +558,9 @@ its maker and to holders of Manage invites (`core::invite_links`). An invite's e
 when the list opened, a label rather than a timer. Without Manage invites the deployment lists the
 caller's own alone, so the list is read again when that permission changes. Links are made under the
 deployment's web client as `GET /deployment` names it, naming the deployment with `?at=` where
-`GET /auth/methods` gives it a federation domain (`Sync::invite_links`); where the profile cannot be
-read, under the page in a browser and `aspen://app` in the apps, as `shareUrl` makes them. No link
-or code shows before the deployment has answered.
+`GET /auth/methods` gives it a federation domain (`Sync::invite_links`), which each bootstrap reads
+and the sync holds; where the profile cannot be read, under the page in a browser and `aspen://app`
+in the apps, as `shareUrl` makes them. No link or code shows before the deployment has answered.
 
 A QR code (`core::qr`, drawn by `app::qr`) is laid out as `qrDrawing.ts` lays it out
 ([QR codes](qr-codes.md)): error correction high, a four-module quiet zone, black on white whatever
