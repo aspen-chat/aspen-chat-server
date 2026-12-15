@@ -14,6 +14,7 @@ mod avatar;
 pub mod background;
 mod blocking;
 pub mod calls;
+pub mod chart;
 mod composer;
 mod conversation;
 mod copy_id;

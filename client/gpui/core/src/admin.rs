@@ -146,6 +146,107 @@ pub fn tab_shown(
         .or_else(|| allowed.first().copied())
 }
 
+/// How far back the growth charts reach (`GrowthRange`), in the order their buttons stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GrowthRange {
+    ThreeMonths,
+    SixMonths,
+    OneYear,
+    FiveYears,
+    AllTime,
+}
+
+impl GrowthRange {
+    pub const ALL: [GrowthRange; 5] = [
+        GrowthRange::ThreeMonths,
+        GrowthRange::SixMonths,
+        GrowthRange::OneYear,
+        GrowthRange::FiveYears,
+        GrowthRange::AllTime,
+    ];
+
+    /// The name the deployment knows it by, in `?range=`.
+    pub fn wire(self) -> &'static str {
+        match self {
+            GrowthRange::ThreeMonths => "threeMonths",
+            GrowthRange::SixMonths => "sixMonths",
+            GrowthRange::OneYear => "oneYear",
+            GrowthRange::FiveYears => "fiveYears",
+            GrowthRange::AllTime => "allTime",
+        }
+    }
+}
+
+/// How far back the database latency charts reach (`DatabaseLatencyRange`), in the order their
+/// buttons stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LatencyRange {
+    OneHour,
+    OneDay,
+    SevenDays,
+}
+
+impl LatencyRange {
+    pub const ALL: [LatencyRange; 3] = [
+        LatencyRange::OneHour,
+        LatencyRange::OneDay,
+        LatencyRange::SevenDays,
+    ];
+
+    /// The name the deployment knows it by, in `?range=`.
+    pub fn wire(self) -> &'static str {
+        match self {
+            LatencyRange::OneHour => "oneHour",
+            LatencyRange::OneDay => "oneDay",
+            LatencyRange::SevenDays => "sevenDays",
+        }
+    }
+}
+
+/// The most the jobs preview counts to: the deployment stops counting there.
+pub const JOBS_COUNTED: i64 = 1000;
+
+/// A count of jobs as the preview's headings say it: past where the deployment stops counting,
+/// the most it counted to and a plus (`999+`).
+pub fn jobs_count_text(count: i64) -> String {
+    if count >= JOBS_COUNTED {
+        format!("{}+", crate::i18n::number(JOBS_COUNTED - 1))
+    } else {
+        crate::i18n::number(count)
+    }
+}
+
+/// The share of its size past which the events stream is called nearly full.
+pub const NEARLY_FULL: f64 = 0.9;
+
+/// Whether a NATS stream holding `bytes` of `max_bytes` is nearly full.
+pub fn nearly_full(bytes: i64, max_bytes: i64) -> bool {
+    #[allow(clippy::cast_precision_loss)]
+    let (bytes, max_bytes) = (bytes as f64, max_bytes as f64);
+    bytes >= max_bytes * NEARLY_FULL
+}
+
+/// The largest count a deployment keeps, as `INTEGER` (`MAX_COUNT`).
+pub const MAX_COUNT: i64 = 2_147_483_647;
+
+/// A whole number typed into a count's field, from `least` to `most`: digits, with spaces and
+/// commas between them as figures are grouped, the way a number field takes them. `None` for
+/// anything else, a fraction among them.
+pub fn parse_count(typed: &str, least: i64, most: i64) -> Option<i64> {
+    let digits: String = typed
+        .trim()
+        .chars()
+        .filter(|c| !(c.is_whitespace() || *c == ','))
+        .collect();
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits
+        .parse::<i64>()
+        .ok()
+        .filter(|count| (least..=most).contains(count))
+}
+
 /// Who took a moderation log entry's action (`actorKindOf`): the deployment's `actorKind`; for a
 /// deployment of a version without it, a named account is a person, and no account is an
 /// operator for `purgeAttachment`, the one action such a deployment logged from the terminal,
@@ -383,6 +484,18 @@ pub fn moved<T: PartialEq + Copy>(order: &[T], id: T, by: isize) -> Option<Vec<T
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_count_is_whole_digits_within_its_bounds() {
+        use super::parse_count;
+        assert_eq!(parse_count(" 1,000 ", 0, 5000), Some(1000));
+        assert_eq!(parse_count("12 345", 0, 99_999), Some(12_345));
+        assert_eq!(parse_count("0", 1, 10), None);
+        assert_eq!(parse_count("1.5", 0, 10), None);
+        assert_eq!(parse_count("-3", -10, 10), None);
+        assert_eq!(parse_count("", 0, 10), None);
+        assert_eq!(parse_count("99999999999", 0, super::MAX_COUNT), None);
+    }
+
     use super::*;
     use DeploymentPermission as P;
 

@@ -19,6 +19,7 @@ mod bots;
 mod calls;
 mod composing;
 mod conversations;
+mod dashboard;
 mod joining;
 mod kept;
 mod live;

@@ -79,6 +79,10 @@ the chart's title. Several are named by a legend of line keys and in the readout
 colors `--color-chart-1` to `-3` in order, the same in every palette. A step without a value breaks
 its line.
 
+Its scale (a round step and the ceiling above the highest value), which steps the axis labels, the
+step nearest the pointer, and the runs a missing value breaks a line into are `chartScale.ts`, which
+`spec/chart_vectors.json` holds to the GPUI client's `core::chart`.
+
 ### Growth charts
 
 Growth is two single-series charts under one row of range buttons. Users and communities are charted

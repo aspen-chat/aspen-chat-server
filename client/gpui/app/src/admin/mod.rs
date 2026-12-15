@@ -11,11 +11,17 @@
 
 mod communities;
 mod directory;
+mod fleet;
+mod jobs;
 mod moderation_log;
+mod overview;
 pub(crate) mod parts;
 mod report_categories;
 mod reports;
+mod transfers;
+mod user_picker;
 mod users;
+mod voice_servers;
 
 use crate::home::marks::mention_badge;
 use crate::icons::Icon;
@@ -33,6 +39,7 @@ use gpui_kit::component::{Icon as KitIcon, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 /// The widest the open tab's column is drawn (`max-w-5xl`).
 const CONTENT_WIDTH: f32 = 1024.;
@@ -171,7 +178,14 @@ impl Dashboard {
             return view.clone();
         }
         let (sync, io, navigate) = (self.sync.clone(), self.io.clone(), self.navigate.clone());
+        let dashboard = cx.entity().downgrade();
+        let choose: overview::Choose = Rc::new(move |tab, _, cx| {
+            let _ = dashboard.update(cx, |dashboard, cx| dashboard.choose(tab, cx));
+        });
         let view: AnyView = match tab {
+            AdminTab::Overview => cx
+                .new(|cx| overview::Overview::new(sync, choose, cx))
+                .into(),
             AdminTab::Users => cx
                 .new(|cx| users::Users::new(sync, io, navigate, window, cx))
                 .into(),
@@ -189,17 +203,18 @@ impl Dashboard {
                 self.reports = Some(reports.downgrade());
                 reports.into()
             }
-            AdminTab::Overview
-            | AdminTab::Fleet
-            | AdminTab::Invites
+            AdminTab::Fleet => cx.new(|cx| fleet::Fleet::new(sync, io, cx)).into(),
+            AdminTab::Invites
             | AdminTab::Roles
             | AdminTab::Settings
             | AdminTab::Newsletter
             | AdminTab::Federation
             | AdminTab::IdentityProviders
-            | AdminTab::Plugins
-            | AdminTab::Transfers
-            | AdminTab::Jobs => cx.new(|_| Unmade).into(),
+            | AdminTab::Plugins => cx.new(|_| Unmade).into(),
+            AdminTab::Transfers => cx
+                .new(|cx| transfers::Transfers::new(sync, io, window, cx))
+                .into(),
+            AdminTab::Jobs => cx.new(|cx| jobs::Jobs::new(sync, io, cx)).into(),
         };
         self.shown = Some((tab, view.clone()));
         view

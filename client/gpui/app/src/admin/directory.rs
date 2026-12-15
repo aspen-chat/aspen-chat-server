@@ -52,7 +52,7 @@ pub struct Shape<R> {
     pub search_label: String,
     /// What each row's id belongs to, for the ID wizard's column.
     pub id_thing: IdThing,
-    pub row_id: fn(&R) -> String,
+    pub row_id: fn(&R) -> uuid::Uuid,
     pub columns: Vec<Column<R>>,
     /// The order when no heading is chosen; the server's own when `None`.
     pub default_sort: Option<&'static str>,
@@ -302,7 +302,7 @@ impl<R: 'static> Render for Directory<R> {
                         if wizard {
                             cells.push(Cell::element(CopyIdButton::new(
                                 SharedString::from(format!("{id}-copy-{key}")),
-                                key.clone(),
+                                key,
                                 self.shape.id_thing,
                             )));
                         }

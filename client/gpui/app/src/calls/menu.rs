@@ -67,7 +67,7 @@ pub fn with_participant_menu(
                 let bot = sync.store().user(user).is_some_and(|held| held.bot);
                 let thing = if bot { IdThing::Bot } else { IdThing::User };
                 let popup = menu(popup, &sync, &calls, &participant, window, cx);
-                copy_id::menu_item(popup, &sync, user.to_string(), thing)
+                copy_id::menu_item(popup, &sync, user.0, thing)
             },
         )
         .into_any_element()

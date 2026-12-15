@@ -369,7 +369,7 @@ pub fn menu(popup: PopupMenu, target: &Target, on_chosen: &OnChosen, sync: &Sync
                     }),
             )
         })
-        .map(|popup| crate::copy_id::menu_item(popup, &sync, message.to_string(), IdThing::Message))
+        .map(|popup| crate::copy_id::menu_item(popup, &sync, message.0, IdThing::Message))
         .when(target.actions.delete, |popup| {
             popup.separator().item(
                 PopupMenuItem::new(tr::delete_message())

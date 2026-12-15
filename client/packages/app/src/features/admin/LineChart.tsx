@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { labelledSteps, nearestStep, runs, scaleOf } from "@/features/admin/chartScale";
 import { useNumberFormat } from "@/i18n/format";
 
 /** One line of a chart. */
@@ -18,18 +19,6 @@ const MARGIN = { top: 12, left: 44 };
 /** The room to the right of the plot: enough for a value labelled at the line's end, or none. */
 const END_LABEL_SPACE = 44;
 const NO_END_LABEL_SPACE = 12;
-const Y_TICKS = 4;
-/** The room one date on the x-axis takes, so as many fit as the chart's width allows. */
-const X_LABEL_SPACE = 90;
-
-/** A round step for ticks spanning `span`: 1, 2, or 5 times a power of ten. */
-function niceStep(span: number, ticks: number): number {
-  const rough = Math.max(span / ticks, 1);
-  const magnitude = 10 ** Math.floor(Math.log10(rough));
-  const fraction = rough / magnitude;
-  const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10;
-  return Math.max(1, nice * magnitude);
-}
 
 /** The line through `values`, broken wherever one is missing. */
 function linePath(
@@ -37,20 +26,16 @@ function linePath(
   x: (i: number) => number,
   y: (value: number) => number,
 ): string {
-  let path = "";
-  values.forEach((value, i) => {
-    if (value === null) {
-      return;
-    }
-    const joined = i > 0 && values[i - 1] != null;
-    path += `${joined ? "L" : "M"}${x(i).toFixed(1)},${y(value).toFixed(1)}`;
-    // A value with none on either side is a line of no length, which its round caps draw as
-    // a dot.
-    if (!joined && values[i + 1] == null) {
-      path += "h0";
-    }
-  });
-  return path;
+  return runs(values)
+    .map((run) =>
+      run
+        .map(([i, value], at) => `${at === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(value).toFixed(1)}`)
+        .join("")
+        // A value with none on either side is a line of no length, which its round caps draw
+        // as a dot.
+        .concat(run.length === 1 ? "h0" : ""),
+    )
+    .join("");
 }
 
 /**
@@ -118,29 +103,19 @@ export function LineChart({
     1,
   );
   const top = Math.max(...series.flatMap((s) => s.values.map((value) => value ?? 0)), 0);
-  const step = niceStep(top, Y_TICKS);
-  const ceiling = Math.max(step * Math.ceil(top / step), step);
+  const { ceiling, ticks } = scaleOf(top);
   const x = (i: number) =>
     MARGIN.left + (ats.length <= 1 ? plotWidth : (i / (ats.length - 1)) * plotWidth);
   const y = (value: number) => MARGIN.top + PLOT_HEIGHT - (value / ceiling) * PLOT_HEIGHT;
   const baseline = y(0);
-  const ticks = Array.from({ length: Math.round(ceiling / step) + 1 }, (_, i) => i * step);
-  const labels = Math.min(Math.max(Math.floor(plotWidth / X_LABEL_SPACE), 2), ats.length);
-  const labelled = Array.from(
-    new Set(
-      Array.from({ length: labels }, (_, i) =>
-        Math.round((i / Math.max(labels - 1, 1)) * (ats.length - 1)),
-      ),
-    ),
-  );
+  const labelled = labelledSteps(ats.length, plotWidth);
   const shownAt = active === null ? undefined : ats[active];
   const height = MARGIN.top + PLOT_HEIGHT + AXIS_BAND;
 
   function nearest(event: PointerEvent<HTMLDivElement>) {
     const box = event.currentTarget.getBoundingClientRect();
     const offset = event.clientX - box.left - MARGIN.left;
-    const index = Math.round((offset / plotWidth) * Math.max(ats.length - 1, 0));
-    setActive(Math.min(Math.max(index, 0), last));
+    setActive(nearestStep(offset, plotWidth, ats.length));
   }
 
   function onKey(event: KeyboardEvent<HTMLDivElement>) {

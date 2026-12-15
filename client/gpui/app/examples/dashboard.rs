@@ -30,185 +30,22 @@ use aspen_client_api::operations::{
 };
 use aspen_client_api::{ReportCase, ReportKind, ReportStatus};
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::Client;
 use aspen_client_io::Io;
 use aspen_wire::report::BuiltinCategory;
 use aspen_wire::{ChannelId, CommunityId, MessageId, ReportCaseId, UserId};
 use futures::executor::block_on;
-use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
+use gpui_kit::test::TestQueryExt;
 use gpui_kit::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::OnceLock;
 use std::time::Duration;
-use support::drive::{
-    click_label, find_with_role, linger, reveal_in, reveal_where, save, settings_scroller,
-    sign_in_at, type_into, within,
+use support::admin::{
+    MODERATION, Person, SCREENS, WINDOW, content_scroller, operator, press_label, press_role,
+    press_within, request, searched, settle, shows,
 };
-
-/// Where the screens are saved, and the screen of a wait that times out.
-static SCREENS: OnceLock<PathBuf> = OnceLock::new();
-
-/// Wide enough for the dashboard's tables beside its rail of tabs.
-const WINDOW: Size<Pixels> = size(px(1440.), px(900.));
-
-/// The moderation permissions `admin grant`'s Administrator role leaves out, which the
-/// directories' actions and the moderation log's entries need.
-const MODERATION: [&str; 5] = [
-    "moderateCommunities",
-    "reviewReports",
-    "removeContent",
-    "banUsers",
-    "messageAnyUser",
-];
-
-/// Runs the app, real time passing, until `done` holds of a rendered frame. A wait that times
-/// out saves the screen as `failed.png` and names every label drawn, to show where it stopped.
-fn settle(
-    cx: &mut HeadlessAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut done: impl FnMut(&mut Window) -> bool,
-) {
-    let started = std::time::Instant::now();
-    loop {
-        cx.run_until_parked();
-        let ready = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                done(window)
-            })
-            .unwrap();
-        if ready {
-            return;
-        }
-        if started.elapsed() > Duration::from_secs(20) {
-            save(cx, window, SCREENS.get().unwrap(), "failed");
-            let labels = cx
-                .update_window(window, |_, window, _| {
-                    window
-                        .find_all_by_role(Role::Button)
-                        .into_iter()
-                        .chain(window.find_all_by_role(Role::Link))
-                        .filter_map(|element| element.label().map(str::to_owned))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap();
-            panic!("the screen never showed {what}; it shows {labels:?}");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// Waits until something labelled `label` is drawn, one thing or several.
-fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    settle(cx, window, label, |window| {
-        !window.find_all_by_label(label).is_empty()
-    });
-}
-
-/// Waits until something labelled `label` is drawn, then clicks it.
-fn press_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    shows(cx, window, label);
-    click_label(cx, window, label);
-}
-
-/// Waits until the one element labelled `label` with `role` is drawn, then clicks it.
-fn press_role(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, role: Role) {
-    settle(cx, window, label, |window| {
-        window
-            .find_all_by_label(label)
-            .iter()
-            .any(|element| element.role() == Some(role))
-    });
-    cx.update_window(window, |_, window, cx| {
-        let element = find_with_role(window, label, role);
-        support::drive::click(window, &element, cx);
-    })
-    .unwrap();
-}
-
-/// The dashboard's open tab, which scrolls: the largest scroller inside it, since a tab may
-/// scroll parts of itself too.
-fn content_scroller(window: &Window) -> Option<ElementSnapshot> {
-    window
-        .find_all_by_role(Role::ScrollView)
-        .into_iter()
-        .filter(|element| within(element, "admin-content"))
-        .max_by(|a, b| {
-            let area = |element: &ElementSnapshot| {
-                f32::from(element.bounds().size.width) * f32::from(element.bounds().size.height)
-            };
-            area(a).total_cmp(&area(b))
-        })
-}
-
-/// Waits until an element labelled `label` is drawn inside the element named `container`,
-/// scrolls the tab to it, then clicks it, where others elsewhere share the label.
-fn press_within(
-    cx: &mut HeadlessAppContext,
-    window: AnyWindowHandle,
-    label: &str,
-    container: &str,
-) {
-    let inside = |window: &Window| {
-        window
-            .find_all_by_label(label)
-            .into_iter()
-            .find(|element| within(element, container))
-    };
-    settle(cx, window, label, |window| inside(window).is_some());
-    reveal_where(cx, window, label, inside, content_scroller);
-    cx.update_window(window, |_, window, cx| {
-        let element = inside(window).unwrap();
-        support::drive::click(window, &element, cx);
-    })
-    .unwrap();
-}
-
-/// Lets the search's pause after typing pass, which runs on the executor's clock, standing still
-/// here, and waits for the read it starts.
-fn searched(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-    cx.advance_clock(Duration::from_millis(
-        aspen_client_core::admin::SEARCH_DELAY_MS + 50,
-    ));
-    linger(cx, window, Duration::from_millis(300));
-}
-
-/// Someone the drive acts as, signed in apart from the window for its own requests.
-struct Person {
-    name: String,
-    id: UserId,
-    client: Client,
-}
-
-impl Person {
-    fn new(io: &Io, origin: &str) -> Person {
-        let name = support::register(io, origin);
-        let client = support::signed_in(io, origin, &name);
-        let id = block_on(client.call(operations::get_user(&"@me".to_owned())))
-            .expect("reading oneself")
-            .id;
-        Person { name, id, client }
-    }
-}
-
-fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
-    serde_json::from_value(value).unwrap()
-}
-
-/// Runs the deployment's operator subcommand `args`, which must succeed.
-fn operator(command: &[String], args: &[&str]) {
-    let status = Command::new(&command[0])
-        .args(&command[1..])
-        .args(args)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .expect("running the operator command");
-    assert!(status.success(), "{args:?} failed: {status}");
-}
+use support::drive::{
+    find_with_role, linger, reveal_in, save, settings_scroller, sign_in_at, type_into, within,
+};
 
 /// What the moderation log is made to hold.
 struct Logged {

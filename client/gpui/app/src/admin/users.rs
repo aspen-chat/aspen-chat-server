@@ -98,7 +98,7 @@ impl Users {
             title: tr::admin::users(),
             search_label: tr::admin::search_users(),
             id_thing: IdThing::User,
-            row_id: |user: &AdminUserEntry| user.id.to_string(),
+            row_id: |user: &AdminUserEntry| user.id.0,
             columns: vec![
                 Column {
                     heading: tr::admin::name(),

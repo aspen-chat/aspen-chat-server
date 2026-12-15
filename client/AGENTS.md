@@ -485,7 +485,9 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   (for Ultra Lite, `aspen-ul --data <data> --runtime <runtime>`) for `admin grant` and
   `admin allow`: the directories, bans from the deployment, taking a community down, developer mode
   and the ID wizard, the moderation log, reviewing and resolving reports, and report categories,
-  with an account holding no role offered none of it.
+  with an account holding no role offered none of it. `--example dashboard2` takes the same
+  arguments and drives the rest: the overview's charts, the server fleet and its voice servers,
+  jobs, and file transfers.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does

@@ -7,6 +7,10 @@ use super::{ENGLISH, LocalTime, current};
 use fixed_decimal::{Decimal, FloatPrecision, SignedRoundingMode, UnsignedRoundingMode};
 use icu_experimental::dimension::units::categorized_formatter::CategorizedFormatter;
 use icu_experimental::measure::category::Duration;
+use icu_experimental::relativetime::options::Numeric;
+use icu_experimental::relativetime::{
+    RelativeTimeFormatter, RelativeTimeFormatterOptions, RelativeTimeFormatterPreferences,
+};
 use icu_locale_core::Locale;
 use writeable::Writeable as _;
 
@@ -25,12 +29,19 @@ pub(super) struct Figures {
     months: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YM>,
     /// `Dec 26` in English.
     short_months: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YM>,
+    /// `Dec 14, 2026, 3:05:09 PM` in English.
+    instants: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMDT>,
     microseconds: NarrowUnit,
     milliseconds: NarrowUnit,
     seconds: NarrowUnit,
     days: NarrowUnit,
     hours: NarrowUnit,
     minutes: NarrowUnit,
+    /// `yesterday`, `3 days ago` in English, and so for hours, minutes, and seconds.
+    days_ago: RelativeTimeFormatter,
+    hours_ago: RelativeTimeFormatter,
+    minutes_ago: RelativeTimeFormatter,
+    seconds_ago: RelativeTimeFormatter,
 }
 
 /// Makes a formatter in `locale`, or in English where compiled data has none for it.
@@ -38,6 +49,23 @@ fn either<T, E>(locale: &Locale, make: impl Fn(&Locale) -> Result<T, E>) -> T {
     make(locale)
         .or_else(|_| make(&ENGLISH.parse().expect("en is a locale")))
         .unwrap_or_else(|_| panic!("compiled data has English's figures"))
+}
+
+/// A formatter of how long ago in one unit, saying `yesterday` and `now` where the locale has
+/// words for them (`numeric: "auto"`).
+fn relative<E>(
+    locale: &Locale,
+    make: fn(
+        RelativeTimeFormatterPreferences,
+        RelativeTimeFormatterOptions,
+    ) -> Result<RelativeTimeFormatter, E>,
+) -> RelativeTimeFormatter {
+    either(locale, |locale| {
+        make(
+            locale.into(),
+            RelativeTimeFormatterOptions::default().with_numeric(Numeric::Auto),
+        )
+    })
 }
 
 impl Figures {
@@ -84,12 +112,22 @@ impl Figures {
                     fieldsets::YM::medium().with_year_style(icu_datetime::options::YearStyle::Auto),
                 )
             }),
+            instants: either(locale, |locale| {
+                icu_datetime::DateTimeFormatter::try_new(
+                    locale.into(),
+                    fieldsets::YMD::medium().with_time_hms(),
+                )
+            }),
             microseconds: narrow(Duration::microsecond),
             milliseconds: narrow(Duration::millisecond),
             seconds: narrow(Duration::second),
             days: narrow(Duration::day),
             hours: narrow(Duration::hour),
             minutes: narrow(Duration::minute),
+            days_ago: relative(locale, RelativeTimeFormatter::try_new_long_day),
+            hours_ago: relative(locale, RelativeTimeFormatter::try_new_long_hour),
+            minutes_ago: relative(locale, RelativeTimeFormatter::try_new_long_minute),
+            seconds_ago: relative(locale, RelativeTimeFormatter::try_new_long_second),
         }
     }
 }
@@ -234,11 +272,63 @@ pub fn since(since_ms: i64, now_ms: i64) -> String {
     })
 }
 
+/// How long ago `at_ms` was from `now_ms`, in the largest of days, hours, minutes, and seconds
+/// that reaches one (`5 minutes ago`, `yesterday` in English).
+pub fn ago(at_ms: i64, now_ms: i64) -> String {
+    let seconds = ((at_ms - now_ms) as f64 / 1000.).round();
+    with(|figures| {
+        let steps = [
+            (&figures.days_ago, 86_400.),
+            (&figures.hours_ago, 3_600.),
+            (&figures.minutes_ago, 60.),
+        ];
+        for (formatter, size) in steps {
+            if seconds.abs() >= size {
+                return write_relative(formatter, (seconds / size).round());
+            }
+        }
+        write_relative(&figures.seconds_ago, seconds)
+    })
+}
+
+fn write_relative(formatter: &RelativeTimeFormatter, value: f64) -> String {
+    #[allow(clippy::cast_possible_truncation)]
+    let whole = value as i64;
+    formatter
+        .format(Decimal::from(whole))
+        .write_to_string()
+        .into_owned()
+}
+
 /// A day as the reader's clock has it: `Dec 14, 2026` in English. Empty for a moment no
 /// calendar holds.
 pub fn day(at: LocalTime) -> String {
     at.fields()
         .map(|(date, _)| with(|figures| figures.dates.format(&date).to_string()))
+        .unwrap_or_default()
+}
+
+/// A moment to the second as the reader's clock has it, as `{ dateStyle: "medium", timeStyle:
+/// "medium" }` writes it: `Dec 14, 2026, 3:05:09 PM` in English. Empty for a moment no calendar
+/// holds.
+pub fn instant(at: LocalTime) -> String {
+    at.fields()
+        .map(|(date, time)| {
+            with(|figures| {
+                figures
+                    .instants
+                    .format(&icu_time::DateTime { date, time })
+                    .to_string()
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// A day of the year as the reader's clock has it: `Dec 14` in English. Empty for a moment no
+/// calendar holds.
+pub fn month_day(at: LocalTime) -> String {
+    at.fields()
+        .map(|(date, _)| with(|figures| figures.month_days.format(&date).to_string()))
         .unwrap_or_default()
 }
 
@@ -302,6 +392,9 @@ mod tests {
         assert_eq!(rate(2.25), "2.2");
         assert_eq!(since(0, 90_061_000), "1d 1h");
         assert_eq!(since(0, 125_000), "2m");
+        assert_eq!(ago(0, 300_000), "5 minutes ago");
+        assert_eq!(ago(0, 90_000_000), "yesterday");
+        assert_eq!(ago(0, 0), "now");
         // 2026-12-14T00:00:00Z
         let at = 1_797_206_400_000;
         assert_eq!(utc_month_day(at), "Dec 14");
