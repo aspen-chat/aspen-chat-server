@@ -43,21 +43,18 @@ interface FallbackFamilies {
   serifVariable: readonly string[];
   /** The regional CJK faces, by id after `noto-sans-`, in the order a page of no CJK language uses. */
   han: readonly string[];
+  /**
+   * For each regional face, the languages whose readers expect it first, as `:lang()` arguments.
+   * Where several match, the last face in `han`'s order wins, so a Hong Kong page that names its
+   * script too still finds its own after Traditional.
+   */
+  hanLanguages: Record<string, readonly string[]>;
   /** Slices of a family that the faces before it already draw, or that are not its script. */
   sharedSubsets: readonly string[];
 }
 
-type Han = "sc" | "tc" | "hk" | "jp" | "kr";
-
-/** The languages whose readers expect one regional face first, as `:lang()` arguments. */
-const HAN_LANGUAGES: Record<Han, readonly string[]> = {
-  sc: ["zh-Hans", "zh-CN", "zh-SG"],
-  tc: ["zh-Hant", "zh-TW"],
-  // After Traditional, so a Hong Kong page that names its script too still finds its own.
-  hk: ["zh-HK", "zh-MO", "zh-Hant-HK", "zh-Hant-MO"],
-  jp: ["ja"],
-  kr: ["ko"],
-};
+const HAN_IDS = ["sc", "tc", "hk", "jp", "kr"] as const;
+type Han = (typeof HAN_IDS)[number];
 
 const here = dirname(fileURLToPath(import.meta.url));
 const families = JSON.parse(
@@ -65,17 +62,26 @@ const families = JSON.parse(
 ) as FallbackFamilies;
 
 function isHan(id: string): id is Han {
-  return Object.hasOwn(HAN_LANGUAGES, id);
+  return (HAN_IDS as readonly string[]).includes(id);
 }
+
+if (
+  Object.keys(families.hanLanguages).length !== HAN_IDS.length ||
+  !Object.keys(families.hanLanguages).every(isHan)
+) {
+  throw new Error("fallbackFonts.json: hanLanguages names every regional face, and nothing else");
+}
+/** The languages whose readers expect one regional face first, as `:lang()` arguments. */
+const HAN_LANGUAGES = families.hanLanguages as Record<Han, readonly string[]>;
 
 const HAN: readonly Han[] = families.han.map((id) => {
   if (!isHan(id)) {
-    throw new Error(`fallbackFonts.json: ${id} is not a regional face HAN_LANGUAGES names`);
+    throw new Error(`fallbackFonts.json: ${id} is not a regional face`);
   }
   return id;
 });
-if (new Set(HAN).size !== HAN.length || HAN.length !== Object.keys(HAN_LANGUAGES).length) {
-  throw new Error("fallbackFonts.json: every regional face HAN_LANGUAGES names is in han, once");
+if (new Set(HAN).size !== HAN.length || HAN.length !== HAN_IDS.length) {
+  throw new Error("fallbackFonts.json: every regional face is in han, once");
 }
 
 const SHARED_SUBSETS = new Set(families.sharedSubsets);

@@ -806,7 +806,10 @@ dependencies = [
  "futures",
  "gpui-kit",
  "gpui_renderer_wgpu",
+ "harfbuzz_rs_now",
  "hound",
+ "icu_properties",
+ "icu_segmenter",
  "image",
  "indexmap",
  "log",
@@ -818,6 +821,7 @@ dependencies = [
  "strum",
  "sys-locale",
  "ttf-parser",
+ "unicode-bidi",
  "url",
  "uuid",
  "voice_client",
@@ -2014,8 +2018,6 @@ dependencies = [
 [[package]]
 name = "cosmic-text"
 version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73"
 dependencies = [
  "bitflags 2.13.2",
  "fontdb 0.23.0",
@@ -3296,6 +3298,7 @@ dependencies = [
  "gpui_sum_tree",
  "gpui_util",
  "heapless",
+ "icu_properties",
  "icu_segmenter",
  "image",
  "inventory",
@@ -3330,6 +3333,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tiny-skia-path",
  "ttf-parser",
+ "unicode-bidi",
  "unicode-segmentation",
  "url",
  "usvg",
@@ -3343,8 +3347,6 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c7a05a747520b5773fdb405b8b22aec17148831864905274dae850125d58783"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -4301,10 +4303,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "harfbuzz_rs_now"
+version = "2.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7c409e4222b628232c6190ba76ad2baabfd011cd77c6b3bf8d8f8adb96cbcb7"
+dependencies = [
+ "bitflags 2.13.2",
+ "cc",
+ "pkg-config",
+]
+
+[[package]]
 name = "harfrust"
 version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9da2e5ae821f6e96664977bf974d6d6a2d6682f9ccee23e62ec1d134246845f9"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -4873,6 +4884,7 @@ dependencies = [
  "icu_properties_data",
  "icu_provider",
  "serde",
+ "unicode-bidi",
  "zerotrie",
  "zerovec",
 ]
@@ -4906,6 +4918,7 @@ version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61b195dc605f81aa181bec9b3bd14e26cc71b903e4644f6af578ca9772c7a710"
 dependencies = [
+ "core_maths",
  "icu_collections",
  "icu_locale_fallback",
  "icu_provider",

@@ -22,6 +22,13 @@ resolver = "2"
 # The client's workspace builds it through `[patch.crates-io]` without making it a member.
 [workspace]
 
+# Aspen fork: its tests run on the text system the client builds: gpui's line layout, whose glyph
+# metrics this fills, and cosmic-text's shaping, which chooses faces by `cosmic_text::face_draws`.
+[patch.crates-io]
+cosmic-text = { path = "../cosmic-text" }
+gpui = { path = "../gpui" }
+harfrust = { path = "../harfrust" }
+
 [features]
 bench-support = [
     "gpui/bench-support",

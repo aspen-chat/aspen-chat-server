@@ -7,6 +7,7 @@
 use crate::custom_emoji::{self, EmojiText, Glyph, MakeKey};
 use crate::fonts::{self, CODE_FAMILY, TEXT_FAMILY};
 use crate::message_text::{self, MessageText};
+use crate::selectable::SelectableLine;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{reads_right_to_left, tr};
 use aspen_client_core::identity::shown_name;
@@ -404,7 +405,8 @@ impl Drawer<'_, '_> {
             glyphs,
         } = line;
         let right_to_left = reads_right_to_left(&written);
-        let styled = StyledText::new(written).with_runs(runs);
+        let written = SharedString::from(written);
+        let styled = StyledText::new(written.clone()).with_runs(runs);
         let layout = styled.layout().clone();
         let (ranges, actions): (Vec<_>, Vec<_>) = clicks.into_iter().unzip();
         let on_click = drawing.on_click.clone();
@@ -432,8 +434,18 @@ impl Drawer<'_, '_> {
                 Some(Tooltip::new(tip.clone()).build(window, cx))
             })
         };
+        let selectable = |text: AnyElement| {
+            SelectableLine::new(
+                ElementId::NamedInteger("selectable-text".into(), index as u64),
+                written.clone(),
+                layout.clone(),
+                text,
+            )
+        };
         if glyphs.is_empty() && keys.is_empty() {
-            return line.child(interactive).into_any_element();
+            return line
+                .child(selectable(interactive.into_any_element()))
+                .into_any_element();
         }
         let drawn = glyphs
             .into_iter()
@@ -443,16 +455,17 @@ impl Drawer<'_, '_> {
             })
             .map(|(room, glyph)| (room, glyph.draw(self.cx)))
             .collect();
-        line.child(
+        line.child(selectable(
             EmojiText::new(
                 ElementId::NamedInteger("emoji-text".into(), index as u64),
-                layout,
+                layout.clone(),
                 interactive,
                 drawn,
                 spoken,
             )
-            .with_keys(keys),
-        )
+            .with_keys(keys)
+            .into_any_element(),
+        ))
         .into_any_element()
     }
 

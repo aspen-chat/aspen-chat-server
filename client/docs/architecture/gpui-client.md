@@ -69,13 +69,16 @@ the other's files or both run the same vectors.
   names) where the TypeScript client takes Fontsource's slices. `aspen_gpui`'s
   `fonts::tests::the_faces_are_the_release_the_typescript_client_bundles` reads the Fontsource
   packages `pnpm install` lays out and fails when the two are different releases. What they lack
-  falls back to Noto Sans and then Noto Color Emoji (`fonts::FALLBACK_FAMILIES`), the head of the
-  TypeScript client's stacks, set beneath every text style of the window (`fonts::fall_back`) so
-  that it reaches the dialogs and popovers gpui-kit draws beside the app's view, and named in the
-  runs of a message's text (`fonts::face`), which carry their own font. Left to the platform's own
-  fallback, Linux draws an emoji in the first face covering it, DejaVu Sans's black outlines among
-  them. The faces are the system's: the client does not yet bundle the TypeScript client's Noto
-  Color Emoji slices.
+  falls back to Noto Sans, Noto Color Emoji (`fonts::FALLBACK_FAMILIES`), and the five regional CJK
+  faces, the regional face of the language shown first as the TypeScript client's `--font-han` puts
+  it (`fonts::han_order`, read from `packages/app/fallbackFonts.json`), set beneath every text style
+  of the window (`fonts::fall_back`) so that it reaches the dialogs and popovers gpui-kit draws
+  beside the app's view, and named in the runs of a message's text (`fonts::face`), which carry
+  their own font. The window's is set as the root is drawn, so it follows a change of language. Left
+  to the platform's own fallback, Linux draws an emoji in the first face covering it, DejaVu Sans's
+  black outlines among them, and a Han character in the regional face of the machine's language. The
+  faces are the system's: the client does not yet bundle the TypeScript client's Noto Color Emoji
+  slices.
 - **The icons.** Phosphor's (MIT), the ones the TypeScript client imports, in all six weights, from
   the phosphor-icons/core commit its installed `@phosphor-icons/react` was built from
   (`client/gpui/icons`, fetched by `icons/icons.py`, which refuses any SVG that is not what the
@@ -127,6 +130,62 @@ the other's files or both run the same vectors.
   | `spec/permission_vectors.json`                  | `core/src/community_settings.rs`                    | `packages/protocol/test/permissions.test.ts`                                                          |
   | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                           | `packages/app/src/theme/nameColors.test.ts`                                                           |
   | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                            | `packages/app/src/features/messages/callLength.test.ts`                                               |
+
+## Text
+
+Text in every script is held right by machine, since no one reviewing the client reads them all.
+`spec/text/corpus.json` is the text Aspen promises to draw right: each script and text feature a
+message may hold, in real words, each case naming the checks it takes beyond those every case does
+(`han-by-language`, `caret`, `wrap`).
+
+- **The text checks** (`app/tests/text`, run by `cargo test`) lay each case out as a message's text
+  is, in Aspen's faces and the fallback chain `fonts` names, then the system's faces, and compare it
+  with references that share none of its code:
+  - its glyphs with HarfBuzz's shaping of the same face (`harfbuzz_rs_now`), each item in the script
+    UAX #24 resolves it to, so a number after Hebrew is shaped as Hebrew;
+  - no character a face on the machine draws is drawn as `.notdef`, and every mark sits on its base;
+  - the visual order with UAX #9 (`unicode-bidi` over ICU4X's classes), and each wrapped row's
+    breaks with UAX #14 and ICU4X's dictionaries for Thai, Lao, Khmer, and Myanmar;
+  - carets stop at every grapheme boundary and nowhere else (UAX #29), move under the arrow keys as
+    Chromium's do (`spec/text/caret_vectors.json`, written by
+    `client/gpui/scripts/caret_vectors.mjs` from Chromium's own caret), and a press lands between
+    graphemes;
+  - a selection's boxes cover exactly the selected clusters' extent, several in bidirectional text,
+    and selecting never changes shaping;
+  - each Han character is drawn in the regional CJK face its reader's language calls for
+    (`han_follows_the_readers_language`, below).
+
+  Each check gathers every failure before failing. What a check finds that is left is in `known.rs`
+  with its reason, and the check fails when a listed case starts to pass. Left there: marks a face
+  has no anchor for (Inclusive Sans on q and x; DejaVu Sans on Hebrew), and Khmer, Myanmar, Chakma,
+  and Tai Tham conjuncts, which Chromium's caret splits and UAX #29 keeps whole.
+
+- **The pixel comparison** (`client/gpui/scripts/text_pixels.mjs`, with
+  `app/examples/text_pixels.rs`) draws every case in Chromium and in GPUI's offscreen renderer,
+  plain and with a third of it selected (Chromium's `::selection` in GPUI's selection colour), in
+  exactly the faces GPUI drew it in and with the TypeScript client's `.message-body` wrapping. Each
+  pair is scored by how much of its blurred ink the two do not share, at the best whole-line shift
+  within a point (Blink rounds a face's ascent and descent to whole pixels); the threshold, 0.15,
+  and how it was set are in the example. It catches what a reader sees at a glance: a wrong face,
+  glyph, presentation, baseline, line break, or selection. Where glyphs sit to the hundredth of a
+  pixel is the HarfBuzz check's. The one difference left, listed with its reason, is Chromium's: it
+  breaks no line after a slash before a letter, where UAX #14 allows one. It runs on a machine with
+  a GPU, not in CI (see `docs/development/ci.md`);
+  `node client/gpui/scripts/text_pixels.mjs <directory>` writes both pictures of every case there,
+  and a difference picture of each pair over the threshold.
+
+- **Selecting.** A message's text is selectable: each line is a `selectable::SelectableLine`, which
+  takes part in the window's text selection (gpui-base's `TextSelection`), draws the selection as a
+  box per run of selected clusters (`TextLayout::selection_bounds`), and copies the logical text
+  between a drag's two carets. The message box (gpui-base's input, forked) draws its selection the
+  same way, and its arrow keys follow the paragraph's direction as Chromium's do. What a selection
+  is drawn on is `theme::selection`: the palette's soft accent, taken toward the surface until every
+  ink keeps 4.5:1 on it.
+
+- **Han by language.** One Han character is drawn differently in Simplified, Traditional, and Hong
+  Kong Chinese, Japanese, and Korean. The regional faces end the fallback chain, the one the
+  language shown calls for first (`fonts::han_order`), read from the same languages the TypeScript
+  client's `:lang()` rules are written from (`packages/app/fallbackFonts.json`, `hanLanguages`).
 
 ## The message list
 
@@ -772,17 +831,21 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
 
 ## Forks
 
-Five crates are built from copies under `client/gpui/forks/`. Four are put in place of the published
-ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input counts as the
-pointer's, a base text style for the window, a scale of the text within part of it, and what the
-message list needs to hold the view still; `gpui_renderer_wgpu`, whose text system draws a variable
-font at the weight asked for and paints COLRv1 colour glyphs; `markdown` (markdown-rs), which reads
-`*` and `_` written against each other as micromark does; and `accesskit_android`, which sends
-Android no accessibility event while accessibility is off. The fourth, `gpui_platform_android`, is
-GPUI's Android platform, which `aspen-android` names by path (see Android). Each changes as little
-as it can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its
-own directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
-dropped.
+Eight crates are built from copies under `client/gpui/forks/`. Seven are put in place of the
+published ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input
+counts as the pointer's, a base text style for the window, a scale of the text within part of it,
+what the message list needs to hold the view still, and lines laid out from their clusters in
+reading order (see Text); `gpui_renderer_wgpu`, whose text system draws a variable font at the
+weight asked for, paints COLRv1 colour glyphs, chooses a face by the whole grapheme and its
+presentation, and places a line's baseline by the font asked for; `cosmic-text`, which shapes a line
+whole and each grapheme in the face that draws it; `harfrust`, which forms Bengali's ra-phala as
+HarfBuzz does; `gpui-base`, whose input draws and moves its selection by cluster; `markdown`
+(markdown-rs), which reads `*` and `_` written against each other as micromark does; and
+`accesskit_android`, which sends Android no accessibility event while accessibility is off. The
+eighth, `gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path
+(see Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace
+of its own, its tests run from its own directory. `forks/README.md` says what each changes, how to
+run its tests, and when it can be dropped.
 
 ## Android
 

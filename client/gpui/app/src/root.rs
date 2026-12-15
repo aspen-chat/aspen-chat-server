@@ -66,7 +66,6 @@ enum Screen {
 
 impl Root {
     pub fn new(io: Io, profile: Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        crate::fonts::fall_back(window);
         crate::language::install(profile.storage.clone(), cx);
         crate::settings::install(profile.storage.clone(), cx);
         theme::apply(Choices::stored(&*profile.storage), window.appearance(), cx);
@@ -348,6 +347,8 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Before anything beneath draws a picture, which is decoded for the window's scale.
         crate::media::Media::note_window(window, cx);
+        // The regional CJK face follows the language shown, which can change while it is open.
+        crate::fonts::fall_back(window);
         let content = match &self.screen {
             Screen::AgeChecking { .. } => div().into_any_element(),
             Screen::AgeQuestion => age_gate::question(

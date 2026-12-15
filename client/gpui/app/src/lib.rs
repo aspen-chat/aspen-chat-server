@@ -46,6 +46,7 @@ mod replies;
 mod root;
 mod saved;
 mod schedule_form;
+mod selectable;
 mod server_form;
 mod settings;
 mod sign_in;

@@ -171,6 +171,12 @@ version = "0.9.2"
 version = "=0.3.0"
 package = "gpui_http_client"
 
+# Aspen fork: ICU4X's bidi classes, which the bidi algorithm reads (`text_system/clusters.rs`).
+[dependencies.icu_properties]
+version = "2"
+features = ["compiled_data", "unicode_bidi"]
+default-features = false
+
 [dependencies.icu_segmenter]
 version = "2.3.0"
 features = ["compiled_data"]
@@ -352,6 +358,12 @@ version = "0.12"
 
 [dependencies.ttf-parser]
 version = "0.25"
+
+# Aspen fork: the bidi algorithm (UAX #9), which lays out each line and row in either direction.
+[dependencies.unicode-bidi]
+version = "0.3"
+default-features = false
+features = ["std"]
 
 [dependencies.unicode-segmentation]
 version = "1.10"
