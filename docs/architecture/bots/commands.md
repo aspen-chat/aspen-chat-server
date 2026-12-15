@@ -117,10 +117,10 @@ pattern to the server.
 
 ## Reading lists
 
-| Endpoint                           | Reads                                                                                                                                                       |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /bots/{bot}/commands`         | A bot's list                                                                                                                                                |
-| `GET /channels/{channel}/commands` | What a channel offers: the lists of the bots that can view it. The community's bots in a community channel, the DM's in a DM. A thread counts as its parent |
+| Endpoint                           | Reads                                                                                                                                                                                                                                        |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /bots/{bot}/commands`         | A bot's list                                                                                                                                                                                                                                 |
+| `GET /channels/{channel}/commands` | What a channel offers: the lists of the bots that can view it. The community's bots in a community channel, the DM's in a DM. A thread counts as its parent. The lists come in the order of their bots' ids, the order the bots were made in |
 
 ## Invoking a command
 

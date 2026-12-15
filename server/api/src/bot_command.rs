@@ -70,7 +70,8 @@ pub async fn read_bot_commands(
 }
 
 /// The commands on offer in a channel: those of each bot that can see it, in a community
-/// channel the community's and in a DM its own, a thread counting as its parent.
+/// channel the community's and in a DM its own, a thread counting as its parent, in the order
+/// of the bots' ids.
 #[utoipa::path(
     get,
     path = "/channels/{channel}/commands",

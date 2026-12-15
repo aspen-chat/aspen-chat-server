@@ -45,7 +45,8 @@ pub struct Offered<'a> {
     pub command: &'a Command,
 }
 
-/// Every bot's commands, one entry per command, in the order the deployment lists them.
+/// Every bot's commands, one entry per command, in the order the deployment lists them: by bot
+/// id, then as each bot published them.
 pub fn offered_commands(lists: &[BotCommands]) -> Vec<Offered<'_>> {
     lists
         .iter()

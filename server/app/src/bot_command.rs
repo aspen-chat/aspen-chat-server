@@ -306,7 +306,9 @@ pub struct BotCommands {
 
 /// The commands on offer in `channel` to `caller`, who must be able to view it: those of each
 /// bot that can view it too, the community's bots in a community channel and the DM's in a DM,
-/// a thread counting as its parent. Bots that advertise nothing are left out.
+/// a thread counting as its parent. Bots that advertise nothing are left out. The lists come in
+/// the order of their bots' ids, the order the bots were made in, which both clients offer the
+/// commands in.
 pub async fn for_channel(
     state: &GlobalServerContext,
     caller: UserId,
@@ -367,6 +369,7 @@ pub async fn for_channel(
     let lists: Vec<(UserId, serde_json::Value)> = bot_command_list::table
         .select((bot_command_list::bot, bot_command_list::commands))
         .filter(bot_command_list::bot.eq_any(&present))
+        .order_by(bot_command_list::bot.asc())
         .load(conn.as_mut())
         .await?;
     Ok(lists
