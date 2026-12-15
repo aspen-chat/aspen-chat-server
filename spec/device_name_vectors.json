@@ -1,0 +1,47 @@
+{
+  "description": "What a device calls itself to the one confirming a sign-in code (the TypeScript client's thisDeviceName in src/features/auth/deviceName.ts, the GPUI client's aspen_client_core::device_link): the system a user agent names, the browser it names, checked in an order that tells the Chromium family apart, and so the app named in a browser, which is the browser, or Aspen where the user agent names none. `null` where the user agent names none Aspen runs on.",
+  "cases": [
+    {
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+      "system": "Linux",
+      "browser": "Firefox"
+    },
+    {
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0",
+      "system": "Windows",
+      "browser": "Edge"
+    },
+    {
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 OPR/120.0",
+      "system": "Windows",
+      "browser": "Opera"
+    },
+    {
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+      "system": "macOS",
+      "browser": "Safari"
+    },
+    {
+      "userAgent": "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36",
+      "system": "Android",
+      "browser": "Chrome"
+    },
+    {
+      "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/140.0 Mobile/15E148 Safari/604.1",
+      "system": "iPhone",
+      "browser": "Chrome"
+    },
+    {
+      "userAgent": "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/140.0 Mobile/15E148 Safari/605.1.15",
+      "system": "iPad",
+      "browser": "Firefox"
+    },
+    {
+      "userAgent": "Mozilla/5.0 (X11; CrOS x86_64 16000.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36",
+      "system": "ChromeOS",
+      "browser": "Chrome"
+    },
+    { "userAgent": "Electron Windows NT", "system": "Windows", "browser": null },
+    { "userAgent": "something else", "system": null, "browser": null }
+  ]
+}

@@ -2,10 +2,12 @@
 //! adapter, inside a D-Bus session of its own (`support/atspi.rs`):
 //! `cargo run -p aspen_gpui --example a11y -- http://127.0.0.1:19620 <directory>`.
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
-//! (signing in, the conversation, a message's menu, a dialog, Settings), audits each by the rules
-//! in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked to be
-//! the same in every palette, scheme, and contrast, so the rules hold in each; the colours are
-//! held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
+//! (signing in, creating an account, resetting a password where the deployment sends mail, a
+//! sign-in code, the conversation, a message's menu, a dialog, Settings, Sign-in and security),
+//! audits each by the rules in `support/atspi_audit.py`, and saves its tree and a picture of it.
+//! The tree is checked to be the same in every palette, scheme, and contrast, so the rules hold
+//! in each; the colours are held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero,
+//! listing them, on any violation.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
 //! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
 //! `gi.repository.Atspi`.
@@ -31,7 +33,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::drive::{
-    Kept, answer_yes, click_label, hover_newest, linger, open, press, save, settle, type_into,
+    Kept, answer_yes, click_label, hover_newest, linger, open, press, reveal, save, settle,
+    type_into,
 };
 
 /// Why a violation the run finds is left standing: a defect of a crate this client does not
@@ -138,6 +141,53 @@ fn main() {
     });
     linger(&mut cx, window, Duration::from_secs(1));
     audit(&mut cx, &mut auditor, "sign-in", json!({}));
+    reveal(&mut cx, window, &tr::create_account());
+    click_label(&mut cx, window, &tr::create_account());
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::confirm_password_label())
+            .is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "register", json!({}));
+    reveal(&mut cx, window, &tr::sign_in_instead());
+    click_label(&mut cx, window, &tr::sign_in_instead());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::create_account()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    // Offered where the deployment sends mail.
+    let resets = cx
+        .update_window(window, |_, window, _| {
+            window
+                .try_find_by_label(&tr::email::forgot_password())
+                .is_some()
+        })
+        .unwrap();
+    if resets {
+        reveal(&mut cx, window, &tr::email::forgot_password());
+        click_label(&mut cx, window, &tr::email::forgot_password());
+        settle(&mut cx, window, |window| {
+            window.try_find_by_label(&tr::email::reset_back()).is_some()
+        });
+        audit(&mut cx, &mut auditor, "password-reset", json!({}));
+        reveal(&mut cx, window, &tr::email::reset_back());
+        click_label(&mut cx, window, &tr::email::reset_back());
+        settle(&mut cx, window, |window| {
+            window.try_find_by_label(&tr::create_account()).is_some()
+        });
+    }
+    reveal(&mut cx, window, &tr::device_link::request());
+    click_label(&mut cx, window, &tr::device_link::request());
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::device_link::code_is_secret())
+            .is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "device-link-code", json!({}));
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
     type_into(&mut cx, window, &tr::username_label(), &name);
     type_into(&mut cx, window, &tr::password_label(), support::PASSWORD);
     press(&mut cx, window, "enter");
@@ -227,6 +277,17 @@ fn main() {
     });
     linger(&mut cx, window, Duration::from_secs(1));
     audit(&mut cx, &mut auditor, "settings", json!({}));
+    reveal(&mut cx, window, &tr::security::open());
+    click_label(&mut cx, window, &tr::security::open());
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::device_link::type_instead())
+            .is_some()
+    });
+    linger(&mut cx, window, Duration::from_secs(1));
+    audit(&mut cx, &mut auditor, "security", json!({}));
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
 
     // Arrivals are read out only once the reader asks, and then never their own.
     let quiet = "Posted while arrivals are not read out";

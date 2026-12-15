@@ -2,9 +2,10 @@
 //! when the person changes it. The TypeScript client's `ServerForm`.
 
 use crate::saved::LOOPBACK_PLAIN_TEXT;
+use crate::spoken::said;
 use crate::welcome::{aspen_icon, icon_size};
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{ServerAddressError, normalize_server_url};
+use aspen_client_core::net::{ServerAddressError, host_of, normalize_server_url};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
@@ -25,6 +26,9 @@ pub struct ServerForm {
     error: Option<SharedString>,
     /// Whether there is a deployment to go back to.
     cancellable: bool,
+    /// The server a sign-in code opened as a link names, filled in for the person to continue
+    /// to themselves, having seen its address, since anyone can make a code naming any server.
+    offered: Option<String>,
     _subscription: Subscription,
 }
 
@@ -53,8 +57,19 @@ impl ServerForm {
             address,
             error: None,
             cancellable,
+            offered: None,
             _subscription: subscription,
         }
+    }
+
+    /// Fills the field with `server`, which a sign-in code names, saying so.
+    pub fn offer(&mut self, server: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.address.update(cx, |address, cx| {
+            address.set_value(server.clone(), window, cx)
+        });
+        self.error = None;
+        self.offered = Some(server);
+        cx.notify();
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -120,7 +135,22 @@ impl Render for ServerForm {
                             .text_color(cx.theme().danger)
                             .child(error)
                             .test_support()
-                    })),
+                    }))
+                    .children(
+                        self.offered
+                            .as_deref()
+                            .filter(|_| self.error.is_none())
+                            .map(|server| {
+                                said(
+                                    "offered-server",
+                                    tr::device_link::offered_server(host_of(server)),
+                                )
+                                .role(Role::Status)
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .test_support()
+                            }),
+                    ),
             )
             .child(
                 Button::new("continue")

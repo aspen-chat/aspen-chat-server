@@ -7,6 +7,8 @@ mod age;
 #[cfg(not(target_family = "wasm"))]
 pub mod call;
 #[cfg(not(target_family = "wasm"))]
+mod loopback;
+#[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]
 pub use native::Io;
@@ -15,7 +17,7 @@ pub mod native_profile;
 #[cfg(target_family = "wasm")]
 mod web;
 #[cfg(target_family = "wasm")]
-pub use web::Io;
+pub use web::{Io, user_agent};
 
 /// The most of an answer's body that is read; past it the request fails. Nothing the API answers
 /// comes near it, so only a broken or hostile server is cut off.

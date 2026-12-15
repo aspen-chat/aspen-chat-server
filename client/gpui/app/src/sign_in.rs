@@ -1,55 +1,101 @@
 use crate::failure::failure_text;
-use aspen_client_api::{SecondFactorMethod, TypedSecondFactor};
+use crate::handoff;
+use crate::icons::Icon;
+use crate::signed_out::Go;
+use crate::spoken::heading;
+use aspen_client_api::{
+    IdentityProviderPurpose, OfferedIdentityProvider, PasskeyPurpose, ProblemCode,
+    SecondFactorMethod, TypedSecondFactor,
+};
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{Client, LoginOutcome};
+use aspen_client_core::net::{Client, Error, LoginOutcome, PasskeyRequest, ProviderOutcome};
+use aspen_client_io::Io;
+use aspen_wire::IdentityProviderId;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::v_flex;
-use gpui_kit::component::{ActiveTheme, Disableable};
+use gpui_kit::component::{ActiveTheme, Disableable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-/// Told once the session is stored.
-pub struct SignedIn(pub Client);
-
-/// Signing in to a deployment with a username and password, then a second factor when the
-/// account has two-factor sign-in on. The TypeScript client's `LoginForm`.
+/// Signing in to a deployment: a username and password, then a second factor when the account
+/// has two-factor sign-in on; or a passkey; or an identity provider, which may ask for a second
+/// factor in the same way, or for a new account's name; or another device's code. Where the
+/// deployment sends email, a forgotten password is reset by a code mailed to the account's
+/// address. The TypeScript client's `LoginForm`. A session made any of these ways is stored by
+/// the client, which the signed-out screen follows.
 pub struct SignIn {
     client: Client,
+    io: Io,
     username: Entity<InputState>,
     password: Entity<InputState>,
     code: Entity<InputState>,
     step: Step,
+    /// Something done that the reader returned from, such as a password reset.
+    notice: Option<String>,
     error: Option<SharedString>,
-    pending: bool,
+    pending: Pending,
+    /// Whether the deployment sends email, so a forgotten password can be reset.
+    resets_by_email: bool,
+    /// Whether the deployment takes passkeys, and this build can hand a ceremony to the browser.
+    passkeys: bool,
+    providers: Vec<OfferedIdentityProvider>,
     task: Option<Task<()>>,
+    _reading: [Task<()>; 2],
     _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Clone, PartialEq)]
+enum Pending {
+    Nothing,
+    Password,
+    /// Waiting for the browser a passkey ceremony was handed to.
+    Passkey,
+    /// Waiting for the browser an identity provider was opened in.
+    Provider(IdentityProviderId),
 }
 
 enum Step {
     Password,
-    /// The password was right; the account signs in with a second factor too.
+    /// The password, or the identity provider, was right; the account signs in with a second
+    /// factor too.
     SecondFactor {
-        client: Client,
         ticket: String,
         methods: Vec<SecondFactorMethod>,
         method: TypedSecondFactor,
     },
 }
 
-impl EventEmitter<SignedIn> for SignIn {}
+/// How a step of signing in ended.
+enum Ended {
+    /// Signed in, or backed out of: the client holds the session, if any.
+    Settled,
+    SecondFactor {
+        ticket: String,
+        methods: Vec<SecondFactorMethod>,
+    },
+    AccountRequired(Go),
+}
+
+impl EventEmitter<Go> for SignIn {}
 
 impl SignIn {
-    pub fn new(client: Client, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        client: Client,
+        io: Io,
+        notice: Option<String>,
+        error: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let username = cx.new(|cx| InputState::new(window, cx));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let code = cx.new(|cx| InputState::new(window, cx));
         let _subscriptions = [&username, &password, &code]
             .into_iter()
             .map(|input| {
-                cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
+                cx.subscribe_in(input, window, |this, _, event: &InputEvent, _, cx| {
                     match event {
-                        InputEvent::PressEnter { .. } => this.submit(window, cx),
+                        InputEvent::PressEnter { .. } => this.submit(cx),
                         // What was refused is being corrected: the refusal no longer applies.
                         InputEvent::Change => {
                             if this.error.take().is_some() {
@@ -62,85 +108,180 @@ impl SignIn {
             })
             .collect();
         username.update(cx, |username, cx| username.focus(window, cx));
+        let (profile, methods) = (client.clone(), client.clone());
+        let offers_handoff = handoff::loopback(&io).is_some();
+        // Read apart, so the form offers resetting by email without waiting for a device
+        // credential, which the ways to sign in may need first.
+        let reading = [
+            cx.spawn(async move |this, cx| {
+                let Ok(profile) = profile.deployment_profile().await else {
+                    return;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    this.resets_by_email = profile.email.is_some_and(|email| email.available);
+                    cx.notify();
+                });
+            }),
+            cx.spawn(async move |this, cx| {
+                let methods = match methods.auth_methods().await {
+                    Ok(methods) => methods,
+                    Err(error) => return log::warn!("reading the ways to sign in failed: {error}"),
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if offers_handoff {
+                        this.passkeys = methods.passkeys.is_some();
+                        this.providers = methods.identity_providers;
+                    }
+                    cx.notify();
+                });
+            }),
+        ];
         SignIn {
             client,
+            io,
             username,
             password,
             code,
             step: Step::Password,
-            error: None,
-            pending: false,
+            notice,
+            error: error.map(Into::into),
+            pending: Pending::Nothing,
+            resets_by_email: false,
+            passkeys: false,
+            providers: Vec::new(),
             task: None,
+            _reading: reading,
             _subscriptions,
         }
     }
 
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pending {
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        if self.pending != Pending::Nothing {
             return;
         }
+        let client = self.client.clone();
         match &self.step {
-            Step::Password => self.sign_in(cx),
-            Step::SecondFactor {
-                client,
-                ticket,
-                method,
-                ..
-            } => {
-                let client = client.clone();
+            Step::Password => {
+                let username = self.username.read(cx).value().to_string();
+                let password = self.password.read(cx).value().to_string();
+                self.run(Pending::Password, cx, async move {
+                    Ok(match client.login(&username, &password).await? {
+                        LoginOutcome::SignedIn(_) => Ended::Settled,
+                        LoginOutcome::SecondFactorRequired { ticket, methods } => {
+                            Ended::SecondFactor { ticket, methods }
+                        }
+                    })
+                });
+            }
+            Step::SecondFactor { ticket, method, .. } => {
                 let ticket = ticket.clone();
                 let method = *method;
                 let code = self.code.read(cx).value().to_string();
-                self.run(cx, async move {
-                    let signed_in = client.complete_second_factor(&ticket, method, &code).await;
-                    (client, signed_in.map(LoginOutcome::SignedIn))
+                self.run(Pending::Password, cx, async move {
+                    client
+                        .complete_second_factor(&ticket, method, &code)
+                        .await?;
+                    Ok(Ended::Settled)
                 });
             }
         }
-        let _ = window;
     }
 
-    fn sign_in(&mut self, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        let username = self.username.read(cx).value().to_string();
-        let password = self.password.read(cx).value().to_string();
-        self.run(cx, async move {
-            let outcome = client.login(&username, &password).await;
-            (client, outcome)
+    /// Signs in with a passkey in the system browser, or finishes a second factor with one.
+    fn passkey(&mut self, cx: &mut Context<Self>) {
+        if self.pending != Pending::Nothing {
+            return;
+        }
+        let ticket = match &self.step {
+            Step::Password => None,
+            Step::SecondFactor { ticket, .. } => Some(ticket.clone()),
+        };
+        let (client, io, open) = (self.client.clone(), self.io.clone(), handoff::browser(cx));
+        self.run(Pending::Passkey, cx, async move {
+            let Some(loopback) = handoff::loopback(&io) else {
+                return Ok(Ended::Settled);
+            };
+            let request = PasskeyRequest {
+                purpose: PasskeyPurpose::SignIn,
+                name: None,
+                ticket,
+            };
+            client.run_passkey_handoff(request, loopback, open).await?;
+            Ok(Ended::Settled)
+        });
+    }
+
+    fn provider(&mut self, provider: IdentityProviderId, cx: &mut Context<Self>) {
+        if self.pending != Pending::Nothing {
+            return;
+        }
+        let (client, io, open) = (self.client.clone(), self.io.clone(), handoff::browser(cx));
+        self.run(Pending::Provider(provider), cx, async move {
+            let Some(loopback) = handoff::loopback(&io) else {
+                return Ok(Ended::Settled);
+            };
+            let outcome = client
+                .run_provider_handoff(provider, IdentityProviderPurpose::SignIn, loopback, open)
+                .await?;
+            Ok(match outcome {
+                Some(ProviderOutcome::SecondFactorRequired { ticket, methods }) => {
+                    Ended::SecondFactor { ticket, methods }
+                }
+                Some(ProviderOutcome::AccountRequired { offer, account }) => {
+                    Ended::AccountRequired(Go::ProviderAccount { offer, account })
+                }
+                // A sign-in's flow ends in one of those, or signed in; the others answer a link
+                // or a verification, which this screen never starts.
+                Some(
+                    ProviderOutcome::SignedIn
+                    | ProviderOutcome::Linked(_)
+                    | ProviderOutcome::Reauthenticated,
+                )
+                | None => Ended::Settled,
+            })
         });
     }
 
     /// Runs a step of signing in, and moves on by how it ended.
     fn run(
         &mut self,
+        pending: Pending,
         cx: &mut Context<Self>,
-        step: impl Future<Output = (Client, Result<LoginOutcome, aspen_client_core::net::Error>)>
-        + 'static,
+        step: impl Future<Output = Result<Ended, Error>> + 'static,
     ) {
-        self.pending = true;
+        self.pending = pending;
         self.error = None;
+        self.notice = None;
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let (client, outcome) = step.await;
+            let ended = step.await;
             let _ = this.update(cx, |this, cx| {
-                this.pending = false;
-                match outcome {
-                    Ok(LoginOutcome::SignedIn(_)) => cx.emit(SignedIn(client)),
-                    Ok(LoginOutcome::SecondFactorRequired { ticket, methods }) => {
+                this.pending = Pending::Nothing;
+                match ended {
+                    Ok(Ended::Settled) => {}
+                    Ok(Ended::SecondFactor { ticket, methods }) => {
                         let method = if methods.contains(&SecondFactorMethod::Totp) {
                             TypedSecondFactor::Totp
                         } else {
                             TypedSecondFactor::RecoveryCode
                         };
                         this.step = Step::SecondFactor {
-                            client,
                             ticket,
                             methods,
                             method,
                         };
                     }
+                    Ok(Ended::AccountRequired(go)) => cx.emit(go),
+                    // The ticket expired or was used: the password has to be given again.
+                    Err(error)
+                        if error.is(ProblemCode::InvalidToken)
+                            && matches!(this.step, Step::SecondFactor { .. }) =>
+                    {
+                        this.step = Step::Password;
+                        this.error = Some(failure_text(&error, this.client.base_url()).into());
+                    }
                     Err(error) => {
-                        this.error = Some(failure_text(&error, client.base_url()).into());
+                        this.error = Some(failure_text(&error, this.client.base_url()).into());
                     }
                 }
                 cx.notify();
@@ -152,7 +293,7 @@ impl SignIn {
         self.step = Step::Password;
         self.error = None;
         self.task = None;
-        self.pending = false;
+        self.pending = Pending::Nothing;
         cx.notify();
     }
 
@@ -169,6 +310,202 @@ impl SignIn {
             cx.notify();
         }
     }
+
+    fn password_step(&self, cx: &mut Context<Self>) -> Div {
+        let busy = self.pending != Pending::Nothing;
+        v_flex()
+            .gap_4()
+            .child(title("login-heading", tr::login_heading()))
+            .child(field(tr::username_label(), &self.username))
+            .child(field(tr::password_label(), &self.password))
+            .children(
+                self.notice
+                    .clone()
+                    .filter(|_| self.error.is_none())
+                    .map(|notice| {
+                        div()
+                            .id("sign-in-notice")
+                            .role(Role::Status)
+                            .aria_label(notice.clone())
+                            .rounded_md()
+                            .bg(cx.theme().accent)
+                            .px_3()
+                            .py_2()
+                            .text_sm()
+                            .child(notice)
+                            .test_support()
+                    }),
+            )
+            .children(self.error_line(cx))
+            .child(
+                Button::new("sign-in")
+                    .primary()
+                    .label(if self.pending == Pending::Password {
+                        tr::signing_in()
+                    } else {
+                        tr::sign_in()
+                    })
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
+            )
+            .when(self.resets_by_email, |step| {
+                step.child(
+                    h_flex().child(
+                        Button::new("forgot-password")
+                            .link()
+                            .label(tr::email::forgot_password())
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Go::ResetPassword))),
+                    ),
+                )
+            })
+            .child(divider(cx))
+            .when(self.passkeys, |step| {
+                step.child(
+                    Button::new("sign-in-passkey")
+                        .outline()
+                        .icon(Icon::Key)
+                        .label(if self.pending == Pending::Passkey {
+                            tr::passkey_waiting_browser()
+                        } else {
+                            tr::sign_in_with_passkey()
+                        })
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.passkey(cx))),
+                )
+            })
+            .children(self.providers.iter().enumerate().map(|(at, provider)| {
+                let id = provider.id;
+                let waiting = self.pending == Pending::Provider(id);
+                Button::new(("sign-in-provider", at))
+                    .outline()
+                    .icon(Icon::SignIn)
+                    .label(if waiting {
+                        tr::passkey_waiting_browser()
+                    } else {
+                        tr::identity_providers::continue_with(&provider.name)
+                    })
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| this.provider(id, cx)))
+            }))
+            .child(crate::device_link::other_device_buttons(
+                &self.client,
+                &self.io,
+            ))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .text_sm()
+                    .child(
+                        div()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(tr::no_account_yet()),
+                    )
+                    .child(
+                        Button::new("create-account")
+                            .link()
+                            .label(tr::create_account())
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Go::Register))),
+                    ),
+            )
+    }
+
+    fn second_factor_step(
+        &self,
+        methods: &[SecondFactorMethod],
+        method: TypedSecondFactor,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let busy = self.pending != Pending::Nothing;
+        let (prompt, label, other) = match method {
+            // Never held: this client chooses the method, from those it knows.
+            TypedSecondFactor::Totp | TypedSecondFactor::Unrecognized => (
+                tr::two_factor::totp_prompt(),
+                tr::two_factor::totp_label(),
+                tr::two_factor::use_recovery_code(),
+            ),
+            TypedSecondFactor::RecoveryCode => (
+                tr::two_factor::recovery_prompt(),
+                tr::two_factor::recovery_label(),
+                tr::two_factor::use_authenticator(),
+            ),
+        };
+        let typed = methods.contains(&SecondFactorMethod::Totp)
+            || methods.contains(&SecondFactorMethod::RecoveryCode);
+        let can_switch = methods.contains(&SecondFactorMethod::Totp)
+            && methods.contains(&SecondFactorMethod::RecoveryCode);
+        let passkey =
+            methods.contains(&SecondFactorMethod::Passkey) && handoff::loopback(&self.io).is_some();
+        v_flex()
+            .gap_4()
+            .child(title("two-factor-heading", tr::two_factor::heading()))
+            .when(typed, |step| {
+                step.child(div().child(prompt))
+                    .child(field(label, &self.code))
+            })
+            .children(self.error_line(cx))
+            .when(typed, |step| {
+                step.child(
+                    Button::new("verify")
+                        .primary()
+                        .label(if self.pending == Pending::Password {
+                            tr::two_factor::verifying()
+                        } else {
+                            tr::two_factor::verify()
+                        })
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
+                )
+            })
+            .when(passkey, |step| {
+                step.child(
+                    Button::new("verify-passkey")
+                        .outline()
+                        .icon(Icon::Key)
+                        .label(if self.pending == Pending::Passkey {
+                            tr::passkey_waiting_browser()
+                        } else {
+                            tr::two_factor::use_passkey()
+                        })
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.passkey(cx))),
+                )
+            })
+            .children(can_switch.then(|| {
+                h_flex().child(
+                    Button::new("switch-method")
+                        .link()
+                        .label(other)
+                        .on_click(cx.listener(|this, _, _, cx| this.switch_method(cx))),
+                )
+            }))
+            .child(
+                h_flex().child(
+                    Button::new("start-over")
+                        .link()
+                        .label(tr::two_factor::start_over())
+                        .on_click(cx.listener(|this, _, _, cx| this.start_over(cx))),
+                ),
+            )
+    }
+
+    fn error_line(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        self.error.clone().map(|error| {
+            div()
+                .id("sign-in-error")
+                .role(Role::Alert)
+                .aria_label(error.clone())
+                .text_sm()
+                .text_color(cx.theme().danger)
+                .child(error)
+                .test_support()
+        })
+    }
+}
+
+/// A signed-out form's title.
+pub(crate) fn title(id: &'static str, text: String) -> impl IntoElement {
+    heading(id, 1, text).text_2xl().test_support()
 }
 
 fn field(label: String, input: &Entity<InputState>) -> impl IntoElement {
@@ -178,95 +515,29 @@ fn field(label: String, input: &Entity<InputState>) -> impl IntoElement {
         .child(Input::new(input).aria_label(label))
 }
 
+/// The rule between the password and the other ways in, which says "or" to the eye alone.
+fn divider(cx: &App) -> Div {
+    let line = || div().h(px(1.)).flex_1().bg(cx.theme().border);
+    h_flex()
+        .gap_3()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(line())
+        .child(tr::or_divider())
+        .child(line())
+}
+
 impl Render for SignIn {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let form = match &self.step {
-            Step::Password => v_flex()
-                .gap_4()
-                .child(
-                    div()
-                        .id("login-heading")
-                        .role(Role::Heading)
-                        .aria_level(1)
-                        .aria_label(tr::login_heading())
-                        .text_2xl()
-                        .child(tr::login_heading()),
-                )
-                .child(field(tr::username_label(), &self.username))
-                .child(field(tr::password_label(), &self.password))
-                .child(
-                    Button::new("sign-in")
-                        .primary()
-                        .label(if self.pending {
-                            tr::signing_in()
-                        } else {
-                            tr::sign_in()
-                        })
-                        .disabled(self.pending)
-                        .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
-                ),
+            Step::Password => self.password_step(cx),
             Step::SecondFactor {
                 methods, method, ..
             } => {
-                let (prompt, label, other) = match method {
-                    // Never held: this client chooses the method, from those it knows.
-                    TypedSecondFactor::Totp | TypedSecondFactor::Unrecognized => (
-                        tr::two_factor::totp_prompt(),
-                        tr::two_factor::totp_label(),
-                        tr::two_factor::use_recovery_code(),
-                    ),
-                    TypedSecondFactor::RecoveryCode => (
-                        tr::two_factor::recovery_prompt(),
-                        tr::two_factor::recovery_label(),
-                        tr::two_factor::use_authenticator(),
-                    ),
-                };
-                let can_switch = methods.contains(&SecondFactorMethod::Totp)
-                    && methods.contains(&SecondFactorMethod::RecoveryCode);
-                v_flex()
-                    .gap_4()
-                    .child(div().text_2xl().child(tr::two_factor::heading()))
-                    .child(div().child(prompt))
-                    .child(field(label, &self.code))
-                    .child(
-                        Button::new("verify")
-                            .primary()
-                            .label(if self.pending {
-                                tr::two_factor::verifying()
-                            } else {
-                                tr::two_factor::verify()
-                            })
-                            .disabled(self.pending)
-                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
-                    )
-                    .children(can_switch.then(|| {
-                        Button::new("switch-method")
-                            .link()
-                            .label(other)
-                            .on_click(cx.listener(|this, _, _, cx| this.switch_method(cx)))
-                    }))
-                    .child(
-                        Button::new("start-over")
-                            .link()
-                            .label(tr::two_factor::start_over())
-                            .on_click(cx.listener(|this, _, _, cx| this.start_over(cx))),
-                    )
+                let (methods, method) = (methods.clone(), *method);
+                self.second_factor_step(&methods, method, cx)
             }
         };
-        v_flex()
-            .w_full()
-            .max_w(rems(24.))
-            .gap_4()
-            .child(form)
-            .children(self.error.clone().map(|error| {
-                div()
-                    .id("sign-in-error")
-                    .role(Role::Alert)
-                    .aria_label(error.clone())
-                    .text_sm()
-                    .text_color(cx.theme().danger)
-                    .child(error)
-                    .test_support()
-            }))
+        v_flex().w_full().max_w(rems(24.)).gap_4().child(form)
     }
 }

@@ -176,6 +176,51 @@ pub fn click_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: 
     .unwrap();
 }
 
+/// Scrolls by the wheel until the element labelled `label` lies inside the innermost scroll view
+/// holding it, or inside the window where none is observed, as a person would before clicking
+/// it: the signed-out screens and the dialogs run past a short window.
+pub fn reveal(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    for _ in 0..80 {
+        let step = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let target = window.find_all_by_label(label).into_iter().next()?;
+                let shown = Bounds::new(point(px(0.), px(0.)), window.viewport_size());
+                let inside = window
+                    .find_all_by_role(Role::ScrollView)
+                    .into_iter()
+                    .filter(|view| target.path().starts_with(view.path()))
+                    .max_by_key(|view| view.path().len())
+                    .map_or(shown, |view| view.bounds().intersect(&shown));
+                let at = target.bounds().center();
+                let step = if at.y > inside.bottom() - px(16.) {
+                    -120.
+                } else if at.y < inside.top() + px(16.) {
+                    120.
+                } else {
+                    return None;
+                };
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: inside.center(),
+                        delta: ScrollDelta::Pixels(point(px(0.), px(step))),
+                        modifiers: Modifiers::default(),
+                        touch_phase: TouchPhase::Moved,
+                        source: ScrollSource::Pointer,
+                    }),
+                    cx,
+                );
+                Some(())
+            })
+            .unwrap();
+        if step.is_none() {
+            return;
+        }
+        cx.run_until_parked();
+    }
+    panic!("{label} never scrolled into view");
+}
+
 /// The one element labelled `label` whose role is `role`, where another element shares the name:
 /// a category's heading and the button inside it that folds the category are both named by it.
 pub fn find_with_role(window: &Window, label: &str, role: Role) -> ElementSnapshot {

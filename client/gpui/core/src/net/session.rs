@@ -26,6 +26,26 @@ pub struct Session {
 }
 
 impl Session {
+    /// The session a sign-in issued. Whether the account's address still needs verifying is not
+    /// in what a sign-in answers: the first request it refuses says so
+    /// ([`super::Client::notice_verification_required`]).
+    pub fn issued(
+        user_id: UserId,
+        refresh_token: String,
+        session_token: String,
+        session_token_expires: chrono::DateTime<chrono::Utc>,
+        two_factor_enrollment_required: bool,
+    ) -> Session {
+        Session {
+            user_id,
+            refresh_token,
+            session_token,
+            session_token_expires: session_token_expires.to_rfc3339(),
+            two_factor_enrollment_required,
+            email_verification_required: false,
+        }
+    }
+
     /// Whether the session token expires within `within_ms` of `now_ms`, both by the
     /// deployment's clock. A time that cannot be read is taken as expired.
     pub fn expires_soon(&self, within_ms: i64, now_ms: i64) -> bool {

@@ -47,13 +47,16 @@ the other's files or both run the same vectors.
   does not know in its stride. So this client builds `aspen_wire` with `unknown_values` (in the
   workspace's dependency on it), which the server never enables: each enum marked `#[open]` reads
   such a value as `Unrecognized` rather than failing the record or event, and `api`'s build script
-  gives every enum typify writes for a string schema the same variant. Every match on one names
-  `Unrecognized` with the answer the TypeScript client gives a value it lacks (a message kind allows
-  nothing, a channel type takes the other mark, a notification level tells of nothing).
-  `Unrecognized` is never written back, never offered (it is in no `VariantArray`), and has no
-  `Display`, so it cannot be shown by a wire name it lacks. The permission enums keep the value's
-  name instead (`Unrecognized(UnrecognizedName)`, up to `UNRECOGNIZED_NAME_CAPACITY` bytes), since a
-  role's permissions and an override's allow and deny are replaced whole on save:
+  gives every enum typify writes for a string schema the same variant, except the one-valued field
+  that tells an untagged answer's variants apart (`DeviceLinkClaim`'s `status`), which stays closed
+  so serde, trying the variants in order, does not read every answer as the first; an answer whose
+  status no variant names fails as a request does. Every match on one names `Unrecognized` with the
+  answer the TypeScript client gives a value it lacks (a message kind allows nothing, a channel type
+  takes the other mark, a notification level tells of nothing). `Unrecognized` is never written
+  back, never offered (it is in no `VariantArray`), and has no `Display`, so it cannot be shown by a
+  wire name it lacks. The permission enums keep the value's name instead
+  (`Unrecognized(UnrecognizedName)`, up to `UNRECOGNIZED_NAME_CAPACITY` bytes), since a role's
+  permissions and an override's allow and deny are replaced whole on save:
   `community_settings::names_keeping` sends the names this build does not know back beside the ones
   it does. `api`'s `open_enums` test walks every string enum `openapi.yaml` and `event_schema.json`
   name and fails on one whose type refuses or rewrites a value it does not know.
@@ -130,6 +133,8 @@ the other's files or both run the same vectors.
   | `spec/permission_vectors.json`                  | `core/src/community_settings.rs`                    | `packages/protocol/test/permissions.test.ts`                                                          |
   | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                           | `packages/app/src/theme/nameColors.test.ts`                                                           |
   | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                            | `packages/app/src/features/messages/callLength.test.ts`                                               |
+  | `spec/user_code_vectors.json`                   | `core/src/device_link.rs`                           | `packages/app/src/features/auth/userCode.test.ts`                                                     |
+  | `spec/device_name_vectors.json`                 | `core/src/device_link.rs`                           | `packages/app/src/features/auth/deviceName.test.ts`                                                   |
 
 ## Text
 
@@ -573,12 +578,13 @@ not the user's, the launch runs on its own and hands nothing over. Only links th
 `aspen://app/` and are at most 2048 UTF-16 code units long are taken (`core::route::app_link`), and
 the window comes to the front for each.
 
-`Root::open_link` holds a link until a deployment is signed in to, then `Home::open_app_link` reads
-it as `parseAspenLink` does (`core::route::aspen_link`, over `markup::links::aspen_link`, held to it
-by `spec/markup/aspen_links.json`): a channel, DM, invite, or registration link of the home opens
-its screen; another deployment's opens on that deployment's web client; and a link naming no route
-of the app says there is nothing there, with a way home, as `NotFound` does. A sign-in code opens
-nothing, as this client has no screen to approve one.
+`Root::open_link` reads a link as `parseAspenLink` does (`core::route::aspen_link`, over
+`markup::links::aspen_link`, held to it by `spec/markup/aspen_links.json`). Signed out, the
+signed-out screens take a sign-in code and a registration link of the deployment chosen (see Signing
+in); every other link is held until a deployment is signed in to. Then `Home::open_app_link` opens
+it: a channel, DM, invite, or registration link of the home opens its screen; a sign-in code opens
+its screen in a dialog; another deployment's link opens on that deployment's web client; and a link
+naming no route of the app says there is nothing there, with a way home, as `NotFound` does.
 
 Nothing registers the scheme with the system, which is the installers' to do, and the GPUI apps have
 none yet; until then a link reaches the app only on its command line.
@@ -716,6 +722,43 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   signal for a window hidden or shown, so only focus says so.
 
 `app/examples/profiles.rs` drives these against a deployment as the other drivers do.
+
+## Signing in and the account's security
+
+`client/docs/architecture/sign-in.md` describes what both clients do; here is where this one does
+it.
+
+- **The signed-out screens** (`app::signed_out`) show one form below the deployment's welcome:
+  signing in (`app::sign_in`), creating an account and the account an identity provider's first
+  sign-in offers (`app::new_account`), resetting a password by email (`app::password_reset`), or a
+  sign-in code opened as a link. Each form says where to go next with a `Go`; the screen follows the
+  client's session rather than any form, so a session stored any way (a password, a passkey, a
+  provider, another device's approval, a new account) moves the root to the app, closing whatever
+  dialog made it. A sign-in code naming another deployment asks before moving there; one opened
+  before any deployment is chosen fills in the server form and says so.
+- **What a session owes** (`Root`'s `Shown`): a session flagged as owing a second factor shows the
+  enrollment screen, and one owing a verified address the verification screen
+  (`app::security::gates`), the second factor first; the app is made afresh once neither is owed.
+- **Sign-in and security** (`app::security`) opens from Settings' account section as a dialog. It
+  reads `GET /users/@me/security` on opening, after each change, and on each `securityChanged`
+  (`Sync::on_change`). A change the deployment refuses for want of a recent verification asks for
+  one (`security::reauth::with_reauth`, `useReauth`): a password, an authenticator or recovery code,
+  a passkey, or a linked provider; closing the dialog declines, which is `Ok(None)`, not a failure.
+  Recovery codes are shown once in a dialog that only "I've saved them" closes (`security::codes`).
+- **Passkeys and identity providers** run in the system browser, never in the app: `core::net`'s
+  `run_passkey_handoff` and `run_provider_handoff` start the ceremony or flow with a PKCE challenge
+  (RFC 7636) and a one-shot loopback listener's address (`io::loopback`, RFC 8252 §7.3), open the
+  deployment's `/auth/passkey` page or the provider with `cx.open_url`, and answer only the return
+  naming that ceremony or flow, sending the tab on to the page saying it is done. A driver sets
+  `handoff::BrowserStandIn` to see the page instead. The web build has no loopback, so it offers
+  neither yet.
+- **Sign-in codes** (`app::device_link`, `core::device_link`): a computer shows a code (a QR code
+  and the user code beside it, counted down on the deployment's clock, cancelled when its dialog
+  closes) and takes a typed one, normalized as the server reads it before anything is sent. A device
+  names itself from its platform alone (`device_name`).
+
+`app/examples/signin.rs` drives each of these against a deployment as the other drivers do, changing
+its settings with its operator command and reading its mail from Mailpit.
 
 ## Calls
 

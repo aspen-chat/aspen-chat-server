@@ -284,6 +284,7 @@ impl Settings {
     fn account(&self, cx: &mut Context<Self>) -> AnyElement {
         let me = self.sync.store().me().cloned();
         let (sync, io) = (self.sync.clone(), self.io.clone());
+        let (security_sync, security_io) = (self.sync.clone(), self.io.clone());
         section("settings-account", tr::settings::account(), cx)
             .children(me.map(|me| {
                 let name = shown_name(&me).to_owned();
@@ -314,6 +315,17 @@ impl Settings {
                             }),
                     )
             }))
+            .child(
+                div().child(
+                    Button::new("settings-security")
+                        .outline()
+                        .icon(Icon::ShieldCheck)
+                        .label(tr::security::open())
+                        .on_click(move |_, window, cx| {
+                            crate::security::open(&security_sync, &security_io, window, cx)
+                        }),
+                ),
+            )
             .into_any_element()
     }
 

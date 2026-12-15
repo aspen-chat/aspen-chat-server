@@ -254,8 +254,9 @@ fn main() {
         window.try_find_by_label(&tr::sign_out()).is_some()
     });
     click_label(&mut cx, window, &tr::sign_out());
+    // The sign-in form's heading and its button are both named "Sign in".
     settle(&mut cx, window, |window| {
-        window.try_find_by_label(&tr::sign_in()).is_some()
+        !window.find_all_by_label(&tr::sign_in()).is_empty()
     });
     save(&mut cx, window, &directory, "signed-out");
 }
