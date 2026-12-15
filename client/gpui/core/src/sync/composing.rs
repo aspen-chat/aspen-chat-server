@@ -1,7 +1,7 @@
 //! What the message box asks of the deployment beyond sending: posting a held message again,
 //! finding members to tag, and who spent a busy channel's mana.
 
-use super::{Edited, Sent, Sync};
+use super::{Echoed, Edited, Reply, Sent, Sync};
 use crate::net::Error;
 use crate::store::HeldEntry;
 use aspen_client_api::operations::{
@@ -17,16 +17,13 @@ use aspen_wire::{ChannelId, CommunityId, HeldMessageId};
 pub const MEMBER_SEARCH_PAGE: i64 = 20;
 
 /// Whether a held message the deployment dropped can be sent again from what its record keeps
-/// (`canSendHeldAgain`): a message or an edit. An echo needs the thread reply it copies sent
-/// to its parent again, a first reply needs the thread it would make anew, and a command's or
+/// (`canSendHeldAgain`): a message, a first reply whose thread went with it among them, which
+/// makes the thread anew, and an edit or an echo, which are asked for again. A command's or
 /// poll's request is not kept whole, so those are only let go.
 pub fn can_send_held_again(entry: &HeldEntry) -> bool {
-    if entry.starts_thread_of.is_some() {
-        return false;
-    }
     match entry.message.kind {
-        HeldKind::Message | HeldKind::Edit => true,
-        HeldKind::Echo | HeldKind::Command | HeldKind::Poll => false,
+        HeldKind::Message | HeldKind::Edit | HeldKind::Echo => true,
+        HeldKind::Command | HeldKind::Poll => false,
     }
 }
 
@@ -57,35 +54,40 @@ impl Sync {
     }
 
     /// Sends one of the caller's dropped held messages again, as it was first sent, and lets
-    /// the dropped one go (`sendHeldAgain`). `None` when the store no longer holds it, for an
-    /// edit, which posts nothing new, and for one `can_send_held_again` refuses, which is left
-    /// as it was.
+    /// the dropped one go once the deployment has it (`sendHeldAgain`): a first reply whose
+    /// thread went with it makes the thread anew, and an edit or an echo is asked for again.
+    /// `None` when the store no longer holds it, for an edit or an echo, which post nothing new,
+    /// and for one `can_send_held_again` refuses, which is left as it was.
     pub async fn send_held_again(&self, held: HeldMessageId) -> Result<Option<Sent>, Error> {
         let Some(entry) = self.store().held_message(held).cloned() else {
             return Ok(None);
         };
-        if !can_send_held_again(&entry) {
-            return Ok(None);
-        }
         let message = entry.message;
         let sent = match message.kind {
-            HeldKind::Message => {
-                // Files of it still on their way are waited for, as when it was first sent.
-                let await_uploads = message
-                    .attachments
-                    .iter()
-                    .any(|attachment| self.upload_of(*attachment).is_some());
-                let request = MessageCreateRequest {
-                    content: message.content,
-                    attachments: message.attachments,
-                    reply_to: message.reply_to,
-                    tag_replied: message.reply_to.map(|_| message.tag_replied),
-                    echo_to_parent: Some(message.echo_to_parent),
-                    may_hold: Some(true),
-                    await_uploads: await_uploads.then_some(true),
-                };
-                Some(self.post_message(message.channel_id, &request).await?)
-            }
+            HeldKind::Message => Some(match entry.starts_thread_of {
+                None => {
+                    let reply = message.reply_to.map(|to| Reply {
+                        to,
+                        tag: message.tag_replied,
+                    });
+                    let request = self.message_request(
+                        message.content,
+                        message.attachments,
+                        reply,
+                        message.echo_to_parent,
+                    );
+                    self.post_message(message.channel_id, &request).await?
+                }
+                Some(starter) => {
+                    self.reply_in_thread(
+                        starter,
+                        message.content,
+                        message.attachments,
+                        message.echo_to_parent,
+                    )
+                    .await?
+                }
+            }),
             HeldKind::Edit => {
                 if let Some(target) = message.target {
                     match self.edit_message(target, message.content).await? {
@@ -94,7 +96,15 @@ impl Sync {
                 }
                 None
             }
-            HeldKind::Echo | HeldKind::Command | HeldKind::Poll => return Ok(None),
+            HeldKind::Echo => {
+                if let Some(target) = message.target {
+                    match self.echo_reply(target).await? {
+                        Echoed::Echoed(_) | Echoed::Held(_) => {}
+                    }
+                }
+                None
+            }
+            HeldKind::Command | HeldKind::Poll => return Ok(None),
         };
         self.write(|store| store.forget_held_message(held));
         Ok(sent)

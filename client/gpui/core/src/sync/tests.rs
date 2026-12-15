@@ -878,6 +878,100 @@ fn held_messages_are_read_page_by_page_until_no_cursor_follows() {
 }
 
 #[test]
+fn a_dropped_first_reply_makes_its_thread_anew_and_a_dropped_echo_is_asked_again() {
+    const THREAD: &str = "7e7e7e7e-7e7e-77e7-87e7-000000000001";
+    const STARTER: &str = "7e7e7e7e-7e7e-77e7-87e7-000000000002";
+    const REPLY: &str = "7e7e7e7e-7e7e-77e7-87e7-000000000003";
+    const FIRST_REPLY: &str = "7e7e7e7e-7e7e-77e7-87e7-000000000011";
+    const ECHO: &str = "7e7e7e7e-7e7e-77e7-87e7-000000000012";
+    let mut h = live(
+        |request| match path(request).as_str() {
+            "/api/v1/messages/7e7e7e7e-7e7e-77e7-87e7-000000000002/thread/messages" => Some(json(
+                201,
+                record_json(
+                    "message",
+                    json!({ "id": "7e7e7e7e-7e7e-77e7-87e7-000000000021", "channelId": THREAD }),
+                ),
+            )),
+            "/api/v1/messages/7e7e7e7e-7e7e-77e7-87e7-000000000003/echo" => Some(json(
+                201,
+                record_json(
+                    "message",
+                    json!({ "id": "7e7e7e7e-7e7e-77e7-87e7-000000000022", "channelId": CHANNEL }),
+                ),
+            )),
+            _ => None,
+        },
+        vec![],
+    );
+    let mut thread = record_json(
+        "channel",
+        json!({
+            "id": THREAD, "ty": "thread", "parentChannel": CHANNEL, "starterMessage": STARTER,
+        }),
+    );
+    thread["serverEvent"] = json!("channel");
+    thread["type"] = json!("create");
+    h.sync.on_event(serde_json::from_value(thread).unwrap());
+    for (id, fields) in [
+        (
+            FIRST_REPLY,
+            json!({ "kind": "message", "content": "first", "channelId": THREAD }),
+        ),
+        (
+            ECHO,
+            json!({ "kind": "echo", "target": REPLY, "channelId": CHANNEL }),
+        ),
+    ] {
+        let mut fields = fields;
+        fields["id"] = json!(id);
+        let held = record_json("heldMessage", fields);
+        h.sync
+            .write(|store| store.put_held_message(serde_json::from_value(held).unwrap()));
+        h.sync.on_event(
+            serde_json::from_value(json!({
+                "serverEvent": "heldMessageFailed", "held": id, "channel": CHANNEL,
+                "detail": "dropped",
+            }))
+            .unwrap(),
+        );
+    }
+    // The thread goes with its only reply, which then waits on the message it started from.
+    h.sync.on_event(
+        serde_json::from_value(json!({ "serverEvent": "channel", "type": "delete", "id": THREAD }))
+            .unwrap(),
+    );
+    let first: HeldMessageId = serde_json::from_value(json!(FIRST_REPLY)).unwrap();
+    let echo: HeldMessageId = serde_json::from_value(json!(ECHO)).unwrap();
+    {
+        let store = h.sync.store();
+        let entry = store.held_message(first).unwrap();
+        assert!(entry.failure.is_some());
+        assert_eq!(
+            entry.starts_thread_of.map(|starter| starter.0.to_string()),
+            Some(STARTER.to_owned())
+        );
+        assert!(can_send_held_again(entry));
+        assert!(can_send_held_again(store.held_message(echo).unwrap()));
+    }
+    let sent = h.pool.run_until(h.sync.send_held_again(first)).unwrap();
+    assert!(matches!(sent, Some(Sent::Posted(_))));
+    let made = h.requests("/api/v1/messages/7e7e7e7e-7e7e-77e7-87e7-000000000002/thread/messages");
+    assert_eq!(made.len(), 1);
+    assert_eq!(body(&made[0])["content"], "first");
+    let asked = h.pool.run_until(h.sync.send_held_again(echo)).unwrap();
+    assert!(asked.is_none());
+    assert_eq!(
+        h.requests("/api/v1/messages/7e7e7e7e-7e7e-77e7-87e7-000000000003/echo")
+            .len(),
+        1
+    );
+    let store = h.sync.store();
+    assert!(store.held_message(first).is_none());
+    assert!(store.held_message(echo).is_none());
+}
+
+#[test]
 fn scheduled_messages_and_saves_are_read_with_the_bootstrap() {
     let h = live(
         |request| match path(request).as_str() {
