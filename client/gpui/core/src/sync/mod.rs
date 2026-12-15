@@ -22,6 +22,7 @@ mod manage;
 mod moderation;
 mod on_demand;
 mod preferences;
+mod profile;
 mod reads;
 mod sidebar;
 mod uploads;

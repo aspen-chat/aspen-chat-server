@@ -551,6 +551,39 @@ fn typing_notices_turned_off_say_the_caller_stopped_and_keep_quiet_until_on() {
 }
 
 #[test]
+fn typing_notices_follow_the_accounts_preference() {
+    let h = live(
+        |request| {
+            (path(request) == "/api/v1/users/@me/preferences").then(|| {
+                preferences(
+                    json!({ "privacy.typingNotices": false }),
+                    "2027-01-15T07:00:00Z",
+                )
+            })
+        },
+        vec![],
+    );
+    h.forget_told();
+    let channel = channel_id();
+    h.sync.note_typing(channel);
+    assert_eq!(h.told(), vec![], "turned off on another device");
+    h.sync.install_account_preferences(
+        serde_json::from_value(json!({
+            "values": { "privacy.typingNotices": true },
+            "updatedAt": "2027-01-15T08:00:00Z",
+        }))
+        .unwrap(),
+    );
+    h.sync.note_typing(channel);
+    assert_eq!(
+        h.told(),
+        vec![ClientMessage::Typing {
+            channel_id: channel
+        }]
+    );
+}
+
+#[test]
 fn the_channels_shown_are_told_latest_first_up_to_the_limit_until_the_last_view_goes() {
     let h = live(|_| None, vec![]);
     let limit = aspen_wire::limits::LIMITS.viewing_channels as usize;

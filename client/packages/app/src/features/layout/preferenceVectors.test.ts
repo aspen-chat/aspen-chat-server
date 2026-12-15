@@ -25,6 +25,11 @@ describe("the preferences both clients keep", () => {
     expect(protocol.FOLDER_COLORS).toEqual(vectors.folderColors);
   });
 
+  it("offers the message text sizes and spacings in order", () => {
+    expect(protocol.MESSAGE_TEXT_SIZES).toEqual(vectors.messageTextSizes);
+    expect(protocol.MESSAGE_SPACINGS).toEqual(vectors.messageSpacings);
+  });
+
   it.each(vectors.preferences)("defines $name as $key", ({ name, key, scope, fallback }) => {
     const definition = (protocol as unknown as Record<string, PreferenceDefinition<unknown>>)[name];
     expect(definition).toBeDefined();

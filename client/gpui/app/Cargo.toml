@@ -24,9 +24,14 @@ gpui-kit.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 indexmap = "2"
 log = "0.4"
+# Writes the preferences Settings changes, whose setters take any serializable value.
+serde = "1"
 serde_json = "1"
 # The profile aspects a report may name, in the wire's own order (`VariantArray`).
 strum = "0.28"
+# The platform's languages, most preferred first, which the automatic language follows
+# (MIT OR Apache-2.0); `js` reads them from the browser on the web.
+sys-locale = { version = "0.3", features = ["js"] }
 url = "2"
 uuid = { version = "1.16.0", features = ["v7"] }
 

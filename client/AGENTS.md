@@ -466,6 +466,9 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   emoji sent and what the deployment holds scheduled. `--example moderation -- <origin> <directory>`
   drives managing a community (channels, settings, roles, bans) as its owner, and what a member is
   and is not offered, reporting a message among it, checking what the deployment holds after each.
+  `--example profiles -- <origin> <directory>` drives people's cards from each place they open,
+  blocking from one, editing the caller's profile and picture, their presence, and each setting,
+  among them the pseudo-locales and more contrast, checking what the deployment holds after each.
 
 ## Verification before handing work back
 

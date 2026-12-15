@@ -349,6 +349,44 @@ state.
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
 
+## Profiles, settings, and presence
+
+- **Profile cards** (`app::profile_card`) open from a name or picture over a message, a reactor, a
+  member in the community's settings, and the names in a DM's header, through `name_button` and
+  `picture_button`, which anything else that names a person calls too. A card shows what
+  `ProfileCard.tsx` shows: the picture with the person's presence, their name in its name colour,
+  the bot and system badges, the name they go by elsewhere when a nickname stands in for it, the
+  handle and pronouns, their status, a bot's maker, and their email and bio. What it offers follows
+  `core::profile::CardReach`: Message, which opens or makes the DM and shows it; Block, which asks
+  for a second press first, and Unblock; Report profile, and Report nickname where they have one;
+  and, by `community_settings::member_moderation`, the roles given and taken, Clear nickname, and
+  Ban. The caller's own card sets their nickname where Change nickname allows. Nothing of the system
+  account's is offered. The card opens as a dialog in the window's middle, where the TypeScript
+  client anchors a popover by the name.
+- **The caller's profile** (`app::edit_profile`): the picture, display name, pronouns, status with
+  its emoji, and bio, each cut to the deployment's `Limits`, saved as one merge patch
+  (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a
+  circle (`core::crop`) whose square is cut and uploaded as a PNG of at most 512 pixels.
+- **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, in its
+  order: the account, notifications, the language, appearance (palette, colour scheme, contrast,
+  message text size, line spacing, name colours), messages, privacy, and the people blocked, with
+  About and Sign out at its foot. Each is kept where `preferences.md` keeps it: the palette, scheme,
+  and contrast on the install (`theme::Choices`), the device's preferences with the device, and the
+  account's with the account. Blocked users open in a dialog of their own, drawn a row at a time as
+  the list scrolls and searched by name or handle without regard to case or accents
+  (`core::profile::finds`).
+- **The language** (`app::language`) is the install's choice until the account's preferences are
+  read, and the account's after (`FollowLanguagePreference`); automatic follows the system's
+  languages through `sys-locale`. Showing one sets the catalogue and the layout's direction.
+- **Presence** (`app::presence`) is drawn as a shape as well as a colour: a disc online, a crescent
+  away, a barred disc for do not disturb, and a ring offline or invisible. The user bar's menu
+  chooses online, or away, do not disturb, or invisible for one of `core::presence::DURATIONS`. The
+  window reports activity (`app::activity`) as `activity.ts` does: a press, a move, a wheel, or a
+  key, and the window gaining focus; it stops attending when the window loses focus. GPUI has no
+  signal for a window hidden or shown, so only focus says so.
+
+`app/examples/profiles.rs` drives these against a deployment as the other drivers do.
+
 ## Forks
 
 Four crates are built from copies under `client/gpui/forks/`. Three are put in place of the

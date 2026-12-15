@@ -22,8 +22,10 @@ pub enum AvatarSize {
     Xs,
     /// A person beside their DM in the list.
     Md,
-    /// A community on the rail.
+    /// A community on the rail, and the caller in the user bar.
     Lg,
+    /// A person on their profile card, and in the profile editor.
+    Xl,
 }
 
 impl AvatarSize {
@@ -33,6 +35,7 @@ impl AvatarSize {
             AvatarSize::Xs => (px(20.), px(8.)),
             AvatarSize::Md => (px(32.), px(12.)),
             AvatarSize::Lg => (px(48.), px(16.)),
+            AvatarSize::Xl => (px(80.), px(28.)),
         }
     }
 }
