@@ -1314,7 +1314,7 @@ impl Render for SecurityPanel {
 }
 
 /// A section of the panel: a heading over what it holds.
-fn section(id: &'static str, heading: String, cx: &App) -> Stateful<Div> {
+pub(crate) fn section(id: &'static str, heading: String, cx: &App) -> Stateful<Div> {
     let tokens = cx.tokens();
     v_flex()
         .id(id)

@@ -32,6 +32,14 @@ pub enum Setting {
     UserSecuritySignIns,
     #[strum(serialize = "user.security.deleteAccount")]
     UserSecurityDeleteAccount,
+    #[strum(serialize = "user.email")]
+    UserEmail,
+    #[strum(serialize = "user.email.address")]
+    UserEmailAddress,
+    #[strum(serialize = "user.email.showOnProfile")]
+    UserEmailShowOnProfile,
+    #[strum(serialize = "user.email.digest")]
+    UserEmailDigest,
     #[strum(serialize = "user.accounts")]
     UserAccounts,
     #[strum(serialize = "user.accounts.useSeveral")]
@@ -143,6 +151,8 @@ pub struct UserContext {
     /// The account is of this deployment rather than of another, whose home keeps its password,
     /// its identity providers, its sign-ins, and the account itself.
     pub home: bool,
+    /// The deployment sends email and the account is a person of it (`email::offered`).
+    pub email: bool,
 }
 
 /// Which of the desktop app's choices its shell offers (`background::offered`).
@@ -164,6 +174,10 @@ fn account() -> Vec<String> {
 
 fn security() -> Vec<String> {
     vec![tr::settings::account(), tr::security::title()]
+}
+
+fn email() -> Vec<String> {
+    vec![tr::settings::account(), tr::email::title()]
 }
 
 fn audio() -> Vec<String> {
@@ -208,6 +222,19 @@ fn with_open_at_login(context: &UserContext) -> super::Availability {
 
 fn at_home(context: &UserContext) -> super::Availability {
     offered_if(context.home)
+}
+
+fn with_email(context: &UserContext) -> super::Availability {
+    offered_if(context.email)
+}
+
+/// A part of Email, which picking it opens.
+const fn in_email(id: Setting, label: fn() -> String) -> Entry<UserContext, ()> {
+    Entry {
+        dialog: Some(SettingDialog::Email),
+        availability: Some(with_email),
+        ..user(id, label, email)
+    }
 }
 
 /// A section of Sign-in and security, which picking it opens.
@@ -280,6 +307,19 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
             Setting::UserSecurityDeleteAccount,
             tr::security::delete_account_heading,
         )
+    },
+    Entry {
+        availability: Some(with_email),
+        ..user(Setting::UserEmail, tr::email::open, account)
+    },
+    in_email(Setting::UserEmailAddress, tr::email::address_heading),
+    Entry {
+        hint: Some(tr::email::show_on_profile_hint),
+        ..in_email(Setting::UserEmailShowOnProfile, tr::email::show_on_profile)
+    },
+    Entry {
+        hint: Some(tr::email::digest_hint),
+        ..in_email(Setting::UserEmailDigest, tr::email::digest)
     },
     user(Setting::UserAccounts, tr::accounts::heading, nowhere),
     Entry {

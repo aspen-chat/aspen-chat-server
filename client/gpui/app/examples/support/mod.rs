@@ -2,6 +2,7 @@
 //! with some history to show.
 
 pub mod drive;
+pub mod mail;
 
 use aspen_client_api::Method;
 use aspen_client_api::operations;

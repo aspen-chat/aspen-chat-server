@@ -21,6 +21,7 @@ use crate::root::AccountsHandle;
 use crate::settings_search::{Pick, Setting, SettingDialog, anchor};
 use crate::spoken;
 use crate::theme::{self, ActiveTokens as _, Choices, ContrastChoice, Look, Palette, SchemeChoice};
+use aspen_client_api::EmailPolicy;
 use aspen_client_core::accounts::MAX_ACCOUNTS;
 use aspen_client_core::deployments::Deployments;
 use aspen_client_core::i18n::{self, ACCENTED, AUTOMATIC, MIRRORED, tr};
@@ -75,8 +76,26 @@ pub fn open(
             audio,
             search,
             scroll: ScrollHandle::new(),
+            email_policy: None,
             _searching: searching,
         }
+    });
+    // Read each time Settings opens, since the deployment's administrators may change it. One
+    // that cannot be read offers no email, so nothing is offered that it would refuse.
+    let client = sync.client().clone();
+    settings.update(cx, |_, cx| {
+        cx.spawn(async move |settings, cx| {
+            let policy = client
+                .deployment_profile()
+                .await
+                .ok()
+                .and_then(|profile| profile.email);
+            let _ = settings.update(cx, |settings, cx| {
+                settings.email_policy = policy;
+                cx.notify();
+            });
+        })
+        .detach()
     });
     dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
         dialog
@@ -112,6 +131,8 @@ pub struct Settings {
     search: Entity<InputState>,
     /// The sections' scroller, which a setting the search picked is scrolled to the middle of.
     scroll: ScrollHandle,
+    /// What the deployment does with email, read as Settings opens; `None` until it answers.
+    email_policy: Option<EmailPolicy>,
     _searching: Subscription,
 }
 
@@ -206,16 +227,33 @@ pub(crate) fn toggle(
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
-    let toggle = v_flex()
+    anchor(
+        setting,
+        choice(id, label, detail, checked, false, on_change, cx),
+        cx,
+    )
+}
+
+/// A checkbox with a hint beneath it (`ChoiceCheckbox`), which takes no press while `disabled`.
+pub(crate) fn choice(
+    id: &'static str,
+    label: String,
+    detail: String,
+    checked: bool,
+    disabled: bool,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    v_flex()
         .gap_1()
         .child(
             Checkbox::new(id)
                 .label(label)
                 .checked(checked)
+                .disabled(disabled)
                 .on_click(move |checked, window, cx| on_change(*checked, window, cx)),
         )
-        .child(hint(detail, cx).pl(px(24.)));
-    anchor(setting, toggle, cx)
+        .child(hint(detail, cx).pl(px(24.)))
 }
 
 /// How large the whole window is drawn (`ZoomSlider.tsx`), chosen from the steps Ctrl + and
@@ -367,6 +405,11 @@ impl Settings {
 
     /// Takes the reader to what the search picked: empties the field, which brings the sections
     /// back, and reveals the setting among them, or in the dialog it lives in, opened over them.
+    /// Whether the account section offers Email (`email::offered`).
+    fn email_offered(&self) -> bool {
+        crate::email::offered(self.email_policy.as_ref(), self.sync.store().me())
+    }
+
     fn go(&mut self, pick: Pick<()>, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
@@ -377,6 +420,9 @@ impl Settings {
             Some(SettingDialog::Security) => {
                 crate::security::open(&self.sync, &self.io, Some(pick.setting), window, cx)
             }
+            Some(SettingDialog::Email) => {
+                crate::email::open(&self.sync, &self.io, Some(pick.setting), window, cx)
+            }
         }
     }
 
@@ -384,6 +430,8 @@ impl Settings {
         let me = self.sync.store().me().cloned();
         let (sync, io) = (self.sync.clone(), self.io.clone());
         let (security_sync, security_io) = (self.sync.clone(), self.io.clone());
+        let (email_sync, email_io) = (self.sync.clone(), self.io.clone());
+        let email = self.email_offered();
         section("settings-account", tr::settings::account(), cx)
             .children(me.map(|me| {
                 let name = shown_name(&me).to_owned();
@@ -427,6 +475,21 @@ impl Settings {
                 ),
                 cx,
             ))
+            .when(email, |section| {
+                section.child(anchor(
+                    Setting::UserEmail,
+                    div().child(
+                        Button::new("settings-email")
+                            .outline()
+                            .icon(Icon::EnvelopeSimple)
+                            .label(tr::email::open())
+                            .on_click(move |_, window, cx| {
+                                crate::email::open(&email_sync, &email_io, None, window, cx)
+                            }),
+                    ),
+                    cx,
+                ))
+            })
             .into_any_element()
     }
 
@@ -1123,6 +1186,7 @@ impl Render for Settings {
                     .store()
                     .me()
                     .is_some_and(|me| me.home_domain.is_some()),
+                email: self.email_offered(),
             };
             let found = crate::settings_search::find(
                 crate::settings_search::index::USER_SETTINGS,

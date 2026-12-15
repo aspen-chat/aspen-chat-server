@@ -23,6 +23,7 @@ mod device_link;
 mod dialogs;
 mod documents;
 mod edit_profile;
+mod email;
 pub mod embed;
 pub mod emoji_picker;
 mod failure;

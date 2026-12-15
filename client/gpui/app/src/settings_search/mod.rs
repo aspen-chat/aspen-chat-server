@@ -72,6 +72,8 @@ pub fn offered_if(offered: bool) -> Availability {
 pub enum SettingDialog {
     /// Sign-in and security (`security::open`).
     Security,
+    /// Email (`email::open`).
+    Email,
 }
 
 /// One thing a surface's search finds: a control, a section, or a tab, in a surface where

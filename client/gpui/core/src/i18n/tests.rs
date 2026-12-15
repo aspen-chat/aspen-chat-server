@@ -214,6 +214,17 @@ fn times_are_written_as_the_shown_locale_writes_them() {
 }
 
 #[test]
+fn hours_are_written_as_the_shown_locale_writes_them() {
+    show(resolve(ENGLISH, &[]));
+    assert_eq!(hour(0), "12\u{202f}AM");
+    assert_eq!(hour(15), "3\u{202f}PM");
+    assert_eq!(hour(24), "");
+    show(resolve("es", &[]));
+    assert_eq!(hour(15), "15");
+    show(resolve(ENGLISH, &[]));
+}
+
+#[test]
 fn scheduled_times_are_written_with_their_weekday() {
     let at = LocalTime {
         at_ms: 1_797_289_500_000,

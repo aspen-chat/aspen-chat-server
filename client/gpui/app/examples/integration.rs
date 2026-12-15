@@ -6,11 +6,14 @@
 //!
 //! Registers two accounts sharing a community, the first given the deployment's top role by
 //! `admin grant` with Ban users `admin allow`ed to it. Settings' search finds a section of Sign-in
-//! and security and opens that dialog on it. Enter does what each kind of dialog decides: it saves
+//! and security and opens that dialog on it, and a part of Email, where the account adds an
+//! address, verifies it by the code mailed to it (read from the Mailpit `MAILPIT` names, as
+//! `--example signin` reads it), chooses what it receives and when, sees a change made elsewhere,
+//! and removes the address. Enter does what each kind of dialog decides: it saves
 //! the profile editor (a form), makes a channel from the name typed in Add new (a form's field),
 //! and does nothing in the ban dialog (no form). With developer mode on, the other account's menu
 //! copies their id and bans them from the deployment. The deployment must allow registration
-//! without an invite. A development build only, since the address is plain HTTP at this machine.
+//! without an invite, and send mail. A development build only, since the address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -20,11 +23,11 @@
 mod support;
 
 use aspen_client_api::CommunityInclude;
-use aspen_client_api::ProblemCode;
 use aspen_client_api::operations;
 use aspen_client_api::operations::GetCommunityQuery;
-use aspen_client_core::i18n::tr;
-use aspen_client_core::net::Client;
+use aspen_client_api::{EmailAccount, EmailAccountUpdateRequest, ProblemCode};
+use aspen_client_core::i18n::{self, tr};
+use aspen_client_core::net::{Client, me as at_me};
 use aspen_client_io::Io;
 use aspen_wire::message_enum::User;
 use aspen_wire::{CommunityId, UserId};
@@ -36,9 +39,10 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
-    click, click_label, find_with_role, linger, press, reveal_in, save, settings_scroller, sign_in,
-    type_into,
+    click, click_label, find_with_role, linger, press, reveal, reveal_in, save, settings_scroller,
+    sign_in, type_into,
 };
+use support::mail::Mail;
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -179,6 +183,10 @@ impl Person {
     fn record(&self) -> User {
         Person::read(&self.client)
     }
+
+    fn email(&self) -> EmailAccount {
+        block_on(self.client.call(operations::get_email(&at_me()))).expect("reading the address")
+    }
 }
 
 fn main() {
@@ -190,6 +198,7 @@ fn main() {
     std::fs::create_dir_all(&directory).unwrap();
     SCREENS.set(directory.clone()).unwrap();
     let io = Io::new().unwrap();
+    let mail = Mail::from_env(&io);
     let (me, pal) = (
         support::register(&io, &origin),
         support::register(&io, &origin),
@@ -213,6 +222,7 @@ fn main() {
         .unwrap();
 
     search_security(&mut cx, window, &directory);
+    email(&mut cx, window, &me, &mail, &directory);
     enter_saves_the_profile(&mut cx, window, &me, &directory);
     enter_makes_a_channel(&mut cx, window, &me, community, &directory);
     developer(&mut cx, window, &directory);
@@ -262,6 +272,198 @@ fn search_security(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directo
     press(cx, window, "escape");
     settle(cx, window, "sign-in and security closed", |window| {
         !shows(window, &tr::security::sign_out_everywhere())
+    });
+    press(cx, window, "escape");
+    settle(cx, window, "settings closed", |window| {
+        !shows(window, &tr::sign_out())
+    });
+}
+
+/// Waits for the checkbox labelled `label` to be checked as `checked`.
+fn checked(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, checked: bool) {
+    settle(cx, window, label, |window| {
+        window.find_all_by_label(label).iter().any(|element| {
+            element.role() == Some(Role::CheckBox) && element.checked() == Some(checked)
+        })
+    });
+}
+
+/// Scrolls the element labelled `label` into view, then clicks the one with `role`.
+fn press_shown(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, role: Role) {
+    settle(cx, window, label, |window| shows(window, label));
+    reveal(cx, window, label);
+    press_role(cx, window, label, role);
+}
+
+/// Settings' search finds Email's address, and opens Email on it. There the account adds an
+/// address (Enter in its field saves it), verifies it with the code mailed to it (Enter in the
+/// code's field), shows it on the profile, takes the digest (by this device's time zone), picks a
+/// zone and an hour, sees a change another device makes, and removes the address.
+fn email(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    me: &Person,
+    mail: &Mail,
+    directory: &Path,
+) {
+    press_role(cx, window, &tr::settings::title(), Role::Button);
+    settle(cx, window, "settings' email", |window| {
+        shows(window, &tr::email::open())
+    });
+    type_into(
+        cx,
+        window,
+        &tr::setting_search::label(),
+        &tr::email::address_heading(),
+    );
+    let going = "setting-go-user.email.address";
+    settle(cx, window, "the address found", |window| {
+        named(window, going).is_some()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let row = named(window, going).expect("the address found");
+        click(window, &row, cx);
+    })
+    .unwrap();
+    settle(cx, window, "email's address in view", |window| {
+        in_view(window, "email-scroll", &tr::email::add_address())
+    });
+    save(cx, window, directory, "email-found");
+
+    let address = format!("{}@example.test", me.name);
+    press_shown(cx, window, &tr::email::add_address(), Role::Button);
+    settle(cx, window, "the address field", |window| {
+        shows(window, &tr::email::address_label())
+    });
+    type_into(cx, window, &tr::email::address_label(), &address);
+    press(cx, window, "enter");
+    until_held(
+        cx,
+        window,
+        "the address, unverified",
+        || me.email(),
+        |held| held.address.as_deref() == Some(address.as_str()) && !held.verified,
+    );
+    settle(cx, window, "the code's field", |window| {
+        shows(window, &tr::email::code_label())
+    });
+    save(cx, window, directory, "email-unverified");
+    let code = mail.code(&address, 6);
+    type_into(cx, window, &tr::email::code_label(), &code);
+    press(cx, window, "enter");
+    until_held(
+        cx,
+        window,
+        "the address verified",
+        || me.email(),
+        |held| held.verified,
+    );
+    settle(cx, window, "the preferences", |window| {
+        shows(window, &tr::email::show_on_profile()) && !shows(window, &tr::email::code_label())
+    });
+
+    press_shown(cx, window, &tr::email::show_on_profile(), Role::CheckBox);
+    until_held(
+        cx,
+        window,
+        "the address shown",
+        || me.email(),
+        |held| held.shown,
+    );
+    checked(cx, window, &tr::email::show_on_profile(), true);
+
+    let device = jiff::tz::TimeZone::system()
+        .iana_name()
+        .unwrap_or("UTC")
+        .to_owned();
+    press_shown(cx, window, &tr::email::digest(), Role::CheckBox);
+    let held = until_held(cx, window, "the digest", || me.email(), |held| held.digest);
+    assert_eq!(
+        held.digest_time_zone, device,
+        "the digest is not by this device's time zone"
+    );
+
+    let zone = tr::email::time_zone();
+    settle(cx, window, "the digest's time zone", |window| {
+        shows(window, &zone)
+    });
+    reveal(cx, window, &zone);
+    type_into(cx, window, &zone, "");
+    press(cx, window, "ctrl-a");
+    press(cx, window, "backspace");
+    type_into(cx, window, &zone, "tokyo");
+    settle(cx, window, "Tokyo listed", |window| {
+        window
+            .find_all_by_label("Asia/Tokyo")
+            .iter()
+            .any(|element| element.role() == Some(Role::Button))
+    });
+    save(cx, window, directory, "email-zones");
+    press_shown(cx, window, "Asia/Tokyo", Role::Button);
+    until_held(
+        cx,
+        window,
+        "the digest by Tokyo",
+        || me.email(),
+        |held| held.digest_time_zone == "Asia/Tokyo",
+    );
+
+    let hour = tr::email::digest_hour();
+    press_shown(cx, window, &hour, Role::Button);
+    // Ten, which the list shows as it opens on eight, the hour an account starts with.
+    let ten = i18n::hour(10);
+    settle(cx, window, "the hours", |window| {
+        window
+            .find_all_by_role(Role::MenuItem)
+            .iter()
+            .any(|item| item.label() == Some(ten.as_str()))
+    });
+    save(cx, window, directory, "email-hours");
+    cx.update_window(window, |_, window, cx| {
+        let item = window
+            .find_all_by_role(Role::MenuItem)
+            .into_iter()
+            .find(|item| item.label() == Some(ten.as_str()))
+            .expect("ten o'clock");
+        click(window, &item, cx);
+    })
+    .unwrap();
+    until_held(
+        cx,
+        window,
+        "the digest at ten",
+        || me.email(),
+        |held| held.digest_hour == 10,
+    );
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "email-preferences");
+
+    // Another device hides the address; the open dialog follows.
+    block_on(me.client.call(operations::update_email(
+        &at_me(),
+        &EmailAccountUpdateRequest {
+            shown: Some(false),
+            ..Default::default()
+        },
+    )))
+    .expect("hiding the address elsewhere");
+    checked(cx, window, &tr::email::show_on_profile(), false);
+
+    press_shown(cx, window, &tr::email::remove_address(), Role::Button);
+    until_held(
+        cx,
+        window,
+        "the address removed",
+        || me.email(),
+        |held| held.address.is_none(),
+    );
+    settle(cx, window, "no address", |window| {
+        shows(window, &tr::email::add_address())
+    });
+    save(cx, window, directory, "email-removed");
+    press(cx, window, "escape");
+    settle(cx, window, "email closed", |window| {
+        !shows(window, &tr::email::add_address())
     });
     press(cx, window, "escape");
     settle(cx, window, "settings closed", |window| {

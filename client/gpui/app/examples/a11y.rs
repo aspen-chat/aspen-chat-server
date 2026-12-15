@@ -4,12 +4,13 @@
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
 //! (signing in, creating an account, resetting a password where the deployment sends mail, a
 //! sign-in code, the conversation, a message's menu, a dialog, Settings and its search, Sign-in
-//! and security, a channel's pins, message search, a person's menu, the activity feed, saved
-//! messages, the question a dialog asks before losing what was typed, and several accounts:
-//! Settings listing them, adding one, and the switcher's menu), audits each by the rules in
-//! `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked to be the
-//! same in every palette, scheme, and contrast, so the rules hold in each; the colours are held to
-//! WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
+//! and security, Email where the deployment sends mail, a channel's pins, message search, a
+//! person's menu, the activity feed, saved messages, the question a dialog asks before losing
+//! what was typed, and several accounts: Settings listing them, adding one, and the switcher's
+//! menu), audits each by the rules in `support/atspi_audit.py`, and saves its tree and a
+//! picture of it. The tree is checked to be the same in every palette, scheme, and contrast, so
+//! the rules hold in each; the colours are held to WCAG's contrast by `theme.rs`'s tests. Exits
+//! non-zero, listing them, on any violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
 //! Lite), it gives the account the deployment's top role with `admin grant`, allows that role to
 //! review reports, manage their categories, and ban users with `admin allow`, and audits the
@@ -407,6 +408,34 @@ fn main() {
     audit(&mut cx, &mut auditor, "security", json!({}));
     press(&mut cx, window, "escape");
     linger(&mut cx, window, Duration::from_millis(300));
+    // Email, which Settings offers where the deployment sends mail.
+    let email = cx
+        .update_window(window, |_, window, _| {
+            window
+                .find_all_by_label(&tr::email::open())
+                .iter()
+                .any(|element| element.role() == Some(Role::Button))
+        })
+        .unwrap();
+    if email {
+        reveal(&mut cx, window, &tr::email::open());
+        cx.update_window(window, |_, window, cx| {
+            let button = support::drive::find_with_role(window, &tr::email::open(), Role::Button);
+            support::drive::click(window, &button, cx);
+        })
+        .unwrap();
+        settle(&mut cx, window, |window| {
+            window
+                .try_find_by_label(&tr::email::add_address())
+                .is_some()
+        });
+        linger(&mut cx, window, Duration::from_secs(1));
+        audit(&mut cx, &mut auditor, "email", json!({}));
+        press(&mut cx, window, "escape");
+        linger(&mut cx, window, Duration::from_millis(300));
+    } else {
+        println!("email was not audited: the deployment sends no mail");
+    }
 
     // Arrivals are read out only once the reader asks, and then never their own.
     let quiet = "Posted while arrivals are not read out";

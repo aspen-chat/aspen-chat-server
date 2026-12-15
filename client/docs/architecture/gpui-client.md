@@ -868,10 +868,10 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   surface's content, each with where it lives; one the reader may not use is marked Access Denied (a
   permission they lack) or Not Available (this build, account, or deployment does not offer it) and
   cannot be picked. Picking one empties the field, opens its tab and the dialog it lives in (Sign-in
-  and security, `SettingDialog`), and, once its anchor is drawn (within ten seconds, for a tab read
-  from the server), scrolls its middle to its scroller's middle and outlines it in the accent colour
-  for a second. The outline goes at once, where the TypeScript client's fades, and focus stays where
-  it was, where that client's moves into the setting.
+  and security or Email, `SettingDialog`), and, once its anchor is drawn (within ten seconds, for a
+  tab read from the server), scrolls its middle to its scroller's middle and outlines it in the
+  accent colour for a second. The outline goes at once, where the TypeScript client's fades, and
+  focus stays where it was, where that client's moves into the setting.
 
   Each surface has an index (`settings_search::index`: `USER_SETTINGS`, `COMMUNITY_SETTINGS`) of
   entries named by the TypeScript client's ids, with the context that decides who may use each
@@ -887,8 +887,8 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   dialog's opener takes the setting to go to and calls `Reveal::go` with its own scroller.
   `--example personal` searches both surfaces, for nothing, for what the owner may not use, and for
   what lies below the fold, which it checks is scrolled into view; `--example integration` picks a
-  section of Sign-in and security and checks the dialog opens scrolled to it; `--example a11y`
-  audits the results.
+  section of Sign-in and security and a part of Email and checks each dialog opens scrolled to it;
+  `--example a11y` audits the results.
 
 - **The language** (`app::language`) is the install's choice until the account's preferences are
   read, and the account's after (`FollowLanguagePreference`); automatic follows the system's
@@ -917,13 +917,26 @@ it.
   before any deployment is chosen fills in the server form and says so.
 - **What a session owes** (`Root`'s `Shown`): a session flagged as owing a second factor shows the
   enrollment screen, and one owing a verified address the verification screen
-  (`app::security::gates`), the second factor first; the app is made afresh once neither is owed.
+  (`app::security::gates`, with `app::email::EmailPanel`'s gate), the second factor first; the app
+  is made afresh once neither is owed.
 - **Sign-in and security** (`app::security`) opens from Settings' account section as a dialog. It
   reads `GET /users/@me/security` on opening, after each change, and on each `securityChanged`
   (`Sync::on_change`). A change the deployment refuses for want of a recent verification asks for
   one (`security::reauth::with_reauth`, `useReauth`): a password, an authenticator or recovery code,
   a passkey, or a linked provider; closing the dialog declines, which is `Ok(None)`, not a failure.
   Recovery codes are shown once in a dialog that only "I've saved them" closes (`security::codes`).
+- **Email** (`app::email`, `EmailPanel.tsx`) opens from Settings' account section as a dialog where
+  the deployment sends email and the account is a person of it (`email::offered`, on the policy
+  Settings reads as it opens). It adds, changes, and removes the address (each through
+  `with_reauth`), verifies it by the code mailed to it, and chooses whether the profile shows it,
+  the newsletter (where the deployment has one, or the account still takes it), and the daily
+  digest: turned on, it is sent by the device's time zone (`jiff`), unless one was chosen; the zone
+  is found by typing part of its name, among every zone the device knows with UTC and the one
+  chosen; the hour is written as the shown locale writes one (`i18n::hour`). It reads
+  `GET /users/@me/email` on opening and on each `emailAccountChanged` (`Topic::Email`), and asks
+  before closing on an address typed and not saved. `--example integration` adds an address,
+  verifies it with the code it reads from the deployment's Mailpit, sets each preference, sees one
+  changed elsewhere, and removes it; `--example a11y` audits it where the deployment sends mail.
 - **Passkeys and identity providers** run in the system browser, never in the app: `core::net`'s
   `run_passkey_handoff` and `run_provider_handoff` start the ceremony or flow with a PKCE challenge
   (RFC 7636) and a one-shot loopback listener's address (`io::loopback`, RFC 8252 §7.3), open the
