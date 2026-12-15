@@ -40,10 +40,11 @@ pub enum Destination {
     Registration(String),
 }
 
-/// Where `target`, a link to a deployment the reader uses, opens in this client; `None` for a
-/// route it has no screen for (the dashboard, adding a bot, attributions) and for another
-/// deployment than the home, which this client does not sign in to: those open in the
-/// system's browser.
+/// Where `target`, a link to a deployment the reader uses, opens in this client's screens;
+/// `None` for a route it has no screen for (the dashboard, adding a bot), for the attributions,
+/// a page the app shows in place of its screen (`aspen_gpui::pages`), and for another deployment
+/// than the home, which this client does not sign in to: those but the home's attributions open
+/// in the system's browser.
 pub fn destination(target: &SelfLinkTarget) -> Option<Destination> {
     if target.domain.is_some() {
         return None;

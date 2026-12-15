@@ -619,9 +619,12 @@ dependencies = [
 name = "aspen-desktop"
 version = "0.1.0"
 dependencies = [
+ "aspen_attributions",
  "aspen_client_io",
  "aspen_gpui",
+ "chrono",
  "env_logger",
+ "fastrand",
  "futures",
  "gpui-kit",
  "gpui_platform_ios",
@@ -641,6 +644,15 @@ dependencies = [
  "gpui-kit",
  "log",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "aspen_attributions"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -787,6 +799,7 @@ version = "0.1.0"
 dependencies = [
  "accesskit_unix 0.22.1",
  "ashpd 0.13.13",
+ "aspen_attributions",
  "aspen_browser_protocol",
  "aspen_client_api",
  "aspen_client_core",

@@ -7,6 +7,7 @@ publish.workspace = true
 description = "The GPUI client's views, on aspen_client_core, for every platform it runs on."
 
 [dependencies]
+aspen_attributions = { path = "../attributions" }
 aspen_client_api = { path = "../api" }
 aspen_client_core = { path = "../core" }
 aspen_client_io = { path = "../io" }

@@ -9032,6 +9032,18 @@ mod tests {
 
     // Aspen fork: the tests of the fork's own changes.
     #[gpui::test]
+    fn test_aspen_window_title_reads_back(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| EmptyView);
+        window
+            .update(cx, |_, window, _| {
+                assert_eq!(window.window_title(), "");
+                window.set_window_title("Privacy Policy · Aspen");
+                assert_eq!(window.window_title(), "Privacy Policy · Aspen");
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
     fn test_aspen_text_scale_scales_text_sized_in_rems(cx: &mut TestAppContext) {
         use crate::{TextScale, TextStyleRefinement, relative, rems};
         let window = cx.add_window(|_, _| EmptyView);

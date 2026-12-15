@@ -1,10 +1,12 @@
 //! The GPUI client's views. They read and change the client's state through
 //! `aspen_client_core` and draw it; what they say is the shared catalogue's (`tr`).
 
+pub mod about;
 mod activity;
 mod age_gate;
 mod announce;
 mod attachments;
+mod attributions;
 mod avatar;
 mod blocking;
 pub mod calls;
@@ -12,6 +14,7 @@ mod composer;
 mod conversation;
 mod custom_emoji;
 mod date_field;
+mod documents;
 mod edit_profile;
 pub mod embed;
 pub mod emoji_picker;
@@ -34,6 +37,7 @@ mod message_text;
 mod named_menu;
 mod navigate;
 mod notices;
+mod pages;
 mod people_picker;
 mod person_chip;
 pub mod plugin_channel;
@@ -56,6 +60,7 @@ mod spoken;
 mod system_contrast;
 pub mod theme;
 mod threads;
+pub mod title_bar;
 mod unread;
 mod welcome;
 

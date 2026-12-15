@@ -201,7 +201,7 @@ export default defineConfig(({ mode, command }) => {
     },
     test: {
       environment: "jsdom",
-      include: ["src/**/*.test.{ts,tsx}"],
+      include: ["src/**/*.test.{ts,tsx}", "attributions/**/*.test.ts"],
     },
   };
 });

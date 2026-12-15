@@ -700,7 +700,8 @@ impl RenderOnce for Dialog {
         let on_ok = self.button_props.ok_handler();
         let on_cancel = self.button_props.cancel_handler();
 
-        let window_paddings = crate::window_border::window_paddings(window);
+        // Aspen fork: below the title bar the application draws.
+        let window_paddings = crate::window_border::overlay_paddings(window, cx);
         let view_size = window.viewport_size()
             - gpui::size(
                 window_paddings.left + window_paddings.right,

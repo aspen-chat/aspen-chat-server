@@ -26,7 +26,6 @@ use aspen_client_core::profile::finds;
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::UserId;
-use aspen_wire::federation::Protocol;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -203,15 +202,6 @@ fn language_name(tag: &str) -> String {
         "en" => "English".to_owned(),
         "es" => tr::settings::language_beta("Español (Latinoamérica)"),
         other => other.to_owned(),
-    }
-}
-
-/// A protocol as About names it: one version, or the range a side still speaks.
-fn protocol_range(protocol: &Protocol) -> String {
-    if protocol.minimum == protocol.version {
-        protocol.version.to_string()
-    } else {
-        tr::about::protocol_range(protocol.minimum, protocol.version)
     }
 }
 
@@ -733,7 +723,7 @@ impl Render for Settings {
                             .ghost()
                             .icon(Icon::Info)
                             .label(tr::about::heading())
-                            .on_click(move |_, window, cx| open_about(&sync, window, cx)),
+                            .on_click(move |_, window, cx| crate::about::open(&sync, window, cx)),
                     )
                     .child(
                         Button::new("sign-out")
@@ -920,126 +910,5 @@ impl Render for BlockedUsers {
                     )
                 }
             })
-    }
-}
-
-/// About Aspen (`AboutDialog`): the deployment the caller is on, the versions of this app, the
-/// server, and the protocol each speaks, and the caller's rights under the licence.
-fn open_about(sync: &Sync, window: &mut Window, cx: &mut App) {
-    let about = cx.new(|cx| About::new(sync.clone(), window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
-        dialog
-            .w(px(480.))
-            .title(tr::about::heading())
-            .child(about.clone())
-    });
-}
-
-struct About {
-    sync: Sync,
-    deployment: Option<String>,
-    /// What the server says it runs and speaks; `Some(Err)` when it could not be asked.
-    server: Option<Result<(String, Protocol), String>>,
-    _reads: Task<()>,
-}
-
-impl About {
-    fn new(sync: Sync, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let client = sync.client().clone();
-        let reads = cx.spawn_in(window, async move |about, cx| {
-            let profile = client.deployment_profile().await.ok();
-            let methods = client
-                .call(aspen_client_api::operations::auth_methods(
-                    &aspen_client_api::operations::AuthMethodsHeaders::default(),
-                ))
-                .await;
-            let _ = about.update(cx, |about, cx| {
-                let origin = about.sync.client().base_url().to_owned();
-                about.deployment = Some(
-                    profile
-                        .and_then(|profile| profile.display_name)
-                        .unwrap_or(origin.clone()),
-                );
-                about.server = Some(
-                    methods
-                        .map(|methods| {
-                            (
-                                format!("{} {}", methods.software.name, methods.software.version),
-                                methods.protocol,
-                            )
-                        })
-                        .map_err(|error| failure_text(&error, &origin)),
-                );
-                cx.notify();
-            });
-        });
-        About {
-            sync,
-            deployment: None,
-            server: None,
-            _reads: reads,
-        }
-    }
-}
-
-impl Render for About {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = cx.tokens();
-        let row = |label: String, value: String| {
-            h_flex()
-                .gap_3()
-                .justify_between()
-                .text_sm()
-                .child(div().text_color(tokens.ink_muted).child(label))
-                .child(div().text_right().child(value))
-        };
-        let ours = Protocol::ours();
-        let (server, protocol) = match &self.server {
-            None => (tr::loading(), tr::loading()),
-            Some(Err(_)) => (tr::about::server_unknown(), tr::about::server_unknown()),
-            Some(Ok((software, theirs))) => (
-                software.clone(),
-                tr::about::protocol_versions(protocol_range(&ours), protocol_range(theirs)),
-            ),
-        };
-        v_flex()
-            .gap_4()
-            .children(
-                self.deployment
-                    .clone()
-                    .map(|deployment| div().child(tr::about::on_deployment(deployment))),
-            )
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr::about::versions()),
-                    )
-                    .child(row(tr::about::app(), env!("CARGO_PKG_VERSION").to_owned()))
-                    .child(row(tr::about::server(), server))
-                    .child(row(tr::about::protocol(), protocol)),
-            )
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr::about::your_rights()),
-                    )
-                    .child(div().text_sm().child(tr::about::your_rights_summary()))
-                    .child(
-                        h_flex().gap_2().child(
-                            Button::new("about-license")
-                                .link()
-                                .label(tr::about::read_license())
-                                .on_click(|_, _, cx| {
-                                    cx.open_url("https://www.mozilla.org/en-US/MPL/2.0/")
-                                }),
-                        ),
-                    ),
-            )
     }
 }

@@ -1,7 +1,12 @@
 //! The GPUI client for Linux, macOS, Windows, and iOS.
 
 #[cfg(not(target_os = "ios"))]
+mod file_log;
+#[cfg(not(target_os = "ios"))]
 mod instance;
+mod shipped {
+    include!(concat!(env!("OUT_DIR"), "/shipped.rs"));
+}
 
 use aspen_client_io::Io;
 use futures::StreamExt as _;
@@ -12,6 +17,11 @@ use gpui_kit::*;
 type Handed = Option<String>;
 
 fn main() {
+    #[cfg(not(target_os = "ios"))]
+    let data_dir = aspen_client_io::native_profile::data_dir();
+    #[cfg(not(target_os = "ios"))]
+    file_log::start(data_dir.as_deref().ok().map(file_log::directory));
+    #[cfg(target_os = "ios")]
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     // The first `aspen://app/…` link on the command line, as the system launches the app with
     // one it opens.
@@ -20,8 +30,8 @@ fn main() {
         .find_map(|arg| aspen_gpui::app_link(arg.to_str()?).map(str::to_owned));
     let (handed, mut arriving) = mpsc::unbounded::<Handed>();
     #[cfg(not(target_os = "ios"))]
-    match aspen_client_io::native_profile::data_dir() {
-        Ok(dir) => match instance::claim(&dir, launched.as_deref(), handed.clone()) {
+    match &data_dir {
+        Ok(dir) => match instance::claim(dir, launched.as_deref(), handed.clone()) {
             instance::Claim::First | instance::Claim::Alone => {}
             instance::Claim::Handed => return,
         },
@@ -59,6 +69,7 @@ fn main() {
     });
     app.run(move |cx| {
         gpui_kit::init(cx);
+        aspen_gpui::about::install(&shipped::SHIPPED, cx);
         if let Err(error) = aspen_gpui::fonts::install(cx) {
             log::error!("{error}");
             cx.quit();
@@ -66,7 +77,7 @@ fn main() {
         }
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(720.)), cx)),
-            ..Default::default()
+            ..aspen_gpui::title_bar::window_options(&*profile.storage)
         };
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| aspen_gpui::Root::new(io, profile, window, cx))

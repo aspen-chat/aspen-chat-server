@@ -4,13 +4,15 @@
 //! `ServerGate` (`App.tsx`), `SignedOut` (`RootLayout.tsx`), and `InsecurePage`;
 //! `client/docs/architecture/sign-in.md` describes them.
 
+use crate::pages::{self, Page};
 use crate::saved::Saved;
 use crate::server_form::{ServerForm, ServerFormEvent};
 use crate::sign_in::{SignIn, SignedIn};
 use crate::spoken::said;
 use crate::welcome::{ChangeServer, Welcome, aspen_icon, icon_size};
+use aspen_client_api::DocumentKind;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::host_of;
+use aspen_client_core::net::{Client, host_of};
 use aspen_client_core::signed_out::StartingServer;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
@@ -31,6 +33,8 @@ enum View {
         _form: Subscription,
     },
     Server {
+        /// The chosen deployment's, which its policies are read through too.
+        client: Client,
         welcome: Entity<Welcome>,
         sign_in: Entity<SignIn>,
         _subscriptions: [Subscription; 2],
@@ -85,7 +89,7 @@ impl SignedOut {
         let offers_change = !self.saved.server_is_fixed();
         let saved = self.saved.clone();
         let welcome = cx.new(|cx| Welcome::new(saved, client.clone(), offers_change, cx));
-        let sign_in = cx.new(|cx| SignIn::new(client, window, cx));
+        let sign_in = cx.new(|cx| SignIn::new(client.clone(), window, cx));
         let changing = cx.subscribe_in(
             &welcome,
             window,
@@ -99,6 +103,7 @@ impl SignedOut {
         });
         self.server = Some(origin);
         self.view = View::Server {
+            client,
             welcome,
             sign_in,
             _subscriptions: [changing, signed_in],
@@ -106,15 +111,17 @@ impl SignedOut {
     }
 
     /// The deployment's Privacy Policy and Terms of Use, offered whether or not it has published
-    /// them, since the page says when it has not. They open in the browser at the deployment's
-    /// web client, which shares its origin.
-    fn policies(origin: &str, cx: &App) -> impl IntoElement {
-        let link = |id: &'static str, label: String, path: &'static str| {
-            let address = format!("{origin}{path}");
+    /// them, since the page says when it has not. Each opens in place of this screen.
+    fn policies(client: &Client, cx: &App) -> impl IntoElement {
+        let link = |id: &'static str, label: String, kind: DocumentKind| {
+            let client = client.clone();
             Button::new(id)
                 .link()
                 .label(label)
-                .on_click(move |_, _, cx| cx.open_url(&address))
+                .on_click(move |_, window, cx| {
+                    let client = client.clone();
+                    pages::open(Page::Document { kind, client }, window, cx)
+                })
         };
         h_flex()
             .id("policies")
@@ -129,12 +136,12 @@ impl SignedOut {
             .child(link(
                 "privacy-policy",
                 tr::documents::privacy_policy(),
-                "/privacy",
+                DocumentKind::PrivacyPolicy,
             ))
             .child(link(
                 "terms-of-use",
                 tr::documents::terms_of_use(),
-                "/terms",
+                DocumentKind::TermsOfUse,
             ))
             .test_support()
     }
@@ -183,7 +190,10 @@ impl Render for SignedOut {
             View::Insecure(origin) => (Self::insecure(origin, window, cx), None),
             View::Choosing { form, .. } => (form.clone().into_any_element(), None),
             View::Server {
-                welcome, sign_in, ..
+                client,
+                welcome,
+                sign_in,
+                ..
             } => (
                 v_flex()
                     .w_full()
@@ -192,13 +202,13 @@ impl Render for SignedOut {
                     .child(welcome.clone())
                     .child(sign_in.clone())
                     .into_any_element(),
-                self.server.as_deref().map(|origin| {
+                Some(
                     v_flex()
                         .gap_3()
                         .items_center()
                         .child(Self::child_safety(cx))
-                        .child(Self::policies(origin, cx))
-                }),
+                        .child(Self::policies(client, cx)),
+                ),
             ),
         };
         div()

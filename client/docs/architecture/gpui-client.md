@@ -20,6 +20,7 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `io` (`aspen_client_io`)                         | What the core is given to reach a deployment with: HTTP, WebSockets, timers, and the clock, on a small tokio runtime natively and through the browser on the web, and where each platform keeps a profile.   |
 | `markup` (`aspen_client_markup`)                 | How a message's text is read: the TypeScript client's Markdown pipeline (`remark-parse`, `remark-gfm`, and its own plugins) ported onto markdown-rs, and the tree the app draws from.                        |
 | `app` (`aspen_gpui`)                             | The views, on the core, for every platform.                                                                                                                                                                  |
+| `attributions` (`aspen_attributions`)            | What a binary ships, listed by its build script for the Open Source Attributions page, and what the build says of itself in About Aspen (see The shell around the app).                                      |
 | `browser` (`aspen-browser`)                      | The desktop's browser helper: a process of its own linking CEF, which draws pages off screen for the app (see The browser).                                                                                  |
 | `browser_protocol` (`aspen_browser_protocol`)    | What the app and the helper say to each other over the helper's standard input and output.                                                                                                                   |
 | `embed_shell` (`aspen_embed_shell`)              | The shell page a shown page is framed in, and the plugin bridge's script, for any browser that hosts it.                                                                                                     |
@@ -130,6 +131,7 @@ the other's files or both run the same vectors.
   | `spec/permission_vectors.json`                  | `core/src/community_settings.rs`                    | `packages/protocol/test/permissions.test.ts`                                                          |
   | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                           | `packages/app/src/theme/nameColors.test.ts`                                                           |
   | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                            | `packages/app/src/features/messages/callLength.test.ts`                                               |
+  | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                 | `packages/app/attributions/plugin.test.ts`                                                            |
 
 ## Text
 
@@ -538,9 +540,10 @@ and pressed, `app::navigate::follow` takes it where it leads:
   `CommunityScreen` and `ChannelScreen` say them.
 - **An invite of the home** opens its invite screen, and a registration link its community invite's,
   or home (see Getting into a community).
-- **What this client has no screen for** (the dashboard, adding a bot, attributions, another
-  deployment, which this client does not sign in to) opens in the system's browser, at the
-  deployment's web client; another deployment's invite opens on that deployment's web client.
+- **The home's attributions** open in place of the screen (see The shell around the app).
+- **What this client has no screen for** (the dashboard, adding a bot, another deployment, which
+  this client does not sign in to) opens in the system's browser, at the deployment's web client;
+  another deployment's invite opens on that deployment's web client.
 - **Any other page or mail address** opens in the system's browser, checked by
   `core::safe_url::message_link_url` first.
 
@@ -716,6 +719,58 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   signal for a window hidden or shown, so only focus says so.
 
 `app/examples/profiles.rs` drives these against a deployment as the other drivers do.
+
+## The shell around the app
+
+- **About Aspen** (`app::about`), from Settings' foot, shows what `AboutDialog` shows: the
+  deployment, the versions of the app (with the commit and whether its checkout had changes), of
+  GPUI in the desktop app's row, of the server and the protocol each speaks, the links to the
+  attributions and the deployment's policies, and the reader's rights under the licence with the
+  source of the build. What a build says of itself is `about::Shipped`, which the desktop app's
+  build script writes and `main.rs` installs as the app starts; a build that installs none shows the
+  app's version alone and lists no packages.
+- **Pages in place of the screen** (`app::pages`): the Open Source Attributions and the deployment's
+  Privacy Policy and Terms of Use, signed in or out, as `/attributions`, `/privacy`, and `/terms`
+  are in the TypeScript client. Opening one closes the dialogs over the screen; the screen stays
+  open beneath it, and the page leads back to it (to the sign-in screen signed out, to the
+  communities signed in). The window is titled by the page.
+- **The attributions** (`app::attributions`) list every package each part of this build ships, the
+  app's and the desktop's browser helper's, filtered by name or licence, a row at a time as the list
+  scrolls; a package's licence texts open in a dialog. The list is made by `aspen-desktop`'s build
+  script (`aspen_attributions::collect`) from `cargo metadata` for the target being built: every
+  crate the binary and the helper link, read from Cargo's registry, with the licence files each
+  publishes (the rules `licenseFiles` follows, held together by
+  `spec/attribution_license_file_vectors.json`), or the standard text of each licence its expression
+  names (`packages/app/attributions/spdx/`); and the assets it ships beside them (the fonts, by
+  `fonts/manifest.json`; Phosphor's icons; the emoji picker's data; the sound pack on the desktop).
+  A package it cannot attribute fails the build. The list is packed with deflate and included in the
+  binary, unpacked only when the page opens. The libraries the call engine links (WebRTC) and CEF's
+  own Chromium notices are not crates and are not listed yet.
+- **The deployment's documents** (`app::documents`) are read when the page opens through the client
+  the screen beneath uses (the home's signed in, the sign-in screen's deployment signed out) and
+  drawn by `aspen_client_markup::documents`, which reads them as `DocumentText` does: GFM with the
+  messages' limits, links named by their own words, pictures as their descriptions and never loaded,
+  raw HTML left out, and headings a level below the page's title. The date it was last updated is
+  written out in the reader's language (`i18n::long_date`).
+- **The desktop window's title bar** (`app::title_bar`, as [the title bar](title-bar.md) describes
+  the Electron app's): a strip in the community rail's colour with the window's title centred, drawn
+  by gpui-kit's `TitleBar`, which places the window's buttons and drags the window. Windows and
+  macOS always draw it; on Linux the reader may keep the desktop's title bar instead
+  (`aspen.titleBar`), which the window asks the desktop for at once, and a desktop that draws none
+  gets the strip whatever the choice. The kit's overlays start below it (the `gpui-component` fork's
+  `set_title_bar_height`), so a dialog leaves it undimmed. It is 32 pixels tall at the normal zoom
+  and never under 28 on screen.
+- **The log file** (`desktop/src/file_log.rs`, as [the desktop log](desktop-log.md) describes the
+  Electron app's): `aspen.log` in the profile's `logs/` directory (`~/Library/Logs/Aspen GPUI` on
+  macOS), rolled to `aspen.old.log` at 256 KiB, each entry stamped in UTC to the millisecond, cut at
+  8 KiB, and named by its source: `main` for the desktop shell and everything outside the app,
+  `page` for the app's warnings and errors with where in the source they were raised, and `browser`
+  for what the browser helper writes to its standard error and how it ended. The first line names
+  the app's version, the system, and GPUI's version. A data directory may be given with
+  `ASPEN_DESKTOP_USER_DATA`, as the Electron app's profile may.
+
+`app/examples/shell.rs` drives About, the attributions, and the documents, signed out and in,
+checking each by what it shows and the window's title.
 
 ## Calls
 
@@ -945,18 +1000,19 @@ Ten crates are built from copies under `client/gpui/forks/`. Nine are put in pla
 ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input counts as the
 pointer's, a base text style for the window, a scale of the text within part of it, what the message
 list needs to hold the view still, lines laid out from their clusters in reading order (see Text),
-what its accessibility tree says of pressed controls and labels, and Click pressing an element
-wherever it is; `gpui_renderer_wgpu`, whose text system draws a variable font at the weight asked
-for, paints COLRv1 colour glyphs, chooses a face by the whole grapheme and its presentation, and
-places a line's baseline by the font asked for; `cosmic-text`, which shapes a line whole and each
-grapheme in the face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does;
-`gpui-base`, whose input draws and moves its selection by cluster, and whose popovers can be named
-and leave a menu to be the menu; `markdown` (markdown-rs), which reads `*` and `_` written against
-each other as micromark does; `accesskit_android`, which sends Android no accessibility event while
-accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is,
-that a disabled button is disabled, and which nodes are in a live region; and `gpui-component`,
-whose Close buttons are named in the app's language and whose icon-only buttons' tooltips are their
-names. The tenth, `gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names
+what its accessibility tree says of pressed controls and labels, Click pressing an element wherever
+it is, and a test window that says its title; `gpui_renderer_wgpu`, whose text system draws a
+variable font at the weight asked for, paints COLRv1 colour glyphs, chooses a face by the whole
+grapheme and its presentation, and places a line's baseline by the font asked for; `cosmic-text`,
+which shapes a line whole and each grapheme in the face that draws it; `harfrust`, which forms
+Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose input draws and moves its selection by
+cluster, and whose popovers can be named and leave a menu to be the menu; `markdown` (markdown-rs),
+which reads `*` and `_` written against each other as micromark does; `accesskit_android`, which
+sends Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which
+tells AT-SPI which landmark a landmark is, that a disabled button is disabled, and which nodes are
+in a live region; and `gpui-component`, whose Close buttons are named in the app's language, whose
+icon-only buttons' tooltips are their names, and whose overlays start below the title bar the app
+draws. The tenth, `gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names
 by path (see Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a
 workspace of its own, its tests run from its own directory. `forks/README.md` says what each
 changes, how to run its tests, and when it can be dropped.

@@ -223,6 +223,20 @@ fn scheduled_times_are_written_with_their_weekday() {
 }
 
 #[test]
+fn a_documents_date_is_written_out() {
+    // 2026-12-15T02:05:00Z, still the 14th five hours behind UTC.
+    let at = LocalTime {
+        at_ms: 1_797_300_300_000,
+        offset_seconds: -5 * 3600,
+    };
+    show(resolve(ENGLISH, &[]));
+    assert_eq!(long_date(at), "December 14, 2026");
+    show(resolve("es", &[]));
+    assert_eq!(long_date(at), "14 de diciembre de 2026");
+    show(resolve(ENGLISH, &[]));
+}
+
+#[test]
 fn a_date_field_is_laid_out_as_the_locale_writes_a_date() {
     use DateFieldPiece::{Day, DayPeriod, Hour, Literal, Minute, Month, Year};
     show(resolve(ENGLISH, &["en-US".to_owned()]));

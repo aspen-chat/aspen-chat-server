@@ -1,0 +1,66 @@
+//! Lists what this binary ships for the Open Source Attributions page, and what the build says of
+//! itself in About Aspen (`aspen_attributions`), into `shipped.rs` beside the list, which
+//! `main.rs` includes. A build that cannot list everything fails.
+
+use aspen_attributions::collect::{self, Shipped};
+use std::path::PathBuf;
+
+fn main() {
+    let manifest = PathBuf::from(env("CARGO_MANIFEST_DIR"));
+    let workspace = manifest.join("..");
+    let repository = workspace.join("../..");
+    let out = PathBuf::from(env("OUT_DIR"));
+    let target = env("TARGET");
+    let os = env("CARGO_CFG_TARGET_OS");
+    // Calls, whose cues are the sound pack's, and the browser helper are the desktop's alone.
+    let desktop = matches!(os.as_str(), "linux" | "macos" | "windows" | "freebsd");
+    let beside: &[&str] = if desktop { &["aspen-browser"] } else { &[] };
+    let listed = collect::list(
+        &PathBuf::from(env("CARGO")),
+        &workspace,
+        &target,
+        &Shipped {
+            app: &env("CARGO_PKG_NAME"),
+            sounds: desktop,
+            beside,
+        },
+    )
+    .unwrap_or_else(|error| panic!("listing what the app ships: {error}"));
+    let info = aspen_attributions::build_info::read(&repository)
+        .unwrap_or_else(|error| panic!("reading the build's version: {error}"));
+    let gpui = listed
+        .versions
+        .get("gpui")
+        .expect("the app is built on GPUI")
+        .clone();
+    std::fs::write(out.join("attributions.deflate"), listed.attributions.pack())
+        .expect("OUT_DIR is writable");
+    let shipped = format!(
+        "/// What this build is and ships, for About Aspen and the attributions page.\n\
+         pub static SHIPPED: aspen_gpui::about::Shipped = aspen_gpui::about::Shipped {{\n\
+         \x20   version: env!(\"CARGO_PKG_VERSION\"),\n\
+         \x20   commit: {commit:?},\n\
+         \x20   modified: {modified},\n\
+         \x20   source: {source:?},\n\
+         \x20   gpui: {gpui:?},\n\
+         \x20   attributions: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/attributions.deflate\")),\n\
+         }};\n",
+        commit = info.commit,
+        modified = info.modified,
+        source = info.source,
+    );
+    std::fs::write(out.join("shipped.rs"), shipped).expect("OUT_DIR is writable");
+    for path in listed.read.iter().chain(&info.read) {
+        println!("cargo::rerun-if-changed={}", path.display());
+    }
+    for variable in [
+        aspen_attributions::build_info::COMMIT_VARIABLE,
+        aspen_attributions::build_info::MODIFIED_VARIABLE,
+    ] {
+        println!("cargo::rerun-if-env-changed={variable}");
+    }
+}
+
+fn env(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("Cargo sets {name} for build scripts"))
+}

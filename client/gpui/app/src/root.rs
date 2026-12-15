@@ -1,9 +1,13 @@
 use crate::age_gate;
+use crate::attributions::AttributionsPage;
+use crate::documents::DocumentPage;
 use crate::home::Home;
+use crate::pages::{self, Page};
 use crate::saved::Saved;
 use crate::sign_in::SignedIn;
 use crate::signed_out::SignedOut;
 use crate::theme::{self, Choices, Look};
+use crate::title_bar;
 use aspen_client_core::age_gate::{AgeSignal, Gate, gate_after, store_age_answer};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{
@@ -40,6 +44,30 @@ pub struct Root {
     _system_contrast: Task<()>,
     /// The window's title as last set, which the system shows and assistive technology reads.
     title: String,
+    /// A page shown in place of the screen, which stays open beneath it.
+    page: Option<Shown>,
+}
+
+/// A page open in place of the screen ([`pages`]).
+enum Shown {
+    Attributions(Entity<AttributionsPage>),
+    Document(Entity<DocumentPage>),
+}
+
+impl Shown {
+    fn title(&self, cx: &App) -> String {
+        match self {
+            Shown::Attributions(_) => AttributionsPage::title(),
+            Shown::Document(page) => page.read(cx).title(),
+        }
+    }
+
+    fn view(&self) -> AnyView {
+        match self {
+            Shown::Attributions(page) => page.clone().into(),
+            Shown::Document(page) => page.clone().into(),
+        }
+    }
 }
 
 enum Screen {
@@ -72,6 +100,13 @@ impl Root {
         crate::language::install(profile.storage.clone(), cx);
         crate::settings::install(profile.storage.clone(), cx);
         crate::named_menu::bind_menu_key(cx);
+        let this = cx.weak_entity();
+        pages::serve(
+            move |page, window, cx| {
+                let _ = this.update(cx, |root, cx| root.show_page(page, window, cx));
+            },
+            cx,
+        );
         theme::apply(Choices::stored(&*profile.storage), window.appearance(), cx);
         let appearance = cx.observe_window_appearance(window, |_, window, cx| {
             let choices = cx.global::<Look>().choices;
@@ -87,6 +122,7 @@ impl Root {
             _appearance: appearance,
             _system_contrast: crate::system_contrast::follow(window, cx),
             title: String::new(),
+            page: None,
         };
         match root.io.ask_age() {
             None => root.pass_gate(AgeSignal::None, window, cx),
@@ -280,6 +316,47 @@ impl Root {
         }
     }
 
+    fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Some(match page {
+            Page::Attributions => {
+                Shown::Attributions(cx.new(|cx| AttributionsPage::new(window, cx)))
+            }
+            Page::Document { kind, client } => {
+                let io = self.io.clone();
+                Shown::Document(cx.new(|cx| DocumentPage::new(kind, client, io, cx)))
+            }
+        });
+        cx.notify();
+    }
+
+    /// `page` with the way back to the screen it covers above it: to the sign-in screen signed
+    /// out, and to the communities signed in.
+    fn page(&self, page: &Shown, cx: &mut Context<Self>) -> AnyElement {
+        let back = if matches!(self.screen, Screen::Home { .. }) {
+            tr::back_home()
+        } else {
+            tr::about::back_to_sign_in()
+        };
+        v_flex()
+            .size_full()
+            .child(
+                h_flex()
+                    .px_4()
+                    .pt_3()
+                    .child(
+                        Button::new("page-back")
+                            .link()
+                            .label(back)
+                            .on_click(cx.listener(|root, _, _, cx| {
+                                root.page = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(div().flex_1().min_h_0().child(page.view()))
+            .into_any_element()
+    }
+
     fn refused(&self, unreadable: bool, cx: &mut Context<Self>) -> AnyElement {
         let (heading, body, other) = if unreadable {
             (
@@ -346,9 +423,10 @@ impl Render for Root {
         crate::fonts::fall_back(window);
         // Titled after where the reader is, no more closely than a community, as the TypeScript
         // client titles its page (`documentTitle.ts`).
-        let page = match &self.screen {
-            Screen::Home { home, .. } => Some(home.read(cx).sidebar_title()),
-            _ => None,
+        let page = match (&self.page, &self.screen) {
+            (Some(page), _) => Some(page.title(cx)),
+            (None, Screen::Home { home, .. }) => Some(home.read(cx).sidebar_title()),
+            (None, _) => None,
         }
         .filter(|page| !page.is_empty());
         let title = match page {
@@ -359,29 +437,34 @@ impl Render for Root {
             window.set_window_title(&title);
             self.title = title;
         }
-        let home = matches!(self.screen, Screen::Home { .. });
-        let content = match &self.screen {
-            Screen::AgeChecking { .. } => div().into_any_element(),
-            Screen::AgeQuestion => age_gate::question(
-                &self.gate_focus,
-                {
-                    let root = cx.entity().downgrade();
-                    move |over_18, window, cx| {
-                        let _ = root.update(cx, |root, cx| root.answer_age(over_18, window, cx));
-                    }
-                },
-                cx,
-            ),
-            Screen::AgeRefused => age_gate::refusal(&self.gate_focus, cx),
-            Screen::Opening { .. } => v_flex()
-                .size_full()
-                .justify_center()
-                .items_center()
-                .child(tr::saved_sign_ins::opening())
-                .into_any_element(),
-            Screen::Refused { unreadable } => self.refused(*unreadable, cx),
-            Screen::SignedOut { signed_out, .. } => signed_out.clone().into_any_element(),
-            Screen::Home { home, .. } => home.clone().into_any_element(),
+        let home = matches!(self.screen, Screen::Home { .. }) && self.page.is_none();
+        let content = if let Some(page) = &self.page {
+            self.page(page, cx)
+        } else {
+            match &self.screen {
+                Screen::AgeChecking { .. } => div().into_any_element(),
+                Screen::AgeQuestion => age_gate::question(
+                    &self.gate_focus,
+                    {
+                        let root = cx.entity().downgrade();
+                        move |over_18, window, cx| {
+                            let _ =
+                                root.update(cx, |root, cx| root.answer_age(over_18, window, cx));
+                        }
+                    },
+                    cx,
+                ),
+                Screen::AgeRefused => age_gate::refusal(&self.gate_focus, cx),
+                Screen::Opening { .. } => v_flex()
+                    .size_full()
+                    .justify_center()
+                    .items_center()
+                    .child(tr::saved_sign_ins::opening())
+                    .into_any_element(),
+                Screen::Refused { unreadable } => self.refused(*unreadable, cx),
+                Screen::SignedOut { signed_out, .. } => signed_out.clone().into_any_element(),
+                Screen::Home { home, .. } => home.clone().into_any_element(),
+            }
         };
         // Home marks its own main region, the conversation, beside its sidebars; every other
         // screen is the main region whole.
@@ -399,16 +482,30 @@ impl Render for Root {
         // these edges (none on a desktop). The background is drawn beneath them and everything
         // else is kept clear of them, so the message box stays above the keyboard.
         let insets = window.insets().effective();
-        div()
-            .relative()
+        let zoom = 1.;
+        let strip = title_bar::strip(&self.title, zoom, window, cx);
+        let strip_height = match strip {
+            Some(_) => title_bar::height(zoom),
+            None => px(0.),
+        };
+        gpui_kit::component::set_title_bar_height(window, strip_height, cx);
+        v_flex()
             .size_full()
-            .pt(insets.top)
-            .pr(insets.right)
-            .pb(insets.bottom)
-            .pl(insets.left)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(content)
-            .child(crate::announce::announcer(cx))
+            .children(strip)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .pt(insets.top)
+                    .pr(insets.right)
+                    .pb(insets.bottom)
+                    .pl(insets.left)
+                    .child(content)
+                    .child(crate::announce::announcer(cx)),
+            )
     }
 }
