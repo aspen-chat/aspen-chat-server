@@ -1,6 +1,7 @@
 //! Drives what the desktop shell shows around the app: About Aspen, the Open Source
 //! Attributions, and the deployment's Privacy Policy and Terms of Use, signed out and signed in,
-//! each checked by what it shows and the window's title, and saved as a picture:
+//! each checked by what it shows and the window's title, and the window's zoom, from Settings,
+//! its keys, and Ctrl with the wheel; each saved as a picture:
 //! `cargo run -p aspen_gpui --example shell -- http://127.0.0.1:19820 <directory>`.
 //! The deployment must allow registration without an invite, and have published a Privacy Policy
 //! (`aspen-ul documents set privacyPolicy <file>`) and no Terms of Use. The attributions listed
@@ -15,14 +16,16 @@ mod support;
 
 use aspen_attributions::collect::{self, Shipped};
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::MemoryStorage;
+use aspen_client_core::net::{MemoryStorage, Storage as _};
 use aspen_client_io::{Io, Profile};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
-use support::drive::{Kept, answer_yes, click, click_label, linger, open, save, settle, type_into};
+use support::drive::{
+    Kept, answer_yes, click, click_label, linger, open_at, save, settle, type_into,
+};
 
 /// The desktop app's attributions, as its build script lists them for this machine.
 fn attributions() -> &'static [u8] {
@@ -72,6 +75,80 @@ fn expect_document(cx: &mut HeadlessAppContext, window: AnyWindowHandle, expecte
     });
 }
 
+fn zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> f32 {
+    cx.update_window(window, |_, window, _| window.zoom())
+        .unwrap()
+}
+
+/// Presses `key` with the zoom's modifier, Ctrl (⌘ on macOS), and checks the window is drawn at
+/// `expected` after.
+fn zoom_key(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str, expected: f32) {
+    let command = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    support::drive::press(cx, window, &format!("{command}-{key}"));
+    settle(cx, window, |_| true);
+    assert_eq!(zoom(cx, window), expected, "after {command}-{key}");
+}
+
+/// Turns the wheel by `delta` with Ctrl held, over the middle of the window.
+fn ctrl_wheel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, delta: ScrollDelta) {
+    cx.update_window(window, |_, window, cx| {
+        let viewport = window.viewport_size();
+        window.dispatch_event(
+            PlatformInput::Scroll(ScrollEvent {
+                position: point(viewport.width / 2., viewport.height / 2.),
+                delta,
+                modifiers: Modifiers::control(),
+                touch_phase: TouchPhase::Moved,
+                source: ScrollSource::default(),
+            }),
+            cx,
+        );
+    })
+    .unwrap();
+    settle(cx, window, |_| true);
+}
+
+/// Scrolls Settings, by the wheel, until the control labelled `label` lies inside it, as a
+/// person would before clicking it.
+fn reveal_in_settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    for _ in 0..60 {
+        let step = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let inside = window.find("settings").bounds();
+                let at = window.find_by_label(label).bounds().center();
+                let step = if at.y > inside.bottom() - px(8.) {
+                    -120.
+                } else if at.y < inside.top() + px(8.) {
+                    120.
+                } else {
+                    return None;
+                };
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: inside.center(),
+                        delta: ScrollDelta::Pixels(point(px(0.), px(step))),
+                        modifiers: Modifiers::default(),
+                        touch_phase: TouchPhase::Moved,
+                        source: ScrollSource::Pointer,
+                    }),
+                    cx,
+                );
+                Some(())
+            })
+            .unwrap();
+        if step.is_none() {
+            return;
+        }
+        cx.run_until_parked();
+    }
+    panic!("{label} never scrolled into view");
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let origin = args.next().expect("the deployment's origin");
@@ -91,13 +168,18 @@ fn main() {
     let mut cx = support::drive::app();
     cx.update(|cx| aspen_gpui::about::install(shipped, cx));
 
-    // Signed out: the sign-in screen's foot opens each document in place of it.
+    // Signed out: the sign-in screen's foot opens each document in place of it. The profile
+    // kept a zoom, which the window has from its first frame.
+    let storage = MemoryStorage::default();
+    storage.set(aspen_gpui::zoom::ZOOM_KEY, "1.25");
     let profile = Profile {
-        storage: Rc::new(MemoryStorage::default()),
+        storage: Rc::new(storage),
         vault: Some(Rc::new(Kept::default())),
         page_origin: None,
     };
-    let window = open(&mut cx, &io, profile);
+    // Tall enough that the sign-in screen's foot is in view at the zoom, as it scrolls.
+    let window = open_at(&mut cx, &io, profile, size(px(1100.), px(960.)));
+    assert_eq!(zoom(&mut cx, window), 1.25);
     answer_yes(&mut cx, window);
     settle(&mut cx, window, |window| {
         window
@@ -214,5 +296,69 @@ fn main() {
     click_label(&mut cx, window, &tr::documents::terms_of_use());
     expect_document(&mut cx, window, &tr::documents::no_terms_of_use());
     save(&mut cx, window, &directory, "terms-signed-in");
+
+    // The zoom, chosen in Settings, beside the choice of title bar where there is one.
+    click_label(&mut cx, window, &tr::back_home());
+    click_label(&mut cx, window, &tr::settings::title());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::settings::zoom()).is_some()
+    });
+    let percent = |percent| aspen_client_core::i18n::percent(percent);
+    reveal_in_settings(&mut cx, window, &tr::settings::zoom());
+    click_label(&mut cx, window, &tr::settings::zoom());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&percent(125)).is_some()
+    });
+    click_label(&mut cx, window, &percent(125));
+    settle(&mut cx, window, |window| window.zoom() == 1.25);
+    reveal_in_settings(&mut cx, window, &tr::settings::zoom());
+    linger(&mut cx, window, Duration::from_millis(300));
+    save(&mut cx, window, &directory, "settings-zoomed");
+    if aspen_gpui::title_bar::CHOOSABLE {
+        reveal_in_settings(&mut cx, window, &tr::settings::title_bar());
+        linger(&mut cx, window, Duration::from_millis(300));
+        save(&mut cx, window, &directory, "settings-title-bar");
+    }
+    support::drive::press(&mut cx, window, "escape");
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::settings::zoom()).is_none()
+    });
+
+    // The keys, from anywhere in the window.
+    zoom_key(&mut cx, window, "-", 1.1);
+    zoom_key(&mut cx, window, "0", 1.);
+    zoom_key(&mut cx, window, "=", 1.1);
+    zoom_key(&mut cx, window, "=", 1.25);
+    zoom_key(&mut cx, window, "=", 1.5);
+    linger(&mut cx, window, Duration::from_millis(300));
+    save(&mut cx, window, &directory, "zoomed-150");
+
+    // Ctrl with the wheel: a notch a step, and a touchpad's pixels a step to each 50.
+    if !cfg!(target_os = "macos") {
+        ctrl_wheel(&mut cx, window, ScrollDelta::Lines(point(0., -1.)));
+        assert_eq!(zoom(&mut cx, window), 1.25);
+        ctrl_wheel(
+            &mut cx,
+            window,
+            ScrollDelta::Pixels(point(px(0.), px(-30.))),
+        );
+        assert_eq!(zoom(&mut cx, window), 1.25);
+        ctrl_wheel(
+            &mut cx,
+            window,
+            ScrollDelta::Pixels(point(px(0.), px(-30.))),
+        );
+        assert_eq!(zoom(&mut cx, window), 1.1);
+        ctrl_wheel(&mut cx, window, ScrollDelta::Lines(point(0., 1.)));
+        assert_eq!(zoom(&mut cx, window), 1.25);
+    }
+
+    zoom_key(&mut cx, window, "0", 1.);
+    for expected in [0.9, 0.8, 0.75, 0.67] {
+        zoom_key(&mut cx, window, "-", expected);
+    }
+    linger(&mut cx, window, Duration::from_millis(300));
+    save(&mut cx, window, &directory, "zoomed-67");
+    zoom_key(&mut cx, window, "0", 1.);
     println!("the shell's pages show as they should");
 }

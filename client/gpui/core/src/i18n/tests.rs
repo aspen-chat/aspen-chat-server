@@ -237,6 +237,15 @@ fn a_documents_date_is_written_out() {
 }
 
 #[test]
+fn a_percentage_is_written_as_the_locale_writes_one() {
+    show(resolve(ENGLISH, &[]));
+    assert_eq!(percent(110), "110%");
+    show(resolve("es", &[]));
+    assert_eq!(percent(110), "110\u{a0}%");
+    show(resolve(ENGLISH, &[]));
+}
+
+#[test]
 fn a_date_field_is_laid_out_as_the_locale_writes_a_date() {
     use DateFieldPiece::{Day, DayPeriod, Hour, Literal, Minute, Month, Year};
     show(resolve(ENGLISH, &["en-US".to_owned()]));

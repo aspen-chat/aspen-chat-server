@@ -180,6 +180,10 @@ struct Shown {
     ordinals: PluralRules,
     english_plurals: PluralRules,
     numbers: icu_decimal::DecimalFormatter,
+    /// Percentages: `110%` in English, `110 %` in Spanish.
+    percents: icu_experimental::dimension::percent::formatter::PercentFormatter<
+        icu_decimal::DecimalFormatter,
+    >,
     /// A date written out: `December 14, 2026` in English.
     long_dates: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMD>,
     /// A date and a time of day: `Dec 14, 2026, 3:05 PM` in English.
@@ -384,7 +388,19 @@ pub fn show(resolved: Resolved) {
             icu_datetime::DateTimeFormatter::try_new((&english_locale).into(), field_fields)
         })
         .expect("compiled data has English's date format");
+    let percents = icu_experimental::dimension::percent::formatter::PercentFormatter::try_new(
+        (&locale).into(),
+        Default::default(),
+    )
+    .or_else(|_| {
+        icu_experimental::dimension::percent::formatter::PercentFormatter::try_new(
+            (&english_locale).into(),
+            Default::default(),
+        )
+    })
+    .expect("compiled data has English's percent format");
     let shown = Shown {
+        percents,
         long_dates,
         date_times,
         month_day_times,
@@ -607,6 +623,15 @@ pub fn parts(key: Key, values: &[(&str, Value)]) -> Vec<Part> {
 /// `value` as a number in the shown locale.
 pub fn number(value: impl IntoNumber) -> String {
     current().number(value.into_number())
+}
+
+/// `percent` per cent as the shown locale writes a percentage, as the TypeScript client's
+/// `Intl.NumberFormat` with `style: "percent"` does: `110%` in English.
+pub fn percent(percent: u32) -> String {
+    current()
+        .percents
+        .format(&fixed_decimal::Decimal::from(percent))
+        .to_string()
 }
 
 /// A piece of a list as a locale writes it: one of its items, by place, or the words between.

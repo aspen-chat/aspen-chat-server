@@ -99,6 +99,7 @@ impl Root {
     pub fn new(io: Io, profile: Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::language::install(profile.storage.clone(), cx);
         crate::settings::install(profile.storage.clone(), cx);
+        crate::zoom::install(profile.storage.clone(), window, cx);
         crate::named_menu::bind_menu_key(cx);
         let this = cx.weak_entity();
         pages::serve(
@@ -482,7 +483,7 @@ impl Render for Root {
         // these edges (none on a desktop). The background is drawn beneath them and everything
         // else is kept clear of them, so the message box stays above the keyboard.
         let insets = window.insets().effective();
-        let zoom = 1.;
+        let zoom = window.zoom();
         let strip = title_bar::strip(&self.title, zoom, window, cx);
         let strip_height = match strip {
             Some(_) => title_bar::height(zoom),
@@ -493,6 +494,14 @@ impl Render for Root {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    |_, _, window, _| crate::zoom::take_the_wheel(window),
+                )
+                .absolute()
+                .size_0(),
+            )
             .children(strip)
             .child(
                 div()

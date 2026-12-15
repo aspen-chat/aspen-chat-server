@@ -759,7 +759,17 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   (`aspen.titleBar`), which the window asks the desktop for at once, and a desktop that draws none
   gets the strip whatever the choice. The kit's overlays start below it (the `gpui-component` fork's
   `set_title_bar_height`), so a dialog leaves it undimmed. It is 32 pixels tall at the normal zoom
-  and never under 28 on screen.
+  and never under 28 on screen. Settings' Appearance offers the choice on Linux.
+- **The zoom** (`app::zoom`, as [Preferences](preferences.md) describes the Electron app's): the
+  whole window drawn larger or smaller as a browser zooms a page, through the `gpui` fork's
+  `Window::set_zoom`, which draws at the display's scale times the zoom so the layout reflows and
+  text is drawn at the size it is shown, and measures input in the window's own units. The factor is
+  one of `zoom.ts`'s steps, kept in the profile (`aspen.zoom`) and given to the window as `Root` is
+  built, before its first frame. Ctrl + and Ctrl − (⌘ on macOS) step it and Ctrl 0 puts it back,
+  taken before anything in the window sees them (`App::intercept_keystrokes`); on Linux and Windows,
+  as in Chromium, so does Ctrl with the wheel, a notch a step and a touchpad's scroll a step for
+  each 50 pixels. Settings' Appearance offers the steps as a menu, and in a build with no zoom of
+  its own says what zooms it instead. The title bar's strip grows with it.
 - **The log file** (`desktop/src/file_log.rs`, as [the desktop log](desktop-log.md) describes the
   Electron app's): `aspen.log` in the profile's `logs/` directory (`~/Library/Logs/Aspen GPUI` on
   macOS), rolled to `aspen.old.log` at 256 KiB, each entry stamped in UTC to the millisecond, cut at
@@ -770,7 +780,8 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   `ASPEN_DESKTOP_USER_DATA`, as the Electron app's profile may.
 
 `app/examples/shell.rs` drives About, the attributions, and the documents, signed out and in,
-checking each by what it shows and the window's title.
+checking each by what it shows and the window's title, and the zoom: a window opened over a profile
+that kept one, Settings' menu, the keys, and Ctrl with the wheel.
 
 ## Calls
 

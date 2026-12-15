@@ -176,6 +176,58 @@ fn toggle(
         .child(hint(detail, cx).pl(px(24.)))
 }
 
+/// How large the whole window is drawn (`ZoomSlider.tsx`), chosen from the steps Ctrl + and
+/// Ctrl − move between. Where the app has no zoom of its own, what zooms it instead.
+fn zoom_choice(window: &Window, cx: &App) -> AnyElement {
+    if !crate::zoom::AVAILABLE {
+        let instead = if cfg!(target_os = "ios") {
+            tr::settings::zoom_on_ios()
+        } else if cfg!(target_os = "android") {
+            tr::settings::zoom_on_android()
+        } else {
+            tr::settings::zoom_in_browser()
+        };
+        return hint(instead, cx).into_any_element();
+    }
+    let percent = |factor: f32| i18n::percent((factor * 100.).round() as u32);
+    let current = crate::zoom::STEPS[crate::zoom::nearest_step(window.zoom())];
+    let key = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl"
+    };
+    v_flex()
+        .gap_1()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(tr::settings::zoom()),
+        )
+        .child(
+            h_flex().child(
+                Button::new("settings-zoom")
+                    .outline()
+                    .label(percent(current))
+                    .icon(KitIcon::new(Icon::CaretDown).xsmall())
+                    .accessibility_label(tr::settings::zoom())
+                    .named_menu(tr::settings::zoom(), move |menu, _, _| {
+                        crate::zoom::STEPS.into_iter().fold(menu, |menu, step| {
+                            menu.item(
+                                PopupMenuItem::new(percent(step))
+                                    .checked(step == current)
+                                    .on_click(move |_, window, cx| {
+                                        crate::zoom::set(step, window, cx)
+                                    }),
+                            )
+                        })
+                    }),
+            ),
+        )
+        .child(hint(tr::settings::zoom_keys_hint(key), cx))
+        .into_any_element()
+}
+
 fn palette_name(palette: Palette) -> String {
     match palette {
         Palette::Aspen => tr::palettes::aspen(),
@@ -426,7 +478,7 @@ impl Settings {
             .into_any_element()
     }
 
-    fn appearance(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn appearance(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let choices = cx.global::<Look>().choices;
         let preferences = self.sync.preferences();
         let (size, spacing, name_colors) = (
@@ -528,6 +580,7 @@ impl Settings {
                 },
             ))
             .child(hint(tr::contrast_hint(), cx))
+            .child(zoom_choice(window, cx))
             .child(radio_choices(
                 "settings-text-size",
                 tr::settings::message_text_size(),
@@ -588,6 +641,20 @@ impl Settings {
                 },
                 cx,
             ))
+            .when(crate::title_bar::CHOOSABLE, |section| {
+                let storage = cx.global::<InstallStorage>().0.clone();
+                section.child(toggle(
+                    "settings-title-bar",
+                    tr::settings::title_bar(),
+                    tr::settings::title_bar_hint(),
+                    crate::title_bar::chosen(&*storage),
+                    move |checked, window, _| {
+                        crate::title_bar::choose(checked, &*storage, window);
+                        window.refresh();
+                    },
+                    cx,
+                ))
+            })
             .into_any_element()
     }
 
@@ -671,7 +738,7 @@ impl Render for Settings {
         let audio: Option<AnyElement> = None;
         let notifications = self.notifications(cx);
         let language = self.language(cx);
-        let appearance = self.appearance(cx);
+        let appearance = self.appearance(window, cx);
         let messages = self.account_toggle(
             "settings-emoticons",
             tr::settings::messages(),

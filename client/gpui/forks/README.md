@@ -94,6 +94,15 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - The test platform's window answers `get_title` with the title last set, so a driver reads the
     window's title (`Window::window_title`) as it reads a platform window's. 0.3.0 answers an empty
     title.
+  - A window zooms as a browser zooms a page (`Window::set_zoom`, `Window::zoom`): it draws at its
+    display's scale times the zoom, so its viewport is that many times fewer pixels across and its
+    layout reflows. What the platform measures (input events, the content size, the pointer, insets,
+    the visible viewport, and the points and bounds its input handler is asked about) is divided
+    into the window's units on its way in, and what the window hands the platform in its own units
+    (the IME's position, the client inset and corner radii, the window menu's and the traffic
+    lights' positions, the input region, the exclusive zone) is multiplied on its way out. The
+    window's own geometry (`bounds`, `resize`, `WindowOptions::window_bounds`) stays in the
+    platform's units. 0.3.0 has no zoom: `rem_size` scales what is sized in rems and nothing else.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -112,7 +121,8 @@ GPUI repository and do not compile here. Run them with the fork's sources laid o
 GPUI at `v0.3.0`:
 
 ```sh
-cp client/gpui/forks/gpui/src/window.rs <gpui>/crates/gpui/src/
+cp client/gpui/forks/gpui/src/window.rs client/gpui/forks/gpui/src/platform.rs \
+  <gpui>/crates/gpui/src/
 cp client/gpui/forks/gpui/src/elements/div.rs client/gpui/forks/gpui/src/elements/list.rs \
   <gpui>/crates/gpui/src/elements/
 cp client/gpui/forks/gpui/src/platform/test/window.rs <gpui>/crates/gpui/src/platform/test/
