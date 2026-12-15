@@ -23,6 +23,21 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
 
+/// Aspen fork: a face as [`CosmicTextSystem::face_source`] gives it.
+#[derive(Clone)]
+pub struct FaceSource {
+    /// The bytes of the file the face is in, a collection's whole.
+    pub data: Arc<dyn AsRef<[u8]> + Send + Sync>,
+    /// The face's index in a collection; 0 in a file of one face.
+    pub index: u32,
+    /// The file it was read from, or `None` for a face added from memory (`add_fonts`).
+    pub path: Option<std::path::PathBuf>,
+    pub family: String,
+    /// The weight it is drawn at: on its `wght` axis where `has_weight_axis`, else its own.
+    pub weight: u16,
+    pub has_weight_axis: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct FontKey {
     family: SharedString,
@@ -191,6 +206,31 @@ impl CosmicTextSystem {
             cosmic_text::Style::Oblique => gpui::FontStyle::Oblique,
         };
         Ok((gpui::FontWeight(font.weight.0 as f32), style))
+    }
+
+    /// Aspen fork: the face `font_id` draws from, for checks that shape or measure the same face
+    /// apart from cosmic-text (the GPUI client's text checks hold this text system's shaping to
+    /// HarfBuzz's). `None` for an id this text system did not make.
+    pub fn face_source(&self, font_id: FontId) -> Option<FaceSource> {
+        let state = self.0.read();
+        let loaded = state.loaded_fonts.get(font_id.0)?;
+        let face = state.font_system.db().face(loaded.font.id())?;
+        // cosmic-text loads a face only once its file is mapped, so it is never a bare `File`.
+        let (data, path) = match &face.source {
+            cosmic_text::fontdb::Source::Binary(data) => (Arc::clone(data), None),
+            cosmic_text::fontdb::Source::SharedFile(path, data) => {
+                (Arc::clone(data), Some(path.clone()))
+            }
+            cosmic_text::fontdb::Source::File(_) => return None,
+        };
+        Some(FaceSource {
+            data,
+            index: face.index,
+            path,
+            family: face.families.first()?.0.clone(),
+            weight: loaded.weight.0,
+            has_weight_axis: loaded.weight_axis.is_some(),
+        })
     }
 
     /// Builds reports for unresolved source indices after an outer text system

@@ -1,0 +1,5 @@
+[env]
+# The text checks' HarfBuzz (`harfbuzz_rs_now`, `app/tests/text/`) is built from the release the
+# crate bundles, never found through pkg-config, so every machine holds GPUI's shaping to the same
+# HarfBuzz.
+HARFBUZZ_SYS_NO_PKG_CONFIG = "1"

@@ -26,11 +26,16 @@ const FACES: [&[u8]; 4] = [
     include_bytes!("../../fonts/intelonemono/IntelOneMono-Italic[wght].ttf"),
 ];
 
+/// Both faces, upright and italic, as a text system's `add_fonts` takes them.
+pub fn faces() -> Vec<Cow<'static, [u8]>> {
+    FACES.iter().map(|face| Cow::Borrowed(*face)).collect()
+}
+
 /// Adds the faces to the text system and sets the theme's families to them. Called before any
 /// window opens: GPUI panics on the first line it lays out in a family it cannot find.
 pub fn install(cx: &mut App) -> Result<(), String> {
     cx.text_system()
-        .add_fonts(FACES.iter().map(|face| Cow::Borrowed(*face)).collect())
+        .add_fonts(faces())
         .map_err(|error| format!("Aspen's fonts did not load: {error}"))?;
     Theme::update(cx, |theme| {
         theme.font_family = TEXT_FAMILY.into();
@@ -87,7 +92,7 @@ mod tests {
     fn emoji_fall_back_to_the_colour_face() {
         let text_system = CosmicTextSystem::new("Noto Sans");
         text_system
-            .add_fonts(FACES.iter().map(|face| Cow::Borrowed(*face)).collect())
+            .add_fonts(faces())
             .unwrap();
         assert!(
             text_system
@@ -117,7 +122,7 @@ mod tests {
     /// family's own face, never a fallback.
     fn draws(text_system: CosmicTextSystem) {
         text_system
-            .add_fonts(FACES.iter().map(|face| Cow::Borrowed(*face)).collect())
+            .add_fonts(faces())
             .unwrap();
         let text = "Sign in 0O1lI Māori Łódź Tiếng Việt";
         for family in [TEXT_FAMILY, CODE_FAMILY] {

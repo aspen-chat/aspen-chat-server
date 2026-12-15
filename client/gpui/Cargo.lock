@@ -734,6 +734,9 @@ dependencies = [
  "futures",
  "gpui-kit",
  "gpui_renderer_wgpu",
+ "harfbuzz_rs_now",
+ "icu_properties",
+ "icu_segmenter",
  "image",
  "indexmap",
  "log",
@@ -745,6 +748,7 @@ dependencies = [
  "strum",
  "sys-locale",
  "ttf-parser",
+ "unicode-bidi",
  "url",
  "uuid",
  "wuff",
@@ -4173,6 +4177,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "harfbuzz_rs_now"
+version = "2.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7c409e4222b628232c6190ba76ad2baabfd011cd77c6b3bf8d8f8adb96cbcb7"
+dependencies = [
+ "bitflags 2.13.2",
+ "cc",
+ "pkg-config",
+]
+
+[[package]]
 name = "harfrust"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4733,6 +4748,7 @@ dependencies = [
  "icu_properties_data",
  "icu_provider",
  "serde",
+ "unicode-bidi",
  "zerotrie",
  "zerovec",
 ]
@@ -4766,6 +4782,7 @@ version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61b195dc605f81aa181bec9b3bd14e26cc71b903e4644f6af578ca9772c7a710"
 dependencies = [
+ "core_maths",
  "icu_collections",
  "icu_locale_fallback",
  "icu_provider",

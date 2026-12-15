@@ -57,6 +57,14 @@ aspen_client_api = { path = "../api" }
 fastrand = "2"
 gpui-kit = { workspace = true, features = ["test-support"] }
 gpui_renderer_wgpu = "=0.3.0"
+# HarfBuzz itself (MIT; HarfBuzz's own licence is the Old MIT), built from the release the crate
+# bundles: the text checks hold GPUI's shaping to it (`tests/text/`).
+harfbuzz_rs_now = "2.3.2"
+# The text checks' references for direction, scripts, line breaks, and graphemes: ICU4X's data
+# and segmenters (Unicode-3.0), and the bidi algorithm over ICU4X's classes (MIT OR Apache-2.0).
+icu_properties = { version = "2", features = ["unicode_bidi"] }
+icu_segmenter = "2"
+unicode-bidi = "0.3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Reads a saved QR code back, as a scanner would.
 rqrr = "0.11"
