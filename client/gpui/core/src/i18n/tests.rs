@@ -203,6 +203,7 @@ fn times_are_written_as_the_shown_locale_writes_them() {
         offset_seconds: -5 * 3600,
     };
     show(resolve(ENGLISH, &[]));
+    assert_eq!(date(at), "Dec 14, 2026");
     assert_eq!(date_time(at), "Dec 14, 2026, 6:05\u{202f}PM");
     assert_eq!(time_of_day(at), "6:05\u{202f}PM");
     assert_eq!(month_day_time(at), "Dec 14, 6:05\u{202f}PM");

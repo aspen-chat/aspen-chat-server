@@ -567,6 +567,22 @@ drives the feed's tabs, its filters, Mark all read, the saved page, the saved ma
 with Unpin and going to a pin, and a thread's starter heading its replies, checking what the
 deployment holds after each; `--example a11y` audits the pins, the feed, and the saved page.
 
+## Message search
+
+The channel and DM headers' search control (`app/src/search.rs`) opens a dialog searching the
+messages the reader may read in the channel or DM, its community, or this server, by words, what
+they hold, whether they tag the reader, and, in a community's channel or the community, who wrote
+them, through the member picker with its Anyone option. Enter in a field searches. A deployment
+reads only so far back in one request, so a round that found nothing is asked again from where it
+read to (`Sync::search_until_found`), the wait saying how far back it has got with Stop searching
+beside it; a search given up or failed part way keeps where it had read to, and Show older goes on
+from there. Each result is a plain-text preview, its spoilers masked before its tags are read as
+names (`mask_spoilers`, `decode_tags`), clamped to three lines, with where it was said
+(`aspen_client_core::place`), and going to it closes the dialog and opens it in place, a reply in
+its thread. The client signs in to one deployment, so there is no searching every deployment.
+`--example personal` searches by words and by whom they tag and goes to a result; `--example a11y`
+audits the dialog with its results.
+
 ## Links
 
 A link in a message is read by `markup::links` as the TypeScript client's `MessageLink` reads it,

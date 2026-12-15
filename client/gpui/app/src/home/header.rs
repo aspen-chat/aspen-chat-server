@@ -160,7 +160,7 @@ impl Home {
     }
 
     /// The open channel's glyph and name, how many of those who may view it are online, and, for
-    /// a channel of messages, its pins.
+    /// a channel of messages, its search and its pins.
     pub(super) fn channel_header(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let tokens = cx.tokens();
         let channel = self.channel?;
@@ -221,6 +221,16 @@ impl Home {
                 .when(kind == GlyphKind::Text, |header| {
                     header
                         .child(div().flex_1())
+                        .child(crate::search::button(
+                            &self.sync,
+                            &self.io,
+                            &self.navigate,
+                            crate::search::Opened {
+                                channel,
+                                name: name.clone(),
+                                community: self.community,
+                            },
+                        ))
                         .child(crate::pins::button(&self.pins, channel, &name))
                 })
                 .into_any_element(),

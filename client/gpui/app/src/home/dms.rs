@@ -633,6 +633,16 @@ impl Home {
                         .child(names),
                 )
                 .children(self.dm_call_button(channel, cx))
+                .child(crate::search::button(
+                    &self.sync,
+                    &self.io,
+                    &self.navigate,
+                    crate::search::Opened {
+                        channel,
+                        name: title.clone(),
+                        community: None,
+                    },
+                ))
                 .child(crate::pins::button(&self.pins, channel, &title))
                 .when(group, |header| {
                     header

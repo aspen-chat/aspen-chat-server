@@ -2,8 +2,8 @@
 //! adapter, inside a D-Bus session of its own (`support/atspi.rs`):
 //! `cargo run -p aspen_gpui --example a11y -- http://127.0.0.1:19620 <directory>`.
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
-//! (signing in, the conversation, a message's menu, a dialog, Settings, a channel's pins, the
-//! activity feed, and saved messages), audits each by the rules
+//! (signing in, the conversation, a message's menu, a dialog, Settings, a channel's pins,
+//! message search, the activity feed, and saved messages), audits each by the rules
 //! in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked to be
 //! the same in every palette, scheme, and contrast, so the rules hold in each; the colours are
 //! held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
@@ -269,6 +269,20 @@ fn main() {
     });
     linger(&mut cx, window, Duration::from_millis(500));
     audit(&mut cx, &mut auditor, "pins", json!({}));
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
+
+    click_label(&mut cx, window, &tr::search::open());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::search::text()).is_some()
+    });
+    type_into(&mut cx, window, &tr::search::text(), "release");
+    press(&mut cx, window, "enter");
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::search::results()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "search", json!({}));
     press(&mut cx, window, "escape");
     linger(&mut cx, window, Duration::from_millis(300));
 

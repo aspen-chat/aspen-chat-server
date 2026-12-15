@@ -1,5 +1,7 @@
 //! Choosing one member of a community by typing their name (`MemberPicker.tsx`), from whom a
-//! [`MemberSearch`] finds. Emptying the field chooses no one.
+//! [`MemberSearch`] finds. Emptying the field chooses no one, as does the option a picker that
+//! narrows something by a member offers while someone is chosen ([`MemberPicker::offering_anyone`],
+//! `useAnyoneOption`).
 
 use super::labelled;
 use super::search::{MemberSearch, Offered};
@@ -25,6 +27,8 @@ pub struct MemberPicker {
     exclude: Vec<UserId>,
     input: Entity<InputState>,
     chosen: Option<UserId>,
+    /// The name of the option choosing no one, for a picker that narrows something by a member.
+    anyone: Option<SharedString>,
     search: Entity<MemberSearch>,
     on_pick: OnPick,
     _events: [Subscription; 2],
@@ -58,10 +62,26 @@ impl MemberPicker {
             exclude,
             input,
             chosen: None,
+            anyone: None,
             search,
             on_pick,
             _events: [events, found],
         }
+    }
+
+    /// Offers an option named `label` choosing no one while someone is chosen.
+    pub fn offering_anyone(mut self, label: impl Into<SharedString>) -> Self {
+        self.anyone = Some(label.into());
+        self
+    }
+
+    fn choose_anyone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chosen.take().is_some() {
+            self.input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            (self.on_pick)(None, window, cx);
+        }
+        cx.notify();
     }
 
     fn query(&self, cx: &App) -> String {
@@ -121,6 +141,36 @@ impl Render for MemberPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let typing = self.typing(cx);
+        let anyone =
+            self.anyone
+                .clone()
+                .filter(|_| !typing && self.chosen.is_some())
+                .map(|label| {
+                    v_flex()
+                        .id("member-options")
+                        .role(Role::ListBox)
+                        .aria_label(self.label.clone())
+                        .border_1()
+                        .border_color(theme.border)
+                        .rounded_md()
+                        .p_1()
+                        .child(
+                            h_flex()
+                                .id("member-anyone")
+                                .role(Role::ListBoxOption)
+                                .aria_label(label.clone())
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .hover(|row| row.bg(theme.accent))
+                                .on_click(cx.listener(|picker, _, window, cx| {
+                                    picker.choose_anyone(window, cx)
+                                }))
+                                .child(div().truncate().child(label))
+                                .test_support(),
+                        )
+                });
         let list = typing.then(|| {
             let Offered {
                 users,
@@ -193,5 +243,6 @@ impl Render for MemberPicker {
                 Input::new(&self.input).aria_label(self.label.clone()),
             ))
             .children(list)
+            .children(anyone)
     }
 }

@@ -1,7 +1,7 @@
 //! Drives the personal pages headlessly against a running deployment: the activity feed's tabs,
-//! marking read from it, its filters, saved messages and their mark, a channel's pins, and a
-//! thread's starter heading its replies, checking what the deployment holds after each change
-//! and saving a PNG of each state:
+//! marking read from it, its filters, saved messages and their mark, a channel's pins, a
+//! thread's starter heading its replies, and message search, checking what the deployment holds
+//! after each change and saving a PNG of each state:
 //! `cargo run -p aspen_gpui --example personal -- http://127.0.0.1:19740 <directory>`.
 //! Registers two accounts who share a community, so the deployment must allow registration
 //! without an invite. A development build only, since the address is plain HTTP at this machine.
@@ -29,7 +29,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{click, linger, save, sign_in};
+use support::drive::{click, linger, press, save, sign_in, type_into};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -214,6 +214,7 @@ fn main() {
     saved(&mut cx, window, &mine, &directory);
     pins(&mut cx, window, &mine, &seeded, &directory);
     thread_head(&mut cx, window, &seeded, &directory);
+    search(&mut cx, window, mention, &directory);
 }
 
 /// The activity feed: each tab, Mark all read, and the filters.
@@ -431,4 +432,63 @@ fn thread_head(
         },
     );
     save(cx, window, directory, "thread-head");
+}
+
+/// How many results the search shows.
+fn results(window: &Window) -> usize {
+    window
+        .elements()
+        .iter()
+        .filter(|element| {
+            element
+                .label()
+                .is_some_and(|label| label.starts_with(&format!("{}: ", tr::search::jump())))
+        })
+        .count()
+}
+
+/// Search, from general's header: by words, and by whom they tag, going to what it found.
+fn search(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    mention: MessageId,
+    directory: &Path,
+) {
+    click_where(cx, window, &tr::search::open(), |_| true);
+    settle(cx, window, "the search", |window| {
+        shows(window, &tr::search::text())
+    });
+    type_into(cx, window, &tr::search::text(), "release");
+    press(cx, window, "enter");
+    settle(cx, window, "what mentions the release", |window| {
+        results(window) >= 2
+    });
+    save(cx, window, directory, "search");
+    // Words and Tagging me together: only the mention.
+    click_where(cx, window, &tr::search::tagging_me(), |_| true);
+    click_where(cx, window, &tr::search::submit(), |_| true);
+    settle(cx, window, "the one mention", |window| results(window) == 1);
+    save(cx, window, directory, "search-tagging-me");
+    cx.update_window(window, |_, window, cx| {
+        let result = window
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element
+                    .label()
+                    .is_some_and(|label| label.starts_with(&format!("{}: ", tr::search::jump())))
+            })
+            .expect("the result");
+        click(window, &result, cx);
+    })
+    .unwrap();
+    let flashed = format!("message-message-id-{}", mention.0);
+    settle(cx, window, "the search closed on the mention", |window| {
+        results(window) == 0
+            && window
+                .elements()
+                .iter()
+                .any(|element| within(element, &flashed))
+    });
+    save(cx, window, directory, "search-went");
 }
