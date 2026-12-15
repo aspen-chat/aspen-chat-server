@@ -282,6 +282,9 @@ pub struct X11WindowState {
     /// Owned by the client's `WindowRef`, which combines the mapped state with
     /// `VisibilityNotify`; this is the last value it reported.
     visibility: WindowVisibility,
+    /// Aspen fork: whether the window is shown, rather than withdrawn by `set_shown` or opened
+    /// unshown, and so left unmapped.
+    shown: bool,
     hovered: bool,
     force_render_after_recovery: bool,
     fullscreen: bool,
@@ -846,6 +849,7 @@ impl X11WindowState {
                 active: false,
                 // The window is not mapped until the client sees `MapNotify`.
                 visibility: WindowVisibility::Hidden,
+                shown: params.show,
                 hovered: false,
                 force_render_after_recovery: false,
                 fullscreen: false,
@@ -1590,7 +1594,61 @@ impl PlatformWindow for X11Window {
     }
 
     fn visibility(&self) -> WindowVisibility {
-        self.0.state.borrow().visibility
+        let state = self.0.state.borrow();
+        // Aspen fork: a withdrawn window reads as hidden at once, before its `UnmapNotify`.
+        if state.shown {
+            state.visibility
+        } else {
+            WindowVisibility::Hidden
+        }
+    }
+
+    // Aspen fork: hides the window by withdrawing it as ICCCM (4.1.4) asks, an unmap and a
+    // synthetic `UnmapNotify` sent to the root for a window manager that has not seen the
+    // unmap, and shows it by mapping it again, which the window manager takes as a new window
+    // to manage. The client's `UnmapNotify` and `MapNotify` stop and start its frames.
+    fn set_shown(&self, shown: bool) -> bool {
+        let root = {
+            let mut state = self.0.state.borrow_mut();
+            if state.shown == shown {
+                return true;
+            }
+            state.shown = shown;
+            state.x_root_window
+        };
+        if shown {
+            check_reply(
+                || "X11 MapWindow failed.",
+                self.0.xcb.map_window(self.0.x_window),
+            )
+            .log_err();
+        } else {
+            check_reply(
+                || "X11 UnmapWindow failed.",
+                self.0.xcb.unmap_window(self.0.x_window),
+            )
+            .log_err();
+            let withdrawn = xproto::UnmapNotifyEvent {
+                response_type: xproto::UNMAP_NOTIFY_EVENT,
+                sequence: 0,
+                event: root,
+                window: self.0.x_window,
+                from_configure: false,
+            };
+            check_reply(
+                || "X11 SendEvent to withdraw the window failed.",
+                self.0.xcb.send_event(
+                    false,
+                    root,
+                    xproto::EventMask::SUBSTRUCTURE_REDIRECT
+                        | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
+                    withdrawn,
+                ),
+            )
+            .log_err();
+        }
+        xcb_flush(&self.0.xcb);
+        true
     }
 
     fn is_hovered(&self) -> bool {
@@ -1645,6 +1703,10 @@ impl PlatformWindow for X11Window {
     }
 
     fn map_window(&mut self) -> anyhow::Result<()> {
+        // Aspen fork: a window opened unshown is mapped when it is shown.
+        if !self.0.state.borrow().shown {
+            return Ok(());
+        }
         check_reply(
             || "X11 MapWindow failed.",
             self.0.xcb.map_window(self.0.x_window),

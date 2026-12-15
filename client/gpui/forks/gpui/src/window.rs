@@ -1603,6 +1603,8 @@ pub struct Window {
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) button_layout_observers: SingleSubscriberSet<AnyObserver>,
     active: Rc<Cell<bool>>,
+    /// Aspen fork: whether the window is shown rather than hidden ([`Window::set_shown`]).
+    shown: bool,
     visibility: WindowVisibility,
     pub(crate) visibility_observers:
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
@@ -2815,6 +2817,7 @@ impl Window {
             appearance_observers: SingleSubscriberSet::new(),
             button_layout_observers: SingleSubscriberSet::new(),
             active,
+            shown: show,
             visibility,
             visibility_observers: SingleSubscriberSet::new(),
             hovered,
@@ -7932,6 +7935,29 @@ impl Window {
         self.platform_window.activate();
     }
 
+    /// Aspen fork: hides the window, keeping it and everything in it running, or shows it again
+    /// ([`PlatformWindow::set_shown`]). Answers whether the platform can; where it cannot, the
+    /// window stays as it was. Showing does not bring the window to the front: follow it with
+    /// [`Self::activate_window`] for that.
+    pub fn set_shown(&mut self, shown: bool, cx: &mut App) -> bool {
+        if !self.platform_window.set_shown(shown) {
+            return false;
+        }
+        self.shown = shown;
+        self.refresh_visibility(cx);
+        if shown {
+            self.refresh();
+        }
+        true
+    }
+
+    /// Aspen fork: whether the window is shown, rather than hidden by [`Self::set_shown`] or
+    /// opened with [`WindowOptions::show`] false. A shown window may still not be visible
+    /// ([`Self::is_visible`]).
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+
     /// Requests that the operating system draw attention to this window.
     pub fn request_attention(&self) {
         self.platform_window.request_attention();
@@ -9227,6 +9253,66 @@ mod tests {
                 assert_eq!(window.window_title(), "");
                 window.set_window_title("Privacy Policy · Aspen");
                 assert_eq!(window.window_title(), "Privacy Policy · Aspen");
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn test_aspen_a_hidden_window_keeps_its_view_and_reads_as_hidden(cx: &mut TestAppContext) {
+        use crate::WindowVisibility;
+
+        let window = cx.add_window(|_, _| EmptyView);
+        let observed = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = window
+            .update(cx, {
+                let observed = observed.clone();
+                move |_, window, _| {
+                    assert!(window.is_shown());
+                    window.observe_window_visibility(move |visibility, _, _| {
+                        observed.borrow_mut().push(visibility);
+                    })
+                }
+            })
+            .unwrap();
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.set_shown(false, cx));
+                assert!(!window.is_shown());
+                assert!(!window.is_visible());
+            })
+            .unwrap();
+        assert_eq!(*observed.borrow(), [WindowVisibility::Hidden]);
+        // The window and its view are still there to show again.
+        window
+            .update(cx, |_, window, cx| {
+                assert!(window.set_shown(true, cx));
+                assert!(window.is_shown());
+                assert!(window.is_visible());
+            })
+            .unwrap();
+        assert_eq!(
+            *observed.borrow(),
+            [WindowVisibility::Hidden, WindowVisibility::Visible]
+        );
+    }
+
+    #[gpui::test]
+    fn test_aspen_a_window_opened_unshown_starts_hidden(cx: &mut TestAppContext) {
+        let window = cx
+            .app
+            .borrow_mut()
+            .open_window_sync(
+                WindowOptions {
+                    show: false,
+                    ..Default::default()
+                },
+                |_, cx| cx.new(|_| EmptyView),
+            )
+            .expect("open an unshown test window");
+        window
+            .update(cx, |_, window, _| {
+                assert!(!window.is_shown());
+                assert!(!window.is_visible());
             })
             .unwrap();
     }

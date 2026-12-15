@@ -113,6 +113,8 @@ pub struct WaylandWindowState {
     children: FxHashMap<ObjectId, bool>,
     pub surface: wl_surface::WlSurface,
     app_id: Option<String>,
+    /// Aspen fork: the title last set, given again when the window is shown again.
+    title: Option<String>,
     appearance: WindowAppearance,
     kde_blur: Option<org_kde_kwin_blur::OrgKdeKwinBlur>,
     background_effects: Option<ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1>,
@@ -132,6 +134,10 @@ pub struct WaylandWindowState {
     maximized: bool,
     /// `Hidden` while the `xdg_toplevel` `suspended` state (xdg-shell v6) is set.
     visibility: WindowVisibility,
+    /// Aspen fork: whether the window is shown, rather than hidden by `set_shown` or opened
+    /// unshown. A hidden toplevel has no buffer, so it is unmapped; it draws nothing, and the
+    /// configures it is sent are acknowledged without a frame.
+    shown: bool,
     tiling: Tiling,
     window_bounds: Bounds<Pixels>,
     client: WaylandClientStatePtr,
@@ -267,9 +273,15 @@ impl WaylandSurfaceState {
         let toplevel = xdg_surface.get_toplevel(&globals.qh, surface.id());
         let xdg_parent = parent.as_ref().and_then(|w| w.toplevel());
 
-        if params.kind == WindowKind::Floating || params.kind == WindowKind::Dialog {
+        // Aspen fork: kept, with the minimum size, to be given again when the window is shown
+        // again (`WaylandXdgSurfaceState::give_attributes`).
+        let xdg_parent = if params.kind == WindowKind::Floating || params.kind == WindowKind::Dialog
+        {
             toplevel.set_parent(xdg_parent.as_ref());
-        }
+            xdg_parent
+        } else {
+            None
+        };
 
         let dialog = if params.kind == WindowKind::Dialog {
             let dialog = globals.dialog.as_ref().map(|dialog| {
@@ -287,8 +299,11 @@ impl WaylandSurfaceState {
             None
         };
 
-        if let Some(size) = params.window_min_size {
-            toplevel.set_min_size(f32::from(size.width) as i32, f32::from(size.height) as i32);
+        let min_size = params
+            .window_min_size
+            .map(|size| (f32::from(size.width) as i32, f32::from(size.height) as i32));
+        if let Some((width, height)) = min_size {
+            toplevel.set_min_size(width, height);
         }
 
         // Attempt to set up window decorations based on the requested configuration
@@ -304,6 +319,8 @@ impl WaylandSurfaceState {
             toplevel,
             decoration,
             dialog,
+            parent: xdg_parent,
+            min_size,
         }))
     }
 }
@@ -313,6 +330,48 @@ pub struct WaylandXdgSurfaceState {
     toplevel: xdg_toplevel::XdgToplevel,
     decoration: Option<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1>,
     dialog: Option<XdgDialogV1>,
+    /// Aspen fork: the toplevel this one was set above, if any.
+    parent: Option<xdg_toplevel::XdgToplevel>,
+    /// Aspen fork: the minimum size the toplevel was given, in logical pixels.
+    min_size: Option<(i32, i32)>,
+}
+
+impl WaylandXdgSurfaceState {
+    /// Aspen fork: gives an unmapped toplevel, before the commit that maps it again, the
+    /// attributes the window holds, since xdg-shell has an unmapped toplevel discard every one
+    /// it was given (its title, its app id, its sizes, its parent, its states) and a compositor
+    /// shows it as new: KWin, for one, lists it with no title.
+    fn give_attributes(&self, state: &WaylandWindowState) {
+        let toplevel = &self.toplevel;
+        if let Some(title) = &state.title {
+            toplevel.set_title(title.clone());
+        }
+        if let Some(app_id) = &state.app_id {
+            toplevel.set_app_id(app_id.clone());
+        }
+        if self.parent.is_some() {
+            toplevel.set_parent(self.parent.as_ref());
+        }
+        if let Some((width, height)) = self.min_size {
+            toplevel.set_min_size(width, height);
+        }
+        if let Some(renderer) = &state.renderer {
+            let max_texture_size = renderer.max_texture_size() as i32;
+            toplevel.set_max_size(max_texture_size, max_texture_size);
+        }
+        if let Some(dialog) = &self.dialog {
+            dialog.set_modal();
+        }
+        if let Some(decoration) = &self.decoration {
+            decoration.set_mode(state.decorations.to_xdg());
+        }
+        if state.maximized {
+            toplevel.set_maximized();
+        }
+        if state.fullscreen {
+            toplevel.set_fullscreen(None);
+        }
+    }
 }
 
 pub struct WaylandLayerSurfaceState {
@@ -520,6 +579,8 @@ impl WaylandSurfaceState {
                 toplevel,
                 decoration: _decoration,
                 dialog,
+                parent: _,
+                min_size: _,
             }) => {
                 // drop the dialog before toplevel so compositor can explicitly unapply it's effects
                 if let Some(dialog) = dialog {
@@ -570,6 +631,8 @@ impl WaylandWindowState {
         parent: Option<WaylandWindowStatePtr>,
     ) -> anyhow::Result<Self> {
         let mut bounds = options.bounds;
+        // Aspen fork: only a toplevel can be hidden; popups and layer surfaces show as they open.
+        let shown = options.show || !matches!(&surface_state, WaylandSurfaceState::Xdg(_));
         if matches!(&surface_state, WaylandSurfaceState::LayerShell(_)) {
             // Zero is a protocol request for layer-shell, but not a valid drawable dimension.
             bounds.size = bounds
@@ -598,9 +661,14 @@ impl WaylandWindowState {
             WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
         };
 
+        // Aspen fork: the title is kept, to be given again when the window is shown again.
+        let title = options
+            .titlebar
+            .and_then(|titlebar| titlebar.title)
+            .map(|title| title.to_string());
         if let WaylandSurfaceState::Xdg(ref xdg_state) = surface_state {
-            if let Some(title) = options.titlebar.and_then(|titlebar| titlebar.title) {
-                xdg_state.toplevel.set_title(title.to_string());
+            if let Some(title) = &title {
+                xdg_state.toplevel.set_title(title.clone());
             }
 
             if let Some(app_id) = options.app_id.as_ref() {
@@ -621,6 +689,7 @@ impl WaylandWindowState {
             children: FxHashMap::default(),
             surface,
             app_id: options.app_id,
+            title,
             kde_blur: None,
             background_effects: None,
             viewport,
@@ -636,6 +705,7 @@ impl WaylandWindowState {
             fullscreen: false,
             maximized: false,
             visibility: WindowVisibility::Visible,
+            shown,
             tiling: Tiling::default(),
             window_bounds: bounds,
             in_progress_configure: None,
@@ -898,7 +968,10 @@ impl WaylandWindow {
         });
 
         // Kick things off
-        surface.commit();
+        // Aspen fork: a window opened unshown makes this first commit when it is shown.
+        if this.borrow().shown {
+            surface.commit();
+        }
 
         Ok((this, surface.id()))
     }
@@ -1195,7 +1268,13 @@ impl WaylandWindowStatePtr {
             );
 
             let initial_configure = self.frame_loop.get() == FrameLoop::Unconfigured;
+            // Aspen fork: a hidden window draws nothing, so the frame that would map it waits
+            // until it is shown and configured again.
+            let shown = state.shown;
             update_window(state);
+            if !shown {
+                return;
+            }
             if initial_configure {
                 self.frame(None, FrameRequestSource::NativeCallback);
             } else {
@@ -1937,7 +2016,44 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn visibility(&self) -> WindowVisibility {
-        self.borrow().visibility
+        let state = self.borrow();
+        // Aspen fork: a hidden window is presented nowhere, whatever it was last configured as.
+        if state.shown {
+            state.visibility
+        } else {
+            WindowVisibility::Hidden
+        }
+    }
+
+    // Aspen fork: hides a toplevel by attaching no buffer, which unmaps it, and shows it again
+    // by committing afresh, as a window that has just opened does: the compositor configures it,
+    // and the frame drawn for that configure maps it. Hiding leaves the frame loop waiting for
+    // that configure, so no frame callback, retry, or scheduled frame pending from before draws
+    // into the hidden surface, and none is lost waiting for a callback the compositor never
+    // sends an unmapped surface. Popups and layer surfaces are not hidden.
+    fn set_shown(&self, shown: bool) -> bool {
+        let mut state = self.borrow_mut();
+        if !matches!(state.surface_state, WaylandSurfaceState::Xdg(_)) {
+            return false;
+        }
+        if state.shown == shown {
+            return true;
+        }
+        state.shown = shown;
+        state.presentation = PresentationState::Unpresented;
+        state.pending_frame_callback = None;
+        if shown {
+            if let WaylandSurfaceState::Xdg(xdg_state) = &state.surface_state {
+                xdg_state.give_attributes(&state);
+            }
+            state.redraw_requested = true;
+        } else {
+            state.surface.attach(None, 0, 0);
+        }
+        state.surface.commit();
+        drop(state);
+        self.0.frame_loop.set(FrameLoop::Unconfigured);
+        true
     }
 
     fn is_hovered(&self) -> bool {
@@ -1945,9 +2061,12 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn set_title(&mut self, title: &str) {
-        if let Some(toplevel) = self.borrow().surface_state.toplevel() {
+        let mut state = self.borrow_mut();
+        if let Some(toplevel) = state.surface_state.toplevel() {
             toplevel.set_title(title.to_string());
         }
+        // Aspen fork: kept for `WaylandXdgSurfaceState::give_attributes`.
+        state.title = Some(title.to_owned());
     }
 
     fn set_app_id(&mut self, app_id: &str) {

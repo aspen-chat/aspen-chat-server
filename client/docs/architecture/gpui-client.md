@@ -1010,12 +1010,14 @@ not fork is listed in its `KNOWN`, with the reason, and the run fails when one i
 
 ## Forks
 
-Ten crates are built from copies under `client/gpui/forks/`. Nine are put in place of the published
-ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input counts as the
-pointer's, a base text style for the window, a scale of the text within part of it, what the message
-list needs to hold the view still, lines laid out from their clusters in reading order (see Text),
-what its accessibility tree says of pressed controls and labels, Click pressing an element wherever
-it is, and a test window that says its title; `gpui_renderer_wgpu`, whose text system draws a
+Eleven crates are built from copies under `client/gpui/forks/`. Ten are put in place of the
+published ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input
+counts as the pointer's, a base text style for the window, a scale of the text within part of it,
+what the message list needs to hold the view still, lines laid out from their clusters in reading
+order (see Text), what its accessibility tree says of pressed controls and labels, Click pressing an
+element wherever it is, a test window that says its title, and a window hidden and shown again in
+place (`Window::set_shown`); `gpui_platform_linux`, whose Wayland and X11 windows can be hidden and
+shown again, keeping their title, size, and state; `gpui_renderer_wgpu`, whose text system draws a
 variable font at the weight asked for, paints COLRv1 colour glyphs, chooses a face by the whole
 grapheme and its presentation, and places a line's baseline by the font asked for; `cosmic-text`,
 which shapes a line whole and each grapheme in the face that draws it; `harfrust`, which forms
@@ -1026,9 +1028,9 @@ sends Android no accessibility event while accessibility is off; `accesskit_atsp
 tells AT-SPI which landmark a landmark is, that a disabled button is disabled, and which nodes are
 in a live region; and `gpui-component`, whose Close buttons are named in the app's language, whose
 icon-only buttons' tooltips are their names, and whose overlays start below the title bar the app
-draws. The tenth, `gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names
-by path (see Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a
-workspace of its own, its tests run from its own directory. `forks/README.md` says what each
+draws. The eleventh, `gpui_platform_android`, is GPUI's Android platform, which `aspen-android`
+names by path (see Android). Each changes as little as it can, marks each change `Aspen fork:`, and
+is a workspace of its own, its tests run from its own directory. `forks/README.md` says what each
 changes, how to run its tests, and when it can be dropped.
 
 ## Android

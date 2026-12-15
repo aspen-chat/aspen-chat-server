@@ -94,6 +94,14 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - The test platform's window answers `get_title` with the title last set, so a driver reads the
     window's title (`Window::window_title`) as it reads a platform window's. 0.3.0 answers an empty
     title.
+  - A window can be hidden and shown again, keeping everything in it (`Window::set_shown`,
+    `Window::is_shown`, through `PlatformWindow::set_shown`, which answers whether the platform can
+    and which `gpui_platform_linux` below implements), so the desktop app keeps running in the tray
+    with its window closed. A hidden window's visibility is `Hidden`, and a window opened with
+    `WindowOptions::show` false starts hidden where the platform can hide it. The test platform's
+    window hides and shows as a desktop's does, and `HeadlessAppContext` opens its windows shown, as
+    the windows the client's drivers stand for are. 0.3.0 can only close a window, which ends
+    everything drawn in it.
   - A window zooms as a browser zooms a page (`Window::set_zoom`, `Window::zoom`): it draws at its
     display's scale times the zoom, so its viewport is that many times fewer pixels across and its
     layout reflows. What the platform measures (input events, the content size, the pointer, insets,
@@ -126,6 +134,7 @@ cp client/gpui/forks/gpui/src/window.rs client/gpui/forks/gpui/src/platform.rs \
 cp client/gpui/forks/gpui/src/elements/div.rs client/gpui/forks/gpui/src/elements/list.rs \
   <gpui>/crates/gpui/src/elements/
 cp client/gpui/forks/gpui/src/platform/test/window.rs <gpui>/crates/gpui/src/platform/test/
+cp client/gpui/forks/gpui/src/app/headless_app_context.rs <gpui>/crates/gpui/src/app/
 (cd <gpui> && cargo test -p gpui --features test-support --lib -- \
   test_external_file_drop_after_key_down key_down_does_not_cancel_mouse_click test_aspen_)
 ```
@@ -607,3 +616,50 @@ cp client/gpui/forks/gpui-base/src/popover.rs <gpui-kit>/crates/base/src/
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib -- \
   button:: dialog:: alert:: sheet:: notification:: popover:: menu:: window_border::)
 ```
+
+## `gpui_platform_linux`
+
+- **Upstream:** [zed-industries/gpui](https://github.com/zed-industries/gpui),
+  `crates/gpui_platform_linux`, version 0.3.0 as published on crates.io (the `v0.3.0` tag, commit
+  `531fd5df`): GPUI's Wayland and X11 platform. Apache-2.0, `LICENSE-APACHE`.
+- **Imported in:** the commit "GPUI client: import gpui_platform_linux 0.3.0 to fork": the published
+  manifest, sources, and licence.
+- **What differs:** its windows implement the `gpui` fork's `PlatformWindow::set_shown`, so the
+  desktop app hides its window in the tray and shows it again with everything in it:
+  - On Wayland a toplevel hides by committing no buffer, which unmaps it, and shows by committing
+    afresh, as a window that has just opened does: the compositor configures it, and the frame drawn
+    for that configure maps it. Until then its frame loop waits for the configure and draws nothing.
+    xdg-shell has an unmapped toplevel forget every attribute it was given, so the window keeps its
+    title, minimum size, and parent and gives them again, with its app id, maximum size, decoration
+    mode, modality, and maximized and fullscreen states, before the commit that maps it
+    (`WaylandXdgSurfaceState::give_attributes`). Popups and layer surfaces are not hidden.
+  - On X11 a window hides by being withdrawn as ICCCM asks (unmapped, with a synthetic `UnmapNotify`
+    sent to the root window), and shows by being mapped again.
+  - On both, a window opened unshown makes no first map (Wayland's first commit) until it is shown,
+    and reads as hidden until then.
+
+  Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
+  `cosmic-text`, `harfrust`, and `accesskit_atspi_common` forks, so it builds on what the client
+  builds, all marked.
+
+- **Upstream's own fix:** none. Drop this fork when a GPUI release can hide a window and show it
+  again on Linux, and call that from `aspen_gpui::background`.
+
+### Running its tests
+
+Upstream's unit tests run here, with their `test-support` feature. It is a workspace of its own,
+whose own members' features (`screen-capture`) name `windows-capture` for Windows through two
+dependents the client never builds together, so the copied lockfile's version, which only one of
+them takes, is moved to one both take:
+
+```sh
+cd client/gpui/forks/gpui_platform_linux
+cp ../../Cargo.lock .   # ignored
+cargo update -p windows-capture --precise 1.4.4
+cargo test --features test-support
+```
+
+Hiding and showing need a compositor, which no unit test has: run the desktop app in a nested
+`kwin_wayland --virtual --xwayland`, on Wayland and on X11 (with `WAYLAND_DISPLAY` unset), close its
+window, and show it again from the tray, checking that it comes back drawn, titled, and as large as
+it was.

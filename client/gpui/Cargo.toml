@@ -69,6 +69,10 @@ gpui = { path = "forks/gpui" }
 # face's default), to shape each line whole with the cosmic-text fork, and to hand GPUI each glyph's
 # pen position and advance, which its line layout places clusters by.
 gpui_renderer_wgpu = { path = "forks/gpui_renderer_wgpu" }
+# GPUI's Linux platform, its Wayland and X11 windows made to hide and show again
+# (`PlatformWindow::set_shown`) so the app keeps running in the tray: 0.3.0 can only close a window,
+# which ends everything drawn in it.
+gpui_platform_linux = { path = "forks/gpui_platform_linux" }
 # gpui-base, gpui-kit's engine, made to draw and move through text in either direction as GPUI's
 # cluster layout lays it out: the input's selection is a box per run of selected clusters, its arrow
 # keys follow the paragraph as Chromium's do, and the window's text selection holds the text between

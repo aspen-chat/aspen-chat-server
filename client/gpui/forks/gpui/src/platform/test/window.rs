@@ -158,7 +158,12 @@ impl TestWindow {
             hit_test_window_control_callback: None,
             input_callback: None,
             active_status_change_callback: None,
-            visibility: WindowVisibility::Visible,
+            // Aspen fork: a window opened unshown starts hidden, as `set_shown` hides it.
+            visibility: if params.show {
+                WindowVisibility::Visible
+            } else {
+                WindowVisibility::Hidden
+            },
             visibility_callback: None,
             hover_status_change_callback: None,
             resize_callback: None,
@@ -553,6 +558,17 @@ impl PlatformWindow for TestWindow {
 
     fn visibility(&self) -> WindowVisibility {
         self.0.lock().visibility
+    }
+
+    // Aspen fork: hides and shows as a desktop platform does, the window answering as hidden
+    // until shown again.
+    fn set_shown(&self, shown: bool) -> bool {
+        self.0.lock().visibility = if shown {
+            WindowVisibility::Visible
+        } else {
+            WindowVisibility::Hidden
+        };
+        true
     }
 
     fn is_hovered(&self) -> bool {
