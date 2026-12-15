@@ -192,7 +192,7 @@ flowchart LR
 `client/gpui` is a workspace of its own: a client written with Zed's GPUI, built natively for Linux,
 macOS, Windows, iOS, and Android, and for `wasm32-unknown-unknown` to draw on a canvas in a browser.
 It needs a newer Rust than the servers, which its own `rust-toolchain.toml` pins. It shares crates
-with the root workspace by path, and builds crates from forks kept beside it: four that
+with the root workspace by path, and builds crates from forks kept beside it: seven that
 `[patch.crates-io]` puts in place of the published ones, and GPUI's Android platform, which the
 Android shell names by path.
 
@@ -220,8 +220,11 @@ flowchart TB
     end
 
     subgraph gpui_forks["client/gpui/forks: patched in, or named by path"]
-        fork_gpui[/"gpui<br/>GPUI 0.3.0, with upstream's fixes<br/>to drops and clicks after a key"/]
+        fork_gpui[/"gpui<br/>GPUI 0.3.0: lines laid out by cluster,<br/>upstream's fixes to drops and clicks"/]
         fork_renderer[/"gpui_renderer_wgpu<br/>variable fonts drawn at the weight<br/>asked for, COLRv1 glyphs painted"/]
+        fork_cosmic[/"cosmic-text<br/>lines shaped whole, each grapheme<br/>in the face that draws it"/]
+        fork_harfrust[/"harfrust<br/>Bengali's ra-phala<br/>formed as HarfBuzz forms it"/]
+        fork_gpui_base[/"gpui-base<br/>the message box's selections<br/>by cluster, arrows by paragraph"/]
         fork_platform_android[/"gpui_platform_android<br/>GPUI on Android, from pgpui:<br/>keyboard, insets, back, accessibility"/]
         fork_accesskit_android[/"accesskit_android<br/>no event sent while<br/>accessibility is off"/]
         fork_markdown[/"markdown<br/>markdown-rs, reading * and _<br/>as micromark does"/]
@@ -246,9 +249,12 @@ flowchart TB
     gpui_voice_client --> gpui_wire
     gpui_markup --> fork_markdown
     gpui_kit -- "through gpui_platform's<br/>Linux and web backends" --> fork_renderer
+    gpui_kit --> fork_gpui_base
+    fork_renderer --> fork_cosmic
+    fork_cosmic --> fork_harfrust
     gpui_android --> gpui_app & gpui_io & gpui_kit & fork_platform_android
     fork_platform_android --> fork_renderer & fork_accesskit_android
-    gpui_kit & fork_renderer & fork_platform_android --> fork_gpui
+    gpui_kit & fork_gpui_base & fork_renderer & fork_platform_android --> fork_gpui
 ```
 
 - `aspen_client_core` is to the GPUI client what `@aspen/protocol` is to the TypeScript one, and

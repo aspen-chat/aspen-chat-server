@@ -1,8 +1,8 @@
 use crate::{
     ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
-    TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextAlign,
+    TextOverflow, TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
     WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
 };
 use anyhow::Context as _;
@@ -273,10 +273,10 @@ impl Element for &'static str {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         text_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) {
-        text_layout.prepaint(bounds, self)
+        text_layout.prepaint(bounds, window.text_style().text_align, self)
     }
 
     fn paint(
@@ -339,10 +339,10 @@ impl Element for SharedString {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         text_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) {
-        text_layout.prepaint(bounds, self.as_ref())
+        text_layout.prepaint(bounds, window.text_style().text_align, self.as_ref())
     }
 
     fn paint(
@@ -557,10 +557,11 @@ impl Element for StyledText {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) {
-        self.layout.prepaint(bounds, &self.text)
+        self.layout
+            .prepaint(bounds, window.text_style().text_align, &self.text)
     }
 
     fn paint(
@@ -596,6 +597,9 @@ struct TextLayoutInner {
     truncate_width: Option<Pixels>,
     size: Option<Size<Pixels>>,
     bounds: Option<Bounds<Pixels>>,
+    /// Aspen fork: the alignment its rows are painted with, each by its own width in `bounds`,
+    /// which places a caret and a hit.
+    align: TextAlign,
 }
 
 /// What a text element's size depends on, and where its measurement is stored for
@@ -780,6 +784,7 @@ impl TextMeasure {
                 truncate_width,
                 size: Some(size),
                 bounds: None,
+                align: TextAlign::default(),
             });
         }
         size
@@ -804,6 +809,7 @@ impl TextLayoutInner {
             truncate_width: self.truncate_width,
             size: self.size,
             bounds: None,
+            align: TextAlign::default(),
         }
     }
 }
@@ -855,13 +861,14 @@ impl TextLayout {
         }
     }
 
-    fn prepaint(&self, bounds: Bounds<Pixels>, text: &str) {
+    fn prepaint(&self, bounds: Bounds<Pixels>, align: TextAlign, text: &str) {
         let mut element_state = self.0.borrow_mut();
         let element_state = element_state
             .as_mut()
             .with_context(|| format!("measurement has not been performed on {text}"))
             .unwrap();
         element_state.bounds = Some(bounds);
+        element_state.align = align;
     }
 
     fn paint(&self, text: &str, window: &mut Window, cx: &mut App) {
@@ -929,6 +936,17 @@ impl TextLayout {
 
     /// Get the byte index into the input of the pixel position.
     pub fn index_for_position(&self, position: Point<Pixels>) -> Result<usize, usize> {
+        self.hit(position, false)
+    }
+
+    /// Aspen fork: the grapheme boundary drawn nearest to `position`, where a caret for it goes:
+    /// as [`Self::index_for_position`], but between graphemes rather than at the start of the
+    /// one under it.
+    pub fn closest_index_for_position(&self, position: Point<Pixels>) -> Result<usize, usize> {
+        self.hit(position, true)
+    }
+
+    fn hit(&self, position: Point<Pixels>, closest: bool) -> Result<usize, usize> {
         let element_state = self.0.borrow();
         let element_state = element_state
             .as_ref()
@@ -950,8 +968,19 @@ impl TextLayout {
                 line_origin.y = line_bottom;
                 line_start_ix += line.len() + 1;
             } else {
-                let position_within_line = position - line_origin;
-                match line.index_for_position(position_within_line, line_height) {
+                let mut position_within_line = position - line_origin;
+                // Aspen fork: from where the row under the point is drawn.
+                let row = (position_within_line.y / line_height).floor().max(0.) as usize;
+                position_within_line.x -=
+                    line.layout
+                        .row_offset(row, element_state.align, bounds.size.width);
+                let hit = if closest {
+                    line.layout
+                        .closest_index_for_position(position_within_line, line_height)
+                } else {
+                    line.index_for_position(position_within_line, line_height)
+                };
+                match hit {
                     Ok(index_within_line) => return Ok(line_start_ix + index_within_line),
                     Err(index_within_line) => return Err(line_start_ix + index_within_line),
                 }
@@ -985,11 +1014,62 @@ impl TextLayout {
                 continue;
             } else {
                 let ix_within_line = index - line_start_ix;
-                return Some(line_origin + line.position_for_index(ix_within_line, line_height)?);
+                let position = line.position_for_index(ix_within_line, line_height)?;
+                // Aspen fork: where its row is drawn.
+                let row = (position.y / line_height).round() as usize;
+                let offset = line
+                    .layout
+                    .row_offset(row, element_state.align, bounds.size.width);
+                return Some(line_origin + position + crate::point(offset, Pixels::ZERO));
             }
         }
 
         None
+    }
+
+    /// Aspen fork: what a selection of `range` covers, in window coordinates: in each row of
+    /// each line, a box over each run of adjacent clusters with a grapheme selected, where the row
+    /// is drawn and as tall as its line box and its glyphs' ink
+    /// ([`WrappedLineLayout::selection_bounds`]). The newline between two lines is not drawn.
+    pub fn selection_bounds(&self, range: Range<usize>, window: &Window) -> Vec<Bounds<Pixels>> {
+        let element_state = self.0.borrow();
+        let Some(element_state) = element_state.as_ref() else {
+            return Vec::new();
+        };
+        let Some(bounds) = element_state.bounds else {
+            return Vec::new();
+        };
+        let line_height = element_state.line_height;
+        let text_system = window.text_system();
+        let mut selected = Vec::new();
+        let mut line_origin = bounds.origin;
+        let mut line_start = 0;
+        for line in &element_state.lines {
+            let start = range.start.max(line_start) - line_start;
+            let end = range
+                .end
+                .min(line_start + line.len())
+                .saturating_sub(line_start);
+            if start < end {
+                for rect in line.selection_bounds_in(start..end, line_height, text_system) {
+                    // A box reaches past its row's line box only by the ink of marks stacked
+                    // on it, less than a line either way, so its middle is in its row.
+                    let middle = rect.origin.y + rect.size.height / 2.;
+                    let row = (middle.max(Pixels::ZERO) / line_height).floor() as usize;
+                    let row = row.min(line.layout.wrap_boundaries.len());
+                    let offset =
+                        line.layout
+                            .row_offset(row, element_state.align, bounds.size.width);
+                    selected.push(Bounds {
+                        origin: line_origin + rect.origin + crate::point(offset, Pixels::ZERO),
+                        size: rect.size,
+                    });
+                }
+            }
+            line_origin.y += line.size(line_height).height;
+            line_start += line.len() + 1;
+        }
+        selected
     }
 
     /// Retrieve the layout for the line containing the given byte index.
