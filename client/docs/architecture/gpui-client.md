@@ -985,8 +985,9 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   cannot be picked. Picking one empties the field, opens its tab and the dialog it lives in (Sign-in
   and security or Email, `SettingDialog`), and, once its anchor is drawn (within ten seconds, for a
   tab read from the server), scrolls its middle to its scroller's middle and outlines it in the
-  accent colour for a second. The outline goes at once, where the TypeScript client's fades, and
-  focus stays where it was, where that client's moves into the setting.
+  accent colour for a second, after which the outline fades as the TypeScript client's does, or goes
+  at once where motion is reduced. Focus stays where it was, where that client's moves into the
+  setting.
 
   Each surface has an index (`settings_search::index`: `USER_SETTINGS`, `COMMUNITY_SETTINGS`) of
   entries named by the TypeScript client's ids, with the context that decides who may use each

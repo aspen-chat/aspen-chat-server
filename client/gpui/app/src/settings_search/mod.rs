@@ -38,6 +38,10 @@ const REVEAL_WAIT: Duration = Duration::from_secs(10);
 /// which they need time to see.
 pub const HIGHLIGHT_HOLD: Duration = Duration::from_secs(1);
 
+/// How long the outline then fades over (`--motion-slow`), unless motion is reduced, when it goes
+/// at once, as the TypeScript client's goes with animations off.
+const HIGHLIGHT_FADE: Duration = Duration::from_millis(270);
+
 /// Whether the reader may use a setting the search found. Either refusal is listed, marked, and
 /// cannot be picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,7 +254,17 @@ struct Pending {
 #[derive(Default)]
 struct Jump {
     pending: Option<Pending>,
-    outlined: Option<(WindowId, Setting)>,
+    outlined: Option<Outlined>,
+    /// How many jumps have arrived, so each outline's fade is its own, even one more jump to the
+    /// setting already outlined.
+    arrived: u64,
+}
+
+/// The setting a jump arrived at, outlined until its time is up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Outlined {
+    at: (WindowId, Setting),
+    jump: u64,
 }
 
 /// The settings search's jump, which an anchor makes as it is drawn.
@@ -284,7 +298,7 @@ impl Reveal {
 
     /// Makes the jump waiting for `at`, drawn at `bounds`: scrolls the middle of `bounds` to the
     /// middle of its scroller, as far as the scroller goes, outlines it, and takes the outline
-    /// away after [`HIGHLIGHT_HOLD`] unless a newer jump outlined another.
+    /// away after [`HIGHLIGHT_HOLD`] and its fade unless a newer jump outlined another.
     fn arrive(
         &self,
         at: (WindowId, Setting),
@@ -304,17 +318,27 @@ impl Reveal {
         let moved = bounds.center().y - scroll.bounds().center().y;
         let lowest = -scroll.max_offset().y;
         scroll.set_offset(point(offset.x, (offset.y - moved).clamp(lowest, px(0.))));
-        jump.outlined = Some(at);
+        jump.arrived += 1;
+        let outlined = Outlined {
+            at,
+            jump: jump.arrived,
+        };
+        jump.outlined = Some(outlined);
         drop(jump);
+        let shown = if cx.reduce_motion() {
+            HIGHLIGHT_HOLD
+        } else {
+            HIGHLIGHT_HOLD + HIGHLIGHT_FADE
+        };
         // Drawn already with the offset it had: the next frame draws the new one, and the
         // outline. A refresh asked for while drawing is not kept.
         window.on_next_frame(|window, _| window.refresh());
         let reveal = self.clone();
         window
             .spawn(cx, async move |cx| {
-                cx.background_executor().timer(HIGHLIGHT_HOLD).await;
+                cx.background_executor().timer(shown).await;
                 let mut jump = reveal.0.borrow_mut();
-                if jump.outlined == Some(at) {
+                if jump.outlined == Some(outlined) {
                     jump.outlined = None;
                     drop(jump);
                     let _ = cx.update(|window, _| window.refresh());
@@ -325,16 +349,17 @@ impl Reveal {
 }
 
 /// `child`, the control or section `setting` names, which makes the jump waiting for it as it is
-/// drawn, and is outlined in the accent colour while the jump has just brought the reader to it.
-/// The outline lies over its edge, so it moves nothing.
+/// drawn, and is outlined in the accent colour while the jump has just brought the reader to it,
+/// the outline fading once [`HIGHLIGHT_HOLD`] is up (`[data-setting-highlight="fading"]`). The
+/// outline lies over its edge, so it moves nothing.
 pub fn anchor(setting: Setting, child: impl IntoElement, cx: &App) -> AnyElement {
     let reveal = cx.try_global::<Reveal>().cloned();
-    let outlined = reveal.as_ref().is_some_and(|reveal| {
+    let outlined = reveal.as_ref().and_then(|reveal| {
         reveal
             .0
             .borrow()
             .outlined
-            .is_some_and(|(_, outlined)| outlined == setting)
+            .filter(|outlined| outlined.at.1 == setting)
     });
     let accent = cx.tokens().accent;
     div()
@@ -351,18 +376,32 @@ pub fn anchor(setting: Setting, child: impl IntoElement, cx: &App) -> AnyElement
             .absolute()
             .size_full()
         }))
-        .when(outlined, |anchored| {
-            anchored.child(
-                div()
-                    .absolute()
-                    .top(px(-3.))
-                    .bottom(px(-3.))
-                    .left(px(-3.))
-                    .right(px(-3.))
-                    .rounded_lg()
-                    .border_2()
-                    .border_color(accent),
-            )
+        .when_some(outlined, |anchored, outlined| {
+            let outline = div()
+                .id("setting-outline")
+                .test_support()
+                .absolute()
+                .top(px(-3.))
+                .bottom(px(-3.))
+                .left(px(-3.))
+                .right(px(-3.))
+                .rounded_lg()
+                .border_2()
+                .border_color(accent);
+            if cx.reduce_motion() {
+                return anchored.child(outline);
+            }
+            let whole = HIGHLIGHT_HOLD + HIGHLIGHT_FADE;
+            let held = HIGHLIGHT_HOLD.as_secs_f32() / whole.as_secs_f32();
+            anchored.child(outline.with_animation(
+                SharedString::from(format!("setting-outline-{}", outlined.jump)),
+                Animation::new(whole),
+                move |outline, delta| {
+                    let fading = ((delta - held) / (1. - held)).clamp(0., 1.);
+                    // `--motion-ease-in` starts slowly and ends at speed, as a square does.
+                    outline.border_color(accent.opacity(1. - quadratic(fading)))
+                },
+            ))
         })
         .into_any_element()
 }
