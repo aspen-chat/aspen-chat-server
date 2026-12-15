@@ -24,6 +24,7 @@ mod manage;
 mod markdown;
 mod media;
 mod message_actions;
+mod navigate;
 mod people_picker;
 pub mod plugin_channel;
 mod reactions;

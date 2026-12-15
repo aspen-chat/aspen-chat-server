@@ -356,6 +356,28 @@ state.
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
 
+## Links
+
+A link in a message is read by `markup::links` as the TypeScript client's `MessageLink` reads it,
+and pressed, `app::navigate::follow` takes it where it leads:
+
+- **A route of the home** opens here: `core::route` maps it to a `Destination`, which `Home::go`
+  shows, as `selfLinkRoute` and the router do. A channel or DM the store lacks is read first
+  (`Sync::ensure_channel`); a thread opens beside its channel; a message opens its channel around it
+  (`Conversation::show_linked`), its row flashed in the accent's soft tint (held while motion is
+  reduced) until the reader scrolls. A community the caller is not in, a channel they may not see,
+  and a DM not theirs are said in place of the channel, as `CommunityScreen` and `ChannelScreen` say
+  them.
+- **What this client has no screen for** (an invite, registering, the dashboard, adding a bot,
+  attributions, another deployment, which this client does not sign in to) opens in the system's
+  browser, at the deployment's web client; another deployment's invite opens on that deployment's
+  web client.
+- **Any other page or mail address** opens in the system's browser, checked by
+  `core::safe_url::message_link_url` first.
+
+`app/examples/links.rs` presses each kind of link headlessly against a deployment and saves a screen
+of where each leads.
+
 ## Forks
 
 Four crates are built from copies under `client/gpui/forks/`. Three are put in place of the

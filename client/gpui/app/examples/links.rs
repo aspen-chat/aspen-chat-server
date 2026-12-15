@@ -1,0 +1,368 @@
+//! Drives links in messages headlessly against a running deployment: a link to a message, a
+//! channel, a DM, a thread, and a community opening where it leads, flashing the message it
+//! names, and what is said where it leads somewhere the reader may not go. Saves a PNG of each
+//! state: `cargo run -p aspen_gpui --example links -- http://127.0.0.1:19460 <directory>`.
+//! Registers accounts who share a community, so the deployment must allow registration without
+//! an invite. A development build only, since the address is plain HTTP at this machine.
+
+#[path = "support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "what the drivers share serves each driver's part of the app; this one's is not all"
+)]
+mod support;
+
+use aspen_client_api::operations;
+use aspen_client_api::operations::{CreateMessageAnswer, ListChannelMessagesQuery};
+use aspen_client_core::i18n::tr;
+use aspen_client_core::net::Client;
+use aspen_client_io::Io;
+use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
+use futures::executor::block_on;
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
+use gpui_kit::*;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use support::drive::{linger, save, sign_in};
+
+/// Where the screens are saved, and the screen of a wait that times out.
+static SCREENS: OnceLock<PathBuf> = OnceLock::new();
+
+/// Runs the app, real time passing, until `done` holds of a rendered frame. A wait that times out
+/// saves the screen as `failed.png` and names every labelled element, to show where it stopped.
+fn settle(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    mut done: impl FnMut(&mut Window) -> bool,
+) {
+    let started = Instant::now();
+    loop {
+        cx.run_until_parked();
+        let ready = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                done(window)
+            })
+            .unwrap();
+        if ready {
+            return;
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            save(cx, window, SCREENS.get().unwrap(), "failed");
+            let labels = cx
+                .update_window(window, |_, window, _| {
+                    window
+                        .elements()
+                        .iter()
+                        .filter_map(|element| element.label().map(str::to_owned))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap();
+            panic!("the screen did not settle; its labels are {labels:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// One account the drive uses: its name, its id, and a session for checking what it holds.
+struct Person {
+    name: String,
+    id: UserId,
+    client: Client,
+}
+
+impl Person {
+    fn new(io: &Io, origin: &str, name: String) -> Person {
+        let client = support::signed_in(io, origin, &name);
+        let id = client.session().expect("signed in").user_id;
+        Person { name, id, client }
+    }
+
+    /// Posts `content` in `channel`, returning the message.
+    fn post(&self, channel: ChannelId, content: &str) -> MessageId {
+        match block_on(self.client.call(operations::create_message(
+            &channel,
+            &request(json!({ "content": content })),
+        )))
+        .expect("posting")
+        {
+            CreateMessageAnswer::Status201(message) => message.id,
+            CreateMessageAnswer::Status202(_) => panic!("the message was held"),
+        }
+    }
+}
+
+/// A request as JSON names its fields.
+fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+fn shows(window: &Window, label: &str) -> bool {
+    !window.find_all_by_label(label).is_empty()
+}
+
+/// Whether the conversation open is the channel named `name`, by its message box.
+fn showing(window: &Window, name: &str) -> bool {
+    shows(window, &tr::message_placeholder(name))
+}
+
+/// Clicks the newest message's last line of text, `into` it, in the conversation whose message
+/// box is labelled `box_label`: its body's column starts 4rem past the channel list's edge, and
+/// its last line ends a little above the box.
+fn click_newest_text(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    box_label: &str,
+    into: Pixels,
+) {
+    cx.update_window(window, |_, window, cx| {
+        let composer = window.find_by_label(box_label).bounds();
+        // The edge the channel list is sized by lies on its end.
+        let edge = window.find("pane-edge").bounds().center().x;
+        let at = point(edge + px(64.) + into, composer.origin.y - px(46.));
+        // Text takes a press only over what the last frame drew, and listens for its release
+        // only once a frame has drawn it pressed.
+        window.pointer_move(at, None, cx);
+        window.render_frame(cx);
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.render_frame(cx);
+        window.pointer_up(at, MouseButton::Left, cx);
+    })
+    .unwrap();
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let origin = args.next().expect("the deployment's origin");
+    let directory = PathBuf::from(args.next().expect("the directory to save screens in"));
+    std::fs::create_dir_all(&directory).unwrap();
+    SCREENS.set(directory.clone()).unwrap();
+    let io = Io::new().unwrap();
+    let names: [String; 3] = std::array::from_fn(|_| support::register(&io, &origin));
+    let seeded = support::seed_community(&io, &origin, &names[0], &names[1]);
+    let [me, pal, stranger] = names.map(|name| Person::new(&io, &origin, name));
+    let general = seeded.channel;
+    let community = block_on(me.client.call(operations::get_channel(&general)))
+        .expect("reading general")
+        .community
+        .expect("general is a community's");
+
+    let mut cx = support::drive::app();
+    let window = sign_in(&mut cx, &io, &origin, &me.name);
+    settle(&mut cx, window, |window| showing(window, "general"));
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+
+    links_in_messages(
+        &mut cx, window, &origin, &me, &pal, &stranger, community, general, &directory,
+    );
+}
+
+/// A link to each place pressed in turn, each posted by `pal` as the newest message of the
+/// conversation shown.
+#[allow(clippy::too_many_arguments)]
+fn links_in_messages(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    origin: &str,
+    me: &Person,
+    pal: &Person,
+    stranger: &Person,
+    community: CommunityId,
+    general: ChannelId,
+    directory: &Path,
+) {
+    let base = origin.trim_end_matches('/');
+    let channels = block_on(
+        me.client
+            .call(operations::list_community_channels(&community)),
+    )
+    .expect("listing the channels")
+    .data;
+    let random = channels
+        .iter()
+        .find(|channel| channel.name == "random")
+        .expect("the seeded community has random")
+        .id;
+    // A message of general's history that its first page does not hold.
+    let far_back = block_on(pal.client.call(operations::list_channel_messages(
+        &general,
+        &ListChannelMessagesQuery {
+            limit: Some(100),
+            ..Default::default()
+        },
+    )))
+    .expect("reading general")
+    .data
+    .into_iter()
+    .find(|message| message.content.ends_with("(1)"))
+    .expect("general holds its second seeded message")
+    .id;
+    let place = |community: CommunityId, channel: ChannelId| {
+        format!("{base}/communities/{}/channels/{}", community.0, channel.0)
+    };
+
+    // A link to a message far back in a channel opens the channel around it, flashed.
+    click_role_starting(cx, window, Role::ListBoxOption, "random");
+    settle(cx, window, |window| showing(window, "random"));
+    pal.post(
+        random,
+        &format!("{}/messages/{}", place(community, general), far_back.0),
+    );
+    linger(cx, window, Duration::from_millis(500));
+    click_newest_text(cx, window, &tr::message_placeholder("random"), px(20.));
+    settle(cx, window, |window| showing(window, "general"));
+    linger(cx, window, Duration::from_millis(500));
+    save(cx, window, directory, "link-to-message");
+
+    // A link to a channel opens it at its newest messages.
+    click_role_starting(cx, window, Role::ListBoxOption, "random");
+    settle(cx, window, |window| showing(window, "random"));
+    pal.post(random, &place(community, general));
+    linger(cx, window, Duration::from_millis(500));
+    click_newest_text(cx, window, &tr::message_placeholder("random"), px(20.));
+    settle(cx, window, |window| showing(window, "general"));
+    linger(cx, window, Duration::from_millis(500));
+    save(cx, window, directory, "link-to-channel");
+
+    // A link to a DM opens the DMs at it.
+    let dm = block_on(me.client.call(operations::open_dm(&request(json!({
+        "recipients": [pal.id],
+    })))))
+    .expect("opening a DM")
+    .id;
+    pal.post(dm, "Here is our DM.");
+    pal.post(general, &format!("{base}/dms/{}", dm.0));
+    linger(cx, window, Duration::from_millis(500));
+    click_newest_text(cx, window, &tr::message_placeholder("general"), px(20.));
+    let in_dm = tr::dms::placeholder(&pal.name);
+    settle(cx, window, |window| shows(window, &in_dm));
+    save(cx, window, directory, "link-to-dm");
+
+    // A link to a thread opens its channel with the thread beside it.
+    let starter = pal.post(general, "A thread starts here.");
+    let thread = block_on(pal.client.call(operations::open_thread(&starter)))
+        .expect("starting a thread")
+        .id;
+    block_on(pal.client.call(operations::reply_in_thread(
+        &starter,
+        &request(json!({ "content": "The first reply." })),
+    )))
+    .expect("replying in the thread");
+    pal.post(
+        dm,
+        &format!("{}/threads/{}", place(community, general), thread.0),
+    );
+    linger(cx, window, Duration::from_millis(500));
+    click_newest_text(cx, window, &in_dm, px(20.));
+    settle(cx, window, |window| {
+        showing(window, "general") && shows(window, &tr::threads::close())
+    });
+    save(cx, window, directory, "link-to-thread");
+    support::drive::click_label(cx, window, &tr::threads::close());
+    settle(cx, window, |window| !shows(window, &tr::threads::close()));
+
+    // A link to another community of the caller's opens it at its landing channel.
+    let elsewhere_name = format!("Elsewhere {}", fastrand::u16(..));
+    let elsewhere = block_on(me.client.call(operations::create_community(&request(json!({
+        "name": elsewhere_name,
+    })))))
+    .expect("making a second community")
+    .id;
+    pal.post(general, &format!("{base}/communities/{}", elsewhere.0));
+    linger(cx, window, Duration::from_millis(800));
+    click_newest_text(cx, window, &tr::message_placeholder("general"), px(20.));
+    settle(cx, window, |window| {
+        shows(window, &elsewhere_name) && showing(window, "general")
+    });
+    save(cx, window, directory, "link-to-community");
+
+    // A channel of a community the caller is not in is said to be one they do not belong to.
+    let theirs = block_on(
+        stranger
+            .client
+            .call(operations::create_community(&request(json!({
+                "name": "Not yours",
+            })))),
+    )
+    .expect("making the stranger's community")
+    .id;
+    let their_channel = block_on(
+        stranger
+            .client
+            .call(operations::list_community_channels(&theirs)),
+    )
+    .expect("listing the stranger's channels")
+    .data
+    .first()
+    .expect("a community starts with a channel")
+    .id;
+    me.post(
+        block_on(
+            me.client
+                .call(operations::list_community_channels(&elsewhere)),
+        )
+        .expect("listing the second community's channels")
+        .data
+        .iter()
+        .find(|channel| channel.name == "general")
+        .expect("a community starts with general")
+        .id,
+        &place(theirs, their_channel),
+    );
+    linger(cx, window, Duration::from_millis(800));
+    click_newest_text(cx, window, &tr::message_placeholder("general"), px(20.));
+    settle(cx, window, |window| {
+        shows(window, &tr::community_not_found())
+    });
+    save(cx, window, directory, "link-not-a-member");
+
+    // A DM of others' is said not to be found.
+    let invite = block_on(
+        me.client
+            .call(operations::create_invite(&community, &request(json!({})))),
+    )
+    .expect("inviting");
+    block_on(stranger.client.call(operations::join_community(
+        &community,
+        &request(json!({ "inviteCode": invite.code })),
+    )))
+    .expect("joining");
+    let theirs_dm = block_on(pal.client.call(operations::open_dm(&request(json!({
+        "recipients": [stranger.id],
+    })))))
+    .expect("opening a DM between others")
+    .id;
+    click_role_starting(cx, window, Role::Link, &tr::dms::label());
+    click_role_starting(cx, window, Role::ListBoxOption, &pal.name);
+    settle(cx, window, |window| shows(window, &in_dm));
+    pal.post(dm, &format!("{base}/dms/{}", theirs_dm.0));
+    linger(cx, window, Duration::from_millis(500));
+    click_newest_text(cx, window, &in_dm, px(20.));
+    settle(cx, window, |window| shows(window, &tr::dms::not_found()));
+    save(cx, window, directory, "link-not-in-dm");
+}
+
+/// Clicks the element of `role` whose label starts with `start`, once one shows.
+fn click_role_starting(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    role: Role,
+    start: &str,
+) {
+    let find = |window: &Window| {
+        window.find_all_by_role(role).into_iter().find(|element| {
+            element
+                .label()
+                .is_some_and(|label| label.starts_with(start))
+        })
+    };
+    settle(cx, window, |window| find(window).is_some());
+    cx.update_window(window, |_, window, cx| {
+        let element = find(window).unwrap();
+        support::drive::click(window, &element, cx);
+    })
+    .unwrap();
+}

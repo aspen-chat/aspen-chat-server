@@ -11,6 +11,7 @@ use crate::composer::Composer;
 use crate::conversation::Conversation;
 use crate::failure::say_failure;
 use crate::icons::Icon;
+use crate::navigate::Navigate;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::i18n::tr;
@@ -129,6 +130,7 @@ pub struct ThreadPanel {
     sync: Sync,
     io: Io,
     drafts: Drafts,
+    navigate: Navigate,
     /// The channel's conversation, which draws the starter.
     parent: WeakEntity<Conversation>,
     parent_channel: ChannelId,
@@ -147,6 +149,7 @@ impl ThreadPanel {
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        navigate: Navigate,
         parent: &Entity<Conversation>,
         parent_channel: ChannelId,
         starter: MessageId,
@@ -161,6 +164,7 @@ impl ThreadPanel {
             &sync,
             &io,
             &drafts,
+            &navigate,
             parent_channel,
             starter,
             thread,
@@ -171,6 +175,7 @@ impl ThreadPanel {
             sync,
             io,
             drafts,
+            navigate,
             parent: parent.downgrade(),
             parent_channel,
             starter,
@@ -185,6 +190,7 @@ impl ThreadPanel {
         sync: &Sync,
         io: &Io,
         drafts: &Drafts,
+        navigate: &Navigate,
         parent_channel: ChannelId,
         starter: MessageId,
         thread: Option<ChannelId>,
@@ -195,10 +201,12 @@ impl ThreadPanel {
         match thread {
             Some(thread) => {
                 sync.ensure_channel(thread);
+                let navigate = navigate.clone();
                 Body::Thread {
                     thread,
-                    conversation: cx
-                        .new(|cx| Conversation::thread(sync, io, drafts, thread, window, cx)),
+                    conversation: cx.new(|cx| {
+                        Conversation::thread(sync, io, drafts, navigate, thread, window, cx)
+                    }),
                 }
             }
             None => Body::New {
@@ -237,6 +245,7 @@ impl ThreadPanel {
                 &self.sync,
                 &self.io,
                 &self.drafts,
+                &self.navigate,
                 self.parent_channel,
                 self.starter,
                 named,

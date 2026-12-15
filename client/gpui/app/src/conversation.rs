@@ -15,8 +15,10 @@ use crate::link_cards::{self, CardDrawing, OnRevealCard};
 use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
+use crate::navigate::{self, Navigate};
 use crate::reactions::Chips;
 use crate::replies::{self, OnJump};
+use crate::theme::ActiveTokens as _;
 use crate::threads::{summary_link, view_thread_link};
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
@@ -25,14 +27,13 @@ use aspen_client_core::identity::shown_name;
 use aspen_client_core::media::Picture;
 use aspen_client_core::message_actions::{MessageActions, Reader};
 use aspen_client_core::new_messages::{LineAt, NewMessagesLine, Reading, line_at};
-use aspen_client_core::safe_url::message_link_url;
 use aspen_client_core::store::{Missing, RecordStore, Topic};
 use aspen_client_core::sync::UploadKey;
 use aspen_client_core::sync::{Edited, Reply, Sync};
 use aspen_client_core::threads::echo_target;
 use aspen_client_io::Io;
 use aspen_client_markup::links::message_url;
-use aspen_client_markup::{Document, KnownHosts, LinkTarget};
+use aspen_client_markup::{Document, KnownHosts};
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::permissions::Permissions;
@@ -49,6 +50,7 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 /// How many messages above the top of the view a scroll may come within before the page above
 /// is read, so it is usually in place by the time it is scrolled to.
@@ -107,6 +109,11 @@ pub struct Conversation {
     seen_soon: bool,
     /// The deployment's addresses, which tell its own links from others'.
     hosts: KnownHosts,
+    /// Opens a link to the app where it leads.
+    navigate: Navigate,
+    /// The message a link or a jump led to, flashed as it comes into view and held out until
+    /// the reader scrolls (`highlightId` in `MessageList.tsx`).
+    linked: Option<MessageId>,
     /// Each message's text as read, with the content it was read from; kept for the messages
     /// in the window.
     documents: RefCell<HashMap<MessageId, (String, Rc<Document>)>>,
@@ -143,15 +150,33 @@ pub struct Conversation {
 }
 
 impl Conversation {
+    /// A channel's or a DM's messages, at the newest or, for a link to one, around `linked`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        navigate: Navigate,
         channel: ChannelId,
+        linked: Option<MessageId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(sync, io, drafts, channel, ListAlignment::Bottom, window, cx)
+        let mut conversation = Self::build(
+            sync,
+            io,
+            drafts,
+            navigate,
+            channel,
+            ListAlignment::Bottom,
+            window,
+            cx,
+        );
+        match linked {
+            Some(message) => conversation.show_linked(message, cx),
+            None => conversation.load_latest(cx),
+        }
+        conversation
     }
 
     /// A thread's replies, read down from the top, with the box that replies there.
@@ -159,17 +184,31 @@ impl Conversation {
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        navigate: Navigate,
         thread: ChannelId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(sync, io, drafts, thread, ListAlignment::Top, window, cx)
+        let mut conversation = Self::build(
+            sync,
+            io,
+            drafts,
+            navigate,
+            thread,
+            ListAlignment::Top,
+            window,
+            cx,
+        );
+        conversation.load_latest(cx);
+        conversation
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build(
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        navigate: Navigate,
         channel: ChannelId,
         alignment: ListAlignment,
         window: &mut Window,
@@ -230,8 +269,10 @@ impl Conversation {
             foreign: Vec::new(),
         };
         let weak = cx.entity().downgrade();
-        let on_click: OnClick = Rc::new(move |clicked, _, cx| {
-            let _ = weak.update(cx, |conversation, cx| conversation.clicked(clicked, cx));
+        let on_click: OnClick = Rc::new(move |clicked, window, cx| {
+            let _ = weak.update(cx, |conversation, cx| {
+                conversation.clicked(clicked, window, cx)
+            });
         });
         let weak = cx.entity().downgrade();
         let on_chosen: OnChosen = Rc::new(move |message, chosen, window, cx| {
@@ -262,6 +303,8 @@ impl Conversation {
             line_after: None,
             seen_soon: false,
             hosts,
+            navigate,
+            linked: None,
             documents: RefCell::default(),
             revealed: HashSet::new(),
             on_click,
@@ -285,7 +328,6 @@ impl Conversation {
         };
         conversation.follow_line();
         conversation.refresh(cx);
-        conversation.load_latest(cx);
         conversation
     }
 
@@ -397,22 +439,27 @@ impl Conversation {
         cx.notify();
     }
 
-    fn clicked(&mut self, clicked: Clicked, cx: &mut Context<Self>) {
+    fn clicked(&mut self, clicked: Clicked, window: &mut Window, cx: &mut Context<Self>) {
         match clicked {
             Clicked::Reveal(key) => {
                 self.revealed.insert(key);
                 cx.notify();
             }
-            // Only what is safe to hand the system: a web page or an address to write to.
-            Clicked::Open(LinkTarget::External(url)) => match message_link_url(&url) {
-                Some(url) => cx.open_url(&url),
-                None => log::info!("not opening a link that is not a web page or an address"),
-            },
-            Clicked::Open(target @ (LinkTarget::SelfLink(_) | LinkTarget::Invite { .. })) => {
-                log::info!("opening {target:?} in the app is not done yet");
+            Clicked::Open { target, href } => {
+                let home = self.hosts.home.first().cloned().unwrap_or_default();
+                let navigate = self.navigate.clone();
+                // The view holding this one may replace it, which it cannot while this is
+                // borrowed.
+                window.defer(cx, move |window, cx| {
+                    navigate::follow(target, &href, &home, &navigate, window, cx)
+                });
             }
-            Clicked::Open(LinkTarget::Text) => {}
         }
+    }
+
+    /// Brings `message`, which a link to it names, into view and flashes it.
+    pub fn show_linked(&mut self, message: MessageId, cx: &mut Context<Self>) {
+        self.jump_to(message, cx);
     }
 
     fn chosen(
@@ -541,8 +588,10 @@ impl Conversation {
         .detach();
     }
 
-    /// Brings `message` into view, reading the history around it when the window lacks it.
+    /// Brings `message` into view, reading the history around it when the window lacks it,
+    /// and flashes it.
     fn jump_to(&mut self, message: MessageId, cx: &mut Context<Self>) {
+        self.linked = Some(message);
         if let Some(at) = self.ids.iter().position(|id| *id == message) {
             self.list.scroll_to_reveal_item(at);
             cx.notify();
@@ -1260,6 +1309,7 @@ impl Conversation {
             .relative()
             .w_full()
             .on_hover(self.on_pointer(Under::Row, id))
+            .when(self.linked == Some(id), |row| row.child(flash(id, cx)))
             .child(contents)
             .when(shows_actions, |row| {
                 let on_menu = move |open: &bool, _: &mut Window, cx: &mut App| {
@@ -1543,6 +1593,27 @@ struct Editing {
 }
 
 /// The accent line under the last message read, with "New Messages" at its centre.
+/// How long a linked message's flash fades over (`--motion-highlight`).
+const FLASH: Duration = Duration::from_millis(1600);
+
+/// Behind the row of the message a link led to, the accent's soft tint, fading as `motion-flash`
+/// fades it, or held while motion is reduced, as the TypeScript client holds it.
+fn flash(message: MessageId, cx: &App) -> AnyElement {
+    let tint = cx.tokens().accent_soft;
+    let ground = div().absolute().inset_0().bg(tint);
+    if cx.reduce_motion() {
+        return ground.into_any_element();
+    }
+    ground
+        .with_animation(
+            SharedString::from(format!("flash-{message}")),
+            // `--motion-ease-in` starts slowly and ends at speed, as a square does.
+            Animation::new(FLASH).with_easing(quadratic),
+            move |ground, delta| ground.bg(tint.opacity(1. - delta)),
+        )
+        .into_any_element()
+}
+
 fn new_messages_line(cx: &App) -> impl IntoElement {
     let accent = cx.theme().primary;
     let rule = || div().h(px(1.)).flex_1().bg(accent);
@@ -1645,6 +1716,12 @@ impl Render for Conversation {
                     .on_hover(cx.listener(|conversation, hovered: &bool, _, cx| {
                         if !*hovered && conversation.pointer.over().is_some() {
                             conversation.pointer = Pointer::default();
+                            cx.notify();
+                        }
+                    }))
+                    // The reader's own scroll moves on from a linked message.
+                    .on_scroll(cx.listener(|conversation, _: &ScrollEvent, _, cx| {
+                        if conversation.linked.take().is_some() {
                             cx.notify();
                         }
                     }))

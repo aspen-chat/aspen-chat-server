@@ -6,6 +6,7 @@
 
 mod channels;
 mod dms;
+mod going;
 mod header;
 mod marks;
 mod pane;
@@ -17,6 +18,7 @@ use crate::failure::failure_text;
 use crate::foot::foot_height;
 use crate::manage::add::Opened;
 use crate::media::{Arrived, Media};
+use crate::navigate::Navigate;
 use crate::theme::ActiveTokens as _;
 use crate::threads::{CloseThread, ThreadPanel};
 use aspen_client_core::channel_list::landing_channel;
@@ -26,6 +28,7 @@ use aspen_client_core::identity::shown_name;
 use aspen_client_core::net::{Client, Spawn, Storage};
 use aspen_client_core::notify_rules::is_dm;
 use aspen_client_core::preferences::CHANNEL_LIST;
+use aspen_client_core::route::Destination;
 use aspen_client_core::store::{RecordStore, Topic};
 use aspen_client_core::sync::{PresenceWatch, Status, Sync, SyncListener};
 use aspen_client_io::Io;
@@ -35,6 +38,7 @@ use aspen_wire::{ChannelId, CommunityId, MessageId};
 use channels::ListState;
 use futures::StreamExt;
 use futures::channel::mpsc;
+use going::Absent;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
@@ -84,6 +88,14 @@ pub struct Home {
     thread: Option<Entity<ThreadPanel>>,
     _conversation_events: Option<Subscription>,
     _thread_events: Option<Subscription>,
+    /// Opens a link to the app where it leads ([`Home::go`]).
+    navigate: Navigate,
+    /// Where a link leads while what it names is read.
+    going: Option<Destination>,
+    /// What a link led to that is not there, said in place of a channel.
+    missing: Option<Absent>,
+    /// The message the channel being opened opens around.
+    linked: Option<MessageId>,
     /// Keeps the open channel's online count current.
     presence: Option<PresenceWatch>,
     rail: RailState,
@@ -145,6 +157,10 @@ impl Home {
         let opened: Opened = Rc::new(move |channel, window, cx| {
             let _ = home.update(cx, |home, cx| home.open(Some(channel), window, cx));
         });
+        let home = cx.entity().downgrade();
+        let navigate: Navigate = Rc::new(move |destination, window, cx| {
+            let _ = home.update(cx, |home, cx| home.go(destination, window, cx));
+        });
         Home {
             sync,
             io,
@@ -156,6 +172,10 @@ impl Home {
             thread: None,
             _conversation_events: None,
             _thread_events: None,
+            navigate,
+            going: None,
+            missing: None,
+            linked: None,
             presence: None,
             rail: RailState::default(),
             dms_focus: cx.focus_handle(),
@@ -177,6 +197,7 @@ impl Home {
                 Note::Status => {}
             }
         }
+        self.arrive(window, cx);
         self.settle(window, cx);
         if let Some(conversation) = &self.conversation {
             conversation.update(cx, |conversation, cx| conversation.changed(&topics, cx));
@@ -190,7 +211,11 @@ impl Home {
     /// Keeps what is shown among what the caller holds: the first community when the one shown
     /// is gone or none was chosen, and where it lands when the open channel is gone from it. Among
     /// the DMs, a DM gone (a group left) leaves none open.
+    /// Where a link led stays while it is read, or while it says it is not there.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.going.is_some() || self.missing.is_some() {
+            return;
+        }
         let (community, channel) = {
             let store = self.sync.store();
             let community = self
@@ -220,7 +245,7 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.community == Some(community) && !self.dms {
+        if self.community == Some(community) && !self.dms && self.missing.is_none() {
             return;
         }
         self.dms = false;
@@ -234,6 +259,10 @@ impl Home {
     /// voice or a plugin's channel shows its header alone, as this client has neither calls nor
     /// plugins' views.
     fn open(&mut self, channel: Option<ChannelId>, window: &mut Window, cx: &mut Context<Self>) {
+        self.going = None;
+        if self.missing.take().is_some() {
+            cx.notify();
+        }
         if self.channel == channel {
             return;
         }
@@ -249,7 +278,8 @@ impl Home {
         self.conversation = text.map(|channel| {
             let sync = self.sync.clone();
             let (io, drafts) = (self.io.clone(), self.drafts.clone());
-            cx.new(|cx| Conversation::new(sync, io, drafts, channel, window, cx))
+            let (navigate, linked) = (self.navigate.clone(), self.linked);
+            cx.new(|cx| Conversation::new(sync, io, drafts, navigate, channel, linked, window, cx))
         });
         self._conversation_events = self.conversation.as_ref().map(|conversation| {
             cx.subscribe_in(
@@ -276,11 +306,13 @@ impl Home {
             return;
         }
         let (sync, io, drafts) = (self.sync.clone(), self.io.clone(), self.drafts.clone());
+        let navigate = self.navigate.clone();
         let thread = cx.new(|cx| {
             ThreadPanel::new(
                 sync,
                 io,
                 drafts,
+                navigate,
                 &conversation,
                 channel,
                 starter,
@@ -453,10 +485,11 @@ impl Render for Home {
             Some(channel) if self.dms => self.dm_header(channel, window, cx),
             _ => self.channel_header(window, cx),
         };
-        let main = match &self.conversation {
-            Some(conversation) => conversation.clone().into_any_element(),
-            None if self.dms => self.dms_index(cx),
-            None => div().flex_1().into_any_element(),
+        let main = match (&self.conversation, self.missing) {
+            (_, Some(absent)) => self.missing_screen(absent, cx),
+            (Some(conversation), None) => conversation.clone().into_any_element(),
+            (None, None) if self.dms => self.dms_index(cx),
+            (None, None) => div().flex_1().into_any_element(),
         };
         let width = self.pane.width(&self.sync);
         let edge = self.pane.edge(

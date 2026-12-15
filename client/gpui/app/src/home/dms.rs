@@ -64,7 +64,7 @@ fn room_for(sync: &Sync, held: usize) -> usize {
 impl Home {
     /// Shows the DMs in place of a community's channels, with none open until one is chosen.
     pub(super) fn choose_dms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dms {
+        if self.dms && self.missing.is_none() {
             return;
         }
         self.dms = true;

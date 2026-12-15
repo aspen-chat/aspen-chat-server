@@ -468,6 +468,7 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   emoji sent and what the deployment holds scheduled. `--example moderation -- <origin> <directory>`
   drives managing a community (channels, settings, roles, bans) as its owner, and what a member is
   and is not offered, reporting a message among it, checking what the deployment holds after each.
+  `--example links -- <origin> <directory>` presses links in messages and saves where each leads.
 
 ## Verification before handing work back
 

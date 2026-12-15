@@ -34,7 +34,11 @@ pub struct SpoilerKey {
 #[derive(Debug, Clone)]
 pub enum Clicked {
     Reveal(SpoilerKey),
-    Open(LinkTarget),
+    /// A link, as `href` writes it, to `target`.
+    Open {
+        target: LinkTarget,
+        href: String,
+    },
 }
 
 /// Answers a click on a message's text.
@@ -290,7 +294,13 @@ impl Drawer<'_, '_> {
             }
             match link_target(&link.href, drawing.hosts) {
                 LinkTarget::Text => {}
-                target => clicks.push((range, Clicked::Open(target))),
+                target => clicks.push((
+                    range,
+                    Clicked::Open {
+                        target,
+                        href: link.href.clone(),
+                    },
+                )),
             }
         }
         let Written {
