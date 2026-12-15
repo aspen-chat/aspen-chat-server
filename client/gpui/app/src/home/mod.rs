@@ -21,6 +21,7 @@ use crate::joining::{JoinForm, bootstrapped, empty_home};
 use crate::manage::add::Opened;
 use crate::media::{Arrived, Media};
 use crate::navigate::Navigate;
+use crate::plugin_channel::{PluginChannel, PluginChannelEvent, plugin_channel};
 use crate::theme::ActiveTokens as _;
 use crate::threads::{CloseThread, ThreadPanel};
 use aspen_client_core::channel_list::landing_channel;
@@ -85,6 +86,9 @@ pub struct Home {
     /// it.
     channel: Option<ChannelId>,
     conversation: Option<Entity<Conversation>>,
+    /// The plugin's view of the open channel, when it is of a plugin's kind, and the subscription
+    /// to what its page asks.
+    plugin: Option<(Entity<PluginChannel>, Subscription)>,
     /// The thread open beside the conversation, and what it and the conversation ask.
     thread: Option<Entity<ThreadPanel>>,
     _conversation_events: Option<Subscription>,
@@ -193,6 +197,7 @@ impl Home {
             dms: false,
             channel: None,
             conversation: None,
+            plugin: None,
             thread: None,
             _conversation_events: None,
             _thread_events: None,
@@ -240,6 +245,9 @@ impl Home {
         }
         if let Some(thread) = &self.thread {
             thread.update(cx, |thread, cx| thread.changed(&topics, window, cx));
+        }
+        if let Some((plugin, _)) = &self.plugin {
+            plugin.update(cx, |plugin, cx| plugin.changed(&topics, cx));
         }
         // A volume, a mute for this user, or a block may have changed.
         #[cfg(calls)]
@@ -298,9 +306,9 @@ impl Home {
         cx.notify();
     }
 
-    /// Opens `channel`: its header, and beneath it a text channel's or a DM's conversation, or a
-    /// voice channel's screen (drawn as the window renders). A plugin's channel shows its header
-    /// alone, as this client has no plugins' views of channels yet.
+    /// Opens `channel`: its header, and beneath it a text channel's or a DM's conversation, a
+    /// plugin's view of a channel of its kind, or a voice channel's screen (drawn as the window
+    /// renders).
     fn open(&mut self, channel: Option<ChannelId>, window: &mut Window, cx: &mut Context<Self>) {
         self.going = None;
         self.reading = None;
@@ -331,6 +339,32 @@ impl Home {
                 window,
                 |home, _, OpenThread(starter), window, cx| home.open_thread(*starter, window, cx),
             )
+        });
+        let plugin = channel.filter(|channel| {
+            self.sync
+                .store()
+                .channel(*channel)
+                .is_some_and(|held| held.ty == ChannelType::Plugin)
+        });
+        self.plugin = plugin.map(|channel| {
+            let view = plugin_channel(self.sync.clone(), channel, cx);
+            let asked = cx.subscribe_in(&view, window, |home, _, event, window, cx| match event {
+                PluginChannelEvent::Open {
+                    channel,
+                    community,
+                    message,
+                } => home.go(
+                    Destination::Channel {
+                        community: *community,
+                        channel: *channel,
+                        message: *message,
+                        thread: None,
+                    },
+                    window,
+                    cx,
+                ),
+            });
+            (view, asked)
         });
         self.close_thread(cx);
         self.presence = channel.map(|channel| self.sync.watch_channel_presence(channel));
@@ -558,15 +592,16 @@ impl Render for Home {
                 let join = self.join_form(window, cx);
                 empty_home(&self.sync, &self.navigate, &join, cx)
             }
-            (None, None, None) => match self.voice_channel() {
-                Some(channel) => crate::calls::screen::screen(
+            (None, None, None) => match (&self.plugin, self.voice_channel()) {
+                (Some((plugin, _)), _) => plugin.clone().into_any_element(),
+                (None, Some(channel)) => crate::calls::screen::screen(
                     &self.sync,
                     channel,
                     #[cfg(calls)]
                     &self.calls,
                     cx,
                 ),
-                None => div().flex_1().into_any_element(),
+                (None, None) => div().flex_1().into_any_element(),
             },
         };
         #[cfg(calls)]

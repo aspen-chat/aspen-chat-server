@@ -8,7 +8,7 @@ use super::Conversation;
 use crate::attachments::{self, MediaDrawing, MessageMenu, OnMedia};
 use crate::avatar::{AvatarSize, avatar};
 use crate::icons::Icon;
-use crate::link_cards::{self, CardDrawing, OnRevealCard};
+use crate::link_cards::{self, CardDrawing};
 use crate::markdown::{self, Drawing};
 use crate::replies::person_name;
 use crate::theme::ActiveTokens as _;
@@ -23,7 +23,7 @@ use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{Icon as KitIcon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// The most an embedded message is drawn across (`max-w-lg`).
@@ -160,7 +160,7 @@ impl Conversation {
             });
         });
         let no_actions: MessageMenu = Rc::new(|menu| menu);
-        let (no_files, no_cards) = (HashSet::new(), HashSet::new());
+        let (no_files, no_cards, no_players) = (HashSet::new(), HashSet::new(), HashMap::new());
         let files = attachments::draw(
             &MediaDrawing {
                 message: linked,
@@ -175,17 +175,7 @@ impl Conversation {
             &media,
             cx,
         );
-        let this = self.this.clone();
-        let on_reveal: OnRevealCard = Rc::new(move |url, _, cx| {
-            let _ = this.update(cx, |conversation, cx| {
-                conversation
-                    .revealed_cards
-                    .entry(id)
-                    .or_default()
-                    .insert(url);
-                cx.notify();
-            });
-        });
+        let (on_reveal, on_play) = self.card_callbacks(id);
         let cards = link_cards::cards(
             &CardDrawing {
                 message: id,
@@ -193,6 +183,8 @@ impl Conversation {
                 column,
                 revealed: self.revealed_cards.get(&id).unwrap_or(&no_cards),
                 on_reveal,
+                playing: self.players.get(&id).unwrap_or(&no_players),
+                on_play,
                 waits: &self.waits,
             },
             &media.cards,

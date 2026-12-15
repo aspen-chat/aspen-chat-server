@@ -9,11 +9,12 @@ mod unsent;
 
 use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
 use crate::composer::Composer;
+use crate::embed::{self, BrowserView};
 use crate::failure::failure_text;
 use crate::gallery::Gallery;
 use crate::home::rows::{RowKey, row_key};
 use crate::icons::Icon;
-use crate::link_cards::{self, CardDrawing, OnRevealCard};
+use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
 use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
@@ -164,6 +165,9 @@ pub struct Conversation {
     /// of the window.
     revealed_files: HashMap<MessageId, HashSet<AttachmentId>>,
     revealed_cards: HashMap<MessageId, HashSet<String>>,
+    /// The video players the reader has started in each message of the window, by the address
+    /// of their card's link. A player goes with its message when the window lets it go.
+    players: HashMap<MessageId, HashMap<String, Entity<BrowserView>>>,
     /// The pictures open over the conversation.
     gallery: Option<Entity<Gallery>>,
     /// Whether the deployment's files may be read over plain HTTP (`Client::loopback_plain_text`).
@@ -349,6 +353,7 @@ impl Conversation {
             waits: Waits::default(),
             revealed_files: HashMap::new(),
             revealed_cards: HashMap::new(),
+            players: HashMap::new(),
             gallery: None,
             loopback,
             hostname,
@@ -532,6 +537,7 @@ impl Conversation {
         self.revealed.retain(|key| held.contains(&key.message));
         self.revealed_files.retain(|id, _| held.contains(id));
         self.revealed_cards.retain(|id, _| held.contains(id));
+        self.players.retain(|id, _| held.contains(id));
         self.waits.retain(|id| held.contains(id));
         if self
             .editing
@@ -1638,7 +1644,7 @@ impl Conversation {
             (target.clone(), self.on_chosen.clone(), self.sync.clone());
         let message_menu: MessageMenu =
             Rc::new(move |popup| message_actions::menu(popup, &menu_target, &on_chosen, &sync));
-        let (no_files, no_cards) = (HashSet::new(), HashSet::new());
+        let (no_files, no_cards, no_players) = (HashSet::new(), HashSet::new(), HashMap::new());
         let files = attachments::draw(
             &MediaDrawing {
                 message,
@@ -1653,17 +1659,7 @@ impl Conversation {
             &media,
             cx,
         );
-        let this = self.this.clone();
-        let on_reveal: OnRevealCard = Rc::new(move |url, _, cx| {
-            let _ = this.update(cx, |conversation, cx| {
-                conversation
-                    .revealed_cards
-                    .entry(id)
-                    .or_default()
-                    .insert(url);
-                cx.notify();
-            });
-        });
+        let (on_reveal, on_play) = self.card_callbacks(id);
         let cards = link_cards::cards(
             &CardDrawing {
                 message: id,
@@ -1671,6 +1667,8 @@ impl Conversation {
                 column,
                 revealed: self.revealed_cards.get(&id).unwrap_or(&no_cards),
                 on_reveal,
+                playing: self.players.get(&id).unwrap_or(&no_players),
+                on_play,
                 waits: &self.waits,
             },
             &media.cards,
@@ -1894,6 +1892,35 @@ impl Conversation {
                 }
             });
         }
+    }
+
+    /// What a message's cards do when a spoilered one is revealed, and when a video's play
+    /// control is pressed: each keeps its answer for message `id` while the window holds it.
+    fn card_callbacks(&self, id: MessageId) -> (OnRevealCard, OnPlayCard) {
+        let this = self.this.clone();
+        let on_reveal: OnRevealCard = Rc::new(move |url, _, cx| {
+            let _ = this.update(cx, |conversation, cx| {
+                conversation
+                    .revealed_cards
+                    .entry(id)
+                    .or_default()
+                    .insert(url);
+                cx.notify();
+            });
+        });
+        let this = self.this.clone();
+        let on_play: OnPlayCard = Rc::new(move |play, _, cx| {
+            let _ = this.update(cx, |conversation, cx| {
+                let player = embed::player(play.src, play.title, play.outside, cx);
+                conversation
+                    .players
+                    .entry(id)
+                    .or_default()
+                    .insert(play.url, player);
+                cx.notify();
+            });
+        });
+        (on_reveal, on_play)
     }
 
     /// A message that begins its author's group: the line of what it replies to, then its

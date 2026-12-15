@@ -1,13 +1,21 @@
 //! Drives what a message shows besides its text headlessly against a running deployment and saves
 //! each state as a PNG: pictures with and without the server's smaller copies, more than fit
 //! inline, a spoiler, text and code files, other files, an SVG, a video, custom emoji in text and
-//! in reactions, and link previews.
-//! `cargo run -p aspen_gpui --example attachments -- http://127.0.0.1:18820 <directory>`.
+//! in reactions, link previews, and a video card played in the desktop's browser view.
+//! `cargo build -p aspen-browser && cargo run -p aspen_gpui --example attachments --
+//! http://127.0.0.1:18820 <directory>`; the helper is `ASPEN_BROWSER`, or the one cargo built
+//! beside this example's directory.
 //! Registers an account to sign in with, so the deployment must allow registration without an
 //! invite. The link previews are of public pages, which the deployment must be able to reach; the
 //! video is made with `ffmpeg`, and left out where it is not on `PATH`. A development build only,
 //! since the address is plain HTTP at this machine.
 
+#[path = "support/pages.rs"]
+#[allow(
+    dead_code,
+    reason = "this driver plays a provider's page, not one of its own"
+)]
+mod pages;
 #[path = "support/mod.rs"]
 #[allow(
     dead_code,
@@ -41,6 +49,7 @@ const PICTURE_LINK: &str =
 const SECRET_PAGE: &str = "https://example.com/";
 
 fn main() {
+    pages::use_built_helper();
     let mut args = std::env::args().skip(1);
     let origin = args.next().expect("the deployment's origin");
     let directory = PathBuf::from(args.next().expect("the directory to save screens in"));
@@ -276,6 +285,26 @@ fn main() {
     previewed &= wait_for_link_previews(&me, &[links.id]);
     linger(&mut cx, window, Duration::from_secs(3));
     save(&mut cx, window, &directory, "link-cards");
+    // Playing a video card swaps the provider's player in for its poster, named for the video.
+    let video_title = message(&me, links.id)
+        .link_previews
+        .into_iter()
+        .find(|preview| preview.video.is_some())
+        .map(|preview| preview.title.unwrap_or(preview.url));
+    if let Some(title) = video_title {
+        click_label(&mut cx, window, &tr::play_video(&title));
+        gone(&mut cx, window, &tr::play_video(&title));
+        until(&mut cx, window, "the video's player drawn", |window| {
+            window
+                .find_all_by_label(&title)
+                .iter()
+                .any(|frame| frame.role() == Some(Role::Iframe))
+        });
+        linger(&mut cx, window, Duration::from_secs(5));
+        save(&mut cx, window, &directory, "video-playing");
+    } else {
+        println!("the deployment made no video card in time; is the internet reachable?");
+    }
     let secret = post(&me, channel, &format!("A secret: ||{SECRET_PAGE}||"), &[]);
     previewed &= wait_for_link_previews(&me, &[secret.id]);
     if previewed {

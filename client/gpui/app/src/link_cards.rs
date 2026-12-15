@@ -1,11 +1,13 @@
 //! The cards a message's link previews are drawn as (`LinkPreviewCard` in `MessageBody.tsx`,
 //! `VideoCard.tsx`, `SpoilerCard.tsx`): a page's title, its site, two lines of its description,
 //! and its picture, with the page's theme colour down the edge; a video on a provider whose
-//! player this client may frame as its poster with a play control. Pressing either opens the
-//! page in the system's browser, since this client has no browser of its own to play a video in
-//! yet. A preview of a link inside a spoiler is covered until the reader reveals it.
+//! player this client may frame as its poster with a play control. Pressing a card opens its
+//! page in the system's browser; pressing play swaps the provider's player in for the poster
+//! ([`crate::embed::player`]), so nothing reaches the provider before the reader asks. A preview of a
+//! link inside a spoiler is covered until the reader reveals it.
 
 use crate::attachments::play_mark;
+use crate::embed::BrowserView;
 use crate::icons::{Icon, Weight};
 use crate::media::{Media, Seen, Waits};
 use aspen_client_core::i18n::tr;
@@ -18,13 +20,25 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// The widest a card is drawn (`max-w-lg`).
 const CARD_WIDTH: f32 = 512.;
 
 pub type OnRevealCard = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// A video card's play control pressed: the player to make for the card of `url`.
+pub struct Play {
+    pub url: String,
+    /// The player's address, as `player_src` checked it.
+    pub src: String,
+    pub title: String,
+    /// The video's own page, which a view that cannot show the player offers to open.
+    pub outside: Option<String>,
+}
+
+pub type OnPlayCard = Rc<dyn Fn(Play, &mut Window, &mut App)>;
 
 /// What drawing a message's cards needs.
 pub struct CardDrawing<'a> {
@@ -37,6 +51,9 @@ pub struct CardDrawing<'a> {
     /// The addresses of the spoilered cards the reader has revealed in this message.
     pub revealed: &'a HashSet<String>,
     pub on_reveal: OnRevealCard,
+    /// The players the reader has started in this message, by the address of their card's link.
+    pub playing: &'a HashMap<String, Entity<BrowserView>>,
+    pub on_play: OnPlayCard,
     pub waits: &'a Waits,
 }
 
@@ -72,12 +89,13 @@ fn card(
 ) -> AnyElement {
     let width = CARD_WIDTH.min(drawing.column.max(1.));
     if let Some(video) = &preview.video
-        && player_src(&video.src, drawing.hostname).is_some()
+        && let Some(src) = player_src(&video.src, drawing.hostname)
     {
         return video_card(
             drawing,
             at,
             preview,
+            src,
             (video.width, video.height),
             width,
             still,
@@ -213,12 +231,17 @@ fn card_picture(
 }
 
 /// A link to a video on a provider whose player this client may frame: its poster from the
-/// deployment's storage with a play control, the title, and the provider. Playing opens the
-/// page in the system's browser.
+/// deployment's storage with a play control, the title, and the provider. Playing swaps in the
+/// provider's player at `src`, which stays while the message is held.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each is a part of the card or of where it is drawn"
+)]
 fn video_card(
     drawing: &CardDrawing,
     at: usize,
     preview: &LinkPreview,
+    src: String,
     (video_width, video_height): (u32, u32),
     width: f32,
     still: bool,
@@ -258,32 +281,67 @@ fn video_card(
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.link)
         .child(title.clone());
-    let (frame, heading) = if still {
-        (
+    if still {
+        return framed(
             div().w_full().h(px(height)).child(frame).into_any_element(),
             heading.into_any_element(),
-        )
-    } else {
-        let play_target = target.clone();
-        let frame = Button::new(("play-video-card", at))
-            .text()
+            site,
+            width,
+            cx,
+        );
+    }
+    let frame = match drawing.playing.get(&preview.url) {
+        Some(player) => div()
             .w_full()
             .h(px(height))
-            .accessibility_label(tr::play_video(&title))
-            .child(frame)
-            .when_some(play_target, |button, target| {
-                button.on_click(move |_, _, cx| cx.open_url(&target))
-            });
-        let heading = heading
-            .id(("video-card-title", at))
-            .role(Role::Link)
-            .when_some(target, |title, target| {
-                title
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| cx.open_url(&target))
-            });
-        (frame.into_any_element(), heading.into_any_element())
+            .child(player.clone())
+            .into_any_element(),
+        None => {
+            let on_play = drawing.on_play.clone();
+            let play = (preview.url.clone(), title.clone(), target.clone());
+            Button::new(("play-video-card", at))
+                .text()
+                .w_full()
+                .h(px(height))
+                .accessibility_label(tr::play_video(&title))
+                .child(frame)
+                .on_click(move |_, window, cx| {
+                    let (url, title, outside) = play.clone();
+                    let src = src.clone();
+                    on_play(
+                        Play {
+                            url,
+                            src,
+                            title,
+                            outside,
+                        },
+                        window,
+                        cx,
+                    )
+                })
+                .into_any_element()
+        }
     };
+    let heading = heading
+        .id(("video-card-title", at))
+        .role(Role::Link)
+        .when_some(target, |title, target| {
+            title
+                .cursor_pointer()
+                .on_click(move |_, _, cx| cx.open_url(&target))
+        });
+    framed(frame, heading.into_any_element(), site, width, cx)
+}
+
+/// A video card around `frame`, with `heading` and `site` beneath it.
+fn framed(
+    frame: AnyElement,
+    heading: AnyElement,
+    site: String,
+    width: f32,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
     v_flex()
         .w(px(width))
         .max_w_full()

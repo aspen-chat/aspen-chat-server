@@ -224,8 +224,10 @@ What differs from the TypeScript client:
   shrunk to 12 pixels and drawn large, which the renderer smooths; anything else is covered plainly.
   What lies under a cover is drawn with no ids, so assistive technology hears only the button that
   reveals it.
-- **Playing.** A video, and a link to a player the TypeScript client frames, open in the system's
-  browser; neither plays inline yet.
+- **Playing.** A video file opens in the system's browser and does not play inline yet. A link to a
+  player the TypeScript client frames plays in its card: pressing play swaps the provider's player
+  in for the poster (`embed::player`), so nothing reaches the provider before the reader asks, and
+  the player stays while the conversation holds its message.
 - **Custom emoji in text.** GPUI's text takes no element among its words, so an emoji keeps a run of
   no-break spaces, as wide as its box in the text's own face, and `custom_emoji::EmojiText` draws
   its picture over them and reads the line out with its `:name:`.
@@ -360,19 +362,21 @@ the same shell in their system web view.
 
 ### Plugins' views
 
-`plugin_channel::plugin_channel` is what the channel view calls for a channel of a plugin's kind,
-and `aspen_client_core::plugin_view` the app's side of the bridge, rule for rule as
-`PluginChannel.tsx` keeps it (`spec/plugins.md`, Views): `hello` with the context and a port when
-the frame first loads, the port alone after that, and a later load closing the port and offering to
-load the view again. The app answers `request` (the plugin's route, called as the person), `users`
-(at most a hundred people), and `open` (a channel the person holds, which the channel view navigates
-to), and passes on the plugin's events for the channel, its community, and the person, and every
-change of theme. An answer goes back over the port it was asked on alone (`BrowserView::reply`). The
-view's fonts are the faces the app bundles; the per-script Noto faces and the reader's own fonts
-that the TypeScript client also names are not handed over.
+`plugin_channel::plugin_channel` is what the home shows beneath the header of a channel of a
+plugin's kind, passing it what changed and going where its page asks, and
+`aspen_client_core::plugin_view` the app's side of the bridge, rule for rule as `PluginChannel.tsx`
+keeps it (`spec/plugins.md`, Views): `hello` with the context and a port when the frame first loads,
+the port alone after that, and a later load closing the port and offering to load the view again.
+The app answers `request` (the plugin's route, called as the person), `users` (at most a hundred
+people), and `open` (a channel the person holds, which the home navigates to), and passes on the
+plugin's events for the channel, its community, and the person, and every change of theme. An answer
+goes back over the port it was asked on alone (`BrowserView::reply`). The view's fonts are the faces
+the app bundles; the per-script Noto faces and the reader's own fonts that the TypeScript client
+also names are not handed over.
 
 The drivers `--example browser`, `--example player`, and `--example plugin_view` show a test page, a
-provider's player, and the calendar plugin's view headlessly; each says how to run it.
+provider's player, and the calendar plugin's view headlessly, the last also opened from the app's
+channel list; `--example attachments` plays a video card. Each says how to run it.
 
 ## Attaching files
 
