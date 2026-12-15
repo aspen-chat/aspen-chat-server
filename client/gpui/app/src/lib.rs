@@ -56,6 +56,7 @@ mod person_menu;
 mod personal;
 mod pins;
 pub mod plugin_channel;
+mod plugins;
 mod polls;
 mod presence;
 mod profile_card;

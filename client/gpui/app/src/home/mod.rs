@@ -998,14 +998,22 @@ impl Render for Home {
                         cx,
                     )
                 });
-                match call {
-                    Some(call) => v_flex()
+                // Above a DM, the plugins that read DMs (`DmPluginNotice`).
+                let notice = self
+                    .channel
+                    .filter(|_| self.dms)
+                    .filter(|channel| self.sync.store().channel(*channel).is_some_and(is_dm))
+                    .and_then(|_| crate::plugins::drawn::dm_notice(&self.sync.store(), cx));
+                if call.is_none() && notice.is_none() {
+                    conversation.clone().into_any_element()
+                } else {
+                    v_flex()
                         .flex_1()
                         .min_h_0()
-                        .child(call)
+                        .children(call)
+                        .children(notice)
                         .child(conversation.clone())
-                        .into_any_element(),
-                    None => conversation.clone().into_any_element(),
+                        .into_any_element()
                 }
             }
             (None, None, None) if self.dms => self.dms_index(cx),

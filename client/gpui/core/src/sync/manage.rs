@@ -55,6 +55,7 @@ impl Sync {
         ty: ChannelType,
         parent_category: Option<CategoryId>,
         overrides: Vec<Override>,
+        plugin_type: Option<String>,
     ) -> Result<Channel, Error> {
         let sort_index = self
             .store()
@@ -79,7 +80,7 @@ impl Sync {
                     })
                     .collect()
             }),
-            plugin_type: None,
+            plugin_type,
             mana_recharge: None,
             mana_max: None,
         };

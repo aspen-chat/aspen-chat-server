@@ -5,6 +5,7 @@
 //! thread ([`OpenThread`]) when it or the message's Reply in thread is pressed.
 
 mod linked;
+mod plugins;
 mod unsent;
 
 use crate::announce::Arrivals;
@@ -167,6 +168,8 @@ pub struct Conversation {
     /// of the window.
     revealed_files: HashMap<MessageId, HashSet<AttachmentId>>,
     revealed_cards: HashMap<MessageId, HashSet<String>>,
+    /// The reader's presses of plugins' cards' buttons.
+    card_presses: plugins::Presses,
     /// The video players the reader has started in each message of the window, by the address
     /// of their card's link. A player goes with its message when the window lets it go.
     players: HashMap<MessageId, HashMap<String, Entity<BrowserView>>>,
@@ -397,6 +400,7 @@ impl Conversation {
             waits: Waits::default(),
             revealed_files: HashMap::new(),
             revealed_cards: HashMap::new(),
+            card_presses: plugins::Presses::default(),
             players: HashMap::new(),
             gallery: None,
             loopback,
@@ -432,7 +436,7 @@ impl Conversation {
         let mut regroup = false;
         let mut foot = false;
         for topic in topics {
-            if let Topic::Message(id) | Topic::Reactions(id) = topic
+            if let Topic::Message(id) | Topic::Reactions(id) | Topic::Annotations(id) = topic
                 && let Some(at) = self.ids.iter().position(|held| held == id)
             {
                 self.list.remeasure_items(at..at + 1);
@@ -499,6 +503,10 @@ impl Conversation {
         }
         for at in self.naming(topics) {
             self.list.remeasure_items(at..at + 1);
+        }
+        // Plugins' cards, notes, and marks are drawn from the catalogue.
+        if topics.contains(&Topic::Plugins) {
+            self.list.remeasure();
         }
         // The head is drawn from records of every kind, and is one row.
         self.remeasure_head();
@@ -1661,14 +1669,22 @@ impl Conversation {
             echo_target,
         };
         let media = attachments::contents(message, &store, Some(&self.sync), self.loopback);
+        let after = self.after_marks(message, &store);
         let echoed = message
             .echo_of
             .filter(|_| message.kind == MessageKind::ThreadEcho);
         let text = match (editing, echoed) {
             (Some(editing), _) => Some(self.editor(editing, cx)),
             (None, Some(reply)) => Some(self.echoed(reply, community, &store, cx)),
-            // A message that is only links to pictures shows the pictures alone.
-            (None, None) if media.picture_only => None,
+            // A message that is only links to pictures shows the pictures alone, and its marks.
+            (None, None) if media.picture_only => (!after.is_empty()).then(|| {
+                markdown::after_line(
+                    SharedString::from(format!("after-pictures-{id}")),
+                    &after,
+                    cx,
+                )
+                .into_any_element()
+            }),
             (None, None) => {
                 let drawing = Drawing {
                     message: id,
@@ -1684,7 +1700,12 @@ impl Conversation {
                 let body = div()
                     .w_full()
                     .text_size(message_text::BODY)
-                    .child(markdown::body(&self.document(message), &drawing, cx))
+                    .child(markdown::body_after(
+                        &self.document(message),
+                        &drawing,
+                        &after,
+                        cx,
+                    ))
                     .into_any_element();
                 Some(match message.kind {
                     MessageKind::Warning => {
@@ -1760,17 +1781,20 @@ impl Conversation {
                     }),
                 )
             });
+        let card = self.plugin_card(message, &store, community, cx);
         let body = v_flex()
             .w_full()
             .min_w_0()
             .children(text)
             .children(poll)
+            .children(card)
             .children(files)
             .when(!cards.is_empty(), |body| {
                 body.child(v_flex().mt_1().gap_1().children(cards))
             })
             .when(editing.is_none(), |body| {
                 body.children(self.linked_messages(message, &store, cx))
+                    .children(crate::plugins::drawn::message_notes(message, &store, cx))
             })
             .children(
                 Chips {

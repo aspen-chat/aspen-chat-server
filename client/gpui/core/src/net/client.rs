@@ -430,6 +430,39 @@ impl Client {
                 .unwrap_or_else(|| "application/json".to_owned());
             headers.push(("content-type".to_owned(), content_type));
         }
+        let response = self
+            .plugin_send(Request {
+                method,
+                url,
+                headers,
+                body: call.body.map(String::into_bytes),
+            })
+            .await?;
+        Ok(PluginAnswer {
+            status: response.status,
+            content_type: response.header("content-type").map(str::to_owned),
+            body: String::from_utf8_lossy(&response.body).into_owned(),
+        })
+    }
+
+    /// Presses `button` of `message`'s card, which calls the card's plugin as the signed-in user,
+    /// and answers the status the plugin chose. The answer is the plugin's, so it is sent as a
+    /// plugin's route is ([`Client::plugin_route`]): its `401` refreshes no session, its `403`
+    /// flags nothing, and its `429` is not waited out. The TypeScript client's
+    /// `pressCardButton`.
+    pub async fn press_card_button(
+        &self,
+        message: aspen_wire::MessageId,
+        button: &str,
+    ) -> Result<u16, Error> {
+        let call = operations::press_card_button(&message, &button.to_owned());
+        Ok(self.plugin_send(self.0.request(&call)).await?.status)
+    }
+
+    /// Sends a request whose answer is a plugin's, as the signed-in user, with none of the
+    /// handling the API's own answers get: a session about to expire is refreshed first, and
+    /// whatever comes back is the caller's.
+    async fn plugin_send(&self, request: Request) -> Result<Response, Error> {
         let mut session = self.session();
         if session
             .as_ref()
@@ -438,22 +471,11 @@ impl Client {
             self.0.refresh().await;
             session = self.session();
         }
-        let request = Request {
-            method,
-            url,
-            headers,
-            body: call.body.map(String::into_bytes),
-        };
         let request = match &session {
             Some(session) => bearer(request, session),
             None => request,
         };
-        let response = self.0.send(request).await?;
-        Ok(PluginAnswer {
-            status: response.status,
-            content_type: response.header("content-type").map(str::to_owned),
-            body: String::from_utf8_lossy(&response.body).into_owned(),
-        })
+        self.0.send(request).await
     }
 
     /// Records that the account now has a second factor, lifting the deployment's requirement

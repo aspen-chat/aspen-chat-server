@@ -7,9 +7,11 @@ use super::Home;
 use crate::icons::Icon;
 use crate::joining::invites::{offers_invites, open_invites};
 use crate::manage::settings::open_settings;
+use crate::plugins::glyph;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::channel_list::{GlyphKind, glyph_kind};
 use aspen_client_core::i18n::tr;
+use aspen_client_core::plugins::channel_mark;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::Icon as KitIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -167,16 +169,22 @@ impl Home {
     pub(super) fn channel_header(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let tokens = cx.tokens();
         let channel = self.channel?;
-        let (name, ty, online) = {
+        let (name, ty, online, mark) = {
             let store = self.sync.store();
             let held = store.channel(channel)?;
-            (held.name.clone(), held.ty, store.channel_online(channel))
+            let mark = channel_mark(&store, held.plugin_type.as_deref());
+            (
+                held.name.clone(),
+                held.ty,
+                store.channel_online(channel),
+                mark,
+            )
         };
         let kind = glyph_kind(ty);
         let glyph = match kind {
             GlyphKind::Text => Icon::Hash,
             GlyphKind::Voice => Icon::SpeakerHigh,
-            GlyphKind::Plugin => Icon::PuzzlePiece,
+            GlyphKind::Plugin => glyph(mark),
             GlyphKind::Other => Icon::CircleDashed,
         };
         Some(

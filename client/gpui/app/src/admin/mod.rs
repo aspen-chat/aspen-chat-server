@@ -13,6 +13,7 @@ mod communities;
 mod directory;
 mod moderation_log;
 pub(crate) mod parts;
+mod plugins;
 mod report_categories;
 mod reports;
 pub(crate) mod users;
@@ -101,6 +102,8 @@ pub struct Dashboard {
     focus: Vec<(AdminTab, FocusHandle)>,
     /// The reports tab while it shows, which reads again on what the sync tells.
     reports: Option<WeakEntity<reports::Reports>>,
+    /// The plugins tab while it shows, which reads again as the catalogue changes.
+    plugins: Option<WeakEntity<plugins::Plugins>>,
 }
 
 impl Dashboard {
@@ -124,6 +127,7 @@ impl Dashboard {
             shown: None,
             focus,
             reports: None,
+            plugins: None,
         }
     }
 
@@ -137,6 +141,11 @@ impl Dashboard {
     pub fn changed(&mut self, topics: &[Topic], cx: &mut Context<Self>) {
         if let Some(reports) = self.reports.as_ref().and_then(WeakEntity::upgrade) {
             reports.update(cx, |reports, cx| reports.changed(topics, cx));
+        }
+        if topics.contains(&Topic::Plugins)
+            && let Some(plugins) = self.plugins.as_ref().and_then(WeakEntity::upgrade)
+        {
+            plugins.update(cx, |plugins, cx| plugins.reload(cx));
         }
         if topics.contains(&Topic::Admin) || topics.contains(&Topic::Reports) {
             self.sync.ensure_open_reports();
@@ -189,6 +198,11 @@ impl Dashboard {
                 self.reports = Some(reports.downgrade());
                 reports.into()
             }
+            AdminTab::Plugins => {
+                let plugins = cx.new(|cx| plugins::Plugins::new(sync, cx));
+                self.plugins = Some(plugins.downgrade());
+                plugins.into()
+            }
             AdminTab::Overview
             | AdminTab::Fleet
             | AdminTab::Invites
@@ -197,7 +211,6 @@ impl Dashboard {
             | AdminTab::Newsletter
             | AdminTab::Federation
             | AdminTab::IdentityProviders
-            | AdminTab::Plugins
             | AdminTab::Transfers
             | AdminTab::Jobs => cx.new(|_| Unmade).into(),
         };

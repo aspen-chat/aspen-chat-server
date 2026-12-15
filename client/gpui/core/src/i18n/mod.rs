@@ -199,6 +199,9 @@ struct Shown {
     hours: icu_datetime::NoCalendarFormatter<icu_datetime::fieldsets::T>,
     /// A day of the week, a date, and a time of day: `Mon, Dec 14, 2026, 3:05 PM` in English.
     weekday_date_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMDET>,
+    /// A day of the week and a date written out, and a time of day:
+    /// `Monday, December 14, 2026 at 3:05 PM` in English.
+    full_date_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMDET>,
     /// A date and time all in numbers, its year whole, as a date field holds one:
     /// `12/14/2026, 3:05 PM` in English.
     field_date_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMDT>,
@@ -406,6 +409,16 @@ pub fn show(resolved: Resolved) {
                 )
             })
             .expect("compiled data has English's date format");
+    let full_date_time_fields = icu_datetime::fieldsets::YMDE::long().with_time_hm();
+    let full_date_times =
+        icu_datetime::DateTimeFormatter::try_new((&locale).into(), full_date_time_fields)
+            .or_else(|_| {
+                icu_datetime::DateTimeFormatter::try_new(
+                    (&english_locale).into(),
+                    full_date_time_fields,
+                )
+            })
+            .expect("compiled data has English's date format");
     let field_fields = icu_datetime::fieldsets::YMD::short()
         .with_year_style(icu_datetime::options::YearStyle::Full)
         .with_time_hm();
@@ -434,6 +447,7 @@ pub fn show(resolved: Resolved) {
         times,
         hours,
         weekday_date_times,
+        full_date_times,
         field_date_times,
         lists: list_formatter(&locale),
         durations: Durations::of(&locale),
@@ -941,6 +955,19 @@ pub fn weekday_date_time(at: LocalTime) -> String {
     };
     current()
         .weekday_date_times
+        .format(&icu_time::DateTime { date, time })
+        .to_string()
+}
+
+/// A day of the week and a date written out, and a time of day, as the TypeScript client's
+/// `{ dateStyle: "full", timeStyle: "short" }` does: `Monday, December 14, 2026 at 3:05 PM` in
+/// English. Empty for a moment no calendar holds.
+pub fn full_date_time(at: LocalTime) -> String {
+    let Some((date, time)) = at.fields() else {
+        return String::new();
+    };
+    current()
+        .full_date_times
         .format(&icu_time::DateTime { date, time })
         .to_string()
 }

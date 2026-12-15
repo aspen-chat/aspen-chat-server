@@ -363,7 +363,19 @@ pub fn channel_management(
                 .on_click(move |_, window, cx| {
                     let hint = match ty {
                         ChannelType::Voice => tr::channel_actions::delete_voice_hint(),
-                        ChannelType::Plugin => tr::channel_actions::delete_unknown_plugin_hint(),
+                        ChannelType::Plugin => {
+                            let store = delete_sync.store();
+                            match store
+                                .channel(channel)
+                                .and_then(|held| held.plugin_type.as_deref())
+                                .and_then(|kind| store.plugin_kind(kind))
+                            {
+                                Some((plugin, _)) => {
+                                    tr::channel_actions::delete_plugin_hint(&plugin.name)
+                                }
+                                None => tr::channel_actions::delete_unknown_plugin_hint(),
+                            }
+                        }
                         // One this build cannot read is warned of as holding messages.
                         ChannelType::Text
                         | ChannelType::Thread
