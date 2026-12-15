@@ -15,3 +15,5 @@ pub mod live;
 mod menu;
 pub mod participants;
 pub mod screen;
+#[cfg(calls)]
+pub mod video;

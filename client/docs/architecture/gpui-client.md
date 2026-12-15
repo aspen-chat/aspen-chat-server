@@ -687,8 +687,10 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   the runtime, TLS, and timeouts the app's own requests use (the engine's HTTP follows no redirect),
   the session token, asked of the account's `Client` on the UI thread (`CallCredentials`, whose
   answering future the UI thread runs), and files by path for transfers. `calls::engine::CallEngine`
-  puts these together for one account, and opens the microphone on joining and closes it on leaving
-  or once the engine lets it go, so the system shows it in use only during a call.
+  puts these together for one account: it opens the microphone on joining, the camera and a screen
+  when asked, and closes each on leaving, once the engine lets it go, or once the voice server
+  refuses it, so the system shows a device in use only while it is sent. Every snapshot is observed
+  in order for this, so a refusal of an earlier ask is told from one of the latest.
   `--example call_audio` joins two such engines with tones to a call on a deployment's voice server
   and checks each plays the other's.
 - **The window.** The app's `build.rs` sets `cfg(calls)` on the desktop targets, those the engine
@@ -701,17 +703,32 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
     `spec/voice_list_vectors.json` holds both clients to: a picture ringed while its owner speaks,
     the name, and marks for on hold, muted, deafened, sharing, blocked, and muted for the reader;
   - the call bar above the account's footer while a call is joined or failing (`calls::bar`): its
-    status, its channel (pressed, it opens it), mute, deafen, and leave;
+    status, its channel (pressed, it opens it), mute, deafen, the camera and share while the call
+    lets the user send them, and leave; under them, why the camera or the screen is not sent
+    (`cameraNone`, `cameraFailed`, `cameraUnsent`, `shareFailed`, `shareUnsent`), until dismissed;
   - the call screen in place of the conversation while a voice channel is open (`calls::screen`):
-    Join or Leave Call, and a tile for each participant.
+    Join or Leave Call, the shared screens (one large, the rest as thumbnails that focus it), and a
+    tile for each participant, their camera in place of their picture while it shows, those with a
+    camera tiled first. The screens and cameras of someone silenced are not drawn.
+
+  Video is watched only while the joined call's screen shows (`Calls::show_stage`, which
+  `Home::open` calls), as the TypeScript client's `showVideo` does: the engine is asked for every
+  screen and camera the others send, in the participants' order, and is told again only when that
+  changes. `calls::video::Videos` holds the newest frame of each video shown, the user's own camera
+  mirrored, scaled within 640×480 before it leaves WebRTC; frames arriving on WebRTC's threads send
+  the window one wake however many arrive before it takes them, and the window makes each newest
+  frame an image, letting the one it replaces go from the sprite atlas.
 
   Pressing a voice channel opens it and joins its call. A right click on another participant opens
   their volume (0 to 200%) and Mute for me, kept in the account's preferences under the TypeScript
   client's keys (`voice.volume.{user}`, `voice.muted.{user}`, held together by
   `spec/preference_vectors.json`); the gain the engine is given for each is that volume times
-  `audio.outputVolume`, or nothing for someone blocked, told again whenever a preference or a block
-  changes. Drivers give the app a tone for a microphone through the `CallAudio` global.
-  `--example calls` drives it against a deployment with a second account in the call.
+  `audio.outputVolume`, or nothing for someone silenced (blocked here or on another deployment the
+  user uses), told again whenever a preference or a block changes. Drivers give the app a tone for a
+  microphone through the `CallAudio` global, and the pattern for a camera and a screen through
+  `CallCamera` and `CallScreen`. `--example calls` drives it against a deployment with a second
+  account in the call, which sends the app a camera and counts the frames of the app's camera and
+  share it receives.
 
 - **Threads.** WebRTC runs its own network and signalling threads; the engine runs on a thread of
   its own. Completions resolve the engine's futures from WebRTC's threads, and a track or connection

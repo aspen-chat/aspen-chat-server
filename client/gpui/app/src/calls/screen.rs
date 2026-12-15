@@ -3,6 +3,12 @@
 //! they speak, their name, and their marks; and, where this build has calls, Join while the
 //! user is not in it, or a red Leave Call while they are in it or joining. Leaving only leaves:
 //! nobody can end a call for everyone.
+//!
+//! While the user is in the call, its video shows too: the shared screens above the tiles, one
+//! of them large and the rest as thumbnails to pick from, and each camera in its person's tile
+//! in place of their avatar, those with one tiled first. The user's own camera is mirrored, as a
+//! mirror shows them. The screens and cameras of people the user silenced (`Store::silenced`)
+//! are not shown.
 
 use super::participants::{mark, ringed};
 use crate::avatar::{AvatarSize, avatar};
@@ -13,13 +19,26 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::store::VoiceParticipantState;
 use aspen_client_core::sync::Sync;
 use aspen_client_core::voice_list::{CALL_TILES_LIMIT, tiled_participants};
-use aspen_wire::{ChannelId, CommunityId};
+use aspen_wire::{ChannelId, CommunityId, UserId};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+#[cfg(calls)]
+use std::collections::HashMap;
+use std::sync::Arc;
+#[cfg(calls)]
+use voice_protocol::signal::MediaSource;
 
-/// A tile's size: a camera's picture at 4:3 once cameras show.
+/// A tile's size, a camera's picture at 4:3.
 const TILE: Size<Pixels> = size(px(200.), px(150.));
+
+/// A shared screen shown large, at most this tall.
+#[cfg(calls)]
+const FOCUSED_HEIGHT: Pixels = px(480.);
+
+/// A shared screen's thumbnail to pick it by.
+#[cfg(calls)]
+const THUMBNAIL: Size<Pixels> = size(px(160.), px(90.));
 
 pub fn screen(
     sync: &Sync,
@@ -28,24 +47,33 @@ pub fn screen(
     cx: &App,
 ) -> AnyElement {
     let tokens = cx.tokens();
+    #[cfg(calls)]
+    let video = Video::of(sync, calls, channel, cx);
+    #[cfg(not(calls))]
+    let video = Video;
     let (community, name, shown, more) = {
         let store = sync.store();
         let held = store.channel(channel);
         let community = held.and_then(|held| held.community);
         let name = held.map(|held| held.name.clone()).unwrap_or_default();
         let voice = store.channel_voice(channel);
-        // No camera is watched yet, so none is tiled first.
-        let shown: Vec<VoiceParticipantState> =
-            tiled_participants(&voice.participants, |_| false, CALL_TILES_LIMIT)
-                .into_iter()
-                .cloned()
-                .collect();
+        let shown: Vec<VoiceParticipantState> = tiled_participants(
+            &voice.participants,
+            |participant| video.camera(participant.user).is_some(),
+            CALL_TILES_LIMIT,
+        )
+        .into_iter()
+        .cloned()
+        .collect();
         let more = voice.participants.len() - shown.len();
         (community, name, shown, more)
     };
     let tiles: Vec<AnyElement> = shown
         .iter()
-        .map(|participant| tile(sync, participant, community, cx))
+        .map(|participant| {
+            let camera = video.camera(participant.user);
+            tile(sync, participant, community, camera, cx)
+        })
         .collect();
     #[cfg(not(calls))]
     let _ = &name;
@@ -60,7 +88,9 @@ pub fn screen(
         .map(|screen| {
             #[cfg(calls)]
             {
-                screen.child(actions(calls, channel, &name, cx))
+                screen
+                    .child(actions(calls, channel, &name, cx))
+                    .children(screens(&video, calls, community, sync, cx))
             }
             #[cfg(not(calls))]
             {
@@ -129,16 +159,202 @@ fn actions(
         .into_any_element()
 }
 
+/// What of the call's video this screen shows: nothing unless the user is in this call and
+/// connected.
+#[cfg(calls)]
+struct Video {
+    /// The user's own camera's picture.
+    own_camera: Option<Arc<RenderImage>>,
+    me: Option<UserId>,
+    cameras: HashMap<UserId, Arc<RenderImage>>,
+    /// The screens shared, the user's own first (`None`), each with its picture once one has
+    /// arrived.
+    screens: Vec<(Option<UserId>, Option<Arc<RenderImage>>)>,
+}
+
+#[cfg(not(calls))]
+struct Video;
+
+#[cfg(not(calls))]
+impl Video {
+    fn camera(&self, _user: UserId) -> Option<Arc<RenderImage>> {
+        None
+    }
+}
+
+#[cfg(calls)]
+impl Video {
+    fn of(sync: &Sync, calls: &Entity<super::live::Calls>, channel: ChannelId, cx: &App) -> Video {
+        let calls = calls.read(cx);
+        let mut video = Video {
+            own_camera: None,
+            me: None,
+            cameras: HashMap::new(),
+            screens: Vec::new(),
+        };
+        if !calls.video_shown() || calls.channel() != Some(channel) {
+            return video;
+        }
+        let store = sync.store();
+        video.me = store.me().map(|me| me.id);
+        video.own_camera = calls.own_camera();
+        if calls.sharing_sent() {
+            video.screens.push((None, calls.own_screen()));
+        }
+        for shown in &calls.state().videos {
+            let user = UserId(shown.user);
+            if store.silenced(user) {
+                continue;
+            }
+            match shown.source {
+                MediaSource::Camera => {
+                    if let Some(picture) = calls.picture(shown.user, shown.source) {
+                        video.cameras.insert(user, picture);
+                    }
+                }
+                MediaSource::Screen => video
+                    .screens
+                    .push((Some(user), calls.picture(shown.user, shown.source))),
+                MediaSource::Microphone | MediaSource::ScreenAudio => {}
+            }
+        }
+        video
+    }
+
+    fn camera(&self, user: UserId) -> Option<Arc<RenderImage>> {
+        if self.me == Some(user) {
+            return self.own_camera.clone();
+        }
+        self.cameras.get(&user).cloned()
+    }
+}
+
+/// The shared screens: the focused one large, and every one as a thumbnail to focus it by
+/// while there are several.
+#[cfg(calls)]
+fn screens(
+    video: &Video,
+    calls: &Entity<super::live::Calls>,
+    community: Option<CommunityId>,
+    sync: &Sync,
+    cx: &App,
+) -> Option<AnyElement> {
+    let tokens = cx.tokens();
+    let chosen = calls.read(cx).focused_screen();
+    let focused = video
+        .screens
+        .iter()
+        .find(|(user, _)| Some(*user) == chosen)
+        .or(video.screens.first())?;
+    let label = |user: Option<UserId>| match user {
+        None => tr::voice::your_screen(),
+        Some(user) => tr::voice::users_screen(name_in(user, community, sync)),
+    };
+    let picture = |picture: &Option<Arc<RenderImage>>, id: String, label: String| {
+        div()
+            .id(ElementId::Name(id.into()))
+            .test_support()
+            .role(Role::Image)
+            .aria_label(label)
+            .size_full()
+            .rounded_lg()
+            .overflow_hidden()
+            .bg(black())
+            .children(
+                picture
+                    .clone()
+                    .map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)),
+            )
+    };
+    let key =
+        |user: Option<UserId>| user.map_or_else(|| "own".to_owned(), |user| user.0.to_string());
+    let thumbnails = (video.screens.len() > 1).then(|| {
+        h_flex()
+            .id("voice-screen-thumbnails")
+            .gap_2()
+            .overflow_x_scroll()
+            .children(video.screens.iter().map(|(user, shown)| {
+                let calls = calls.clone();
+                let user = *user;
+                let selected = user == focused.0;
+                div()
+                    .id(ElementId::Name(
+                        format!("voice-screen-pick-{}", key(user)).into(),
+                    ))
+                    .role(Role::Button)
+                    .aria_label(label(user))
+                    .aria_selected(selected)
+                    .flex_none()
+                    .w(THUMBNAIL.width)
+                    .h(THUMBNAIL.height)
+                    .rounded_lg()
+                    .border_2()
+                    .border_color(if selected { tokens.accent } else { tokens.line })
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        calls.update(cx, |calls, cx| calls.focus_screen(user, cx));
+                    })
+                    .child(picture(
+                        shown,
+                        format!("voice-screen-thumbnail-{}", key(user)),
+                        label(user),
+                    ))
+            }))
+    });
+    Some(
+        v_flex()
+            .id("voice-screens")
+            .role(Role::Region)
+            .aria_label(tr::voice::screens_label())
+            .gap_2()
+            .child(div().w_full().h(FOCUSED_HEIGHT).child(picture(
+                &focused.1,
+                format!("voice-screen-{}", key(focused.0)),
+                label(focused.0),
+            )))
+            .children(thumbnails)
+            .into_any_element(),
+    )
+}
+
+/// A person's tile: their camera's picture, filling the tile, while it shows, else their
+/// avatar, ringed while they speak; and under it their name and marks.
 fn tile(
     sync: &Sync,
     participant: &VoiceParticipantState,
     community: Option<CommunityId>,
+    camera: Option<Arc<RenderImage>>,
     cx: &App,
 ) -> AnyElement {
     let tokens = cx.tokens();
     let user = participant.user;
     let name = name_in(user, community, sync);
     let icon = sync.store().user(user).and_then(|held| held.icon);
+    let picture = match camera {
+        Some(camera) => div()
+            .id(ElementId::Name(format!("voice-camera-{}", user.0).into()))
+            .test_support()
+            .role(Role::Image)
+            .aria_label(tr::voice::users_camera(name.clone()))
+            .flex_1()
+            .min_h_0()
+            .rounded_md()
+            .overflow_hidden()
+            .child(img(camera).size_full().object_fit(ObjectFit::Cover))
+            .into_any_element(),
+        None => div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(ringed(
+                avatar(&name, icon, AvatarSize::Lg, sync, cx),
+                participant.speaking,
+                &name,
+                cx,
+            ))
+            .into_any_element(),
+    };
     v_flex()
         .id(ElementId::Name(format!("voice-tile-{}", user.0).into()))
         .test_support()
@@ -147,6 +363,7 @@ fn tile(
         .w(TILE.width)
         .h(TILE.height)
         .p_3()
+        .gap_1()
         .rounded_lg()
         .bg(tokens.surface_sunken)
         .border_1()
@@ -155,19 +372,7 @@ fn tile(
         } else {
             tokens.line
         })
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(ringed(
-                    avatar(&name, icon, AvatarSize::Lg, sync, cx),
-                    participant.speaking,
-                    &name,
-                    cx,
-                )),
-        )
+        .child(picture)
         .child(
             h_flex()
                 .gap_1()

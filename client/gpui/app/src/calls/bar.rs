@@ -1,10 +1,11 @@
 //! The call the user is in, above their user bar (`CallBar.tsx`): where it stands and where it
-//! is, which opens its channel, and its buttons: mute, deafen, and leave, filled in the danger
-//! colour, which also puts a failed join away. Mute is a mark instead while a moderator has
-//! muted the user, or while the call lets them only listen. Under the buttons, a mute or deafen
-//! the voice server refused, until it is dismissed.
+//! is, which opens its channel, and its buttons: mute, deafen, the camera and share while the
+//! call lets the user send them, and leave, filled in the danger colour, which also puts a failed
+//! join away. Mute is a mark instead while a moderator has muted the user, or while the call lets
+//! them only listen. Under the buttons, a mute or deafen the voice server refused, and why the
+//! camera or the screen is not sent, each until it is dismissed.
 
-use super::live::Calls;
+use super::live::{Calls, CameraFailure, ShareFailure};
 use crate::icons::Icon;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{self, tr};
@@ -84,6 +85,36 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
                 .child(detail)
         }));
     let refused = state.state_refused.clone().filter(|_| connected);
+    let problems = connected
+        .then(|| {
+            let camera = held.camera_failure().map(|failure| match failure {
+                CameraFailure::None => tr::voice::camera_none(),
+                CameraFailure::Failed => tr::voice::camera_failed(),
+                CameraFailure::Unsent => tr::voice::camera_unsent(),
+            });
+            let share = held.share_failure().map(|failure| match failure {
+                ShareFailure::Failed => tr::voice::share_failed(),
+                ShareFailure::Unsent => tr::voice::share_unsent(),
+            });
+            [
+                ("call-camera-problem", camera),
+                ("call-share-problem", share),
+            ]
+        })
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, text)| {
+            let calls = calls.clone();
+            Some(problem(
+                id,
+                text?,
+                move |cx| {
+                    calls.update(cx, |calls, cx| calls.clear_source_failure(cx));
+                },
+                cx,
+            ))
+        })
+        .collect::<Vec<_>>();
     Some(
         v_flex()
             .id("call-bar")
@@ -103,33 +134,55 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
                     None => tr::voice::state_refused(),
                 };
                 let calls = calls.clone();
-                h_flex()
-                    .gap_2()
-                    .items_start()
-                    .text_sm()
-                    .text_color(tokens.danger)
-                    .child(KitIcon::new(Icon::WarningCircle).size(px(16.)).flex_none())
-                    .child(div().flex_1().min_w_0().child(text))
-                    .child(
-                        Button::new("call-refusal-dismiss")
-                            .ghost()
-                            .compact()
-                            .icon(Icon::X)
-                            .accessibility_label(tr::files::dismiss())
-                            .on_click(move |_, _, cx| {
-                                calls.read(cx).clear_state_refusal();
-                            }),
-                    )
+                problem(
+                    "call-refusal",
+                    text,
+                    move |cx| calls.read(cx).clear_state_refusal(),
+                    cx,
+                )
             }))
+            .children(problems)
             .into_any_element(),
     )
 }
 
-/// Mute, deafen, and leave, each an equal share of the row.
+/// Something in the call that did not work, under the buttons, until dismissed.
+fn problem(
+    id: &'static str,
+    text: String,
+    dismiss: impl Fn(&mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let tokens = cx.tokens();
+    h_flex()
+        .id(id)
+        .test_support()
+        .role(Role::Status)
+        .aria_label(text.clone())
+        .gap_2()
+        .items_start()
+        .text_sm()
+        .text_color(tokens.danger)
+        .child(KitIcon::new(Icon::WarningCircle).size(px(16.)).flex_none())
+        .child(div().flex_1().min_w_0().child(text))
+        .child(
+            Button::new(SharedString::from(format!("{id}-dismiss")))
+                .ghost()
+                .compact()
+                .icon(Icon::X)
+                .accessibility_label(tr::files::dismiss())
+                .on_click(move |_, _, cx| dismiss(cx)),
+        )
+        .into_any_element()
+}
+
+/// Mute, deafen, the camera, share, and leave, each an equal share of the row.
 fn controls(calls: &Entity<Calls>, cx: &App) -> AnyElement {
     let tokens = cx.tokens();
-    let state = calls.read(cx).state();
+    let held = calls.read(cx);
+    let state = held.state();
     let (muted, deafened) = (state.muted, state.deafened);
+    let connected = state.status == CallStatus::Connected && held.unavailable().is_none();
     let listening_only = !state.grants.speak && state.status == CallStatus::Connected;
     let mute: AnyElement = if state.server_muted {
         mark(
@@ -187,6 +240,67 @@ fn controls(calls: &Entity<Calls>, cx: &App) -> AnyElement {
             .on_click(move |_, _, cx| calls.read(cx).set_deafened(!deafened))
             .into_any_element()
     };
+    let camera = (connected && state.grants.camera).then(|| {
+        let calls = calls.clone();
+        let on = held.camera_on();
+        let label = if on {
+            tr::voice::camera_off()
+        } else {
+            tr::voice::camera_on()
+        };
+        Button::new("call-camera")
+            .ghost()
+            .w_full()
+            .icon(if on {
+                Icon::VideoCamera
+            } else {
+                Icon::VideoCameraSlash
+            })
+            .when(on, |button| button.text_color(tokens.accent))
+            .when(!on && held.camera_failure().is_some(), |button| {
+                button.text_color(tokens.danger)
+            })
+            .accessibility_label(label.clone())
+            .tooltip(label)
+            .toggled(on)
+            .on_click(move |_, _, cx| {
+                calls.update(cx, |calls, cx| {
+                    if on {
+                        calls.stop_camera(cx);
+                    } else {
+                        calls.start_camera(cx);
+                    }
+                });
+            })
+            .into_any_element()
+    });
+    let share = (connected && state.grants.share_screen).then(|| {
+        let calls = calls.clone();
+        let on = held.sharing();
+        let label = if on {
+            tr::voice::stop_sharing()
+        } else {
+            tr::voice::share_screen()
+        };
+        Button::new("call-share")
+            .ghost()
+            .w_full()
+            .icon(Icon::Screencast)
+            .when(on, |button| button.text_color(tokens.accent))
+            .accessibility_label(label.clone())
+            .tooltip(label)
+            .toggled(on)
+            .on_click(move |_, _, cx| {
+                calls.update(cx, |calls, cx| {
+                    if on {
+                        calls.stop_share(cx);
+                    } else {
+                        calls.start_share(cx);
+                    }
+                });
+            })
+            .into_any_element()
+    });
     let leave = {
         let calls = calls.clone();
         Button::new("call-leave")
@@ -200,7 +314,12 @@ fn controls(calls: &Entity<Calls>, cx: &App) -> AnyElement {
     };
     h_flex()
         .gap_2()
-        .children([mute, deafen, leave].map(|control| div().flex_1().child(control)))
+        .children(
+            [Some(mute), Some(deafen), camera, share, Some(leave)]
+                .into_iter()
+                .flatten()
+                .map(|control| div().flex_1().child(control)),
+        )
         .into_any_element()
 }
 

@@ -334,6 +334,12 @@ impl Home {
         });
         self.close_thread(cx);
         self.presence = channel.map(|channel| self.sync.watch_channel_presence(channel));
+        #[cfg(calls)]
+        {
+            let stage = self.voice_channel();
+            self.calls
+                .update(cx, |calls, cx| calls.show_stage(stage, cx));
+        }
         cx.notify();
     }
 
