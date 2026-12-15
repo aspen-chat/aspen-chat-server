@@ -467,13 +467,15 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
 - **Video.** A camera is WebRTC's own capture module (`WebRtc::open_camera`), which reads V4L2 on
   Linux: it needs no portal session or prompt, so the machine with no camera answers
   `CameraError::NoCamera` the same way in a check as at a desk. The PipeWire camera portal, which a
-  sandboxed build needs, is not used yet. A camera is asked for 1280×720 at 30 frames a second and
-  gives the nearest it has. `CameraChoice::Pattern` sends a generated picture instead, a bar moving
-  across a grey ramp, for checks. `WebRtc::watch` hands each frame of a track, the camera's own or a
-  received one, to Rust as upright BGRA, mirrored for a preview of oneself. Lip sync is WebRTC's: a
-  receiver plays the audio and video of one stream (`{user}-camera`, as the voice server names them)
-  in step, as a browser does. The loopback test sends the pattern and requires it drawn the right
-  way round on the other side and counted in the receiver's `framesDecoded`.
+  sandboxed build needs, is not used yet. A camera is asked for 1920×1080 at 30 frames a second, as
+  the TypeScript client asks, and gives the nearest it has; the chosen camera is tried first, then
+  each other, so one held by another program does not leave the user without the rest.
+  `CameraChoice::Pattern` sends a generated picture instead, a bar moving across a grey ramp, for
+  checks. `WebRtc::watch` hands each frame of a track, the camera's own or a received one, to Rust
+  as upright BGRA, mirrored for a preview of oneself. Lip sync is WebRTC's: a receiver plays the
+  audio and video of one stream (`{user}-camera`, as the voice server names them) in step, as a
+  browser does. The loopback test sends the pattern and requires it drawn the right way round on the
+  other side and counted in the receiver's `framesDecoded`.
 - **The rest of the platform.** `aspen_client_io::call` gives the engine its HTTP and WebSockets on
   the runtime, TLS, and timeouts the app's own requests use (the engine's HTTP follows no redirect),
   the session token, asked of the account's `Client` on the UI thread (`CallCredentials`, whose

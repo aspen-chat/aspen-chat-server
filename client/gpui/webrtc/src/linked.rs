@@ -624,31 +624,7 @@ impl WebRtc {
             CameraChoice::Pattern => unsafe {
                 ffi::awr_factory_pattern(self.call.raw, AwrStr::of(&id))
             },
-            CameraChoice::Device(device) => {
-                if let Some(device) = device
-                    && !self.cameras().iter().any(|camera| camera.id == *device)
-                {
-                    return Err(CameraError::NoCamera);
-                }
-                let mut error = String::new();
-                // SAFETY: a live factory; `error` is the `String` `awr_string_set` writes.
-                let raw = unsafe {
-                    ffi::awr_factory_camera(
-                        self.call.raw,
-                        AwrStr::of(&id),
-                        AwrStr::of(device.as_deref().unwrap_or("")),
-                        (&raw mut error).cast(),
-                    )
-                };
-                if raw.is_null() {
-                    return Err(if self.cameras().is_empty() {
-                        CameraError::NoCamera
-                    } else {
-                        CameraError::Failed(error)
-                    });
-                }
-                raw
-            }
+            CameraChoice::Device(chosen) => self.open_device(&id, chosen.as_deref())?,
         };
         if raw.is_null() {
             return Err(CameraError::Failed("WebRTC made no track".into()));
@@ -657,6 +633,41 @@ impl WebRtc {
             raw,
             _factory: self.call.clone(),
         }))
+    }
+
+    /// The chosen camera, else each other in the system's order, so one held by another program
+    /// does not leave the user without the rest.
+    fn open_device(
+        &self,
+        id: &str,
+        chosen: Option<&str>,
+    ) -> Result<*mut ffi::AwrTrack, CameraError> {
+        let mut cameras = self.cameras();
+        if cameras.is_empty() {
+            return Err(CameraError::NoCamera);
+        }
+        if let Some(at) = chosen.and_then(|chosen| cameras.iter().position(|c| c.id == chosen)) {
+            let camera = cameras.remove(at);
+            cameras.insert(0, camera);
+        }
+        let mut failures = Vec::new();
+        for camera in cameras {
+            let mut error = String::new();
+            // SAFETY: a live factory; `error` is the `String` `awr_string_set` writes.
+            let raw = unsafe {
+                ffi::awr_factory_camera(
+                    self.call.raw,
+                    AwrStr::of(id),
+                    AwrStr::of(&camera.id),
+                    (&raw mut error).cast(),
+                )
+            };
+            if !raw.is_null() {
+                return Ok(raw);
+            }
+            failures.push(format!("{}: {error}", camera.name));
+        }
+        Err(CameraError::Failed(failures.join("; ")))
     }
 
     /// Watches a video track the engine names, this client's camera (`mirror`ed, as a preview of

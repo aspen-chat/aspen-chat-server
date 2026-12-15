@@ -50,7 +50,8 @@ pub struct Device {
 /// Where a camera track's picture comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CameraChoice {
-    /// The camera of this id (`WebRtc::cameras`), or the first there is.
+    /// The camera of this id (`WebRtc::cameras`) if it opens, else the first of the others that
+    /// does.
     Device(Option<String>),
     /// A bar moving across a grey ramp, made rather than captured: how a check sends video where
     /// there is no camera, and knows a frame that arrives is new.
@@ -60,9 +61,9 @@ pub enum CameraChoice {
 /// Why no camera track was opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CameraError {
-    /// The system lists no camera, or not the one chosen.
+    /// The system lists no camera.
     NoCamera,
-    /// The camera is there but would not start, in WebRTC's words: in use by a program that
+    /// No camera would start, each named with why in WebRTC's words: in use by a program that
     /// holds it alone, or not readable by this user.
     Failed(String),
 }

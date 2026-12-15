@@ -158,17 +158,16 @@ void awr_track_destroy(AwrTrack* track);
 
 // What a camera is asked for; it gives the nearest it has.
 enum {
-  AWR_CAMERA_WIDTH = 1280,
-  AWR_CAMERA_HEIGHT = 720,
+  AWR_CAMERA_WIDTH = 1920,
+  AWR_CAMERA_HEIGHT = 1080,
   AWR_CAMERA_FPS = 30,
 };
 
 // The cameras WebRTC's capture module finds (V4L2 on Linux): each written as
 // `awr_device(out, index, name, id)`. Answers false where it cannot list them.
 int32_t awr_cameras(void* out);
-// A new video track of the camera whose id `awr_cameras` wrote, or of the first when `device` is
-// empty, capturing until the last track of it is gone. Null with `error` written when there is
-// no camera or it would not start.
+// A new video track of the camera whose id `awr_cameras` wrote, capturing until the last track
+// of it is gone. Null with `error` written when it would not open or start.
 AwrTrack* awr_factory_camera(AwrFactory* factory, AwrStr id, AwrStr device, void* error);
 // A new video track of generated frames, a moving bar on a ramp at the camera's size and rate:
 // for checks, where there is no camera.

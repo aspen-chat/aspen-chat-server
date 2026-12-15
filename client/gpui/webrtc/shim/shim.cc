@@ -1132,17 +1132,7 @@ AwrTrack* awr_factory_camera(AwrFactory* factory, AwrStr id, AwrStr device, void
     set(error, "cameras cannot be listed");
     return nullptr;
   }
-  std::string unique = text(device);
-  if (unique.empty()) {
-    char name[webrtc::kVideoCaptureDeviceNameLength] = {};
-    char first[webrtc::kVideoCaptureUniqueNameLength] = {};
-    if (info->NumberOfDevices() == 0 ||
-        info->GetDeviceName(0, name, sizeof(name), first, sizeof(first)) != 0) {
-      set(error, "no camera");
-      return nullptr;
-    }
-    unique = first;
-  }
+  const std::string unique = text(device);
   auto module = webrtc::VideoCaptureFactory::Create(unique.c_str());
   if (module == nullptr) {
     set(error, "the camera could not be opened");
