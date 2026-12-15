@@ -1,0 +1,297 @@
+{
+  "comment": "Which files in a package's directory are its licence texts, as the attributions list of each client reads a package: client/packages/app/attributions/plugin.ts (licenseFiles) and client/gpui/attributions/src/license_files.rs. files: a file's name; licenseFile: whether a file so named is a licence text; text: whether it may be one inside a directory of licences, where every text counts. directories: a directory's name; unshipped: whether what is inside ships in nothing (tests, examples, and the like), so it is not searched; licenses: whether it is a directory of licence texts, as REUSE lays them out.",
+  "files": [
+    {
+      "name": "LICENSE",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "license",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "LICENSE-MIT",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "LICENSE-APACHE",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "LICENSE.txt",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "LICENSE.md",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "LICENCE",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "Licenses.txt",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "COPYING",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "COPYING.LGPLv2.1",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "COPYRIGHT",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "NOTICE",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "NOTICE_FILE",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "UNLICENSE",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "PATENTS",
+      "licenseFile": true,
+      "text": true
+    },
+    {
+      "name": "LICENSE.rs",
+      "licenseFile": false,
+      "text": false
+    },
+    {
+      "name": "license.json",
+      "licenseFile": false,
+      "text": false
+    },
+    {
+      "name": "LICENSE.html",
+      "licenseFile": false,
+      "text": false
+    },
+    {
+      "name": "LICENSE.htm",
+      "licenseFile": false,
+      "text": false
+    },
+    {
+      "name": "license.d.ts",
+      "licenseFile": false,
+      "text": false
+    },
+    {
+      "name": "LICENSE.yml",
+      "licenseFile": false,
+      "text": false
+    },
+    {
+      "name": "LICENSE.yaml",
+      "licenseFile": false,
+      "text": false
+    },
+    {
+      "name": "COPYING.in",
+      "licenseFile": false,
+      "text": false
+    },
+    {
+      "name": "license.sh",
+      "licenseFile": false,
+      "text": false
+    },
+    {
+      "name": "licensed.txt",
+      "licenseFile": false,
+      "text": true
+    },
+    {
+      "name": "LICENSEE",
+      "licenseFile": false,
+      "text": true
+    },
+    {
+      "name": "README.md",
+      "licenseFile": false,
+      "text": true
+    },
+    {
+      "name": "MIT.txt",
+      "licenseFile": false,
+      "text": true
+    },
+    {
+      "name": "my-LICENSE",
+      "licenseFile": false,
+      "text": true
+    },
+    {
+      "name": "notices",
+      "licenseFile": false,
+      "text": true
+    },
+    {
+      "name": "main.c",
+      "licenseFile": false,
+      "text": false
+    },
+    {
+      "name": "lib.rs",
+      "licenseFile": false,
+      "text": false
+    }
+  ],
+  "directories": [
+    {
+      "name": "test",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "tests",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "Tests",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "testdata",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "test-data",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "fuzz",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "fuzzer",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "example",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "examples",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "benches",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "benchmark",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "benchmarks",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "doc",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "docs",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "node_modules",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "target",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": ".git",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": ".github",
+      "unshipped": true,
+      "licenses": false
+    },
+    {
+      "name": "src",
+      "unshipped": false,
+      "licenses": false
+    },
+    {
+      "name": "vendor",
+      "unshipped": false,
+      "licenses": false
+    },
+    {
+      "name": "testing",
+      "unshipped": false,
+      "licenses": false
+    },
+    {
+      "name": "documentation",
+      "unshipped": false,
+      "licenses": false
+    },
+    {
+      "name": "LICENSES",
+      "unshipped": false,
+      "licenses": true
+    },
+    {
+      "name": "licences",
+      "unshipped": false,
+      "licenses": true
+    },
+    {
+      "name": "license",
+      "unshipped": false,
+      "licenses": false
+    },
+    {
+      "name": "licenses-extra",
+      "unshipped": false,
+      "licenses": false
+    }
+  ]
+}

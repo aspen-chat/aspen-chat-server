@@ -16,6 +16,7 @@ automation = []
 loopback-http = []
 
 [dependencies]
+aspen_attributions = { path = "../attributions" }
 aspen_client_api = { path = "../api" }
 aspen_client_core = { path = "../core" }
 aspen_client_io = { path = "../io" }

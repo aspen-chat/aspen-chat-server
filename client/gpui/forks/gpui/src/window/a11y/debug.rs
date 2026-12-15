@@ -273,6 +273,10 @@ fn node_to_json(
     if let Some(v) = node.orientation() {
         aria.insert("orientation".into(), json!(format!("{v:?}")));
     }
+    // Aspen fork: the sort `aria_sort` sets.
+    if let Some(v) = node.sort_direction() {
+        aria.insert("sort".into(), json!(format!("{v:?}")));
+    }
 
     // Numeric properties.
     if let Some(v) = node.numeric_value() {

@@ -6,6 +6,7 @@
 //! holds to the TypeScript client's. `tr` has a function for each string; `parts` writes one
 //! whose arguments stand for something other than text (a person's chip, a link).
 
+pub mod figures;
 pub mod icu;
 
 use std::cell::RefCell;
@@ -182,6 +183,12 @@ struct Shown {
     numbers: icu_decimal::DecimalFormatter,
     /// A date alone: `Dec 14, 2026` in English.
     dates: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMD>,
+    /// Percentages: `110%` in English, `110 %` in Spanish.
+    percents: icu_experimental::dimension::percent::formatter::PercentFormatter<
+        icu_decimal::DecimalFormatter,
+    >,
+    /// A date written out: `December 14, 2026` in English.
+    long_dates: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMD>,
     /// A date and a time of day: `Dec 14, 2026, 3:05 PM` in English.
     date_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMDT>,
     /// A day of the year and a time of day: `Dec 14, 3:05 PM` in English.
@@ -197,6 +204,9 @@ struct Shown {
     lists: icu_list::ListFormatter,
     /// Hours, minutes, and seconds named in full: `2 minutes` in English.
     durations: Durations,
+    /// The locale figures are written in, and the dashboard's formatters, made when first asked.
+    locale: Locale,
+    figures: std::cell::OnceCell<figures::Figures>,
 }
 
 thread_local! {
@@ -344,6 +354,17 @@ pub fn show(resolved: Resolved) {
         )
     })
     .expect("compiled data has English's date format");
+    let long_dates = icu_datetime::DateTimeFormatter::try_new(
+        (&locale).into(),
+        icu_datetime::fieldsets::YMD::long(),
+    )
+    .or_else(|_| {
+        icu_datetime::DateTimeFormatter::try_new(
+            (&english_locale).into(),
+            icu_datetime::fieldsets::YMD::long(),
+        )
+    })
+    .expect("compiled data has English's date format");
     let month_day_times = icu_datetime::DateTimeFormatter::try_new(
         (&locale).into(),
         icu_datetime::fieldsets::MD::medium().with_time_hm(),
@@ -384,8 +405,21 @@ pub fn show(resolved: Resolved) {
             icu_datetime::DateTimeFormatter::try_new((&english_locale).into(), field_fields)
         })
         .expect("compiled data has English's date format");
+    let percents = icu_experimental::dimension::percent::formatter::PercentFormatter::try_new(
+        (&locale).into(),
+        Default::default(),
+    )
+    .or_else(|_| {
+        icu_experimental::dimension::percent::formatter::PercentFormatter::try_new(
+            (&english_locale).into(),
+            Default::default(),
+        )
+    })
+    .expect("compiled data has English's percent format");
     let shown = Shown {
         dates,
+        percents,
+        long_dates,
         date_times,
         month_day_times,
         times,
@@ -393,10 +427,12 @@ pub fn show(resolved: Resolved) {
         field_date_times,
         lists: list_formatter(&locale),
         durations: Durations::of(&locale),
+        figures: std::cell::OnceCell::new(),
         plurals: plural_rules(&locale, PluralRuleType::Cardinal),
         ordinals: plural_rules(&locale, PluralRuleType::Ordinal),
         english_plurals: plural_rules(&english_locale, PluralRuleType::Cardinal),
         numbers,
+        locale,
         resolved,
         own,
         english,
@@ -421,6 +457,11 @@ fn current() -> Rc<Shown> {
 }
 
 impl Shown {
+    fn figures(&self) -> &figures::Figures {
+        self.figures
+            .get_or_init(|| figures::Figures::of(&self.locale))
+    }
+
     /// The template of `key` and whether it is in the shown language (else English's).
     fn template(&self, key: Key) -> (Option<&str>, bool) {
         match self.own.get(key.0) {
@@ -579,6 +620,12 @@ fn category_name(category: PluralCategory) -> &'static str {
     }
 }
 
+/// The catalogue's key at `path`, for a key named by data (an action the server writes), or
+/// `None` when English has no string there.
+pub fn key_at(path: &str) -> Option<Key> {
+    ENGLISH_TEMPLATES.with(|templates| templates.get_key_value(path).map(|(key, _)| Key(key)))
+}
+
 /// `key`'s template in the shown language with `values` in its arguments and each plural's
 /// form chosen by its number. A placeholder given no value is left as written; a template that
 /// cannot be formatted (a plural given no number, a translation that is not valid MessageFormat)
@@ -607,6 +654,15 @@ pub fn parts(key: Key, values: &[(&str, Value)]) -> Vec<Part> {
 /// `value` as a number in the shown locale.
 pub fn number(value: impl IntoNumber) -> String {
     current().number(value.into_number())
+}
+
+/// `percent` per cent as the shown locale writes a percentage, as the TypeScript client's
+/// `Intl.NumberFormat` with `style: "percent"` does: `110%` in English.
+pub fn percent(percent: u32) -> String {
+    current()
+        .percents
+        .format(&fixed_decimal::Decimal::from(percent))
+        .to_string()
 }
 
 /// A piece of a list as a locale writes it: one of its items, by place, or the words between.
@@ -810,6 +866,18 @@ pub fn date(at: LocalTime) -> String {
         return String::new();
     };
     current().dates.format(&date).to_string()
+}
+
+/// A date as the shown locale writes it out, as the TypeScript client's `{ dateStyle: "long" }`
+/// does: `December 14, 2026` in English. Empty for a moment no calendar holds.
+pub fn long_date(at: LocalTime) -> String {
+    let Some((date, time)) = at.fields() else {
+        return String::new();
+    };
+    current()
+        .long_dates
+        .format(&icu_time::DateTime { date, time })
+        .to_string()
 }
 
 /// A date and time of day as the shown locale writes them, as the TypeScript client's

@@ -187,9 +187,15 @@ impl Node {
 /// tree nesting deeper than [`MAX_NESTING`] is one paragraph of the source as text, and a table
 /// too large to draw is a code block of its source.
 pub fn parsed(source: &str) -> Node {
+    parsed_with(source, |_| {})
+}
+
+/// [`parsed`], with `prepare` given remark's tree before it is converted: what a reader of the
+/// tree other than a message's ([`crate::documents`]) does with syntax messages write out.
+pub(crate) fn parsed_with(source: &str, prepare: impl FnOnce(&mut mdast::Node)) -> Node {
     // The GFM constructs `remark-gfm` turns on, with its defaults (a single `~` strikes through).
     let options = markdown::ParseOptions::gfm();
-    let tree = match markdown::to_mdast(source, &options) {
+    let mut tree = match markdown::to_mdast(source, &options) {
         Ok(tree) => tree,
         // Only MDX's constructs refuse a text, and those are off.
         Err(_) => return as_plain_text(source),
@@ -198,6 +204,7 @@ pub fn parsed(source: &str) -> Node {
         dispose(tree);
         return as_plain_text(source);
     }
+    prepare(&mut tree);
     let mut tree = converted(tree, source);
     split_protocol_emails(&mut tree, source);
     tree

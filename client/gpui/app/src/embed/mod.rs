@@ -18,6 +18,10 @@ mod unavailable;
 mod view;
 
 pub use aspen_embed_shell::Page;
+
+/// The log target the browser helper's own lines, and its end, are logged under, which the
+/// desktop app's log file names as their source.
+pub const LOG_TARGET: &str = "browser";
 #[cfg(any(target_family = "wasm", target_os = "android", target_os = "ios"))]
 pub use unavailable::BrowserView;
 #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]

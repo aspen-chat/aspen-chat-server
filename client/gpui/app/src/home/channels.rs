@@ -14,6 +14,7 @@
 use super::marks::{mention_badge, mute_bell};
 use super::rows::{RowKey, Rows, row_key};
 use super::{DragGhost, Home, with_menu};
+use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::manage::menus::{self, LevelOf};
@@ -343,6 +344,7 @@ impl Home {
                     )
                 })
                 .map(|popup| menus::channel_management(popup, &sync, channel, &name, ty))
+                .map(|popup| copy_id::menu_item(popup, &sync, channel.to_string(), id_thing(ty)))
         }
     }
 
@@ -468,6 +470,9 @@ impl Home {
                             opened.clone(),
                         )
                     })
+                })
+                .map(|popup| {
+                    copy_id::menu_item(popup, &sync, category.to_string(), IdThing::Category)
                 })
         }
     }
@@ -952,4 +957,16 @@ fn caret(collapsed: bool, cx: &App) -> Icon {
 /// A row whose first child sits at the start edge, which is the right one right to left.
 fn h_flex_dir(cx: &App) -> Div {
     div().flex_row_dir(cx)
+}
+
+/// What the ID wizard calls a channel of type `ty`.
+fn id_thing(ty: ChannelType) -> IdThing {
+    match ty {
+        ChannelType::Dm | ChannelType::GroupDm => IdThing::Dm,
+        ChannelType::Thread => IdThing::Thread,
+        ChannelType::Text
+        | ChannelType::Voice
+        | ChannelType::Plugin
+        | ChannelType::Unrecognized => IdThing::Channel,
+    }
 }

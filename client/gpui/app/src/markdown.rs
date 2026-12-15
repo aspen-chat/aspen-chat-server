@@ -72,8 +72,9 @@ pub struct Drawing<'a> {
     pub hosts: &'a KnownHosts,
     pub revealed: &'a HashSet<SpoilerKey>,
     pub on_click: OnClick,
-    /// Asked for the pictures of custom emoji the store lacks.
-    pub sync: &'a Sync,
+    /// Asked for the pictures of custom emoji the store lacks, and the DMs links name; `None`
+    /// for text outside any deployment's session (a deployment's documents), which holds neither.
+    pub sync: Option<&'a Sync>,
     /// Whether the deployment's files may be read over plain HTTP (`media_url`).
     pub loopback: bool,
     /// The size and spacing the message is drawn at, which part its paragraphs.
@@ -87,6 +88,7 @@ pub fn body(document: &Document, drawing: &Drawing, cx: &App) -> AnyElement {
         cx,
         texts: 0,
         room: None,
+        bold: false,
     };
     drawer.blocks(&document.blocks, false).into_any_element()
 }
@@ -98,6 +100,9 @@ struct Drawer<'a, 'b> {
     texts: usize,
     /// How many spaces a custom emoji's room is, worked out at its first.
     room: Option<usize>,
+    /// Whether the line drawn is a heading's or a table's head, semibold throughout: each run
+    /// names its own face, which a weight set on what holds the line does not reach.
+    bold: bool,
 }
 
 /// A line's text as it is set and as it is read out, with its custom emoji.
@@ -140,11 +145,10 @@ impl Drawer<'_, '_> {
                     2 => rems(1.125),
                     _ => message_text::BODY,
                 };
-                div()
-                    .text_size(size)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.text(text))
-                    .into_any_element()
+                self.bold = true;
+                let line = self.text(text);
+                self.bold = false;
+                div().text_size(size).child(line).into_any_element()
             }
             Block::Quote(blocks) => {
                 let (line, muted) = (theme.border, theme.muted_foreground);
@@ -218,9 +222,7 @@ impl Drawer<'_, '_> {
             .children(table.rows.iter().enumerate().map(|(row, cells)| {
                 h_flex()
                     .flex_row_dir(self.cx)
-                    .when(row == 0, |row| {
-                        row.bg(head).font_weight(FontWeight::SEMIBOLD)
-                    })
+                    .when(row == 0, |row| row.bg(head))
                     .when(row > 0, |row| row.border_t_1().border_color(line))
                     .children((0..columns).map(|column| {
                         let align = table.align.get(column).copied().unwrap_or(Align::None);
@@ -242,7 +244,12 @@ impl Drawer<'_, '_> {
                                 Align::Right => cell.text_right(),
                             });
                         match cells.get(column) {
-                            Some(text) => cell.child(self.text(text)),
+                            Some(text) => {
+                                self.bold = row == 0;
+                                let line = self.text(text);
+                                self.bold = false;
+                                cell.child(line)
+                            }
                             None => cell,
                         }
                     }))
@@ -504,8 +511,8 @@ impl Drawer<'_, '_> {
     /// it, whose title names it.
     fn chip(&self, target: &SelfLinkTarget) -> Chip {
         let drawing = self.drawing;
-        if let Some(dm) = link_dm(target) {
-            drawing.sync.ensure_channel(dm);
+        if let (Some(dm), Some(sync)) = (link_dm(target), drawing.sync) {
+            sync.ensure_channel(dm);
         }
         let home = drawing.hosts.home.first().map_or("", String::as_str);
         let names = link_names(target, drawing.store, home);
@@ -523,15 +530,15 @@ impl Drawer<'_, '_> {
             Piece::Mention { kind, id, text } => self.mention(*kind, id, text),
             Piece::CustomEmoji { id, .. } => {
                 let drawing = self.drawing;
-                let glyph = match uuid::Uuid::parse_str(id) {
-                    Ok(id) => Glyph::of(
+                let glyph = match (uuid::Uuid::parse_str(id), drawing.sync) {
+                    (Ok(id), Some(sync)) => Glyph::of(
                         CustomEmojiId::from(id),
                         drawing.community,
                         drawing.store,
-                        drawing.sync,
+                        sync,
                         drawing.loopback,
                     ),
-                    Err(_) => Glyph::Unknown,
+                    _ => Glyph::Unknown,
                 };
                 let len = *self.room.get_or_insert_with(|| {
                     custom_emoji::room_len(&fonts::face(TEXT_FAMILY), self.cx)
@@ -594,7 +601,7 @@ impl Drawer<'_, '_> {
         let mention = matches!(run.piece, Piece::Mention { .. });
         let emoji = matches!(run.piece, Piece::CustomEmoji { .. });
         let mut font = fonts::face(if code { CODE_FAMILY } else { TEXT_FAMILY });
-        if strong || mention {
+        if strong || mention || self.bold {
             font.weight = FontWeight::SEMIBOLD;
         }
         if emphasis {

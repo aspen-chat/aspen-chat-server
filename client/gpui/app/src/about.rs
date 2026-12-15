@@ -1,0 +1,297 @@
+//! About Aspen (`AboutDialog`, `client/docs/architecture/about.md`): the deployment the caller is
+//! on, the versions of this app, the server, and the protocol each speaks, the deployment's
+//! policies, and the caller's rights under the licence; and what the build it reads its versions
+//! and attributions from says of itself ([`Shipped`]).
+
+use crate::failure::failure_text;
+use crate::pages::{self, Page};
+use crate::theme::ActiveTokens as _;
+use aspen_client_api::DocumentKind;
+use aspen_client_core::i18n::tr;
+use aspen_client_core::sync::Sync;
+use aspen_wire::federation::Protocol;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::*;
+
+/// The Mozilla Public License 2.0, which Aspen is under.
+const LICENSE_URL: &str = "https://www.mozilla.org/en-US/MPL/2.0/";
+
+/// The client's version, from `client/package.json` (`build.rs`).
+pub const VERSION: &str = env!("ASPEN_CLIENT_VERSION");
+
+/// What a binary says of itself: the commit it was built from and what it ships, written by its
+/// build script (`aspen_attributions`) and handed to the app as it starts ([`install`]).
+pub struct Shipped {
+    /// Twelve characters of the commit; `None` when the build was given none.
+    pub commit: Option<&'static str>,
+    /// Whether the checkout had changes of its own.
+    pub modified: bool,
+    /// Where the source of this build is: the project's repository, at the commit when the build
+    /// had no changes of its own.
+    pub source: &'static str,
+    /// GPUI's version, the runtime the app draws with.
+    pub gpui: &'static str,
+    /// Every package the build ships, packed ([`aspen_attributions::Attributions::pack`]).
+    pub attributions: &'static [u8],
+}
+
+struct Installed(&'static Shipped);
+
+impl Global for Installed {}
+
+/// Gives About and the attributions page what this build says of itself; called as the app
+/// opens. A build that never calls it shows the app's version alone and lists no packages.
+pub fn install(shipped: &'static Shipped, cx: &mut App) {
+    cx.set_global(Installed(shipped));
+}
+
+/// What the build said of itself, if it said anything.
+pub fn shipped(cx: &App) -> Option<&'static Shipped> {
+    cx.try_global::<Installed>().map(|installed| installed.0)
+}
+
+/// The app's version as the Aspen app row shows it: with the commit and whether it had changes,
+/// when the build knows them.
+fn app_version(shipped: Option<&Shipped>) -> String {
+    match shipped.and_then(|shipped| Some((shipped.commit?, shipped.modified))) {
+        None => VERSION.to_owned(),
+        Some((commit, false)) => tr::about::app_version(VERSION, commit),
+        Some((commit, true)) => tr::about::app_version_modified(VERSION, commit),
+    }
+}
+
+/// A protocol as About names it: one version, or the range a side still speaks.
+fn protocol_range(protocol: &Protocol) -> String {
+    if protocol.minimum == protocol.version {
+        protocol.version.to_string()
+    } else {
+        tr::about::protocol_range(protocol.minimum, protocol.version)
+    }
+}
+
+/// Opens About Aspen over Settings.
+pub fn open(sync: &Sync, window: &mut Window, cx: &mut App) {
+    let about = cx.new(|cx| About::new(sync.clone(), window, cx));
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog
+            .w(px(480.))
+            .title(tr::about::heading())
+            .child(about.clone())
+    });
+}
+
+struct About {
+    sync: Sync,
+    deployment: Option<String>,
+    /// What the server says it runs and speaks; `Some(Err)` when it could not be asked.
+    server: Option<Result<(String, Protocol), String>>,
+    _reads: Task<()>,
+}
+
+impl About {
+    fn new(sync: Sync, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let client = sync.client().clone();
+        let reads = cx.spawn_in(window, async move |about, cx| {
+            let profile = client.deployment_profile().await.ok();
+            let methods = client
+                .call(aspen_client_api::operations::auth_methods(
+                    &aspen_client_api::operations::AuthMethodsHeaders::default(),
+                ))
+                .await;
+            let _ = about.update(cx, |about, cx| {
+                let origin = about.sync.client().base_url().to_owned();
+                about.deployment = Some(
+                    profile
+                        .and_then(|profile| profile.display_name)
+                        .unwrap_or(origin.clone()),
+                );
+                about.server = Some(
+                    methods
+                        .map(|methods| {
+                            (
+                                format!("{} {}", methods.software.name, methods.software.version),
+                                methods.protocol,
+                            )
+                        })
+                        .map_err(|error| failure_text(&error, &origin)),
+                );
+                cx.notify();
+            });
+        });
+        About {
+            sync,
+            deployment: None,
+            server: None,
+            _reads: reads,
+        }
+    }
+}
+
+/// A heading of one of About's planes.
+fn plane_heading(id: &'static str, text: String) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Heading)
+        .aria_level(2)
+        .aria_label(text.clone())
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text)
+}
+
+impl Render for About {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = cx.tokens();
+        let row = |label: String, value: String| {
+            h_flex()
+                .gap_3()
+                .justify_between()
+                .text_sm()
+                .child(div().text_color(tokens.ink_muted).child(label))
+                .child(div().text_right().child(value))
+        };
+        let ours = Protocol::ours();
+        let (server, protocol) = match &self.server {
+            None => (tr::loading(), tr::loading()),
+            Some(Err(_)) => (tr::about::server_unknown(), tr::about::server_unknown()),
+            Some(Ok((software, theirs))) => (
+                software.clone(),
+                tr::about::protocol_versions(protocol_range(&ours), protocol_range(theirs)),
+            ),
+        };
+        let shipped = shipped(cx);
+        let policy = |id: &'static str, label: String, kind: DocumentKind| {
+            let client = self.sync.client().clone();
+            Button::new(id)
+                .link()
+                .label(label)
+                .on_click(move |_, window, cx| {
+                    pages::open(
+                        Page::Document {
+                            kind,
+                            client: client.clone(),
+                        },
+                        window,
+                        cx,
+                    )
+                })
+        };
+        v_flex()
+            .gap_4()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(crate::welcome::aspen_icon(px(48.), cx))
+                    .children(
+                        self.deployment
+                            .clone()
+                            .map(|deployment| div().child(tr::about::on_deployment(deployment))),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(plane_heading("about-versions", tr::about::versions()))
+                    .child(row(tr::about::app(), app_version(shipped)))
+                    .children(shipped.map(|shipped| {
+                        row(
+                            tr::about::desktop(),
+                            tr::about::desktop_version_gpui(shipped.gpui),
+                        )
+                    }))
+                    .child(row(tr::about::server(), server))
+                    .child(row(tr::about::protocol(), protocol))
+                    .child(
+                        h_flex().child(
+                            Button::new("about-attributions")
+                                .link()
+                                .label(tr::about::attributions())
+                                .on_click(|_, window, cx| {
+                                    pages::open(Page::Attributions, window, cx)
+                                }),
+                        ),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(plane_heading(
+                        "about-policies",
+                        self.deployment
+                            .clone()
+                            .map_or_else(tr::documents::heading, tr::documents::heading_named),
+                    ))
+                    .child(
+                        h_flex()
+                            .id("about-policy-links")
+                            .role(Role::Navigation)
+                            .aria_label(tr::documents::links_label())
+                            .flex_wrap()
+                            .gap_x_4()
+                            .child(policy(
+                                "about-privacy-policy",
+                                tr::documents::privacy_policy(),
+                                DocumentKind::PrivacyPolicy,
+                            ))
+                            .child(policy(
+                                "about-terms-of-use",
+                                tr::documents::terms_of_use(),
+                                DocumentKind::TermsOfUse,
+                            )),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(plane_heading("about-rights", tr::about::your_rights()))
+                    .child(div().text_sm().child(tr::about::your_rights_summary()))
+                    .child(
+                        h_flex()
+                            .gap_4()
+                            .child(
+                                Button::new("about-license")
+                                    .link()
+                                    .label(tr::about::read_license())
+                                    .on_click(|_, _, cx| cx.open_url(LICENSE_URL)),
+                            )
+                            .children(shipped.map(|shipped| {
+                                Button::new("about-source")
+                                    .link()
+                                    .label(tr::about::source_code())
+                                    .on_click(move |_, _, cx| cx.open_url(shipped.source))
+                            })),
+                    ),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shipped(commit: Option<&'static str>, modified: bool) -> Shipped {
+        Shipped {
+            commit,
+            modified,
+            source: "https://example.com/aspen",
+            gpui: "0.3.0",
+            attributions: &[],
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_version_names_the_commit_and_its_changes() {
+        aspen_client_core::i18n::show(aspen_client_core::i18n::resolve("en", &[]));
+        assert_eq!(app_version(None), VERSION);
+        assert_eq!(app_version(Some(&shipped(None, false))), VERSION);
+        assert_eq!(
+            app_version(Some(&shipped(Some("0123456789ab"), false))),
+            format!("{VERSION}, built from 0123456789ab")
+        );
+        assert_eq!(
+            app_version(Some(&shipped(Some("0123456789ab"), true))),
+            format!("{VERSION}, built from 0123456789ab with changes")
+        );
+    }
+}

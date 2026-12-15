@@ -4,6 +4,7 @@
 //! what it does. The row keeps to what is done often, so that it fits a narrow pane; the menu
 //! offers everything, the quick reactions first and deleting last, away from the rest.
 
+use crate::copy_id::IdThing;
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::named_menu::NamedDropdownMenu as _;
@@ -368,6 +369,7 @@ pub fn menu(popup: PopupMenu, target: &Target, on_chosen: &OnChosen, sync: &Sync
                     }),
             )
         })
+        .map(|popup| crate::copy_id::menu_item(popup, &sync, message.to_string(), IdThing::Message))
         .when(target.actions.delete, |popup| {
             popup.separator().item(
                 PopupMenuItem::new(tr::delete_message())

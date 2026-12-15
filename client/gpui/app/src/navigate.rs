@@ -1,12 +1,14 @@
 //! Going somewhere in the app from a link, as the TypeScript client's router does for
 //! `SelfLink` and `InviteMessageLink`: the view that holds the screens (`Home`) hands every view
-//! that shows links a [`Navigate`], and a link to what this client has no screen for opens in
-//! the system's browser.
+//! that shows links a [`Navigate`], a link to the home's attributions opens them in place of the
+//! screen ([`crate::pages`]), and a link to what this client has no screen for opens in the
+//! system's browser.
 
+use crate::pages::{self, Page};
 use aspen_client_core::route::{Destination, destination, invite_destination};
 use aspen_client_core::safe_url::{message_link_url, web_page_url};
 use aspen_client_markup::LinkTarget;
-use aspen_client_markup::links::AspenLink;
+use aspen_client_markup::links::{AspenLink, SelfLinkTarget, SelfRoute};
 use gpui_kit::*;
 use std::rc::Rc;
 use url::Url;
@@ -28,6 +30,16 @@ pub fn follow(
     let outside = match target {
         LinkTarget::SelfLink(target) => match destination(&target) {
             Some(destination) => return navigate(destination, window, cx),
+            None if matches!(
+                target,
+                SelfLinkTarget {
+                    domain: None,
+                    route: SelfRoute::Attributions,
+                }
+            ) =>
+            {
+                return pages::open(Page::Attributions, window, cx);
+            }
             None => message_link_url(href),
         },
         LinkTarget::Invite { code, domain } => {

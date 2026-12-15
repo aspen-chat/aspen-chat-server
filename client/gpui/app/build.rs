@@ -1,7 +1,10 @@
 //! Generates the palettes from the TypeScript client's `styles.css` (see `build/palettes.rs`), and
-//! the icons from `client/gpui/icons/manifest.json` (see `build/icons.rs`), and sets `calls` on
-//! the builds that have calls: the desktops, as `Cargo.toml` gives them the call engine and
-//! WebRTC (a build where the two differ does not compile).
+//! the icons from `client/gpui/icons/manifest.json` (see `build/icons.rs`), sets `calls` on the
+//! builds that have calls: the desktops, as `Cargo.toml` gives them the call engine and WebRTC (a
+//! build where the two differ does not compile), and sets `ASPEN_CLIENT_VERSION` to the client's
+//! version, which every package of `client/` carries in its `package.json` and
+//! `client/packages/desktop/src/release/version.ts` sets in one commit. The GPUI crates' own
+//! versions in their manifests are not it.
 
 #[path = "build/icons.rs"]
 mod icons;
@@ -28,6 +31,18 @@ fn main() {
         .unwrap_or_else(|error| panic!("{}: {error}", styles.display()));
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     std::fs::write(out.join("palettes.rs"), rust).expect("writing the palettes");
+
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../package.json");
+    println!("cargo::rerun-if-changed={}", package.display());
+    let text = std::fs::read_to_string(&package)
+        .unwrap_or_else(|error| panic!("reading {}: {error}", package.display()));
+    let json: serde_json::Value = serde_json::from_str(&text)
+        .unwrap_or_else(|error| panic!("{}: {error}", package.display()));
+    let version = json
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_else(|| panic!("{} names no version", package.display()));
+    println!("cargo::rustc-env=ASPEN_CLIENT_VERSION={version}");
 
     let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../icons");
     println!("cargo::rerun-if-changed={}", icons.display());

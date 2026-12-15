@@ -10,7 +10,7 @@
 
 use accesskit::{
     Action, ActionData, ActionRequest, Affine, Live, NodeId as LocalNodeId, Orientation, Point,
-    Rect, Role, Toggled, TreeId,
+    Rect, Role, SortDirection, Toggled, TreeId,
 };
 use accesskit_consumer::{FilterResult, Node, NodeId, Tree, TreeState};
 use atspi_common::{
@@ -434,6 +434,11 @@ impl NodeWrapper<'_> {
         // Aspen fork: a live region and what lies in it say so, as browsers say `aria-live`
         // (`live` on the region, `container-live` on it and within it), which Orca reads to
         // tell a region's additions from the rest of the page's.
+        // Aspen fork: a column header a table is sorted by says which way, as browsers say
+        // `aria-sort`, which Orca reads with the header.
+        if let Some(sort) = self.0.sort_direction() {
+            attributes.insert("sort", sort_name(sort).to_string());
+        }
         if let Some(politeness) = live_name(self.0.live()) {
             attributes.insert("container-live", politeness.to_string());
             if let Some(own) = self.0.data().live().and_then(live_name) {
@@ -671,6 +676,15 @@ fn live_name(live: Live) -> Option<&'static str> {
         Live::Off => None,
         Live::Polite => Some("polite"),
         Live::Assertive => Some("assertive"),
+    }
+}
+
+/// Aspen fork: a sort direction as ARIA names it.
+fn sort_name(sort: SortDirection) -> &'static str {
+    match sort {
+        SortDirection::Ascending => "ascending",
+        SortDirection::Descending => "descending",
+        SortDirection::Other => "other",
     }
 }
 
@@ -2058,5 +2072,15 @@ mod aspen_tests {
         let attributes = read(NodeData::new(Role::Group), |node| node.attributes());
         assert_eq!(attributes.get("live"), None);
         assert_eq!(attributes.get("container-live"), None);
+    }
+
+    #[test]
+    fn a_sorted_column_says_which_way() {
+        let mut header = NodeData::new(Role::ColumnHeader);
+        header.set_sort_direction(SortDirection::Descending);
+        let attributes = read(header, |node| node.attributes());
+        assert_eq!(attributes.get("sort").map(String::as_str), Some("descending"));
+        let attributes = read(NodeData::new(Role::ColumnHeader), |node| node.attributes());
+        assert_eq!(attributes.get("sort"), None);
     }
 }

@@ -46,6 +46,18 @@
       "fallback": true
     },
     {
+      "name": "DEVELOPER_MODE",
+      "key": "developer.mode",
+      "scope": "account",
+      "fallback": false
+    },
+    {
+      "name": "ID_WIZARD",
+      "key": "developer.idWizard",
+      "scope": "account",
+      "fallback": true
+    },
+    {
       "name": "LANGUAGE",
       "key": "language",
       "scope": "account",
@@ -110,6 +122,15 @@
     {
       "name": "CHANNEL_LIST",
       "key": "layout.channelList.width",
+      "version": 1,
+      "fallback": 312,
+      "coarseFallback": 352,
+      "min": 200,
+      "max": 440
+    },
+    {
+      "name": "ADMIN_RAIL",
+      "key": "layout.adminRail.width",
       "version": 1,
       "fallback": 312,
       "coarseFallback": 352,

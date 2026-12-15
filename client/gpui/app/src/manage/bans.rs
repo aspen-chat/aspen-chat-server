@@ -59,7 +59,7 @@ fn window_name(window: DeleteWindow) -> String {
 }
 
 /// A moment the server stamped, in milliseconds, as the reader's clock and language write it.
-fn when(io: &Io, at_ms: i64) -> String {
+pub(crate) fn when(io: &Io, at_ms: i64) -> String {
     i18n::date_time(io.local_time(at_ms))
 }
 
@@ -84,10 +84,14 @@ pub struct BanFields {
     length: BanLength,
     window: DeleteWindow,
     may_delete: bool,
+    /// What the reason's help and the deletion's label say: a community's ban speaks of its
+    /// members, a ban from the deployment of everyone's messages everywhere.
+    reason_hint: String,
+    delete_label: String,
 }
 
 impl BanFields {
-    fn new(
+    pub(crate) fn new(
         sync: &Sync,
         initial: BanChoice,
         may_delete: bool,
@@ -108,10 +112,27 @@ impl BanFields {
             length: initial.length,
             window: initial.window,
             may_delete,
+            reason_hint: tr::members::ban_reason_hint(),
+            delete_label: tr::members::ban_delete_label(),
         }
     }
 
-    fn choice(&self, cx: &App) -> BanChoice {
+    /// The fields worded as a ban from the deployment's (`UserBanDialog`).
+    pub(crate) fn for_deployment(mut self) -> Self {
+        self.reason_hint = tr::deployments::ban_reason_hint();
+        self.delete_label = tr::deployments::ban_delete_label();
+        self
+    }
+
+    /// The fields worded as the ban of a community's members its takedown asks for
+    /// (`CommunityBanDialog`).
+    pub(crate) fn for_members(mut self) -> Self {
+        self.reason_hint = tr::admin::ban_members_reason_hint();
+        self.delete_label = tr::admin::ban_members_delete_label();
+        self
+    }
+
+    pub(crate) fn choice(&self, cx: &App) -> BanChoice {
         BanChoice {
             reason: self.reason.read(cx).value().to_string(),
             length: self.length,
@@ -168,7 +189,7 @@ impl Render for BanFields {
         let deleting = self.may_delete.then(|| {
             Self::dropdown(
                 "ban-delete",
-                tr::members::ban_delete_label(),
+                self.delete_label.clone(),
                 self.window,
                 &DeleteWindow::ALL,
                 window_name,
@@ -183,7 +204,7 @@ impl Render for BanFields {
                     tr::members::ban_reason_label().into(),
                     Input::new(&self.reason).aria_label(tr::members::ban_reason_label()),
                 )
-                .child(hint(tr::members::ban_reason_hint(), cx)),
+                .child(hint(self.reason_hint.clone(), cx)),
             )
             .child(length)
             .children(deleting)

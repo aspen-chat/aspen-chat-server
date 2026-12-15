@@ -161,7 +161,9 @@ impl RenderOnce for Sheet {
         let frame_insets = crate::window_border::window_content_insets(window);
         let safe_insets = crate::window_border::window_safe_insets(window);
         let frame_insets = Edges {
-            top: frame_insets.top.max(safe_insets.top),
+            // Aspen fork: below the title bar the application draws.
+            top: frame_insets.top.max(safe_insets.top)
+                + crate::window_border::title_bar_height(window, cx),
             right: frame_insets.right.max(safe_insets.right),
             bottom: frame_insets.bottom.max(safe_insets.bottom),
             left: frame_insets.left.max(safe_insets.left),

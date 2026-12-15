@@ -1051,6 +1051,7 @@
     "appVersionModified": "{version}, compilada a partir de {commit} con cambios",
     "desktop": "App de escritorio",
     "desktopVersion": "Electron {electron}, Chromium {chrome}",
+    "desktopVersionGpui": "GPUI {gpui}",
     "phone": "App para teléfono",
     "phoneVersion": "App para {platform} {version} (compilación {build})",
     "android": "Android",

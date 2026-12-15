@@ -207,6 +207,7 @@ flowchart TB
     gpui_io["aspen_client_io<br/>client/gpui/io: HTTP, WebSockets, timers:<br/>tokio natively, the browser on the web"]
     gpui_core["aspen_client_core<br/>client/gpui/core: the store, sync,<br/>strings, no UI"]
     gpui_markup["aspen_client_markup<br/>client/gpui/markup: a message's Markdown"]
+    gpui_attributions["aspen_attributions<br/>client/gpui/attributions: what a build<br/>ships, listed by its build script"]
     gpui_api["aspen_client_api<br/>client/gpui/api: generated<br/>from openapi.yaml"]
     gpui_kit[/"gpui-kit (crates.io)<br/>GPUI 0.3.0's controls"/]
     gpui_webrtc["aspen_client_webrtc<br/>client/gpui/webrtc: the call engine's<br/>WebRTC, through a C shim"]
@@ -225,7 +226,7 @@ flowchart TB
         fork_cosmic[/"cosmic-text<br/>lines shaped whole, each grapheme<br/>in the face that draws it"/]
         fork_harfrust[/"harfrust<br/>Bengali's ra-phala<br/>formed as HarfBuzz forms it"/]
         fork_gpui_base[/"gpui-base<br/>the message box's selections<br/>by cluster, arrows by paragraph,<br/>popovers named or a menu's"/]
-        fork_gpui_component[/"gpui-component<br/>Close named in the app's language,<br/>icon buttons' tooltips their names"/]
+        fork_gpui_component[/"gpui-component<br/>Close named in the app's language,<br/>icon buttons' tooltips their names,<br/>overlays below the title bar"/]
         fork_accesskit_atspi[/"accesskit_atspi_common<br/>landmarks, disabled controls,<br/>and live regions said to AT-SPI"/]
         fork_platform_android[/"gpui_platform_android<br/>GPUI on Android, from pgpui:<br/>keyboard, insets, back, accessibility"/]
         fork_accesskit_android[/"accesskit_android<br/>no event sent while<br/>accessibility is off"/]
@@ -242,6 +243,8 @@ flowchart TB
     gpui_desktop & gpui_web --> gpui_app & gpui_io & gpui_kit
     gpui_app --> gpui_core & gpui_io & gpui_markup & gpui_api & gpui_wire & gpui_kit
     gpui_app --> gpui_browser_protocol & gpui_embed_shell & gpui_webrtc & gpui_voice_client
+    gpui_app --> gpui_attributions
+    gpui_desktop -- "build script" --> gpui_attributions
     gpui_helper --> gpui_browser_protocol & gpui_embed_shell & cef
     gpui_browser_protocol --> gpui_embed_shell
     gpui_io --> gpui_core & gpui_voice_client

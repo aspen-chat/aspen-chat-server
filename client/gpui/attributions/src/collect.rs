@@ -1,0 +1,493 @@
+//! Listing what a binary of the GPUI client ships, from its build script: the crates it is built
+//! from (`cargo metadata --locked`, normal dependencies alone, since build scripts and development
+//! dependencies ship nothing), and the files the app's crates build in that no package manager
+//! records for Cargo (the fonts, the icons, the emoji data, the sounds).
+//!
+//! It fails, and so fails the build, when it cannot list everything: no `cargo`, a package with
+//! neither a licence file nor a standard text for its licence, or a file it names that is gone.
+
+use crate::license_files::license_files;
+use crate::{Attributions, LicenseFile, Package, Part, PartKind};
+use serde::Deserialize;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+/// How deep into a crate's directory licence files are looked for, which reaches the licences
+/// of the C sources crates vendor (`libwebp-sys/vendor/COPYING`).
+const CRATE_DEPTH: usize = 3;
+
+/// Where the paths below are, from the GPUI workspace.
+struct Places {
+    /// `client/gpui`.
+    workspace: PathBuf,
+    /// The repository's root.
+    repository: PathBuf,
+    /// The standard licence texts both clients share (`client/packages/app/attributions/spdx`).
+    spdx: PathBuf,
+}
+
+impl Places {
+    fn new(workspace: &Path) -> Places {
+        let workspace = workspace.to_owned();
+        let repository = workspace.join("../..");
+        Places {
+            spdx: repository.join("client/packages/app/attributions/spdx"),
+            workspace,
+            repository,
+        }
+    }
+}
+
+/// What a binary ships, by part.
+pub struct Shipped<'a> {
+    /// The binary's package: its crates are the app's.
+    pub app: &'a str,
+    /// Whether the app plays the sounds of the Aspen Sound Effects Pack (the desktop's calls).
+    pub sounds: bool,
+    /// Packages of the workspace shipped beside the app (the browser helper), listed as
+    /// [`PartKind::Desktop`].
+    pub beside: &'a [&'a str],
+}
+
+/// What the build script tells Cargo, to run it again when what it read changes.
+pub struct Listed {
+    pub attributions: Attributions,
+    /// Every file and directory read, for `cargo::rerun-if-changed`.
+    pub read: Vec<PathBuf>,
+    /// The version of each crate the binary is built from, by name (the newest where several
+    /// are).
+    pub versions: HashMap<String, String>,
+}
+
+/// Lists what `shipped` ships on `target`, from the workspace at `workspace` (`client/gpui`),
+/// with `cargo` the build's own Cargo.
+pub fn list(
+    cargo: &Path,
+    workspace: &Path,
+    target: &str,
+    shipped: &Shipped,
+) -> Result<Listed, String> {
+    let places = Places::new(workspace);
+    let metadata = metadata(cargo, &places.workspace, target)?;
+    let mut texts = Texts::default();
+    let mut read = vec![places.workspace.join("Cargo.lock"), places.spdx.clone()];
+    let (app_crates, versions) = crates(&metadata, &places, &[shipped.app])?;
+    let mut app = app_crates;
+    app.extend(assets(&places, shipped.sounds, &mut read)?);
+    let mut parts = vec![(PartKind::App, app)];
+    if !shipped.beside.is_empty() {
+        let (beside, _) = crates(&metadata, &places, shipped.beside)?;
+        parts.push((PartKind::Desktop, beside));
+    }
+    let parts = parts
+        .into_iter()
+        .map(|(kind, found)| {
+            let mut packages = found
+                .into_iter()
+                .map(|found| attribute(found, &places, &mut texts))
+                .collect::<Result<Vec<_>, _>>()?;
+            packages.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
+            Ok(Part { kind, packages })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(Listed {
+        attributions: Attributions {
+            parts,
+            texts: texts.list,
+        },
+        read,
+        versions,
+    })
+}
+
+/// A package found to ship, before its texts are read.
+struct Found {
+    name: String,
+    version: Option<String>,
+    license: String,
+    url: Option<String>,
+    dir: PathBuf,
+    depth: usize,
+    /// The file the package's manifest names as its licence, which may lie deeper than `depth`.
+    declared: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    packages: Vec<MetadataPackage>,
+    workspace_members: Vec<String>,
+    resolve: Resolve,
+}
+
+#[derive(Deserialize)]
+struct MetadataPackage {
+    id: String,
+    name: String,
+    version: String,
+    license: Option<String>,
+    license_file: Option<String>,
+    repository: Option<String>,
+    homepage: Option<String>,
+    manifest_path: PathBuf,
+    /// `None` for a package at a path: the workspace's own, Aspen's beside it, and the forks.
+    source: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Resolve {
+    nodes: Vec<Node>,
+}
+
+#[derive(Deserialize)]
+struct Node {
+    id: String,
+    deps: Vec<NodeDep>,
+}
+
+#[derive(Deserialize)]
+struct NodeDep {
+    pkg: String,
+    dep_kinds: Vec<DepKind>,
+}
+
+#[derive(Deserialize)]
+struct DepKind {
+    /// `None` for a normal dependency, else `dev` or `build`.
+    kind: Option<String>,
+}
+
+fn metadata(cargo: &Path, workspace: &Path, target: &str) -> Result<Metadata, String> {
+    let output = std::process::Command::new(cargo)
+        .args(["metadata", "--format-version", "1", "--locked", "--offline"])
+        .arg("--manifest-path")
+        .arg(workspace.join("Cargo.toml"))
+        .args(["--filter-platform", target])
+        .output()
+        .map_err(|error| format!("could not run {}: {error}", cargo.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo metadata failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("cargo metadata's answer does not read: {error}"))
+}
+
+/// The crates `roots` are built from, but Aspen's own: the workspace's members and the crates
+/// of this repository they name by path, other than the forks of others' crates in
+/// `client/gpui/forks`. With the version of every crate reached, Aspen's among them.
+fn crates(
+    metadata: &Metadata,
+    places: &Places,
+    roots: &[&str],
+) -> Result<(Vec<Found>, HashMap<String, String>), String> {
+    let by_id = metadata
+        .packages
+        .iter()
+        .map(|package| (package.id.as_str(), package))
+        .collect::<HashMap<_, _>>();
+    let nodes = metadata
+        .resolve
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect::<HashMap<_, _>>();
+    let mut pending = metadata
+        .workspace_members
+        .iter()
+        .filter(|id| {
+            by_id
+                .get(id.as_str())
+                .is_some_and(|package| roots.contains(&package.name.as_str()))
+        })
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    if pending.len() != roots.len() {
+        return Err(format!("the workspace lacks one of {}", roots.join(", ")));
+    }
+    let mut reached = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !reached.insert(id) {
+            continue;
+        }
+        for dep in nodes.get(id).map_or(&[][..], |node| &node.deps[..]) {
+            if dep.dep_kinds.iter().any(|kind| kind.kind.is_none()) {
+                pending.push(&dep.pkg);
+            }
+        }
+    }
+    let repository = canonical(&places.repository)?;
+    let forks = canonical(&places.workspace.join("forks"))?;
+    let mut versions = HashMap::new();
+    let mut found = Vec::new();
+    for id in reached {
+        let package = by_id.get(id).ok_or(format!(
+            "cargo metadata names {id} but does not describe it"
+        ))?;
+        versions
+            .entry(package.name.clone())
+            .and_modify(|kept: &mut String| {
+                if version_key(&package.version) > version_key(kept) {
+                    kept.clone_from(&package.version);
+                }
+            })
+            .or_insert_with(|| package.version.clone());
+        let dir = package
+            .manifest_path
+            .parent()
+            .ok_or(format!("{} has no directory", package.name))?
+            .to_owned();
+        if package.source.is_none() {
+            let at = canonical(&dir)?;
+            if at.starts_with(&repository) && !at.starts_with(&forks) {
+                continue;
+            }
+        }
+        found.push(Found {
+            name: package.name.clone(),
+            version: Some(package.version.clone()),
+            license: package.license.clone().unwrap_or_default(),
+            url: package.repository.clone().or(package.homepage.clone()),
+            dir,
+            depth: CRATE_DEPTH,
+            declared: package.license_file.clone(),
+        });
+    }
+    Ok((found, versions))
+}
+
+/// A version's numbers, for choosing the newest of several of one crate.
+fn version_key(version: &str) -> Vec<u64> {
+    version
+        .split(['.', '-', '+'])
+        .map(|part| part.parse().unwrap_or(0))
+        .collect()
+}
+
+fn canonical(path: &Path) -> Result<PathBuf, String> {
+    path.canonicalize()
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// What the app's crates build in from outside Cargo, each read where the build reads it.
+fn assets(places: &Places, sounds: bool, read: &mut Vec<PathBuf>) -> Result<Vec<Found>, String> {
+    let fonts = places.workspace.join("fonts");
+    let fonts_manifest = read_json(&fonts.join("manifest.json"), read)?;
+    let fonts_commit = string_at(&fonts_manifest, &["commit"], &fonts)?;
+    let fonts_repository = string_at(&fonts_manifest, &["repository"], &fonts)?;
+    let icons = places.workspace.join("icons");
+    let icons_manifest = read_json(&icons.join("manifest.json"), read)?;
+    let emoji = places
+        .repository
+        .join("client/packages/app/node_modules/emoji-picker-react");
+    let emoji_package = read_json(&emoji.join("package.json"), read)?;
+    let font = |name: &str, dir: &str| Found {
+        name: name.to_owned(),
+        version: Some(fonts_commit.chars().take(12).collect()),
+        license: "OFL-1.1".to_owned(),
+        url: Some(format!("https://github.com/{fonts_repository}")),
+        dir: fonts.join(dir),
+        depth: 0,
+        // google/fonts names each family's licence after the licence, not as a licence file.
+        declared: Some("OFL.txt".to_owned()),
+    };
+    let mut found = vec![
+        font("Inclusive Sans", "inclusivesans"),
+        font("Intel One Mono", "intelonemono"),
+        Found {
+            name: "Phosphor Icons".to_owned(),
+            version: Some(string_at(&icons_manifest, &["version"], &icons)?),
+            license: "MIT".to_owned(),
+            url: Some(format!(
+                "https://github.com/{}",
+                string_at(&icons_manifest, &["repository"], &icons)?
+            )),
+            dir: icons.clone(),
+            depth: 0,
+            declared: None,
+        },
+        Found {
+            name: "emoji-picker-react".to_owned(),
+            version: Some(string_at(&emoji_package, &["version"], &emoji)?),
+            license: string_at(&emoji_package, &["license"], &emoji)?,
+            url: Some(string_at(&emoji_package, &["repository", "url"], &emoji)?),
+            dir: emoji,
+            depth: 0,
+            declared: None,
+        },
+    ];
+    if sounds {
+        found.push(Found {
+            name: "Aspen Sound Effects Pack".to_owned(),
+            version: None,
+            license: "CC-BY-SA-4.0".to_owned(),
+            url: Some("https://creativecommons.org/licenses/by-sa/4.0/".to_owned()),
+            dir: places.repository.join(
+                "client/packages/app/src/features/notifications/sounds/aspen-sound-effects-pack",
+            ),
+            depth: 0,
+            declared: None,
+        });
+    }
+    read.extend(found.iter().map(|found| found.dir.clone()));
+    Ok(found)
+}
+
+fn read_json(path: &Path, read: &mut Vec<PathBuf>) -> Result<serde_json::Value, String> {
+    read.push(path.to_owned());
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn string_at(value: &serde_json::Value, path: &[&str], from: &Path) -> Result<String, String> {
+    path.iter()
+        .try_fold(value, |value, key| value.get(key))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .ok_or(format!("{} names no {}", from.display(), path.join(".")))
+}
+
+/// Each distinct text once, by index.
+#[derive(Default)]
+struct Texts {
+    list: Vec<String>,
+    index: HashMap<String, usize>,
+}
+
+impl Texts {
+    fn add(&mut self, body: &str) -> usize {
+        let text = normalized(body);
+        if let Some(&index) = self.index.get(&text) {
+            return index;
+        }
+        let index = self.list.len();
+        self.list.push(text.clone());
+        self.index.insert(text, index);
+        index
+    }
+}
+
+/// A text with its line endings as `\n`, no space at the ends of its lines, and no blank lines
+/// before or after it, so texts that differ only there are kept once.
+fn normalized(body: &str) -> String {
+    let unified = body.replace("\r\n", "\n").replace('\r', "\n");
+    let lines = unified
+        .split('\n')
+        .map(|line| line.trim_end_matches([' ', '\t']))
+        .collect::<Vec<_>>()
+        .join("\n");
+    lines.trim_start_matches('\n').trim_end().to_owned()
+}
+
+fn attribute(found: Found, places: &Places, texts: &mut Texts) -> Result<Package, String> {
+    let label = format!(
+        "{} {}",
+        found.name,
+        found.version.as_deref().unwrap_or_default()
+    );
+    let mut files = license_files(&found.dir, found.depth)
+        .map_err(|error| format!("{label}: reading {}: {error}", found.dir.display()))?;
+    if let Some(declared) = &found.declared {
+        let declared = declared.replace('\\', "/");
+        if !files.contains(&declared) {
+            files.push(declared);
+        }
+    }
+    let mut kept = files
+        .into_iter()
+        .map(|file| {
+            let path = found.dir.join(&file);
+            let bytes =
+                std::fs::read(&path).map_err(|error| format!("{label}: {file}: {error}"))?;
+            Ok(LicenseFile {
+                text: texts.add(&String::from_utf8_lossy(&bytes)),
+                file,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let standard_text = kept.is_empty();
+    if standard_text {
+        let ids = license_ids(&found.license);
+        if ids.is_empty() {
+            return Err(format!("{label}: no licence file, and no licence named"));
+        }
+        for id in ids {
+            let path = places.spdx.join(format!("{id}.txt"));
+            let text = std::fs::read_to_string(&path).map_err(|_| {
+                format!(
+                    "{label}: no licence file, and no standard text for {id} in {}",
+                    places.spdx.display()
+                )
+            })?;
+            kept.push(LicenseFile {
+                file: id,
+                text: texts.add(&text),
+            });
+        }
+    }
+    Ok(Package {
+        name: found.name,
+        version: found.version,
+        license: found.license,
+        url: found.url,
+        texts: kept,
+        standard_text,
+    })
+}
+
+/// The licences and exceptions an SPDX expression names (`MIT OR Apache-2.0`, `MIT/Apache-2.0`),
+/// each once, in the order named.
+fn license_ids(expression: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for word in expression
+        .split(['(', ')', '/'])
+        .flat_map(str::split_whitespace)
+    {
+        if matches!(word.to_uppercase().as_str(), "OR" | "AND" | "WITH") {
+            continue;
+        }
+        if !ids.iter().any(|id| id == word) {
+            ids.push(word.to_owned());
+        }
+    }
+    ids
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_expression_names_each_licence_once() {
+        assert_eq!(license_ids("MIT OR Apache-2.0"), ["MIT", "Apache-2.0"]);
+        assert_eq!(license_ids("MIT/Apache-2.0"), ["MIT", "Apache-2.0"]);
+        assert_eq!(
+            license_ids("(MIT OR Apache-2.0) AND Unicode-3.0"),
+            ["MIT", "Apache-2.0", "Unicode-3.0"]
+        );
+        assert_eq!(
+            license_ids("Apache-2.0 WITH LLVM-exception OR MIT"),
+            ["Apache-2.0", "LLVM-exception", "MIT"]
+        );
+        assert!(license_ids("").is_empty());
+    }
+
+    #[test]
+    fn texts_differing_only_in_spacing_are_kept_once() {
+        let mut texts = Texts::default();
+        let first = texts.add("\n\nMIT License\r\n\r\nCopyright  \n");
+        let second = texts.add("MIT License\n\nCopyright\n\n\n");
+        assert_eq!(first, second);
+        assert_eq!(texts.list, ["MIT License\n\nCopyright"]);
+        assert_ne!(texts.add("Apache License"), first);
+    }
+
+    #[test]
+    fn the_newest_of_several_versions_is_kept() {
+        assert!(version_key("0.10.0") > version_key("0.9.1"));
+        assert!(version_key("1.0.0") > version_key("0.99.0"));
+    }
+}

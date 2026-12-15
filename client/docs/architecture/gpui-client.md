@@ -20,6 +20,7 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `io` (`aspen_client_io`)                         | What the core is given to reach a deployment with: HTTP, WebSockets, timers, and the clock, on a small tokio runtime natively and through the browser on the web, and where each platform keeps a profile.   |
 | `markup` (`aspen_client_markup`)                 | How a message's text is read: the TypeScript client's Markdown pipeline (`remark-parse`, `remark-gfm`, and its own plugins) ported onto markdown-rs, and the tree the app draws from.                        |
 | `app` (`aspen_gpui`)                             | The views, on the core, for every platform.                                                                                                                                                                  |
+| `attributions` (`aspen_attributions`)            | What a binary ships, listed by its build script for the Open Source Attributions page, and what the build says of itself in About Aspen (see The shell around the app).                                      |
 | `browser` (`aspen-browser`)                      | The desktop's browser helper: a process of its own linking CEF, which draws pages off screen for the app (see The browser).                                                                                  |
 | `browser_protocol` (`aspen_browser_protocol`)    | What the app and the helper say to each other over the helper's standard input and output.                                                                                                                   |
 | `embed_shell` (`aspen_embed_shell`)              | The shell page a shown page is framed in, and the plugin bridge's script, for any browser that hosts it.                                                                                                     |
@@ -140,6 +141,8 @@ the other's files or both run the same vectors.
   | `spec/settings_search_vectors.json`             | `core/src/settings_search.rs`                       | `packages/app/src/features/settings-search/match.test.ts`                                             |
   | `spec/accounts_vectors.json`                    | `core/src/accounts.rs`                              | `packages/protocol/test/accountsVectors.test.ts`                                                      |
   | `spec/protocol_vectors.json`                    | `core/src/protocol.rs`                              | `packages/protocol/test/protocolVectors.test.ts`                                                      |
+  | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                 | `packages/app/src/i18n/messages.test.ts`                                                              |
+  | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                 | `packages/app/attributions/plugin.test.ts`                                                            |
 
 ## Text
 
@@ -399,6 +402,45 @@ checks every request itself.
 showing what a member is not offered, checks what each change leaves there, and saves a screen of
 each state.
 
+## The dashboard
+
+`app/src/admin/` is the Administration Dashboard (`AdminDashboard.tsx`), opened from the tile under
+the rail's communities that `admin::offered` draws only for someone holding a deployment role with a
+dashboard permission; the tile counts the open reports for a reviewer. While it is open the sidebar
+holds its tabs, under its own resizable width (`ADMIN_RAIL`), and the main pane the tab chosen. It
+is the home's: opening it while another deployment is shown shows the home first, and the tile
+follows the home's permissions. Which tabs are offered is `core::admin` (`allowed_tabs`,
+`tab_shown`), from the caller's deployment permissions; the deployment checks every request itself.
+A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Topic::Reports`).
+
+- **The directories** (`admin::directory`): users and communities, searched after a pause in typing,
+  sorted by the column headings (announced as sorted through the fork's `aria_sort`), and paged by
+  offset, as the deployment's directories are. A user's row lists their DMs and bans them from the
+  deployment or lifts the ban; a community's row counts what banning it would reach, then hides or
+  erases it after a second confirmation (`Sync::take_down_community`, which forgets it from the
+  store).
+- **Reports** (`admin::reports`): open, resolved, and dismissed cases, a page at a time
+  (`Sync::report_cases`, joined by `core::admin::joined_cases`), read again on `reportsChanged`.
+  Each shows what was reported: the message, drawn with its text as a message is and the names of
+  its files, with the conversation around it a press away (a DM's read is logged); the profile as
+  reported beside how it is now; or the nickname, and what it is now where the reviewer may read the
+  member. Take action opens the resolution (`admin::reports::Resolve`): a warning, deleting the
+  message, clearing the nickname, resetting a profile's aspects, and a ban, each offered by the
+  permission it takes. Dismiss and Restore move a case in and out of review.
+- **Report categories** (`admin::report_categories`): the built-in ones hidden and shown, the
+  deployment's own also renamed, described, and moved (`core::admin::moved`), and new ones added.
+- **The moderation log** (`admin::moderation_log`) names each entry's moderator, action
+  (`admin::action_name`, whose words `spec/moderation_actions.json` holds to the server's list), the
+  message, person, or name it was about, and the community and channel or DM, each a link while it
+  stands and marked deleted once it is gone. It pages by cursor.
+- **The ID wizard** (`app::copy_id`), on in Settings' developer mode, adds Copy ID last to the menus
+  of communities, channels, categories, messages, and call participants, to the profile card, and as
+  a column of the dashboard's tables (`PreferenceStore::id_wizard`).
+
+`app/examples/dashboard.rs` drives it against a deployment, granting its administrator the
+deployment's top role through the operator command it is given, and checks what each change leaves
+there; `app/examples/a11y.rs` audits its tabs when it is given that command too.
+
 ## The browser
 
 A provider's player in a video card and a plugin's view of a channel are web pages, which the app
@@ -606,9 +648,10 @@ and pressed, `app::navigate::follow` takes it where it leads:
   `CommunityScreen` and `ChannelScreen` say them.
 - **An invite of the home** opens its invite screen, and a registration link its community invite's,
   or home (see Getting into a community).
-- **What this client has no screen for** (the dashboard, adding a bot, attributions, a route of
-  another deployment) opens in the system's browser, at the deployment's web client; another
-  deployment's invite opens on that deployment's web client.
+- **The home's attributions** open in place of the screen (see The shell around the app).
+- **What this client has no screen for** (the dashboard, adding a bot, a route of another
+  deployment) opens in the system's browser, at the deployment's web client; another deployment's
+  invite opens on that deployment's web client.
 - **Any other page or mail address** opens in the system's browser, checked by
   `core::safe_url::message_link_url` first.
 
@@ -790,16 +833,17 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
 - **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, in its
   order: the account, audio and video (on the builds with calls; see Calls), notifications, the
   language, appearance (palette, colour scheme, contrast, message text size, line spacing, name
-  colours), messages, accessibility, privacy, and the people blocked, with About and Sign out at its
-  foot. Each is kept where `preferences.md` keeps it: the palette, scheme, and contrast on the
-  install (`theme::Choices`), the device's preferences with the device, and the account's with the
-  account. Contrast: System follows the system's contrast (`app::system_contrast`): on Linux the XDG
-  desktop portal's `org.freedesktop.appearance` `contrast`, read when the window opens and followed
-  as it changes, a desktop with no portal or one that refuses the read drawing Standard; on macOS
-  and Windows GPUI reports no contrast setting, so System draws Standard there. Neither client
-  follows the system's text size on a desktop (the TypeScript client does only on iOS), so this one
-  does not either. Blocked users open in a dialog of their own, drawn a row at a time as the list
-  scrolls and searched by name or handle without regard to case or accents (`core::profile::finds`).
+  colours), messages, accessibility, privacy, the people blocked, and developer mode, with About and
+  Sign out at its foot. Each is kept where `preferences.md` keeps it: the palette, scheme, and
+  contrast on the install (`theme::Choices`), the device's preferences with the device, and the
+  account's with the account. Contrast: System follows the system's contrast
+  (`app::system_contrast`): on Linux the XDG desktop portal's `org.freedesktop.appearance`
+  `contrast`, read when the window opens and followed as it changes, a desktop with no portal or one
+  that refuses the read drawing Standard; on macOS and Windows GPUI reports no contrast setting, so
+  System draws Standard there. Neither client follows the system's text size on a desktop (the
+  TypeScript client does only on iOS), so this one does not either. Blocked users open in a dialog
+  of their own, drawn a row at a time as the list scrolls and searched by name or handle without
+  regard to case or accents (`core::profile::finds`).
 - **The settings search** (`app::settings_search`, `features/settings-search/`) heads Settings and
   community settings. It matches as `matchSetting` does (`core::settings_search`, held to it by
   `spec/settings_search_vectors.json`): the query and every entry's label, hint, place, and tags are
@@ -902,15 +946,15 @@ where this one does it.
   (`aspen_client_core::accounts::AccountRegistry`), the one in front, whose screen is the window's,
   and those behind, each signed in with a `Home` of its own, connected, or kept signed out until it
   comes to the front; what each keeps is under its own keys (`Saved::for_account`). The switcher at
-  the foot of the rail (`home::switcher`), drawn over the signed-out and owed screens too while
-  several are held, lists every account with its unread tags and offers Add account, which opens the
-  sign-in screen's own forms in a dialog: an account already held, or one past `MAX_ACCOUNTS`, is
-  signed out again and refused. Signing one out ends its sessions at home and everywhere from there
-  and lets go of it, the window moving to the next. Only the account in front reports activity,
-  follows its own language, and opens profile cards (`Home::set_front`); the message box says which
-  account it posts as while several are held (`home::acting_as`). An account behind still rings:
-  answering brings it to the front, and its call's bar shows over the account in front, following it
-  bringing its account forward.
+  the foot of the rail (`home::switcher`), drawn over the signed-out and owed screens too (not over
+  a page of the app's own) while several are held, lists every account with its unread tags and
+  offers Add account, which opens the sign-in screen's own forms in a dialog: an account already
+  held, or one past `MAX_ACCOUNTS`, is signed out again and refused. Signing one out ends its
+  sessions at home and everywhere from there and lets go of it, the window moving to the next. Only
+  the account in front reports activity, follows its own language, and opens profile cards
+  (`Home::set_front`); the message box says which account it posts as while several are held
+  (`home::acting_as`). An account behind still rings: answering brings it to the front, and its
+  call's bar shows over the account in front, following it bringing its account forward.
 - **Not yet**: a route of another deployment (`/at/{domain}/…`) and the links naming one, DM lists
   mixing deployments, the feed, saved messages, and search across deployments, a foreign
   registration invite in the join form opening the add-a-server form, each window remembering its
@@ -921,6 +965,72 @@ where this one does it.
 adding a server with an invite, joining and posting there, leaving it, then adding an account of the
 other deployment, switching back, signing it out, and turning several accounts off. `--example a11y`
 audits Settings' accounts, the add dialog, and the switcher's menu.
+
+## The shell around the app
+
+- **About Aspen** (`app::about`), from Settings' foot, shows what `AboutDialog` shows: the
+  deployment, the versions of the app (with the commit and whether its checkout had changes), of
+  GPUI in the desktop app's row, of the server and the protocol each speaks, the links to the
+  attributions and the deployment's policies, and the reader's rights under the licence with the
+  source of the build. The version is the client's (`about::VERSION`), which `app`'s build script
+  reads from `client/package.json`, so the one command that sets every package's version
+  ([desktop updates](desktop-updates.md)) sets this client's too; the GPUI crates' own versions in
+  their manifests are not it. What else a build says of itself is `about::Shipped`, which the
+  desktop app's build script writes and `main.rs` installs as the app starts; a build that installs
+  none shows the version alone and lists no packages.
+- **Pages in place of the screen** (`app::pages`): the Open Source Attributions and the deployment's
+  Privacy Policy and Terms of Use, signed in or out, as `/attributions`, `/privacy`, and `/terms`
+  are in the TypeScript client. Opening one closes the dialogs over the screen; the screen stays
+  open beneath it, and the page leads back to it (to the sign-in screen signed out, to the
+  communities signed in). The window is titled by the page.
+- **The attributions** (`app::attributions`) list every package each part of this build ships, the
+  app's and the desktop's browser helper's, filtered by name or licence, a row at a time as the list
+  scrolls; a package's licence texts open in a dialog. The list is made by `aspen-desktop`'s build
+  script (`aspen_attributions::collect`) from `cargo metadata` for the target being built: every
+  crate the binary and the helper link, read from Cargo's registry, with the licence files each
+  publishes (the rules `licenseFiles` follows, held together by
+  `spec/attribution_license_file_vectors.json`), or the standard text of each licence its expression
+  names (`packages/app/attributions/spdx/`); and the assets it ships beside them (the fonts, by
+  `fonts/manifest.json`; Phosphor's icons; the emoji picker's data; the sound pack on the desktop).
+  A package it cannot attribute fails the build. The list is packed with deflate and included in the
+  binary, unpacked only when the page opens. The libraries the call engine links (WebRTC) and CEF's
+  own Chromium notices are not crates and are not listed yet.
+- **The deployment's documents** (`app::documents`) are read when the page opens through the client
+  the screen beneath uses (the home's signed in, the sign-in screen's deployment signed out) and
+  drawn by `aspen_client_markup::documents`, which reads them as `DocumentText` does: GFM with the
+  messages' limits, links named by their own words, pictures as their descriptions and never loaded,
+  raw HTML left out, and headings a level below the page's title. The date it was last updated is
+  written out in the reader's language (`i18n::long_date`).
+- **The desktop window's title bar** (`app::title_bar`, as [the title bar](title-bar.md) describes
+  the Electron app's): a strip in the community rail's colour with the window's title centred, drawn
+  by gpui-kit's `TitleBar`, which places the window's buttons and drags the window. Windows and
+  macOS always draw it; on Linux the reader may keep the desktop's title bar instead
+  (`aspen.titleBar`), which the window asks the desktop for at once, and a desktop that draws none
+  gets the strip whatever the choice. The kit's overlays start below it (the `gpui-component` fork's
+  `set_title_bar_height`), so a dialog leaves it undimmed. It is 32 pixels tall at the normal zoom
+  and never under 28 on screen. Settings' Appearance offers the choice on Linux.
+- **The zoom** (`app::zoom`, as [Preferences](preferences.md) describes the Electron app's): the
+  whole window drawn larger or smaller as a browser zooms a page, through the `gpui` fork's
+  `Window::set_zoom`, which draws at the display's scale times the zoom so the layout reflows and
+  text is drawn at the size it is shown, and measures input in the window's own units. The factor is
+  one of `zoom.ts`'s steps, kept in the profile (`aspen.zoom`) and given to the window as `Root` is
+  built, before its first frame. Ctrl + and Ctrl − (⌘ on macOS) step it and Ctrl 0 puts it back,
+  taken before anything in the window sees them (`App::intercept_keystrokes`); on Linux and Windows,
+  as in Chromium, so does Ctrl with the wheel, a notch a step and a touchpad's scroll a step for
+  each 50 pixels. Settings' Appearance offers the steps as a menu, and in a build with no zoom of
+  its own says what zooms it instead. The title bar's strip grows with it.
+- **The log file** (`desktop/src/file_log.rs`, as [the desktop log](desktop-log.md) describes the
+  Electron app's): `aspen.log` in the profile's `logs/` directory (`~/Library/Logs/Aspen GPUI` on
+  macOS), rolled to `aspen.old.log` at 256 KiB, each entry stamped in UTC to the millisecond, cut at
+  8 KiB, and named by its source: `main` for the desktop shell and everything outside the app,
+  `page` for the app's warnings and errors with where in the source they were raised, and `browser`
+  for what the browser helper writes to its standard error and how it ended. The first line names
+  the app's version, the system, and GPUI's version. A data directory may be given with
+  `ASPEN_DESKTOP_USER_DATA`, as the Electron app's profile may.
+
+`app/examples/shell.rs` drives About, the attributions, and the documents, signed out and in,
+checking each by what it shows and the window's title, and the zoom: a window opened over a profile
+that kept one, Settings' menu, the keys, and Ctrl with the wheel.
 
 ## Calls
 
@@ -1153,18 +1263,19 @@ Ten crates are built from copies under `client/gpui/forks/`. Nine are put in pla
 ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input counts as the
 pointer's, a base text style for the window, a scale of the text within part of it, what the message
 list needs to hold the view still, lines laid out from their clusters in reading order (see Text),
-what its accessibility tree says of pressed controls and labels, and Click pressing an element
-wherever it is; `gpui_renderer_wgpu`, whose text system draws a variable font at the weight asked
-for, paints COLRv1 colour glyphs, chooses a face by the whole grapheme and its presentation, and
-places a line's baseline by the font asked for; `cosmic-text`, which shapes a line whole and each
-grapheme in the face that draws it; `harfrust`, which forms Bengali's ra-phala as HarfBuzz does;
-`gpui-base`, whose input draws and moves its selection by cluster, and whose popovers can be named
-and leave a menu to be the menu; `markdown` (markdown-rs), which reads `*` and `_` written against
-each other as micromark does; `accesskit_android`, which sends Android no accessibility event while
-accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is,
-that a disabled button is disabled, and which nodes are in a live region; and `gpui-component`,
-whose Close buttons are named in the app's language and whose icon-only buttons' tooltips are their
-names. The tenth, `gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names
+what its accessibility tree says of pressed controls and labels, Click pressing an element wherever
+it is, and a test window that says its title; `gpui_renderer_wgpu`, whose text system draws a
+variable font at the weight asked for, paints COLRv1 colour glyphs, chooses a face by the whole
+grapheme and its presentation, and places a line's baseline by the font asked for; `cosmic-text`,
+which shapes a line whole and each grapheme in the face that draws it; `harfrust`, which forms
+Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose input draws and moves its selection by
+cluster, and whose popovers can be named and leave a menu to be the menu; `markdown` (markdown-rs),
+which reads `*` and `_` written against each other as micromark does; `accesskit_android`, which
+sends Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which
+tells AT-SPI which landmark a landmark is, that a disabled button is disabled, and which nodes are
+in a live region; and `gpui-component`, whose Close buttons are named in the app's language, whose
+icon-only buttons' tooltips are their names, and whose overlays start below the title bar the app
+draws. The tenth, `gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names
 by path (see Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a
 workspace of its own, its tests run from its own directory. `forks/README.md` says what each
 changes, how to run its tests, and when it can be dropped.

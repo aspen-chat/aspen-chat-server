@@ -46,12 +46,16 @@ pub enum Setting {
     UserAppearancePalette,
     #[strum(serialize = "user.appearance.contrast")]
     UserAppearanceContrast,
+    #[strum(serialize = "user.appearance.zoom")]
+    UserAppearanceZoom,
     #[strum(serialize = "user.appearance.messageTextSize")]
     UserAppearanceMessageTextSize,
     #[strum(serialize = "user.appearance.messageSpacing")]
     UserAppearanceMessageSpacing,
     #[strum(serialize = "user.appearance.nameColors")]
     UserAppearanceNameColors,
+    #[strum(serialize = "user.appearance.titleBar")]
+    UserAppearanceTitleBar,
     #[strum(serialize = "user.messages.emoticons")]
     UserMessagesEmoticons,
     #[strum(serialize = "user.accessibility.announce")]
@@ -62,6 +66,10 @@ pub enum Setting {
     UserBlocked,
     #[strum(serialize = "user.otherServers")]
     UserOtherServers,
+    #[strum(serialize = "user.developer.mode")]
+    UserDeveloperMode,
+    #[strum(serialize = "user.developer.idWizard")]
+    UserDeveloperIdWizard,
     #[strum(serialize = "community.tab.overview")]
     CommunityTabOverview,
     #[strum(serialize = "community.name")]
@@ -101,6 +109,8 @@ pub struct UserContext {
     pub calls: bool,
     /// The account signs in at other servers, which Settings lists.
     pub other_servers: bool,
+    /// A platform whose reader may keep the system's title bar (`title_bar::CHOOSABLE`).
+    pub title_bar: bool,
 }
 
 fn nowhere() -> Vec<String> {
@@ -109,6 +119,10 @@ fn nowhere() -> Vec<String> {
 
 fn audio() -> Vec<String> {
     vec![tr::settings::audio()]
+}
+
+fn developer() -> Vec<String> {
+    vec![tr::bots::developer_mode()]
 }
 
 fn notifications() -> Vec<String> {
@@ -121,6 +135,10 @@ fn appearance() -> Vec<String> {
 
 fn with_calls(context: &UserContext) -> super::Availability {
     offered_if(context.calls)
+}
+
+fn with_title_bar(context: &UserContext) -> super::Availability {
+    offered_if(context.title_bar)
 }
 
 /// A user setting with no tab, hint, or tags.
@@ -234,6 +252,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
             appearance,
         )
     },
+    user(Setting::UserAppearanceZoom, tr::settings::zoom, appearance),
     Entry {
         hint: Some(tr::settings::message_text_size_hint),
         ..user(
@@ -255,6 +274,15 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         ..user(
             Setting::UserAppearanceNameColors,
             tr::settings::name_colors,
+            appearance,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::title_bar_hint),
+        availability: Some(with_title_bar),
+        ..user(
+            Setting::UserAppearanceTitleBar,
+            tr::settings::title_bar,
             appearance,
         )
     },
@@ -292,6 +320,22 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
             Setting::UserOtherServers,
             tr::deployments::other_servers,
             nowhere,
+        )
+    },
+    Entry {
+        hint: Some(tr::bots::developer_mode_hint),
+        ..user(
+            Setting::UserDeveloperMode,
+            tr::bots::developer_mode,
+            nowhere,
+        )
+    },
+    Entry {
+        hint: Some(tr::bots::id_wizard_hint),
+        ..user(
+            Setting::UserDeveloperIdWizard,
+            tr::bots::id_wizard,
+            developer,
         )
     },
 ];

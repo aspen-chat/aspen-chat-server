@@ -2368,9 +2368,14 @@ impl PlatformInputHandler {
             .ok();
     }
 
+    // Aspen fork: these three answer the platform, so they measure in its units, not the
+    // zoomed window's (`Window::set_zoom`).
     pub fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
         self.cx
-            .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
+            .update(|window, cx| {
+                let bounds = self.handler.bounds_for_range(range_utf16, window, cx)?;
+                Some(bounds.map(|length| window.to_platform(length)))
+            })
             .ok()
             .flatten()
     }
@@ -2380,6 +2385,9 @@ impl PlatformInputHandler {
             .update(|window, cx| {
                 self.handler
                     .selection_bounds_for_range(range_utf16, window, cx)
+                    .into_iter()
+                    .map(|bounds| bounds.map(|length| window.to_platform(length)))
+                    .collect()
             })
             .unwrap_or_default()
     }
@@ -2453,7 +2461,10 @@ impl PlatformInputHandler {
     #[allow(unused)]
     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
         self.cx
-            .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
+            .update(|window, cx| {
+                let point = point.map(|length| window.from_platform(length));
+                self.handler.character_index_for_point(point, window, cx)
+            })
             .ok()
             .flatten()
     }

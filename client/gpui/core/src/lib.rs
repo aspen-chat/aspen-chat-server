@@ -4,7 +4,9 @@
 
 pub mod accounts;
 pub mod activity;
+pub mod admin;
 pub mod age_gate;
+pub mod bots;
 pub mod channel_list;
 pub mod community_settings;
 pub mod composer;
