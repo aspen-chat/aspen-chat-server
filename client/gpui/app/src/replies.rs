@@ -136,6 +136,7 @@ fn shown_original(
     let (on_jump, id) = (on_jump.clone(), original.id);
     h_flex()
         .id("reply-original")
+        .test_support()
         .role(Role::Button)
         .aria_label(format!(
             "{} {} {}",

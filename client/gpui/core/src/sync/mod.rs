@@ -23,6 +23,7 @@ mod moderation;
 mod on_demand;
 mod preferences;
 mod reads;
+mod shown;
 mod sidebar;
 mod uploads;
 
@@ -37,8 +38,9 @@ pub use live::{
 pub use manage::OverrideTarget;
 pub use reads::{
     ACCESS_RELOAD_SPREAD, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS, MESSAGE_PAGE_SIZE, READ_REPORT,
-    Reply, Sent,
+    Reply, Sent, Watched,
 };
+pub use shown::{Shown, ShownSet};
 pub use uploads::{
     FailureCause, LocalFile, MAX_FILE_NAME_CHARS, PictureSize, Upload, UploadKey, UploadState,
     fitted_file_name,

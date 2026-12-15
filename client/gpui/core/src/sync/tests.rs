@@ -1959,4 +1959,46 @@ fn a_plugin_s_events_reach_each_listener_until_it_stops_listening() {
     drop(listening);
 }
 
+#[test]
+fn a_topic_is_shown_while_a_subscription_to_it_is_held() {
+    let h = harness(|_| None, vec![]);
+    let window = Topic::Messages(channel_id());
+    let first = h.sync.show(window.clone());
+    let second = h.sync.show(window.clone());
+    drop(first);
+    assert!(
+        h.sync.store().shown(&window),
+        "one subscription is still held"
+    );
+    drop(second);
+    assert!(!h.sync.store().shown(&window));
+}
+
+#[test]
+fn a_shown_set_follows_what_its_view_draws_and_lets_go_when_dropped() {
+    let h = harness(|_| None, vec![]);
+    let message = |n: u8| {
+        Topic::Message(
+            serde_json::from_value(json!(format!("01900000-0000-7000-8000-0000000000{n:02}")))
+                .unwrap(),
+        )
+    };
+    let mut set = ShownSet::new(h.sync.clone());
+    set.settle([message(1), message(2)]);
+    set.settle([message(2), message(3)]);
+    {
+        let store = h.sync.store();
+        assert!(!store.shown(&message(1)), "no longer drawn");
+        assert!(store.shown(&message(2)) && store.shown(&message(3)));
+    }
+    // Something else showing the same message keeps it shown after the set lets go.
+    let elsewhere = h.sync.show(message(3));
+    drop(set);
+    let store = h.sync.store();
+    assert!(!store.shown(&message(2)));
+    assert!(store.shown(&message(3)));
+    drop(store);
+    drop(elsewhere);
+}
+
 mod uploads;

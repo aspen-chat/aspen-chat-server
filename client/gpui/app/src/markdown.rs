@@ -3,7 +3,7 @@
 //! whose runs carry their own face, colour, and marks, with its links and spoilers as ranges
 //! that answer a click.
 
-use crate::custom_emoji::{self, EmojiText, Glyph};
+use crate::custom_emoji::{self, EmojiText, Glyph, MakeKey};
 use crate::fonts::{self, CODE_FAMILY, TEXT_FAMILY};
 use aspen_client_core::i18n::{reads_right_to_left, tr};
 use aspen_client_core::identity::shown_name;
@@ -245,14 +245,19 @@ impl Drawer<'_, '_> {
         let mut spans: Vec<Range<usize>> = Vec::with_capacity(text.runs.len());
         for (at, run) in text.runs.iter().enumerate() {
             let start = line.text.len();
+            let spoken = line.spoken.len();
             self.write(run, &mut line);
-            let written = &line.text;
             let in_link = text.links.iter().any(|link| link.runs.contains(&at));
             let hidden = text
                 .spoilers
                 .iter()
                 .zip(&concealed)
                 .any(|(spoiler, concealed)| *concealed && spoiler.contains(&at));
+            // What a concealed spoiler hides is not heard either: its key says it is there.
+            if hidden {
+                line.spoken.truncate(spoken);
+            }
+            let written = &line.text;
             let in_spoiler = text.spoilers.iter().any(|spoiler| spoiler.contains(&at));
             spans.push(start..written.len());
             if hidden {
@@ -273,6 +278,7 @@ impl Drawer<'_, '_> {
         };
         // A concealed spoiler takes the click over a link inside it: revealing comes first.
         let mut clicks: Vec<(Range<usize>, Clicked)> = Vec::new();
+        let mut keys: Vec<(Range<usize>, MakeKey)> = Vec::new();
         for (spoiler, range) in text.spoilers.iter().enumerate() {
             if concealed[spoiler] {
                 let key = SpoilerKey {
@@ -281,6 +287,7 @@ impl Drawer<'_, '_> {
                     spoiler,
                 };
                 clicks.push((range_of(range), Clicked::Reveal(key)));
+                keys.push((range_of(range), self.spoiler_key(key)));
             }
         }
         for link in &text.links {
@@ -311,7 +318,7 @@ impl Drawer<'_, '_> {
                     }
                 });
         let line = div().w_full().when(right_to_left, |line| line.text_right());
-        if glyphs.is_empty() {
+        if glyphs.is_empty() && keys.is_empty() {
             return line.child(interactive).into_any_element();
         }
         // Each emoji is named on hover, as its picture's title is.
@@ -337,14 +344,48 @@ impl Drawer<'_, '_> {
             })
             .map(|(room, glyph)| (room, glyph.draw(self.cx)))
             .collect();
-        line.child(EmojiText::new(
-            ElementId::NamedInteger("emoji-text".into(), index as u64),
-            layout,
-            interactive,
-            drawn,
-            spoken,
-        ))
+        line.child(
+            EmojiText::new(
+                ElementId::NamedInteger("emoji-text".into(), index as u64),
+                layout,
+                interactive,
+                drawn,
+                spoken,
+            )
+            .with_keys(keys),
+        )
         .into_any_element()
+    }
+
+    /// What the keyboard reaches a concealed spoiler by, as the TypeScript client's `Spoiler`
+    /// is reached: a button over it, in the order of the text, that Enter, Space, or a click
+    /// reveals it by.
+    fn spoiler_key(&self, key: SpoilerKey) -> MakeKey {
+        let on_click = self.drawing.on_click.clone();
+        let ring = self.cx.theme().ring;
+        Box::new(move |focus: FocusHandle| {
+            let on_key = on_click.clone();
+            div()
+                .id(("spoiler", key.spoiler))
+                .size_full()
+                .rounded_sm()
+                .cursor_pointer()
+                .track_focus(&focus.tab_stop(true))
+                .role(Role::Button)
+                .aria_label(tr::reveal_spoiler())
+                .focus_visible(|key| key.border_1().border_color(ring))
+                .on_click(move |_, window, cx| on_click(Clicked::Reveal(key), window, cx))
+                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    let keystroke = &event.keystroke;
+                    if matches!(keystroke.key.as_str(), "enter" | "space")
+                        && !keystroke.modifiers.modified()
+                    {
+                        on_key(Clicked::Reveal(key), window, cx);
+                        cx.stop_propagation();
+                    }
+                })
+                .into_any_element()
+        })
     }
 
     /// Writes what `run` shows into `line`.

@@ -11,9 +11,11 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::message_actions::MessageActions;
 use aspen_client_core::sync::{Echoed, Sync};
 use aspen_wire::{CommunityId, MessageId};
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
@@ -135,12 +137,15 @@ pub fn bar(
     let (menu_target, menu_chosen, menu_sync) = (target.clone(), on_chosen.clone(), sync.clone());
     h_flex()
         .id("message-actions")
+        .test_support()
         .role(Role::Group)
         .aria_label(tr::message_actions_label())
         .on_hover(on_hover)
+        .flex_row_dir(cx)
         .absolute()
         .top(rems(-1.))
-        .right_2()
+        // Clear of the list's scrollbar, which is drawn over the end of its rows.
+        .inset_e(Scrollbar::width() + px(8.), cx)
         .gap_0p5()
         .p_0p5()
         .rounded_lg()

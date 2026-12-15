@@ -110,6 +110,61 @@ the other's files or both run the same vectors.
   | `spec/permission_vectors.json`                  | `core/src/community_settings.rs`                    | `packages/protocol/test/permissions.test.ts`                                                          |
   | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                           | `packages/app/src/theme/nameColors.test.ts`                                                           |
 
+## The message list
+
+`app::conversation` draws a channel's window of messages, the store's (300 at most, more while the
+stream adds to a window at the latest), in GPUI's `list`, which lays out only the rows near the view
+and holds the view by the row at its top and an offset into it. It does what the TypeScript client's
+`listScroller.ts`, `historyPaging.ts`, and `messageRows.ts` do:
+
+- **Holding still.** The store's window is taken into the list as splices of the runs of messages
+  that came or went (`core::paging::splices`), never by laying the list out afresh, so a page read
+  above the view, a picture arriving, or a row above it changing height moves nothing in view. A
+  list at its end stays there while the window reaches the latest; at the end of a window short of
+  it, the list is held by the row at its top (`ListState::hold_end`), so a page read below comes
+  below the view. A message jumped to (`Conversation::jump_to`, the one way to open the list at a
+  message) is held in the middle of the view through every layout until the reader scrolls (the gpui
+  fork's `ListState::scroll_to_center_item`), and a list scrolled back keeps its bottom edge as it
+  loses height to a growing draft (`ListState::shrinking_keeps_bottom_edge`).
+- **History.** A page is read within `LOAD_AHEAD_SCREENS` of the end the reader is heading for, by
+  the wheel, the Page keys, or focus moving between rows, never at the end behind them, and within
+  `LOAD_UNSURE_SCREENS` of either end while which way is unknown (`core::paging`). A page that would
+  drop rows on screen, or within two screens of it, waits. The list measures only the rows it has
+  laid out, so how far an end lies counts each of the others as one line of text, the least a row
+  takes, and a page is read no later than it would be knowing every height. `paging`'s tests hold
+  these distances, and the Page keys' overlap, to the TypeScript client's.
+- **What the store keeps.** The conversation tells the store what it draws (`Sync::show`, through a
+  `ShownSet`): its window, and the messages its rows draw from outside it, what a reply answers and
+  the reply an echo repeats; a thread's panel holds its starter. The store's trims spare them while
+  they are drawn.
+- **Keyboard and assistive technology.** Of the rows themselves, one is a stop of the Tab key: the
+  row focus is in, else the row it last went into while that is on screen, else the newest on
+  screen, settled once each frame is laid out. The controls inside rows are stops of their own, as
+  in the TypeScript client, and a row the keyboard moves focus into is brought into view. On a row
+  itself Up and Down move to the row before and after, and Home and End to the first and last the
+  window holds. Focus anywhere in a row shows its actions as the pointer does, and Shift+F10 or the
+  Menu key opens its menu; a message being edited offers none. Each row is an article, and a row
+  continuing its author's group is labelled with the author and time it does not show. A concealed
+  spoiler is a button over its words (`custom_emoji::EmojiText`'s keys) that Enter, Space, or a
+  click reveals, and its words are not read out until then. The list is a scroll view with a scroll
+  bar; Page Up and Page Down, and assistive technology's scrolling, move it a screen at a time.
+
+What differs from the TypeScript client:
+
+- **Rows far from the view are not drawn**, so assistive technology reaches only the rows near it,
+  and Tab reaches the list only at a row on screen.
+- **A row's actions are drawn only while it is engaged**, with nothing standing in for them, so
+  Shift+Tab into a row from after it reaches the row, not the last of its actions.
+- **A page read above never drops the newest message the reader can see** (`sync::Watched`, which
+  the conversation keeps current and `RecordStore::prepend_window` respects): when the view has
+  moved, or messages have arrived at the latest, since the page was asked for, the page gives up its
+  oldest instead. The TypeScript client's store drops the newest past its cap whatever the reader is
+  looking at.
+- **Sizes settle in the frame they change in**, so the list has no bursts of resizing to wait out.
+
+`app/examples/list.rs` drives these against a deployment: reading a long channel back and down
+again, holding still meanwhile, jumping to what a reply answers, a growing draft, and the keyboard.
+
 ## What a message shows besides its text
 
 `core::media` sorts a message's attachments and link previews as `Attachments.tsx` and
@@ -358,15 +413,16 @@ state.
 
 ## Forks
 
-Four crates are built from copies under `client/gpui/forks/`. Three are put in place of the
-published ones by `[patch.crates-io]`: `gpui_renderer_wgpu`, whose text system draws a variable font
-at the weight asked for and paints COLRv1 colour glyphs; `markdown` (markdown-rs), which reads `*`
-and `_` written against each other as micromark does; and `accesskit_android`, which sends Android
-no accessibility event while accessibility is off. The fourth, `gpui_platform_android`, is GPUI's
-Android platform, which `aspen-android` names by path (see Android). Each changes as little as it
-can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its own
-directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
-dropped.
+Five crates are built from copies under `client/gpui/forks/`. Four are put in place of the published
+ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input counts as the
+pointer's, a base text style for the window, and what the message list needs to hold the view still;
+`gpui_renderer_wgpu`, whose text system draws a variable font at the weight asked for and paints
+COLRv1 colour glyphs; `markdown` (markdown-rs), which reads `*` and `_` written against each other
+as micromark does; and `accesskit_android`, which sends Android no accessibility event while
+accessibility is off. The fourth, `gpui_platform_android`, is GPUI's Android platform, which
+`aspen-android` names by path (see Android). Each changes as little as it can, marks each change
+`Aspen fork:`, and is a workspace of its own, its tests run from its own directory.
+`forks/README.md` says what each changes, how to run its tests, and when it can be dropped.
 
 ## Android
 

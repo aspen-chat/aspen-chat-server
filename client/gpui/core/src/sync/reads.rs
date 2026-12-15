@@ -11,6 +11,8 @@ use aspen_wire::message_enum::{Message, User};
 use aspen_wire::{AttachmentId, ChannelId, CommunityId, MessageId, UserId};
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 /// How many messages a channel opens with.
@@ -25,6 +27,11 @@ pub const READ_REPORT: Duration = Duration::from_secs(1);
 /// Across how long the reads of a community's access, asked for by events many members receive
 /// at once, are spread, so they do not all reach the deployment together.
 pub const ACCESS_RELOAD_SPREAD: Duration = Duration::from_secs(2);
+
+/// The newest message the reader of a channel's window can see, which the view drawing it keeps
+/// current; a page read above the window never drops it (`RecordStore::prepend_window`), however
+/// the view has moved, or the window grown, since the page was asked for.
+pub type Watched = Rc<Cell<Option<MessageId>>>;
 
 /// A message replied to, kept with a draft as the TypeScript client keeps it (`{to, tag}`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -113,7 +120,7 @@ impl Sync {
 
     /// Extends the loaded window backwards by one page. Nothing without a window or older
     /// messages.
-    pub fn load_older(&self, channel: ChannelId) -> WindowLoad {
+    pub fn load_older(&self, channel: ChannelId, watched: Option<Watched>) -> WindowLoad {
         let reading = self.clone();
         self.load_window(
             channel,
@@ -145,6 +152,7 @@ impl Sync {
                             read.messages,
                             read.more_before,
                             Some(read.since),
+                            watched.and_then(|watched| watched.get()),
                         )
                     });
                     Ok(())

@@ -10,6 +10,7 @@ use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
 use crate::composer::Composer;
 use crate::failure::failure_text;
 use crate::gallery::Gallery;
+use crate::home::rows::{RowKey, row_key};
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnRevealCard};
 use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
@@ -17,6 +18,7 @@ use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
 use crate::reactions::Chips;
 use crate::replies::{self, OnJump};
+use crate::theme::ActiveTokens as _;
 use crate::threads::{summary_link, view_thread_link};
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::groups::{self, Candidate, Contents, GROUP_HEIGHT_SHARE, TextMetrics};
@@ -25,10 +27,11 @@ use aspen_client_core::identity::shown_name;
 use aspen_client_core::media::Picture;
 use aspen_client_core::message_actions::{MessageActions, Reader};
 use aspen_client_core::new_messages::{LineAt, NewMessagesLine, Reading, line_at};
+use aspen_client_core::paging::{self, Ends, Heading, Place};
 use aspen_client_core::safe_url::message_link_url;
 use aspen_client_core::store::{Missing, RecordStore, Topic};
 use aspen_client_core::sync::UploadKey;
-use aspen_client_core::sync::{Edited, Reply, Sync};
+use aspen_client_core::sync::{Edited, Reply, ShownSet, Sync, Watched};
 use aspen_client_core::threads::echo_target;
 use aspen_client_io::Io;
 use aspen_client_markup::links::message_url;
@@ -37,9 +40,11 @@ use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{AttachmentId, ChannelId, CommunityId, HeldMessageId, MessageId};
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
-use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, ShowContextMenu};
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, StyledExt, h_flex, v_flex,
@@ -48,11 +53,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 
-/// How many messages above the top of the view a scroll may come within before the page above
-/// is read, so it is usually in place by the time it is scrolled to.
-const OLDER_WITHIN: usize = 10;
 /// How far past the visible rows the list lays messages out, so a scroll shows them at once.
 const OVERDRAW: Pixels = px(800.);
 /// What a message's picture, and the gaps beside it, take of a row's width: the column its
@@ -88,7 +91,20 @@ pub struct Conversation {
     composer: Entity<Composer>,
     /// What went wrong with the last read, shown until the next succeeds.
     failure: Option<String>,
+    /// A read that places the window afresh: the latest, or around a message jumped to.
     loading: Option<Task<()>>,
+    /// The page being read at each end of the window (`paging`).
+    older: Option<Task<()>>,
+    newer: Option<Task<()>>,
+    /// Which way the reader last moved through the list; `None` until they do, and again after
+    /// the window is placed afresh.
+    heading: Option<Heading>,
+    /// What the list shows, which the store keeps while it does (`settle_shown`).
+    shown: ShownSet,
+    /// Whether the window the list holds reaches the latest message, as last taken in.
+    held_at_latest: bool,
+    /// The newest message on screen or focused, which no page read above drops.
+    watched: Watched,
     /// Whether the view was a screen or more above the newest message the list holds when it
     /// last scrolled.
     far_back: bool,
@@ -114,6 +130,15 @@ pub struct Conversation {
     on_click: OnClick,
     /// Where the pointer is, which decides whose actions show at its corner.
     pointer: Pointer,
+    /// Each row's focus handle, kept while its message is in the window.
+    row_focus: HashMap<MessageId, FocusHandle>,
+    /// The row focus last went into, which the Tab key stops at while it is on screen.
+    chosen_row: Option<MessageId>,
+    /// The row focus is in, itself or one of its controls, as of the last render: its actions
+    /// show as they do under the pointer.
+    focus_in: Option<MessageId>,
+    /// The one row of the list that is a stop of the Tab key (`settle_stop`).
+    stop: Option<MessageId>,
     /// The message whose actions' menu is open, whose actions stay while it is.
     menu_open: Option<MessageId>,
     editing: Option<Editing>,
@@ -177,25 +202,14 @@ impl Conversation {
     ) -> Self {
         let composer =
             cx.new(|cx| Composer::new(sync.clone(), io.clone(), drafts, channel, window, cx));
-        let list = ListState::new(0, alignment, OVERDRAW);
+        let list = ListState::new(0, alignment, OVERDRAW).shrinking_keeps_bottom_edge();
         let weak = cx.entity().downgrade();
-        list.set_scroll_handler(move |event, window, cx| {
+        // Only the reader's own scrolls are told, so what follows from where the view is (what
+        // is read, pages, the jump to the latest) is worked out after each frame drawn
+        // (`note_seen_soon`) rather than here.
+        list.set_scroll_handler(move |_, window, cx| {
             let _ = weak.update(cx, |conversation, cx| {
-                if event.visible_range.start < OLDER_WITHIN {
-                    conversation.load_older(cx);
-                }
                 conversation.note_seen_soon(window, cx);
-            });
-            // The list is borrowed while it tells of a scroll, so how far back it is read after.
-            let weak = weak.clone();
-            window.defer(cx, move |_, cx| {
-                let _ = weak.update(cx, |conversation, cx| {
-                    let far_back = conversation.view_far_back();
-                    if far_back != conversation.far_back {
-                        conversation.far_back = far_back;
-                        cx.notify();
-                    }
-                });
             });
         });
         // Seen when the window is looked at again; what was read is reported when it is left.
@@ -243,6 +257,7 @@ impl Conversation {
         let on_jump: OnJump = Rc::new(move |message, _, cx| {
             let _ = weak.update(cx, |conversation, cx| conversation.jump_to(message, cx));
         });
+        let shown = ShownSet::new(sync.clone());
         let mut conversation = Conversation {
             this: cx.entity().downgrade(),
             sync,
@@ -253,6 +268,12 @@ impl Conversation {
             composer,
             failure: None,
             loading: None,
+            older: None,
+            newer: None,
+            heading: None,
+            shown,
+            held_at_latest: false,
+            watched: Watched::default(),
             far_back: false,
             jumping: false,
             metrics: None,
@@ -266,6 +287,10 @@ impl Conversation {
             revealed: HashSet::new(),
             on_click,
             pointer: Pointer::default(),
+            row_focus: HashMap::new(),
+            chosen_row: None,
+            focus_in: None,
+            stop: None,
             menu_open: None,
             editing: None,
             asked: RefCell::default(),
@@ -284,6 +309,7 @@ impl Conversation {
             _release: release,
         };
         conversation.follow_line();
+        conversation.settle_shown();
         conversation.refresh(cx);
         conversation.load_latest(cx);
         conversation
@@ -358,27 +384,56 @@ impl Conversation {
         cx.notify();
     }
 
-    /// Takes the store's window into the list, keeping the scroll where it is: a page read above
-    /// or messages arriving below are spliced in, and anything else replaces the list.
+    /// Takes the store's window into the list, keeping what is in view where it is: each run of
+    /// messages that came or went (a page read at either end, the end a full window dropped, an
+    /// arrival, a deletion) is spliced in or out, so the list keeps its place by the rows that
+    /// stayed (`paging::splices`).
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let ids = self
+        let (ids, at_latest) = self
             .sync
             .store()
             .messages(self.channel)
-            .map(|window| window.ids.clone())
-            .unwrap_or_default();
+            .map(|window| (window.ids.clone(), window.at_latest))
+            .unwrap_or((Vec::new(), true));
         if ids == self.ids {
+            self.held_at_latest = at_latest;
             return;
         }
-        let old = self.ids.len();
-        if old > 0 && ids.ends_with(&self.ids) {
-            self.list.splice(0..0, ids.len() - old);
-        } else if old > 0 && ids.starts_with(&self.ids) {
-            self.list.splice(old..old, ids.len() - old);
-        } else {
-            self.list.reset(ids.len());
+        // At the end of a window short of the latest, a page read below comes below the view;
+        // only at the latest do arrivals carry a view at the end along with them.
+        if !self.held_at_latest {
+            self.list.hold_end();
+        }
+        self.held_at_latest = at_latest;
+        for id in &ids {
+            self.row_focus
+                .entry(*id)
+                .or_insert_with(|| cx.focus_handle());
+        }
+        // Each row is spliced in with its focus handle, so the list draws a focused row wherever
+        // it has scrolled to and focus is never lost to a row the list left undrawn.
+        let handles = |range: Range<usize>| {
+            ids[range]
+                .iter()
+                .map(|id| self.row_focus.get(id).cloned())
+                .collect::<Vec<_>>()
+        };
+        match paging::splices(&self.ids, &ids) {
+            Some(splices) => {
+                for splice in splices {
+                    self.list.splice_focusable(
+                        splice.at..splice.at + splice.removed,
+                        handles(splice.at..splice.at + splice.inserted),
+                    );
+                }
+            }
+            None => {
+                self.list.reset(0);
+                self.list.splice_focusable(0..0, handles(0..ids.len()));
+            }
         }
         self.ids = ids;
+        self.settle_shown();
         let held: HashSet<&MessageId> = self.ids.iter().collect();
         self.documents.get_mut().retain(|id, _| held.contains(id));
         self.revealed.retain(|key| held.contains(&key.message));
@@ -393,6 +448,7 @@ impl Conversation {
             self.editing = None;
         }
         self.pointer.retain(|message| held.contains(&message));
+        self.row_focus.retain(|id, _| held.contains(id));
         self.regroup();
         cx.notify();
     }
@@ -541,10 +597,14 @@ impl Conversation {
         .detach();
     }
 
-    /// Brings `message` into view, reading the history around it when the window lacks it.
-    fn jump_to(&mut self, message: MessageId, cx: &mut Context<Self>) {
+    /// Brings `message` of this conversation into view, reading the history around it when the
+    /// window lacks it, and holds it in the middle of the view (or its beginning at the top,
+    /// when it is taller) whatever loads around or inside it, until the reader scrolls. The one
+    /// way a conversation is opened at a message: a reply's line, a link, a jump from elsewhere.
+    /// A read around it replaces any read of the latest still on its way.
+    pub fn jump_to(&mut self, message: MessageId, cx: &mut Context<Self>) {
         if let Some(at) = self.ids.iter().position(|id| *id == message) {
-            self.list.scroll_to_reveal_item(at);
+            self.list.scroll_to_center_item(at);
             cx.notify();
             return;
         }
@@ -557,8 +617,11 @@ impl Conversation {
                     Ok(()) => {
                         conversation.failure = None;
                         conversation.refresh(cx);
+                        // Placed afresh, the window is read on at both ends until the reader
+                        // shows which way they are going.
+                        conversation.heading = None;
                         if let Some(at) = conversation.ids.iter().position(|id| *id == message) {
-                            conversation.list.scroll_to_reveal_item(at);
+                            conversation.list.scroll_to_center_item(at);
                         }
                     }
                     Err(error) => {
@@ -733,16 +796,42 @@ impl Conversation {
         for at in rows {
             self.list.remeasure_items(at..at + 1);
         }
+        self.regroup();
     }
 
-    /// Marks what is on screen read once the frame being drawn is laid out: a deferred call
-    /// runs when the effects of the draw are done.
+    /// Once the frame being drawn is laid out, marks what is on screen read, reads the next page
+    /// where the view has come near an end, and settles the Tab stop: a deferred call runs when
+    /// the effects of the draw are done.
     fn note_seen_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.seen_soon {
             self.seen_soon = true;
-            cx.defer_in(window, |conversation, window, _| {
+            cx.defer_in(window, |conversation, window, cx| {
                 conversation.seen_soon = false;
                 conversation.note_seen(window);
+                conversation.load_near_ends(cx);
+                // Which rows are on screen is known only once the list is laid out, so the Tab
+                // stop is settled here and the list drawn again when it moves.
+                let settled = (conversation.focus_in, conversation.stop);
+                conversation.settle_stop(window, cx);
+                if (conversation.focus_in, conversation.stop) != settled {
+                    // A row the keyboard moved focus into is brought into view, as a browser
+                    // brings what it focuses.
+                    if conversation.focus_in != settled.0
+                        && window.last_input_was_keyboard()
+                        && let Some(at) = conversation
+                            .focus_in
+                            .and_then(|row| conversation.ids.iter().position(|id| *id == row))
+                    {
+                        conversation.list.scroll_to_reveal_item(at);
+                    }
+                    cx.notify();
+                }
+                conversation.note_watched();
+                let far_back = conversation.view_far_back();
+                if far_back != conversation.far_back {
+                    conversation.far_back = far_back;
+                    cx.notify();
+                }
             });
         }
     }
@@ -770,27 +859,118 @@ impl Conversation {
         }
     }
 
-    /// The index of the newest row with any part on screen, as the list was last laid out.
+    /// The index of the newest row with any part on screen, as the list was last laid out: down
+    /// from the row at the top of the view, each laid out, while they begin above its bottom.
     fn newest_on_screen(&self) -> Option<usize> {
         let count = self.ids.len().min(self.list.item_count());
-        // Pinned to its end, the list shows its last row. GPUI's per-row bounds read every row
-        // as above the view then, since they measure from the logical scroll top, which a list
-        // aligned to its bottom puts past its last row.
-        if self.list.logical_scroll_top().item_ix >= count {
-            return count.checked_sub(1);
+        let view = self.list.viewport_bounds();
+        let top = self.list.laid_out_scroll_top().item_ix;
+        (top..count)
+            .map_while(|at| {
+                self.list
+                    .bounds_for_item(at)
+                    .filter(|row| row.top() < view.bottom())
+                    .map(|_| at)
+            })
+            .last()
+    }
+
+    /// Notes the newest message the reader can see: the newest on screen, or the row focus is
+    /// in when that is newer, as it is the moment End moves focus below the view.
+    fn note_watched(&self) {
+        let on_screen = self.newest_on_screen().map(|at| self.ids[at]);
+        self.watched.set(on_screen.max(self.focus_in));
+    }
+
+    /// Notes the row focus is in, and settles the list's one Tab stop: the row focus is in,
+    /// else the row it last went into while that is on screen, else the newest on screen, else
+    /// the newest held. A row off screen is not drawn, so Tab could not reach it.
+    fn settle_stop(&mut self, window: &Window, cx: &App) {
+        let focus_in = window.focused(cx).and_then(|_| {
+            self.ids.iter().copied().find(|id| {
+                self.row_focus
+                    .get(id)
+                    .is_some_and(|focus| focus.contains_focused(window, cx))
+            })
+        });
+        if focus_in.is_some() {
+            self.chosen_row = focus_in;
         }
-        // Rows below the view are skipped from the newest up; a row not yet measured ends the
-        // search, since where it lies is unknown.
-        for at in (0..count).rev() {
-            match self.list.item_is_below_viewport(at) {
-                Some(true) => continue,
-                Some(false) => {
-                    return (self.list.item_is_above_viewport(at) == Some(false)).then_some(at);
-                }
-                None => return None,
+        self.focus_in = focus_in;
+        let on_screen = |at: &usize| {
+            self.list.item_is_above_viewport(*at) == Some(false)
+                && self.list.item_is_below_viewport(*at) == Some(false)
+        };
+        let chosen = self
+            .chosen_row
+            .and_then(|chosen| self.ids.iter().position(|id| *id == chosen))
+            .filter(on_screen);
+        self.stop = focus_in.or_else(|| {
+            chosen
+                .or_else(|| self.newest_on_screen())
+                .or(self.ids.len().checked_sub(1))
+                .map(|at| self.ids[at])
+        });
+    }
+
+    /// A key pressed in the list. On a row itself (not a control in it), Up and Down move focus
+    /// to the row before or after, and Home and End to the first and last the window holds, the
+    /// way of travel reading history ahead as a scroll would; the Menu key opens the menu of the
+    /// row focus is in, as Shift+F10 does. Page Up and Page Down scroll the list by a screen.
+    fn rows_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let on_row = self.ids.iter().position(|id| {
+            self.row_focus
+                .get(id)
+                .is_some_and(|focus| focus.is_focused(window))
+        });
+        if let Some(at) = on_row
+            && !keystroke.modifiers.alt
+            && let Some(RowKey::Focus(to)) = row_key(keystroke, at, self.ids.len())
+        {
+            if let Some(focus) = self.row_focus.get(&self.ids[to]) {
+                focus.focus(window, cx);
             }
+            self.list.scroll_to_reveal_item(to);
+            // Watched at once, before a page already on its way can land.
+            self.watched.set(self.watched.get().max(Some(self.ids[to])));
+            if to != at {
+                self.heading = Some(if to < at {
+                    Heading::Older
+                } else {
+                    Heading::Newer
+                });
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
         }
-        None
+        // Fn is left out: on a keyboard without Page keys, Fn with an arrow is how they are typed.
+        let modifiers = &keystroke.modifiers;
+        let plain = !(modifiers.control || modifiers.alt || modifiers.shift || modifiers.platform);
+        match keystroke.key.as_str() {
+            "menu" if plain && self.focus_in.is_some() => {
+                window.dispatch_action(Box::new(ShowContextMenu), cx);
+            }
+            "pageup" if plain => self.scroll_page(Heading::Older, window, cx),
+            "pagedown" if plain => self.scroll_page(Heading::Newer, window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Scrolls the list a screen `way`, as Page Up and Page Down, and assistive technology's
+    /// scrolling, ask.
+    fn scroll_page(&mut self, way: Heading, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.list.viewport_bounds().size.height - px(paging::PAGE_OVERLAP_PX);
+        self.list.scroll_by(match way {
+            Heading::Older => -page,
+            Heading::Newer => page,
+        });
+        self.heading = Some(way);
+        self.note_seen_soon(window, cx);
+        cx.notify();
     }
 
     /// Takes the list's size as it was last laid out, working the groups out afresh under new
@@ -832,6 +1012,15 @@ impl Conversation {
         };
         let candidates: Vec<Candidate> = {
             let store = self.sync.store();
+            // The row the New Messages line stands above, which begins a group of its own.
+            let after_line = store
+                .messages(self.channel)
+                .and_then(|window| line_at(window, self.line_after))
+                .and_then(|line| match line {
+                    LineAt::Top => self.ids.first(),
+                    LineAt::Under(at) => self.ids.get(at + 1),
+                })
+                .copied();
             self.ids
                 .iter()
                 .filter_map(|id| store.message(*id))
@@ -844,8 +1033,9 @@ impl Conversation {
                         &contents_of(message, &store, self.loopback),
                         metrics.text,
                     ),
-                    // A reply's line stands above it, between it and the message before.
-                    break_before: message.reply_to.is_some(),
+                    // A reply's line stands above it, between it and the message before, as
+                    // the New Messages line does above its row.
+                    break_before: message.reply_to.is_some() || after_line == Some(message.id),
                 })
                 .collect()
         };
@@ -964,19 +1154,134 @@ impl Conversation {
         self.await_load(load, cx);
     }
 
-    fn load_older(&mut self, cx: &mut Context<Self>) {
-        if self.loading.is_some() {
+    /// Reads the next page at each end of the window the view has come near, ahead of the
+    /// reader in the way they are heading (`paging::ends_to_read`), unless the page would drop
+    /// messages near the view (`paging::room_for`). Nothing while the window is being placed
+    /// afresh, whose read replaces it.
+    fn load_near_ends(&mut self, cx: &mut Context<Self>) {
+        let view = self.list.viewport_bounds();
+        if self.loading.is_some() || self.jumping || view.size.height <= px(0.) {
             return;
         }
-        let has_older = self
-            .sync
-            .store()
-            .messages(self.channel)
-            .is_some_and(|window| window.has_older);
-        if has_older {
-            let load = self.sync.load_older(self.channel);
-            self.await_load(load, cx);
+        let more = match self.sync.store().messages(self.channel) {
+            // What is near the view is judged on the rows the list holds, so a window the list
+            // has yet to take in waits for the refresh it brings.
+            Some(window) if window.ids == self.ids => Ends {
+                older: window.has_older,
+                newer: !window.at_latest,
+            },
+            _ => return,
+        };
+        let Some(place) = self.place() else {
+            return;
+        };
+        let ends = paging::ends_to_read(place, self.heading, more);
+        if ends.older && self.older.is_none() && self.room_for(Heading::Older) {
+            let load = self
+                .sync
+                .load_older(self.channel, Some(self.watched.clone()));
+            self.older = Some(self.await_page(Heading::Older, load, cx));
         }
+        if ends.newer && self.newer.is_none() && self.room_for(Heading::Newer) {
+            let load = self.sync.load_newer(self.channel);
+            self.newer = Some(self.await_page(Heading::Newer, load, cx));
+        }
+    }
+
+    /// How far the rows the list holds reach above and below the view. The list measures only
+    /// the rows it has laid out, so each of the others counts as one line of text, the least a
+    /// row takes: the list reads ahead no later than it would knowing every height. `None`
+    /// before the list is first laid out.
+    fn place(&self) -> Option<Place> {
+        let line = self.metrics?.text.line_height;
+        let view = self.list.viewport_bounds();
+        let top = self.list.laid_out_scroll_top().item_ix;
+        let (mut above, mut below) = (0., 0.);
+        for at in 0..self.ids.len().min(self.list.item_count()) {
+            match self.list.bounds_for_item(at) {
+                Some(row) => {
+                    above += f32::from((view.top() - row.top()).clamp(px(0.), row.size.height));
+                    below +=
+                        f32::from((row.bottom() - view.bottom()).clamp(px(0.), row.size.height));
+                }
+                None if at < top => above += line,
+                None => below += line,
+            }
+        }
+        Some(Place {
+            above,
+            below,
+            view: f32::from(view.size.height),
+        })
+    }
+
+    /// Whether a page read `way` leaves the messages it drops well out of view: none of them on
+    /// screen, and the nearest at least `LOAD_UNSURE_SCREENS` past it when the list has laid it
+    /// out. A window can hold more than a page leaves room for (the stream adds to a window at
+    /// the latest past its bound), so what would go can be on screen.
+    fn room_for(&self, way: Heading) -> bool {
+        let Some(nearest) = paging::nearest_dropped(way, self.ids.len()) else {
+            return true;
+        };
+        let on_screen = match way {
+            Heading::Older => self
+                .newest_on_screen()
+                .is_none_or(|newest| newest >= nearest),
+            Heading::Newer => self.list.laid_out_scroll_top().item_ix <= nearest,
+        };
+        if on_screen {
+            return false;
+        }
+        let view = self.list.viewport_bounds();
+        let distance = self.list.bounds_for_item(nearest).map(|row| {
+            f32::from(match way {
+                Heading::Older => row.top() - view.bottom(),
+                Heading::Newer => view.top() - row.bottom(),
+            })
+        });
+        paging::room_for(distance, f32::from(view.size.height))
+    }
+
+    fn await_page(
+        &mut self,
+        way: Heading,
+        load: aspen_client_core::sync::WindowLoad,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        cx.spawn(async move |conversation, cx| {
+            let result = load.await;
+            let _ = conversation.update(cx, |conversation, cx| {
+                match way {
+                    Heading::Older => conversation.older = None,
+                    Heading::Newer => conversation.newer = None,
+                }
+                conversation.failure = result
+                    .err()
+                    .map(|error| failure_text(&error, conversation.sync.client().base_url()));
+                cx.notify();
+            });
+        })
+    }
+
+    /// Tells the store what the list shows: its window, and the messages its rows draw by id
+    /// outside it (what a reply answers, the reply an echo repeats), which the store would
+    /// otherwise let go of past its bounds while they are drawn.
+    fn settle_shown(&mut self) {
+        let topics: Vec<Topic> = {
+            let store = self.sync.store();
+            let drawn = self.ids.iter().filter_map(|id| store.message(*id));
+            let mut topics = vec![Topic::Messages(self.channel)];
+            for message in drawn {
+                if let Some(original) = message.reply_to {
+                    topics.extend([Topic::Message(original), Topic::Link(original)]);
+                }
+                if let Some(reply) = message.echo_of {
+                    topics.push(Topic::Message(reply));
+                }
+            }
+            topics
+        };
+        self.shown.settle(topics);
     }
 
     fn await_load(&mut self, load: aspen_client_core::sync::WindowLoad, cx: &mut Context<Self>) {
@@ -1239,26 +1544,43 @@ impl Conversation {
                 )
             }))
             .into_any_element();
+        let author = author_name(message, community, &store);
+        let sent = i18n::date_time(self.io.local_time(message.timestamp.timestamp_millis()));
         let contents = if self.continuing.contains(&id) && !starter {
             div()
-                .pl(BESIDE_COLUMN)
-                .pr_4()
+                .ps(BESIDE_COLUMN, cx)
+                .pe(ROW_END, cx)
                 .py_0p5()
                 .child(body)
                 .into_any_element()
         } else {
-            self.headed(message, community, body, &store, cx)
+            self.headed(message, community, &author, &sent, body, &store, cx)
         };
         drop(store);
+        // A row drawn at the head of its thread's panel is outside the list, and takes no part
+        // in moving through it.
+        let focus = self.row_focus.get(&id).filter(|_| !starter);
+        let focused_in = focus.is_some() && self.focus_in == Some(id);
         let shows_actions =
-            (self.pointer.over() == Some(id) || self.menu_open == Some(id)) && editing.is_none();
+            (self.pointer.over() == Some(id) || self.menu_open == Some(id) || focused_in)
+                && editing.is_none();
         let menu = self.this.clone();
-        let (menu_target, on_chosen, sync) =
-            (target.clone(), self.on_chosen.clone(), self.sync.clone());
-        div()
+        let tokens = cx.tokens();
+        let row = div()
             .id(SharedString::from(format!("message-{id}")))
+            .test_support()
+            .role(Role::Article)
+            // A row continuing its author's group shows neither, so it says them.
+            .when(self.continuing.contains(&id) && !starter, |row| {
+                row.aria_label(heard_as(&author, &sent))
+            })
             .relative()
             .w_full()
+            .when_some(focus, |row, focus| {
+                row.track_focus(&focus.clone().tab_stop(self.stop == Some(id)))
+                    .focus_visible(|row| row.bg(tokens.surface_hover))
+            })
+            .when(focused_in, |row| row.bg(tokens.surface_hover))
             .on_hover(self.on_pointer(Under::Row, id))
             .child(contents)
             .when(shows_actions, |row| {
@@ -1281,11 +1603,17 @@ impl Conversation {
                     self.on_pointer(Under::Bar, id),
                     cx,
                 ))
-            })
-            .context_menu(move |popup, _, _| {
-                message_actions::menu(popup, &menu_target, &on_chosen, &sync)
-            })
-            .into_any_element()
+            });
+        // A message being rewritten offers no menu, as it offers no actions.
+        if editing.is_some() {
+            return row.into_any_element();
+        }
+        let (menu_target, on_chosen, sync) =
+            (target.clone(), self.on_chosen.clone(), self.sync.clone());
+        row.context_menu(move |popup, _, _| {
+            message_actions::menu(popup, &menu_target, &on_chosen, &sync)
+        })
+        .into_any_element()
     }
 
     /// An echo's text, which is its thread reply's, drawn from the reply so the reply's edits
@@ -1365,31 +1693,26 @@ impl Conversation {
 
     /// A message that begins its author's group: the line of what it replies to, then its
     /// author's picture, name, and when it was sent, beside its body.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each is a part of the row the header is drawn from"
+    )]
     fn headed(
         &self,
         message: &Message,
         community: Option<CommunityId>,
+        author: &SharedString,
+        sent: &str,
         body: AnyElement,
         store: &RecordStore,
         cx: &App,
     ) -> AnyElement {
-        let author: SharedString = store
-            .user(message.author)
-            .map(|user| {
-                community
-                    .and_then(|community| store.nickname(community, user.id))
-                    .unwrap_or_else(|| shown_name(user))
-                    .to_owned()
-            })
-            .unwrap_or_default()
-            .into();
         let initial: SharedString = author
             .chars()
             .next()
             .map(String::from)
             .unwrap_or_default()
             .into();
-        let sent = i18n::date_time(self.io.local_time(message.timestamp.timestamp_millis()));
         let reply_line = message.reply_to.map(|original| {
             if store.message(original).is_none()
                 && store.linked_message(original).is_none()
@@ -1409,6 +1732,7 @@ impl Conversation {
             .children(reply_line)
             .child(
                 h_flex()
+                    .flex_row_dir(cx)
                     .w_full()
                     .items_start()
                     .gap_3()
@@ -1432,6 +1756,7 @@ impl Conversation {
                             .min_w_0()
                             .child(
                                 h_flex()
+                                    .flex_row_dir(cx)
                                     .flex_wrap()
                                     .gap_x_2()
                                     .items_baseline()
@@ -1448,7 +1773,7 @@ impl Conversation {
                                                 ),
                                                 |name, color| name.text_color(color),
                                             )
-                                            .child(author),
+                                            .child(author.clone()),
                                     )
                                     .when(message.kind == MessageKind::ThreadEcho, |line| {
                                         line.child(
@@ -1468,7 +1793,7 @@ impl Conversation {
                                         div()
                                             .text_xs()
                                             .text_color(theme.muted_foreground)
-                                            .child(sent),
+                                            .child(sent.to_owned()),
                                     ),
                             )
                             .child(body),
@@ -1530,6 +1855,31 @@ impl Conversation {
             )
             .into_any_element()
     }
+}
+
+/// The name `message`'s author goes by where it was sent: their nickname in `community`, else
+/// the name they show; empty while the store lacks them.
+fn author_name(
+    message: &Message,
+    community: Option<CommunityId>,
+    store: &RecordStore,
+) -> SharedString {
+    store
+        .user(message.author)
+        .map(|user| {
+            community
+                .and_then(|community| store.nickname(community, user.id))
+                .unwrap_or_else(|| shown_name(user))
+                .to_owned()
+        })
+        .unwrap_or_default()
+        .into()
+}
+
+/// What assistive technology hears a row continuing its author's group as, which shows neither
+/// its author nor when it was sent: both, as the row heading a group shows them.
+fn heard_as(author: &str, sent: &str) -> SharedString {
+    format!("{author} {sent}").into()
 }
 
 /// A message being rewritten in place of its body.
@@ -1636,6 +1986,7 @@ impl Render for Conversation {
             .child(
                 div()
                     .id("messages")
+                    .test_support()
                     .relative()
                     .flex_1()
                     .size_full()
@@ -1648,8 +1999,42 @@ impl Render for Conversation {
                             cx.notify();
                         }
                     }))
+                    .role(Role::ScrollView)
+                    .on_key_down(
+                        cx.listener(|conversation, event: &KeyDownEvent, window, cx| {
+                            conversation.rows_key_down(event, window, cx)
+                        }),
+                    )
+                    .on_a11y_action(AccessibleAction::ScrollUp, {
+                        let this = self.this.clone();
+                        move |_, window, cx| {
+                            let _ = this.update(cx, |conversation, cx| {
+                                conversation.scroll_page(Heading::Older, window, cx)
+                            });
+                        }
+                    })
+                    .on_a11y_action(AccessibleAction::ScrollDown, {
+                        let this = self.this.clone();
+                        move |_, window, cx| {
+                            let _ = this.update(cx, |conversation, cx| {
+                                conversation.scroll_page(Heading::Newer, window, cx)
+                            });
+                        }
+                    })
+                    // Seen before the list takes it: which way the reader's wheel moved them.
+                    .on_scroll(cx.listener(|conversation, event: &ScrollEvent, _, _| {
+                        let moved = event.delta.pixel_delta(px(20.)).y;
+                        if moved != px(0.) {
+                            conversation.heading = Some(if moved > px(0.) {
+                                Heading::Older
+                            } else {
+                                Heading::Newer
+                            });
+                        }
+                    }))
                     .children(self.no_replies(cx))
                     .child(messages)
+                    .child(Scrollbar::vertical(&self.list))
                     .when(self.offers_jump(), |list| list.child(self.jump_pill(cx))),
             )
             // With no message to draw them under, unsent messages are drawn under the list.
