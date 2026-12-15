@@ -515,13 +515,15 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
   writes it, its bare UUID.
 - **Bots** (`app::bots`), from Your bots in Settings' developer mode, as `BotsDialog.tsx` has them:
   the user's bots, followed in the store; one made, its token shown once with a copy button; a new
-  token, asked twice and reverified; public or private; its picture; its add link
-  (`/bots/{id}/add?permissions=`, `core::bots::add_path`) with the permissions it suggests; offered
-  to someone, the offer withdrawn; and deleted after asking. The offers made to the user sit beneath
-  the button (`bots::offers`), each accepted, which shows the bot's new token once, or declined. The
-  link opens the add screen (`bots::add`, `Destination::BotAdd`) in the conversation's place: the
-  communities where the user may add bots, and the permissions to give, each one the user holds and
-  may grant (`core::bots::giving`). `app/examples/bots.rs` drives it against a deployment.
+  token, asked twice and reverified; public or private; its picture; its profile, in the user's own
+  profile form (`edit_profile::open_bot`); its add link (`/bots/{id}/add?permissions=`,
+  `core::bots::add_path`) with the permissions it suggests; offered to someone, the people picker
+  saying what a transfer does, the offer withdrawn; and deleted after asking. The offers made to the
+  user sit beneath the button (`bots::offers`), each accepted, which shows the bot's new token once,
+  or declined. The link opens the add screen (`bots::add`, `Destination::BotAdd`) in the
+  conversation's place: the communities where the user may add bots, and the permissions to give,
+  each one the user holds and may grant (`core::bots::giving`). `app/examples/bots.rs` drives it
+  against a deployment.
 
 A tab that reads again on a timer (`admin::parts::every`) keeps the timer in its view, which is
 dropped when another tab opens, so only the tab shown reads.
@@ -772,9 +774,9 @@ or every link of a message gone or refused, is marked `Missing::Link`, shown as 
 
 ### Links the system hands the app
 
-The desktop app takes `aspen://app/…` links, the ones invites and sign-in codes are shared as where
-a deployment names no web client, as the Electron app does (`appLinks.ts`): from its command line,
-from macOS's open-URL events, and from later launches. One instance runs at a time
+The desktop app takes `aspen://app/…` links, the ones invites, sign-in codes, and bots' add links
+are shared as where a deployment names no web client, as the Electron app does (`appLinks.ts`): from
+its command line, from macOS's open-URL events, and from later launches. One instance runs at a time
 (`desktop/src/instance.rs`): a launch while one runs hands it its link, or asks it to show its
 window, hidden or not, and come to the front, and quits. They meet at a local socket made for the
 user alone: on Unix in a directory of the app's data directory checked to be the user's and closed
@@ -788,9 +790,11 @@ taken (`core::route::app_link`), and the window is shown and comes to the front 
 `markup::links::aspen_link`, held to it by `spec/markup/aspen_links.json`). Signed out, the
 signed-out screens take a sign-in code and a registration link of the deployment chosen (see Signing
 in); every other link is held until a deployment is signed in to. Then `Home::open_app_link` opens
-it: a channel, DM, invite, or registration link of the home opens its screen; a sign-in code opens
-its screen in a dialog; another deployment's link opens on that deployment's web client; and a link
-naming no route of the app says there is nothing there, with a way home, as `NotFound` does.
+it: a channel, DM, invite, or registration link of the home opens its screen, as does a bot's add
+link (`core::route::app_bot_add_destination`), which this client shares under the scheme where the
+TypeScript client gives a bare path; a sign-in code opens its screen in a dialog; another
+deployment's link opens on that deployment's web client; and a link naming no route of the app says
+there is nothing there, with a way home, as `NotFound` does.
 
 Nothing registers the scheme with the system, which is the installers' to do, and the GPUI apps have
 none yet; until then a link reaches the app only on its command line.

@@ -528,6 +528,7 @@ impl BotsDialog {
         let dialog = cx.entity().downgrade();
         let choosing = Choosing {
             heading: tr::bots::transfer_heading(name),
+            above: Some(tr::bots::transfer_hint()),
             confirm_label: tr::bots::transfer(),
             pending_label: tr::bots::transfer(),
             exclude: std::iter::once(bot).chain(me).collect(),
@@ -836,6 +837,15 @@ impl BotsDialog {
                 h_flex()
                     .gap_2()
                     .flex_wrap()
+                    .child(
+                        Button::new("bot-profile")
+                            .outline()
+                            .small()
+                            .label(tr::profile::edit())
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                crate::edit_profile::open_bot(&view.sync, &view.io, id, window, cx)
+                            })),
+                    )
                     .child(
                         Button::new("bot-picture")
                             .outline()

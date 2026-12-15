@@ -485,6 +485,23 @@ pub fn aspen_link(text: &str, home_hosts: &[String]) -> Option<AspenLink> {
     })
 }
 
+/// The bot's add screen an `aspen://app/bots/{bot}/add` link names, as a link on the home's
+/// address names it ([`self_link`]): `SelfRoute::BotAdd`. This client shares a bot's add link
+/// under the app's scheme where the deployment names no web client, as it shares invites, and
+/// [`aspen_link`] reads only what `parseAspenLink` reads, which has no bots.
+pub fn app_bot_add(text: &str) -> Option<SelfRoute> {
+    let route = js::trim(text)
+        .strip_prefix(APP_LINK_BASE)
+        .filter(|route| route.starts_with('/'))?;
+    let url = Url::parse(NO_ADDRESS).ok()?.join(route).ok()?;
+    let path = route_path(&url);
+    let bot = BOT_ADD.captures(&path)?;
+    Some(SelfRoute::BotAdd {
+        bot: bot[1].to_owned(),
+        permissions: query_value(&url, "permissions"),
+    })
+}
+
 /// The invite text pasted into the join form names (`parseInvite`): its code, and its deployment,
 /// `None` for the one in use. A bare code is the deployment in use's; a link is read whole, and
 /// one that names no deployment belongs to the one whose address it is on, which is the one in

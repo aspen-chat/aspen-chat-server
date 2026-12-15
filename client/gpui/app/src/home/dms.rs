@@ -179,6 +179,7 @@ impl Home {
         let opening = sync.clone();
         let choosing = Choosing {
             heading: tr::dms::new_message(),
+            above: None,
             confirm_label: tr::dms::start(),
             pending_label: tr::dms::starting(),
             exclude: Vec::new(),
@@ -533,6 +534,7 @@ impl Home {
         let adding = sync.clone();
         let choosing = Choosing {
             heading: tr::dms::add_people(),
+            above: None,
             confirm_label: tr::dms::add(),
             pending_label: tr::dms::adding(),
             max: room_for(&sync, recipients.len()),

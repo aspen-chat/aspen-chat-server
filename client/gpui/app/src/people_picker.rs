@@ -1,7 +1,7 @@
 //! A dialog for choosing people the caller shares a community with (`PeoplePicker.tsx`): whom to
-//! start a DM with, or whom to add to a group. Those excluded (a group's people, say) are left
-//! out, and at most `max` may be chosen. Confirming runs `confirm` with the choice; the dialog
-//! closes once that succeeds and says why otherwise.
+//! start a DM with, whom to add to a group, or whom to offer a bot to. Those excluded (a group's
+//! people, say) are left out, and at most `max` may be chosen. Confirming runs `confirm` with the
+//! choice; the dialog closes once that succeeds and says why otherwise.
 
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
@@ -27,6 +27,8 @@ pub type Confirm =
 /// What the dialog says and allows.
 pub struct Choosing {
     pub heading: String,
+    /// A note under the heading, above the people (`PeoplePicker.tsx`'s `above`).
+    pub above: Option<String>,
     pub confirm_label: String,
     pub pending_label: String,
     pub exclude: Vec<UserId>,
@@ -149,6 +151,12 @@ impl Render for PeoplePicker {
         let none = rows.is_empty();
         v_flex()
             .gap_3()
+            .children(self.choosing.above.clone().map(|above| {
+                crate::spoken::said("people-above", above)
+                    .text_sm()
+                    .text_color(tokens.ink_muted)
+                    .test_support()
+            }))
             .child(Input::new(&self.search).aria_label(tr::dms::search()))
             .child(
                 v_flex()
