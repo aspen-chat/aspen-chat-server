@@ -18,6 +18,10 @@ use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
+/// The most links kept while no deployment is signed in to, which bounds what a flood of
+/// launches can queue; past it the oldest is dropped.
+const HELD_LINKS: usize = 8;
+
 /// The window's content: the age gate, opening the saved sign-ins, signing in, then the
 /// deployment signed in to, until its session ends.
 pub struct Root {
@@ -26,6 +30,9 @@ pub struct Root {
     /// Set once the saved sign-ins are open, or the app goes on without them.
     saved: Option<Saved>,
     screen: Screen,
+    /// Links the system handed the app before a deployment was signed in to, opened once one
+    /// is, oldest first.
+    links: Vec<String>,
     /// The age gate's dialog's, which takes the keyboard while it shows.
     gate_focus: FocusHandle,
     /// Redraws in the scheme the system turns to, while the reader follows the system's.
@@ -72,6 +79,7 @@ impl Root {
             profile,
             saved: None,
             screen: Screen::AgeQuestion,
+            links: Vec::new(),
             gate_focus: cx.focus_handle(),
             _appearance: appearance,
         };
@@ -189,6 +197,7 @@ impl Root {
             }
         };
         self.saved = Some(saved);
+        self.open_links(window, cx);
     }
 
     fn signed_out(saved: &Saved, window: &mut Window, cx: &mut Context<Self>) -> Screen {
@@ -204,12 +213,34 @@ impl Root {
                     window,
                     cx,
                 );
+                root.open_links(window, cx);
                 cx.notify();
             },
         );
         Screen::SignedOut {
             signed_out,
             _signed_in: signed_in,
+        }
+    }
+
+    /// Opens `url`, a link the system handed the app (an `aspen://app/…` link opened while it
+    /// runs, or the one it was launched with), and brings the window to the front: at once in
+    /// the deployment signed in to, or once one is.
+    pub fn open_link(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        window.activate_window();
+        if self.links.len() == HELD_LINKS {
+            self.links.remove(0);
+        }
+        self.links.push(url);
+        self.open_links(window, cx);
+    }
+
+    fn open_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Home { home, .. } = &self.screen else {
+            return;
+        };
+        for url in std::mem::take(&mut self.links) {
+            home.update(cx, |home, cx| home.open_app_link(&url, window, cx));
         }
     }
 

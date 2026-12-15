@@ -611,6 +611,24 @@ fn links_into_a_channel_removed_find_it_unavailable_though_no_window_held_it() {
 }
 
 #[test]
+fn a_link_found_after_being_missed_is_no_longer_missing() {
+    let (mut store, _) = store();
+    store.mark_missing(Missing::Link(mid(5)));
+    store.ingest(
+        Included {
+            linked_messages: Some(vec![link(5, "deleted")]),
+            ..Included::default()
+        },
+        None,
+    );
+    assert!(!store.missing(Missing::Link(mid(5))));
+    assert_eq!(
+        store.linked_message(mid(5)).map(|link| link.state),
+        Some(LinkedState::Deleted)
+    );
+}
+
+#[test]
 fn links_warned_messages_and_icons_past_their_cap_go_but_none_shown() {
     let (mut store, _) = store();
     store.subscribe(Topic::Link(mid(0)));

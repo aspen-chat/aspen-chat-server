@@ -186,6 +186,9 @@ ln -s "$PWD/client/gpui/fonts" <gpui>/fonts
     the back key from the native input queue, which an app targeting Android 16 is never sent, so
     back always finished the activity. An app sets `android:enableOnBackInvokedCallback="true"` so
     that Android 13 to 15 send back the same way; the native queue's back key counts only before 13.
+  - `open_url` (`src/browse.rs`) starts an `ACTION_VIEW` intent for the URL, so a link opens in the
+    browser, or a `mailto:` address in the mail app; upstream logs that a Kotlin shell would have
+    to.
   - Its windows give GPUI's accessibility tree to Android (`src/a11y.rs`) through
     `accesskit_android`'s `InjectingAdapter` on the activity's surface view; upstream keeps the
     platform traits' defaults, which give it to nothing.

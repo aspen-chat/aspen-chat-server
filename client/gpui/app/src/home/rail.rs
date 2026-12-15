@@ -17,6 +17,7 @@ use super::{DragGhost, Home, with_menu};
 use crate::avatar::{AvatarSize, avatar};
 use crate::failure::say_failure;
 use crate::icons::Icon;
+use crate::joining::{AddStep, open_add_community};
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::channel_list::{
     PlaceMarks, RailMarks, folder_label, folder_marks, folder_name, place_label,
@@ -40,6 +41,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::skeleton::Skeleton;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, v_flex,
 };
@@ -473,7 +475,45 @@ impl Home {
                     .on_key_down(cx.listener(Self::rail_key_down))
                     .children(drawn),
             )
+            .child(self.add_community_button(cx))
             .into_any_element()
+    }
+
+    /// The rail's way to make or join a community, after the communities.
+    fn add_community_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = cx.tokens();
+        let label: SharedString = tr::add_community().into();
+        let tooltip = label.clone();
+        div()
+            .id("rail-add-community")
+            .test_support()
+            .role(Role::Button)
+            .aria_label(label)
+            .mt_1()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(48.))
+            .rounded_full()
+            .border_1()
+            .border_dashed()
+            .border_color(tokens.line)
+            .text_color(tokens.ink_muted)
+            .cursor_pointer()
+            .hover(|tile| tile.border_color(tokens.accent).text_color(tokens.accent))
+            .focusable()
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .on_click(cx.listener(|home, _: &ClickEvent, window, cx| {
+                open_add_community(&home.sync, &home.navigate, AddStep::Choose, window, cx)
+            }))
+            .on_key_down(cx.listener(|home, event: &KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    open_add_community(&home.sync, &home.navigate, AddStep::Choose, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(KitIcon::new(Icon::Plus).size(px(22.)))
     }
 
     #[allow(clippy::too_many_arguments)]

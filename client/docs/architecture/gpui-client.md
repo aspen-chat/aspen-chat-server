@@ -451,6 +451,126 @@ state.
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
 
+## Links
+
+A link in a message is read by `markup::links` as the TypeScript client's `MessageLink` reads it,
+and pressed, `app::navigate::follow` takes it where it leads:
+
+- **A route of the home** opens here: `core::route` maps it to a `Destination`, which `Home::go`
+  shows, as `selfLinkRoute` and the router do. A channel or DM the store lacks is read first
+  (`Sync::read_channel`), and a read that fails for another reason than its not being there says so
+  with Try again and a way home, as `RouteError` does; a thread opens beside its channel; a message
+  opens its channel around it (`Conversation::show_linked`), its row flashed in the accent's soft
+  tint (held while motion is reduced) until the reader scrolls. A community the caller is not in, a
+  channel they may not see, and a DM not theirs are said in place of the channel, as
+  `CommunityScreen` and `ChannelScreen` say them.
+- **An invite of the home** opens its invite screen, and a registration link its community invite's,
+  or home (see Getting into a community).
+- **What this client has no screen for** (the dashboard, adding a bot, attributions, another
+  deployment, which this client does not sign in to) opens in the system's browser, at the
+  deployment's web client; another deployment's invite opens on that deployment's web client.
+- **Any other page or mail address** opens in the system's browser, checked by
+  `core::safe_url::message_link_url` first.
+
+A link to a route of a deployment the reader uses is drawn as a chip naming what it leads to rather
+than its address, as `SelfLink` draws it (`core::route::link_names`): the names of the community,
+the channel or the DM's people, and whose message, from the outside in between carets, each a word
+for what it is while the store lacks it, led by the domain where the deployment is not the home. A
+DM the store lacks is read for its name. The address is its tooltip. A row is laid out again when a
+record its chips are named by changes (`route::link_topics`). The chip has no menu of its own (Copy
+link, Open original link); right-clicking it opens the message's.
+
+A message that links to others shows each beneath it as `LinkedMessages` does
+(`app/src/conversation/linked.rs`): its author, its time as the way to it, then its text, files, and
+link cards with nothing to act on, or a line saying it was deleted or is not the reader's to see.
+What a link finds comes with the history it was read in; for a message that arrived by event or was
+edited, `Sync::ensure_links` reads the message's links once, and a link that read does not answer,
+or every link of a message gone or refused, is marked `Missing::Link`, shown as unavailable.
+
+### Links the system hands the app
+
+The desktop app takes `aspen://app/…` links, the ones invites and sign-in codes are shared as where
+a deployment names no web client, as the Electron app does (`appLinks.ts`): from its command line,
+from macOS's open-URL events, and from later launches. One instance runs at a time
+(`desktop/src/instance.rs`): a launch while one runs hands it its link, or asks it to come to the
+front, and quits. They meet at a local socket made for the user alone: on Unix in a directory of the
+app's data directory checked to be the user's and closed to others; on Windows a named pipe named
+after the user's SID and session, made as the first of its name and reachable by that SID alone,
+whose server a launch checks runs as the same user before handing it anything. Where the socket is
+not the user's, the launch runs on its own and hands nothing over. Only links that start
+`aspen://app/` and are at most 2048 UTF-16 code units long are taken (`core::route::app_link`), and
+the window comes to the front for each.
+
+`Root::open_link` holds a link until a deployment is signed in to, then `Home::open_app_link` reads
+it as `parseAspenLink` does (`core::route::aspen_link`, over `markup::links::aspen_link`, held to it
+by `spec/markup/aspen_links.json`): a channel, DM, invite, or registration link of the home opens
+its screen; another deployment's opens on that deployment's web client; and a link naming no route
+of the app says there is nothing there, with a way home, as `NotFound` does. A sign-in code opens
+nothing, as this client has no screen to approve one.
+
+Nothing registers the scheme with the system, which is the installers' to do, and the GPUI apps have
+none yet; until then a link reaches the app only on its command line.
+
+`app/examples/links.rs` presses each kind of link headlessly against a deployment, and the way to a
+message linked to, and saves a screen of where each leads and of what each link finds; then hands
+the app links to a channel, an invite, and no page.
+
+## Getting into a community
+
+`app/src/joining/` holds what `features/invites` and `features/communities` do in the TypeScript
+client. Someone in no community sees the empty home (`Home.tsx`): why, a button that makes one, and
+the join form. The rail ends in Add a community, a dialog that makes one or joins one
+(`AddCommunityDialog`); signing in at another server, its third choice there, this client does not
+do. The join form reads what is pasted as `parseInvite` does (`markup::links::pasted_invite`, held
+to it by `spec/markup/pasted_invites.json`): a code or a link of the home opens its invite screen,
+and another deployment's invite opens on that deployment's web client.
+
+The invite screen (`InviteScreen`, `joining::invite`) reads the invite with its community
+(`Sync::lookup_invite`), its end judged by the deployment's clock, and waits for the caller's first
+read of what they hold, since whether they are already in the community is the store's to say. It
+offers to join (`Sync::join_community`, which holds the membership and reads the community whole),
+to open a community the caller is in, or says the invite has expired or is unknown. Joining goes to
+the community's landing channel. A registration link opened signed in reads its community invite
+(`Sync::registration_community_invite`) and goes on to that invite's screen, or home. Making a
+community (`Sync::create_community`) holds it and its maker's membership from the answer, as the
+deployment tells of the membership alone, then reads it whole and opens it.
+
+The deployment drops the stream of someone who joins a community no stream of that server reads, and
+the client resumes, so a join is followed by a moment of reconnecting.
+
+A community's invites (`InviteManager`, `joining::invites`) open from the user-plus button in the
+channels' header, for holders of Create invites or Manage invites, and from Add new…'s people
+choice, as `InviteDialog` and `AddDialog` open them. It makes an invite lasting a week, a day, an
+hour, or for ever, counted on the deployment's clock, with a code of the maker's choosing where they
+hold Manage invites; lists the invites a page at a time, a further page by the cursor the last gave
+(`Sync::load_invites`); and on each offers its link to copy, its QR code, a new end, and revoking to
+its maker and to holders of Manage invites (`core::invite_links`). An invite's end is judged against
+when the list opened, a label rather than a timer. Without Manage invites the deployment lists the
+caller's own alone, so the list is read again when that permission changes. Links are made under the
+deployment's web client as `GET /deployment` names it, naming the deployment with `?at=` where
+`GET /auth/methods` gives it a federation domain (`Sync::invite_links`); where the profile cannot be
+read, under the page in a browser and `aspen://app` in the apps, as `shareUrl` makes them. No link
+or code shows before the deployment has answered.
+
+A QR code (`core::qr`, drawn by `app::qr`) is laid out as `qrDrawing.ts` lays it out
+([QR codes](qr-codes.md)): error correction high, a four-module quiet zone, black on white whatever
+the theme, and the modules under the middle patch left light for Aspen's line mark. The mark is the
+TypeScript client's own file, `client/brand/aspen-mark-line.svg`, which both read. The modules are
+painted as quads, each a whole number of the screen's pixels across, and the mark is drawn over them
+as an image. Download saves the code as the same SVG document `qrSvgDocument` writes, or as a
+1024-pixel PNG rendered from it with resvg, through the system's save dialog (a download in a
+browser). `core::qr`'s tests read codes of every size the app makes back with rqrr, the patch empty
+and the mark left out, and `app::qr`'s read a saved PNG back with the mark drawn.
+
+Dual invites (an invite that also makes an account), a registration invite's code, and scanning a
+code with a phone's camera are not built.
+
+`app/examples/joining.rs` drives the empty home, joining with a pasted code, making a community from
+the rail, an invite expired, revoked, and of a community the reader is in, and a community's
+invites: a member's own alone, and its owner's, making one with a code and an end, reading its QR
+code back from the screen, copying its link, changing its end, and revoking it, checking what the
+deployment holds after each.
+
 ## Polls and system notices
 
 - **A poll** is drawn in its message by `app::polls::card`, an entity kept while its row is drawn

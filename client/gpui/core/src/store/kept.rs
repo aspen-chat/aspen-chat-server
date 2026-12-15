@@ -30,6 +30,7 @@ impl RecordStore {
     pub(super) fn put_links(&mut self, links: Vec<LinkedMessage>) {
         for link in links {
             let id = link.id;
+            self.missing.shift_remove(&Missing::Link(id));
             self.links.insert(id, link);
             self.touch(Topic::Link(id));
         }

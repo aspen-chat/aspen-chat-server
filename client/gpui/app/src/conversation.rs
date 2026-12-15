@@ -4,6 +4,7 @@
 //! shows the thread's summary under it, and asks the view holding the conversation to open the
 //! thread ([`OpenThread`]) when it or the message's Reply in thread is pressed.
 
+mod linked;
 mod unsent;
 
 use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
@@ -17,6 +18,7 @@ use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
 use crate::message_text::{self, MessageText};
+use crate::navigate::{self, Navigate};
 use crate::reactions::Chips;
 use crate::replies::{self, OnJump};
 use crate::theme::ActiveTokens as _;
@@ -29,7 +31,7 @@ use aspen_client_core::media::Picture;
 use aspen_client_core::message_actions::{MessageActions, Reader};
 use aspen_client_core::new_messages::{LineAt, NewMessagesLine, Reading, line_at};
 use aspen_client_core::paging::{self, Ends, Heading, Place};
-use aspen_client_core::safe_url::message_link_url;
+use aspen_client_core::route;
 use aspen_client_core::store::{Missing, RecordStore, Topic};
 use aspen_client_core::sync::UploadKey;
 use aspen_client_core::sync::{Edited, Reply, ShownSet, Sync, Watched};
@@ -55,6 +57,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::Duration;
 
 /// How far past the visible rows the list lays messages out, so a scroll shows them at once.
 const OVERDRAW: Pixels = px(800.);
@@ -71,6 +74,8 @@ struct ListMetrics {
     text: TextMetrics,
     /// The width a message's body is drawn in, which its pictures and cards fit within.
     body: f32,
+    /// The width a message linked to draws its pictures and cards within (`linked::column`).
+    embedded: f32,
     /// From the list's top to the window's foot, past the message box, so a draft growing
     /// taller regroups nothing.
     height: f32,
@@ -125,6 +130,11 @@ pub struct Conversation {
     seen_soon: bool,
     /// The deployment's addresses, which tell its own links from others'.
     hosts: KnownHosts,
+    /// Opens a link to the app where it leads.
+    navigate: Navigate,
+    /// The message a link or a jump led to, flashed as it comes into view and held out until
+    /// the reader scrolls (`highlightId` in `MessageList.tsx`).
+    linked: Option<MessageId>,
     /// Each message's text as read, with the content it was read from; kept for the messages
     /// in the window.
     documents: RefCell<HashMap<MessageId, (String, Rc<Document>)>>,
@@ -170,15 +180,33 @@ pub struct Conversation {
 }
 
 impl Conversation {
+    /// A channel's or a DM's messages, at the newest or, for a link to one, around `linked`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        navigate: Navigate,
         channel: ChannelId,
+        linked: Option<MessageId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(sync, io, drafts, channel, ListAlignment::Bottom, window, cx)
+        let mut conversation = Self::build(
+            sync,
+            io,
+            drafts,
+            navigate,
+            channel,
+            ListAlignment::Bottom,
+            window,
+            cx,
+        );
+        match linked {
+            Some(message) => conversation.show_linked(message, cx),
+            None => conversation.load_latest(cx),
+        }
+        conversation
     }
 
     /// A thread's replies, read down from the top, with the box that replies there.
@@ -186,17 +214,31 @@ impl Conversation {
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        navigate: Navigate,
         thread: ChannelId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(sync, io, drafts, thread, ListAlignment::Top, window, cx)
+        let mut conversation = Self::build(
+            sync,
+            io,
+            drafts,
+            navigate,
+            thread,
+            ListAlignment::Top,
+            window,
+            cx,
+        );
+        conversation.load_latest(cx);
+        conversation
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build(
         sync: Sync,
         io: Io,
         drafts: Drafts,
+        navigate: Navigate,
         channel: ChannelId,
         alignment: ListAlignment,
         window: &mut Window,
@@ -246,8 +288,10 @@ impl Conversation {
             foreign: Vec::new(),
         };
         let weak = cx.entity().downgrade();
-        let on_click: OnClick = Rc::new(move |clicked, _, cx| {
-            let _ = weak.update(cx, |conversation, cx| conversation.clicked(clicked, cx));
+        let on_click: OnClick = Rc::new(move |clicked, window, cx| {
+            let _ = weak.update(cx, |conversation, cx| {
+                conversation.clicked(clicked, window, cx)
+            });
         });
         let weak = cx.entity().downgrade();
         let on_chosen: OnChosen = Rc::new(move |message, chosen, window, cx| {
@@ -287,6 +331,8 @@ impl Conversation {
             line_after: None,
             seen_soon: false,
             hosts,
+            navigate,
+            linked: None,
             documents: RefCell::default(),
             revealed: HashSet::new(),
             on_click,
@@ -315,7 +361,6 @@ impl Conversation {
         conversation.follow_line();
         conversation.settle_shown();
         conversation.refresh(cx);
-        conversation.load_latest(cx);
         conversation
     }
 
@@ -344,7 +389,7 @@ impl Conversation {
                 self.list.remeasure_items(at..at + 1);
                 regroup = true;
             }
-            // A reply's line shows what it answers.
+            // A reply's line, an echo, and what a link finds show the message they name.
             if let Topic::Message(id) | Topic::Link(id) = topic {
                 for at in self.showing(*id) {
                     self.list.remeasure_items(at..at + 1);
@@ -384,19 +429,27 @@ impl Conversation {
                     }
                 }
             }
-            // An attachment's record arrived, or was found gone, for the messages naming it.
+            // An attachment's record arrived, or was found gone, for the messages naming it, and
+            // those linking to one that does.
             if let Topic::Attachment(attachment) = topic {
                 let store = self.sync.store();
+                let names = |message: &Message| message.attachments.contains(attachment);
                 for (at, id) in self.ids.iter().enumerate() {
-                    if store
-                        .message(*id)
-                        .is_some_and(|message| message.attachments.contains(attachment))
-                    {
+                    if store.message(*id).is_some_and(|message| {
+                        names(message)
+                            || message
+                                .linked_messages
+                                .iter()
+                                .any(|linked| store.message(*linked).is_some_and(names))
+                    }) {
                         self.list.remeasure_items(at..at + 1);
                         regroup = true;
                     }
                 }
             }
+        }
+        for at in self.naming(topics) {
+            self.list.remeasure_items(at..at + 1);
         }
         if regroup {
             self.regroup();
@@ -461,7 +514,20 @@ impl Conversation {
         }
         self.ids = ids;
         self.settle_shown();
-        let held: HashSet<&MessageId> = self.ids.iter().collect();
+        // What the rows draw: their messages, and those the messages link to.
+        let held: HashSet<MessageId> = {
+            let store = self.sync.store();
+            self.ids
+                .iter()
+                .flat_map(|id| {
+                    let linked = store
+                        .message(*id)
+                        .map(|message| message.linked_messages.clone())
+                        .unwrap_or_default();
+                    std::iter::once(*id).chain(linked)
+                })
+                .collect()
+        };
         self.documents.get_mut().retain(|id, _| held.contains(id));
         self.revealed.retain(|key| held.contains(&key.message));
         self.revealed_files.retain(|id, _| held.contains(id));
@@ -480,22 +546,27 @@ impl Conversation {
         cx.notify();
     }
 
-    fn clicked(&mut self, clicked: Clicked, cx: &mut Context<Self>) {
+    fn clicked(&mut self, clicked: Clicked, window: &mut Window, cx: &mut Context<Self>) {
         match clicked {
             Clicked::Reveal(key) => {
                 self.revealed.insert(key);
                 cx.notify();
             }
-            // Only what is safe to hand the system: a web page or an address to write to.
-            Clicked::Open(LinkTarget::External(url)) => match message_link_url(&url) {
-                Some(url) => cx.open_url(&url),
-                None => log::info!("not opening a link that is not a web page or an address"),
-            },
-            Clicked::Open(target @ (LinkTarget::SelfLink(_) | LinkTarget::Invite { .. })) => {
-                log::info!("opening {target:?} in the app is not done yet");
+            Clicked::Open { target, href } => {
+                let home = self.hosts.home.first().cloned().unwrap_or_default();
+                let navigate = self.navigate.clone();
+                // The view holding this one may replace it, which it cannot while this is
+                // borrowed.
+                window.defer(cx, move |window, cx| {
+                    navigate::follow(target, &href, &home, &navigate, window, cx)
+                });
             }
-            Clicked::Open(LinkTarget::Text) => {}
         }
+    }
+
+    /// Brings `message`, which a link to it names, into view and flashes it.
+    pub fn show_linked(&mut self, message: MessageId, cx: &mut Context<Self>) {
+        self.jump_to(message, cx);
     }
 
     fn chosen(
@@ -626,10 +697,11 @@ impl Conversation {
 
     /// Brings `message` of this conversation into view, reading the history around it when the
     /// window lacks it, and holds it in the middle of the view (or its beginning at the top,
-    /// when it is taller) whatever loads around or inside it, until the reader scrolls. The one
+    /// when it is taller) whatever loads around or inside it, until the reader scrolls, and flashes it. The one
     /// way a conversation is opened at a message: a reply's line, a link, a jump from elsewhere.
     /// A read around it replaces any read of the latest still on its way.
     pub fn jump_to(&mut self, message: MessageId, cx: &mut Context<Self>) {
+        self.linked = Some(message);
         if let Some(at) = self.ids.iter().position(|id| *id == message) {
             self.list.scroll_to_center_item(at);
             cx.notify();
@@ -661,9 +733,8 @@ impl Conversation {
         }));
     }
 
-    /// The rows of the replies to `message`.
-    /// The rows that draw something of `message` besides its own: the replies quoting it, and
-    /// its echo, drawn from it.
+    /// The rows that draw something of `message` besides its own: the replies quoting it, its
+    /// echo, drawn from it, and the messages linking to it.
     fn showing(&self, message: MessageId) -> Vec<usize> {
         let store = self.sync.store();
         self.ids
@@ -671,7 +742,51 @@ impl Conversation {
             .enumerate()
             .filter(|(_, id)| {
                 store.message(**id).is_some_and(|row| {
-                    row.reply_to == Some(message) || row.echo_of == Some(message)
+                    row.reply_to == Some(message)
+                        || row.echo_of == Some(message)
+                        || linked::links_to(row, message)
+                })
+            })
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    /// The rows with a link whose chip is named by a record of `topics` (`route::link_topics`),
+    /// which a rename or an arrival lays out anew.
+    fn naming(&self, topics: &[Topic]) -> Vec<usize> {
+        // Every kind of topic `link_topics` answers, so that a change of none of them, which
+        // most are, reads no row's links.
+        let names_by = |topic: &Topic| {
+            matches!(
+                topic,
+                Topic::Community(_)
+                    | Topic::Channel(_)
+                    | Topic::Message(_)
+                    | Topic::Link(_)
+                    | Topic::User(_)
+            )
+        };
+        if !topics.iter().any(names_by) {
+            return Vec::new();
+        }
+        let store = self.sync.store();
+        self.ids
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| {
+                let Some(message) = store.message(**id) else {
+                    return false;
+                };
+                let document = self.document(message);
+                document.hrefs().into_iter().any(|href| {
+                    match aspen_client_markup::link_target(href, &self.hosts) {
+                        LinkTarget::SelfLink(target) => route::link_topics(&target)
+                            .iter()
+                            .any(|topic| topics.contains(topic)),
+                        LinkTarget::Invite { .. } | LinkTarget::External(_) | LinkTarget::Text => {
+                            false
+                        }
+                    }
                 })
             })
             .map(|(at, _)| at)
@@ -684,11 +799,15 @@ impl Conversation {
         }
     }
 
-    /// Lays out again the rows that were waiting on the file at `url`; any row may draw it, an
-    /// emoji's picture among them, so the list is drawn again whatever waited.
+    /// Lays out again the rows that were waiting on the file at `url`, as their own or a linked
+    /// message's; any row may draw it, an emoji's picture among them, so the list is drawn again
+    /// whatever waited.
     fn arrived(&mut self, url: &str, cx: &mut Context<Self>) {
         for message in self.waits.arrived(url) {
             self.remeasure(message);
+            for at in self.showing(message) {
+                self.list.remeasure_items(at..at + 1);
+            }
         }
         cx.notify();
     }
@@ -1012,16 +1131,17 @@ impl Conversation {
         // The `text_sm` messages are set in, at the reader's size and spacing; an average
         // character of the sans faces is about half the text's size.
         let font = f32::from(self.text.sized(message_text::BODY).to_pixels(rem));
+        let body =
+            (width - f32::from(BESIDE_COLUMN.to_pixels(rem)) - f32::from(ROW_END.to_pixels(rem)))
+                .max(1.);
         let metrics = ListMetrics {
             text: TextMetrics {
                 column: (width - f32::from(BESIDE_COLUMN.to_pixels(rem))).max(1.),
                 line_height: f32::from(self.text.line_height(message_text::BODY).to_pixels(rem)),
                 char_width: font / 2.,
             },
-            body: (width
-                - f32::from(BESIDE_COLUMN.to_pixels(rem))
-                - f32::from(ROW_END.to_pixels(rem)))
-            .max(1.),
+            body,
+            embedded: linked::column(body, rem),
             height: f32::from(window.viewport_size().height - bounds.origin.y),
         };
         if self.metrics != Some(metrics) {
@@ -1305,6 +1425,9 @@ impl Conversation {
                 if let Some(reply) = message.echo_of {
                     topics.push(Topic::Message(reply));
                 }
+                for linked in &message.linked_messages {
+                    topics.extend([Topic::Message(*linked), Topic::Link(*linked)]);
+                }
             }
             topics
         };
@@ -1578,6 +1701,9 @@ impl Conversation {
             .when(!cards.is_empty(), |body| {
                 body.child(v_flex().mt_1().gap_1().children(cards))
             })
+            .when(editing.is_none(), |body| {
+                body.children(self.linked_messages(message, &store, cx))
+            })
             .children(
                 Chips {
                     message: id,
@@ -1631,6 +1757,7 @@ impl Conversation {
             .relative()
             .w_full()
             .on_hover(self.on_pointer(Under::Row, id))
+            .when(self.linked == Some(id), |row| row.child(flash(id, cx)))
             .child(contents)
             .when(shows_actions, |row| {
                 let on_menu = move |open: &bool, _: &mut Window, cx: &mut App| {
@@ -1981,6 +2108,27 @@ struct Editing {
 }
 
 /// The accent line under the last message read, with "New Messages" at its centre.
+/// How long a linked message's flash fades over (`--motion-highlight`).
+const FLASH: Duration = Duration::from_millis(1600);
+
+/// Behind the row of the message a link led to, the accent's soft tint, fading as `motion-flash`
+/// fades it, or held while motion is reduced, as the TypeScript client holds it.
+fn flash(message: MessageId, cx: &App) -> AnyElement {
+    let tint = cx.tokens().accent_soft;
+    let ground = div().absolute().inset_0().bg(tint);
+    if cx.reduce_motion() {
+        return ground.into_any_element();
+    }
+    ground
+        .with_animation(
+            SharedString::from(format!("flash-{message}")),
+            // `--motion-ease-in` starts slowly and ends at speed, as a square does.
+            Animation::new(FLASH).with_easing(quadratic),
+            move |ground, delta| ground.bg(tint.opacity(1. - delta)),
+        )
+        .into_any_element()
+}
+
 fn new_messages_line(cx: &App) -> impl IntoElement {
     let accent = cx.theme().primary;
     let rule = || div().h(px(1.)).flex_1().bg(accent);
@@ -2112,7 +2260,11 @@ impl Render for Conversation {
                         }
                     })
                     // Seen before the list takes it: which way the reader's wheel moved them.
-                    .on_scroll(cx.listener(|conversation, event: &ScrollEvent, _, _| {
+                    .on_scroll(cx.listener(|conversation, event: &ScrollEvent, _, cx| {
+                        // The reader's own scroll moves on from a linked message.
+                        if conversation.linked.take().is_some() {
+                            cx.notify();
+                        }
                         let moved = event.delta.pixel_delta(px(20.)).y;
                         if moved != px(0.) {
                             conversation.heading = Some(if moved > px(0.) {
@@ -2187,7 +2339,7 @@ fn drop_veil(cx: &App) -> impl IntoElement {
 
 /// The home deployment's address as a link names it: host and port, the port left out where it
 /// is the scheme's own, in lower case (`KnownHosts`).
-fn home_host(base_url: &str) -> Option<String> {
+pub(crate) fn home_host(base_url: &str) -> Option<String> {
     let url = url::Url::parse(base_url).ok()?;
     let host = url.host_str()?.to_lowercase();
     Some(match url.port() {

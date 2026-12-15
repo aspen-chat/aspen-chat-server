@@ -1,0 +1,311 @@
+{
+  "description": "What a scanned QR code, or a link handed to the app, leads to, as the TypeScript client's parseAspenLink (client/packages/app/src/features/qr/aspenLinks.ts) reads it, which the GPUI client's aspen_client_core::route::aspen_link reads alike: a sign-in code, a registration invite, a community invite, or a channel or DM, the route read as the link's whole path. hosts.home: the addresses of the deployment in use. input: the link. link: what it leads to, in parseAspenLink's shape, a domain of null for the deployment in use; or null for no link to the app.",
+  "hosts": {
+    "home": ["chat.example.org"]
+  },
+  "vectors": [
+    {
+      "name": "a sign-in code under the home",
+      "input": "https://chat.example.org/device-link?server=https%3A%2F%2Fapi.example.org#AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde",
+      "link": {
+        "kind": "deviceLink",
+        "server": "https://api.example.org",
+        "id": "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde"
+      }
+    },
+    {
+      "name": "a sign-in code as an app link",
+      "input": "aspen://app/device-link?server=https%3A%2F%2Fapi.example.org#AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde",
+      "link": {
+        "kind": "deviceLink",
+        "server": "https://api.example.org",
+        "id": "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde"
+      }
+    },
+    {
+      "name": "a sign-in code on a desktop app's page",
+      "input": "file:///opt/aspen/index.html#/device-link?server=https%3A%2F%2Fapi.example.org#AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde",
+      "link": {
+        "kind": "deviceLink",
+        "server": "https://api.example.org",
+        "id": "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde"
+      }
+    },
+    {
+      "name": "a sign-in code on a hash-routed page, its id in the query",
+      "input": "https://localhost/#/device-link?server=https%3A%2F%2Fapi.example.org&link=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde",
+      "link": {
+        "kind": "deviceLink",
+        "server": "https://api.example.org",
+        "id": "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde"
+      }
+    },
+    {
+      "name": "a sign-in code without a server",
+      "input": "https://chat.example.org/device-link#AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde",
+      "link": null
+    },
+    {
+      "name": "a sign-in code with a short id",
+      "input": "https://chat.example.org/device-link?server=x.org#short",
+      "link": null
+    },
+    {
+      "name": "a sign-in code at a server of another scheme",
+      "input": "https://chat.example.org/device-link?server=ftp%3A%2F%2Fx.org#AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde",
+      "link": null
+    },
+    {
+      "name": "a registration invite under the home",
+      "input": "https://chat.example.org/register?invite=Abc123",
+      "link": {
+        "kind": "registration",
+        "code": "Abc123",
+        "domain": null
+      }
+    },
+    {
+      "name": "a registration invite as an app link",
+      "input": "aspen://app/register?invite=Abc123",
+      "link": {
+        "kind": "registration",
+        "code": "Abc123",
+        "domain": null
+      }
+    },
+    {
+      "name": "a registration invite on a desktop app's page",
+      "input": "file:///opt/aspen/index.html#/register?invite=Abc123",
+      "link": {
+        "kind": "registration",
+        "code": "Abc123",
+        "domain": null
+      }
+    },
+    {
+      "name": "an app link to an invite naming its deployment",
+      "input": "aspen://app/invite/abc123?at=b.example",
+      "link": {
+        "kind": "invite",
+        "invite": {
+          "code": "abc123",
+          "domain": "b.example"
+        }
+      }
+    },
+    {
+      "name": "an invite under the home",
+      "input": "https://chat.example.org/invite/abc123",
+      "link": {
+        "kind": "invite",
+        "invite": {
+          "code": "abc123",
+          "domain": null
+        }
+      }
+    },
+    {
+      "name": "a channel under the home",
+      "input": "https://chat.example.org/communities/01a1092e-b636-735b-8ae8-356fceb84f99/channels/01a1092e-b683-700d-8d11-d5cad1e2e76b",
+      "link": {
+        "kind": "channel",
+        "domain": null,
+        "community": "01a1092e-b636-735b-8ae8-356fceb84f99",
+        "channel": "01a1092e-b683-700d-8d11-d5cad1e2e76b"
+      }
+    },
+    {
+      "name": "a channel as an app link",
+      "input": "aspen://app/communities/01a1092e-b636-735b-8ae8-356fceb84f99/channels/01a1092e-b683-700d-8d11-d5cad1e2e76b",
+      "link": {
+        "kind": "channel",
+        "domain": null,
+        "community": "01a1092e-b636-735b-8ae8-356fceb84f99",
+        "channel": "01a1092e-b683-700d-8d11-d5cad1e2e76b"
+      }
+    },
+    {
+      "name": "a DM as an app link",
+      "input": "aspen://app/dms/01a1092e-b683-700d-8d11-d5cad1e2e76b",
+      "link": {
+        "kind": "dm",
+        "domain": null,
+        "channel": "01a1092e-b683-700d-8d11-d5cad1e2e76b"
+      }
+    },
+    {
+      "name": "a DM whose id is none",
+      "input": "aspen://app/dms/not-an-id",
+      "link": null
+    },
+    {
+      "name": "a registration invite on another deployment's address",
+      "input": "https://b.example/register?invite=Abc123",
+      "link": {
+        "kind": "registration",
+        "code": "Abc123",
+        "domain": "b.example"
+      }
+    },
+    {
+      "name": "an invite on another deployment's address",
+      "input": "https://b.example/invite/abc123",
+      "link": {
+        "kind": "invite",
+        "invite": {
+          "code": "abc123",
+          "domain": "b.example"
+        }
+      }
+    },
+    {
+      "name": "a channel on another deployment's address, with a port, in capitals",
+      "input": "https://B.example:8443/communities/01a1092e-b636-735b-8ae8-356fceb84f99/channels/01a1092e-b683-700d-8d11-d5cad1e2e76b",
+      "link": {
+        "kind": "channel",
+        "domain": "b.example:8443",
+        "community": "01a1092e-b636-735b-8ae8-356fceb84f99",
+        "channel": "01a1092e-b683-700d-8d11-d5cad1e2e76b"
+      }
+    },
+    {
+      "name": "a channel under /at/ on the home",
+      "input": "https://chat.example.org/at/c.example/communities/01a1092e-b636-735b-8ae8-356fceb84f99/channels/01a1092e-b683-700d-8d11-d5cad1e2e76b",
+      "link": {
+        "kind": "channel",
+        "domain": "c.example",
+        "community": "01a1092e-b636-735b-8ae8-356fceb84f99",
+        "channel": "01a1092e-b683-700d-8d11-d5cad1e2e76b"
+      }
+    },
+    {
+      "name": "a channel under /at/ on another deployment",
+      "input": "https://b.example/at/c.example/communities/01a1092e-b636-735b-8ae8-356fceb84f99/channels/01a1092e-b683-700d-8d11-d5cad1e2e76b",
+      "link": {
+        "kind": "channel",
+        "domain": "c.example",
+        "community": "01a1092e-b636-735b-8ae8-356fceb84f99",
+        "channel": "01a1092e-b683-700d-8d11-d5cad1e2e76b"
+      }
+    },
+    {
+      "name": "a channel under /at/ on an app link",
+      "input": "aspen://app/at/c.example/communities/01a1092e-b636-735b-8ae8-356fceb84f99/channels/01a1092e-b683-700d-8d11-d5cad1e2e76b",
+      "link": {
+        "kind": "channel",
+        "domain": "c.example",
+        "community": "01a1092e-b636-735b-8ae8-356fceb84f99",
+        "channel": "01a1092e-b683-700d-8d11-d5cad1e2e76b"
+      }
+    },
+    {
+      "name": "a DM under /at/ with an encoded port",
+      "input": "aspen://app/at/c.example%3A8443/dms/01a1092e-b683-700d-8d11-d5cad1e2e76b",
+      "link": {
+        "kind": "dm",
+        "domain": "c.example:8443",
+        "channel": "01a1092e-b683-700d-8d11-d5cad1e2e76b"
+      }
+    },
+    {
+      "name": "a registration invite under /at/, where no account is made",
+      "input": "https://chat.example.org/at/c.example/register?invite=Abc",
+      "link": null
+    },
+    {
+      "name": "more of a path before a registration route",
+      "input": "https://shop.example/promo/register?invite=SALE",
+      "link": null
+    },
+    {
+      "name": "more of a path after a registration route",
+      "input": "https://chat.example.org/register/now?invite=Abc123",
+      "link": null
+    },
+    {
+      "name": "more of a path before a channel",
+      "input": "https://chat.example.org/x/communities/01a1092e-b636-735b-8ae8-356fceb84f99/channels/01a1092e-b683-700d-8d11-d5cad1e2e76b",
+      "link": null
+    },
+    {
+      "name": "more of a path after a channel",
+      "input": "https://chat.example.org/communities/01a1092e-b636-735b-8ae8-356fceb84f99/channels/01a1092e-b683-700d-8d11-d5cad1e2e76b/extra",
+      "link": null
+    },
+    {
+      "name": "more of a path before a DM",
+      "input": "https://chat.example.org/x/dms/01a1092e-b683-700d-8d11-d5cad1e2e76b",
+      "link": null
+    },
+    {
+      "name": "more of a path before a sign-in code",
+      "input": "https://chat.example.org/x/device-link?server=https%3A%2F%2Fapi.example.org#AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde",
+      "link": null
+    },
+    {
+      "name": "a registration route in a query",
+      "input": "https://chat.example.org/search?q=/register?invite=Abc123",
+      "link": null
+    },
+    {
+      "name": "a channel in a query",
+      "input": "https://chat.example.org/search?next=/communities/01a1092e-b636-735b-8ae8-356fceb84f99/channels/01a1092e-b683-700d-8d11-d5cad1e2e76b",
+      "link": null
+    },
+    {
+      "name": "a channel in a fragment that is not a page's route",
+      "input": "https://chat.example.org/docs#/communities/01a1092e-b636-735b-8ae8-356fceb84f99/channels/01a1092e-b683-700d-8d11-d5cad1e2e76b",
+      "link": null
+    },
+    {
+      "name": "a registration route in a fragment that is not a page's route",
+      "input": "https://chat.example.org/docs#/register?invite=Abc123",
+      "link": null
+    },
+    {
+      "name": "a channel in prose",
+      "input": "open https://chat.example.org/communities/01a1092e-b636-735b-8ae8-356fceb84f99/channels/01a1092e-b683-700d-8d11-d5cad1e2e76b",
+      "link": null
+    },
+    {
+      "name": "a registration link followed by prose",
+      "input": "https://chat.example.org/register?invite=Abc123 to sign up",
+      "link": null
+    },
+    {
+      "name": "a route with no address",
+      "input": "/register?invite=Abc123",
+      "link": null
+    },
+    {
+      "name": "another scheme",
+      "input": "ftp://chat.example.org/register?invite=Abc123",
+      "link": null
+    },
+    {
+      "name": "a bare code",
+      "input": "abc123",
+      "link": null
+    },
+    {
+      "name": "a deployment's front page",
+      "input": "https://example.org/",
+      "link": null
+    },
+    {
+      "name": "another app's link",
+      "input": "otpauth://totp/Aspen:kate?secret=X",
+      "link": null
+    },
+    {
+      "name": "a channel whose query holds another route",
+      "input": "https://chat.example.org/communities/01a1092e-b636-735b-8ae8-356fceb84f99/channels/01a1092e-b683-700d-8d11-d5cad1e2e76b?from=/register?invite=Abc",
+      "link": {
+        "kind": "channel",
+        "domain": null,
+        "community": "01a1092e-b636-735b-8ae8-356fceb84f99",
+        "channel": "01a1092e-b683-700d-8d11-d5cad1e2e76b"
+      }
+    }
+  ]
+}

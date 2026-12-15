@@ -10,7 +10,7 @@ use crate::testing::{
     Connection, Script, Scripted, ScriptedTransport, Solved, TestRuntime, json, path, problem,
     record, record_json,
 };
-use aspen_client_api::HeldMessageId;
+use aspen_client_api::{HeldMessageId, Included};
 use aspen_wire::event_stream::ClientMessage;
 use aspen_wire::message_enum::Community;
 use aspen_wire::message_enum::server_event::CommunityEvent;
@@ -1574,6 +1574,96 @@ fn a_file_or_icon_gone_is_marked_missing_and_a_failure_is_asked_again() {
     }
 }
 
+const LINKED: [&str; 2] = [
+    "01900000-0000-7000-8000-0000000000a1",
+    "01900000-0000-7000-8000-0000000000a2",
+];
+
+/// Holds `MESSAGE`, linking to both of `LINKED`, as a message that arrived by event is held.
+fn hold_linking(h: &Harness) {
+    let mut linking = message_record(MESSAGE, "2027-01-15T07:00:00Z");
+    linking["linkedMessages"] = json!(LINKED);
+    h.sync.write(|store| {
+        store.ingest(
+            Included {
+                messages: Some(vec![serde_json::from_value(linking).unwrap()]),
+                ..Included::default()
+            },
+            None,
+        )
+    });
+}
+
+fn linked_id(n: usize) -> MessageId {
+    serde_json::from_value(json!(LINKED[n])).unwrap()
+}
+
+#[test]
+fn a_messages_links_are_read_once_and_what_the_read_leaves_out_is_missing() {
+    let mut h = live(
+        |request| {
+            (path(request) == message_path()).then(|| {
+                json(
+                    200,
+                    json!({
+                        "data": message_record(MESSAGE, "2027-01-15T07:00:00Z"),
+                        "included": { "linkedMessages": [
+                            { "community": COMMUNITY, "id": LINKED[0], "state": "deleted" },
+                        ] },
+                    }),
+                )
+            })
+        },
+        vec![],
+    );
+    hold_linking(&h);
+    h.sync.ensure_links(message_id());
+    h.sync.ensure_links(message_id());
+    h.run();
+    {
+        let store = h.sync.store();
+        assert_eq!(
+            store.linked_message(linked_id(0)).map(|link| link.state),
+            Some(aspen_client_api::LinkedState::Deleted)
+        );
+        assert!(store.missing(Missing::Link(linked_id(1))));
+    }
+    h.sync.ensure_links(message_id());
+    h.run();
+    assert_eq!(h.asked(&message_path()), 1);
+}
+
+#[test]
+fn the_links_of_a_message_gone_are_missing_and_a_failure_is_asked_again() {
+    for (status, code, missing) in [
+        (404, "notFound", true),
+        (403, "forbidden", true),
+        (500, "internal", false),
+    ] {
+        let mut h = live(
+            move |request| (path(request) == message_path()).then(|| problem(status, code)),
+            vec![],
+        );
+        hold_linking(&h);
+        h.sync.ensure_links(message_id());
+        h.run();
+        for n in 0..LINKED.len() {
+            assert_eq!(
+                h.sync.store().missing(Missing::Link(linked_id(n))),
+                missing,
+                "{code}"
+            );
+        }
+        h.sync.ensure_links(message_id());
+        h.run();
+        assert_eq!(
+            h.asked(&message_path()),
+            if missing { 1 } else { 2 },
+            "{code}"
+        );
+    }
+}
+
 /// The deployment's answer to a read or a write of the account's preferences, holding `values`
 /// as written at `updated_at`.
 fn preferences(values: Value, updated_at: &str) -> Response {
@@ -2222,6 +2312,35 @@ fn a_shown_set_follows_what_its_view_draws_and_lets_go_when_dropped() {
     drop(elsewhere);
 }
 
+#[test]
+fn a_channel_read_says_it_is_there_or_gone_and_a_failure_says_nothing_of_it() {
+    const HERE: &str = "aaaaaaaa-aaaa-7aaa-8aaa-0000000000a1";
+    const REFUSED: &str = "aaaaaaaa-aaaa-7aaa-8aaa-0000000000a2";
+    const FAILING: &str = "aaaaaaaa-aaaa-7aaa-8aaa-0000000000a3";
+    let mut h = live(
+        |request| match path(request).strip_prefix("/api/v1/channels/") {
+            Some(HERE) => Some(json(
+                200,
+                record_json("channel", json!({ "id": HERE, "community": COMMUNITY })),
+            )),
+            Some(REFUSED) => Some(problem(403, "forbidden")),
+            Some(FAILING) => Some(problem(500, "internalError")),
+            _ => None,
+        },
+        vec![],
+    );
+    let id = |written: &str| -> ChannelId { serde_json::from_value(json!(written)).unwrap() };
+    h.pool.run_until(h.sync.read_channel(id(HERE))).unwrap();
+    assert!(h.sync.store().channel(id(HERE)).is_some());
+    h.pool.run_until(h.sync.read_channel(id(REFUSED))).unwrap();
+    assert!(h.sync.store().missing(Missing::Channel(id(REFUSED))));
+    assert!(h.pool.run_until(h.sync.read_channel(id(FAILING))).is_err());
+    let store = h.sync.store();
+    assert!(store.channel(id(FAILING)).is_none());
+    assert!(!store.missing(Missing::Channel(id(FAILING))));
+}
+
+mod joining;
 mod uploads;
 
 /// A deployment where the caller has two DMs, listed a page each, whose read states it counts

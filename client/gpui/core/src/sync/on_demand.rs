@@ -1,5 +1,5 @@
 //! Records read one at a time, when a view needs one the store lacks: the message a reply
-//! answers, outside the window read with it, a file's record, an icon's.
+//! answers, outside the window read with it, what links find, a file's record, an icon's.
 
 use super::Sync;
 use super::reads::ingest_message_read;
@@ -65,6 +65,74 @@ impl Sync {
 }
 
 impl Sync {
+    /// Reads what the links in `message` find when the store lacks it, once at a time: for a
+    /// message that arrived by event or was edited, whose links no read has brought
+    /// (`AspenSync.loadLinks`). A link the read does not answer, or every link of a message gone
+    /// or not the caller's to read, is marked missing, which a view shows as unavailable; any
+    /// other failure passes, and the next view that needs the links asks again.
+    pub fn ensure_links(&self, message: MessageId) {
+        let wanted: Vec<MessageId> = {
+            let store = self.store();
+            let Some(linking) = store.message(message) else {
+                return;
+            };
+            linking
+                .linked_messages
+                .iter()
+                .copied()
+                .filter(|id| {
+                    store.linked_message(*id).is_none() && !store.missing(Missing::Link(*id))
+                })
+                .collect()
+        };
+        if wanted.is_empty() || !self.0.state.borrow_mut().link_loads.insert(message) {
+            return;
+        }
+        let generation = self.0.state.borrow().generation;
+        let sync = self.clone();
+        self.spawn(async move {
+            let since = sync.0.runtime.now_ms();
+            let query = GetMessageQuery {
+                include: Some(vec![
+                    MessageInclude::Linked,
+                    MessageInclude::Warnings,
+                    MessageInclude::Authors,
+                    MessageInclude::Memberships,
+                    MessageInclude::Attachments,
+                ]),
+            };
+            let read = sync.0.client.call(ops::get_message(&message, &query)).await;
+            sync.0.state.borrow_mut().link_loads.remove(&message);
+            if !sync.current(generation) {
+                return;
+            }
+            match read {
+                Ok(read) => sync.write(|store| {
+                    store.batch(|store| {
+                        ingest_message_read(store, read.included, since);
+                        for id in &wanted {
+                            if store.linked_message(*id).is_none() {
+                                store.mark_missing(Missing::Link(*id));
+                            }
+                        }
+                    })
+                }),
+                Err(error)
+                    if error.is(ProblemCode::NotFound) || error.is(ProblemCode::Forbidden) =>
+                {
+                    sync.write(|store| {
+                        store.batch(|store| {
+                            for id in &wanted {
+                                store.mark_missing(Missing::Link(*id));
+                            }
+                        })
+                    })
+                }
+                Err(error) => log::info!("reading the links of {} failed: {error}", message.0),
+            }
+        });
+    }
+
     /// Fetches an attachment's record the store lacks, once: a message that arrives by event
     /// names its files by id alone. One the deployment says is not there is marked missing,
     /// which a view shows as unavailable; any other failure passes, and the next view that

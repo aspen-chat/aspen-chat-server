@@ -1,6 +1,7 @@
 //! Adding to a community (`AddDialog.tsx`, `CreateChannelForm.tsx`, `CreateCategoryForm.tsx`):
-//! the sidebar's "Add new…" picks a text channel, a voice channel, or a category, offering only
-//! what the caller may add, and then its form. A channel's form names it, files it under a
+//! the sidebar's "Add new…" picks people, a text channel, a voice channel, or a category, offering
+//! only what the caller may add, and then its form; people are added by inviting them, so that
+//! choice opens the community's invites. A channel's form names it, files it under a
 //! category, and sets who can use it from the start with the plain settings the access dialog
 //! leads with, saying when those would shut its maker out.
 
@@ -8,6 +9,7 @@ use super::access::{ChoosesPreset, PresetOption, preset_choices};
 use super::{failed, hint, labelled};
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::joining::invites::InviteManager;
 use aspen_client_core::community_settings::{Preset, explain, preset_overrides};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::sync::Sync;
@@ -27,13 +29,14 @@ use std::rc::Rc;
 /// Told of a channel just made that its maker can see and read, to open it.
 pub type Opened = Rc<dyn Fn(ChannelId, &mut Window, &mut App)>;
 
-/// What the caller may add to a community: channels with Manage channels, categories with
-/// Manage categories.
-pub fn offers(sync: &Sync, community: CommunityId) -> (bool, bool) {
+/// What the caller may add to a community: people with Create invites, channels with Manage
+/// channels, categories with Manage categories.
+pub fn offers(sync: &Sync, community: CommunityId) -> (bool, bool, bool) {
     sync.store()
         .access(community)
         .map(|access| {
             (
+                access.has(Permissions::CREATE_INVITES),
                 access.has(Permissions::MANAGE_CHANNELS),
                 access.has(Permissions::MANAGE_CATEGORIES),
             )
@@ -407,6 +410,18 @@ impl AddView {
             self.opened.clone(),
         );
         let (heading, form): (String, AnyView) = match what {
+            AddOption::People => {
+                let name = sync
+                    .store()
+                    .community(community)
+                    .map(|community| community.name.clone())
+                    .unwrap_or_default();
+                (
+                    tr::invite_dialog_heading(name),
+                    cx.new(|cx| InviteManager::new(sync, community, window, cx))
+                        .into(),
+                )
+            }
             AddOption::Text | AddOption::Voice => {
                 let ty = if what == AddOption::Text {
                     ChannelType::Text
@@ -436,6 +451,7 @@ impl AddView {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AddOption {
+    People,
     Text,
     Voice,
     Category,
@@ -472,9 +488,16 @@ impl Render for AddView {
                 )
                 .child(form.clone()),
             Step::Choose => {
-                let (channels, categories) = offers(&self.sync, self.community);
+                let (people, channels, categories) = offers(&self.sync, self.community);
+                let people = people && self.category.is_none();
                 let categories = categories && self.category.is_none();
                 let options = [
+                    (
+                        AddOption::People,
+                        people,
+                        tr::add_options::user(),
+                        tr::add_options::user_hint(),
+                    ),
                     (
                         AddOption::Text,
                         channels,
@@ -557,8 +580,8 @@ pub fn open_add(
 
 /// The sidebar's "Add new…" under the channels, offered when the caller may add anything.
 pub fn add_button(sync: &Sync, community: CommunityId, opened: Opened) -> Option<AnyElement> {
-    let (channels, categories) = offers(sync, community);
-    if !channels && !categories {
+    let (people, channels, categories) = offers(sync, community);
+    if !people && !channels && !categories {
         return None;
     }
     let sync = sync.clone();

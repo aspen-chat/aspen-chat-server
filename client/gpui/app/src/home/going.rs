@@ -1,0 +1,338 @@
+//! Going where a link leads (`Destination`), as the TypeScript client's routes do: a channel
+//! or DM opened at its newest messages or around a message, with a thread beside it, and a
+//! community at its landing channel. What the store does not hold yet is read first; what the
+//! caller may not see is said in place of the channel (`CommunityScreen`'s and
+//! `ChannelScreen`'s missing states).
+
+use super::{Home, landing};
+use crate::conversation::home_host;
+use crate::joining::invite::InviteScreen;
+use crate::navigate::aspen_link_page;
+use crate::saved::LOOPBACK_PLAIN_TEXT;
+use crate::theme::ActiveTokens as _;
+use aspen_client_core::i18n::tr;
+use aspen_client_core::route::{Destination, app_link, aspen_link, aspen_link_destination};
+use aspen_client_core::store::Missing;
+use aspen_client_core::sync::Status;
+use aspen_wire::channel::ChannelType;
+use aspen_wire::message_enum::Channel;
+use aspen_wire::{ChannelId, MessageId};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{StyledExt as _, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+/// What a link led to that the caller does not hold, or that could not be shown, said where the
+/// channel would be.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Absent {
+    /// A community they are not in, or one that is gone (`communityNotFound`).
+    Community,
+    /// A channel of a community that is gone, or not theirs to see (`channelNotFound`).
+    Channel,
+    /// A DM they are not in, or one that is gone (`dms.notFound`).
+    Dm,
+    /// A link to the app that names no route of it (`NotFound`).
+    Route,
+    /// What a link names could not be read, for a reason other than its not being there or not
+    /// being the caller's (`RouteError`): trying again goes there anew.
+    Unread(Destination),
+}
+
+/// A record a link names, as far as the store can say.
+enum Found {
+    Here(Channel),
+    /// The deployment said it is gone or not the caller's to see.
+    Gone,
+    /// Asked for, or to be asked for once the sync is live.
+    Coming,
+}
+
+impl Home {
+    /// Shows `destination` in place of what is shown.
+    pub(crate) fn go(
+        &mut self,
+        destination: Destination,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.going = None;
+        self.reading = None;
+        self.missing = None;
+        self.invite = None;
+        match destination {
+            Destination::Home => {
+                self.dms = false;
+                let (community, channel) = {
+                    let store = self.sync.store();
+                    let community = store.communities().first().map(|community| community.id);
+                    (community, community.and_then(|c| landing(&store, c)))
+                };
+                self.community = community;
+                self.open(channel, window, cx);
+            }
+            Destination::Dms => {
+                self.dms = true;
+                self.open(None, window, cx);
+            }
+            Destination::Community(_) | Destination::Channel { .. } => {
+                self.going = Some(destination);
+                self.arrive(window, cx);
+            }
+            Destination::Invite(code) => self.open_invite(code, window, cx),
+            Destination::Registration(code) => self.open_registration(code, window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Goes on to where a link leads once the store holds what it names, or says it is not
+    /// there once the deployment says so.
+    pub(super) fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(going) = self.going.clone() else {
+            return;
+        };
+        let live = self.sync.status() == Status::Live;
+        match going {
+            Destination::Community(community) => {
+                if self.sync.store().is_member(community) {
+                    self.going = None;
+                    self.dms = false;
+                    self.community = Some(community);
+                    let channel = landing(&self.sync.store(), community);
+                    self.open(channel, window, cx);
+                } else if live {
+                    self.show_missing(Absent::Community, window, cx);
+                }
+            }
+            Destination::Channel {
+                community,
+                channel,
+                message,
+                thread,
+            } => {
+                let absent = match community {
+                    Some(community) if !self.sync.store().is_member(community) => {
+                        // A channel of a community the caller is not in is not looked for: the
+                        // community is what is missing, as `ChannelSidebarLayout` says.
+                        if live {
+                            self.show_missing(Absent::Community, window, cx);
+                        }
+                        return;
+                    }
+                    Some(_) => Absent::Channel,
+                    None => Absent::Dm,
+                };
+                let held = match self.found(channel, live, window, cx) {
+                    Found::Here(held) => held,
+                    Found::Gone => return self.show_missing(absent, window, cx),
+                    Found::Coming => return,
+                };
+                // A thread is shown beside its channel, so a link to one as a channel opens it
+                // there.
+                if held.ty == ChannelType::Thread {
+                    self.going = held.parent_channel.map(|parent| Destination::Channel {
+                        community: held.community,
+                        channel: parent,
+                        message: None,
+                        thread: Some(held.id),
+                    });
+                    return match self.going {
+                        Some(_) => self.arrive(window, cx),
+                        None => self.show_missing(absent, window, cx),
+                    };
+                }
+                if let Some(community) = held.community
+                    && !self.sync.store().is_member(community)
+                {
+                    return self.show_missing(Absent::Community, window, cx);
+                }
+                let starter = match thread.map(|thread| self.found(thread, live, window, cx)) {
+                    None | Some(Found::Gone) => None,
+                    Some(Found::Here(thread)) => thread.starter_message,
+                    Some(Found::Coming) => return,
+                };
+                self.going = None;
+                self.dms = held.community.is_none();
+                if held.community.is_some() {
+                    self.community = held.community;
+                }
+                self.open_at(Some(held.id), message, window, cx);
+                if let Some(starter) = starter {
+                    self.open_thread(starter, window, cx);
+                }
+            }
+            Destination::Home
+            | Destination::Dms
+            | Destination::Invite(_)
+            | Destination::Registration(_) => self.going = None,
+        }
+        cx.notify();
+    }
+
+    /// The channel `id` as the store holds it, asking the deployment for it once the sync is
+    /// live. The answer arrives as a change to the store, which goes on from here; a read that
+    /// fails otherwise says so in place of the channel, since no change will come of it.
+    fn found(
+        &mut self,
+        id: ChannelId,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Found {
+        let store = self.sync.store();
+        if let Some(channel) = store.channel(id) {
+            return Found::Here(channel.clone());
+        }
+        if store.missing(Missing::Channel(id)) || store.channel_removed(id) {
+            return Found::Gone;
+        }
+        drop(store);
+        if live
+            && self
+                .reading
+                .as_ref()
+                .is_none_or(|(reading, _)| *reading != id)
+        {
+            let sync = self.sync.clone();
+            let read = cx.spawn_in(window, async move |home, cx| {
+                let read = sync.read_channel(id).await;
+                let _ = home.update_in(cx, |home, window, cx| {
+                    home.reading = None;
+                    if let Err(error) = read {
+                        log::warn!("reading the channel a link names: {error}");
+                        if let Some(going) = home.going.clone() {
+                            home.show_missing(Absent::Unread(going), window, cx);
+                        }
+                    }
+                });
+            });
+            self.reading = Some((id, read));
+        }
+        Found::Coming
+    }
+
+    fn show_missing(&mut self, absent: Absent, window: &mut Window, cx: &mut Context<Self>) {
+        self.going = None;
+        self.open(None, window, cx);
+        self.dms = absent == Absent::Dm;
+        self.missing = Some(absent);
+        cx.notify();
+    }
+
+    /// Opens `url`, a link the system handed the app (`aspen://app/…`), where it leads: a
+    /// screen of the home, another deployment's page in the system's browser, or what says
+    /// there is nothing there when it names no route of the app.
+    pub(crate) fn open_app_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(url) = app_link(url) else {
+            return log::info!("not opening a link the app does not take");
+        };
+        let homes: Vec<String> = home_host(self.sync.client().base_url())
+            .into_iter()
+            .collect();
+        let Some(link) = aspen_link(url, &homes, LOOPBACK_PLAIN_TEXT) else {
+            return self.show_missing(Absent::Route, window, cx);
+        };
+        if let Some(destination) = aspen_link_destination(&link, &homes) {
+            return self.go(destination, window, cx);
+        }
+        match aspen_link_page(&link) {
+            Some(page) => cx.open_url(&page),
+            // A sign-in code: approving one is not offered in this client.
+            None => log::info!("not opening a link this client has no screen for"),
+        }
+    }
+
+    /// Opens `channel` around `linked`, the message a link to it names, flashing it; an open
+    /// channel is kept and brought to the message.
+    pub(super) fn open_at(
+        &mut self,
+        channel: Option<ChannelId>,
+        linked: Option<MessageId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.channel == channel
+            && let (Some(message), Some(conversation)) = (linked, self.conversation.clone())
+        {
+            self.missing = None;
+            self.close_thread(cx);
+            conversation.update(cx, |conversation, cx| conversation.show_linked(message, cx));
+            return;
+        }
+        self.linked = linked;
+        self.open(channel, window, cx);
+        self.linked = None;
+    }
+
+    /// What is said in place of a channel a link led to that is not there, or could not be
+    /// shown: with a way home, and for a read that failed, a way to try again.
+    pub(super) fn missing_screen(&self, absent: &Absent, cx: &mut Context<Self>) -> AnyElement {
+        let tokens = cx.tokens();
+        let text = match absent {
+            Absent::Community => tr::community_not_found(),
+            Absent::Channel => tr::channel_not_found(),
+            Absent::Dm => tr::dms::not_found(),
+            Absent::Route => tr::not_found_heading(),
+            Absent::Unread(_) => tr::route_error_heading(),
+        };
+        let retry = match absent {
+            Absent::Unread(destination) => {
+                let destination = destination.clone();
+                Some(Button::new("retry").label(tr::retry()).on_click(
+                    cx.listener(move |home, _, window, cx| {
+                        home.go(destination.clone(), window, cx)
+                    }),
+                ))
+            }
+            Absent::Community | Absent::Channel | Absent::Dm | Absent::Route => None,
+        };
+        let home = matches!(absent, Absent::Route | Absent::Unread(_)).then(|| {
+            Button::new("back-home")
+                .ghost()
+                .label(tr::back_home())
+                .on_click(cx.listener(|home, _, window, cx| home.go(Destination::Home, window, cx)))
+        });
+        // The screens of their own have a heading; the rest say why the channel is not shown.
+        let (role, ink) = match home {
+            Some(_) => (Role::Heading, tokens.ink),
+            None => (Role::Paragraph, tokens.ink_muted),
+        };
+        v_flex()
+            .id("missing")
+            .role(Role::Main)
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .p_6()
+            .text_color(ink)
+            .child(
+                div()
+                    .id("missing-text")
+                    .test_support()
+                    .role(role)
+                    .aria_label(text.clone())
+                    .text_center()
+                    .when(home.is_some(), |text| text.text_xl().font_semibold())
+                    .child(text),
+            )
+            .children(retry)
+            .children(home)
+            .into_any_element()
+    }
+
+    /// The screen of the home's invite `code`, in place of the channel.
+    fn open_invite(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(None, window, cx);
+        let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
+        self.invite = Some(cx.new(|cx| InviteScreen::new(sync, navigate, code, cx)));
+    }
+
+    /// The screen of the community invite the registration invite `code` carries, or home.
+    fn open_registration(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(None, window, cx);
+        let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
+        self.invite =
+            Some(cx.new(|cx| InviteScreen::registration(sync, navigate, code, window, cx)));
+    }
+}

@@ -37,10 +37,14 @@ indexmap = "2"
 log = "0.4"
 # The emoji picker's names in each language, deflated by the build script (`build/emoji.rs`).
 miniz_oxide = "0.9"
-# `mailto:` addresses encoded as `encodeURIComponent` encodes them.
+# `mailto:` addresses and invite links encoded as `encodeURIComponent` encodes them.
 percent-encoding = "2.3"
+# The QR codes invites are shared by, at error correction high (MIT OR Apache-2.0).
+qrcode = { version = "0.15", default-features = false }
 # Characters a file name is shown without, by their Unicode general category.
 regex = "1"
+# Reads the line mark the codes are drawn with, Aspen's own SVG, to put inside a saved code.
+roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Which way a person's text reads, as the first strong character in it says.
@@ -61,3 +65,5 @@ uuid = { version = "1.16.0", features = ["js"] }
 
 [dev-dependencies]
 futures = { version = "0.3", default-features = false, features = ["executor"] }
+# Reads the QR codes back, as a scanner would, with the middle left for the mark.
+rqrr = "0.11"

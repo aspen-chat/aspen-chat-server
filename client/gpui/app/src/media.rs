@@ -108,6 +108,8 @@ struct Decoded {
 
 /// The pictures and text files' lines every view in the app reads, one for the whole app.
 pub struct Media {
+    /// The platform's, which files the app makes are saved through.
+    io: Io,
     reader: Rc<dyn MediaReader>,
     /// Spreads the waits before a failed read is tried again.
     runtime: Rc<dyn Runtime>,
@@ -141,12 +143,17 @@ impl Media {
             locals: Rc::default(),
             next_local: Cell::new(0),
             arrivals: cx.new(|_| Arrivals),
+            io: io.clone(),
         };
         cx.set_global(media);
     }
 
     pub fn global(cx: &App) -> &Media {
         cx.global::<Media>()
+    }
+
+    pub fn io(&self) -> &Io {
+        &self.io
     }
 
     /// What files are read from storage through.
