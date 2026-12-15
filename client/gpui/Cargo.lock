@@ -806,6 +806,7 @@ dependencies = [
  "url",
  "uuid",
  "voice_client",
+ "voice_protocol",
  "wuff",
 ]
 

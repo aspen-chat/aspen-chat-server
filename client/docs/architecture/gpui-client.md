@@ -472,6 +472,28 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   or once the engine lets it go, so the system shows it in use only during a call.
   `--example call_audio` joins two such engines with tones to a call on a deployment's voice server
   and checks each plays the other's.
+- **The window.** The app's `build.rs` sets `cfg(calls)` on the desktop targets, those the engine
+  and WebRTC are dependencies of; elsewhere the call screen and the lists of who is in a call still
+  draw, without the buttons that join. `calls::live::Calls` holds one engine per signed-in account,
+  started on the first join, and the latest `CallState`; it is drawn in three places:
+  - under each voice channel in the sidebar, who is in its call (`calls::participants`), from the
+    store's record of the channel's call (`voiceSession`, `voiceParticipant`, and `voiceSpeaking`
+    events), so it shows whether or not the reader is in the call, in the order and to the limit
+    `spec/voice_list_vectors.json` holds both clients to: a picture ringed while its owner speaks,
+    the name, and marks for on hold, muted, deafened, sharing, blocked, and muted for the reader;
+  - the call bar above the account's footer while a call is joined or failing (`calls::bar`): its
+    status, its channel (pressed, it opens it), mute, deafen, and leave;
+  - the call screen in place of the conversation while a voice channel is open (`calls::screen`):
+    Join or Leave Call, and a tile for each participant.
+
+  Pressing a voice channel opens it and joins its call. A right click on another participant opens
+  their volume (0 to 200%) and Mute for me, kept in the account's preferences under the TypeScript
+  client's keys (`voice.volume.{user}`, `voice.muted.{user}`, held together by
+  `spec/preference_vectors.json`); the gain the engine is given for each is that volume times
+  `audio.outputVolume`, or nothing for someone blocked, told again whenever a preference or a block
+  changes. Drivers give the app a tone for a microphone through the `CallAudio` global.
+  `--example calls` drives it against a deployment with a second account in the call.
+
 - **Threads.** WebRTC runs its own network and signalling threads; the engine runs on a thread of
   its own. Completions resolve the engine's futures from WebRTC's threads, and a track or connection
   keeps its factory alive, since a track's proxy calls into the factory's signalling thread when it

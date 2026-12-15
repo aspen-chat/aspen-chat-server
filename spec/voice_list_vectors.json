@@ -1,0 +1,242 @@
+{
+  "description": "Who is listed under a voice channel and who the call screen tiles (client/packages/app/src/features/voice/voiceList.ts, and the GPUI client's aspen_client_core::voice_list). participants: the call's people in the order the store holds them, each with when they joined (RFC 3339, written with as many fractional digits as the server gives) and when they last started speaking (milliseconds, or null for never). limit: the most shown. watched: whose camera is watched (tiled only). shown: the user ids shown, in order. Within the limit everyone shows, in the order given; past it, visible keeps the most recent speakers, those who never spoke last, ties by when they joined as times and then by user id; tiled keeps the watched first, then visible's choice of the rest, in the order given.",
+  "visible": [
+    {
+      "name": "everyone, in the order given, within the limit",
+      "limit": 15,
+      "participants": [
+        {
+          "user": "00000000-0000-7000-8000-000000000003",
+          "joinedAt": "2026-09-26T00:00:03Z",
+          "lastSpokeAt": 9
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000001",
+          "joinedAt": "2026-09-26T00:00:01Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000002",
+          "joinedAt": "2026-09-26T00:00:02Z",
+          "lastSpokeAt": 4
+        }
+      ],
+      "shown": [
+        "00000000-0000-7000-8000-000000000003",
+        "00000000-0000-7000-8000-000000000001",
+        "00000000-0000-7000-8000-000000000002"
+      ]
+    },
+    {
+      "name": "past the limit, the most recent speakers",
+      "limit": 3,
+      "participants": [
+        {
+          "user": "00000000-0000-7000-8000-000000000001",
+          "joinedAt": "2026-09-26T00:00:01Z",
+          "lastSpokeAt": 50
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000002",
+          "joinedAt": "2026-09-26T00:00:02Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000003",
+          "joinedAt": "2026-09-26T00:00:03Z",
+          "lastSpokeAt": 90
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000004",
+          "joinedAt": "2026-09-26T00:00:04Z",
+          "lastSpokeAt": 70
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000005",
+          "joinedAt": "2026-09-26T00:00:05Z",
+          "lastSpokeAt": null
+        }
+      ],
+      "shown": [
+        "00000000-0000-7000-8000-000000000003",
+        "00000000-0000-7000-8000-000000000004",
+        "00000000-0000-7000-8000-000000000001"
+      ]
+    },
+    {
+      "name": "those who never spoke, by when they joined, however finely the time is written",
+      "limit": 2,
+      "participants": [
+        {
+          "user": "00000000-0000-7000-8000-000000000003",
+          "joinedAt": "2026-09-26T00:00:05.123456Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000004",
+          "joinedAt": "2026-09-26T00:00:06Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000002",
+          "joinedAt": "2026-09-26T00:00:05.123Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000001",
+          "joinedAt": "2026-09-26T00:00:05Z",
+          "lastSpokeAt": null
+        }
+      ],
+      "shown": ["00000000-0000-7000-8000-000000000001", "00000000-0000-7000-8000-000000000002"]
+    },
+    {
+      "name": "two who joined at one moment, by user id",
+      "limit": 2,
+      "participants": [
+        {
+          "user": "00000000-0000-7000-8000-000000000003",
+          "joinedAt": "2026-09-26T00:00:09Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000002",
+          "joinedAt": "2026-09-26T00:00:01Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000001",
+          "joinedAt": "2026-09-26T00:00:01Z",
+          "lastSpokeAt": null
+        }
+      ],
+      "shown": ["00000000-0000-7000-8000-000000000001", "00000000-0000-7000-8000-000000000002"]
+    },
+    {
+      "name": "speakers before those who never spoke, whoever joined first",
+      "limit": 2,
+      "participants": [
+        {
+          "user": "00000000-0000-7000-8000-000000000001",
+          "joinedAt": "2026-09-26T00:00:01Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000002",
+          "joinedAt": "2026-09-26T00:00:02Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000003",
+          "joinedAt": "2026-09-26T00:00:03Z",
+          "lastSpokeAt": 5
+        }
+      ],
+      "shown": ["00000000-0000-7000-8000-000000000003", "00000000-0000-7000-8000-000000000001"]
+    }
+  ],
+  "tiled": [
+    {
+      "name": "everyone, in the order given, within the limit",
+      "limit": 24,
+      "watched": [],
+      "participants": [
+        {
+          "user": "00000000-0000-7000-8000-000000000003",
+          "joinedAt": "2026-09-26T00:00:03Z",
+          "lastSpokeAt": 9
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000001",
+          "joinedAt": "2026-09-26T00:00:01Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000002",
+          "joinedAt": "2026-09-26T00:00:02Z",
+          "lastSpokeAt": 4
+        }
+      ],
+      "shown": [
+        "00000000-0000-7000-8000-000000000003",
+        "00000000-0000-7000-8000-000000000001",
+        "00000000-0000-7000-8000-000000000002"
+      ]
+    },
+    {
+      "name": "past the limit, the watched and then the latest speakers, in the order given",
+      "limit": 3,
+      "watched": ["00000000-0000-7000-8000-000000000005"],
+      "participants": [
+        {
+          "user": "00000000-0000-7000-8000-000000000001",
+          "joinedAt": "2026-09-26T00:00:01Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000002",
+          "joinedAt": "2026-09-26T00:00:02Z",
+          "lastSpokeAt": 10
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000003",
+          "joinedAt": "2026-09-26T00:00:03Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000004",
+          "joinedAt": "2026-09-26T00:00:04Z",
+          "lastSpokeAt": 30
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000005",
+          "joinedAt": "2026-09-26T00:00:05Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000006",
+          "joinedAt": "2026-09-26T00:00:06Z",
+          "lastSpokeAt": 20
+        }
+      ],
+      "shown": [
+        "00000000-0000-7000-8000-000000000004",
+        "00000000-0000-7000-8000-000000000005",
+        "00000000-0000-7000-8000-000000000006"
+      ]
+    },
+    {
+      "name": "no more than the limit when more are watched",
+      "limit": 2,
+      "watched": [
+        "00000000-0000-7000-8000-000000000001",
+        "00000000-0000-7000-8000-000000000002",
+        "00000000-0000-7000-8000-000000000003",
+        "00000000-0000-7000-8000-000000000004"
+      ],
+      "participants": [
+        {
+          "user": "00000000-0000-7000-8000-000000000001",
+          "joinedAt": "2026-09-26T00:00:01Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000002",
+          "joinedAt": "2026-09-26T00:00:02Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000003",
+          "joinedAt": "2026-09-26T00:00:03Z",
+          "lastSpokeAt": null
+        },
+        {
+          "user": "00000000-0000-7000-8000-000000000004",
+          "joinedAt": "2026-09-26T00:00:04Z",
+          "lastSpokeAt": null
+        }
+      ],
+      "shown": ["00000000-0000-7000-8000-000000000001", "00000000-0000-7000-8000-000000000002"]
+    }
+  ]
+}

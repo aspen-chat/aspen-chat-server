@@ -46,6 +46,8 @@ mime_guess = "2"
 aspen_browser_protocol = { path = "../browser_protocol" }
 aspen_client_webrtc = { path = "../webrtc" }
 voice_client.workspace = true
+# The call's media sources, which the engine's commands name.
+voice_protocol = { path = "../../../voice_protocol", default-features = false }
 image = { version = "0.25", default-features = false }
 
 [build-dependencies]

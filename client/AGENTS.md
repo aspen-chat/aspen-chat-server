@@ -480,7 +480,10 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   (`cargo test -p aspen_client_webrtc`) is not compiled.
   `cargo run -p aspen_gpui --example call_audio -- <origin>` registers two accounts who join a voice
   channel's call on the deployment's voice server, each with a tone for a microphone, and checks
-  each plays the other's tone and sees the other speaking.
+  each plays the other's tone and sees the other speaking. `--example calls -- <origin> <directory>`
+  drives the app's calls the same way, with the second account in the call from an engine of its
+  own: who is in the call from the sidebar, joining by pressing the channel, the call bar, mute and
+  deafen, a person's volume and Mute for me, and leaving, checking what each side plays and sees.
 
 ## Verification before handing work back
 

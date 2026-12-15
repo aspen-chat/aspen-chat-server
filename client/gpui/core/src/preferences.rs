@@ -13,6 +13,7 @@
 //! code reading it.
 
 use crate::net::Storage;
+use aspen_wire::UserId;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -302,6 +303,53 @@ pub const NAME_COLORS: DevicePreference<bool> = Preference {
     parse: Value::as_bool,
     scope: PhantomData,
 };
+
+/// The loudest a person's voice, or a call's own volume, may be set: a gain, 1 being as sent.
+pub const MAX_USER_VOLUME: f64 = 2.;
+
+/// A volume as kept: a gain from 0 to [`MAX_USER_VOLUME`].
+fn parse_volume(raw: &Value) -> Option<f64> {
+    raw.as_f64()
+        .filter(|gain| (0. ..=MAX_USER_VOLUME).contains(gain))
+}
+
+/// How loud calls play on this install, everyone's voice and shared sound alike: a gain laid
+/// over each person's own volume.
+pub const OUTPUT_VOLUME: DevicePreference<f64> = Preference {
+    key: Cow::Borrowed("audio.outputVolume"),
+    fallback: || 1.,
+    parse: parse_volume,
+    scope: PhantomData,
+};
+
+/// How loud `user`'s voice is to this user alone.
+pub fn user_volume(user: UserId) -> DevicePreference<f64> {
+    Preference {
+        key: Cow::Owned(format!("voice.volume.{}", user.0)),
+        fallback: || 1.,
+        parse: parse_volume,
+        scope: PhantomData,
+    }
+}
+
+/// Whether this user has silenced `user`'s voice for themself, keeping their volume.
+pub fn user_muted(user: UserId) -> DevicePreference<bool> {
+    Preference {
+        key: Cow::Owned(format!("voice.muted.{}", user.0)),
+        fallback: || false,
+        parse: Value::as_bool,
+        scope: PhantomData,
+    }
+}
+
+/// How loud `user`'s voice plays: nothing while muted for this user, else their volume.
+pub fn effective_user_volume(preferences: &PreferenceStore, user: UserId) -> f64 {
+    if preferences.device(&user_muted(user)) {
+        0.
+    } else {
+        preferences.device(&user_volume(user))
+    }
+}
 
 /// The tints a rail folder may take; `Accent` is the palette's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
@@ -712,6 +760,7 @@ mod tests {
             ("MESSAGE_SPACING", account(&MESSAGE_SPACING)),
             ("DESKTOP_NOTIFICATIONS", device(&DESKTOP_NOTIFICATIONS)),
             ("NOTIFICATION_SOUNDS", device(&NOTIFICATION_SOUNDS)),
+            ("OUTPUT_VOLUME", device(&OUTPUT_VOLUME)),
         ];
         let listed = vectors["preferences"].as_array().unwrap();
         assert_eq!(
@@ -728,6 +777,38 @@ mod tests {
                 assert_eq!(listed[field], definition[field], "{name}'s {field}");
             }
             // A number is the same whole or not (`1` and `1.0`), as JSON reads it.
+            match (listed["fallback"].as_f64(), definition["fallback"].as_f64()) {
+                (Some(listed), Some(defined)) => assert_eq!(listed, defined, "{name}'s fallback"),
+                _ => assert_eq!(
+                    listed["fallback"], definition["fallback"],
+                    "{name}'s fallback"
+                ),
+            }
+        }
+
+        assert_eq!(vectors["maxUserVolume"].as_f64(), Some(MAX_USER_VOLUME));
+        let user = UserId(uuid::Uuid::from_u128(1));
+        let per_user = [
+            ("userVolume", device(&user_volume(user))),
+            ("userMuted", device(&user_muted(user))),
+        ];
+        let listed = vectors["perUser"].as_array().unwrap();
+        assert_eq!(
+            listed.len(),
+            per_user.len(),
+            "every per-user preference is listed"
+        );
+        for (name, definition) in per_user {
+            let listed = listed
+                .iter()
+                .find(|listed| listed["name"] == name)
+                .unwrap_or_else(|| panic!("{name} is not in the vectors"));
+            let key = listed["key"]
+                .as_str()
+                .unwrap()
+                .replace("{user}", &user.0.to_string());
+            assert_eq!(definition["key"], key, "{name}'s key");
+            assert_eq!(listed["scope"], definition["scope"], "{name}'s scope");
             match (listed["fallback"].as_f64(), definition["fallback"].as_f64()) {
                 (Some(listed), Some(defined)) => assert_eq!(listed, defined, "{name}'s fallback"),
                 _ => assert_eq!(
