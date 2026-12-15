@@ -65,7 +65,10 @@ impl RenderOnce for Sideways {
             reason = "the one sideways scroll every other is made through"
         )]
         let base = self.base.overflow_x_scroll();
-        base.track_focus(&focus)
+        // Marked before its focus is tracked, so a driver finds the region by the name it is
+        // given (a no-op without the `test-support` feature).
+        base.test_support()
+            .track_focus(&focus)
             .tab_index(0)
             .track_scroll(&scroll)
             .focus_visible(|style| style.border_1().border_color(ring))

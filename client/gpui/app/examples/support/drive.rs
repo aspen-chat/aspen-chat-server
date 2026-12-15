@@ -176,6 +176,23 @@ pub fn click_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: 
     .unwrap();
 }
 
+/// The one element labelled `label` whose role is `role`, where another element shares the name:
+/// a category's heading and the button inside it that folds the category are both named by it.
+pub fn find_with_role(window: &Window, label: &str, role: Role) -> ElementSnapshot {
+    let mut found: Vec<ElementSnapshot> = window
+        .find_all_by_label(label)
+        .into_iter()
+        .filter(|element| element.role() == Some(role))
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "{} elements labelled {label:?} with the role {role:?}",
+        found.len()
+    );
+    found.remove(0)
+}
+
 /// Puts the pointer over the newest message of `channel`, the row just above its message box, so
 /// its actions show.
 pub fn hover_newest(cx: &mut HeadlessAppContext, window: AnyWindowHandle, channel: &str) {

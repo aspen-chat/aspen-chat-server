@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
-use support::drive::{click, click_label, linger, save, sign_in, type_into};
+use support::drive::{click, click_label, find_with_role, linger, save, sign_in, type_into};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -109,9 +109,15 @@ fn main() {
         for label in [&design, &tr::muted_label("announcements"), &delta, &folder] {
             assert!(rows.contains(label), "no row {label} among {rows:?}");
         }
-        assert_eq!(window.find_by_label("Archive").expanded(), Some(false));
+        assert_eq!(
+            find_with_role(window, "Archive", Role::Button).expanded(),
+            Some(false)
+        );
         assert!(window.try_find_by_label("old-news").is_none());
-        assert_eq!(window.find_by_label("Projects").expanded(), Some(true));
+        assert_eq!(
+            find_with_role(window, "Projects", Role::Button).expanded(),
+            Some(true)
+        );
         assert_eq!(window.find_by_label(&folder).expanded(), Some(true));
     })
     .unwrap();
@@ -396,7 +402,11 @@ fn expanding_a_category(
     seeds: &Seeds,
     directory: &Path,
 ) {
-    click_label(cx, window, "Archive");
+    cx.update_window(window, |_, window, cx| {
+        let archive = find_with_role(window, "Archive", Role::Button);
+        click(window, &archive, cx);
+    })
+    .unwrap();
     settle(cx, window, |window| {
         window.try_find_by_label("old-news").is_some()
     });
@@ -501,7 +511,7 @@ fn the_category_menu(
         |held| held.contains(&seeds.projects) && held.contains(&seeds.archive),
     );
     settle(cx, window, |window| {
-        window.find_by_label("Projects").expanded() == Some(false)
+        find_with_role(window, "Projects", Role::Button).expanded() == Some(false)
     });
     save(cx, window, directory, "categories-collapsed");
     click_label(cx, window, &tr::mute::options("Projects"));
