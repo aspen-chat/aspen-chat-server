@@ -102,6 +102,7 @@ mod ffi {
             out: *mut c_void,
         ) -> i32;
         pub fn awr_factory_use_device(factory: *mut AwrFactory, recording: i32, index: i32) -> i32;
+        pub fn awr_factory_set_input_volume(factory: *mut AwrFactory, gain: f64);
 
         pub fn awr_pc_create(
             factory: *mut AwrFactory,
@@ -639,6 +640,13 @@ impl WebRtc {
                 _factory: self.call.clone(),
             })
         })
+    }
+
+    /// How loud the microphone is sent (`audio.inputVolume`): a gain over what it captures, 1 as
+    /// captured, applied after its echo cancellation, noise suppression, and gain control.
+    pub fn set_input_volume(&self, gain: f64) {
+        // SAFETY: a live factory.
+        unsafe { ffi::awr_factory_set_input_volume(self.call.raw, gain.max(0.0)) };
     }
 
     /// The cameras the system lists.

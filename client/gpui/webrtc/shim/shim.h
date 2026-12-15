@@ -63,6 +63,10 @@ void awr_factory_destroy(AwrFactory* factory);
 // automatic gain on.
 AwrTrack* awr_factory_microphone(AwrFactory* factory, AwrStr id);
 
+// How loud the microphone is sent: a gain over what it captures, applied after echo cancellation,
+// noise suppression, and gain control, so they work on the sound as captured. 1 as captured.
+void awr_factory_set_input_volume(AwrFactory* factory, double gain);
+
 // The factory's audio devices: each written as `awr_device(out, index, name, id)`. `recording`
 // chooses the microphones, otherwise the speakers. Answers false where the module cannot list.
 int32_t awr_factory_devices(AwrFactory* factory, int32_t recording, void* out);

@@ -204,6 +204,33 @@ fn a_tone_sent_is_played_on_the_other_side() {
     });
 }
 
+#[test]
+fn the_input_volume_scales_what_is_sent() {
+    let (_, sender_played) = level();
+    let (heard_level, receiver_played) = level();
+    let sender = tone(440.0, sender_played);
+    let receiver = tone(0.0, receiver_played);
+    // The tone is a quarter of full scale, whose root mean square is about 0.18 as sent.
+    sender.set_input_volume(0.25);
+    block_on(async {
+        let microphone = sender.open_microphone().expect("a microphone track");
+        let linked = Linked::new(&sender, &receiver, MediaKind::Audio, microphone).await;
+        linked
+            .until("the quieter tone was played", || {
+                *heard_level.lock().unwrap() > 0.02
+            })
+            .await;
+        // Long enough for the level to settle where it will stay.
+        std::thread::sleep(Duration::from_secs(1));
+        let loudest = *heard_level.lock().unwrap();
+        assert!(
+            loudest < 0.09,
+            "the tone played at {loudest}, louder than a quarter of its volume"
+        );
+        linked.close();
+    });
+}
+
 /// What a watch saw: how many frames, and of the last, its size and whether its picture's left
 /// side was darker than its right (the pattern's ramp rises to the right).
 #[derive(Default)]

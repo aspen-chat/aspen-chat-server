@@ -460,8 +460,10 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   says the build cannot join calls; `ASPEN_WEBRTC_REQUIRED` makes that a build error instead.
 - **Sound.** The microphone and speakers are WebRTC's own audio device module (PulseAudio, which
   PipeWire serves too), and its audio processing (AEC3, gain control, noise suppression) cleans the
-  microphone, as on the phones. A factory made with `Audio::Tone` speaks a tone and measures what it
-  would play instead, which is how a check proves sound crosses a call with no sound card or person:
+  microphone, as on the phones. The input volume (`audio.inputVolume`) is a gain the processing
+  applies after all that (`WebRtc::set_input_volume`), so echo cancellation and gain control work on
+  the sound as captured. A factory made with `Audio::Tone` speaks a tone and measures what it would
+  play instead, which is how a check proves sound crosses a call with no sound card or person:
   `webrtc/tests/loopback.rs` sends a tone between two connections in one process and requires it
   played on the other side.
 - **Video.** A camera is WebRTC's own capture module (`WebRtc::open_camera`), which reads V4L2 on

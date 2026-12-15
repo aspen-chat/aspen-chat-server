@@ -171,6 +171,10 @@ mod unlinked {
         pub fn use_device(&self, _recording: bool, _index: Option<u16>) -> bool {
             match *self {}
         }
+
+        pub fn set_input_volume(&self, _gain: f64) {
+            match *self {}
+        }
     }
 
     #[async_trait]

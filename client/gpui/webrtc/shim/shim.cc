@@ -300,6 +300,8 @@ struct AwrFactory {
   std::unique_ptr<webrtc::Thread> network;
   std::unique_ptr<webrtc::Thread> signaling;
   webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm;
+  // Kept to set the microphone's gain on (`awr_factory_set_input_volume`).
+  webrtc::scoped_refptr<webrtc::AudioProcessing> apm;
   webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> factory;
 };
 
@@ -766,7 +768,11 @@ AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played) {
   deps.adm = made->adm;
   deps.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
   deps.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
-  deps.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
+  made->apm = webrtc::BuiltinAudioProcessingBuilder().Build(env);
+  if (made->apm == nullptr) {
+    return nullptr;
+  }
+  deps.audio_processing_builder = webrtc::CustomAudioProcessing(made->apm);
   deps.video_encoder_factory = std::make_unique<webrtc::VideoEncoderFactoryTemplate<
       webrtc::LibvpxVp8EncoderTemplateAdapter, webrtc::LibvpxVp9EncoderTemplateAdapter,
       webrtc::LibaomAv1EncoderTemplateAdapter>>();
@@ -805,6 +811,13 @@ AwrTrack* awr_factory_microphone(AwrFactory* factory, AwrStr id) {
     return nullptr;
   }
   return new AwrTrack{track};
+}
+
+void awr_factory_set_input_volume(AwrFactory* factory, double gain) {
+  auto config = factory->apm->GetConfig();
+  config.capture_level_adjustment.enabled = gain != 1.0;
+  config.capture_level_adjustment.post_gain_factor = static_cast<float>(gain);
+  factory->apm->ApplyConfig(config);
 }
 
 int32_t awr_factory_devices(AwrFactory* factory, int32_t recording, void* out) {
