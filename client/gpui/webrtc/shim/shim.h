@@ -20,6 +20,7 @@ typedef struct AwrFactory AwrFactory;
 typedef struct AwrPc AwrPc;
 typedef struct AwrDc AwrDc;
 typedef struct AwrTrack AwrTrack;
+typedef struct AwrSink AwrSink;
 
 typedef struct {
   const char* ptr;
@@ -155,6 +156,31 @@ void awr_dc_destroy(AwrDc* dc);
 void awr_track_id(AwrTrack* track, void* id);
 void awr_track_destroy(AwrTrack* track);
 
+// What a camera is asked for; it gives the nearest it has.
+enum {
+  AWR_CAMERA_WIDTH = 1280,
+  AWR_CAMERA_HEIGHT = 720,
+  AWR_CAMERA_FPS = 30,
+};
+
+// The cameras WebRTC's capture module finds (V4L2 on Linux): each written as
+// `awr_device(out, index, name, id)`. Answers false where it cannot list them.
+int32_t awr_cameras(void* out);
+// A new video track of the camera whose id `awr_cameras` wrote, or of the first when `device` is
+// empty, capturing until the last track of it is gone. Null with `error` written when there is
+// no camera or it would not start.
+AwrTrack* awr_factory_camera(AwrFactory* factory, AwrStr id, AwrStr device, void* error);
+// A new video track of generated frames, a moving bar on a ramp at the camera's size and rate:
+// for checks, where there is no camera.
+AwrTrack* awr_factory_pattern(AwrFactory* factory, AwrStr id);
+
+// Hands each frame of a video track to `awr_frame(context, ...)`, upright, as BGRA, mirrored
+// left to right when `mirror` is set, on whichever thread WebRTC delivers it. Null when the
+// track is not video.
+AwrSink* awr_track_watch(AwrTrack* track, int32_t mirror, void* context);
+// Stops a watch: once it answers, `awr_frame` is not called with its context again.
+void awr_sink_destroy(AwrSink* sink);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif
@@ -186,6 +212,15 @@ void awr_log(int32_t severity, const char* message, size_t len);
 // What a tone factory would have played, as its root mean square over the last tenth of a
 // second, from 0 to 1.
 void awr_played(void* played, double rms);
+// A frame of a watched track: `len` bytes of BGRA, `width * 4` to a row, top row first.
+// `timestamp_us` is when it is to be shown (a received frame) or was captured (one sent), on
+// WebRTC's monotonic clock.
+void awr_frame(void* context,
+               const uint8_t* bgra,
+               size_t len,
+               int32_t width,
+               int32_t height,
+               int64_t timestamp_us);
 #ifdef __cplusplus
 }  // extern "C"
 #endif

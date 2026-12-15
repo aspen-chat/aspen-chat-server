@@ -3,12 +3,14 @@
 #include "shim.h"
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
+#include <thread>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,6 +36,11 @@
 #include "api/set_remote_description_observer_interface.h"
 #include "api/stats/rtc_stats_collector_callback.h"
 #include "api/stats/rtc_stats_report.h"
+#include "api/video/i420_buffer.h"
+#include "api/video/video_broadcaster.h"
+#include "api/video/video_frame.h"
+#include "api/video/video_rotation.h"
+#include "api/video/video_sink_interface.h"
 #include "api/video_codecs/video_decoder_factory_template.h"
 #include "api/video_codecs/video_decoder_factory_template_dav1d_adapter.h"
 #include "api/video_codecs/video_decoder_factory_template_libvpx_vp8_adapter.h"
@@ -43,9 +50,16 @@
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp8_adapter.h"
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp9_adapter.h"
 #include "modules/audio_device/include/test_audio_device.h"
+#include "modules/video_capture/video_capture.h"
+#include "modules/video_capture/video_capture_defines.h"
+#include "modules/video_capture/video_capture_factory.h"
+#include "pc/video_track_source.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/ssl_adapter.h"
 #include "rtc_base/thread.h"
+#include "rtc_base/time_utils.h"
+#include "libyuv/convert_argb.h"
+#include "libyuv/planar_functions.h"
 
 namespace {
 
@@ -446,6 +460,130 @@ std::unique_ptr<webrtc::SessionDescriptionInterface> description_of(int32_t kind
   return made;
 }
 }  // namespace
+
+namespace {
+// What a camera or a pattern makes, as a track's source: each frame `Deliver` is given reaches
+// every sink of the track, among them the encoders of the connections that send it.
+class FrameSource : public webrtc::VideoTrackSource {
+ public:
+  FrameSource() : VideoTrackSource(/*remote=*/false) {}
+  void Deliver(const webrtc::VideoFrame& frame) { broadcaster_.OnFrame(frame); }
+
+ protected:
+  webrtc::VideoSourceInterface<webrtc::VideoFrame>* source() override { return &broadcaster_; }
+
+ private:
+  webrtc::VideoBroadcaster broadcaster_;
+};
+
+// A camera through WebRTC's capture module (V4L2 on Linux), captured while the source lives: the
+// last track of it gone, the module stops and its thread is joined.
+class CameraSource : public FrameSource, public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
+ public:
+  explicit CameraSource(webrtc::scoped_refptr<webrtc::VideoCaptureModule> module)
+      : module_(std::move(module)) {
+    module_->RegisterCaptureDataCallback(this);
+  }
+  ~CameraSource() override {
+    module_->StopCapture();
+    module_->DeRegisterCaptureDataCallback();
+  }
+  bool Start(const webrtc::VideoCaptureCapability& capability) {
+    return module_->StartCapture(capability) == 0;
+  }
+  void OnFrame(const webrtc::VideoFrame& frame) override { Deliver(frame); }
+
+ private:
+  webrtc::scoped_refptr<webrtc::VideoCaptureModule> module_;
+};
+
+// Frames made here rather than by a camera, for checks: a grey ramp with a white bar that moves
+// a step each frame, so a frame that arrives is known to be new and not black. Stamped with the
+// capture clock, as a camera's are.
+class PatternSource : public FrameSource {
+ public:
+  PatternSource(int width, int height, int fps) : width_(width), height_(height), fps_(fps) {
+    thread_ = std::thread([this] { Run(); });
+  }
+  ~PatternSource() override {
+    stop_ = true;
+    thread_.join();
+  }
+
+ private:
+  void Run() {
+    const auto period = std::chrono::microseconds(1'000'000 / fps_);
+    auto next = std::chrono::steady_clock::now();
+    for (int64_t n = 0; !stop_; ++n) {
+      auto buffer = webrtc::I420Buffer::Create(width_, height_);
+      const int bar = static_cast<int>((n * 8) % width_);
+      // Grey: the chroma planes at their middle.
+      webrtc::I420Buffer::SetBlack(buffer.get());
+      for (int y = 0; y < height_; ++y) {
+        uint8_t* row = buffer->MutableDataY() + y * buffer->StrideY();
+        for (int x = 0; x < width_; ++x) {
+          row[x] = (x >= bar && x < bar + 16) ? 235 : static_cast<uint8_t>(16 + 200 * x / width_);
+        }
+      }
+      Deliver(webrtc::VideoFrame::Builder()
+                  .set_video_frame_buffer(buffer)
+                  .set_timestamp_us(webrtc::TimeMicros())
+                  .set_rotation(webrtc::kVideoRotation_0)
+                  .build());
+      next += period;
+      std::this_thread::sleep_until(next);
+    }
+  }
+
+  const int width_;
+  const int height_;
+  const int fps_;
+  std::atomic<bool> stop_{false};
+  std::thread thread_;
+};
+
+// Hands each frame of a track to Rust upright as BGRA (`awr_frame`), mirrored when asked, as the
+// user's own camera is shown to them.
+class FrameSink : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
+ public:
+  FrameSink(void* context, bool mirror) : context_(context), mirror_(mirror) {}
+  void OnFrame(const webrtc::VideoFrame& frame) override {
+    webrtc::scoped_refptr<webrtc::I420BufferInterface> buffer =
+        frame.video_frame_buffer()->ToI420();
+    if (buffer == nullptr) {
+      return;
+    }
+    if (frame.rotation() != webrtc::kVideoRotation_0) {
+      buffer = webrtc::I420Buffer::Rotate(*buffer, frame.rotation());
+    }
+    const int width = buffer->width();
+    const int height = buffer->height();
+    const int stride = width * 4;
+    bgra_.resize(static_cast<size_t>(stride) * height);
+    libyuv::I420ToARGB(buffer->DataY(), buffer->StrideY(), buffer->DataU(), buffer->StrideU(),
+                       buffer->DataV(), buffer->StrideV(), bgra_.data(), stride, width, height);
+    const uint8_t* shown = bgra_.data();
+    if (mirror_) {
+      mirrored_.resize(bgra_.size());
+      libyuv::ARGBMirror(bgra_.data(), stride, mirrored_.data(), stride, width, height);
+      shown = mirrored_.data();
+    }
+    awr_frame(context_, shown, bgra_.size(), width, height, frame.timestamp_us());
+  }
+
+ private:
+  void* const context_;
+  const bool mirror_;
+  // Kept between frames, which are mostly of one size, so a frame allocates nothing.
+  std::vector<uint8_t> bgra_;
+  std::vector<uint8_t> mirrored_;
+};
+}  // namespace
+
+struct AwrSink {
+  webrtc::scoped_refptr<webrtc::VideoTrackInterface> track;
+  std::unique_ptr<FrameSink> sink;
+};
 
 extern "C" {
 
@@ -966,6 +1104,104 @@ void awr_track_id(AwrTrack* track, void* id) {
 
 void awr_track_destroy(AwrTrack* track) {
   delete track;
+}
+
+int32_t awr_cameras(void* out) {
+  std::unique_ptr<webrtc::VideoCaptureModule::DeviceInfo> info(
+      webrtc::VideoCaptureFactory::CreateDeviceInfo());
+  if (info == nullptr) {
+    return 0;
+  }
+  const uint32_t count = info->NumberOfDevices();
+  for (uint32_t i = 0; i < count; ++i) {
+    char name[webrtc::kVideoCaptureDeviceNameLength] = {};
+    char id[webrtc::kVideoCaptureUniqueNameLength] = {};
+    if (info->GetDeviceName(i, name, sizeof(name), id, sizeof(id)) != 0) {
+      continue;
+    }
+    awr_device(out, static_cast<int32_t>(i), name, strnlen(name, sizeof(name)), id,
+               strnlen(id, sizeof(id)));
+  }
+  return 1;
+}
+
+AwrTrack* awr_factory_camera(AwrFactory* factory, AwrStr id, AwrStr device, void* error) {
+  std::unique_ptr<webrtc::VideoCaptureModule::DeviceInfo> info(
+      webrtc::VideoCaptureFactory::CreateDeviceInfo());
+  if (info == nullptr) {
+    set(error, "cameras cannot be listed");
+    return nullptr;
+  }
+  std::string unique = text(device);
+  if (unique.empty()) {
+    char name[webrtc::kVideoCaptureDeviceNameLength] = {};
+    char first[webrtc::kVideoCaptureUniqueNameLength] = {};
+    if (info->NumberOfDevices() == 0 ||
+        info->GetDeviceName(0, name, sizeof(name), first, sizeof(first)) != 0) {
+      set(error, "no camera");
+      return nullptr;
+    }
+    unique = first;
+  }
+  auto module = webrtc::VideoCaptureFactory::Create(unique.c_str());
+  if (module == nullptr) {
+    set(error, "the camera could not be opened");
+    return nullptr;
+  }
+  webrtc::VideoCaptureCapability wanted;
+  wanted.width = AWR_CAMERA_WIDTH;
+  wanted.height = AWR_CAMERA_HEIGHT;
+  wanted.maxFPS = AWR_CAMERA_FPS;
+  wanted.videoType = webrtc::VideoType::kI420;
+  webrtc::VideoCaptureCapability capability;
+  if (info->GetBestMatchedCapability(unique.c_str(), wanted, capability) < 0) {
+    capability = wanted;
+  }
+  auto source = webrtc::make_ref_counted<CameraSource>(module);
+  if (!source->Start(capability)) {
+    set(error, "the camera would not start");
+    return nullptr;
+  }
+  factory->signaling->BlockingCall(
+      [&] { source->SetState(webrtc::MediaSourceInterface::kLive); });
+  auto track = factory->factory->CreateVideoTrack(source, text(id));
+  if (track == nullptr) {
+    set(error, "WebRTC made no track of the camera");
+    return nullptr;
+  }
+  return new AwrTrack{track};
+}
+
+AwrTrack* awr_factory_pattern(AwrFactory* factory, AwrStr id) {
+  auto source = webrtc::make_ref_counted<PatternSource>(AWR_CAMERA_WIDTH, AWR_CAMERA_HEIGHT,
+                                                        AWR_CAMERA_FPS);
+  factory->signaling->BlockingCall(
+      [&] { source->SetState(webrtc::MediaSourceInterface::kLive); });
+  auto track = factory->factory->CreateVideoTrack(source, text(id));
+  if (track == nullptr) {
+    return nullptr;
+  }
+  return new AwrTrack{track};
+}
+
+AwrSink* awr_track_watch(AwrTrack* track, int32_t mirror, void* context) {
+  if (track->track->kind() != webrtc::MediaStreamTrackInterface::kVideoKind) {
+    return nullptr;
+  }
+  auto* sink = new AwrSink{
+      webrtc::scoped_refptr<webrtc::VideoTrackInterface>(
+          static_cast<webrtc::VideoTrackInterface*>(track->track.get())),
+      std::make_unique<FrameSink>(context, mirror != 0)};
+  sink->track->AddOrUpdateSink(sink->sink.get(), webrtc::VideoSinkWants());
+  return sink;
+}
+
+void awr_sink_destroy(AwrSink* sink) {
+  if (sink == nullptr) {
+    return;
+  }
+  sink->track->RemoveSink(sink->sink.get());
+  delete sink;
 }
 
 }  // extern "C"

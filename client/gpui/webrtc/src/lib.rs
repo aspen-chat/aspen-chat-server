@@ -4,7 +4,8 @@
 //! milestone, as the phones' layers implement them over the same library in Swift and Kotlin.
 //! Media stays inside WebRTC: tracks are named to the engine by id, the microphone and speakers
 //! are WebRTC's own audio device module (PulseAudio, which PipeWire serves too), and its audio
-//! processing cancels the call's echo, as on the phones.
+//! processing cancels the call's echo, as on the phones. Cameras are WebRTC's capture module
+//! (V4L2), and a video track's frames reach the app through `WebRtc::watch`.
 //!
 //! WebRTC is reached through a C shim of our own (`shim/`), since the library is built against
 //! Chromium's libc++, which no Rust binding can name. Where the library was not built, the crate
@@ -34,26 +35,61 @@ pub enum Audio {
     Tone { hz: f64, played: PlayedLevel },
 }
 
-/// A microphone or speaker the audio device module lists.
+/// A microphone, speaker, or camera the system lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AudioDevice {
-    /// Its place in the module's list, by which it is chosen.
+pub struct Device {
+    /// Its place in the list, by which a microphone or speaker is chosen.
     pub index: u16,
     /// The system's name for it, for display.
     pub name: String,
-    /// The system's id for it, which outlasts a change of its place in the list.
+    /// The system's id for it, which outlasts a change of its place in the list, and by which a
+    /// camera is chosen.
     pub id: String,
 }
 
+/// Where a camera track's picture comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CameraChoice {
+    /// The camera of this id (`WebRtc::cameras`), or the first there is.
+    Device(Option<String>),
+    /// A bar moving across a grey ramp, made rather than captured: how a check sends video where
+    /// there is no camera, and knows a frame that arrives is new.
+    Pattern,
+}
+
+/// Why no camera track was opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CameraError {
+    /// The system lists no camera, or not the one chosen.
+    NoCamera,
+    /// The camera is there but would not start, in WebRTC's words: in use by a program that
+    /// holds it alone, or not readable by this user.
+    Failed(String),
+}
+
+/// A frame of a watched video track.
+pub struct VideoFrame<'a> {
+    pub width: u32,
+    pub height: u32,
+    /// BGRA, `width * 4` bytes to a row, top row first, upright.
+    pub bgra: &'a [u8],
+    /// When it is to be shown (a received frame) or was captured (one sent), in microseconds of
+    /// WebRTC's monotonic clock.
+    pub timestamp_us: i64,
+}
+
+/// Told each frame of a watched track, on WebRTC's thread, one frame at a time.
+pub type FrameSink = Box<dyn Fn(VideoFrame<'_>) + Send + Sync>;
+
 #[cfg(webrtc_linked)]
-pub use linked::WebRtc;
+pub use linked::{VideoWatch, WebRtc};
 
 /// Whether this build carries WebRTC.
 pub const AVAILABLE: bool = cfg!(webrtc_linked);
 
 #[cfg(not(webrtc_linked))]
 mod unlinked {
-    use super::{Audio, AudioDevice};
+    use super::{Audio, CameraChoice, CameraError, Device, FrameSink};
     use async_trait::async_trait;
     use std::sync::Arc;
     use voice_client::peer_connection::{
@@ -63,6 +99,9 @@ mod unlinked {
 
     /// This build has no WebRTC: `new` refuses, so nothing else is ever called.
     pub enum WebRtc {}
+
+    /// Never made: no `WebRtc` exists to watch with.
+    pub enum VideoWatch {}
 
     impl WebRtc {
         pub fn new(_audio: Audio) -> Result<Arc<Self>, String> {
@@ -77,7 +116,24 @@ mod unlinked {
             match *self {}
         }
 
-        pub fn devices(&self, _recording: bool) -> Vec<AudioDevice> {
+        pub fn devices(&self, _recording: bool) -> Vec<Device> {
+            match *self {}
+        }
+
+        pub fn cameras(&self) -> Vec<Device> {
+            match *self {}
+        }
+
+        pub fn open_camera(&self, _choice: &CameraChoice) -> Result<TrackId, CameraError> {
+            match *self {}
+        }
+
+        pub fn watch(
+            &self,
+            _track: &TrackId,
+            _mirror: bool,
+            _sink: FrameSink,
+        ) -> Option<VideoWatch> {
             match *self {}
         }
 
@@ -100,4 +156,4 @@ mod unlinked {
 }
 
 #[cfg(not(webrtc_linked))]
-pub use unlinked::WebRtc;
+pub use unlinked::{VideoWatch, WebRtc};
