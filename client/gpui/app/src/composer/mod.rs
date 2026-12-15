@@ -9,8 +9,9 @@
 //! and then to the input, whose change then finds nothing new. What is written is kept as a
 //! draft per account and channel (`Drafts`), noted on every change and kept a moment later and
 //! when the box goes. Words after `@` and `:` complete to tags and emoji in one list
-//! (`completions`). Others hear the caller is typing as the text changes, and that they
-//! stopped once it is empty, sent, or the box goes; a draft the box opens with is not typing.
+//! (`completions`), and a text beginning with `/` to bots' commands and their arguments, which
+//! sending invokes (`commands`). Others hear the caller is typing as the text changes, and that
+//! they stopped once it is empty, sent, or the box goes; a draft the box opens with is not typing.
 //! Sending posts the text as the server reads it (picks as references, an emoticon left at its
 //! end as its emoji), with the files in the tray above the box (`attaching`), and empties the box
 //! once the deployment has the message, posted or held. Where the caller may not post, the box
@@ -26,6 +27,7 @@
 
 mod attaching;
 mod closed;
+mod commands;
 mod completions;
 pub(crate) mod describe;
 mod emoji_completion;
@@ -129,6 +131,7 @@ pub struct Composer {
     emoticons: Emoticons,
     tagging: Tagging,
     emoji_completing: EmojiCompleting,
+    commanding: commands::Commanding,
     keyboard: Option<keyboard::Keyboard>,
     /// The list of what is scheduled here, while it is open, which follows the store.
     scheduled_list: Option<WeakEntity<scheduled::ScheduledList>>,
@@ -273,6 +276,7 @@ impl Composer {
             failures_seen,
             tagging: Tagging::default(),
             emoji_completing: EmojiCompleting::default(),
+            commanding: commands::Commanding::default(),
             keyboard: None,
             scheduled_list: None,
             held: held::Rows::default(),
@@ -309,6 +313,9 @@ impl Composer {
         }
         if topics.contains(&Topic::Uploads) {
             self.uploads_changed(cx);
+        }
+        if topics.contains(&Topic::Commands(self.channel)) {
+            self.load_commands_if_needed();
         }
         if topics.contains(&Topic::Scheduled(self.channel))
             && let Some(list) = self.scheduled_list.as_ref().and_then(WeakEntity::upgrade)
@@ -461,6 +468,7 @@ impl Composer {
                 self.sync.note_typing(self.channel);
             }
         }
+        self.load_commands_if_needed();
         self.search_members(cx);
         self.note_draft(cx);
         cx.notify();
@@ -499,9 +507,10 @@ impl Composer {
         }
     }
 
-    /// Whether typed emoticons become emoji: the account's "emoticons to emoji" preference.
+    /// Whether typed emoticons become emoji: the account's "emoticons to emoji" preference,
+    /// outside a command line.
     fn converts(&self) -> bool {
-        self.sync.preferences().account(&EMOTICON_EMOJI)
+        !self.command_line() && self.sync.preferences().account(&EMOTICON_EMOJI)
     }
 
     /// The text as it is sent: trimmed, an emoticon left at its end as its emoji, each pick as
@@ -546,16 +555,22 @@ impl Composer {
             self.send_waiting = true;
             return;
         }
-        let posting = match (self.starts_thread_of, self.scheduled_for) {
+        let command = match self.command_to_send(window, cx) {
+            commands::Sending::Message => None,
+            commands::Sending::Command(command) => Some(command),
+            commands::Sending::Stop => return,
+        };
+        let posting = match (command, self.starts_thread_of, self.scheduled_for) {
+            (Some(command), starter, _) => Posting::Command(command, starter),
             // A thread not made yet is offered no time (`tools`), so its box holds none.
-            (Some(starter), _) => Posting::StartThread(starter),
+            (None, Some(starter), _) => Posting::StartThread(starter),
             // A time held schedules the message, files and all, rather than sending it now.
-            (None, Some(at)) => match self.schedule_request(content.clone(), at, cx) {
+            (None, None, Some(at)) => match self.schedule_request(content.clone(), at, cx) {
                 Some((content, send_at)) => Posting::Scheduled(content, send_at),
                 None => return,
             },
-            (None, None) if self.in_thread(&self.sync.store()) => Posting::InThread,
-            (None, None) => Posting::InChannel,
+            (None, None, None) if self.in_thread(&self.sync.store()) => Posting::InThread,
+            (None, None, None) => Posting::InChannel,
         };
         self.sending = true;
         self.error = None;
@@ -608,6 +623,11 @@ impl Composer {
                     .send_message(channel, content, attachments, reply)
                     .await
                     .map(|_| ()),
+                (Ok(()), Posting::Command(command, starter)) => {
+                    commands::invoke(&sync, channel, starter, *command, attachments)
+                        .await
+                        .map(|_| ())
+                }
             };
             let _ = composer.update_in(cx, |composer, window, cx| {
                 composer.sending = false;
@@ -633,6 +653,7 @@ impl Composer {
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.tagging.reset();
         self.emoji_completing.reset();
+        self.commanding.reset();
         self.emoticons.clear();
         self.reply = None;
         self.echo = false;
@@ -795,6 +816,9 @@ enum Posting {
     StartThread(MessageId),
     /// Scheduled in the box's channel or thread, its content as the deployment takes it.
     Scheduled(ScheduledMessageCreateRequestContent, DateTime<Utc>),
+    /// A bot's command, invoked in the box's channel or thread, or in the thread the message
+    /// starts, which is made first.
+    Command(Box<commands::ToInvoke>, Option<MessageId>),
 }
 
 /// How many of the held messages of a box's place failed.
@@ -860,7 +884,7 @@ impl Render for Composer {
             .as_ref()
             .map(completions::Offered::announcement)
             .unwrap_or_default();
-        let open = offered.is_some();
+        let open = offered.as_ref().is_some_and(|offered| offered.len() > 0);
         let empty = self.written.text.is_empty() && !self.input.read(cx).is_composing();
         let tray = self.tray(cx);
         let paste = self.this.clone();
@@ -889,6 +913,7 @@ impl Render for Composer {
                 div()
                     .id("composer-failed")
                     .role(Role::Alert)
+                    .aria_label(error.clone())
                     .text_sm()
                     .text_color(theme.danger)
                     .child(error)

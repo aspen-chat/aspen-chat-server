@@ -13,6 +13,7 @@ use crate::net::normalize_server_url;
 use crate::store::{RecordStore, Topic};
 use aspen_client_api::LinkedState;
 use aspen_client_markup::links::{AspenLink, Place, SelfLinkTarget, SelfRoute};
+use aspen_wire::permissions::Permission;
 use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use uuid::Uuid;
 
@@ -43,10 +44,16 @@ pub enum Destination {
     /// `/register?invite={code}` signed in: the community invite a dual registration invite
     /// carries, or home.
     Registration(String),
+    /// `/bots/{bot}/add?permissions={names}`: what a bot's link opens, to add it to a community
+    /// giving it the permissions the link suggests ([`crate::bots::suggested_permissions`]).
+    BotAdd {
+        bot: UserId,
+        permissions: Vec<Permission>,
+    },
 }
 
 /// Where `target`, a link to a deployment the reader uses, opens in this client's screens;
-/// `None` for a route it has no screen for (the dashboard, adding a bot), for the attributions,
+/// `None` for a route it has no screen for (the dashboard), for the attributions,
 /// a page the app shows in place of its screen (`aspen_gpui::pages`), and for another deployment
 /// than the home, which this client does not sign in to: those but the home's attributions open
 /// in the system's browser.
@@ -63,7 +70,11 @@ pub fn destination(target: &SelfLinkTarget) -> Option<Destination> {
         SelfRoute::Dms => Some(Destination::Dms),
         SelfRoute::Invite { code } => Some(Destination::Invite(code.clone())),
         SelfRoute::Registration { code } => Some(Destination::Registration(code.clone())),
-        SelfRoute::Admin { .. } | SelfRoute::BotAdd { .. } | SelfRoute::Attributions => None,
+        SelfRoute::BotAdd { bot, permissions } => Some(Destination::BotAdd {
+            bot: id(bot)?,
+            permissions: crate::bots::suggested_permissions(permissions.as_deref()),
+        }),
+        SelfRoute::Admin { .. } | SelfRoute::Attributions => None,
     }
 }
 
@@ -581,16 +592,21 @@ mod tests {
             opened("https://chat.example/register?invite=abc123"),
             Some(Destination::Registration("abc123".to_owned()))
         );
+        assert_eq!(
+            opened(&format!(
+                "https://chat.example/bots/{MESSAGE}/add?permissions=sendMessages,nonsense"
+            )),
+            Some(Destination::BotAdd {
+                bot: uuid(MESSAGE),
+                permissions: vec![Permission::SendMessages],
+            })
+        );
     }
 
     #[test]
     fn what_this_client_cannot_show_opens_elsewhere() {
         assert_eq!(opened("https://chat.example/admin/reports"), None);
         assert_eq!(opened("https://chat.example/attributions"), None);
-        assert_eq!(
-            opened(&format!("https://chat.example/bots/{MESSAGE}/add")),
-            None
-        );
         assert_eq!(
             opened(&format!("https://other.example/communities/{COMMUNITY}")),
             None

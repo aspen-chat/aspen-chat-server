@@ -45,7 +45,7 @@ impl Sync {
         self.put_users(owned, Some(since));
         for bot in stale {
             let since = self.0.runtime.now_ms();
-            match self.0.client.call(ops::get_user(&bot.to_string())).await {
+            match self.0.client.call(ops::get_user(&bot.0.to_string())).await {
                 Ok(user) => self.put_users(vec![user], Some(since)),
                 Err(error) if error.is(ProblemCode::NotFound) => {
                     self.write(|store| store.forget_user(bot))
@@ -88,7 +88,7 @@ impl Sync {
         let user = self
             .0
             .client
-            .call(ops::update_user(&bot.to_string(), patch))
+            .call(ops::update_user(&bot.0.to_string(), patch))
             .await?;
         self.put_users(vec![user], None);
         Ok(())

@@ -7,14 +7,12 @@
 
 use crate::failure::failure_text;
 use crate::icons::Icon;
-use crate::manage::colors::{drawn, hue_color};
+use crate::manage::colors::{FIRST_HUE, hue_color, hue_picker};
 use crate::manage::{failed, hint};
-use crate::theme::{Look, Scheme};
 use aspen_client_core::community_settings::{
     PermissionGroup, names_keeping, permission_hint, permission_name,
 };
 use aspen_client_core::i18n::tr;
-use aspen_client_core::name_colors::hue_colors;
 use aspen_client_core::sync::Sync;
 use aspen_wire::message_enum::Role;
 use aspen_wire::message_enum::request::RoleUpdateRequest;
@@ -23,13 +21,10 @@ use aspen_wire::{CommunityId, RoleId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-
-/// The hue a role is offered when it is first given a colour: a blue.
-const FIRST_HUE: i16 = 210;
 
 /// A role as the editor holds it while it is being changed.
 #[derive(Clone, PartialEq)]
@@ -437,76 +432,29 @@ impl Roles {
         } else {
             shown.name.trim().to_owned()
         };
-        let look = cx.global::<Look>();
         let colour = (!role.everyone).then(|| {
-            let previews = shown.hue.map(|hue| {
-                let colors = hue_colors(i32::from(hue));
-                v_flex()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .text_sm()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(tr::roles::hue_label()),
-                            )
-                            .child(
-                                div()
-                                    .text_color(theme.muted_foreground)
-                                    .child(hue.to_string()),
-                            ),
-                    )
-                    .child(
-                        Slider::new(&self.hue)
-                            .accessibility_label(tr::roles::hue_label())
-                            .disabled(!editable),
-                    )
-                    .child(
-                        // As the name is drawn on the palette's raised surface in each scheme.
-                        h_flex()
-                            .gap_2()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .children(
-                                [(Scheme::Light, colors.light), (Scheme::Dark, colors.dark)].map(
-                                    |(scheme, rgb)| {
-                                        let tokens =
-                                            look.choices.palette.tokens(scheme, look.contrast);
-                                        div()
-                                            .px_3()
-                                            .py_1()
-                                            .rounded_md()
-                                            .border_1()
-                                            .border_color(tokens.line)
-                                            .bg(tokens.surface_raised)
-                                            .text_color(drawn(rgb))
-                                            .child(sample.clone())
-                                    },
-                                ),
-                            ),
-                    )
-            });
+            let roles = cx.entity().downgrade();
+            let hue_slider = self.hue.clone();
             v_flex()
                 .gap_2()
-                .child(
-                    Checkbox::new("role-colour")
-                        .label(tr::roles::color_label())
-                        .checked(shown.hue.is_some())
-                        .disabled(!editable)
-                        .on_click(cx.listener(|roles, checked: &bool, window, cx| {
-                            let hue = checked.then_some(FIRST_HUE);
-                            if let Some(hue) = hue {
-                                roles.hue.update(cx, |slider, cx| {
-                                    slider.set_value(f32::from(hue), window, cx)
-                                });
-                            }
-                            roles.change(cx, |draft| draft.hue = hue);
-                        })),
-                )
-                .child(hint(tr::roles::color_hint(), cx))
-                .children(previews)
+                .child(hue_picker(
+                    "role-colour",
+                    shown.hue,
+                    &self.hue,
+                    sample,
+                    tr::roles::color_hint(),
+                    editable,
+                    move |hue, window, cx| {
+                        if let Some(hue) = hue {
+                            hue_slider.update(cx, |slider, cx| {
+                                slider.set_value(f32::from(hue), window, cx)
+                            });
+                        }
+                        let _ =
+                            roles.update(cx, |roles, cx| roles.change(cx, |draft| draft.hue = hue));
+                    },
+                    cx,
+                ))
                 .child(
                     Checkbox::new("role-hoist")
                         .label(tr::roles::hoist_label())

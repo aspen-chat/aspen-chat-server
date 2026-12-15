@@ -1052,7 +1052,7 @@ impl Render for ProfileCard {
                         .justify_end()
                         .child(crate::copy_id::CopyIdButton::new(
                             "card-copy-id",
-                            self.user,
+                            self.user.0,
                             thing,
                         )),
                 )

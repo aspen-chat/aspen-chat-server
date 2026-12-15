@@ -1,9 +1,11 @@
 //! The message box's rules, free of any UI: what was picked in its text and where (`picks`),
-//! the `@` word being typed and what it may tag (`tags`), the `:` word and the emoji it may be
-//! (`emoji`), who is typing said as a sentence (`typing`), drafts kept on the device (`drafts`),
-//! the names files pasted or dropped go by (`transferred`), the times a message may be scheduled
-//! for (`schedule`), and how long a message is.
+//! a line naming a bot's command and what sending it comes to (`commands`), the `@` word being
+//! typed and what it may tag (`tags`), the `:` word and the emoji it may be (`emoji`), who is
+//! typing said as a sentence (`typing`), drafts kept on the device (`drafts`), the names files
+//! pasted or dropped go by (`transferred`), the times a message may be scheduled for
+//! (`schedule`), and how long a message is.
 
+pub mod commands;
 pub mod drafts;
 pub mod emoji;
 pub mod picks;

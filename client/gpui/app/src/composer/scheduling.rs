@@ -296,6 +296,7 @@ impl Composer {
         self.caret = end;
         self.tagging.reset();
         self.emoji_completing.reset();
+        self.commanding.reset();
         self.reply = scheduled.reply_to.map(|to| Reply {
             to,
             tag: scheduled.tag_replied,

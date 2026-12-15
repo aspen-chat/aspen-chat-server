@@ -1,0 +1,236 @@
+{
+  "description": "The arithmetic of the dashboard's line charts, which both clients draw alike: a chart's gridlines from zero (`scales`, by its largest value), the steps its x-axis names (`labelledSteps`, of `count` steps across a plot `plotWidth` wide), the step a pointer `offset` across the plot is at (`nearestSteps`), and the unbroken runs of a line, as [step, value] pairs (`runs`). Run by packages/app/src/features/admin/chartScale.test.ts and the GPUI client's core/src/chart.rs.",
+  "scales": [
+    {
+      "top": 0,
+      "step": 1,
+      "ceiling": 1,
+      "ticks": [0, 1]
+    },
+    {
+      "top": 0.5,
+      "step": 1,
+      "ceiling": 1,
+      "ticks": [0, 1]
+    },
+    {
+      "top": 1,
+      "step": 1,
+      "ceiling": 1,
+      "ticks": [0, 1]
+    },
+    {
+      "top": 3,
+      "step": 1,
+      "ceiling": 3,
+      "ticks": [0, 1, 2, 3]
+    },
+    {
+      "top": 4,
+      "step": 1,
+      "ceiling": 4,
+      "ticks": [0, 1, 2, 3, 4]
+    },
+    {
+      "top": 7,
+      "step": 2,
+      "ceiling": 8,
+      "ticks": [0, 2, 4, 6, 8]
+    },
+    {
+      "top": 9,
+      "step": 5,
+      "ceiling": 10,
+      "ticks": [0, 5, 10]
+    },
+    {
+      "top": 10,
+      "step": 5,
+      "ceiling": 10,
+      "ticks": [0, 5, 10]
+    },
+    {
+      "top": 37,
+      "step": 10,
+      "ceiling": 40,
+      "ticks": [0, 10, 20, 30, 40]
+    },
+    {
+      "top": 100,
+      "step": 50,
+      "ceiling": 100,
+      "ticks": [0, 50, 100]
+    },
+    {
+      "top": 101,
+      "step": 50,
+      "ceiling": 150,
+      "ticks": [0, 50, 100, 150]
+    },
+    {
+      "top": 850,
+      "step": 500,
+      "ceiling": 1000,
+      "ticks": [0, 500, 1000]
+    },
+    {
+      "top": 999,
+      "step": 500,
+      "ceiling": 1000,
+      "ticks": [0, 500, 1000]
+    },
+    {
+      "top": 1234,
+      "step": 500,
+      "ceiling": 1500,
+      "ticks": [0, 500, 1000, 1500]
+    },
+    {
+      "top": 20000,
+      "step": 5000,
+      "ceiling": 20000,
+      "ticks": [0, 5000, 10000, 15000, 20000]
+    },
+    {
+      "top": 123456,
+      "step": 50000,
+      "ceiling": 150000,
+      "ticks": [0, 50000, 100000, 150000]
+    }
+  ],
+  "labelledSteps": [
+    {
+      "count": 0,
+      "plotWidth": 300,
+      "steps": []
+    },
+    {
+      "count": 1,
+      "plotWidth": 300,
+      "steps": [0]
+    },
+    {
+      "count": 2,
+      "plotWidth": 50,
+      "steps": [0, 1]
+    },
+    {
+      "count": 5,
+      "plotWidth": 100,
+      "steps": [0, 4]
+    },
+    {
+      "count": 5,
+      "plotWidth": 600,
+      "steps": [0, 1, 2, 3, 4]
+    },
+    {
+      "count": 12,
+      "plotWidth": 300,
+      "steps": [0, 6, 11]
+    },
+    {
+      "count": 90,
+      "plotWidth": 400,
+      "steps": [0, 30, 59, 89]
+    },
+    {
+      "count": 90,
+      "plotWidth": 1000,
+      "steps": [0, 9, 18, 27, 36, 45, 53, 62, 71, 80, 89]
+    },
+    {
+      "count": 3,
+      "plotWidth": 1000,
+      "steps": [0, 1, 2]
+    }
+  ],
+  "nearestSteps": [
+    {
+      "offset": 0,
+      "plotWidth": 300,
+      "count": 0,
+      "step": null
+    },
+    {
+      "offset": -20,
+      "plotWidth": 300,
+      "count": 10,
+      "step": 0
+    },
+    {
+      "offset": 149,
+      "plotWidth": 300,
+      "count": 3,
+      "step": 1
+    },
+    {
+      "offset": 151,
+      "plotWidth": 300,
+      "count": 3,
+      "step": 1
+    },
+    {
+      "offset": 400,
+      "plotWidth": 300,
+      "count": 10,
+      "step": 9
+    },
+    {
+      "offset": 37.5,
+      "plotWidth": 300,
+      "count": 9,
+      "step": 1
+    },
+    {
+      "offset": 10,
+      "plotWidth": 0,
+      "count": 5,
+      "step": 4
+    }
+  ],
+  "runs": [
+    {
+      "values": [],
+      "runs": []
+    },
+    {
+      "values": [null, null],
+      "runs": []
+    },
+    {
+      "values": [1, 2, 3],
+      "runs": [
+        [
+          [0, 1],
+          [1, 2],
+          [2, 3]
+        ]
+      ]
+    },
+    {
+      "values": [1, null, 3],
+      "runs": [[[0, 1]], [[2, 3]]]
+    },
+    {
+      "values": [null, 5, null, 6, 7, null],
+      "runs": [
+        [[1, 5]],
+        [
+          [3, 6],
+          [4, 7]
+        ]
+      ]
+    },
+    {
+      "values": [2, 3, null, null, 4],
+      "runs": [
+        [
+          [0, 2],
+          [1, 3]
+        ],
+        [[4, 4]]
+      ]
+    }
+  ]
+}

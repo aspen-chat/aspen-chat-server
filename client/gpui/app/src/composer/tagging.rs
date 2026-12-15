@@ -6,10 +6,11 @@
 //! types by a search of every member where the server lets them search, so a large community's
 //! members can be tagged by name though the sample holds only those seen lately.
 //!
-//! The list is the box's one suggestion list (`completions`), which emoji completion shares.
+//! The list is the box's one suggestion list (`completions`), which emoji completion shares. The
+//! same search finds the people a command's argument may name (`commands`).
 
 use super::Composer;
-use super::completions::Row;
+use super::completions::{Row, initial};
 use crate::icons::Icon;
 use aspen_client_core::composer::picks::{PickKind, PickTarget, splice};
 use aspen_client_core::composer::tags::{
@@ -18,6 +19,7 @@ use aspen_client_core::composer::tags::{
 use aspen_client_core::i18n::tr;
 use aspen_client_core::store::RecordStore;
 use aspen_client_markup::mentions::{Query, query_at};
+use aspen_wire::message_enum::User;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{CommunityId, UserId};
 use gpui_kit::component::{ActiveTheme, Icon as Glyph, Sizable as _};
@@ -81,22 +83,7 @@ impl Composer {
         let community = self.community(store);
         let lowered = query.query.to_lowercase();
         let people = match community {
-            Some(community) => {
-                let found: Vec<UserId> = match &self.tagging.found {
-                    Some((searched, text, found))
-                        if *searched == community && *text == lowered.trim() =>
-                    {
-                        found.clone()
-                    }
-                    Some(_) | None => Vec::new(),
-                };
-                found
-                    .iter()
-                    .filter(|user| store.member_roles(community, **user).is_some())
-                    .filter_map(|user| store.user(*user))
-                    .chain(store.members(community))
-                    .collect()
-            }
+            Some(community) => self.members_for(store, community, &lowered),
             None => store
                 .channel(self.channel)
                 .map(|channel| {
@@ -133,18 +120,45 @@ impl Composer {
         })
     }
 
-    /// Searches the community's members for the `@` word being typed, once typing pauses,
-    /// where the caller may search.
+    /// The members of `community` a word typed as `lowered` may name: those the last search for
+    /// it found, still members, then the sample, which may hold some of them again.
+    pub(super) fn members_for<'a>(
+        &self,
+        store: &'a RecordStore,
+        community: CommunityId,
+        lowered: &str,
+    ) -> Vec<&'a User> {
+        let found: Vec<UserId> = match &self.tagging.found {
+            Some((searched, text, found)) if *searched == community && *text == lowered.trim() => {
+                found.clone()
+            }
+            Some(_) | None => Vec::new(),
+        };
+        found
+            .iter()
+            .filter(|user| store.member_roles(community, **user).is_some())
+            .filter_map(|user| store.user(*user))
+            .chain(store.members(community))
+            .collect()
+    }
+
+    /// Searches the community's members for the `@` word being typed, or a command's argument
+    /// naming someone, once typing pauses, where the caller may search.
     pub(super) fn search_members(&mut self, cx: &mut Context<Self>) {
         let (community, text) = {
             let store = self.sync.store();
             let Some(community) = self.community(&store) else {
                 return;
             };
-            let Some(query) = query_at(&self.written.text, self.caret) else {
+            let typed = if self.command_line() {
+                self.person_typed(&store)
+            } else {
+                query_at(&self.written.text, self.caret).map(|query| query.query)
+            };
+            let Some(typed) = typed else {
                 return;
             };
-            let text = query.query.to_lowercase().trim().to_owned();
+            let text = typed.to_lowercase().trim().to_owned();
             if text.is_empty() || !may_search(&store, community) {
                 return;
             }
@@ -266,34 +280,18 @@ impl Composer {
                         Some(Icon::UsersThree),
                     ),
                 };
-                let initial: SharedString = label
-                    .chars()
-                    .next()
-                    .map(String::from)
-                    .unwrap_or_default()
-                    .into();
                 let leading = match icon {
                     Some(icon) => Glyph::new(icon)
                         .small()
                         .text_color(theme.muted_foreground)
                         .into_any_element(),
-                    None => div()
-                        .flex_none()
-                        .size_5()
-                        .rounded_full()
-                        .bg(theme.secondary)
-                        .text_color(theme.secondary_foreground)
-                        .text_xs()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(initial)
-                        .into_any_element(),
+                    None => initial(&label, cx),
                 };
                 let (query, chosen) = (completions.query.clone(), suggestion.clone());
                 Row {
                     label,
                     detail: Some(detail),
+                    description: None,
                     leading,
                     pick: Box::new(move |composer, window, cx| {
                         composer.pick_tag(query.clone(), chosen.clone(), window, cx)

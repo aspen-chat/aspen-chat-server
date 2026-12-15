@@ -140,7 +140,7 @@ pub fn items(
     let bot = sync.store().user(user).is_some_and(|held| held.bot);
     let popup = actions(popup, sync, user, place, profile, window, cx);
     let thing = if bot { IdThing::Bot } else { IdThing::User };
-    copy_id::menu_item(popup, sync, user.to_string(), thing)
+    copy_id::menu_item(popup, sync, user.0, thing)
 }
 
 /// What the reader may do with `user`, in [`items`]' groups.

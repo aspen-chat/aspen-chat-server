@@ -43,6 +43,11 @@ the other's files or both run the same vectors.
   the document changes. `pnpm codegen:regen` in `client/` writes the document afresh, so after a
   server change the GPUI client fails to compile where the server's API no longer fits it, as the
   TypeScript client does.
+- **Merge patches.** A `PATCH` body the server writes with `#[merge_patch]` (`aspen_wire`'s own
+  update requests already do) says an absent field is unchanged and `null` clears it, which typify's
+  `Option<T>` cannot tell apart. `api`'s build script makes each field of such a body that is
+  optional and admits `null` an `Option<Option<T>>`, as `message_gen` does: `None` is left out and
+  `Some(None)` is written as `null`.
 - **Values a newer deployment adds.** A deployment may add a value to any string enum (the API
   changes only by addition), and the TypeScript client, which holds them as strings, takes one it
   does not know in its stride. So this client builds `aspen_wire` with `unknown_values` (in the
@@ -142,6 +147,8 @@ the other's files or both run the same vectors.
   | `spec/accounts_vectors.json`                    | `core/src/accounts.rs`                              | `packages/protocol/test/accountsVectors.test.ts`                                                      |
   | `spec/protocol_vectors.json`                    | `core/src/protocol.rs`                              | `packages/protocol/test/protocolVectors.test.ts`                                                      |
   | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                 | `packages/app/src/i18n/messages.test.ts`                                                              |
+  | `spec/chart_vectors.json`                       | `core/src/chart.rs`                                 | `packages/app/src/features/admin/chartScale.test.ts`                                                  |
+  | `spec/bot_command_pattern_vectors.json`         | `core/src/composer/commands.rs`                     | `packages/app/src/features/commands/pattern.test.ts`                                                  |
   | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                 | `packages/app/attributions/plugin.test.ts`                                                            |
   | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                          | `packages/desktop/src/main/autostartEntry.test.ts`                                                    |
 
@@ -325,6 +332,18 @@ What differs from the TypeScript client:
   opening a poll (where the caller holds Create polls), and choosing a time, the last two never in a
   thread not made yet. A choice of emoji that may be none (a poll option's) is
   `emoji_picker::choice_popover`, whose button under the picker clears it.
+- **Bots' commands** are typed in the box as the TypeScript client's `useCommandLine` takes them: a
+  text beginning with `/` is read by `core::composer::commands` (`commandLine.ts`), and
+  `app::composer::commands` offers it through the box's one suggestion list, turning tagging, emoji
+  completion, and emoticons off meanwhile: the bots' commands while the name is typed, then the
+  command's form above the box, its parameter at the caret marked, and people, roles, channels, and
+  communities by name, each remembered as a pick. Sending reads the line again with its files
+  (`invocation`) and invokes it (`Sync::invoke_command`), refuses a name two bots answer, or sends
+  it as a message. A `regex` parameter's pattern is compiled as the server compiles a published one
+  (`compile_pattern`), with the same engine, so the client never rewrites it; which patterns may be
+  published is the server's to decide, and the vectors' refused patterns are its alone. The form is
+  a group read whole, since the box (gpui-component's `Textarea`) names no description, and a
+  deployment's domain is typed whole, the box having no list of the other deployments.
 - **A time typed by hand** is `app::date_field::DateField`, a segment per part in the order and with
   the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
   the arrows and typed with digits as a browser's own date field is. Each is named by the field's
@@ -434,13 +453,77 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
   (`admin::action_name`, whose words `spec/moderation_actions.json` holds to the server's list), the
   message, person, or name it was about, and the community and channel or DM, each a link while it
   stands and marked deleted once it is gone. It pages by cursor.
+- **The overview** (`admin::overview`): the totals, each label a link to the tab listing what it
+  counts, and the growth of users and communities over a chosen range as two line charts.
+- **The server fleet** (`admin::fleet`): the voice servers (`admin::voice_servers`) added, changed,
+  told to take no new calls, and removed, each with the id and NATS user it must be given; and the
+  fleet's health, read again every 10 seconds: the API servers, the voice servers' reports, those
+  reporting under an id no one registered, the database's latency charted by percentile and read
+  again every minute, and the memory NATS keeps the streams in.
+- **Jobs** (`admin::jobs`), read again every 5 seconds, and **file transfers** (`admin::transfers`),
+  paged by cursor and narrowed to one person by `admin::user_picker`, which searches the user
+  directory.
+- **Settings** (`admin::settings`): the deployment's display name and icon (picked and cropped as a
+  profile picture is), its Privacy Policy and Terms of Use published or withdrawn, and its policies,
+  of which a save sends only what changed. An empty display name or stream size is sent as `null`,
+  which clears it.
+- **Registration invites** (`admin::invites`): one made with its uses, expiry, note, and, for a dual
+  invite, the community it also joins; its link (`invite_links::registration_path`) shown with a QR
+  code once made; and the invites with the first of revoked, used up, expired, or usable that holds
+  (`core::admin::RegistrationInviteState`), each copied, shown as a QR code, or revoked after
+  asking.
+- **Deployment roles** (`admin::roles`): the roles highest first, moved up and down, made, and each
+  edited beside the list: its name, its colour (`manage::colors::hue_picker`, which the community
+  role editor draws too), and its permissions, of which those the editor does not hold, or another
+  it ticked already includes, are disabled. A save sends only what changed, keeping the permissions
+  this build does not know, and a delete asks first.
+- **Newsletter** (`admin::newsletter`): the posts, drafts first, each draft opened in an editor that
+  saves it, mails it to the administrator alone (saving it first), or sends it to every subscriber
+  after asking, and deleted; a sent post opens fixed. The preview draws the saved body's Markdown as
+  a document is drawn, not the mail's HTML, which the app cannot draw.
+- **Federation** (`admin::federation`): this deployment's domain, protocol, and key, or that it
+  takes no part; its gates, of which a save sends only what changed
+  (`core::deployment_admin::Gates`); a deployment added and contacted at once; and the directory of
+  those known, keyed by domain, each checked again, put on and taken off the lists in force, its
+  offered key reviewed and accepted, its note changed or cleared, and forgotten. A list a newer
+  deployment names is not offered, since this build cannot name it back.
+- **Identity providers** (`admin::identity_providers`): the providers, each edited in its row's
+  place, where a save sends only what changed and never the issuer or client id
+  (`core::deployment_admin::ProviderDraft`), and the secret only when asked to replace it; one
+  added, which the deployment refuses unless the issuer's discovery document names it; one removed
+  after asking, saying how many accounts lose their link; and the addresses to register at each
+  provider, each copied by a button.
 - **The ID wizard** (`app::copy_id`), on in Settings' developer mode, adds Copy ID last to the menus
   of communities, channels, categories, messages, and call participants, to the profile card, and as
-  a column of the dashboard's tables (`PreferenceStore::id_wizard`).
+  a column of the dashboard's tables (`PreferenceStore::id_wizard`). It copies an id as the API
+  writes it, its bare UUID.
+- **Bots** (`app::bots`), from Your bots in Settings' developer mode, as `BotsDialog.tsx` has them:
+  the user's bots, followed in the store; one made, its token shown once with a copy button; a new
+  token, asked twice and reverified; public or private; its picture; its add link
+  (`/bots/{id}/add?permissions=`, `core::bots::add_path`) with the permissions it suggests; offered
+  to someone, the offer withdrawn; and deleted after asking. The offers made to the user sit beneath
+  the button (`bots::offers`), each accepted, which shows the bot's new token once, or declined. The
+  link opens the add screen (`bots::add`, `Destination::BotAdd`) in the conversation's place: the
+  communities where the user may add bots, and the permissions to give, each one the user holds and
+  may grant (`core::bots::giving`). `app/examples/bots.rs` drives it against a deployment.
 
-`app/examples/dashboard.rs` drives it against a deployment, granting its administrator the
-deployment's top role through the operator command it is given, and checks what each change leaves
-there; `app/examples/a11y.rs` audits its tabs when it is given that command too.
+A tab that reads again on a timer (`admin::parts::every`) keeps the timer in its view, which is
+dropped when another tab opens, so only the tab shown reads.
+
+The charts are `app::chart::LineChart`, drawn on a canvas in the palette's chart colours: gridlines
+and the scale at round steps, a crosshair and a readout of every series at the step under the
+pointer or chosen by the arrow keys, Home, and End once the chart has the focus, and a legend for
+more than one series. Its scale, its labelled steps, the step nearest the pointer, and the runs a
+missing value breaks a line into are `core::chart`, which `spec/chart_vectors.json` holds to the
+TypeScript client's `chartScale.ts`. Every chart's figures can be shown as a table instead, which is
+also how a screen reader reads them all.
+
+`app/examples/dashboard.rs`, `app/examples/dashboard2.rs`, and `app/examples/dashboard3.rs` drive it
+against a deployment, granting their administrator the deployment's top role through the operator
+command they are given, and check what each change leaves there; `dashboard3.rs` drives the
+newsletter, federation, and identity provider tabs, as far as a deployment that sends no mail, has
+no domain, and reaches no provider allows; `app/examples/a11y.rs` audits its tabs when it is given
+that command too.
 
 ## The browser
 

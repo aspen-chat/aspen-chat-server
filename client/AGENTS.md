@@ -485,13 +485,24 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   (for Ultra Lite, `aspen-ul --data <data> --runtime <runtime>`) for `admin grant` and
   `admin allow`: the directories, bans from the deployment, taking a community down, developer mode
   and the ID wizard, the moderation log, reviewing and resolving reports, and report categories,
-  with an account holding no role offered none of it.
-  `--example integration -- <origin> <directory> <operator command…>` drives what joins one area to
-  another, giving its account the top role and Ban users as the dashboard driver does: Settings'
-  search opening Sign-in and security and Email on a part of each, Email's address, verification (by
-  the code it reads from the Mailpit at `MAILPIT`, on a deployment that sends mail), and
-  preferences, Enter in each kind of dialog, and a person's menu copying their id and banning them
-  from the deployment.
+  with an account holding no role offered none of it. `--example dashboard2` takes the same
+  arguments and drives the rest: the overview's charts, the server fleet and its voice servers,
+  jobs, and file transfers. `--example dashboard3` takes them too and drives the newsletter (a draft
+  saved, changed, tested, and deleted, never sent), federation (a deployment found, checked, its
+  note changed and cleared, its lists shown, and forgotten), and identity providers (an address
+  copied and a provider that cannot be reached refused). `--example bots` takes them too and drives
+  bots from Settings' developer mode: one made, its token shown once and copied, a new token, made
+  public, its add link with a permission it suggests posted and followed to add it to a community,
+  and deleted after asking, checking what the deployment holds after each.
+  `--example commands -- <origin> <directory>` drives bots' commands in the message box: two bots it
+  makes publish their commands, and a member picks one, types an argument its pattern refuses, picks
+  a person as one, is refused a name both bots answer, and sends, checking what the deployment holds
+  after each. `--example integration -- <origin> <directory> <operator command…>` drives what joins
+  one area to another, giving its account the top role and Ban users as the dashboard driver does:
+  Settings' search opening Sign-in and security and Email on a part of each, Email's address,
+  verification (by the code it reads from the Mailpit at `MAILPIT`, on a deployment that sends
+  mail), and preferences, Enter in each kind of dialog, and a person's menu copying their id and
+  banning them from the deployment.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does

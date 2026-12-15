@@ -69,6 +69,8 @@ pub fn open(
             sync: sync.clone(),
             io: io.clone(),
             other_servers: cx.new(|cx| crate::servers::OtherServers::new(deployments.clone(), cx)),
+            bot_offers: cx
+                .new(|cx| crate::bots::offers::BotOffers::new(sync.clone(), io.clone(), cx)),
             accounts: accounts.clone(),
             confirming_off: false,
             confirming_sign_out: None,
@@ -119,6 +121,8 @@ pub struct Settings {
     sync: Sync,
     io: Io,
     other_servers: Entity<crate::servers::OtherServers>,
+    /// Bots others offer the user, read as Settings opens.
+    bot_offers: Entity<crate::bots::offers::BotOffers>,
     /// The window's accounts, which the Accounts section lists and signing out signs out of.
     accounts: AccountsHandle,
     /// Turning several accounts off was pressed, and waits to be confirmed.
@@ -1126,8 +1130,9 @@ impl Settings {
 
 impl Settings {
     /// Developer mode, kept with the account (`DeveloperSection`): the ID wizard it turns on
-    /// (its copy buttons and menu entries, [`crate::copy_id`]) is offered only while it is on,
-    /// and says why while it is off.
+    /// (its copy buttons and menu entries, [`crate::copy_id`]) and the user's bots
+    /// ([`crate::bots`]) are offered only while it is on, and say why while it is off. Bots
+    /// others offer the user show whether or not it is.
     fn developer(&self, cx: &mut Context<Self>) -> AnyElement {
         let preferences = self.sync.preferences();
         let (on, wizard) = (
@@ -1168,7 +1173,32 @@ impl Settings {
                 cx,
             ))
             .child(anchor(Setting::UserDeveloperIdWizard, wizard_toggle, cx))
+            .child(anchor(
+                Setting::UserDeveloperBots,
+                self.bots_button(on, cx),
+                cx,
+            ))
+            .child(self.bot_offers.clone())
             .into_any_element()
+    }
+
+    fn bots_button(&self, on: bool, cx: &App) -> Div {
+        let (sync, io) = (self.sync.clone(), self.io.clone());
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex().child(
+                    Button::new("settings-bots")
+                        .outline()
+                        .icon(Icon::Robot)
+                        .label(tr::bots::manage())
+                        .disabled(!on)
+                        .on_click(move |_, window, cx| crate::bots::open(&sync, &io, window, cx)),
+                ),
+            )
+            .when(!on, |button| {
+                button.child(hint(tr::bots::developer_mode_required(), cx))
+            })
     }
 }
 

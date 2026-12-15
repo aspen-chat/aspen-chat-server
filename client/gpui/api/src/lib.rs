@@ -133,6 +133,24 @@ mod tests {
         assert_eq!(serde_json::to_string(&absent).unwrap(), "{}");
     }
 
+    /// A merge patch tells a field left alone from one cleared: `None` is left out, `Some(None)`
+    /// is written as `null`, and each reads back as it was written.
+    #[test]
+    fn a_patch_says_cleared_apart_from_unchanged() {
+        let cleared = crate::DeploymentSettingsUpdateRequest {
+            event_stream_mib: Some(None),
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&cleared).unwrap();
+        assert_eq!(text, r#"{"eventStreamMib":null}"#);
+        let read: crate::DeploymentSettingsUpdateRequest = serde_json::from_str(&text).unwrap();
+        assert_eq!(read.event_stream_mib, Some(None));
+        let unchanged = crate::DeploymentSettingsUpdateRequest::default();
+        assert_eq!(serde_json::to_string(&unchanged).unwrap(), "{}");
+        let read: crate::DeploymentSettingsUpdateRequest = serde_json::from_str("{}").unwrap();
+        assert_eq!(read.event_stream_mib, None);
+    }
+
     /// An untagged enum's variants are told apart by their one-valued fields, so each answer
     /// reads as its own variant rather than the first, and a status no variant names is refused.
     #[test]

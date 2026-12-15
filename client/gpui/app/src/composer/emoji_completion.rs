@@ -158,6 +158,7 @@ impl Composer {
                 Row {
                     label: suggestion.label(),
                     detail,
+                    description: None,
                     leading,
                     pick: Box::new(move |composer, window, cx| {
                         composer.pick_emoji(query.clone(), chosen.clone(), window, cx)

@@ -605,9 +605,7 @@ impl Home {
                             }),
                     )
                 })
-                .map(|popup| {
-                    copy_id::menu_item(popup, &sync, community.to_string(), IdThing::Community)
-                })
+                .map(|popup| copy_id::menu_item(popup, &sync, community.0, IdThing::Community))
         }
     }
 

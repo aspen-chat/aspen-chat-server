@@ -27,6 +27,10 @@ pub enum IdThing {
     Community,
     Bot,
     LogEntry,
+    VoiceServer,
+    FileOffer,
+    RegistrationInvite,
+    DeploymentRole,
 }
 
 impl IdThing {
@@ -42,6 +46,10 @@ impl IdThing {
             IdThing::Community => id_of::community(),
             IdThing::Bot => id_of::bot(),
             IdThing::LogEntry => id_of::log_entry(),
+            IdThing::VoiceServer => id_of::voice_server(),
+            IdThing::FileOffer => id_of::file_offer(),
+            IdThing::RegistrationInvite => id_of::registration_invite(),
+            IdThing::DeploymentRole => id_of::deployment_role(),
         }
     }
 }
@@ -51,15 +59,18 @@ pub fn on(sync: &Sync) -> bool {
     sync.preferences().id_wizard()
 }
 
-/// `menu` with the wizard's entry for `id` at its end, while the wizard is on.
-pub fn menu_item(menu: PopupMenu, sync: &Sync, id: String, thing: IdThing) -> PopupMenu {
+/// `menu` with the wizard's entry for `id` at its end, while the wizard is on. An id is copied as
+/// the API writes it, its bare UUID, never as an id type's `Display` names it for logs.
+pub fn menu_item(menu: PopupMenu, sync: &Sync, id: uuid::Uuid, thing: IdThing) -> PopupMenu {
     if !on(sync) {
         return menu;
     }
     menu.item(
         PopupMenuItem::new(tr::bots::copy_id(thing.name()))
             .icon(Icon::IdentificationCard)
-            .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(id.clone()))),
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()))
+            }),
     )
 }
 
@@ -79,10 +90,20 @@ pub struct CopyIdButton {
 }
 
 impl CopyIdButton {
-    pub fn new(id: impl Into<ElementId>, value: impl ToString, thing: IdThing) -> Self {
+    /// `value` is copied as [`menu_item`] copies it.
+    pub fn new(id: impl Into<ElementId>, value: uuid::Uuid, thing: IdThing) -> Self {
         CopyIdButton {
             id: id.into(),
             value: value.to_string(),
+            thing,
+        }
+    }
+
+    /// For what is known by a code rather than a UUID (a registration invite), copied as it is.
+    pub fn code(id: impl Into<ElementId>, code: &str, thing: IdThing) -> Self {
+        CopyIdButton {
+            id: id.into(),
+            value: code.to_owned(),
             thing,
         }
     }

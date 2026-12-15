@@ -11,7 +11,9 @@
 //! - every enum typify writes for a string schema reads a value it does not know as
 //!   `Unrecognized`, as `aspen_wire`'s `#[open]` enums do in this client (`unknown_values`), and a
 //!   test made here from both schema documents holds every string enum they name to it; only the
-//!   one-valued fields telling an untagged enum's variants apart stay closed.
+//!   one-valued fields telling an untagged enum's variants apart stay closed;
+//! - every field of a `PATCH` body that `null` clears is an `Option<Option<T>>`, as
+//!   `message_gen`'s update requests are, so a patch can say "unchanged", "set", and "cleared".
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -50,7 +52,7 @@ fn main() {
         }
     }
 
-    let types = generate_types(schemas, &replaced);
+    let types = generate_types(schemas, &replaced, cleared_fields(&document, &replaced));
     let operations = generate_operations(&document, schemas);
     let events: Value = serde_json::from_str(
         &std::fs::read_to_string(&events_path)
@@ -175,6 +177,7 @@ fn items(list: &[syn::Item], module: &[String], found: &mut BTreeMap<String, Str
 fn generate_types(
     schemas: &serde_json::Map<String, Value>,
     replaced: &BTreeMap<String, String>,
+    cleared: BTreeMap<String, BTreeSet<String>>,
 ) -> TokenStream {
     let text = serde_json::to_string(schemas)
         .unwrap()
@@ -196,6 +199,13 @@ fn generate_types(
         .expect("typify writes the component schemas");
     let mut file: syn::File = syn::parse2(types).expect("typify's code parses");
     syn::visit_mut::VisitMut::visit_file_mut(&mut AbsentLists, &mut file);
+    let mut patches = MergePatches(cleared);
+    syn::visit_mut::VisitMut::visit_file_mut(&mut patches, &mut file);
+    assert!(
+        patches.0.is_empty(),
+        "typify wrote no field for these merge patch properties: {:?}",
+        patches.0
+    );
     open_string_enums(&mut file);
     quote!(#file)
 }
@@ -416,6 +426,103 @@ impl syn::visit_mut::VisitMut for AbsentLists {
         if optional {
             let ty = &field.ty;
             field.ty = syn::parse_quote!(::std::option::Option<#ty>);
+        }
+    }
+}
+
+/// The properties `null` clears, by the schema of each `PATCH` body this crate generates (those
+/// `aspen_wire` defines are `message_gen`'s, which already tell the three states apart), each as
+/// typify names its field. A property is cleared by `null` when it is optional and its schema
+/// admits `null`: the server's `#[merge_patch]` writes exactly those as `Option<Option<T>>`.
+fn cleared_fields(
+    document: &Value,
+    replaced: &BTreeMap<String, String>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let schemas = &document["components"]["schemas"];
+    let mut cleared = BTreeMap::new();
+    for item in document["paths"]
+        .as_object()
+        .into_iter()
+        .flat_map(|paths| paths.values())
+    {
+        let Some(reference) = item
+            .pointer("/patch/requestBody/content/application~1json/schema/$ref")
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let name = reference.trim_start_matches("#/components/schemas/");
+        if replaced.contains_key(name) {
+            continue;
+        }
+        let schema = &schemas[name];
+        let required: BTreeSet<&str> = schema["required"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let fields: BTreeSet<String> = schema["properties"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(property, value)| !required.contains(property.as_str()) && admits_null(value))
+            .map(|(property, _)| property.to_snake_case())
+            .collect();
+        if !fields.is_empty() {
+            cleared.insert(type_name(name), fields);
+        }
+    }
+    cleared
+}
+
+/// Whether a property's schema admits `null`: `type: [T, "null"]`, or a `oneOf` or `anyOf` with a
+/// `null` option, as utoipa writes an optional reference.
+fn admits_null(schema: &Value) -> bool {
+    let is_null = |option: &Value| option.get("type").and_then(Value::as_str) == Some("null");
+    schema["type"]
+        .as_array()
+        .is_some_and(|types| types.iter().any(|t| t.as_str() == Some("null")))
+        || ["oneOf", "anyOf"]
+            .iter()
+            .filter_map(|key| schema[*key].as_array())
+            .flatten()
+            .any(is_null)
+}
+
+/// Gives each field `null` clears (`cleared_fields`) its third state: typify writes it as an
+/// `Option<T>` that is left out when `None`, which cannot say "cleared", so it becomes an
+/// `Option<Option<T>>` whose `Some(None)` is written as `null` and read back by
+/// `aspen_wire::double_option`. Each field it changes is taken from the map, so what is left
+/// names a property typify wrote no field for.
+struct MergePatches(BTreeMap<String, BTreeSet<String>>);
+
+impl syn::visit_mut::VisitMut for MergePatches {
+    fn visit_item_struct_mut(&mut self, item: &mut syn::ItemStruct) {
+        let name = item.ident.to_string();
+        let Some(fields) = self.0.get_mut(&name) else {
+            return;
+        };
+        for field in &mut item.fields {
+            let Some(ident) = &field.ident else {
+                continue;
+            };
+            if !fields.remove(&ident.to_string()) {
+                continue;
+            }
+            let is_option = matches!(
+                &field.ty,
+                syn::Type::Path(path) if path.path.segments.last().is_some_and(|last| last.ident == "Option")
+            );
+            assert!(is_option, "typify wrote {name}.{ident} as no Option");
+            let ty = &field.ty;
+            field.ty = syn::parse_quote!(::std::option::Option<#ty>);
+            field.attrs.push(syn::parse_quote!(
+                #[serde(default, deserialize_with = "::aspen_wire::double_option")]
+            ));
+        }
+        if fields.is_empty() {
+            self.0.remove(&name);
         }
     }
 }

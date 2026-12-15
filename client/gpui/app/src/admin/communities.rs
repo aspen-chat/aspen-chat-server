@@ -164,8 +164,10 @@ impl Communities {
             id: "admin-communities",
             title: tr::admin::communities(),
             search_label: tr::admin::search_communities(),
-            id_thing: IdThing::Community,
-            row_id: |community: &AdminCommunityEntry| community.id.to_string(),
+            row_key: |community: &AdminCommunityEntry| community.id.0.to_string(),
+            id_thing: Some((IdThing::Community, |community: &AdminCommunityEntry| {
+                community.id.0
+            })),
             columns,
             default_sort: Some(NEWEST_FIRST),
         };

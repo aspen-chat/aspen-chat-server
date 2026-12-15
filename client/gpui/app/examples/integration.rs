@@ -614,7 +614,11 @@ fn copy_id(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pal: &Person, d
         .update(|cx| cx.read_from_clipboard())
         .and_then(|item| item.text())
         .expect("Copy user ID copied nothing");
-    assert_eq!(copied, pal.id.to_string(), "Copy user ID copied another id");
+    assert_eq!(
+        copied,
+        pal.id.0.to_string(),
+        "Copy user ID copied another id"
+    );
 }
 
 /// A holder of Ban users bans a person from the deployment from their menu, through the

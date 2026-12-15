@@ -12,7 +12,7 @@ use aspen_client_core::sync::{CursorPage, Sync};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::skeleton::Skeleton;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::future::Future;
@@ -139,6 +139,23 @@ impl<T: 'static> Read<T> {
         });
         self.reading = Some(task);
     }
+}
+
+/// Reads again every `period` for as long as the view lives (`useAdminRead`'s `every`): a tab's
+/// view is dropped when another tab opens, and its task with it.
+pub fn every<V: 'static>(
+    cx: &mut Context<V>,
+    period: std::time::Duration,
+    reload: fn(&mut V, &mut Context<V>),
+) -> Task<()> {
+    cx.spawn(async move |view, cx| {
+        loop {
+            cx.background_executor().timer(period).await;
+            if view.update(cx, reload).is_err() {
+                return;
+            }
+        }
+    })
 }
 
 /// A log read a page at a time by cursor (`useCursorLog`): the first page when made, and the
@@ -407,6 +424,7 @@ pub fn table(shape: TableShape, rows: Vec<(ElementId, Vec<Cell>)>, cx: &App) -> 
                     .when_some(cell.label, |drawn, label| drawn.aria_label(label))
                     .when(numeric, |cell| cell.whitespace_nowrap())
                     .child(cell.content)
+                    .test_support()
             }))
     });
     let skeleton = (0..skeleton_rows).map(|row| {
@@ -437,6 +455,7 @@ pub fn table(shape: TableShape, rows: Vec<(ElementId, Vec<Cell>)>, cx: &App) -> 
         .child(
             v_flex()
                 .id(id)
+                .test_support()
                 .role(Role::Table)
                 .aria_label(label)
                 .aria_row_count(total)
@@ -449,4 +468,213 @@ pub fn table(shape: TableShape, rows: Vec<(ElementId, Vec<Cell>)>, cx: &App) -> 
                 .children(skeleton),
         )
         .into_any_element()
+}
+
+/// A row of buttons choosing one of `options` (`ToggleButtonGroup`), the one `chosen` pressed,
+/// named `label` as a group; pressing one hands it to `choose`.
+pub fn choice_row<T: Copy + PartialEq + 'static>(
+    id: &str,
+    label: String,
+    options: Vec<(T, String)>,
+    chosen: T,
+    choose: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let choose = Rc::new(choose);
+    h_flex()
+        .id(SharedString::from(id.to_owned()))
+        .role(Role::Group)
+        .aria_label(label)
+        .flex_wrap()
+        .gap_1()
+        .children(options.into_iter().enumerate().map(|(at, (option, name))| {
+            let choose = choose.clone();
+            let pressed = option == chosen;
+            Button::new(SharedString::from(format!("{id}-{at}")))
+                .outline()
+                .small()
+                .label(name)
+                .selected(pressed)
+                .toggled(pressed)
+                .on_click(move |_, window, cx| choose(option, window, cx))
+        }))
+        .into_any_element()
+}
+
+/// The button that shows a section's charts as a table of every value, and back (Show as
+/// table), pressed while the table shows.
+pub fn table_toggle(
+    id: &str,
+    as_table: bool,
+    toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> Button {
+    Button::new(SharedString::from(format!("{id}-as-table")))
+        .ghost()
+        .small()
+        .label(if as_table {
+            tr::admin::show_charts()
+        } else {
+            tr::admin::show_table()
+        })
+        .toggled(as_table)
+        .on_click(move |_, window, cx| toggle(window, cx))
+}
+
+/// A panel holding one chart, or one figure, beside others (`figure` in the TypeScript client).
+pub fn panel(id: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+    let tokens = cx.tokens();
+    v_flex()
+        .id(id.into())
+        .min_w(px(260.))
+        .flex_1()
+        .flex_basis(px(0.))
+        .gap_2()
+        .p_4()
+        .rounded_lg()
+        .border_1()
+        .border_color(tokens.line)
+        .bg(tokens.surface_raised)
+}
+
+/// A state, never by colour alone: its icon in the state's colour, and its name (`Status`).
+pub fn status(icon: crate::icons::Icon, color: impl Into<Hsla>, label: String) -> Div {
+    h_flex()
+        .gap(px(6.))
+        .items_center()
+        .whitespace_nowrap()
+        .child(
+            gpui_kit::component::Icon::new(icon.weight(crate::icons::Weight::Fill))
+                .size(px(16.))
+                .text_color(color.into())
+                .flex_none(),
+        )
+        .child(label)
+}
+
+/// Something an operator should act on: a warning mark and what to do.
+pub fn caution(id: impl Into<SharedString>, text: String, cx: &App) -> AnyElement {
+    let tokens = cx.tokens();
+    h_flex()
+        .id(id.into())
+        .test_support()
+        .role(Role::Note)
+        .aria_label(text.clone())
+        .items_start()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .rounded_lg()
+        .border_1()
+        .border_color(tokens.line)
+        .bg(tokens.surface_raised)
+        .text_sm()
+        .child(
+            gpui_kit::component::Icon::new(
+                crate::icons::Icon::Warning.weight(crate::icons::Weight::Fill),
+            )
+            .size(px(16.))
+            .text_color(tokens.away)
+            .flex_none()
+            .mt_0p5(),
+        )
+        .child(div().min_w_0().child(text))
+        .into_any_element()
+}
+
+/// A subheading within a section.
+pub fn subheading(id: &str, text: String, cx: &App) -> AnyElement {
+    spoken::heading(SharedString::from(id.to_owned()), 3, text)
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.tokens().ink_muted)
+        .test_support()
+        .into_any_element()
+}
+
+/// A checkbox with a line of help under it (`ChoiceCheckbox`).
+pub fn choice_checkbox(
+    id: impl Into<ElementId>,
+    label: String,
+    hint: Option<String>,
+    checked: bool,
+    disabled: bool,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    v_flex()
+        .gap_1()
+        .child(
+            gpui_kit::component::checkbox::Checkbox::new(id)
+                .label(label)
+                .checked(checked)
+                .disabled(disabled)
+                .on_click(move |checked, window, cx| on_change(*checked, window, cx)),
+        )
+        .children(hint.map(|hint| {
+            div()
+                .ps(px(24.), cx)
+                .text_sm()
+                .text_color(cx.tokens().ink_muted)
+                .child(hint)
+        }))
+        .into_any_element()
+}
+
+/// A text field: its label over it, the input, and a line of help under it.
+pub fn field(
+    id: impl Into<ElementId>,
+    label: String,
+    hint: Option<String>,
+    input: &Entity<gpui_kit::component::input::InputState>,
+    cx: &App,
+) -> AnyElement {
+    v_flex()
+        .gap_1()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(label.clone()),
+        )
+        .child(
+            gpui_kit::component::input::Input::new(input)
+                .id(id)
+                .aria_label(label),
+        )
+        .children(hint.map(|hint| {
+            div()
+                .text_xs()
+                .text_color(cx.tokens().ink_muted)
+                .child(hint)
+        }))
+        .into_any_element()
+}
+
+/// An input holding `value`, made in `window`.
+pub fn input_of<V: 'static>(
+    value: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> Entity<gpui_kit::component::input::InputState> {
+    let value = value.into();
+    cx.new(|cx| {
+        let mut input = gpui_kit::component::input::InputState::new(window, cx);
+        input.set_value(value, window, cx);
+        input
+    })
+}
+
+/// What `input` holds, trimmed.
+pub fn typed(input: &Entity<gpui_kit::component::input::InputState>, cx: &App) -> String {
+    input.read(cx).value().trim().to_owned()
+}
+
+/// A whole number typed in `input` from `least` to `most` ([`parse_count`]); `None` while it is
+/// not one.
+pub fn typed_count(
+    input: &Entity<gpui_kit::component::input::InputState>,
+    least: i64,
+    most: i64,
+    cx: &App,
+) -> Option<i64> {
+    aspen_client_core::admin::parse_count(&typed(input, cx), least, most)
 }

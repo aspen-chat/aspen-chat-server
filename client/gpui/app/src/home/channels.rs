@@ -344,7 +344,7 @@ impl Home {
                     )
                 })
                 .map(|popup| menus::channel_management(popup, &sync, channel, &name, ty))
-                .map(|popup| copy_id::menu_item(popup, &sync, channel.to_string(), id_thing(ty)))
+                .map(|popup| copy_id::menu_item(popup, &sync, channel.0, id_thing(ty)))
         }
     }
 
@@ -471,9 +471,7 @@ impl Home {
                         )
                     })
                 })
-                .map(|popup| {
-                    copy_id::menu_item(popup, &sync, category.to_string(), IdThing::Category)
-                })
+                .map(|popup| copy_id::menu_item(popup, &sync, category.0, IdThing::Category))
         }
     }
 

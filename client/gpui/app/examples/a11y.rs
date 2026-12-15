@@ -150,14 +150,16 @@ fn dashboard(
             tr::reports::categories_hint(),
         ),
     ] {
-        settle(cx, window, |window| {
-            window
-                .find_all_by_label(&tab)
-                .iter()
-                .any(|element| element.role() == Some(Role::Link))
-        });
+        // The tab in the dashboard's own list: the overview's figures link to some tabs too,
+        // under the same names.
+        let tab_link = |window: &mut Window| {
+            window.find_all_by_label(&tab).into_iter().find(|element| {
+                element.role() == Some(Role::Link) && support::drive::within(element, "admin-tabs")
+            })
+        };
+        settle(cx, window, |window| tab_link(window).is_some());
         cx.update_window(window, |_, window, cx| {
-            let link = support::drive::find_with_role(window, &tab, Role::Link);
+            let link = tab_link(window).unwrap();
             support::drive::click(window, &link, cx);
         })
         .unwrap();

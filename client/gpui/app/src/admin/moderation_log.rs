@@ -99,7 +99,7 @@ impl ModerationLog {
         if wizard {
             cells.push(Cell::element(CopyIdButton::new(
                 SharedString::from(format!("{ID}-copy-{key}")),
-                key.clone(),
+                entry.id,
                 IdThing::LogEntry,
             )));
         }
@@ -152,7 +152,7 @@ impl ModerationLog {
                 ))
                 .into_any_element()
         } else {
-            bare_id(id.into(), user.to_string())
+            bare_id(id.into(), user.0.to_string())
         }
     }
 
@@ -256,7 +256,7 @@ impl ModerationLog {
             parts.push(match &details.community {
                 None => bare_id(
                     format!("log-community-{}", entry.id).into(),
-                    community.to_string(),
+                    community.0.to_string(),
                 ),
                 Some(logged) if logged.deleted => words(
                     format!("log-community-{}", entry.id),
@@ -274,7 +274,7 @@ impl ModerationLog {
             parts.push(match &details.channel {
                 None => bare_id(
                     format!("log-channel-{}", entry.id).into(),
-                    channel.to_string(),
+                    channel.0.to_string(),
                 ),
                 Some(logged) => {
                     let gone = details.community.as_ref().is_some_and(|c| c.deleted);

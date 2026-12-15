@@ -541,10 +541,10 @@ impl SecurityPanel {
                 let (passkey, name) = (passkey, name.clone());
                 async move {
                     let request = PasskeyUpdateRequest {
-                        name: Some(name.parse().map_err(|_| Error::Malformed {
+                        name: Some(Some(name.parse().map_err(|_| Error::Malformed {
                             operation: "renamePasskey",
                             cause: "the name is too long".into(),
-                        })?),
+                        })?)),
                     };
                     client
                         .call(operations::rename_passkey(&me(), &passkey, &request))

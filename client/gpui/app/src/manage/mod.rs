@@ -211,9 +211,14 @@ pub struct Confirm {
     /// The button's label while its work runs; `None` keeps its own, as `ConfirmModal` does.
     busy: Option<SharedString>,
     work: Send<()>,
+    /// What follows once the work is done and the dialog closed.
+    done: Option<Done>,
     pending: bool,
     error: Option<String>,
 }
+
+/// What follows a dialog's work once it is done.
+pub type Done = Rc<dyn Fn(&mut Window, &mut App)>;
 
 impl Confirm {
     pub fn new(
@@ -229,9 +234,16 @@ impl Confirm {
             button,
             busy,
             work,
+            done: None,
             pending: false,
             error: None,
         }
+    }
+
+    /// Runs `done` once the work is done.
+    pub fn then(mut self, done: Done) -> Self {
+        self.done = Some(done);
+        self
     }
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -241,8 +253,12 @@ impl Confirm {
         self.pending = true;
         self.error = None;
         let work = (self.work)(self.sync.clone(), ());
+        // Held apart from the dialog, which may be dismissed while the work is on its way: what
+        // follows the work follows it whether or not the dialog is still open.
+        let then = self.done.clone();
         cx.spawn_in(window, async move |confirm, cx| {
             let done = work.await;
+            let succeeded = done.is_ok();
             let _ = confirm.update_in(cx, |confirm, window, cx| match done {
                 Ok(()) => window.close_dialog(cx),
                 Err(error) => {
@@ -251,6 +267,9 @@ impl Confirm {
                     cx.notify();
                 }
             });
+            if succeeded && let Some(then) = then {
+                let _ = cx.update(|window, cx| then(window, cx));
+            }
         })
         .detach();
         cx.notify();
@@ -329,5 +348,23 @@ pub fn open_confirm(
     cx: &mut App,
 ) {
     let confirm = cx.new(|_| Confirm::new(sync.clone(), hint, button, busy, work));
+    open(title, confirm, Enter::Nothing, window, cx);
+}
+
+/// Opens a dialog that asks before `work`, as [`open_confirm`] does, and runs `done` once the
+/// work is done: reading again what the work changed.
+#[allow(clippy::too_many_arguments)]
+pub fn open_confirm_then(
+    sync: &Sync,
+    title: SharedString,
+    hint: SharedString,
+    button: SharedString,
+    busy: Option<SharedString>,
+    work: Send<()>,
+    done: Done,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let confirm = cx.new(|_| Confirm::new(sync.clone(), hint, button, busy, work).then(done));
     open(title, confirm, Enter::Nothing, window, cx);
 }

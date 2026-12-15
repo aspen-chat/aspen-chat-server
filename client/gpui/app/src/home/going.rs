@@ -5,6 +5,7 @@
 //! `ChannelScreen`'s missing states).
 
 use super::{Home, landing};
+use crate::bots::add::BotAddScreen;
 use crate::joining::invite::InviteScreen;
 use crate::navigate::aspen_link_page;
 use crate::personal::{Page, Personal};
@@ -17,7 +18,8 @@ use aspen_client_core::sync::Status;
 use aspen_client_markup::links::AspenLink;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Channel;
-use aspen_wire::{ChannelId, MessageId};
+use aspen_wire::permissions::Permission;
+use aspen_wire::{ChannelId, MessageId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{StyledExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -66,7 +68,8 @@ impl Home {
             Destination::Community(_)
             | Destination::Channel { .. }
             | Destination::Invite(_)
-            | Destination::Registration(_) => {}
+            | Destination::Registration(_)
+            | Destination::BotAdd { .. } => {}
         }
         self.going = None;
         self.reading = None;
@@ -99,6 +102,9 @@ impl Home {
             }
             Destination::Invite(code) => self.open_invite(code, window, cx),
             Destination::Registration(code) => self.open_registration(code, window, cx),
+            Destination::BotAdd { bot, permissions } => {
+                self.open_bot_add(bot, permissions, window, cx)
+            }
         }
         cx.notify();
     }
@@ -199,7 +205,8 @@ impl Home {
             | Destination::Activity
             | Destination::Saved
             | Destination::Invite(_)
-            | Destination::Registration(_) => self.going = None,
+            | Destination::Registration(_)
+            | Destination::BotAdd { .. } => self.going = None,
         }
         cx.notify();
     }
@@ -362,14 +369,35 @@ impl Home {
     fn open_invite(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
         self.open(None, window, cx);
         let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
-        self.invite = Some(cx.new(|cx| InviteScreen::new(sync, navigate, code, cx)));
+        self.invite = Some(
+            cx.new(|cx| InviteScreen::new(sync, navigate, code, cx))
+                .into(),
+        );
     }
 
     /// The screen of the community invite the registration invite `code` carries, or home.
     fn open_registration(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
         self.open(None, window, cx);
         let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
-        self.invite =
-            Some(cx.new(|cx| InviteScreen::registration(sync, navigate, code, window, cx)));
+        self.invite = Some(
+            cx.new(|cx| InviteScreen::registration(sync, navigate, code, window, cx))
+                .into(),
+        );
+    }
+
+    /// What `bot`'s link opens: adding it to a community, giving it what the link suggests.
+    fn open_bot_add(
+        &mut self,
+        bot: UserId,
+        permissions: Vec<Permission>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open(None, window, cx);
+        let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
+        self.invite = Some(
+            cx.new(|cx| BotAddScreen::new(sync, navigate, bot, permissions, cx))
+                .into(),
+        );
     }
 }
