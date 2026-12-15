@@ -31,7 +31,7 @@ use uuid::Uuid;
 use voice_client::peer_connection::TrackId;
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, CallStatus};
-use voice_protocol::signal::{MediaSource, WatchedVideo};
+use voice_protocol::signal::{MediaKind, MediaSource, WatchedVideo};
 
 /// Carries each snapshot from the engine's thread to the window's, and plays the call's sounds
 /// on the engine's thread as it gives them.
@@ -559,14 +559,14 @@ impl Calls {
                     .participants
                     .iter()
                     .flat_map(|participant| {
-                        participant.sources.iter().filter_map(|sent| {
-                            matches!(sent.source, MediaSource::Screen | MediaSource::Camera).then(
-                                || WatchedVideo {
-                                    user: participant.user,
-                                    source: sent.source,
-                                },
-                            )
-                        })
+                        participant
+                            .sources
+                            .iter()
+                            .filter(|sent| sent.source.kind() == MediaKind::Video)
+                            .map(|sent| WatchedVideo {
+                                user: participant.user,
+                                source: sent.source,
+                            })
                     })
                     .collect()
             } else {
