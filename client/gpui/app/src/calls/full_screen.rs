@@ -116,7 +116,8 @@ impl FullScreen {
                                 .small()
                                 .icon(KitIcon::new(Icon::CornersIn).small().text_color(white()))
                                 .accessibility_label(tr::voice::exit_full_screen())
-                                .tooltip(tr::voice::exit_full_screen_hint())
+                                .tooltip(tr::voice::exit_full_screen())
+                                .accessibility_description(tr::voice::exit_full_screen_hint())
                                 .on_click(move |_, _, cx| {
                                     leave_button.update(cx, |calls, cx| calls.expand(None, cx));
                                 }),
