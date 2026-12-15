@@ -1924,7 +1924,15 @@ impl Conversation {
             {
                 self.ask_for(original, cx);
             }
-            replies::line(message, original, community, store, &self.on_jump, cx)
+            replies::line(
+                message,
+                original,
+                community,
+                store,
+                &self.sync,
+                &self.on_jump,
+                cx,
+            )
         });
         let theme = cx.theme();
         v_flex()

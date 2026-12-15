@@ -2,11 +2,13 @@
 //! the message box while what is written there replies to one is the box's
 //! (`composer::reply_bar`).
 
+use crate::avatar::{AvatarSize, avatar};
 use crate::icons::Icon;
 use aspen_client_api::LinkedState;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::store::{Missing, RecordStore};
+use aspen_client_core::sync::Sync;
 use aspen_client_markup::reply_preview::{decode_custom_emoji, decode_tags, reply_preview};
 use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum::Message;
@@ -60,7 +62,7 @@ pub(crate) fn person_name(
 
 pub type OnJump = Rc<dyn Fn(MessageId, &mut Window, &mut App)>;
 
-/// Above `reply`, the message it answers: its author's initial and name (with `@` before it when
+/// Above `reply`, the message it answers: its author's picture and name (with `@` before it when
 /// the reply tagged them), and a line of its text, which jumps to it when pressed. A bend from
 /// the picture's column joins the two, as a thread drawn between them.
 pub fn line(
@@ -68,6 +70,7 @@ pub fn line(
     original: MessageId,
     community: Option<CommunityId>,
     store: &RecordStore,
+    sync: &Sync,
     on_jump: &OnJump,
     cx: &App,
 ) -> AnyElement {
@@ -103,7 +106,7 @@ pub fn line(
             .bg(theme.muted)
             .into_any_element(),
         Original::Shown(original) => {
-            shown_original(reply, original, community, store, on_jump, cx).into_any_element()
+            shown_original(reply, original, community, store, sync, on_jump, cx).into_any_element()
         }
     };
     h_flex()
@@ -123,6 +126,7 @@ fn shown_original(
     original: &Message,
     community: Option<CommunityId>,
     store: &RecordStore,
+    sync: &Sync,
     on_jump: &OnJump,
     cx: &App,
 ) -> impl IntoElement {
@@ -130,12 +134,13 @@ fn shown_original(
     let name = person_name(original.author, community, store);
     let tagged = reply.mentions.users.contains(&original.author);
     let preview = preview(original, community, store);
-    let initial: SharedString = name
-        .as_deref()
-        .and_then(|name| name.chars().next())
-        .map(String::from)
-        .unwrap_or_default()
-        .into();
+    let picture = avatar(
+        name.as_deref().unwrap_or_default(),
+        store.user(original.author).and_then(|author| author.icon),
+        AvatarSize::Xs,
+        sync,
+        cx,
+    );
     let (on_jump, id) = (on_jump.clone(), original.id);
     h_flex()
         .id("reply-original")
@@ -154,19 +159,7 @@ fn shown_original(
         .cursor_pointer()
         .hover(|style| style.text_color(theme.foreground))
         .on_click(move |_, window, cx| on_jump(id, window, cx))
-        .child(
-            div()
-                .flex_none()
-                .size_5()
-                .rounded_full()
-                .bg(theme.secondary)
-                .text_color(theme.secondary_foreground)
-                .text_xs()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(initial),
-        )
+        .child(picture)
         .child(match name {
             Some(name) => div()
                 .flex_none()
