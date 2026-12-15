@@ -159,8 +159,9 @@ fn main() {
     let community = block_on(owner.client.call(operations::create_community(&request(
         json!({ "name": format!("Polls {}", fastrand::u16(..)) }),
     ))))
-    .expect("making the community")
-    .id;
+    .expect("making the community");
+    let general = support::default_channel(&community);
+    let community = community.id;
     let general = block_on(
         owner
             .client
@@ -169,8 +170,8 @@ fn main() {
     .expect("listing its channels")
     .data
     .into_iter()
-    .next()
-    .expect("a new community has a channel");
+    .find(|channel| channel.id == general)
+    .expect("a community lists its default channel");
     let invite = block_on(
         owner
             .client

@@ -365,18 +365,14 @@ fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
     serde_json::from_value(value).unwrap()
 }
 
-/// Makes a community of the reader's own, returning it and its first text channel.
+/// Makes a community of the reader's own, returning it and the text channel it starts with.
 fn community(me: &Client) -> (aspen_wire::CommunityId, ChannelId) {
     let name = format!("Attachments {}", fastrand::u16(..));
     let community = block_on(me.call(operations::create_community(&request(
         json!({ "name": name }),
     ))))
-    .expect("making the community")
-    .id;
-    let channels = block_on(me.call(operations::list_community_channels(&community)))
-        .expect("listing its channels");
-    let channel = channels.data.first().expect("a first channel").id;
-    (community, channel)
+    .expect("making the community");
+    (community.id, support::default_channel(&community))
 }
 
 /// Waits until the server has made the previews of `attachments`.
