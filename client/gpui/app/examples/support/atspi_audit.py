@@ -307,7 +307,9 @@ CONTROLS = {
     "switch",
 }
 ENTRIES = {"entry", "password text", "text", "spin button", "slider"}
-CONTAINERS_OF_CONTENT = {"dialog", "alert", "alert dialog", "file chooser"}
+# Floating layers, drawn over the page rather than in it, which the web client's axe audit also
+# leaves out of the landmark rule: what is in one needs no landmark.
+CONTAINERS_OF_CONTENT = {"dialog", "alert", "alert dialog", "file chooser", "menu"}
 CONTENT = {
     "heading",
     "label",

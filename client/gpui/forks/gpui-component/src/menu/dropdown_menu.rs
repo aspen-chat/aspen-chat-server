@@ -110,6 +110,8 @@ where
             window.use_keyed_state(self.id.clone(), cx, |_, _| DropdownMenuState::default());
 
         Popover::new(SharedString::from(format!("popover:{}", self.id)))
+            // Aspen fork: the menu is what a screen reader meets.
+            .menu()
             .appearance(false)
             .overlay_closable(false)
             .trigger(self.trigger)

@@ -897,13 +897,13 @@ grapheme in the face that draws it; `harfrust`, which forms Bengali's ra-phala a
 `gpui-base`, whose input draws and moves its selection by cluster, and whose popovers can be named
 and leave a menu to be the menu; `markdown` (markdown-rs), which reads `*` and `_` written against
 each other as micromark does; `accesskit_android`, which sends Android no accessibility event while
-accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is, that
-a disabled button is disabled, and which nodes are in a live region; and `gpui-component`, whose
-Close buttons are named in the app's language and whose icon-only buttons' tooltips are their names.
-The tenth, `gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path
-(see Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace
-of its own, its tests run from its own directory. `forks/README.md` says what each changes, how to
-run its tests, and when it can be dropped.
+accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is,
+that a disabled button is disabled, and which nodes are in a live region; and `gpui-component`,
+whose Close buttons are named in the app's language and whose icon-only buttons' tooltips are their
+names. The tenth, `gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names
+by path (see Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a
+workspace of its own, its tests run from its own directory. `forks/README.md` says what each
+changes, how to run its tests, and when it can be dropped.
 
 ## Android
 

@@ -34,18 +34,14 @@ use support::drive::{
     Kept, answer_yes, click_label, hover_newest, linger, open, press, save, settle, type_into,
 };
 
-/// Why a violation the run finds is left standing.
+/// Why a violation the run finds is left standing: a defect of a crate this client does not
+/// fork, each a variant naming it. None is left standing.
 #[derive(Debug, Clone, Copy)]
-enum Known {
-    /// gpui-base's `Popover` sets `Role::Dialog` on its content, which a menu's popover cannot
-    /// unset (gpui-base `popover.rs`), so a screen reader says "dialog" before every menu.
-    MenuInPopoverDialog,
-}
+enum Known {}
 
 /// The violations left standing, each by the screen it is found on and its rule. The run fails
 /// when one is not found, so the fix that removes it removes its entry too.
-const KNOWN: &[(&str, &str, Known)] =
-    &[("message-menu", "menu-in-dialog", Known::MenuInPopoverDialog)];
+const KNOWN: &[(&str, &str, Known)] = &[];
 
 /// `violations` less those [`KNOWN`] leaves standing, with a violation of its own for each entry
 /// of it that matched nothing.

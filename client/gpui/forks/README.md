@@ -353,26 +353,33 @@ rm Cargo.lock
     public, so a participant of the client's own is ordered by where it is painted and redraws when
     what it adds to a copy changes, as the crate's own `SelectableText` does.
 
+  And in what `Popover` says to a screen reader (`src/popover.rs`, `surface`): a popover's surface
+  is a dialog named by `Popover::accessibility_label`, and one marked `Popover::menu` takes no role,
+  so the menu inside it is what a screen reader meets. Upstream's surface is always an unnamed
+  dialog, so every menu is read as an unnamed dialog with a menu in it.
+
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
   marked. Two of its unit tests are changed to compile against the `gpui` fork and the published
   files, each marked: one builds a `WrappedLineLayout`, which has a field of the fork's own, from
   its default, and one reads the crate's README rather than the repository's.
 
-- **Upstream's own fix:** none. Drop this fork if gpui-base draws and reports selections by cluster
-  and moves its arrows by the paragraph, or if the client moves off gpui-kit.
+- **Upstream's own fix:** none. Drop this fork if gpui-base draws and reports selections by cluster,
+  moves its arrows by the paragraph, and lets a popover be named or be a menu's, or if the client
+  moves off gpui-kit.
 
 ### Running its tests
 
 The client's checks hold the changes: `composer::tests` (the message box's selection boxes and arrow
 keys) and `selectable::tests` (a message's selection) in `aspen_gpui`, which lay text out with the
-client's fonts. The crate's own unit tests run here, with their `test-support` feature; the input's
+client's fonts, and the `a11y` example reads a menu's popover back as a screen reader does. The
+crate's own unit tests run here, with their `test-support` feature; the input's and the popover's
 are the ones its changes touch:
 
 ```sh
 cd client/gpui/forks/gpui-base
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --features test-support --lib -- input::
+cargo test --features test-support --lib -- input:: popover::
 rm Cargo.lock
 ```
 
@@ -551,6 +558,8 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - The Close buttons it draws on dialogs, sheets, alerts, and notifications are named by
     `set_close_label`, which the client calls with its own word in the language it shows
     (`language.rs`); 1.0.0 names them "Close" in every language.
+  - `Popover::menu` and `Popover::accessibility_label` pass through to gpui-base's (above), and a
+    dropdown menu's popover is a menu's.
   - An icon-only `Button`'s name and its tooltip are one text: a name given alone
     (`accessibility_label`) is shown as its tooltip too, and a tooltip differing from the name fails
     a debug assertion; a hint goes in `accessibility_description`, which is new. A tooltip that
@@ -567,14 +576,17 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
 ### Running its tests
 
 Its unit tests read assets, themes, and fixtures from elsewhere in the gpui-kit repository and do
-not compile here. Run them with the fork's changed sources laid over a checkout of gpui-kit at
-`9c586e3a`, with the client's toolchain:
+not compile here. Run them with the fork's changed sources, and gpui-base's popover they call, laid
+over a checkout of gpui-kit at `9c586e3a`, with the client's toolchain:
 
 ```sh
 cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.rs} \
   <gpui-kit>/crates/component/src/
 cp client/gpui/forks/gpui-component/src/dialog/dialog.rs <gpui-kit>/crates/component/src/dialog/
 cp client/gpui/forks/gpui-component/src/button/button.rs <gpui-kit>/crates/component/src/button/
+cp client/gpui/forks/gpui-component/src/popover.rs <gpui-kit>/crates/component/src/
+cp client/gpui/forks/gpui-component/src/menu/dropdown_menu.rs <gpui-kit>/crates/component/src/menu/
+cp client/gpui/forks/gpui-base/src/popover.rs <gpui-kit>/crates/base/src/
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib -- \
-  button:: dialog:: alert:: sheet:: notification::)
+  button:: dialog:: alert:: sheet:: notification:: popover:: menu::)
 ```

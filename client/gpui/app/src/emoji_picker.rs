@@ -709,6 +709,7 @@ fn popover_with(
     clearing: Option<Rc<Clearing>>,
 ) -> Popover {
     Popover::new(id)
+        .accessibility_label(label)
         .anchor(Anchor::BottomRight)
         .p_0()
         .trigger(trigger)
@@ -760,8 +761,6 @@ fn popover_with(
             });
             v_flex()
                 .id("emoji-popover")
-                .role(Role::Dialog)
-                .aria_label(label.clone())
                 .w(POPOVER_WIDTH)
                 .child(div().w_full().h(POPOVER_HEIGHT).child(picker))
                 .children(clear)

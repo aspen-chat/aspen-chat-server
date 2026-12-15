@@ -28,3 +28,5 @@ gpui/forks/cosmic-text/*.md
 gpui/forks/harfrust/*.md
 gpui/forks/gpui-base/**/*.md
 gpui/forks/gpui-base/src/dock/fixtures/
+gpui/forks/accesskit_atspi_common/*.md
+gpui/forks/gpui-component/**/*.md

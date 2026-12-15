@@ -1,8 +1,8 @@
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, ElementId,
     FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement, PathBuilder,
-    Pixels, Point, RenderOnce, Stateful, StyleRefinement, Styled, Window, canvas, point,
-    prelude::FluentBuilder as _, px,
+    Pixels, Point, RenderOnce, SharedString, Stateful, StyleRefinement, Styled, Window, canvas,
+    point, prelude::FluentBuilder as _, px,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -133,6 +133,10 @@ pub struct Popover {
     appearance: bool,
     overlay_closable: bool,
     on_open_change: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
+    /// Aspen fork: see [`Popover::menu`].
+    menu: bool,
+    /// Aspen fork: see [`Popover::accessibility_label`].
+    accessibility_label: Option<SharedString>,
 }
 
 impl Popover {
@@ -156,7 +160,24 @@ impl Popover {
             default_open: false,
             open: None,
             on_open_change: None,
+            menu: false,
+            accessibility_label: None,
         }
+    }
+
+    /// Aspen fork: the popover holds a menu, whose surface takes no role of its
+    /// own, so a screen reader meets the menu rather than an unnamed dialog
+    /// around it (`gpui_base::Popover::menu`).
+    pub fn menu(mut self) -> Self {
+        self.menu = true;
+        self
+    }
+
+    /// Aspen fork: names the dialog the popover is, for a screen reader to say
+    /// on opening it (`gpui_base::Popover::accessibility_label`).
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
     }
 
     /// Set the anchor corner of the popover, default is [`Anchor::TopLeft`].
@@ -356,6 +377,10 @@ impl RenderOnce for Popover {
         let trigger_style = self.trigger_style;
 
         BasePopover::new(self.id)
+            .when(self.menu, |this| this.menu())
+            .when_some(self.accessibility_label, |this, label| {
+                this.accessibility_label(label)
+            })
             .anchor(self.anchor)
             .offset(offset)
             .when_some(self.boundary, |this, boundary| this.boundary(boundary))
