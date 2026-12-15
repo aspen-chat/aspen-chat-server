@@ -158,15 +158,6 @@ fn main() {
     cx.update(|cx| cx.foreground_executor().spawn(answering).detach());
     other_engine.join(channel);
     sidebar_shows(&mut cx, window, &tr::profile::show(&second));
-    // A tone that speaks from the moment its owner joins makes no `voiceSpeaking` event the
-    // stream carries, and a steady one never pauses to make another; a mute and unmute start its
-    // levels over, which does.
-    settle(&mut cx, window, |_| {
-        other_state.0.lock().unwrap().status == CallStatus::Connected
-    });
-    other_engine.engine().set_muted(true);
-    settle(&mut cx, window, |_| other_state.0.lock().unwrap().muted);
-    other_engine.engine().set_muted(false);
     sidebar_shows(&mut cx, window, &tr::voice::speaking(&second));
     save(&mut cx, window, &screens, "02-someone-speaking");
 

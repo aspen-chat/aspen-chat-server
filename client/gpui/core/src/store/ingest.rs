@@ -152,7 +152,7 @@ impl RecordStore {
         }
         self.forget_voice();
         let (sessions, participants) = calls;
-        self.install_voice(Some(sessions), Some(participants), None);
+        self.install_voice(Some(sessions), Some(participants), None, None);
     }
 
     /// Holds the records a sideloading read returned under `included`, each but those the stream
@@ -288,7 +288,7 @@ impl RecordStore {
         if let Some(emoji) = custom_emoji {
             self.replace_custom_emoji(emoji, communities);
         }
-        self.install_voice(voice_sessions, voice_participants, voice_rings);
+        self.install_voice(voice_sessions, voice_participants, voice_rings, since);
         if let Some(memberships) = user_communities {
             let mut by_community: IndexMap<CommunityId, Vec<UserId>> = IndexMap::new();
             for membership in memberships {
