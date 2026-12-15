@@ -8,7 +8,8 @@
 //! picture the app draws in their tile; the app turns its camera on, which shows in its own tile
 //! and whose frames the other counts as they arrive; and the app shares a screen, which shows
 //! above the tiles and whose frames the other counts too. The microphone's arrow and Settings
-//! offer the devices and volumes. Then the first leaves. The app's calls speak a tone
+//! offer the devices and volumes. The other leaves, which the app must play the call's leaving
+//! sound for (`voice_client::sounds`), and then the first leaves. The app's calls speak a tone
 //! (`CallAudio`), and send a pattern as their camera (`CallCamera`) and screen (`CallScreen`), so
 //! the machine's microphone, cameras, and screen are never opened. The deployment must allow
 //! registration without an invite. A development build only, since the address is plain HTTP at
@@ -183,10 +184,12 @@ fn main() {
 
     let mut cx = support::drive::app();
     let app_heard = Arc::new(Loudest::default());
+    let app_cues = Arc::new(Loudest::default());
     cx.update(|cx| {
         cx.set_global(CallAudio(Audio::Tone {
             hz: 440.,
             played: app_heard.sink(),
+            cues: app_cues.sink(),
         }));
         cx.set_global(CallCamera(CameraChoice::Pattern));
         cx.set_global(CallScreen(ScreenChoice::Pattern));
@@ -205,6 +208,7 @@ fn main() {
         Audio::Tone {
             hz: 660.,
             played: other_heard.sink(),
+            cues: Arc::new(|_| {}),
         },
         other_state.clone(),
     )
@@ -218,6 +222,9 @@ fn main() {
     // Pressing the channel joins its call and shows its screen.
     click_label(&mut cx, window, "Lounge");
     shows(&mut cx, window, &tr::voice::connected());
+    // Connecting plays the call's joining sound.
+    settle(&mut cx, window, |_| app_cues.get() >= HEARD);
+    println!("the app played its joining at {:.3}", app_cues.get());
     shows(&mut cx, window, &tr::voice::leave_call_button());
     settle(&mut cx, window, |_| {
         app_heard.get() >= HEARD && other_heard.get() >= HEARD
@@ -359,16 +366,23 @@ fn main() {
             .all(|sent| sent.source == MediaSource::Microphone)
     });
 
-    // Leaving takes the call bar away and the user out of the list.
+    // The other leaving plays the call's leaving sound here.
+    app_cues.reset();
+    other_engine.leave();
+    sidebar_gone(&mut cx, window, &tr::profile::show(&second));
+    settle(&mut cx, window, |_| app_cues.get() >= HEARD);
+    println!("the app played the other leaving at {:.3}", app_cues.get());
+    drop(other_engine);
+
+    // Leaving takes the call bar away and the user out of the list, and its sound is played
+    // after the call's own playout has stopped.
+    app_cues.reset();
     click_label(&mut cx, window, &tr::voice::leave());
     gone(&mut cx, window, &tr::voice::call_bar_label());
+    settle(&mut cx, window, |_| app_cues.get() >= HEARD);
+    println!("the app played its leaving at {:.3}", app_cues.get());
     sidebar_gone(&mut cx, window, &tr::profile::show(&first));
     linger(&mut cx, window, Duration::from_millis(300));
     save(&mut cx, window, &screens, "10-left");
-    settle(&mut cx, window, |_| {
-        other_state.0.lock().unwrap().participants.is_empty()
-    });
-    other_engine.leave();
-    drop(other_engine);
     println!("calls driver passed");
 }

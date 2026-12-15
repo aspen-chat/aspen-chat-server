@@ -28,11 +28,16 @@ pub enum Audio {
     /// The system's microphone and speakers.
     System,
     /// A tone of `hz` as the microphone, and what would be played measured instead of played,
-    /// told to `played` as its root mean square each tenth of a second, from 0 to 1: how a check
-    /// proves sound crosses a call without a sound card or a person. The microphone's echo
-    /// cancellation stays on; its noise suppression and gain control, which would fade and level
-    /// a steady tone, are off.
-    Tone { hz: f64, played: PlayedLevel },
+    /// told to `played` as its root mean square each tenth of a second, from 0 to 1, and the
+    /// call's cues (`WebRtc::play`) likewise to `cues`: how a check proves sound crosses a call,
+    /// or a cue is played, without a sound card or a person. The microphone's echo cancellation
+    /// stays on; its noise suppression and gain control, which would fade and level a steady
+    /// tone, are off.
+    Tone {
+        hz: f64,
+        played: PlayedLevel,
+        cues: PlayedLevel,
+    },
 }
 
 /// A microphone, speaker, or camera the system lists.
@@ -170,6 +175,10 @@ mod unlinked {
         }
 
         pub fn use_device(&self, _recording: bool, _index: Option<u16>) -> bool {
+            match *self {}
+        }
+
+        pub fn play(&self, _samples: &[i16]) {
             match *self {}
         }
 

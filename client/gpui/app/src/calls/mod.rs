@@ -18,4 +18,6 @@ mod menu;
 pub mod participants;
 pub mod screen;
 #[cfg(calls)]
+mod sounds;
+#[cfg(calls)]
 pub mod video;

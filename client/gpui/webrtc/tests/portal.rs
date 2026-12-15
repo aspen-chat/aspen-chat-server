@@ -73,6 +73,7 @@ fn a_share_with_no_portal_to_answer_it_ends() {
     let webrtc = WebRtc::new(Audio::Tone {
         hz: 0.0,
         played: Arc::new(|_| {}),
+        cues: Arc::new(|_| {}),
     })
     .expect("WebRTC starts");
     let told = Arc::new(Mutex::new(Vec::new()));

@@ -56,7 +56,8 @@ enum {
   AWR_AUDIO_TONE = 1,
 };
 
-AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played);
+// `played` and `cues_played` are told what a tone factory's call and its cues would have played.
+AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played, void* cues_played);
 void awr_factory_destroy(AwrFactory* factory);
 
 // A new audio track of the factory's microphone, with echo cancellation, noise suppression, and
@@ -73,6 +74,12 @@ int32_t awr_factory_devices(AwrFactory* factory, int32_t recording, void* out);
 // Moves the factory's microphone or speakers to the device of that index (-1: the system's
 // default), restarting it if it was running. Answers false when the module refused.
 int32_t awr_factory_use_device(AwrFactory* factory, int32_t recording, int32_t index);
+
+// Plays a cue of the call, `count` samples of mono 16-bit sound at 48 kHz, through the speakers
+// the factory's call plays through, on a playout of its own that runs while any cue plays, so a
+// cue given as the call ends is heard whole. Cues that overlap are mixed. The tone factory's cues
+// are measured with what its call would have played.
+void awr_factory_play(AwrFactory* factory, const int16_t* samples, size_t count);
 
 // A peer connection: unified plan, `max-bundle`, RTCP multiplexed. `events` is handed to every
 // `awr_pc_*` callback. On failure answers null and writes why to `error` (`awr_string_set`).

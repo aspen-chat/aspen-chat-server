@@ -661,7 +661,13 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   the sound as captured. A factory made with `Audio::Tone` speaks a tone and measures what it would
   play instead, which is how a check proves sound crosses a call with no sound card or person:
   `webrtc/tests/loopback.rs` sends a tone between two connections in one process and requires it
-  played on the other side.
+  played on the other side. The call's sounds are the cues the engine gives (`voice_client::sounds`,
+  which decides them as the TypeScript client's `watchCallSounds` does), each the recording the
+  TypeScript client plays for it, read with `hound` (`calls::sounds`). WebRTC plays them
+  (`WebRtc::play`) on an audio device module of their own, set to the call's speaker, whose playout
+  runs only while a cue plays: the call's own playout stops with its last stream, which would cut
+  off the sound of leaving or of losing the call. A tone factory measures its cues apart from its
+  call (`Audio::Tone`'s `cues`), so a check can tell a cue from a voice.
 - **Video.** A camera is WebRTC's own capture module (`WebRtc::open_camera`), which reads V4L2 on
   Linux: it needs no portal session or prompt, so the machine with no camera answers
   `CameraError::NoCamera` the same way in a check as at a desk. The PipeWire camera portal, which a

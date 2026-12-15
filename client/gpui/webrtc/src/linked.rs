@@ -92,8 +92,12 @@ mod ffi {
     pub const AWR_AUDIO_TONE: i32 = 1;
 
     unsafe extern "C" {
-        pub fn awr_factory_create(audio: i32, tone_hz: f64, played: *mut c_void)
-        -> *mut AwrFactory;
+        pub fn awr_factory_create(
+            audio: i32,
+            tone_hz: f64,
+            played: *mut c_void,
+            cues_played: *mut c_void,
+        ) -> *mut AwrFactory;
         pub fn awr_factory_destroy(factory: *mut AwrFactory);
         pub fn awr_factory_microphone(factory: *mut AwrFactory, id: AwrStr) -> *mut AwrTrack;
         pub fn awr_factory_devices(
@@ -102,6 +106,7 @@ mod ffi {
             out: *mut c_void,
         ) -> i32;
         pub fn awr_factory_use_device(factory: *mut AwrFactory, recording: i32, index: i32) -> i32;
+        pub fn awr_factory_play(factory: *mut AwrFactory, samples: *const i16, count: usize);
         pub fn awr_factory_set_input_volume(factory: *mut AwrFactory, gain: f64);
 
         pub fn awr_pc_create(
@@ -501,7 +506,8 @@ struct Played(PlayedLevel);
 
 struct Factory {
     raw: *mut ffi::AwrFactory,
-    _played: Option<Box<Played>>,
+    /// What its call and its cues would have played is told to, for a tone factory.
+    _played: Option<(Box<Played>, Box<Played>)>,
 }
 
 // SAFETY: the shim's factory is WebRTC's, which is called from any thread through its proxies;
@@ -606,13 +612,19 @@ impl WebRtc {
     pub fn new(audio: Audio) -> Result<Arc<Self>, String> {
         let (mode, hz, played) = match audio {
             Audio::System => (ffi::AWR_AUDIO_SYSTEM, 0.0, None),
-            Audio::Tone { hz, played } => (ffi::AWR_AUDIO_TONE, hz, Some(Box::new(Played(played)))),
+            Audio::Tone { hz, played, cues } => (
+                ffi::AWR_AUDIO_TONE,
+                hz,
+                Some((Box::new(Played(played)), Box::new(Played(cues)))),
+            ),
         };
-        let played_ptr = played.as_ref().map_or(std::ptr::null_mut(), |played| {
-            (&raw const **played).cast_mut().cast::<c_void>()
-        });
+        let pointer = |played: &Played| (&raw const *played).cast_mut().cast::<c_void>();
+        let (played_ptr, cues_ptr) = played.as_ref().map_or(
+            (std::ptr::null_mut(), std::ptr::null_mut()),
+            |(played, cues)| (pointer(played), pointer(cues)),
+        );
         // SAFETY: `played` outlives the factory, which keeps it.
-        let raw = unsafe { ffi::awr_factory_create(mode, hz, played_ptr) };
+        let raw = unsafe { ffi::awr_factory_create(mode, hz, played_ptr, cues_ptr) };
         if raw.is_null() {
             return Err("WebRTC could not start".into());
         }
@@ -771,6 +783,15 @@ impl WebRtc {
             _watching: watching,
             _track: track,
         })
+    }
+
+    /// Plays a cue of the call, mono 16-bit samples at 48 kHz, through the speakers the call
+    /// plays through, on a playout of its own that runs while any cue plays, so a cue given as
+    /// the call ends is heard whole; cues that overlap are mixed. A tone factory measures them
+    /// with what its call would have played.
+    pub fn play(&self, samples: &[i16]) {
+        // SAFETY: a live factory; the shim copies the samples before it returns.
+        unsafe { ffi::awr_factory_play(self.call.raw, samples.as_ptr(), samples.len()) };
     }
 
     /// Lets a track this opened go once nothing sends it.

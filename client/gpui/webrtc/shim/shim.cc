@@ -64,6 +64,8 @@
 #include "modules/video_capture/video_capture_defines.h"
 #include "modules/video_capture/video_capture_factory.h"
 #include "pc/video_track_source.h"
+#include "api/task_queue/pending_task_safety_flag.h"
+#include "api/units/time_delta.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/ssl_adapter.h"
 #include "rtc_base/thread.h"
@@ -149,6 +151,79 @@ class LevelRenderer : public webrtc::TestAudioDeviceModule::Renderer {
   void* const played_;
   double sum_ = 0;
   size_t counted_ = 0;
+};
+
+// The cues being played, mixed and resampled to whatever rate their audio device module asks.
+class CuePlayer : public webrtc::AudioTransport {
+ public:
+  void Add(std::vector<int16_t> samples) {
+    std::lock_guard<std::mutex> held(mutex_);
+    playing_.push_back(Cue{std::move(samples), 0});
+  }
+
+  bool Idle() {
+    std::lock_guard<std::mutex> held(mutex_);
+    return playing_.empty();
+  }
+
+  int32_t RecordedDataIsAvailable(const void*,
+                                  size_t,
+                                  size_t,
+                                  size_t,
+                                  uint32_t,
+                                  uint32_t,
+                                  int32_t,
+                                  uint32_t,
+                                  bool,
+                                  uint32_t& new_level) override {
+    new_level = 0;
+    return 0;
+  }
+
+  int32_t NeedMorePlayData(size_t frames,
+                           size_t,
+                           size_t channels,
+                           uint32_t rate,
+                           void* out,
+                           size_t& written,
+                           int64_t* elapsed_time_ms,
+                           int64_t* ntp_time_ms) override {
+    auto* samples = static_cast<int16_t*>(out);
+    const double step = static_cast<double>(kRate) / rate;
+    std::lock_guard<std::mutex> held(mutex_);
+    for (size_t frame = 0; frame < frames; ++frame) {
+      double sum = 0;
+      for (Cue& cue : playing_) {
+        const size_t at = static_cast<size_t>(cue.position);
+        if (at < cue.samples.size()) {
+          const double next = at + 1 < cue.samples.size() ? cue.samples[at + 1] : 0;
+          sum += cue.samples[at] + (cue.position - at) * (next - cue.samples[at]);
+        }
+        cue.position += step;
+      }
+      const auto sample = static_cast<int16_t>(std::clamp(sum, -32768.0, 32767.0));
+      for (size_t channel = 0; channel < channels; ++channel) {
+        samples[frame * channels + channel] = sample;
+      }
+    }
+    std::erase_if(playing_, [](const Cue& cue) { return cue.position >= cue.samples.size(); });
+    written = frames;
+    *elapsed_time_ms = -1;
+    *ntp_time_ms = -1;
+    return 0;
+  }
+
+  void PullRenderData(int, int, size_t, size_t, void*, int64_t*, int64_t*) override {}
+
+ private:
+  static constexpr int kRate = 48000;
+  struct Cue {
+    std::vector<int16_t> samples;
+    // Where it is, in its own samples.
+    double position;
+  };
+  std::mutex mutex_;
+  std::vector<Cue> playing_;
 };
 
 webrtc::RtpTransceiverDirection direction_of(int32_t direction) {
@@ -303,6 +378,13 @@ struct AwrFactory {
   webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm;
   // Kept to set the microphone's gain on (`awr_factory_set_input_volume`).
   webrtc::scoped_refptr<webrtc::AudioProcessing> apm;
+  // The cues' own audio device module (`awr_factory_play`), which `cues` feeds; null where none
+  // started, when cues are not played. Used on the network thread only, as are `cue_playout`
+  // and `cue_alive`, which ends the checks that stop its playout once the factory goes.
+  std::unique_ptr<CuePlayer> cues;
+  webrtc::scoped_refptr<webrtc::AudioDeviceModule> cue_adm;
+  bool cue_playout = false;
+  webrtc::scoped_refptr<webrtc::PendingTaskSafetyFlag> cue_alive;
   webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> factory;
 };
 
@@ -743,7 +825,7 @@ struct AwrSink {
 
 extern "C" {
 
-AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played) {
+AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played, void* cues_played) {
   static std::once_flag initialized;
   std::call_once(initialized, [] {
     webrtc::LoggingConfig logging;
@@ -776,6 +858,21 @@ AwrFactory* awr_factory_create(int32_t audio, double tone_hz, void* played) {
   if (made->adm == nullptr) {
     return nullptr;
   }
+  made->cues = std::make_unique<CuePlayer>();
+  made->network->BlockingCall([&] {
+    made->cue_alive = webrtc::PendingTaskSafetyFlag::Create();
+    webrtc::scoped_refptr<webrtc::AudioDeviceModule> cues =
+        audio == AWR_AUDIO_TONE
+            ? webrtc::TestAudioDeviceModule::Create(env, nullptr,
+                                                    std::make_unique<LevelRenderer>(cues_played))
+            : webrtc::CreateAudioDeviceModule(env, webrtc::AudioDeviceModule::kPlatformDefaultAudio);
+    if (cues == nullptr || cues->Init() != 0 || cues->RegisterAudioCallback(made->cues.get()) != 0 ||
+        cues->SetPlayoutDevice(0) != 0) {
+      RTC_LOG(LS_WARNING) << "the call's cues have no audio device module, and are not played";
+      return;
+    }
+    made->cue_adm = cues;
+  });
   webrtc::PeerConnectionFactoryDependencies deps;
   deps.network_thread = made->network.get();
   deps.signaling_thread = made->signaling.get();
@@ -807,9 +904,53 @@ void awr_factory_destroy(AwrFactory* factory) {
     return;
   }
   factory->factory = nullptr;
-  // The module is released on its own thread, as it was made.
-  factory->network->BlockingCall([&] { factory->adm = nullptr; });
+  // The modules are released on their own thread, as they were made.
+  factory->network->BlockingCall([&] {
+    factory->adm = nullptr;
+    factory->cue_alive->SetNotAlive();
+    if (factory->cue_adm != nullptr) {
+      factory->cue_adm->StopPlayout();
+      factory->cue_adm->Terminate();
+      factory->cue_adm = nullptr;
+    }
+  });
   delete factory;
+}
+
+namespace {
+
+// Stops the cues' playout once none has played for a quarter of a second, long enough for the
+// device to have played out what it was given; checks again a quarter second later until then.
+void StopCuesWhenDone(AwrFactory* factory, bool idle_before) {
+  const bool idle = factory->cues->Idle();
+  if (idle && idle_before) {
+    factory->cue_adm->StopPlayout();
+    factory->cue_playout = false;
+    return;
+  }
+  factory->network->PostDelayedTask(
+      webrtc::SafeTask(factory->cue_alive, [factory, idle] { StopCuesWhenDone(factory, idle); }),
+      webrtc::TimeDelta::Millis(250));
+}
+
+}  // namespace
+
+void awr_factory_play(AwrFactory* factory, const int16_t* samples, size_t count) {
+  factory->network->BlockingCall([&] {
+    if (factory->cue_adm == nullptr) {
+      return;
+    }
+    factory->cues->Add(std::vector<int16_t>(samples, samples + count));
+    if (factory->cue_playout) {
+      return;
+    }
+    if (factory->cue_adm->InitPlayout() != 0 || factory->cue_adm->StartPlayout() != 0) {
+      RTC_LOG(LS_WARNING) << "the call's cues could not start playing";
+      return;
+    }
+    factory->cue_playout = true;
+    StopCuesWhenDone(factory, false);
+  });
 }
 
 AwrTrack* awr_factory_microphone(AwrFactory* factory, AwrStr id) {
@@ -872,14 +1013,20 @@ int32_t awr_factory_use_device(AwrFactory* factory, int32_t recording, int32_t i
       }
       return set ? 1 : 0;
     }
-    const bool running = adm->Playing();
-    if (running) {
-      adm->StopPlayout();
-    }
-    const bool set = adm->SetPlayoutDevice(device) == 0;
-    if (running) {
-      adm->InitPlayout();
-      adm->StartPlayout();
+    bool set = true;
+    for (auto* module : {adm, factory->cue_adm.get()}) {
+      if (module == nullptr) {
+        continue;
+      }
+      const bool running = module->Playing();
+      if (running) {
+        module->StopPlayout();
+      }
+      set = module->SetPlayoutDevice(device) == 0 && set;
+      if (running) {
+        module->InitPlayout();
+        module->StartPlayout();
+      }
     }
     return set ? 1 : 0;
   });

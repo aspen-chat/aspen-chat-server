@@ -39,6 +39,7 @@ pub fn app() -> HeadlessAppContext {
             aspen_client_webrtc::Audio::Tone {
                 hz: 440.,
                 played: Arc::new(|_| {}),
+                cues: Arc::new(|_| {}),
             },
         ));
     });

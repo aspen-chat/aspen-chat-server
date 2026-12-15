@@ -33,15 +33,21 @@ use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, CallStatus};
 use voice_protocol::signal::{MediaSource, WatchedVideo};
 
-/// Carries each snapshot from the engine's thread to the window's.
-struct Forward(mpsc::UnboundedSender<CallState>);
+/// Carries each snapshot from the engine's thread to the window's, and plays the call's sounds
+/// on the engine's thread as it gives them.
+struct Forward {
+    snapshots: mpsc::UnboundedSender<CallState>,
+    webrtc: Arc<WebRtc>,
+}
 
 impl CallObserver for Forward {
     fn state_changed(&self, state: &CallState) {
-        let _ = self.0.unbounded_send(state.clone());
+        let _ = self.snapshots.unbounded_send(state.clone());
     }
 
-    fn play_sound(&self, _cue: SoundCue) {}
+    fn play_sound(&self, cue: SoundCue) {
+        super::sounds::play(&self.webrtc, cue);
+    }
 }
 
 /// Where this app's calls take their sound from and play it: the system's microphone and
@@ -599,8 +605,8 @@ impl Calls {
         let (engine, answering) = CallEngine::start_with(
             &self.io,
             self.sync.client(),
-            webrtc,
-            Arc::new(Forward(snapshots)),
+            webrtc.clone(),
+            Arc::new(Forward { snapshots, webrtc }),
         )?;
         self.engine = Some(engine);
         let (videos, mut woken) = Videos::new();

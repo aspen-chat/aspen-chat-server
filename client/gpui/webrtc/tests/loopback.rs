@@ -170,7 +170,12 @@ impl Linked {
 }
 
 fn tone(hz: f64, played: PlayedLevel) -> Arc<WebRtc> {
-    WebRtc::new(Audio::Tone { hz, played }).expect("WebRTC starts")
+    WebRtc::new(Audio::Tone {
+        hz,
+        played,
+        cues: Arc::new(|_| {}),
+    })
+    .expect("WebRTC starts")
 }
 
 #[test]
@@ -443,4 +448,37 @@ fn a_watch_with_a_bound_gets_frames_within_it_of_the_same_shape() {
     }
     // 1920 by 1080 fitted within 400 by 400, to even sizes.
     assert_eq!(seen.lock().unwrap().size, (400, 224));
+}
+
+#[test]
+fn a_cue_is_played_without_a_call_and_its_playout_ends() {
+    let (_, played) = level();
+    let (heard_level, cues) = level();
+    let factory = WebRtc::new(Audio::Tone {
+        hz: 0.0,
+        played,
+        cues,
+    })
+    .expect("WebRTC starts");
+    // Half a second of 1 kHz at a quarter of full scale, whose root mean square is about 0.18.
+    let cue: Vec<i16> = (0..24_000)
+        .map(|at| {
+            (8192.0 * (2.0 * std::f64::consts::PI * 1000.0 * f64::from(at) / 48_000.0).sin()) as i16
+        })
+        .collect();
+    factory.play(&cue);
+    let started = Instant::now();
+    while *heard_level.lock().unwrap() < 0.1 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the cue was not played"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Past its end, and the quarter seconds its playout is let run after, nothing more plays.
+    std::thread::sleep(Duration::from_millis(1500));
+    *heard_level.lock().unwrap() = 0.0;
+    std::thread::sleep(Duration::from_millis(500));
+    let after = *heard_level.lock().unwrap();
+    assert!(after < 0.01, "{after} played after the cue ended");
 }
