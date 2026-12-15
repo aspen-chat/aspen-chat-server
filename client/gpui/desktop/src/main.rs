@@ -1,5 +1,6 @@
 //! The GPUI client for Linux, macOS, Windows, and iOS.
 
+mod allocator;
 #[cfg(not(target_os = "ios"))]
 mod instance;
 
@@ -13,6 +14,7 @@ type Handed = Option<String>;
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    allocator::tune();
     // The first `aspen://app/…` link on the command line, as the system launches the app with
     // one it opens.
     let launched = std::env::args_os()

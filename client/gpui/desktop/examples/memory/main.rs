@@ -23,6 +23,10 @@
 //! runs it and reads `/proc`; `seed.py` makes the channels. The deployment must be reached over
 //! plain HTTP on this machine, which a release build allows only with `loopback-http`.
 
+// How `aspen-desktop` sets up its allocator, so what is measured is what ships.
+#[path = "../../src/allocator.rs"]
+mod allocator;
+
 use aspen_client_core::age_gate::store_age_answer;
 use aspen_client_core::net::{
     Client, ClientOptions, LoginOutcome, MemoryDeviceCredentialStore, MemoryStorage, Runtime,
@@ -83,6 +87,7 @@ struct Options {
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    allocator::tune();
     let options = match parse(std::env::args().skip(1)) {
         Ok(options) => options,
         Err(error) => {

@@ -29,7 +29,8 @@ log = "0.4"
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 interprocess = "2.4"
 
-# Checking that the socket's directory is the user's own.
+# Checking that the socket's directory is the user's own, and `mallopt`, which `allocator` sets
+# glibc's allocator up with.
 [target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
 libc = "0.2"
 
