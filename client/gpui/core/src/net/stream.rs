@@ -2,7 +2,7 @@
 //! identifying with the session token, resuming from the last event handed on, dropping repeated
 //! copies of an event, and reconnecting after spread, growing waits.
 
-use super::{Runtime, server_delay};
+use super::{Runtime, backoff, server_delay};
 use crate::i18n;
 use aspen_wire::ephemeral::{EphemeralEvent, EphemeralEventKind};
 use aspen_wire::event_stream::{
@@ -33,10 +33,7 @@ const SEEN_EVENT_IDS: usize = 4096;
 /// server restarting, a network coming back) do not all come back at one moment, and keep
 /// spreading out the longer the server cannot take them.
 pub fn reconnect_delay(attempt: u32, random: f64) -> Duration {
-    let window = RECONNECT_BASE
-        .saturating_mul(2u32.saturating_pow(attempt))
-        .min(RECONNECT_CAP);
-    window.mul_f64(random.clamp(0.0, 1.0))
+    backoff(RECONNECT_BASE, RECONNECT_CAP, attempt, random)
 }
 
 /// The event stream's address for a deployment's origin, over the WebSocket scheme matching its
@@ -128,9 +125,13 @@ pub struct Ready {
     /// When the replayed window begins, by the deployment's clock, if it is shorter than the
     /// usual minute. What was read from REST before this may lack events.
     pub replayed_since: Option<chrono::DateTime<chrono::Utc>>,
+    /// Whether a `caughtUp` ends the replay that follows; a deployment that does not say
+    /// writes none, and what follows is live at once.
+    pub catch_up_follows: bool,
     pub web_client_build: Option<String>,
-    /// The deployment's clock as it wrote the frame.
-    pub server_time: chrono::DateTime<chrono::Utc>,
+    /// The deployment's clock as it wrote the frame; `None` from a deployment that does not
+    /// say, whose clock is then taken to agree with the device's.
+    pub server_time: Option<chrono::DateTime<chrono::Utc>>,
     /// The device's clock as the frame arrived, in milliseconds since the epoch, which
     /// `ServerClock::note` takes the offset against.
     pub received_at_ms: i64,
@@ -340,10 +341,20 @@ impl EventStream {
         let frame: ServerMessage<'static> = match serde_json::from_str(text) {
             Ok(frame) => frame,
             Err(error) => {
-                // A frame of a type a newer deployment added is passed over; any other frame
-                // this build cannot read is reported.
+                // A frame of a type a newer deployment added is passed over, and an older
+                // deployment's `ready` read as it writes it; any other frame this build cannot
+                // read is reported.
                 match serde_json::from_str::<serde_json::Value>(text) {
                     Err(_) => self.handler.invalid(text, "the frame is not JSON"),
+                    Ok(value)
+                        if kind_of::<ServerMessageKind>(&value, "type")
+                            == Some(ServerMessageKind::Ready) =>
+                    {
+                        match serde_json::from_value::<ReadyFrame>(value) {
+                            Ok(older) => self.ready(older, attempt, in_outage),
+                            Err(_) => self.handler.invalid(text, &error.to_string()),
+                        }
+                    }
                     Ok(value) if known_kind::<ServerMessageKind>(&value, "type") => {
                         self.handler.invalid(text, &error.to_string());
                     }
@@ -358,29 +369,22 @@ impl EventStream {
                 resumed,
                 replay_complete,
                 replayed_since,
-                catch_up_follows: _,
+                catch_up_follows,
                 web_client_build,
                 server_time,
-            } => {
-                let received_at_ms = self.runtime.now_ms();
-                self.status.set(Status::Open);
-                *attempt = 0;
-                *in_outage = false;
-                let had_position = self.state.borrow().last_sequence.is_some();
-                if had_position && !resumed {
-                    self.state.borrow_mut().last_sequence = None;
-                    self.handler.resync_required();
-                }
-                self.handler.ready(Ready {
+            } => self.ready(
+                ReadyFrame {
                     user_id,
                     resumed,
                     replay_complete,
                     replayed_since,
+                    catch_up_follows,
                     web_client_build,
-                    server_time,
-                    received_at_ms,
-                });
-            }
+                    server_time: Some(server_time),
+                },
+                attempt,
+                in_outage,
+            ),
             ServerMessage::CaughtUp => self.handler.caught_up(),
             ServerMessage::Event {
                 sequence,
@@ -428,6 +432,37 @@ impl EventStream {
         }
     }
 
+    fn ready(&self, frame: ReadyFrame, attempt: &mut u32, in_outage: &mut bool) {
+        let ReadyFrame {
+            user_id,
+            resumed,
+            replay_complete,
+            replayed_since,
+            catch_up_follows,
+            web_client_build,
+            server_time,
+        } = frame;
+        let received_at_ms = self.runtime.now_ms();
+        self.status.set(Status::Open);
+        *attempt = 0;
+        *in_outage = false;
+        let had_position = self.state.borrow().last_sequence.is_some();
+        if had_position && !resumed {
+            self.state.borrow_mut().last_sequence = None;
+            self.handler.resync_required();
+        }
+        self.handler.ready(Ready {
+            user_id,
+            resumed,
+            replay_complete,
+            replayed_since,
+            catch_up_follows,
+            web_client_build,
+            server_time,
+            received_at_ms,
+        });
+    }
+
     /// Whether `id` is new, remembering it among the last [`SEEN_EVENT_IDS`].
     fn remember(&self, id: String) -> bool {
         let mut state = self.state.borrow_mut();
@@ -461,6 +496,32 @@ impl EventStream {
     }
 }
 
+/// What a `ready` frame says, from whichever deployment wrote it. Read from the frame itself only
+/// when it is not `aspen_wire`'s whole, as a deployment from before its later fields writes it:
+/// each field it leaves out takes the meaning its absence has, as the TypeScript client's
+/// `EventStream` reads it. Such a deployment replays the whole minute it holds, leaves nothing out
+/// of it, writes no `caughtUp`, and does not say its clock.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadyFrame {
+    user_id: UserId,
+    resumed: bool,
+    #[serde(default = "replayed_whole")]
+    replay_complete: bool,
+    #[serde(default)]
+    replayed_since: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
+    catch_up_follows: bool,
+    #[serde(default)]
+    web_client_build: Option<String>,
+    #[serde(default)]
+    server_time: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+fn replayed_whole() -> bool {
+    true
+}
+
 fn payload_value(payload: Payload<'_>) -> serde_json::Value {
     match payload {
         Payload::Read(value) => value,
@@ -468,12 +529,18 @@ fn payload_value(payload: Payload<'_>) -> serde_json::Value {
     }
 }
 
-/// Whether `value`'s `field` names a kind `K` lists: a kind a newer deployment added does not.
-fn known_kind<K: FromStr>(value: &serde_json::Value, field: &str) -> bool {
+/// The kind `value`'s `field` names, or `None` when it names none `K` lists, as with a kind a
+/// newer deployment added.
+fn kind_of<K: FromStr>(value: &serde_json::Value, field: &str) -> Option<K> {
     value
         .get(field)
         .and_then(|kind| kind.as_str())
-        .is_some_and(|kind| K::from_str(kind).is_ok())
+        .and_then(|kind| K::from_str(kind).ok())
+}
+
+/// Whether `value`'s `field` names a kind `K` lists: a kind a newer deployment added does not.
+fn known_kind<K: FromStr>(value: &serde_json::Value, field: &str) -> bool {
+    kind_of::<K>(value, field).is_some()
 }
 
 #[cfg(test)]

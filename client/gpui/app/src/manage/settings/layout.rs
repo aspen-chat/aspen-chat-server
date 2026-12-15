@@ -200,7 +200,8 @@ impl Layout {
         match row_key(&event.keystroke, at, keys.len()) {
             Some(RowKey::Focus(to)) => self.rows.focus(&keys[to].0, window, cx),
             Some(RowKey::Move(step)) => self.step(keys[at].1, step, window, cx),
-            None => return,
+            // The layout's rows have buttons, not menus.
+            Some(RowKey::Menu) | None => return,
         }
         cx.stop_propagation();
     }
@@ -244,6 +245,7 @@ impl Layout {
                                 tr::channel_layout::delete_category_heading(&deleted).into(),
                                 tr::channel_layout::delete_category_hint().into(),
                                 tr::channel_layout::confirm_delete_category().into(),
+                                Some(tr::deleting().into()),
                                 Rc::new(move |sync: Sync, ()| {
                                     async move { sync.delete_category(category).await }
                                         .boxed_local()
@@ -296,7 +298,8 @@ impl Layout {
                                     ChannelType::Text
                                     | ChannelType::Thread
                                     | ChannelType::Dm
-                                    | ChannelType::GroupDm,
+                                    | ChannelType::GroupDm
+                                    | ChannelType::Unrecognized,
                                 )
                                 | None => tr::channel_actions::delete_hint(),
                             };
@@ -305,6 +308,7 @@ impl Layout {
                                 tr::channel_actions::delete_heading(&deleted).into(),
                                 hint.into(),
                                 tr::channel_actions::confirm_delete().into(),
+                                Some(tr::deleting().into()),
                                 Rc::new(move |sync: Sync, ()| {
                                     async move { sync.delete_channel(channel).await }.boxed_local()
                                 }),

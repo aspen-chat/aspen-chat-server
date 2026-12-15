@@ -124,13 +124,17 @@ impl RecordStore {
 
     /// Adds messages older than the window's oldest, as a `before` read returns them. Past
     /// `WINDOW_MAX_MESSAGES`, the newest messages are dropped and the window is no longer at
-    /// the latest.
+    /// the latest, unless that would drop `watched`, the newest message its reader can see
+    /// (`sync::Watched`): then the page gives up its oldest instead. A page is asked for while
+    /// what it drops is well out of view, but the view can move, and a window at the latest
+    /// grow, before it lands.
     pub fn prepend_window(
         &mut self,
         channel: ChannelId,
         messages: Vec<Message>,
         has_older: bool,
         since: Option<i64>,
+        watched: Option<MessageId>,
     ) {
         self.batch(|store| {
             if !store.windows.contains_key(&channel) {
@@ -141,9 +145,21 @@ impl RecordStore {
             let read: HashSet<MessageId> = older.iter().copied().collect();
             let window = &store.windows[&channel];
             let mut at_latest = window.at_latest;
+            let mut has_older = has_older;
+            let page = older.len();
             let mut ids = older;
             ids.extend(window.ids.iter().filter(|id| !read.contains(id)));
-            if ids.len() > WINDOW_MAX_MESSAGES {
+            let drops_watched = watched.is_some_and(|watched| {
+                ids.get(WINDOW_MAX_MESSAGES)
+                    .is_some_and(|first_dropped| *first_dropped <= watched)
+            });
+            if drops_watched {
+                let excess = (ids.len() - WINDOW_MAX_MESSAGES).min(page);
+                for id in ids.drain(..excess).collect::<Vec<_>>() {
+                    store.evict_message(id);
+                }
+                has_older |= excess > 0;
+            } else if ids.len() > WINDOW_MAX_MESSAGES {
                 for id in ids.split_off(WINDOW_MAX_MESSAGES) {
                     store.evict_message(id);
                 }

@@ -50,6 +50,34 @@ pub enum Block {
     Footnotes(Vec<Footnote>),
 }
 
+impl Block {
+    fn hrefs<'a>(&'a self, found: &mut Vec<&'a str>) {
+        let text = |text: &'a RichText, found: &mut Vec<&'a str>| {
+            found.extend(text.links.iter().map(|link| link.href.as_str()));
+        };
+        match self {
+            Block::Paragraph(line) | Block::Heading { text: line, .. } => text(line, found),
+            Block::Quote(blocks) => blocks.iter().for_each(|block| block.hrefs(found)),
+            Block::List(list) => list
+                .items
+                .iter()
+                .flat_map(|item| &item.blocks)
+                .for_each(|block| block.hrefs(found)),
+            Block::Table(table) => table
+                .rows
+                .iter()
+                .flatten()
+                .for_each(|cell| text(cell, found)),
+            Block::AfterRow(block) => block.hrefs(found),
+            Block::Footnotes(notes) => notes
+                .iter()
+                .flat_map(|note| &note.blocks)
+                .for_each(|block| block.hrefs(found)),
+            Block::Code { .. } | Block::Rule | Block::AfterText => {}
+        }
+    }
+}
+
 /// A list's items, and how they are spaced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct List {
@@ -196,6 +224,15 @@ impl Footnotes {
 }
 
 impl Document {
+    /// The address of every link the body draws, in reading order.
+    pub fn hrefs(&self) -> Vec<&str> {
+        let mut found = Vec::new();
+        for block in &self.blocks {
+            block.hrefs(&mut found);
+        }
+        found
+    }
+
     /// What the app draws of `tree`, the root [`crate::markdown_tree`] gives.
     pub fn of(tree: Node) -> Document {
         let mut footnotes = Footnotes {

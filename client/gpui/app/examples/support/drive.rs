@@ -32,6 +32,16 @@ pub fn app() -> HeadlessAppContext {
         // Motion is timed on the executor's clock, which stands still here, so a dialog would
         // stay faded out; with motion reduced, each screen is captured as it settles.
         cx.set_reduce_motion(true);
+        // A call, and Settings' list of devices, take no sound from the machine, nor list its
+        // devices: a tone, measured rather than played. The calls driver sets its own.
+        #[cfg(calls)]
+        cx.set_global(aspen_gpui::calls::live::CallAudio(
+            aspen_client_webrtc::Audio::Tone {
+                hz: 440.,
+                played: Arc::new(|_| {}),
+                cues: Arc::new(|_| {}),
+            },
+        ));
     });
     cx
 }
@@ -109,6 +119,24 @@ pub fn open_at(
     })
     .unwrap()
     .into()
+}
+
+/// Hands the app in `window` the link `url`, as the system does one it opens.
+pub fn open_app_link(cx: &mut HeadlessAppContext, window: AnyWindowHandle, url: &str) {
+    cx.update_window(window, |_, window, cx| {
+        let base = window
+            .root::<base::Root>()
+            .flatten()
+            .expect("the window's root");
+        let root = base
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<Root>()
+            .expect("the app's root");
+        root.update(cx, |root, cx| root.open_link(url.to_owned(), window, cx));
+    })
+    .unwrap();
 }
 
 /// Saved sign-ins kept in memory, read by every window opened over it.

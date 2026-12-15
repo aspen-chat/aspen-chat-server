@@ -3,6 +3,7 @@
 
 use aspen_wire::{
     AttachmentId, BulkBanId, CategoryId, ChannelId, CommunityId, IconId, MessageId, PollId, UserId,
+    VoiceSessionId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -156,6 +157,9 @@ pub enum Missing {
     Message(MessageId),
     /// The message a warning is about, which its read did not bring.
     Warned(MessageId),
+    /// What a link to a message finds, which the read of the message linking to it did not
+    /// bring, or which that message, gone or not the caller's to read, could not.
+    Link(MessageId),
 }
 
 impl Missing {
@@ -169,6 +173,7 @@ impl Missing {
             Missing::Channel(id) => Topic::Channel(id),
             Missing::Message(id) => Topic::Message(id),
             Missing::Warned(id) => Topic::Warned(id),
+            Missing::Link(id) => Topic::Link(id),
         }
     }
 }
@@ -189,4 +194,6 @@ pub(crate) enum Touched {
     Read(ChannelId),
     /// A poll, and the caller's votes and write-ins on it.
     Poll(PollId),
+    /// A call: the session, who is in it, and whom it rings.
+    Voice(VoiceSessionId),
 }

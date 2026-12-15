@@ -16,6 +16,7 @@
 mod actions;
 mod composing;
 mod conversations;
+mod joining;
 mod kept;
 mod live;
 mod manage;
@@ -24,12 +25,14 @@ mod on_demand;
 mod preferences;
 mod profile;
 mod reads;
+mod shown;
 mod sidebar;
 mod uploads;
 
 pub use actions::Edited;
 pub use composing::{MEMBER_SEARCH_PAGE, can_send_held_again};
 pub use conversations::{Echoed, REACTORS_PAGE};
+pub use joining::InviteLookup;
 pub use kept::{Load, MessagePage, PollMade, SAVED_PAGE, VOTERS_PAGE};
 pub use live::{
     PRESENCE_POLL, PRESENCE_READ_MS, PresenceWatch, TYPING_EXPIRY_MS, TYPING_REFRESH_MS, Viewing,
@@ -38,8 +41,9 @@ pub use live::{
 pub use manage::OverrideTarget;
 pub use reads::{
     ACCESS_RELOAD_SPREAD, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS, MESSAGE_PAGE_SIZE, READ_REPORT,
-    Reply, Sent,
+    Reply, Sent, Watched,
 };
+pub use shown::{Shown, ShownSet};
 pub use uploads::{
     FailureCause, LocalFile, MAX_FILE_NAME_CHARS, PictureSize, Upload, UploadKey, UploadState,
     fitted_file_name,
@@ -50,7 +54,8 @@ use crate::net::{Client, Error, Runtime, Spawn, Storage, server_delay};
 use crate::preferences::PreferenceStore;
 use crate::store::{ChosenPresence, RecordStore, Topic};
 use aspen_client_api::operations::{
-    self as ops, ListBlocksQuery, ListDmsQuery, ListHeldMessagesQuery, ListUserCommunitiesQuery,
+    self as ops, AuthMethodsHeaders, ListBlocksQuery, ListDmsQuery, ListHeldMessagesQuery,
+    ListUserCommunitiesQuery,
 };
 use aspen_client_api::{BlockInclude, CommunityInclude, DmInclude};
 use aspen_wire::ephemeral::EphemeralEvent;
@@ -211,6 +216,8 @@ struct State {
     reread_wanted: bool,
     reload_attempt: u32,
     reload: Option<Abort>,
+    /// Reading again what a block changed, waiting to try once more after a read failed.
+    block_reread: Option<Abort>,
     stream_task: Option<Abort>,
     /// Each channel's read of its window on its way, by the number that tells it from the next.
     window_loads: HashMap<ChannelId, (u64, Load)>,
@@ -236,6 +243,9 @@ struct State {
     attended_at: Option<i64>,
     attending_sent_at: Option<i64>,
     web_client_build: Option<String>,
+    /// The home's name among deployments (`federationDomain`), in lower case, as the last
+    /// bootstrap read it; `None` before one has, and where the home takes no part in federation.
+    federation_domain: Option<String>,
     /// Whether the caller lets others see that they are typing (`set_typing_notices`).
     typing_notices: bool,
     /// The channels the deployment was told the caller is typing in, and when it was last told.
@@ -270,6 +280,8 @@ struct State {
     attachment_loads: HashSet<AttachmentId>,
     /// The warnings whose warned message is being read.
     warned_loads: HashSet<MessageId>,
+    /// The messages whose links are being read.
+    link_loads: HashSet<MessageId>,
 }
 
 impl Default for State {
@@ -285,6 +297,7 @@ impl Default for State {
             reread_wanted: false,
             reload_attempt: 0,
             reload: None,
+            block_reread: None,
             stream_task: None,
             window_loads: HashMap::new(),
             latest_loads: HashMap::new(),
@@ -303,6 +316,7 @@ impl Default for State {
             attended_at: None,
             attending_sent_at: None,
             web_client_build: None,
+            federation_domain: None,
             typing_notices: true,
             typing_sent: HashMap::new(),
             typing_timer: None,
@@ -323,6 +337,7 @@ impl Default for State {
             poll_loads: HashSet::new(),
             attachment_loads: HashSet::new(),
             warned_loads: HashSet::new(),
+            link_loads: HashSet::new(),
         }
     }
 }
@@ -410,6 +425,22 @@ impl Sync {
         self.0.state.borrow().web_client_build.clone()
     }
 
+    /// The names a link may give the home by (`KnownHosts`' and `?at=`'s form: host and port, in
+    /// lower case): the address this client reaches it at and, once a bootstrap has read it, its
+    /// name among deployments, which the invites it shares name with `?at=` (`invite_links`)
+    /// and which may differ from that address (behind a proxy, or on a port of its own).
+    pub fn home_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = crate::route::home_host(self.0.client.base_url())
+            .into_iter()
+            .collect();
+        if let Some(domain) = self.0.state.borrow().federation_domain.clone()
+            && !names.contains(&domain)
+        {
+            names.push(domain);
+        }
+        names
+    }
+
     /// Bootstraps, then connects the event stream. Safe to call again after `Failed`.
     pub fn start(&self) {
         let generation = {
@@ -447,6 +478,7 @@ impl Sync {
                 status: state.status,
                 generation: state.generation + 1,
                 web_client_build: state.web_client_build.take(),
+                federation_domain: state.federation_domain.take(),
                 typing_notices: state.typing_notices,
                 viewing: std::mem::take(&mut state.viewing),
                 presence_channels: std::mem::take(&mut state.presence_channels),
@@ -623,6 +655,7 @@ impl Sync {
             follows,
             chosen_presence,
             preferences,
+            methods,
             _profile,
         ) = futures::join!(
             client.call(ops::get_user(&me)),
@@ -665,6 +698,7 @@ impl Sync {
             client.call(ops::read_follows()),
             client.call(ops::read_presence_override()),
             client.call(ops::get_preferences(&me)),
+            client.call(ops::auth_methods(&AuthMethodsHeaders::default())),
             // Read with each bootstrap, so a deployment upgraded meanwhile is held to its own.
             client.deployment_profile(),
         );
@@ -681,6 +715,9 @@ impl Sync {
             follows: optional(follows)?,
             chosen_presence: optional(chosen_presence)?,
             preferences: preferences?,
+            federation_domain: methods?
+                .federation_domain
+                .map(|domain| domain.to_lowercase()),
         })
     }
 
@@ -724,7 +761,9 @@ impl Sync {
             follows,
             chosen_presence,
             preferences,
+            federation_domain,
         } = read;
+        self.0.state.borrow_mut().federation_domain = federation_domain;
         // The files of the messages the deployment holds for their uploads: an upload a
         // message waited for when this sync last listened, whose message has since been posted,
         // cancelled, or dropped, is waited for by nothing.
@@ -818,13 +857,7 @@ impl Sync {
     /// spread as a reconnect's is, and is at least what the deployment's `Retry-After` asked.
     /// Anything else waits for the person to try again.
     fn retry_later(&self, error: &Error) {
-        let status = match error {
-            Error::Unreachable { .. } => 0,
-            Error::Problem(problem) => problem.status,
-            Error::Status(status) => *status,
-            Error::PuzzleRefused { .. } | Error::Malformed { .. } => return,
-        };
-        if !(status == 0 || status == 408 || status == 429 || status >= 500) {
+        if !error.passes() {
             return;
         }
         let attempt = {
@@ -922,16 +955,16 @@ impl Sync {
     }
 
     fn on_ready(&self, ready: Ready) {
-        self.0
-            .client
-            .clock()
-            .note(Some(&ready.server_time.to_rfc3339()), ready.received_at_ms);
+        self.0.client.clock().note(
+            ready.server_time.map(|time| time.to_rfc3339()).as_deref(),
+            ready.received_at_ms,
+        );
         // What ends by the server's clock waited for it, or was timed by it as it stood.
         self.schedule_mute_end();
         self.schedule_chosen_presence_end();
         let build_changed = {
             let mut state = self.0.state.borrow_mut();
-            state.catching_up = true;
+            state.catching_up = ready.catch_up_follows;
             let changed = state.web_client_build != ready.web_client_build;
             state.web_client_build = ready.web_client_build.clone();
             // A new connection is attended and active only once it says so again.
@@ -1214,6 +1247,7 @@ struct BootstrapRead {
     follows: Option<aspen_client_api::ListedThreadFollow>,
     chosen_presence: Option<aspen_client_api::PresenceOverrideState>,
     preferences: aspen_client_api::UserPreferences,
+    federation_domain: Option<String>,
 }
 
 /// Whether a request failed for what it named not being there: a `404`, a Problem's or bare.

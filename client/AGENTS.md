@@ -468,12 +468,26 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   emoji sent and what the deployment holds scheduled. `--example moderation -- <origin> <directory>`
   drives managing a community (channels, settings, roles, bans) as its owner, and what a member is
   and is not offered, reporting a message among it, checking what the deployment holds after each.
-  `--example polls -- <origin> <directory>` drives polls (opening one from the box, voting,
-  write-ins, the voters dialog, closing) and the join and growth notices, on a deployment whose
-  large-community threshold is two members (`aspen-ul settings set --large-community-members 2`).
+  `--example links -- <origin> <directory>` presses links in messages and hands the app
+  `aspen://app` links, and saves where each leads. `--example joining -- <origin> <directory>` joins
+  and makes communities, opens invites, and manages a community's invites, reading their QR codes
+  back from the screen. `--example polls -- <origin> <directory>` drives polls (opening one from the
+  box, voting, write-ins, the voters dialog, closing) and the join and growth notices, on a
+  deployment whose large-community threshold is two members
+  (`aspen-ul settings set --large-community-members 2`).
   `--example profiles -- <origin> <directory>` drives people's cards from each place they open,
   blocking from one, editing the caller's profile and picture, their presence, and each setting,
   among them the pseudo-locales and more contrast, checking what the deployment holds after each.
+- **Calls.** Calls need the WebRTC library `scripts/webrtc_build.py build --platform linux` builds
+  into `target/webrtc/linux-x64/` at the repository root (about a minute and a half once the Android
+  checkout is there); without it `aspen_client_webrtc` builds without calls, and its loopback test
+  (`cargo test -p aspen_client_webrtc`) is not compiled.
+  `cargo run -p aspen_gpui --example call_audio -- <origin>` registers two accounts who join a voice
+  channel's call on the deployment's voice server, each with a tone for a microphone, and checks
+  each plays the other's tone and sees the other speaking. `--example calls -- <origin> <directory>`
+  drives the app's calls the same way, with the second account in the call from an engine of its
+  own: who is in the call from the sidebar, joining by pressing the channel, the call bar, mute and
+  deafen, a person's volume and Mute for me, and leaving, checking what each side plays and sees.
 
 ## Verification before handing work back
 

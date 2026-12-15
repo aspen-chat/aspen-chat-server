@@ -23,6 +23,7 @@ depends on; `client/AGENTS.md` says how to run its checks.
 | `browser` (`aspen-browser`)                      | The desktop's browser helper: a process of its own linking CEF, which draws pages off screen for the app (see The browser).                                                                                  |
 | `browser_protocol` (`aspen_browser_protocol`)    | What the app and the helper say to each other over the helper's standard input and output.                                                                                                                   |
 | `embed_shell` (`aspen_embed_shell`)              | The shell page a shown page is framed in, and the plugin bridge's script, for any browser that hosts it.                                                                                                     |
+| `webrtc` (`aspen_client_webrtc`)                 | The call engine's WebRTC on the desktop: `voice_client`'s peer-connection traits over Google's library, through a C shim (see Calls).                                                                        |
 | `desktop` (`aspen-desktop`), `web` (`aspen-web`) | The shells: a native window on each desktop and on iOS, and the WebAssembly module `web/build.py` binds to `web/index.html`.                                                                                 |
 | `android` (`aspen-android`)                      | The Android shell: the native library the APK's activity loads, and the Gradle project and `android/build.py` that build the APK around it.                                                                  |
 
@@ -41,6 +42,21 @@ the other's files or both run the same vectors.
   the document changes. `pnpm codegen:regen` in `client/` writes the document afresh, so after a
   server change the GPUI client fails to compile where the server's API no longer fits it, as the
   TypeScript client does.
+- **Values a newer deployment adds.** A deployment may add a value to any string enum (the API
+  changes only by addition), and the TypeScript client, which holds them as strings, takes one it
+  does not know in its stride. So this client builds `aspen_wire` with `unknown_values` (in the
+  workspace's dependency on it), which the server never enables: each enum marked `#[open]` reads
+  such a value as `Unrecognized` rather than failing the record or event, and `api`'s build script
+  gives every enum typify writes for a string schema the same variant. Every match on one names
+  `Unrecognized` with the answer the TypeScript client gives a value it lacks (a message kind allows
+  nothing, a channel type takes the other mark, a notification level tells of nothing).
+  `Unrecognized` is never written back, never offered (it is in no `VariantArray`), and has no
+  `Display`, so it cannot be shown by a wire name it lacks. The permission enums keep the value's
+  name instead (`Unrecognized(UnrecognizedName)`, up to `UNRECOGNIZED_NAME_CAPACITY` bytes), since a
+  role's permissions and an override's allow and deny are replaced whole on save:
+  `community_settings::names_keeping` sends the names this build does not know back beside the ones
+  it does. `api`'s `open_enums` test walks every string enum `openapi.yaml` and `event_schema.json`
+  name and fails on one whose type refuses or rewrites a value it does not know.
 - **The strings.** `core`'s build script reads the TypeScript client's catalogue,
   `client/packages/app/src/i18n/locales/*.json`, as written, and makes a function for each string,
   taking the arguments its English template names; the templates are ICU MessageFormat, formatted
@@ -94,6 +110,7 @@ the other's files or both run the same vectors.
   | ----------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
   | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`                       | `packages/protocol/test/storeVectors.test.ts`                                                         |
   | `spec/markup/`                                  | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
+  | `spec/markup/share_links.json`                  | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/links.test.ts`                                                    |
   | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
   | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
   | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`                              | `packages/app/src/api/ageGate.test.ts`                                                                |
@@ -110,6 +127,85 @@ the other's files or both run the same vectors.
   | `spec/permission_vectors.json`                  | `core/src/community_settings.rs`                    | `packages/protocol/test/permissions.test.ts`                                                          |
   | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                           | `packages/app/src/theme/nameColors.test.ts`                                                           |
   | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                            | `packages/app/src/features/messages/callLength.test.ts`                                               |
+
+## The message list
+
+`app::conversation` draws a channel's window of messages, the store's (300 at most, more while the
+stream adds to a window at the latest), in GPUI's `list`, which lays out only the rows near the view
+and holds the view by the row at its top and an offset into it. It does what the TypeScript client's
+`listScroller.ts`, `historyPaging.ts`, and `messageRows.ts` do:
+
+- **Holding still.** The store's window is taken into the list as splices of the runs of messages
+  that came or went (`core::paging::splices`), never by laying the list out afresh, so a page read
+  above the view, a picture arriving, or a row above it changing height moves nothing in view. A
+  list at its end stays there while the window reaches the latest; at the end of a window short of
+  it, the list is held by the row at its top (`ListState::hold_end`), so a page read below comes
+  below the view. A message jumped to (`Conversation::jump_to`, the one way to open the list at a
+  message) is held in the middle of the view through every layout until the reader scrolls (the gpui
+  fork's `ListState::scroll_to_center_item`), and a list scrolled back keeps its bottom edge as it
+  loses height to a growing draft (`ListState::shrinking_keeps_bottom_edge`).
+- **History.** A page is read within `LOAD_AHEAD_SCREENS` of the end the reader is heading for, by
+  the wheel, the Page keys, or focus moving between rows, never at the end behind them, and within
+  `LOAD_UNSURE_SCREENS` of either end while which way is unknown (`core::paging`). A page that would
+  drop rows on screen, or within two screens of it, waits. The list measures only the rows it has
+  laid out, so how far an end lies counts each of the others as one line of text, the least a row
+  takes, and a page is read no later than it would be knowing every height. `paging`'s tests hold
+  these distances, and the Page keys' overlap, to the TypeScript client's.
+- **What the store keeps.** The conversation tells the store what it draws (`Sync::show`, through a
+  `ShownSet`): its window, and the messages its rows draw from outside it, what a reply answers and
+  the reply an echo repeats; a thread's panel holds its starter. The store's trims spare them while
+  they are drawn.
+- **Keyboard and assistive technology.** Of the rows themselves, one is a stop of the Tab key: the
+  row focus is in, else the row it last went into while that is on screen, else the newest on
+  screen, settled once each frame is laid out. The controls inside rows are stops of their own, as
+  in the TypeScript client, and a row the keyboard moves focus into is brought into view. On a row
+  itself Up and Down move to the row before and after, and Home and End to the first and last the
+  window holds; the last brought into view leaves the list at its end, following what arrives, as
+  scrolling there does (the gpui fork's `ListState::scroll_to_reveal_item`). Focus anywhere in a row
+  shows its actions as the pointer does, and Shift+F10 or the Menu key opens its menu; a message
+  being edited offers none, and a system notice, a row like the rest, has neither actions nor menu.
+  Each row is an article, and a row continuing its author's group is labelled with the author and
+  time it does not show. A concealed spoiler is a button over its words (`custom_emoji::EmojiText`'s
+  keys) that Enter, Space, or a click reveals, and its words are not read out until then. The list
+  is a scroll view with a scroll bar; Page Up and Page Down, and assistive technology's scrolling,
+  move it a screen at a time.
+- **The reader's message text size and spacing** (`MESSAGE_TEXT_SIZE`, `MESSAGE_SPACING`, see
+  [preferences.md](preferences.md)) are `app::message_text::MessageText`, which the rows, the
+  messages waiting to send under them, and the message box are drawn at. At the normal size a body
+  and its author's name are a rem, 16 pixels (`message_text::BODY`, `.message-text`'s `text-base`),
+  and code blocks and text attachments seven eighths of that (`message_text::CODE`). Its `scaled`
+  draws an element with the window's text scaled (the gpui fork's `Window::with_text_scale`): text
+  sized in rems, which is all of a message's (names, times, reactions, bodies, replies' lines),
+  grows by the size over 16 pixels, and every line height by that and the spacing, while spacing,
+  borders, and pictures keep their sizes. A custom emoji's picture in a reaction, sized to match
+  text, follows the size (`MessageText::sized`), and a body's paragraphs part by what a line's
+  height adds to its text (`paragraph_gap`). The message box and a message being edited are drawn by
+  `field` at the size but never below 16 pixels. Settings' samples are drawn the same way. The
+  list's estimates (the groups' metrics and how far an end lies) follow both, and a change redraws
+  every row while the list keeps the row at the top of the view there (`ListState::remeasure`, which
+  keeps its place in proportion).
+
+What differs from the TypeScript client:
+
+- **Rows far from the view are not drawn**, so assistive technology reaches only the rows near it,
+  and Tab reaches the list only at a row on screen.
+- **A row's actions are drawn only while it is engaged**, with nothing standing in for them, so
+  Shift+Tab into a row from after it reaches the row, not the last of its actions.
+- **A page read above never drops the newest message the reader can see** (`sync::Watched`, which
+  the conversation keeps current and `RecordStore::prepend_window` respects): when the view has
+  moved, or messages have arrived at the latest, since the page was asked for, the page gives up its
+  oldest instead. The TypeScript client's store drops the newest past its cap whatever the reader is
+  looking at.
+- **Sizes settle in the frame they change in**, so the list has no bursts of resizing to wait out.
+- **The typing line, the channel mana bar, saved messages, and the scheduled list keep the app's
+  text size.** The TypeScript client draws them at the message text size too, and sizes the foot of
+  the channel list beside the typing line to match (`composer-foot-height`); this client's foot is
+  of fixed height (`app::foot`).
+
+`app/examples/list.rs` drives these against a deployment: reading a long channel back and down
+again, holding still meanwhile, jumping to what a reply answers, a growing draft, the keyboard, and
+the message text size and spacing written from another device, and the rows right to left under
+`ar-XB`.
 
 ## What a message shows besides its text
 
@@ -132,8 +228,10 @@ What differs from the TypeScript client:
   shrunk to 12 pixels and drawn large, which the renderer smooths; anything else is covered plainly.
   What lies under a cover is drawn with no ids, so assistive technology hears only the button that
   reveals it.
-- **Playing.** A video, and a link to a player the TypeScript client frames, open in the system's
-  browser; neither plays inline yet.
+- **Playing.** A video file opens in the system's browser and does not play inline yet. A link to a
+  player the TypeScript client frames plays in its card: pressing play swaps the provider's player
+  in for the poster (`embed::player`), so nothing reaches the provider before the reader asks, and
+  the player stays while the conversation holds its message.
 - **Custom emoji in text.** GPUI's text takes no element among its words, so an emoji keeps a run of
   no-break spaces, as wide as its box in the text's own face, and `custom_emoji::EmojiText` draws
   its picture over them and reads the line out with its `:name:`.
@@ -176,10 +274,13 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   Alt+Down on a row, writes it with `arrangeChannels` for a holder of Manage channels. Categories
   fold through the deployment's collapses, so a fold follows the user between devices. Each row is
   named for assistive technology with what it shows (unread, muted, its tags).
-- **Menus.** A channel's and a category's menu open from a right click, Shift+F10, and a button on
-  the row named for it. Each row is wrapped in an element of its own that holds its menu
-  (`home::with_menu`), since the row itself is registered for UI queries (`test_support`), which
-  leaves it unstyleable.
+- **Menus.** A channel's and a category's menu open from a right click, Shift+F10, the Menu key, and
+  a button on the row named for it; a community's on the rail from a right click, Shift+F10, and the
+  Menu key. A community's menu (`CommunityMenu.tsx`'s items) marks it read, sets what it tells of,
+  invites, opens its settings, copies its link (`markup::links::community_url`), and leaves it after
+  a confirmation, for anyone but its owner. Each row is wrapped in an element of its own that holds
+  its menu (`home::with_menu`), since the row itself is registered for UI queries (`test_support`),
+  which leaves it unstyleable.
 - **Keys.** Up, Down, Home, and End move between the rows of a list (the rail, and each category's
   channels), each list one stop of the Tab key at its chosen row; Alt with Up or Down moves the row,
   across the end of its category into the next.
@@ -191,7 +292,8 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   rules over them meet in one line; both are drawn from `app::foot`'s dimensions.
 
 `app/examples/sidebar.rs` drives all of this headlessly against a deployment, checks what each
-change leaves there, and saves a screen of each state.
+change leaves there, and saves a screen of each state; `app/examples/community_menu.rs` does the
+same for a community's menu, as a member and as its owner.
 
 ## Managing and moderating a community
 
@@ -268,19 +370,21 @@ the same shell in their system web view.
 
 ### Plugins' views
 
-`plugin_channel::plugin_channel` is what the channel view calls for a channel of a plugin's kind,
-and `aspen_client_core::plugin_view` the app's side of the bridge, rule for rule as
-`PluginChannel.tsx` keeps it (`spec/plugins.md`, Views): `hello` with the context and a port when
-the frame first loads, the port alone after that, and a later load closing the port and offering to
-load the view again. The app answers `request` (the plugin's route, called as the person), `users`
-(at most a hundred people), and `open` (a channel the person holds, which the channel view navigates
-to), and passes on the plugin's events for the channel, its community, and the person, and every
-change of theme. An answer goes back over the port it was asked on alone (`BrowserView::reply`). The
-view's fonts are the faces the app bundles; the per-script Noto faces and the reader's own fonts
-that the TypeScript client also names are not handed over.
+`plugin_channel::plugin_channel` is what the home shows beneath the header of a channel of a
+plugin's kind, passing it what changed and going where its page asks, and
+`aspen_client_core::plugin_view` the app's side of the bridge, rule for rule as `PluginChannel.tsx`
+keeps it (`spec/plugins.md`, Views): `hello` with the context and a port when the frame first loads,
+the port alone after that, and a later load closing the port and offering to load the view again.
+The app answers `request` (the plugin's route, called as the person), `users` (at most a hundred
+people), and `open` (a channel the person holds, which the home navigates to), and passes on the
+plugin's events for the channel, its community, and the person, and every change of theme. An answer
+goes back over the port it was asked on alone (`BrowserView::reply`). The view's fonts are the faces
+the app bundles; the per-script Noto faces and the reader's own fonts that the TypeScript client
+also names are not handed over.
 
 The drivers `--example browser`, `--example player`, and `--example plugin_view` show a test page, a
-provider's player, and the calendar plugin's view headlessly; each says how to run it.
+provider's player, and the calendar plugin's view headlessly, the last also opened from the app's
+channel list; `--example attachments` plays a video card. Each says how to run it.
 
 ## Attaching files
 
@@ -360,6 +464,131 @@ state.
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
 
+## Links
+
+A link in a message is read by `markup::links` as the TypeScript client's `MessageLink` reads it,
+and pressed, `app::navigate::follow` takes it where it leads:
+
+- **A route of the home** opens here: `core::route` maps it to a `Destination`, which `Home::go`
+  shows, as `selfLinkRoute` and the router do. A channel or DM the store lacks is read first
+  (`Sync::read_channel`), and a read that fails for another reason than its not being there says so
+  with Try again and a way home, as `RouteError` does; a thread opens beside its channel; a message
+  opens its channel around it (`Conversation::show_linked`), its row flashed in the accent's soft
+  tint (held while motion is reduced) until the reader scrolls. A community the caller is not in, a
+  channel they may not see, and a DM not theirs are said in place of the channel, as
+  `CommunityScreen` and `ChannelScreen` say them.
+- **An invite of the home** opens its invite screen, and a registration link its community invite's,
+  or home (see Getting into a community).
+- **What this client has no screen for** (the dashboard, adding a bot, attributions, another
+  deployment, which this client does not sign in to) opens in the system's browser, at the
+  deployment's web client; another deployment's invite opens on that deployment's web client.
+- **Any other page or mail address** opens in the system's browser, checked by
+  `core::safe_url::message_link_url` first.
+
+A link to a route of a deployment the reader uses is drawn as a chip naming what it leads to rather
+than its address, as `SelfLink` draws it (`core::route::link_names`): the names of the community,
+the channel or the DM's people, and whose message, from the outside in between carets, each a word
+for what it is while the store lacks it, led by the domain where the deployment is not the home. A
+DM the store lacks is read for its name. The address is its tooltip. A row is laid out again when a
+record its chips are named by changes (`route::link_topics`). The chip has no menu of its own (Copy
+link, Open original link); right-clicking it opens the message's.
+
+A message that links to others shows each beneath it as `LinkedMessages` does
+(`app/src/conversation/linked.rs`): its author, its time as the way to it, then its text, files, and
+link cards with nothing to act on, or a line saying it was deleted or is not the reader's to see.
+What a link finds comes with the history it was read in; for a message that arrived by event or was
+edited, `Sync::ensure_links` reads the message's links once, and a link that read does not answer,
+or every link of a message gone or refused, is marked `Missing::Link`, shown as unavailable.
+
+### Links the system hands the app
+
+The desktop app takes `aspen://app/…` links, the ones invites and sign-in codes are shared as where
+a deployment names no web client, as the Electron app does (`appLinks.ts`): from its command line,
+from macOS's open-URL events, and from later launches. One instance runs at a time
+(`desktop/src/instance.rs`): a launch while one runs hands it its link, or asks it to come to the
+front, and quits. They meet at a local socket made for the user alone: on Unix in a directory of the
+app's data directory checked to be the user's and closed to others; on Windows a named pipe named
+after the user's SID and session, made as the first of its name and reachable by that SID alone,
+whose server a launch checks runs as the same user before handing it anything. Where the socket is
+not the user's, the launch runs on its own and hands nothing over. Only links that start
+`aspen://app/` and are at most 2048 UTF-16 code units long are taken (`core::route::app_link`), and
+the window comes to the front for each.
+
+`Root::open_link` holds a link until a deployment is signed in to, then `Home::open_app_link` reads
+it as `parseAspenLink` does (`core::route::aspen_link`, over `markup::links::aspen_link`, held to it
+by `spec/markup/aspen_links.json`): a channel, DM, invite, or registration link of the home opens
+its screen; another deployment's opens on that deployment's web client; and a link naming no route
+of the app says there is nothing there, with a way home, as `NotFound` does. A sign-in code opens
+nothing, as this client has no screen to approve one.
+
+Nothing registers the scheme with the system, which is the installers' to do, and the GPUI apps have
+none yet; until then a link reaches the app only on its command line.
+
+`app/examples/links.rs` presses each kind of link headlessly against a deployment, and the way to a
+message linked to, and saves a screen of where each leads and of what each link finds; then hands
+the app links to a channel, an invite, and no page.
+
+## Getting into a community
+
+`app/src/joining/` holds what `features/invites` and `features/communities` do in the TypeScript
+client. Someone in no community sees the empty home (`Home.tsx`): why, a button that makes one, and
+the join form. The rail ends in Add a community, a dialog that makes one or joins one
+(`AddCommunityDialog`); signing in at another server, its third choice there, this client does not
+do. The join form reads what is pasted as `parseInvite` does (`markup::links::pasted_invite`, held
+to it by `spec/markup/pasted_invites.json`): a code or a link of the home opens its invite screen,
+and another deployment's invite opens on that deployment's web client. A link names the home by
+either name it goes by (`Sync::home_names`): the address this client reaches it at, or its
+federation domain, which its own invite links name with `?at=` and which may differ from that
+address. The join form, an invite link in a message (`navigate::follow`, through
+`core::route::invite_destination`), and a link handed to the app (`Home::open_app_link`) all judge
+by it, as `InviteScreen` judges `?at=` by the home's federation domain.
+
+The invite screen (`InviteScreen`, `joining::invite`) reads the invite with its community
+(`Sync::lookup_invite`), its end judged by the deployment's clock, and waits for the caller's first
+read of what they hold, since whether they are already in the community is the store's to say. It
+offers to join (`Sync::join_community`, which holds the membership and reads the community whole),
+to open a community the caller is in, or says the invite has expired or is unknown. Joining goes to
+the community's landing channel. A registration link opened signed in reads its community invite
+(`Sync::registration_community_invite`) and goes on to that invite's screen, or home. Making a
+community (`Sync::create_community`) holds it and its maker's membership from the answer, as the
+deployment tells of the membership alone, then reads it whole and opens it.
+
+The deployment drops the stream of someone who joins a community no stream of that server reads, and
+the client resumes, so a join is followed by a moment of reconnecting.
+
+A community's invites (`InviteManager`, `joining::invites`) open from the user-plus button in the
+channels' header, for holders of Create invites or Manage invites, and from Add new…'s people
+choice, as `InviteDialog` and `AddDialog` open them. It makes an invite lasting a week, a day, an
+hour, or for ever, counted on the deployment's clock, with a code of the maker's choosing where they
+hold Manage invites; lists the invites a page at a time, a further page by the cursor the last gave
+(`Sync::load_invites`); and on each offers its link to copy, its QR code, a new end, and revoking to
+its maker and to holders of Manage invites (`core::invite_links`). An invite's end is judged against
+when the list opened, a label rather than a timer. Without Manage invites the deployment lists the
+caller's own alone, so the list is read again when that permission changes. Links are made under the
+deployment's web client as `GET /deployment` names it, naming the deployment with `?at=` where
+`GET /auth/methods` gives it a federation domain (`Sync::invite_links`), which each bootstrap reads
+and the sync holds; where the profile cannot be read, under the page in a browser and `aspen://app`
+in the apps, as `shareUrl` makes them. No link or code shows before the deployment has answered.
+
+A QR code (`core::qr`, drawn by `app::qr`) is laid out as `qrDrawing.ts` lays it out
+([QR codes](qr-codes.md)): error correction high, a four-module quiet zone, black on white whatever
+the theme, and the modules under the middle patch left light for Aspen's line mark. The mark is the
+TypeScript client's own file, `client/brand/aspen-mark-line.svg`, which both read. The modules are
+painted as quads, each a whole number of the screen's pixels across, and the mark is drawn over them
+as an image. Download saves the code as the same SVG document `qrSvgDocument` writes, or as a
+1024-pixel PNG rendered from it with resvg, through the system's save dialog (a download in a
+browser). `core::qr`'s tests read codes of every size the app makes back with rqrr, the patch empty
+and the mark left out, and `app::qr`'s read a saved PNG back with the mark drawn.
+
+Dual invites (an invite that also makes an account), a registration invite's code, and scanning a
+code with a phone's camera are not built.
+
+`app/examples/joining.rs` drives the empty home, joining with a pasted code, making a community from
+the rail, an invite expired, revoked, and of a community the reader is in, and a community's
+invites: a member's own alone, and its owner's, making one with a code and an end, reading its QR
+code back from the screen, copying its link, changing its end, and revoking it, checking what the
+deployment holds after each.
+
 ## Polls and system notices
 
 - **A poll** is drawn in its message by `app::polls::card`, an entity kept while its row is drawn
@@ -405,13 +634,13 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a
   circle (`core::crop`) whose square is cut and uploaded as a PNG of at most 512 pixels.
 - **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, in its
-  order: the account, notifications, the language, appearance (palette, colour scheme, contrast,
-  message text size, line spacing, name colours), messages, privacy, and the people blocked, with
-  About and Sign out at its foot. Each is kept where `preferences.md` keeps it: the palette, scheme,
-  and contrast on the install (`theme::Choices`), the device's preferences with the device, and the
-  account's with the account. Blocked users open in a dialog of their own, drawn a row at a time as
-  the list scrolls and searched by name or handle without regard to case or accents
-  (`core::profile::finds`).
+  order: the account, audio and video (on the builds with calls; see Calls), notifications, the
+  language, appearance (palette, colour scheme, contrast, message text size, line spacing, name
+  colours), messages, privacy, and the people blocked, with About and Sign out at its foot. Each is
+  kept where `preferences.md` keeps it: the palette, scheme, and contrast on the install
+  (`theme::Choices`), the device's preferences with the device, and the account's with the account.
+  Blocked users open in a dialog of their own, drawn a row at a time as the list scrolls and
+  searched by name or handle without regard to case or accents (`core::profile::finds`).
 - **The language** (`app::language`) is the install's choice until the account's preferences are
   read, and the account's after (`FollowLanguagePreference`); automatic follows the system's
   languages through `sys-locale`. Showing one sets the catalogue and the layout's direction.
@@ -424,16 +653,135 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
 
 `app/examples/profiles.rs` drives these against a deployment as the other drivers do.
 
+## Calls
+
+Calls run the same engine the phones do, `voice_client`, which owns the call's signalling,
+negotiation, sources, and state; the desktop gives it what its platform interface asks for, as the
+phones' Swift and Kotlin layers do, and draws its `CallState`.
+
+- **WebRTC.** `aspen_client_webrtc` implements `voice_client::peer_connection` over Google's
+  library, built from source at the pinned milestone by
+  `scripts/webrtc_build.py build --platform linux`
+  ([WebRTC builds](../../../docs/development/webrtc-build.md#the-linux-desktop-library)). The
+  library is built against Chromium's own libc++, which no Rust binding can name, so the crate
+  reaches it through a shim of its own (`webrtc/shim/`) that speaks C: opaque handles, strings as
+  pointer and length, and completions and events called back into Rust by the functions
+  `webrtc/src/linked.rs` exports. `build.rs` compiles the shim with the system's clang against the
+  library's headers and its libc++, with the definitions the library was built with (`build.json`),
+  and links the archive statically. Without the library (`ASPEN_WEBRTC_DIR`, or
+  `target/webrtc/linux-x64` at the repository root) the crate builds without it, and `WebRtc::new`
+  says the build cannot join calls; `ASPEN_WEBRTC_REQUIRED` makes that a build error instead.
+- **Sound.** The microphone and speakers are WebRTC's own audio device module (PulseAudio, which
+  PipeWire serves too), and its audio processing (AEC3, gain control, noise suppression) cleans the
+  microphone, as on the phones. The input volume (`audio.inputVolume`) is a gain the processing
+  applies after all that (`WebRtc::set_input_volume`), so echo cancellation and gain control work on
+  the sound as captured. A factory made with `Audio::Tone` speaks a tone and measures what it would
+  play instead, which is how a check proves sound crosses a call with no sound card or person:
+  `webrtc/tests/loopback.rs` sends a tone between two connections in one process and requires it
+  played on the other side. The call's sounds are the cues the engine gives (`voice_client::sounds`,
+  which decides them as the TypeScript client's `watchCallSounds` does), each the recording the
+  TypeScript client plays for it, read with `hound` (`calls::sounds`). WebRTC plays them
+  (`WebRtc::play`) on an audio device module of their own, set to the call's speaker, whose playout
+  runs only while a cue plays: the call's own playout stops with its last stream, which would cut
+  off the sound of leaving or of losing the call. A tone factory measures its cues apart from its
+  call (`Audio::Tone`'s `cues`), so a check can tell a cue from a voice.
+- **Video.** A camera is WebRTC's own capture module (`WebRtc::open_camera`), which reads V4L2 on
+  Linux: it needs no portal session or prompt, so the machine with no camera answers
+  `CameraError::NoCamera` the same way in a check as at a desk. The PipeWire camera portal, which a
+  sandboxed build needs, is not used yet. A camera is asked for 1920×1080 at 30 frames a second, as
+  the TypeScript client asks, and gives the nearest it has; the chosen camera is tried first, then
+  each other, so one held by another program does not leave the user without the rest.
+  `CameraChoice::Pattern` sends a generated picture instead, a bar moving across a grey ramp, for
+  checks. `WebRtc::watch` hands each frame of a track, the camera's own or a received one, to Rust
+  as upright BGRA, mirrored for a preview of oneself. Lip sync is WebRTC's: a receiver plays the
+  audio and video of one stream (`{user}-camera`, as the voice server names them) in step, as a
+  browser does. The loopback test sends the pattern and requires it drawn the right way round on the
+  other side and counted in the receiver's `framesDecoded`.
+- **Shared screens.** `WebRtc::open_screen` opens the desktop's own picker (xdg-desktop-portal's
+  ScreenCast), and what the user picks arrives over PipeWire through WebRTC's capturer, up to 60
+  frames a second, marked a screencast so the encoder keeps it sharp. The portal answers over D-Bus,
+  dispatched on a GLib main context the share's own thread makes and iterates. `ShareEvents` hears
+  whether the user picked (`Started`), closed the picker (`Declined`), or the share failed or was
+  stopped from the system's own control (`Ended`). The portal gives no sound, so a share from Linux
+  has none. `ScreenChoice::Pattern` shares the pattern instead, for checks, which never open a
+  picker on the desktop they run on: `webrtc/tests/portal.rs` asks a portal on a D-Bus bus of its
+  own that starts no service, and requires the share to end.
+- **The rest of the platform.** `aspen_client_io::call` gives the engine its HTTP and WebSockets on
+  the runtime, TLS, and timeouts the app's own requests use (the engine's HTTP follows no redirect),
+  the session token, asked of the account's `Client` on the UI thread (`CallCredentials`, whose
+  answering future the UI thread runs), and files by path for transfers. `calls::engine::CallEngine`
+  puts these together for one account: it opens the microphone on joining, the camera and a screen
+  when asked, and closes each on leaving, once the engine lets it go, or once the voice server
+  refuses it, so the system shows a device in use only while it is sent. Every snapshot is observed
+  in order for this, so a refusal of an earlier ask is told from one of the latest.
+  `--example call_audio` joins two such engines with tones to a call on a deployment's voice server
+  and checks each plays the other's.
+- **The window.** The app's `build.rs` sets `cfg(calls)` on the desktop targets, those the engine
+  and WebRTC are dependencies of; elsewhere the call screen and the lists of who is in a call still
+  draw, without the buttons that join. `calls::live::Calls` holds one engine per signed-in account,
+  started on the first join, and the latest `CallState`; it is drawn in three places:
+  - under each voice channel in the sidebar, who is in its call (`calls::participants`), from the
+    store's record of the channel's call (`voiceSession`, `voiceParticipant`, and `voiceSpeaking`
+    events), so it shows whether or not the reader is in the call, in the order and to the limit
+    `spec/voice_list_vectors.json` holds both clients to: a picture ringed while its owner speaks,
+    the name, and marks for on hold, muted, deafened, sharing, blocked, and muted for the reader;
+  - the call bar above the account's footer while a call is joined or failing (`calls::bar`): its
+    status, its channel (pressed, it opens it), mute, deafen, the camera and share while the call
+    lets the user send them, and leave; under them, why the camera or the screen is not sent
+    (`cameraNone`, `cameraFailed`, `cameraUnsent`, `shareFailed`, `shareUnsent`), until dismissed;
+  - the call screen in place of the conversation while a voice channel is open (`calls::screen`):
+    Join or Leave Call, the shared screens (one large, the rest as thumbnails that focus it), and a
+    tile for each participant, their camera in place of their picture while it shows, those with a
+    camera tiled first. The screens and cameras of someone silenced are not drawn.
+
+  Video is watched only while the joined call's screen shows (`Calls::show_stage`, which
+  `Home::open` calls), as the TypeScript client's `showVideo` does: the engine is asked for every
+  screen and camera the others send, in the participants' order, and is told again only when that
+  changes. `calls::video::Videos` holds the newest frame of each video shown, the user's own camera
+  mirrored, scaled within 640×480 before it leaves WebRTC; frames arriving on WebRTC's threads send
+  the window one wake however many arrive before it takes them, and the window makes each newest
+  frame an image, letting the one it replaces go from the sprite atlas.
+
+  Pressing a voice channel opens it and joins its call. A right click on another participant opens
+  their volume (0 to 200%) and Mute for me, kept in the account's preferences under the TypeScript
+  client's keys (`voice.volume.{user}`, `voice.muted.{user}`, held together by
+  `spec/preference_vectors.json`); the gain the engine is given for each is that volume times
+  `audio.outputVolume`, or nothing for someone silenced (blocked here or on another deployment the
+  user uses), told again whenever a preference or a block changes. Drivers give the app a tone for a
+  microphone through the `CallAudio` global, and the pattern for a camera and a screen through
+  `CallCamera` and `CallScreen`.
+
+  The microphone, the speaker, and the camera are chosen in Settings' Audio and video and behind the
+  arrow at the end of the call bar's mute, deafen, and camera (`calls::devices`), with the input and
+  output volumes, as device preferences under the TypeScript client's keys (`audio.input`,
+  `audio.output`, `video.input`, `audio.inputVolume`, `audio.outputVolume`), each choice kept by id
+  and label and found again by `DeviceChoice::resolve`, which `spec/preference_vectors.json` holds
+  to the TypeScript client's `resolveDevice`. A device remembered but not connected stays chosen,
+  shown as such. The account's WebRTC is made by the first join or the first list of devices, and is
+  given each choice as it changes (`Calls::preferences_changed`); a camera on moves to the one
+  chosen. PulseAudio gives its devices no id, so a microphone or speaker is known by its name, and a
+  name two devices share chooses neither but the system's default, since the two cannot be told
+  apart. `--example calls` drives it against a deployment with a second account in the call, which
+  sends the app a camera and counts the frames of the app's camera and share it receives, and opens
+  the microphone's arrow and Settings' Audio and video.
+
+- **Threads.** WebRTC runs its own network and signalling threads; the engine runs on a thread of
+  its own. Completions resolve the engine's futures from WebRTC's threads, and a track or connection
+  keeps its factory alive, since a track's proxy calls into the factory's signalling thread when it
+  is released.
+
 ## Forks
 
-Four crates are built from copies under `client/gpui/forks/`. Three are put in place of the
-published ones by `[patch.crates-io]`: `gpui_renderer_wgpu`, whose text system draws a variable font
-at the weight asked for and paints COLRv1 colour glyphs; `markdown` (markdown-rs), which reads `*`
-and `_` written against each other as micromark does; and `accesskit_android`, which sends Android
-no accessibility event while accessibility is off. The fourth, `gpui_platform_android`, is GPUI's
-Android platform, which `aspen-android` names by path (see Android). Each changes as little as it
-can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its own
-directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
+Five crates are built from copies under `client/gpui/forks/`. Four are put in place of the published
+ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input counts as the
+pointer's, a base text style for the window, a scale of the text within part of it, and what the
+message list needs to hold the view still; `gpui_renderer_wgpu`, whose text system draws a variable
+font at the weight asked for and paints COLRv1 colour glyphs; `markdown` (markdown-rs), which reads
+`*` and `_` written against each other as micromark does; and `accesskit_android`, which sends
+Android no accessibility event while accessibility is off. The fourth, `gpui_platform_android`, is
+GPUI's Android platform, which `aspen-android` names by path (see Android). Each changes as little
+as it can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its
+own directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
 dropped.
 
 ## Android

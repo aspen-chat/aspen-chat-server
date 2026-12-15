@@ -2,7 +2,8 @@
 //! bridge, and saves what it shows: the calendar plugin's page loads, says hello, and reads its
 //! events through the plugin's routes as the person; an event another member adds arrives as the
 //! plugin's event and is shown; a press in the page answers for the person, as the deployment
-//! then holds; and a change of theme reaches the page:
+//! then holds; a change of theme reaches the page; and the channel opened from the app's own
+//! list shows the view beneath its header:
 //! `cargo build -p aspen-browser && cargo run -p aspen_gpui --example plugin_view -- <origin> <directory>`.
 //! The deployment must run `plugins/calendar` (`aspen-ul plugins install … --mode everywhere`,
 //! then `plugins enable com.aspen-chat.calendar`) and allow registration without an invite. The
@@ -33,13 +34,13 @@ use aspen_wire::message_enum::Message;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::executor::block_on;
-use gpui_kit::test::TestEventExt;
+use gpui_kit::test::{TestEventExt, TestQueryExt};
 use gpui_kit::*;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use support::drive::{linger, save, settle};
+use support::drive::{click_label, linger, save, settle};
 
 const PLUGIN: &str = "com.aspen-chat.calendar";
 const KIND: &str = "com.aspen-chat.calendar:calendar";
@@ -160,6 +161,19 @@ fn main() {
     }
     println!("saw the page take the dark theme");
     save(&mut cx, window, &directory, "plugin-view-dark");
+
+    // The channel pressed in the app's own list shows the plugin's view beneath its header.
+    let app = support::drive::sign_in(&mut cx, &io, &origin, &member_name);
+    settle(&mut cx, app, |window| {
+        !window.find_all_by_label("calendar").is_empty()
+    });
+    click_label(&mut cx, app, "calendar");
+    settle(&mut cx, app, |window| {
+        !window.find_all_by_role(Role::Iframe).is_empty()
+    });
+    linger(&mut cx, app, Duration::from_secs(3));
+    println!("the app shows the plugin's view of the channel");
+    save(&mut cx, app, &directory, "plugin-channel-in-app");
 }
 
 /// A community `owner` makes, which `member` joins, with a calendar channel; the channel.

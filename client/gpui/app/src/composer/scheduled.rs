@@ -14,7 +14,7 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::schedule_form::ScheduleForm;
 use crate::welcome::said;
-use aspen_client_core::i18n::{self, Direction, LocalTime, tr};
+use aspen_client_core::i18n::{self, LocalTime, tr};
 use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
@@ -39,9 +39,11 @@ fn shown(store: &RecordStore, channel: ChannelId) -> Vec<&ScheduledMessage> {
         .into_iter()
         .filter(|scheduled| match scheduled.status {
             ScheduledStatus::Uploading => false,
+            // One whose state this build cannot read is still listed, so it can be cancelled.
             ScheduledStatus::Scheduled
             | ScheduledStatus::WaitingForMana
-            | ScheduledStatus::Failed => true,
+            | ScheduledStatus::Failed
+            | ScheduledStatus::Unrecognized => true,
         })
         .collect()
 }
@@ -75,12 +77,7 @@ impl Composer {
             .count();
         let waiting = scheduled.len() - failed;
         let theme = cx.theme();
-        let right_to_left = i18n::shown().direction == Direction::RightToLeft;
-        let caret = Glyph::new(Icon::CaretRight)
-            .xsmall()
-            .when(right_to_left, |caret| {
-                caret.transform(Transformation::scale(size(-1., 1.)))
-            });
+        let caret = Icon::CaretRight.along_text().xsmall();
         let said = [
             (waiting > 0).then(|| tr::scheduled::count(waiting)),
             (failed > 0).then(|| tr::scheduled::failed_count(failed)),
@@ -161,13 +158,10 @@ impl Composer {
             let changing = list.read(cx).changing_one().is_some();
             let back = changing.then(|| {
                 let list = list.clone();
-                let right_to_left = i18n::shown().direction == Direction::RightToLeft;
                 Button::new("scheduled-back")
                     .ghost()
                     .small()
-                    .icon(Glyph::new(Icon::ArrowLeft).when(right_to_left, |arrow| {
-                        arrow.transform(Transformation::scale(size(-1., 1.)))
-                    }))
+                    .icon(Icon::ArrowLeft.along_text())
                     .accessibility_label(tr::back())
                     .tooltip(tr::back())
                     .on_click(move |_, _, cx| {
@@ -346,7 +340,9 @@ impl ScheduledList {
                             .text_xs(),
                         ),
                 ),
-            ScheduledStatus::Scheduled | ScheduledStatus::Uploading => h_flex()
+            ScheduledStatus::Scheduled
+            | ScheduledStatus::Uploading
+            | ScheduledStatus::Unrecognized => h_flex()
                 .items_start()
                 .gap_1p5()
                 .text_color(theme.muted_foreground)
@@ -461,9 +457,13 @@ impl ScheduledList {
     }
 }
 
-/// A scheduled message's text as its row shows it: spoilers hidden first, since a name may hold
-/// what would read as a marker, then its tags and the community's emoji read as names.
-fn line_of(content: &str, store: &RecordStore, community: Option<CommunityId>) -> String {
+/// A scheduled or held message's text as its row shows it: spoilers hidden first, since a name
+/// may hold what would read as a marker, then its tags and the community's emoji read as names.
+pub(super) fn line_of(
+    content: &str,
+    store: &RecordStore,
+    community: Option<CommunityId>,
+) -> String {
     let masked = mask_spoilers(content, &tr::replies::spoiler());
     let tagged = decode_tags(
         &masked,

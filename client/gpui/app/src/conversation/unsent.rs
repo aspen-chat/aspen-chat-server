@@ -12,6 +12,7 @@ use super::Conversation;
 use crate::icons::Icon;
 use crate::markdown::{self, Drawing};
 use crate::media::{Fit, Media, Seen};
+use crate::message_text;
 use crate::theme::{Contrast, Look};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::identity::shown_name;
@@ -20,6 +21,7 @@ use aspen_client_core::store::{HeldPlace, RecordStore, held_in_place};
 use aspen_client_core::sync::{FailureCause, Upload, UploadKey, UploadState};
 use aspen_wire::held::{HeldKind, HeldMessage, HeldWaiting, ScheduledMessage, ScheduledStatus};
 use aspen_wire::{AttachmentId, HeldMessageId, MessageId};
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{
@@ -243,7 +245,7 @@ impl Conversation {
             if message.command() {
                 div()
                     .w_full()
-                    .text_sm()
+                    .text_size(message_text::BODY)
                     .child(content.to_owned())
                     .into_any_element()
             } else {
@@ -258,10 +260,11 @@ impl Conversation {
                     on_click: self.on_click.clone(),
                     sync: &self.sync,
                     loopback: self.loopback,
+                    text: self.text,
                 };
                 div()
                     .w_full()
-                    .text_sm()
+                    .text_size(message_text::BODY)
                     .child(markdown::body(
                         &aspen_client_markup::parse(content),
                         &drawing,
@@ -272,6 +275,7 @@ impl Conversation {
         });
         let files = (!message.attachments().is_empty()).then(|| {
             h_flex()
+                .flex_row_dir(cx)
                 .id(key("unsent-files", id.0))
                 .role(Role::List)
                 .aria_label(tr::pending_attachments_label())
@@ -305,6 +309,7 @@ impl Conversation {
                 UploadState::Uploading { .. } => None,
             };
             h_flex()
+                .flex_row_dir(cx)
                 .id(key("unsent-failed", id.0))
                 .role(Role::Alert)
                 .items_start()
@@ -331,6 +336,7 @@ impl Conversation {
         let scheduled = matches!(message, Unsent::Scheduled(_));
         let sync = self.sync.clone();
         let actions = h_flex()
+            .flex_row_dir(cx)
             .flex_wrap()
             .gap_2()
             .when(!retriable.is_empty(), |row| {
@@ -369,6 +375,7 @@ impl Conversation {
             .gap_1()
             .child(
                 h_flex()
+                    .flex_row_dir(cx)
                     .w_full()
                     .items_start()
                     .gap_3()
@@ -393,10 +400,16 @@ impl Conversation {
                             .min_w_0()
                             .child(
                                 h_flex()
+                                    .flex_row_dir(cx)
                                     .flex_wrap()
                                     .gap_x_2()
                                     .items_baseline()
-                                    .child(div().text_sm().font_semibold().child(name))
+                                    .child(
+                                        div()
+                                            .text_size(message_text::BODY)
+                                            .font_medium()
+                                            .child(name),
+                                    )
                                     .when(message.command(), |head| {
                                         head.child(
                                             div()
@@ -420,7 +433,7 @@ impl Conversation {
             )
             .child(
                 v_flex()
-                    .pl(super::AVATAR + rems(0.75))
+                    .ps(super::AVATAR + rems(0.75), cx)
                     .gap_1()
                     .children(failure_line)
                     .children(error_line)
@@ -442,6 +455,7 @@ impl Conversation {
         let theme = cx.theme();
         let chip = |id: ElementId| {
             h_flex()
+                .flex_row_dir(cx)
                 .id(id)
                 .role(Role::ListItem)
                 .items_center()
@@ -556,6 +570,7 @@ impl Conversation {
                             )
                             .child(
                                 h_flex()
+                                    .flex_row_dir(cx)
                                     .gap_1()
                                     .items_center()
                                     .text_xs()

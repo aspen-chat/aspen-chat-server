@@ -27,7 +27,8 @@ use gpui_renderer_wgpu::CosmicTextSystem;
 // Aspen fork: the queue is this crate's copy of GPUI's (`crate::queue`), not `gpui::queue`.
 use crate::queue::PriorityQueueReceiver;
 use crate::{
-    back, // Aspen fork
+    back,   // Aspen fork
+    browse, // Aspen fork
     callback_slot::CallbackSlot,
     clipboard,
     dispatcher::{self, AndroidDispatcher},
@@ -450,8 +451,9 @@ impl Platform for AndroidPlatform {
         appearance_of(&self.0.app)
     }
 
+    // Aspen fork: an `ACTION_VIEW` intent, which upstream leaves to a Kotlin shell.
     fn open_url(&self, url: &str) {
-        log::warn!("open_url({url}) needs an ACTION_VIEW intent from the Kotlin shell");
+        browse::open(&self.0.app, url);
     }
 
     fn on_open_urls(&self, _callback: Box<dyn FnMut(Vec<String>)>) {}

@@ -1,0 +1,328 @@
+{
+  "description": "Text pasted into the join form and the invite it names, as the TypeScript client's parseInvite (client/packages/app/src/features/invites/inviteCode.ts) reads it, which the GPUI client's aspen_client_markup::links::pasted_invite reads alike. hosts.home: the addresses of the deployment in use; a vector's own home, when it has one, stands in for them. input: the text as pasted. invite: {\"code\", \"domain\"}, domain null for the deployment in use; or null for text that names no invite.",
+  "hosts": {
+    "home": [
+      "chat.example.org",
+      "localhost:5173"
+    ]
+  },
+  "vectors": [
+    {
+      "name": "a bare code, trimmed",
+      "input": "  abc123 ",
+      "invite": {
+        "code": "abc123",
+        "domain": null
+      }
+    },
+    {
+      "name": "a link on the home",
+      "input": "https://chat.example.org/invite/abc123",
+      "invite": {
+        "code": "abc123",
+        "domain": null
+      }
+    },
+    {
+      "name": "a link on the home ending in a slash",
+      "input": "https://chat.example.org/invite/abc123/",
+      "invite": {
+        "code": "abc123",
+        "domain": null
+      }
+    },
+    {
+      "name": "a link on the home in capitals",
+      "input": "https://Chat.Example.org/invite/abc123",
+      "invite": {
+        "code": "abc123",
+        "domain": null
+      }
+    },
+    {
+      "name": "a desktop app's page",
+      "input": "file:///opt/aspen/index.html#/invite/abc123",
+      "invite": {
+        "code": "abc123",
+        "domain": null
+      }
+    },
+    {
+      "name": "a link on the home's other address with a query",
+      "input": "http://localhost:5173/invite/abc123?utm=1",
+      "invite": {
+        "code": "abc123",
+        "domain": null
+      }
+    },
+    {
+      "name": "a hash-routed page on the home",
+      "input": "http://localhost:5173/#/invite/abc123",
+      "invite": {
+        "code": "abc123",
+        "domain": null
+      }
+    },
+    {
+      "name": "an app link",
+      "input": "aspen://app/invite/abc123",
+      "invite": {
+        "code": "abc123",
+        "domain": null
+      }
+    },
+    {
+      "name": "a link naming its deployment by at",
+      "input": "https://a.example/invite/abc123?at=b.example",
+      "invite": {
+        "code": "abc123",
+        "domain": "b.example"
+      }
+    },
+    {
+      "name": "at among other parameters, in capitals, with a port",
+      "input": "https://a.example/invite/abc123?utm=1&at=B.Example:8443",
+      "invite": {
+        "code": "abc123",
+        "domain": "b.example:8443"
+      }
+    },
+    {
+      "name": "a desktop app's page naming its deployment, encoded",
+      "input": "file:///aspen/index.html#/invite/abc123?at=b.example%3A8443",
+      "invite": {
+        "code": "abc123",
+        "domain": "b.example:8443"
+      }
+    },
+    {
+      "name": "another deployment's invite screen, encoded",
+      "input": "https://a.example/at/b.example%3A8443/invite/abc123",
+      "invite": {
+        "code": "abc123",
+        "domain": "b.example:8443"
+      }
+    },
+    {
+      "name": "another deployment's invite screen on the home, ending in a slash",
+      "input": "https://chat.example.org/at/b.example/invite/abc123/",
+      "invite": {
+        "code": "abc123",
+        "domain": "b.example"
+      }
+    },
+    {
+      "name": "an app link naming its deployment",
+      "input": "aspen://app/invite/abc123?at=b.example",
+      "invite": {
+        "code": "abc123",
+        "domain": "b.example"
+      }
+    },
+    {
+      "name": "the home's own link naming another",
+      "input": "https://chat.example.org/invite/abc123?at=b.example",
+      "invite": {
+        "code": "abc123",
+        "domain": "b.example"
+      }
+    },
+    {
+      "name": "a link on another host",
+      "input": "https://other.example/invite/abc123",
+      "invite": {
+        "code": "abc123",
+        "domain": "other.example"
+      }
+    },
+    {
+      "name": "a link on another host with a port and a query",
+      "input": "https://Other.Example:8443/invite/abc123?utm=1",
+      "invite": {
+        "code": "abc123",
+        "domain": "other.example:8443"
+      }
+    },
+    {
+      "name": "a hash-routed page on another host",
+      "input": "https://other.example/#/invite/abc123",
+      "invite": {
+        "code": "abc123",
+        "domain": "other.example"
+      }
+    },
+    {
+      "name": "the home's link where no address is known as the home's",
+      "input": "https://chat.example.org/invite/abc123",
+      "invite": {
+        "code": "abc123",
+        "domain": "chat.example.org"
+      },
+      "home": []
+    },
+    {
+      "name": "nothing",
+      "input": "",
+      "invite": null
+    },
+    {
+      "name": "words",
+      "input": "not a code",
+      "invite": null
+    },
+    {
+      "name": "another route",
+      "input": "https://chat.example.org/communities/x",
+      "invite": null
+    },
+    {
+      "name": "a code too long",
+      "input": "abcdefghijklmnopq",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: https://chat.example.org/docs/invite/setup",
+      "input": "https://chat.example.org/docs/invite/setup",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: https://chat.example.org/invite/abc123/members",
+      "input": "https://chat.example.org/invite/abc123/members",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: https://chat.example.org/at/b.example/x/invite/abc123",
+      "input": "https://chat.example.org/at/b.example/x/invite/abc123",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: https://chat.example.org/at//invite/abc123",
+      "input": "https://chat.example.org/at//invite/abc123",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: https://chat.example.org/search?q=/invite/abc123",
+      "input": "https://chat.example.org/search?q=/invite/abc123",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: https://chat.example.org/?next=https://chat.example.org/invite/abc123",
+      "input": "https://chat.example.org/?next=https://chat.example.org/invite/abc123",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: https://chat.example.org/docs#/invite/abc123",
+      "input": "https://chat.example.org/docs#/invite/abc123",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: https://chat.example.org/docs#see-/invite/abc123",
+      "input": "https://chat.example.org/docs#see-/invite/abc123",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: join at https://chat.example.org/invite/abc123",
+      "input": "join at https://chat.example.org/invite/abc123",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: https://chat.example.org/invite/abc123 is the link",
+      "input": "https://chat.example.org/invite/abc123 is the link",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: /invite/abc123",
+      "input": "/invite/abc123",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: chat.example.org/invite/abc123",
+      "input": "chat.example.org/invite/abc123",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: ftp://chat.example.org/invite/abc123",
+      "input": "ftp://chat.example.org/invite/abc123",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: mailto:kate@chat.example.org?subject=/invite/abc123",
+      "input": "mailto:kate@chat.example.org?subject=/invite/abc123",
+      "invite": null
+    },
+    {
+      "name": "not an invite's whole path: aspen://other/invite/abc123",
+      "input": "aspen://other/invite/abc123",
+      "invite": null
+    },
+    {
+      "name": "the longest code",
+      "input": "abcdefghijklmnop",
+      "invite": {
+        "code": "abcdefghijklmnop",
+        "domain": null
+      }
+    },
+    {
+      "name": "the longest code in a link",
+      "input": "https://a.example/invite/abcdefghijklmnop",
+      "invite": {
+        "code": "abcdefghijklmnop",
+        "domain": "a.example"
+      }
+    },
+    {
+      "name": "the longest code on another deployment's screen",
+      "input": "https://a.example/at/b.example/invite/abcdefghijklmnop",
+      "invite": {
+        "code": "abcdefghijklmnop",
+        "domain": "b.example"
+      }
+    },
+    {
+      "name": "no code: abcdefghijklmnopq",
+      "input": "abcdefghijklmnopq",
+      "invite": null
+    },
+    {
+      "name": "no code in a link: abcdefghijklmnopq",
+      "input": "https://a.example/invite/abcdefghijklmnopq",
+      "invite": null
+    },
+    {
+      "name": "no code on another deployment's screen: abcdefghijklmnopq",
+      "input": "https://a.example/at/b.example/invite/abcdefghijklmnopq",
+      "invite": null
+    },
+    {
+      "name": "no code: abc-123",
+      "input": "abc-123",
+      "invite": null
+    },
+    {
+      "name": "no code in a link: abc-123",
+      "input": "https://a.example/invite/abc-123",
+      "invite": null
+    },
+    {
+      "name": "no code on another deployment's screen: abc-123",
+      "input": "https://a.example/at/b.example/invite/abc-123",
+      "invite": null
+    },
+    {
+      "name": "no code: café",
+      "input": "café",
+      "invite": null
+    },
+    {
+      "name": "no code in a link: café",
+      "input": "https://a.example/invite/café",
+      "invite": null
+    },
+    {
+      "name": "no code on another deployment's screen: café",
+      "input": "https://a.example/at/b.example/invite/café",
+      "invite": null
+    }
+  ]
+}

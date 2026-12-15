@@ -869,12 +869,28 @@ fn category_menu(
     );
 }
 
-/// A member who holds no role sees no way to add, and no channel's or category's management;
-/// and the channel only Mods may see is not listed.
+/// A member who holds no role may add people, by inviting them, and nothing else: no channel,
+/// no category, and no channel's or category's management; and the channel only Mods may see
+/// is not listed.
 fn withheld_from_a_member(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
     shows(cx, window, &tr::mute::options("general"));
+    press_label(cx, window, &tr::add_new());
+    shows(cx, window, &tr::add_options::user());
     cx.update_window(window, |_, window, _| {
-        assert!(window.try_find_by_label(&tr::add_new()).is_none());
+        for label in [
+            tr::add_options::text_channel(),
+            tr::add_options::voice_channel(),
+            tr::add_options::category(),
+        ] {
+            assert!(
+                window.try_find_by_label(&label).is_none(),
+                "{label} offered"
+            );
+        }
+    })
+    .unwrap();
+    press(cx, window, "escape");
+    cx.update_window(window, |_, window, _| {
         assert!(
             window
                 .try_find_by_label(&tr::mute::options("staff-room"))

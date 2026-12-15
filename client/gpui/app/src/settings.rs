@@ -1,6 +1,6 @@
 //! The caller's settings (`SettingsDialog.tsx`), in the TypeScript client's order of what this
-//! client has: their account, notifications, the language shown, appearance, messages, privacy,
-//! and the people they blocked, with About Aspen and Sign out at the foot. Each setting is kept
+//! client has: their account, audio and video (on the builds with calls), notifications, the
+//! language shown, appearance, messages, privacy, and the people they blocked, with About Aspen and Sign out at the foot. Each setting is kept
 //! where the TypeScript client keeps it: on this install (the palette, the colour scheme, the
 //! contrast, the language until the account's is read), on this device as a device preference,
 //! or with the account as an account preference, which every device of theirs follows
@@ -10,6 +10,7 @@ use crate::avatar::{AvatarSize, avatar};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::hint;
+use crate::message_text::{self, MessageText};
 use crate::theme::{self, ActiveTokens as _, Choices, ContrastChoice, Look, Palette, SchemeChoice};
 use aspen_client_core::i18n::{self, ACCENTED, AUTOMATIC, MIRRORED, tr};
 use aspen_client_core::identity::{handle_of, shown_name};
@@ -37,10 +38,20 @@ use gpui_kit::*;
 use serde::Serialize;
 use std::rc::Rc;
 
-pub fn open(sync: &Sync, io: &Io, window: &mut Window, cx: &mut App) {
+pub fn open(
+    sync: &Sync,
+    io: &Io,
+    #[cfg(calls)] calls: &Entity<crate::calls::live::Calls>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    #[cfg(calls)]
+    let audio = AudioSettings::new(sync, calls, cx);
     let settings = cx.new(|_| Settings {
         sync: sync.clone(),
         io: io.clone(),
+        #[cfg(calls)]
+        audio,
     });
     window.open_dialog(cx, move |dialog, _, _| {
         dialog
@@ -63,6 +74,31 @@ pub fn install(storage: Rc<dyn Storage>, cx: &mut App) {
 pub struct Settings {
     sync: Sync,
     io: Io,
+    #[cfg(calls)]
+    audio: AudioSettings,
+}
+
+/// What Audio and video draws from: the account's calls, which list the devices as Settings
+/// opens, and the input and output volumes' sliders.
+#[cfg(calls)]
+struct AudioSettings {
+    calls: Entity<crate::calls::live::Calls>,
+    input: Entity<gpui_kit::component::slider::SliderState>,
+    output: Entity<gpui_kit::component::slider::SliderState>,
+}
+
+#[cfg(calls)]
+impl AudioSettings {
+    fn new(sync: &Sync, calls: &Entity<crate::calls::live::Calls>, cx: &mut App) -> AudioSettings {
+        use crate::calls::devices::volume_slider;
+        use aspen_client_core::preferences::{INPUT_VOLUME, OUTPUT_VOLUME};
+        calls.update(cx, |calls, cx| calls.list_devices(cx));
+        AudioSettings {
+            calls: calls.clone(),
+            input: volume_slider(INPUT_VOLUME, sync, calls, cx),
+            output: volume_slider(OUTPUT_VOLUME, sync, calls, cx),
+        }
+    }
 }
 
 /// A section of Settings: a heading over what it holds.
@@ -283,6 +319,25 @@ impl Settings {
             .into_any_element()
     }
 
+    /// The microphone and how loud it is sent, the speaker and how loud the call plays, and the
+    /// camera (`AudioSection`).
+    #[cfg(calls)]
+    fn audio(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::calls::devices::{Kind, device_select, volume};
+        let AudioSettings {
+            calls,
+            input,
+            output,
+        } = &self.audio;
+        section("settings-audio", tr::settings::audio(), cx)
+            .child(device_select(Kind::Microphone, &self.sync, calls, cx))
+            .child(volume(tr::voice::input_volume(), input, cx))
+            .child(device_select(Kind::Speaker, &self.sync, calls, cx))
+            .child(volume(tr::voice::output_volume(), output, cx))
+            .child(device_select(Kind::Camera, &self.sync, calls, cx))
+            .into_any_element()
+    }
+
     fn notifications(&self, cx: &mut Context<Self>) -> AnyElement {
         let preferences = self.sync.preferences();
         let (desktop, sounds) = (
@@ -392,6 +447,7 @@ impl Settings {
             preferences.device(&NAME_COLORS),
         );
         drop(preferences);
+        let text = MessageText::new(size, spacing);
         let view = cx.entity().downgrade();
         let palettes = {
             let view = view.clone();
@@ -504,9 +560,11 @@ impl Settings {
                 },
             ))
             .child(
-                div()
-                    .text_size(px(f32::from(size)))
-                    .child(tr::settings::message_text_size_sample()),
+                text.scaled(
+                    div()
+                        .text_sm()
+                        .child(tr::settings::message_text_size_sample()),
+                ),
             )
             .child(hint(tr::settings::message_text_size_hint(), cx))
             .child(radio_choices(
@@ -521,12 +579,13 @@ impl Settings {
                 },
             ))
             .child(
-                v_flex()
-                    .text_sm()
-                    .line_height(relative(1.5 * spacing as f32))
-                    .gap(rems(0.5 * spacing as f32))
-                    .child(tr::settings::message_spacing_sample())
-                    .child(tr::settings::message_spacing_sample_paragraph()),
+                text.scaled(
+                    v_flex()
+                        .text_sm()
+                        .gap(text.paragraph_gap(message_text::BODY))
+                        .child(tr::settings::message_spacing_sample())
+                        .child(tr::settings::message_spacing_sample_paragraph()),
+                ),
             )
             .child(hint(tr::settings::message_spacing_hint(), cx))
             .child(toggle(
@@ -597,6 +656,10 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let account = self.account(cx);
+        #[cfg(calls)]
+        let audio = Some(self.audio(cx));
+        #[cfg(not(calls))]
+        let audio: Option<AnyElement> = None;
         let notifications = self.notifications(cx);
         let language = self.language(cx);
         let appearance = self.appearance(cx);
@@ -631,6 +694,7 @@ impl Render for Settings {
                     .max_h(room)
                     .overflow_y_scroll()
                     .child(account)
+                    .children(audio)
                     .child(notifications)
                     .child(language)
                     .child(appearance)

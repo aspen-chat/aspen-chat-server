@@ -650,6 +650,8 @@
     "rejoining": "Reconnecting…",
     "failed": "Could not join",
     "microphoneFailed": "Microphone unavailable",
+    "callsUnavailable": "This build of Aspen can't join calls yet. Join from the web app or a phone.",
+    "callsFailedToStart": "Calls couldn't start on this computer. Check that its sound system is running, then try again.",
     "tooFast": "You're joining calls too quickly. Try again in {wait}.",
     "mute": "Mute",
     "unmute": "Unmute",

@@ -18,8 +18,12 @@ use gpui_kit::*;
 /// How large a picture is drawn, as the TypeScript client's `Avatar` sizes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AvatarSize {
-    /// The pictures on a closed folder of the rail.
+    /// The pictures on a closed folder of the rail, the author of the message a reply answers, a
+    /// voter, and a person in the list of who you have blocked.
     Xs,
+    /// The author of a message shown inside another, and someone in a call under its voice
+    /// channel.
+    Sm,
     /// A person beside their DM in the list.
     Md,
     /// A community on the rail, and the caller in the user bar.
@@ -33,6 +37,7 @@ impl AvatarSize {
     fn measures(self) -> (Pixels, Pixels) {
         match self {
             AvatarSize::Xs => (px(20.), px(8.)),
+            AvatarSize::Sm => (px(28.), px(12.)),
             AvatarSize::Md => (px(32.), px(12.)),
             AvatarSize::Lg => (px(48.), px(16.)),
             AvatarSize::Xl => (px(80.), px(28.)),

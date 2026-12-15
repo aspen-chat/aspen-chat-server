@@ -30,7 +30,7 @@ use aspen_wire::{ChannelId, UserId};
 use futures::FutureExt as _;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem, ShowContextMenu};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::v_flex;
@@ -65,7 +65,7 @@ fn room_for(sync: &Sync, held: usize) -> usize {
 impl Home {
     /// Shows the DMs in place of a community's channels, with none open until one is chosen.
     pub(super) fn choose_dms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dms {
+        if self.dms && self.missing.is_none() {
             return;
         }
         self.dms = true;
@@ -294,10 +294,15 @@ impl Home {
                         let Some(at) = keys.iter().position(|key| *key == focused) else {
                             return;
                         };
-                        if let Some(RowKey::Focus(to)) = row_key(&event.keystroke, at, keys.len()) {
-                            home.list.rows.focus(&keys[to], window, cx);
-                            cx.stop_propagation();
+                        match row_key(&event.keystroke, at, keys.len()) {
+                            Some(RowKey::Focus(to)) => home.list.rows.focus(&keys[to], window, cx),
+                            Some(RowKey::Menu) => {
+                                window.dispatch_action(Box::new(ShowContextMenu), cx)
+                            }
+                            // DMs keep the order of their latest messages.
+                            Some(RowKey::Move(_)) | None => return,
                         }
+                        cx.stop_propagation();
                     }))
                     .children(rows),
             )

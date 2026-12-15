@@ -40,6 +40,38 @@ describe("the preferences both clients keep", () => {
     }).toEqual({ key, scope, fallback });
   });
 
+  it("raises a volume no further than the vectors", () => {
+    expect(protocol.MAX_USER_VOLUME).toBe(vectors.maxUserVolume);
+  });
+
+  it.each(vectors.perUser)("defines $name as $key", ({ name, key, scope, fallback }) => {
+    const user = "00000000-0000-7000-8000-000000000001";
+    const make = (
+      protocol as unknown as Record<string, (user: string) => PreferenceDefinition<unknown>>
+    )[name];
+    expect(make).toBeDefined();
+    const definition = make?.(user);
+    expect({
+      key: definition?.key,
+      scope: definition?.scope,
+      fallback: definition?.fallback,
+    }).toEqual({ key: key.replace("{user}", user), scope, fallback });
+  });
+
+  it.each(vectors.deviceChoices)("reads the device choice $raw", ({ raw, parsed }) => {
+    expect(protocol.AUDIO_INPUT.parse(raw) ?? null).toEqual(parsed);
+  });
+
+  it.each(vectors.deviceResolution)(
+    "resolves $choice among the devices",
+    ({ choice, devices, resolved }) => {
+      const parsed = protocol.AUDIO_INPUT.parse(choice);
+      expect(parsed).toBeDefined();
+      const held = devices.map(({ id, label }) => ({ deviceId: id, label }));
+      expect(protocol.resolveDevice(parsed ?? protocol.DEFAULT_DEVICE, held)).toEqual(resolved);
+    },
+  );
+
   it.each(vectors.panes)(
     "sizes $name under $key",
     ({ name, key, version, fallback, coarseFallback, min, max }) => {

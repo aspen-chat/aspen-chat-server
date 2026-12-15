@@ -124,7 +124,8 @@ static CHANNEL: LazyLock<Regex> = LazyLock::new(|| {
 static DM: LazyLock<Regex> =
     LazyLock::new(|| pattern(&format!("^/dms/({UUID})(?:/(messages|threads)/({UUID}))?$")));
 static INVITE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!("^/invite/({INVITE_CODE})$")));
-static REGISTRATION_CODE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!("^{INVITE_CODE}$")));
+/// A code alone: a registration link's `?invite=`, or one pasted (`BARE_CODE`).
+static CODE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!("^{INVITE_CODE}$")));
 static ADMIN: LazyLock<Regex> = LazyLock::new(|| pattern("^/admin(?:/([A-Za-z]+))?$"));
 static BOT_ADD: LazyLock<Regex> = LazyLock::new(|| pattern(&format!("^/bots/({UUID})/add$")));
 /// A route under `/at/{domain}`, in a link to a deployment (`selfLinks.ts`'s `ABROAD`), whose
@@ -266,7 +267,7 @@ fn place_route(place: Place, sub: Option<regex::Match>, id: Option<regex::Match>
 fn home_route(path: &str, url: &Url) -> Option<SelfRoute> {
     if path == "/register" {
         let code = query_value(url, "invite").unwrap_or_default();
-        return REGISTRATION_CODE
+        return CODE
             .is_match(&code)
             .then_some(SelfRoute::Registration { code });
     }
@@ -305,28 +306,32 @@ const APP_LINK_BASE: &str = "aspen://app";
 /// A stand-in base for reading a route that has no address of its own.
 const NO_ADDRESS: &str = "https://route.invalid";
 
-/// Where a link to the app leads, read from the link as a whole (`RouteAddress`), but for the
-/// host it is on, which no invite a link names depends on.
+/// Where a link to the app leads, read from the link as a whole (`RouteAddress`).
 struct RouteAddress {
     /// The route's path, without a slash at its end.
     path: String,
     url: Url,
+    /// The host the link is on, with its port when it gives one, in lower case: a deployment's
+    /// domain. `None` for a link on no deployment's address: an `aspen:` link, or a page an app
+    /// loaded from a file.
+    host: Option<String>,
 }
 
-fn at(route: Url) -> RouteAddress {
+fn at(route: Url, host: Option<String>) -> RouteAddress {
     RouteAddress {
         path: route_path(&route),
         url: route,
+        host,
     }
 }
 
 /// The route a hash-routed page's fragment holds.
-fn in_fragment(url: &Url) -> Option<RouteAddress> {
+fn in_fragment(url: &Url, host: Option<String>) -> Option<RouteAddress> {
     let route = url
         .fragment()
         .filter(|fragment| fragment.starts_with('/'))?;
     let base = Url::parse(NO_ADDRESS).ok()?;
-    Some(at(base.join(route).ok()?))
+    Some(at(base.join(route).ok()?, host))
 }
 
 /// A link to the app in any form one is shared or shown in (`routeAddress`): under a web client,
@@ -338,21 +343,159 @@ fn route_address(text: &str) -> Option<RouteAddress> {
         .strip_prefix(APP_LINK_BASE)
         .filter(|route| route.starts_with('/'))
     {
-        return Some(at(Url::parse(NO_ADDRESS).ok()?.join(route).ok()?));
+        return Some(at(Url::parse(NO_ADDRESS).ok()?.join(route).ok()?, None));
     }
     let url = Url::parse(trimmed).ok()?;
     match url.scheme() {
-        "file" => in_fragment(&url),
+        "file" => in_fragment(&url, None),
         "https" | "http" => {
+            let host = Some(host_of(&url));
             let page = url.path() == "/" || url.path().ends_with("/index.html");
             if page && url.fragment().is_some_and(|f| f.starts_with('/')) {
-                in_fragment(&url)
+                in_fragment(&url, host)
             } else {
-                Some(at(url))
+                Some(at(url, host))
             }
         }
         _ => None,
     }
+}
+
+/// The invite `address` is the route of (`inviteAt`): its code; the deployment `/at/{domain}`
+/// or `?at=` names, or else the one whose address the link is on, `None` for the one in use
+/// (a link on one of `home_hosts`, or on none); and whether the link names it itself.
+fn invite_at(
+    address: &RouteAddress,
+    home_hosts: &[String],
+) -> Option<(String, Option<String>, bool)> {
+    let (domain, path, named) = deployment_route_of(address, home_hosts)?;
+    let code = INVITE.captures(&path)?[1].to_owned();
+    let at = if named {
+        None
+    } else {
+        query_value(&address.url, "at").and_then(|at| decoded_domain(&at))
+    };
+    Some(match at {
+        Some(at) => (code, Some(at), true),
+        None => (code, domain, named),
+    })
+}
+
+/// What a link to the app leads to (`AspenLink`), as a QR code or a link the system hands the app
+/// names it. `domain` is the deployment a link is of: `None` for the one in use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AspenLink {
+    Invite {
+        code: String,
+        domain: Option<String>,
+    },
+    Registration {
+        code: String,
+        domain: Option<String>,
+    },
+    /// A sign-in code: the server it belongs to, as the link writes it, and its id.
+    DeviceLink { server: String, id: String },
+    Channel {
+        domain: Option<String>,
+        community: String,
+        channel: String,
+    },
+    Dm {
+        domain: Option<String>,
+        channel: String,
+    },
+}
+
+/// A community channel's route, as mail's links name it.
+static CHANNEL_ROUTE: LazyLock<Regex> =
+    LazyLock::new(|| pattern(&format!("^/communities/({UUID})/channels/({UUID})$")));
+/// A DM's route, likewise.
+static DM_ROUTE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!("^/dms/({UUID})$")));
+/// A sign-in code's id: 32 random bytes, unpadded base64url, as the server makes them.
+static DEVICE_LINK_ID: LazyLock<Regex> = LazyLock::new(|| pattern("^[A-Za-z0-9_-]{32,128}$"));
+
+/// The deployment `address`'s route is of, the route within it, and whether the link names the
+/// deployment itself (`deploymentRoute`): under `/at/{domain}`, that deployment's; otherwise the
+/// one the link is on, `None` for one of `home_hosts` or none. `None` for an `/at/` with no
+/// domain to read.
+fn deployment_route_of(
+    address: &RouteAddress,
+    home_hosts: &[String],
+) -> Option<(Option<String>, String, bool)> {
+    if let Some(abroad) = ABROAD_ROUTE.captures(&address.path) {
+        return Some((
+            Some(decoded_domain(&abroad[1])?),
+            abroad[2].to_owned(),
+            true,
+        ));
+    }
+    let domain = address
+        .host
+        .clone()
+        .filter(|host| !home_hosts.contains(host));
+    Some((domain, address.path.clone(), false))
+}
+
+/// What `text`, a scanned code or a link handed to the app, leads to (`parseAspenLink`): a
+/// sign-in code, a registration invite, a community invite, or a channel or DM, read from the
+/// link as a whole in any form one takes. What it leads to is the deployment's whose address it
+/// is on: the one in use for `home_hosts` (host and port, in lower case) and for a link on no
+/// deployment's address. A sign-in code's server is as the link writes it, for the caller to
+/// read as a deployment's address. `None` for anything else, bare invite codes included, since
+/// text that merely looks like a code is not one.
+pub fn aspen_link(text: &str, home_hosts: &[String]) -> Option<AspenLink> {
+    let address = route_address(text)?;
+    if address.path == "/device-link" {
+        // The id is after `#`, which keeps it out of every server's log; a hash-routed page,
+        // whose route is its fragment, carries it as `link`.
+        let id = match address
+            .url
+            .fragment()
+            .filter(|fragment| !fragment.is_empty())
+        {
+            Some(fragment) => fragment.to_owned(),
+            None => query_value(&address.url, "link").unwrap_or_default(),
+        };
+        let server = query_value(&address.url, "server")?;
+        return DEVICE_LINK_ID
+            .is_match(&id)
+            .then_some(AspenLink::DeviceLink { server, id });
+    }
+    if let Some((code, domain, _)) = invite_at(&address, home_hosts) {
+        return Some(AspenLink::Invite { code, domain });
+    }
+    let (domain, path, named) = deployment_route_of(&address, home_hosts)?;
+    // Accounts are made at a deployment's own address, never under another's `/at/`.
+    if path == "/register" && !named {
+        let code = query_value(&address.url, "invite").unwrap_or_default();
+        return CODE
+            .is_match(&code)
+            .then_some(AspenLink::Registration { code, domain });
+    }
+    if let Some(channel) = CHANNEL_ROUTE.captures(&path) {
+        return Some(AspenLink::Channel {
+            domain,
+            community: channel[1].to_owned(),
+            channel: channel[2].to_owned(),
+        });
+    }
+    DM_ROUTE.captures(&path).map(|dm| AspenLink::Dm {
+        domain,
+        channel: dm[1].to_owned(),
+    })
+}
+
+/// The invite text pasted into the join form names (`parseInvite`): its code, and its deployment,
+/// `None` for the one in use. A bare code is the deployment in use's; a link is read whole, and
+/// one that names no deployment belongs to the one whose address it is on, which is the one in
+/// use for `home_hosts` (host and port, in lower case) and for an `aspen:` link or an app's page.
+pub fn pasted_invite(text: &str, home_hosts: &[String]) -> Option<(String, Option<String>)> {
+    let trimmed = js::trim(text);
+    if CODE.is_match(trimmed) {
+        return Some((trimmed.to_owned(), None));
+    }
+    let (code, domain, _) = invite_at(&route_address(trimmed)?, home_hosts)?;
+    Some((code, domain))
 }
 
 /// The invite a link in a message is when the link itself names the invite's deployment, as
@@ -360,21 +503,10 @@ fn route_address(text: &str) -> Option<RouteAddress> {
 /// link that only looks like one by its path (`https://elsewhere.example/invite/abc`) is not
 /// taken for one: most such links are other sites' own.
 pub fn named_invite(href: &str) -> Option<(String, String)> {
-    let address = route_address(href)?;
-    // The route's deployment: under `/at/{domain}`, that one's, named by the link.
-    let (path, named) = match ABROAD_ROUTE.captures(&address.path) {
-        Some(abroad) => {
-            let domain = decoded_domain(&abroad[1])?;
-            (abroad[2].to_owned(), Some(domain))
-        }
-        None => (address.path.clone(), None),
-    };
-    let code = INVITE.captures(&path)?[1].to_owned();
-    let domain = match named {
-        Some(domain) => domain,
-        None => decoded_domain(&query_value(&address.url, "at")?)?,
-    };
-    Some((code, domain))
+    match invite_at(&route_address(href)?, &[])? {
+        (code, Some(domain), true) => Some((code, domain)),
+        _ => None,
+    }
 }
 
 /// The link to share for a channel (`channelUrl`): its route in the app, on the deployment's
@@ -384,6 +516,17 @@ pub fn channel_url(base_url: &str, community: Option<&str>, channel: &str) -> Op
         Url::parse(base_url)
             .ok()?
             .join(&channel_path(community, channel))
+            .ok()?
+            .into(),
+    )
+}
+
+/// The link to share for a community (`communityUrl`), as [`channel_url`] makes a channel's.
+pub fn community_url(base_url: &str, community: &str) -> Option<String> {
+    Some(
+        Url::parse(base_url)
+            .ok()?
+            .join(&format!("/communities/{community}"))
             .ok()?
             .into(),
     )
@@ -452,5 +595,18 @@ mod tests {
             }
         }
         assert_eq!(channel_url("not an address", None, CHANNEL), None);
+    }
+
+    #[test]
+    fn a_community_link_is_read_back_as_it_is_made() {
+        for base in ["https://chat.example", "http://localhost:8000/"] {
+            assert_eq!(
+                read_back(community_url(base, COMMUNITY)),
+                Some(SelfRoute::Community {
+                    community: COMMUNITY.to_owned()
+                })
+            );
+        }
+        assert_eq!(community_url("not an address", COMMUNITY), None);
     }
 }

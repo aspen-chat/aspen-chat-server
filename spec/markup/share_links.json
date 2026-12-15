@@ -1,0 +1,85 @@
+{
+  "description": "The links the clients share for a message, a channel or DM, and a community of the deployment at an address (messageUrl, channelUrl, and communityUrl in client/packages/app/src/features/messages/links.ts), which the GPUI client's aspen_client_markup::links::{message_url, channel_url, community_url} make alike: each a route of the app on the deployment's own address, whatever shell copies it. base: the deployment's address as the client holds it. community: the community's id, null for a DM. channel and message: ids, null where the case names none. Each case is a message's link where it names a message, else a channel's where it names a channel, else a community's. url: the link, as a WHATWG URL writes it. The TypeScript client's links.test.ts and the GPUI client's markup/tests/vectors.rs run them.",
+  "vectors": [
+    {
+      "name": "a community",
+      "base": "https://chat.example",
+      "community": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+      "channel": null,
+      "message": null,
+      "url": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f"
+    },
+    {
+      "name": "a community on a port, the address ending in a slash",
+      "base": "http://localhost:8000/",
+      "community": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+      "channel": null,
+      "message": null,
+      "url": "http://localhost:8000/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f"
+    },
+    {
+      "name": "a community on an address with a path, which the route replaces",
+      "base": "https://chat.example/aspen/",
+      "community": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+      "channel": null,
+      "message": null,
+      "url": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f"
+    },
+    {
+      "name": "a community on an address written in capitals",
+      "base": "HTTPS://Chat.Example",
+      "community": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+      "channel": null,
+      "message": null,
+      "url": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f"
+    },
+    {
+      "name": "a community on the scheme's own port, which is left out",
+      "base": "https://chat.example:443",
+      "community": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+      "channel": null,
+      "message": null,
+      "url": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f"
+    },
+    {
+      "name": "a community on an IPv6 address",
+      "base": "http://[::1]:8000",
+      "community": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+      "channel": null,
+      "message": null,
+      "url": "http://[::1]:8000/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f"
+    },
+    {
+      "name": "a channel of a community",
+      "base": "https://chat.example",
+      "community": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+      "channel": "01a0da3e-2ad6-7371-aa93-f00b2c6d541e",
+      "message": null,
+      "url": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/channels/01a0da3e-2ad6-7371-aa93-f00b2c6d541e"
+    },
+    {
+      "name": "a DM",
+      "base": "https://chat.example",
+      "community": null,
+      "channel": "01a0da3e-2ad6-7371-aa93-f00b2c6d541e",
+      "message": null,
+      "url": "https://chat.example/dms/01a0da3e-2ad6-7371-aa93-f00b2c6d541e"
+    },
+    {
+      "name": "a message of a community's channel",
+      "base": "https://chat.example",
+      "community": "01a0da3e-2ad1-71c3-9f7a-c8e1c917695f",
+      "channel": "01a0da3e-2ad6-7371-aa93-f00b2c6d541e",
+      "message": "01a0dbf0-e813-7371-9e7c-86ae12110432",
+      "url": "https://chat.example/communities/01a0da3e-2ad1-71c3-9f7a-c8e1c917695f/channels/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/messages/01a0dbf0-e813-7371-9e7c-86ae12110432"
+    },
+    {
+      "name": "a message of a DM, on a port",
+      "base": "http://localhost:8000/",
+      "community": null,
+      "channel": "01a0da3e-2ad6-7371-aa93-f00b2c6d541e",
+      "message": "01a0dbf0-e813-7371-9e7c-86ae12110432",
+      "url": "http://localhost:8000/dms/01a0da3e-2ad6-7371-aa93-f00b2c6d541e/messages/01a0dbf0-e813-7371-9e7c-86ae12110432"
+    }
+  ]
+}

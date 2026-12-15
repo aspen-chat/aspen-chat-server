@@ -1,13 +1,21 @@
 //! Drives what a message shows besides its text headlessly against a running deployment and saves
 //! each state as a PNG: pictures with and without the server's smaller copies, more than fit
 //! inline, a spoiler, text and code files, other files, an SVG, a video, custom emoji in text and
-//! in reactions, and link previews.
-//! `cargo run -p aspen_gpui --example attachments -- http://127.0.0.1:18820 <directory>`.
+//! in reactions, link previews, and a video card played in the desktop's browser view.
+//! `cargo build -p aspen-browser && cargo run -p aspen_gpui --example attachments --
+//! http://127.0.0.1:18820 <directory>`; the helper is `ASPEN_BROWSER`, or the one cargo built
+//! beside this example's directory.
 //! Registers an account to sign in with, so the deployment must allow registration without an
 //! invite. The link previews are of public pages, which the deployment must be able to reach; the
 //! video is made with `ffmpeg`, and left out where it is not on `PATH`. A development build only,
 //! since the address is plain HTTP at this machine.
 
+#[path = "support/pages.rs"]
+#[allow(
+    dead_code,
+    reason = "this driver plays a provider's page, not one of its own"
+)]
+mod pages;
 #[path = "support/mod.rs"]
 #[allow(
     dead_code,
@@ -15,23 +23,22 @@
 )]
 mod support;
 
-use aspen_client_api::Method;
 use aspen_client_api::operations::{self, CreateMessageAnswer, GetMessageQuery};
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{Client, Request, Transport};
+use aspen_client_core::net::Client;
 use aspen_client_io::Io;
 use aspen_wire::message_enum::Message;
 use aspen_wire::{AttachmentId, ChannelId, CustomEmojiId};
 use futures::executor::block_on;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
-use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+use image::ImageFormat;
 use serde_json::json;
-use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{click, click_label, linger, save, settle};
+use support::{picture, upload};
 
 /// The page and the video whose previews the deployment fetches.
 const PAGE: &str = "https://en.wikipedia.org/wiki/Aspen";
@@ -42,6 +49,7 @@ const PICTURE_LINK: &str =
 const SECRET_PAGE: &str = "https://example.com/";
 
 fn main() {
+    pages::use_built_helper();
     let mut args = std::env::args().skip(1);
     let origin = args.next().expect("the deployment's origin");
     let directory = PathBuf::from(args.next().expect("the directory to save screens in"));
@@ -277,6 +285,26 @@ fn main() {
     previewed &= wait_for_link_previews(&me, &[links.id]);
     linger(&mut cx, window, Duration::from_secs(3));
     save(&mut cx, window, &directory, "link-cards");
+    // Playing a video card swaps the provider's player in for its poster, named for the video.
+    let video_title = message(&me, links.id)
+        .link_previews
+        .into_iter()
+        .find(|preview| preview.video.is_some())
+        .map(|preview| preview.title.unwrap_or(preview.url));
+    if let Some(title) = video_title {
+        click_label(&mut cx, window, &tr::play_video(&title));
+        gone(&mut cx, window, &tr::play_video(&title));
+        until(&mut cx, window, "the video's player drawn", |window| {
+            window
+                .find_all_by_label(&title)
+                .iter()
+                .any(|frame| frame.role() == Some(Role::Iframe))
+        });
+        linger(&mut cx, window, Duration::from_secs(5));
+        save(&mut cx, window, &directory, "video-playing");
+    } else {
+        println!("the deployment made no video card in time; is the internet reachable?");
+    }
     let secret = post(&me, channel, &format!("A secret: ||{SECRET_PAGE}||"), &[]);
     previewed &= wait_for_link_previews(&me, &[secret.id]);
     if previewed {
@@ -349,42 +377,6 @@ fn community(me: &Client) -> (aspen_wire::CommunityId, ChannelId) {
         .expect("listing its channels");
     let channel = channels.data.first().expect("a first channel").id;
     (community, channel)
-}
-
-/// Uploads `bytes` as a file named `name` of type `mime_type`, with `more` of the upload's
-/// fields, as the app does: reserved, sent to storage, and confirmed.
-fn upload(
-    me: &Client,
-    io: &Io,
-    bytes: Vec<u8>,
-    name: &str,
-    mime_type: &str,
-    more: serde_json::Value,
-) -> AttachmentId {
-    let mut body = json!({ "fileName": name, "mimeType": mime_type, "byteSize": bytes.len() });
-    if let (Some(body), Some(more)) = (body.as_object_mut(), more.as_object()) {
-        body.extend(more.clone());
-    }
-    let handle = block_on(me.call(operations::init_attachment_upload(&request(body))))
-        .expect("reserving the upload");
-    let stored = block_on(io.send(Request {
-        method: Method::Put,
-        url: handle.upload_url.clone(),
-        headers: vec![(
-            "content-type".into(),
-            handle.content_type.clone().unwrap_or_else(|| mime_type.into()),
-        )],
-        body: Some(bytes),
-    }))
-    .expect("sending the file to storage");
-    assert!(
-        (200..300).contains(&stored.status),
-        "storage refused {name}: {}",
-        stored.status
-    );
-    block_on(me.call(operations::confirm_attachment_upload(&handle.id)))
-        .expect("confirming the upload");
-    handle.id
 }
 
 /// Waits until the server has made the previews of `attachments`.
@@ -511,24 +503,6 @@ fn until(
         .unwrap();
         panic!("waited in vain for {what}");
     }
-}
-
-/// A picture of `width` by `height` shading from `color` to its complement, encoded as `format`.
-fn picture(width: u32, height: u32, format: ImageFormat, color: [u8; 3]) -> Vec<u8> {
-    let image = RgbImage::from_fn(width, height, |x, y| {
-        let along = x as f32 / width as f32;
-        let down = y as f32 / height as f32;
-        let mix = |channel: u8| {
-            let from = f32::from(channel);
-            (from + (255. - 2. * from) * (along + down) / 2.) as u8
-        };
-        Rgb([mix(color[0]), mix(color[1]), mix(color[2])])
-    });
-    let mut bytes = Cursor::new(Vec::new());
-    DynamicImage::ImageRgb8(image)
-        .write_to(&mut bytes, format)
-        .unwrap();
-    bytes.into_inner()
 }
 
 /// A second of silence as a WAV file.

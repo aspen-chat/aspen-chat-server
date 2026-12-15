@@ -33,9 +33,9 @@ pub enum PluginChannelEvent {
     },
 }
 
-/// Shows the channel `channel`, of a plugin's kind, on `sync`'s deployment. The channel view calls
-/// this for a channel whose `ty` is `plugin`, renders what it answers beneath the channel's
-/// header, calls [`PluginChannel::changed`] with what the sync says changed, and acts on its
+/// Shows the channel `channel`, of a plugin's kind, on `sync`'s deployment. The home calls this
+/// for a channel whose `ty` is `plugin`, renders what it answers beneath the channel's header,
+/// calls [`PluginChannel::changed`] with what the sync says changed, and acts on its
 /// [`PluginChannelEvent`]s.
 pub fn plugin_channel(sync: Sync, channel: ChannelId, cx: &mut App) -> Entity<PluginChannel> {
     cx.new(|cx| PluginChannel::new(sync, channel, cx))

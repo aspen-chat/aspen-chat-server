@@ -10,7 +10,7 @@ use crate::testing::{
     Connection, Script, Scripted, ScriptedTransport, Solved, TestRuntime, json, path, problem,
     record, record_json,
 };
-use aspen_client_api::HeldMessageId;
+use aspen_client_api::{HeldMessageId, Included};
 use aspen_wire::event_stream::ClientMessage;
 use aspen_wire::message_enum::Community;
 use aspen_wire::message_enum::server_event::CommunityEvent;
@@ -180,12 +180,13 @@ fn live(
     let mut h = harness(respond, vec![Connection::open(heard)]);
     h.sync.start();
     h.run();
-    assert_eq!(h.sync.status(), Status::Live);
+    assert_eq!(h.sync.status(), Status::Live, "{:?}", h.sync.last_error());
     h
 }
 
 /// A deployment where the caller belongs to nothing, follows nothing, holds nothing back, and
-/// blocks no one, with the built-in limits; it has no admin read to give, and no plugins.
+/// blocks no one, with the built-in limits; it has no admin read to give, and no plugins, and
+/// takes no part in federation.
 fn empty(request: &Request) -> Response {
     match path(request).as_str() {
         "/api/v1/deployment" => json(
@@ -205,8 +206,22 @@ fn empty(request: &Request) -> Response {
         ),
         "/api/v1/users/@me/thread-follows" => json(200, json!({ "data": [] })),
         "/api/v1/users/@me/preferences" => json(200, json!({ "values": {}, "updatedAt": null })),
+        "/api/v1/auth/methods" => methods(None),
         _ => problem(404, "notFound"),
     }
+}
+
+/// What `GET /auth/methods` says, naming the deployment `domain` among deployments.
+fn methods(domain: Option<&str>) -> Response {
+    json(
+        200,
+        json!({
+            "federationDomain": domain, "identityProviders": [], "passkeys": null,
+            "protocol": { "version": 1, "minimum": 1 }, "push": null,
+            "registrationInviteRequired": false,
+            "software": { "name": "aspen", "version": "1" }, "twoFactorRequired": false,
+        }),
+    )
 }
 
 /// A `ready` for a first connection, its replay whole unless `complete` is false, begun at
@@ -293,9 +308,34 @@ fn a_bootstrap_installs_what_it_read_then_the_replay_takes_it_live() {
         "/api/v1/users/@me/blocks",
         "/api/v1/users/@me/thread-follows",
         "/api/v1/deployment",
+        "/api/v1/auth/methods",
     ] {
         assert_eq!(h.asked(read), 1, "{read}");
     }
+}
+
+#[test]
+fn an_older_deployments_ready_goes_live_with_no_caught_up_and_no_clock() {
+    // A deployment from before `replayComplete`, `catchUpFollows`, and `serverTime` writes no
+    // `caughtUp`: waiting for one would never go live.
+    let older = json!({ "type": "ready", "userId": ME, "resumed": false }).to_string();
+    let mut h = harness(
+        |_| None,
+        vec![Connection::open(vec![Incoming::Text(older)])],
+    );
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live);
+    assert_eq!(h.asked("/api/v1/users/@me"), 1);
+    assert!(h.sync.client().clock().heard());
+}
+
+#[test]
+fn a_ready_that_promises_a_caught_up_is_not_live_until_it_comes() {
+    let mut h = harness(|_| None, vec![Connection::open(vec![ready(true, None)])]);
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Connecting);
 }
 
 #[test]
@@ -887,6 +927,100 @@ fn held_messages_are_read_page_by_page_until_no_cursor_follows() {
 }
 
 #[test]
+fn a_dropped_first_reply_makes_its_thread_anew_and_a_dropped_echo_is_asked_again() {
+    const THREAD: &str = "7e7e7e7e-7e7e-77e7-87e7-000000000001";
+    const STARTER: &str = "7e7e7e7e-7e7e-77e7-87e7-000000000002";
+    const REPLY: &str = "7e7e7e7e-7e7e-77e7-87e7-000000000003";
+    const FIRST_REPLY: &str = "7e7e7e7e-7e7e-77e7-87e7-000000000011";
+    const ECHO: &str = "7e7e7e7e-7e7e-77e7-87e7-000000000012";
+    let mut h = live(
+        |request| match path(request).as_str() {
+            "/api/v1/messages/7e7e7e7e-7e7e-77e7-87e7-000000000002/thread/messages" => Some(json(
+                201,
+                record_json(
+                    "message",
+                    json!({ "id": "7e7e7e7e-7e7e-77e7-87e7-000000000021", "channelId": THREAD }),
+                ),
+            )),
+            "/api/v1/messages/7e7e7e7e-7e7e-77e7-87e7-000000000003/echo" => Some(json(
+                201,
+                record_json(
+                    "message",
+                    json!({ "id": "7e7e7e7e-7e7e-77e7-87e7-000000000022", "channelId": CHANNEL }),
+                ),
+            )),
+            _ => None,
+        },
+        vec![],
+    );
+    let mut thread = record_json(
+        "channel",
+        json!({
+            "id": THREAD, "ty": "thread", "parentChannel": CHANNEL, "starterMessage": STARTER,
+        }),
+    );
+    thread["serverEvent"] = json!("channel");
+    thread["type"] = json!("create");
+    h.sync.on_event(serde_json::from_value(thread).unwrap());
+    for (id, fields) in [
+        (
+            FIRST_REPLY,
+            json!({ "kind": "message", "content": "first", "channelId": THREAD }),
+        ),
+        (
+            ECHO,
+            json!({ "kind": "echo", "target": REPLY, "channelId": CHANNEL }),
+        ),
+    ] {
+        let mut fields = fields;
+        fields["id"] = json!(id);
+        let held = record_json("heldMessage", fields);
+        h.sync
+            .write(|store| store.put_held_message(serde_json::from_value(held).unwrap()));
+        h.sync.on_event(
+            serde_json::from_value(json!({
+                "serverEvent": "heldMessageFailed", "held": id, "channel": CHANNEL,
+                "detail": "dropped",
+            }))
+            .unwrap(),
+        );
+    }
+    // The thread goes with its only reply, which then waits on the message it started from.
+    h.sync.on_event(
+        serde_json::from_value(json!({ "serverEvent": "channel", "type": "delete", "id": THREAD }))
+            .unwrap(),
+    );
+    let first: HeldMessageId = serde_json::from_value(json!(FIRST_REPLY)).unwrap();
+    let echo: HeldMessageId = serde_json::from_value(json!(ECHO)).unwrap();
+    {
+        let store = h.sync.store();
+        let entry = store.held_message(first).unwrap();
+        assert!(entry.failure.is_some());
+        assert_eq!(
+            entry.starts_thread_of.map(|starter| starter.0.to_string()),
+            Some(STARTER.to_owned())
+        );
+        assert!(can_send_held_again(entry));
+        assert!(can_send_held_again(store.held_message(echo).unwrap()));
+    }
+    let sent = h.pool.run_until(h.sync.send_held_again(first)).unwrap();
+    assert!(matches!(sent, Some(Sent::Posted(_))));
+    let made = h.requests("/api/v1/messages/7e7e7e7e-7e7e-77e7-87e7-000000000002/thread/messages");
+    assert_eq!(made.len(), 1);
+    assert_eq!(body(&made[0])["content"], "first");
+    let asked = h.pool.run_until(h.sync.send_held_again(echo)).unwrap();
+    assert!(asked.is_none());
+    assert_eq!(
+        h.requests("/api/v1/messages/7e7e7e7e-7e7e-77e7-87e7-000000000003/echo")
+            .len(),
+        1
+    );
+    let store = h.sync.store();
+    assert!(store.held_message(first).is_none());
+    assert!(store.held_message(echo).is_none());
+}
+
+#[test]
 fn scheduled_messages_and_saves_are_read_with_the_bootstrap() {
     let h = live(
         |request| match path(request).as_str() {
@@ -1453,6 +1587,96 @@ fn a_file_or_icon_gone_is_marked_missing_and_a_failure_is_asked_again() {
         h.run();
         let attachment = format!("/api/v1/attachments/{}", attachment_id().0);
         assert_eq!(h.asked(&attachment), if missing { 1 } else { 2 }, "{code}");
+    }
+}
+
+const LINKED: [&str; 2] = [
+    "01900000-0000-7000-8000-0000000000a1",
+    "01900000-0000-7000-8000-0000000000a2",
+];
+
+/// Holds `MESSAGE`, linking to both of `LINKED`, as a message that arrived by event is held.
+fn hold_linking(h: &Harness) {
+    let mut linking = message_record(MESSAGE, "2027-01-15T07:00:00Z");
+    linking["linkedMessages"] = json!(LINKED);
+    h.sync.write(|store| {
+        store.ingest(
+            Included {
+                messages: Some(vec![serde_json::from_value(linking).unwrap()]),
+                ..Included::default()
+            },
+            None,
+        )
+    });
+}
+
+fn linked_id(n: usize) -> MessageId {
+    serde_json::from_value(json!(LINKED[n])).unwrap()
+}
+
+#[test]
+fn a_messages_links_are_read_once_and_what_the_read_leaves_out_is_missing() {
+    let mut h = live(
+        |request| {
+            (path(request) == message_path()).then(|| {
+                json(
+                    200,
+                    json!({
+                        "data": message_record(MESSAGE, "2027-01-15T07:00:00Z"),
+                        "included": { "linkedMessages": [
+                            { "community": COMMUNITY, "id": LINKED[0], "state": "deleted" },
+                        ] },
+                    }),
+                )
+            })
+        },
+        vec![],
+    );
+    hold_linking(&h);
+    h.sync.ensure_links(message_id());
+    h.sync.ensure_links(message_id());
+    h.run();
+    {
+        let store = h.sync.store();
+        assert_eq!(
+            store.linked_message(linked_id(0)).map(|link| link.state),
+            Some(aspen_client_api::LinkedState::Deleted)
+        );
+        assert!(store.missing(Missing::Link(linked_id(1))));
+    }
+    h.sync.ensure_links(message_id());
+    h.run();
+    assert_eq!(h.asked(&message_path()), 1);
+}
+
+#[test]
+fn the_links_of_a_message_gone_are_missing_and_a_failure_is_asked_again() {
+    for (status, code, missing) in [
+        (404, "notFound", true),
+        (403, "forbidden", true),
+        (500, "internal", false),
+    ] {
+        let mut h = live(
+            move |request| (path(request) == message_path()).then(|| problem(status, code)),
+            vec![],
+        );
+        hold_linking(&h);
+        h.sync.ensure_links(message_id());
+        h.run();
+        for n in 0..LINKED.len() {
+            assert_eq!(
+                h.sync.store().missing(Missing::Link(linked_id(n))),
+                missing,
+                "{code}"
+            );
+        }
+        h.sync.ensure_links(message_id());
+        h.run();
+        assert_eq!(
+            h.asked(&message_path()),
+            if missing { 1 } else { 2 },
+            "{code}"
+        );
     }
 }
 
@@ -2062,4 +2286,269 @@ fn a_plugin_s_events_reach_each_listener_until_it_stops_listening() {
     drop(listening);
 }
 
+#[test]
+fn a_topic_is_shown_while_a_subscription_to_it_is_held() {
+    let h = harness(|_| None, vec![]);
+    let window = Topic::Messages(channel_id());
+    let first = h.sync.show(window.clone());
+    let second = h.sync.show(window.clone());
+    drop(first);
+    assert!(
+        h.sync.store().shown(&window),
+        "one subscription is still held"
+    );
+    drop(second);
+    assert!(!h.sync.store().shown(&window));
+}
+
+#[test]
+fn a_shown_set_follows_what_its_view_draws_and_lets_go_when_dropped() {
+    let h = harness(|_| None, vec![]);
+    let message = |n: u8| {
+        Topic::Message(
+            serde_json::from_value(json!(format!("01900000-0000-7000-8000-0000000000{n:02}")))
+                .unwrap(),
+        )
+    };
+    let mut set = ShownSet::new(h.sync.clone());
+    set.settle([message(1), message(2)]);
+    set.settle([message(2), message(3)]);
+    {
+        let store = h.sync.store();
+        assert!(!store.shown(&message(1)), "no longer drawn");
+        assert!(store.shown(&message(2)) && store.shown(&message(3)));
+    }
+    // Something else showing the same message keeps it shown after the set lets go.
+    let elsewhere = h.sync.show(message(3));
+    drop(set);
+    let store = h.sync.store();
+    assert!(!store.shown(&message(2)));
+    assert!(store.shown(&message(3)));
+    drop(store);
+    drop(elsewhere);
+}
+
+#[test]
+fn a_channel_read_says_it_is_there_or_gone_and_a_failure_says_nothing_of_it() {
+    const HERE: &str = "aaaaaaaa-aaaa-7aaa-8aaa-0000000000a1";
+    const REFUSED: &str = "aaaaaaaa-aaaa-7aaa-8aaa-0000000000a2";
+    const FAILING: &str = "aaaaaaaa-aaaa-7aaa-8aaa-0000000000a3";
+    let mut h = live(
+        |request| match path(request).strip_prefix("/api/v1/channels/") {
+            Some(HERE) => Some(json(
+                200,
+                record_json("channel", json!({ "id": HERE, "community": COMMUNITY })),
+            )),
+            Some(REFUSED) => Some(problem(403, "forbidden")),
+            Some(FAILING) => Some(problem(500, "internalError")),
+            _ => None,
+        },
+        vec![],
+    );
+    let id = |written: &str| -> ChannelId { serde_json::from_value(json!(written)).unwrap() };
+    h.pool.run_until(h.sync.read_channel(id(HERE))).unwrap();
+    assert!(h.sync.store().channel(id(HERE)).is_some());
+    h.pool.run_until(h.sync.read_channel(id(REFUSED))).unwrap();
+    assert!(h.sync.store().missing(Missing::Channel(id(REFUSED))));
+    assert!(h.pool.run_until(h.sync.read_channel(id(FAILING))).is_err());
+    let store = h.sync.store();
+    assert!(store.channel(id(FAILING)).is_none());
+    assert!(!store.missing(Missing::Channel(id(FAILING))));
+}
+
+#[test]
+fn a_communitys_notification_level_is_set_and_reset_and_held_at_once() {
+    use aspen_wire::notification_setting::NotificationLevel;
+    let setting = format!("/api/v1/communities/{COMMUNITY}/notification-settings/@me");
+    let answered = setting.clone();
+    let refused = Rc::new(Cell::new(false));
+    let refusing = Rc::clone(&refused);
+    let mut h = live(
+        move |request| {
+            (path(request) == answered).then(|| match (refusing.get(), request.method) {
+                (true, _) => problem(403, "forbidden"),
+                (false, crate::net::Method::Put) => json(
+                    200,
+                    json!({
+                        "community": COMMUNITY, "category": null, "channel": null,
+                        "level": "tags",
+                    }),
+                ),
+                (false, _) => Response {
+                    status: 204,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                },
+            })
+        },
+        vec![],
+    );
+    let level = |h: &Harness| h.sync.store().community_notification_level(community_id());
+    assert_eq!(level(&h), None);
+    h.pool
+        .run_until(
+            h.sync
+                .set_community_notifications(community_id(), Some(NotificationLevel::Tags)),
+        )
+        .unwrap();
+    let sent = h.requests(&setting);
+    assert_eq!(sent[0].method, crate::net::Method::Put);
+    let body: Value = serde_json::from_slice(sent[0].body.as_deref().unwrap()).unwrap();
+    assert_eq!(body, json!({ "level": "tags" }));
+    assert_eq!(level(&h), Some(NotificationLevel::Tags));
+    // A refusal leaves the level held as it was.
+    refused.set(true);
+    assert!(
+        h.pool
+            .run_until(h.sync.set_community_notifications(community_id(), None))
+            .is_err()
+    );
+    assert_eq!(level(&h), Some(NotificationLevel::Tags));
+    refused.set(false);
+    h.pool
+        .run_until(h.sync.set_community_notifications(community_id(), None))
+        .unwrap();
+    assert_eq!(h.requests(&setting)[2].method, crate::net::Method::Delete);
+    assert_eq!(level(&h), None);
+}
+
+mod joining;
 mod uploads;
+
+/// A deployment where the caller has two DMs, listed a page each, whose read states it counts
+/// with `mentions` once the caller has blocked someone, and whose communities read answers
+/// `communities` then.
+fn blocking_deployment(
+    blocked: Rc<Cell<bool>>,
+    communities: Rc<Cell<u16>>,
+) -> impl Fn(&Request) -> Option<Response> + 'static {
+    const DMS: [&str; 2] = [
+        "b10cb10c-b10c-7b10-8b10-000000000001",
+        "b10cb10c-b10c-7b10-8b10-000000000002",
+    ];
+    move |request| match path(request).as_str() {
+        "/api/v1/users/@me/dms" => {
+            let page = usize::from(the_query(request, "cursor").is_some());
+            let mentions = if blocked.get() { 0 } else { 3 };
+            Some(json(
+                200,
+                json!({
+                    "data": [record_json("channel", json!({ "id": DMS[page], "ty": "dm", "recipients": [ME, AUTHOR] }))],
+                    "included": { "readStates": [{
+                        "channel": DMS[page], "lastRead": message_at(1), "lastMessage": message_at(2),
+                        "mentions": mentions,
+                    }] },
+                    "nextCursor": if page == 0 { json!("second") } else { Value::Null },
+                }),
+            ))
+        }
+        "/api/v1/users/@me/communities" if blocked.get() && communities.get() != 200 => {
+            Some(problem(communities.get(), "serverBusy"))
+        }
+        _ => None,
+    }
+}
+
+fn blocked_event(blocked: bool) -> ServerEvent {
+    serde_json::from_value(
+        json!({ "serverEvent": "userBlockChanged", "user": AUTHOR, "blocked": blocked }),
+    )
+    .unwrap()
+}
+
+fn mentions(h: &Harness, page: usize) -> Option<i32> {
+    const DMS: [&str; 2] = [
+        "b10cb10c-b10c-7b10-8b10-000000000001",
+        "b10cb10c-b10c-7b10-8b10-000000000002",
+    ];
+    let dm: ChannelId = serde_json::from_value(json!(DMS[page])).unwrap();
+    h.sync.store().read_state(dm).map(|state| state.mentions)
+}
+
+#[test]
+fn a_block_reads_again_the_read_state_of_every_dm_held() {
+    let blocked = Rc::new(Cell::new(false));
+    let mut h = live(
+        blocking_deployment(Rc::clone(&blocked), Rc::new(Cell::new(200))),
+        vec![],
+    );
+    assert!(h.pool.run_until(h.sync.load_more_dms()).is_ok());
+    assert_eq!((mentions(&h, 0), mentions(&h, 1)), (Some(3), Some(3)));
+    blocked.set(true);
+    h.sync.on_event(blocked_event(true));
+    h.run();
+    assert_eq!((mentions(&h, 0), mentions(&h, 1)), (Some(0), Some(0)));
+}
+
+#[test]
+fn a_block_whose_reread_fails_for_a_while_tries_again_after_a_spread_wait() {
+    let (blocked, communities) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(503)));
+    let mut h = live(
+        blocking_deployment(Rc::clone(&blocked), Rc::clone(&communities)),
+        vec![],
+    );
+    blocked.set(true);
+    h.sync.on_event(blocked_event(true));
+    h.run();
+    // Nothing is kept of a read that failed, and nothing claims it was read.
+    assert_eq!(mentions(&h, 0), Some(3));
+    assert_eq!(h.sync.status(), Status::Live);
+    communities.set(200);
+    // The first wait is anywhere within a second; the harness's `random` of 1 takes all of it.
+    h.pass(1_000, Duration::from_secs(1));
+    assert_eq!(mentions(&h, 0), Some(0));
+}
+
+#[test]
+fn a_block_whose_reread_is_refused_reads_everything_again() {
+    let (blocked, communities) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(403)));
+    let mut h = live(
+        blocking_deployment(Rc::clone(&blocked), Rc::clone(&communities)),
+        vec![],
+    );
+    let bootstraps = h.asked("/api/v1/users/@me");
+    blocked.set(true);
+    h.sync.on_event(blocked_event(true));
+    h.run();
+    assert!(h.heard.statuses.borrow().contains(&Status::Resyncing));
+    assert_eq!(h.asked("/api/v1/users/@me"), bootstraps + 1);
+}
+
+#[test]
+fn an_override_saved_here_keeps_the_permissions_a_newer_deployment_added() {
+    use aspen_wire::RoleId;
+    use aspen_wire::message_enum::ChannelOverride;
+    use aspen_wire::message_enum::server_event::ChannelOverrideEvent;
+    use aspen_wire::permissions::Permissions;
+    const ROLE: &str = "eeeeeeee-eeee-7eee-8eee-000000000001";
+    let role: RoleId = serde_json::from_value(json!(ROLE)).unwrap();
+    let channel: ChannelId = serde_json::from_value(json!(CHANNEL)).unwrap();
+    let mut h = live(|_| None, vec![]);
+    let held: ChannelOverride = serde_json::from_value(json!({
+        "channel": CHANNEL,
+        "role": ROLE,
+        "allow": ["sendMessages", "moderateForums"],
+        "deny": ["attachFiles", "pinThreads"],
+    }))
+    .unwrap();
+    h.sync
+        .on_event(ServerEvent::ChannelOverride(ChannelOverrideEvent::Create(
+            held,
+        )));
+    h.run();
+    let saving = h.sync.set_override(
+        OverrideTarget::Channel(channel),
+        role,
+        Some((Permissions::ADD_REACTIONS, Permissions::empty())),
+    );
+    let _ = h.pool.run_until(saving);
+    let sent = h.requests(&format!("/api/v1/channels/{CHANNEL}/overrides/{ROLE}"));
+    let [request] = &sent[..] else {
+        panic!("sent {sent:?} of {:?}", h.script.paths());
+    };
+    let body: Value = serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        body,
+        json!({ "allow": ["addReactions", "moderateForums"], "deny": ["pinThreads"] })
+    );
+}

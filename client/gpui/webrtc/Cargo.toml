@@ -1,0 +1,27 @@
+[package]
+name = "aspen_client_webrtc"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The desktop's WebRTC for the call engine: voice_client's peer connections over Google's WebRTC, built by scripts/webrtc_build.py and reached through a C shim of our own."
+
+# The browser is the web build's WebRTC, so on wasm32 the crate is empty (`lib.rs`).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+async-trait = "0.1"
+futures = { version = "0.3", default-features = false, features = ["std"] }
+log = "0.4"
+# `SenderParameters::rest`, which the shim never fills: it keeps what it read itself.
+serde_json = "1"
+voice_client.workspace = true
+
+[build-dependencies]
+# Compiles the shim (`shim/`) with the system's clang against the library's own headers and
+# Chromium's libc++ (MIT OR Apache-2.0).
+cc = "1.2"
+# Finds GIO's headers, which the portal's screen capturer is declared over (MIT OR Apache-2.0).
+pkg-config = "0.3"
+serde_json = "1"
+
+[dev-dependencies]
+futures = { version = "0.3", default-features = false, features = ["std", "executor"] }

@@ -208,7 +208,8 @@ fn a_read_refused_for_going_too_fast_waits_once_and_a_write_does_not() {
     let read = futures::executor::block_on(h.client.call(me()));
     assert_eq!(read.unwrap_err().problem().unwrap().status, 429);
     assert_eq!(tries.get(), 2);
-    assert_eq!(*h.runtime.slept.borrow(), vec![Duration::from_secs(2)]);
+    // The two seconds asked for, spread by half as long again at the harness's `random` of 0.5.
+    assert_eq!(*h.runtime.slept.borrow(), vec![Duration::from_secs(3)]);
 
     let mut write = me();
     write.method = Method::Post;
@@ -518,4 +519,41 @@ fn a_route_beyond_the_plugin_s_own_or_an_unknown_method_is_not_sent() {
         h.script.sent.borrow()[0].url,
         "https://chat.example.org/api/v1/plugins/a%2Fb/routes/x"
     );
+}
+
+#[test]
+fn failures_that_pass_are_no_answer_408_429_and_5xx() {
+    for (status, passes) in [
+        (400, false),
+        (401, false),
+        (403, false),
+        (404, false),
+        (407, false),
+        (408, true),
+        (409, false),
+        (429, true),
+        (499, false),
+        (500, true),
+        (503, true),
+        (599, true),
+    ] {
+        assert_eq!(super::status_passes(status), passes, "{status}");
+        assert_eq!(Error::Status(status).passes(), passes, "{status}");
+    }
+    let unanswered = Error::Unreachable {
+        server: ORIGIN.into(),
+        cause: "reset".into(),
+    };
+    assert!(unanswered.passes());
+}
+
+#[test]
+fn backoff_grows_from_its_base_to_its_cap_and_spreads_over_its_window() {
+    let (base, cap) = (Duration::from_secs(30), Duration::from_secs(600));
+    assert_eq!(super::backoff(base, cap, 0, 1.0), base);
+    assert_eq!(super::backoff(base, cap, 2, 1.0), Duration::from_secs(120));
+    assert_eq!(super::backoff(base, cap, 9, 1.0), cap);
+    assert_eq!(super::backoff(base, cap, u32::MAX, 1.0), cap);
+    assert_eq!(super::backoff(base, cap, 1, 0.25), Duration::from_secs(15));
+    assert_eq!(super::backoff(base, cap, 1, 0.0), Duration::ZERO);
 }

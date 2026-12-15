@@ -1,6 +1,7 @@
 //! What a channel's and a category's menus add for muting, notifications, and managing them
 //! (`ChannelMenu.tsx`, `CategoryMenu.tsx`, `muteMenus.tsx`): Mute and Notifications submenus,
-//! and Who can use this, Rename, and Delete for those who may.
+//! and Who can use this, Rename, and Delete for those who may. A community's menu on the rail
+//! (`home::rail`) takes its Notifications submenu from here too.
 
 use super::access::{AccessTarget, open_access};
 use super::add::{Opened, open_add};
@@ -54,6 +55,8 @@ fn level_name(level: NotificationLevel) -> String {
         NotificationLevel::All => tr::notifications::levels::all(),
         NotificationLevel::Tags => tr::notifications::levels::tags(),
         NotificationLevel::Nothing => tr::notifications::levels::nothing(),
+        // Never offered (`LEVELS`), and nothing to call it by.
+        NotificationLevel::Unrecognized => String::new(),
     }
 }
 
@@ -215,11 +218,12 @@ pub fn category_mute(
     )
 }
 
-/// What a Notifications submenu sets: a channel's level or a category's.
+/// What a Notifications submenu sets: a channel's level, a category's, or a community's.
 #[derive(Clone, Copy)]
 pub enum LevelOf {
     Channel(ChannelId),
     Category(CategoryId, CommunityId),
+    Community(CommunityId),
 }
 
 /// A Notifications submenu: Default, naming what the level would be without a setting of its
@@ -242,6 +246,10 @@ pub fn notifications(
                 let levels = store.category_notification_level(category, community);
                 (levels.own, levels.inherited)
             }
+            LevelOf::Community(community) => (
+                store.community_notification_level(community),
+                store.community_default_notification_level(community),
+            ),
         }
     };
     let sync = sync.clone();
@@ -254,6 +262,9 @@ pub fn notifications(
                     }
                     LevelOf::Category(category, _) => {
                         sync.set_category_notifications(category, level).await
+                    }
+                    LevelOf::Community(community) => {
+                        sync.set_community_notifications(community, level).await
                     }
                 }
             }
@@ -353,16 +364,19 @@ pub fn channel_management(
                     let hint = match ty {
                         ChannelType::Voice => tr::channel_actions::delete_voice_hint(),
                         ChannelType::Plugin => tr::channel_actions::delete_unknown_plugin_hint(),
+                        // One this build cannot read is warned of as holding messages.
                         ChannelType::Text
                         | ChannelType::Thread
                         | ChannelType::Dm
-                        | ChannelType::GroupDm => tr::channel_actions::delete_hint(),
+                        | ChannelType::GroupDm
+                        | ChannelType::Unrecognized => tr::channel_actions::delete_hint(),
                     };
                     open_confirm(
                         &delete_sync,
                         tr::channel_actions::delete_heading(&deleted).into(),
                         hint.into(),
                         tr::channel_actions::confirm_delete().into(),
+                        Some(tr::deleting().into()),
                         Rc::new(move |sync: Sync, ()| {
                             async move { sync.delete_channel(channel).await }.boxed_local()
                         }),
@@ -462,6 +476,7 @@ pub fn category_management(
                                 tr::channel_layout::delete_category_heading(&deleted).into(),
                                 tr::channel_layout::delete_category_hint().into(),
                                 tr::channel_layout::confirm_delete_category().into(),
+                                Some(tr::deleting().into()),
                                 Rc::new(move |sync: Sync, ()| {
                                     async move { sync.delete_category(category).await }
                                         .boxed_local()

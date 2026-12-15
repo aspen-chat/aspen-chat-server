@@ -2,7 +2,7 @@
 //! rings; and whose presence is worth following, which calls add to.
 
 use super::RecordStore;
-use super::topic::Topic;
+use super::topic::{Topic, Touched};
 use aspen_wire::message_enum::server_event::{
     VoiceParticipantEvent, VoiceRingEvent, VoiceSessionEvent,
 };
@@ -11,6 +11,7 @@ use aspen_wire::{ChannelId, CommunityId, UserId, VoiceSessionId};
 use chrono::{DateTime, Utc};
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
+use std::collections::HashMap;
 
 /// Someone in a call, as the stream last told of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -91,6 +92,10 @@ impl RecordStore {
     }
 
     pub(super) fn apply_voice_session(&mut self, event: VoiceSessionEvent) {
+        self.touch_record(Touched::Voice(match &event {
+            VoiceSessionEvent::Create(session) => session.id,
+            VoiceSessionEvent::Delete { id } => *id,
+        }));
         match event {
             VoiceSessionEvent::Create(session) => self.put_voice_session(session),
             VoiceSessionEvent::Delete { id } => self.remove_voice_session(id),
@@ -98,6 +103,10 @@ impl RecordStore {
     }
 
     pub(super) fn apply_voice_ring(&mut self, event: VoiceRingEvent) {
+        self.touch_record(Touched::Voice(match &event {
+            VoiceRingEvent::Create(ring) => ring.session,
+            VoiceRingEvent::Delete { session, .. } => *session,
+        }));
         match event {
             VoiceRingEvent::Create(ring) => self.put_voice_ring(ring),
             VoiceRingEvent::Delete { session, user } => self.remove_voice_ring(session, user),
@@ -105,6 +114,11 @@ impl RecordStore {
     }
 
     pub(super) fn apply_voice_participant(&mut self, event: VoiceParticipantEvent) {
+        self.touch_record(Touched::Voice(match &event {
+            VoiceParticipantEvent::Create(participant) => participant.session,
+            VoiceParticipantEvent::Update { session, .. }
+            | VoiceParticipantEvent::Delete { session, .. } => *session,
+        }));
         match event {
             VoiceParticipantEvent::Create(participant) => self.put_voice_participant(participant),
             VoiceParticipantEvent::Update {
@@ -265,15 +279,21 @@ impl RecordStore {
         self.touch(Topic::Rings);
     }
 
-    /// Installs the calls a read brought. A read that brings participants, or rings, brings all
+    /// Installs the calls a read brought, each but those the stream changed since the read was
+    /// sent at `since` (as `ingest` judges). A read that brings participants, or rings, brings all
     /// of them for the sessions it brings.
     pub(super) fn install_voice(
         &mut self,
         sessions: Option<Vec<VoiceSession>>,
         participants: Option<Vec<VoiceParticipant>>,
         rings: Option<Vec<VoiceRing>>,
+        since: Option<i64>,
     ) {
-        let sessions = sessions.unwrap_or_default();
+        let sessions: Vec<VoiceSession> = sessions
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|session| self.fresh(Touched::Voice(session.id), since))
+            .collect();
         let read: Vec<(VoiceSessionId, ChannelId)> = sessions
             .iter()
             .map(|session| (session.id, session.channel))
@@ -282,11 +302,32 @@ impl RecordStore {
             self.put_voice_session(session);
         }
         if let Some(participants) = participants {
-            for (id, _) in &read {
-                self.voice_participants.insert(*id, IndexMap::new());
-            }
+            let participants: Vec<VoiceParticipant> = participants
+                .into_iter()
+                .filter(|participant| self.fresh(Touched::Voice(participant.session), since))
+                .collect();
+            // Whether someone speaks comes only from the stream, so a read keeps it, and when
+            // they last began, for each participant it still brings.
+            let before: HashMap<VoiceSessionId, Participants> = read
+                .iter()
+                .filter_map(|(id, _)| {
+                    self.voice_participants
+                        .insert(*id, IndexMap::new())
+                        .map(|held| (*id, held))
+                })
+                .collect();
             for participant in participants {
+                let (session, user) = (participant.session, participant.user);
                 self.put_voice_participant(participant);
+                if let Some(held) = before.get(&session).and_then(|held| held.get(&user))
+                    && let Some(read) = self
+                        .voice_participants
+                        .get_mut(&session)
+                        .and_then(|participants| participants.get_mut(&user))
+                {
+                    read.speaking = held.speaking;
+                    read.last_spoke_at = held.last_spoke_at;
+                }
             }
             for (_, channel) in &read {
                 self.touch(Topic::Voice(*channel));
@@ -297,7 +338,9 @@ impl RecordStore {
                 self.voice_rings.insert(*id, IndexMap::new());
             }
             for ring in rings {
-                self.put_voice_ring(ring);
+                if self.fresh(Touched::Voice(ring.session), since) {
+                    self.put_voice_ring(ring);
+                }
             }
             self.touch(Topic::Rings);
         }

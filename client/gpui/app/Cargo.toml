@@ -21,7 +21,7 @@ aspen_client_core = { path = "../core" }
 aspen_client_io = { path = "../io" }
 aspen_client_markup = { path = "../markup" }
 aspen_embed_shell = { path = "../embed_shell" }
-aspen_wire = { path = "../../../server/wire" }
+aspen_wire.workspace = true
 # The dates and times of the schedule form, on the reader's clock.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
@@ -33,6 +33,8 @@ gpui-kit.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 indexmap = "2"
 log = "0.4"
+# Renders a QR code's SVG to the PNG it is saved as; GPUI draws SVGs with the same version.
+resvg = { version = "0.49", default-features = false }
 # Writes the preferences Settings changes, whose setters take any serializable value.
 serde = "1"
 serde_json = "1"
@@ -50,10 +52,16 @@ dirs = "6"
 # The type of a file attached from this device, as its extension says (MIT).
 mime_guess = "2"
 
-# The desktop's browser helper, which no build for the web or a phone runs.
+# The desktop's browser helper and calls, which no build for the web or a phone has yet.
 [target.'cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))'.dependencies]
 aspen_browser_protocol = { path = "../browser_protocol" }
+aspen_client_webrtc = { path = "../webrtc" }
+voice_client.workspace = true
+# The call's media sources, which the engine's commands name.
+voice_protocol = { path = "../../../voice_protocol", default-features = false }
 image = { version = "0.25", default-features = false }
+# The call's cues, recorded as WAV files the TypeScript client plays too (Apache-2.0).
+hound = "3"
 
 [build-dependencies]
 cssparser = "0.36"
@@ -65,6 +73,8 @@ fastrand = "2"
 gpui-kit = { workspace = true, features = ["test-support"] }
 gpui_renderer_wgpu = "=0.3.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Reads a saved QR code back, as a scanner would.
+rqrr = "0.11"
 serde = "1"
 serde_json = "1"
 ttf-parser = "0.25"

@@ -15,6 +15,7 @@ use crate::custom_emoji::{Glyph, TEXT_BOX};
 use crate::emoji_picker::{EmojiPicker, POPOVER_HEIGHT, POPOVER_WIDTH, PickedEmoji, Placement};
 use crate::failure::{failure_text, say_failure};
 use crate::icons::Icon;
+use crate::message_text::MessageText;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::emoji::custom_id_of;
 use aspen_client_core::i18n::tr;
@@ -48,6 +49,8 @@ pub struct Chips<'a> {
     pub sync: &'a Sync,
     /// Whether the deployment's files may be read over plain HTTP (`media_url`).
     pub loopback: bool,
+    /// The size the message is drawn at, which its chips' text follows.
+    pub text: MessageText,
 }
 
 impl Chips<'_> {
@@ -119,12 +122,12 @@ impl Chips<'_> {
             Some(glyph) => glyph.spoken(),
         };
         // An emoji glyph is drawn as text; a custom emoji's picture in the box one takes in
-        // text this size (`text_sm`).
+        // text this size (`text_sm`, as the message's size scales it).
         let shown = match &glyph {
             None => named.clone().into_any_element(),
             Some(glyph) => div()
                 .flex_none()
-                .size(rems(TEXT_BOX * 0.875))
+                .size(self.text.sized(rems(TEXT_BOX * 0.875)))
                 .child(glyph.draw(cx))
                 .into_any_element(),
         };
@@ -173,19 +176,8 @@ impl Chips<'_> {
                     .child(shown)
                     .child(reactions.count.to_string()),
             )
-            .on_click(move |_, _, cx| {
-                let (sync, emoji) = (sync.clone(), emoji.clone());
-                cx.spawn(async move |_| {
-                    let done = if mine {
-                        sync.remove_reaction(message, emoji).await
-                    } else {
-                        sync.add_reaction(message, emoji).await
-                    };
-                    if let Err(error) = done {
-                        log::warn!("changing a reaction failed: {error}");
-                    }
-                })
-                .detach();
+            .on_click(move |_, window, cx| {
+                toggle_reaction(&sync, message, emoji.clone(), mine, window, cx)
             });
         // A right click shows who reacted rather than the message's menu.
         div()

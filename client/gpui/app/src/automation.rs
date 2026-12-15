@@ -49,7 +49,9 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> bool {
         match self.signed_in_home() {
-            Some(home) => home.update(cx, |home, cx| home.open_channel(channel, window, cx)),
+            Some(home) => home.update(cx, |home, cx| {
+                home.open_community_channel(channel, window, cx)
+            }),
             None => false,
         }
     }

@@ -130,7 +130,7 @@ fn a_window_read_past_its_cap_drops_from_the_other_end() {
             .collect()
     };
     store.replace_window(cid(1), page(1000), true, true, None);
-    store.prepend_window(cid(1), page(800), true, None);
+    store.prepend_window(cid(1), page(800), true, None, None);
     let window = store.messages(cid(1)).expect("a window");
     assert_eq!(window.ids.len(), WINDOW_MAX_MESSAGES);
     assert_eq!(window.ids.first(), Some(&mid(800)));
@@ -143,6 +143,54 @@ fn a_window_read_past_its_cap_drops_from_the_other_end() {
     assert_eq!(window.ids.last(), Some(&mid(1299)));
     assert!(window.has_older);
     assert!(store.message(mid(800)).is_none(), "the oldest are let go");
+}
+
+#[test]
+fn a_page_read_above_never_drops_the_newest_message_in_view() {
+    let (mut store, _) = store();
+    let page = |from: usize, len: usize| -> Vec<Message> {
+        (from..from + len)
+            .map(|n| message(n, 1, json!({})))
+            .collect()
+    };
+    store.replace_window(cid(1), page(1000, 250), true, true, None);
+    // Arrivals while the page is read, watched at the foot of the view.
+    for n in 1250..1260 {
+        store.apply_event(created(message(n, 1, json!({}))));
+    }
+    store.prepend_window(cid(1), page(900, 100), true, None, Some(mid(1259)));
+    let window = store.messages(cid(1)).expect("a window");
+    assert!(window.at_latest, "the window stays at the latest");
+    assert!(window.has_older);
+    assert_eq!(window.ids.len(), WINDOW_MAX_MESSAGES);
+    assert_eq!(
+        window.ids.last(),
+        Some(&mid(1259)),
+        "what is in view is kept"
+    );
+    assert_eq!(
+        window.ids.first(),
+        Some(&mid(960)),
+        "the page gives up its oldest"
+    );
+    assert!(store.message(mid(959)).is_none());
+
+    // With the view well above what the page drops, the newest go.
+    store.prepend_window(cid(1), page(900, 60), true, None, Some(mid(1100)));
+    let window = store.messages(cid(1)).expect("a window");
+    assert!(!window.at_latest);
+    assert_eq!(window.ids.first(), Some(&mid(900)));
+    assert_eq!(window.ids.last(), Some(&mid(1199)));
+
+    // The first message dropped is the one watched: it stays.
+    store.prepend_window(cid(1), page(850, 50), true, None, Some(mid(1150)));
+    let window = store.messages(cid(1)).expect("a window");
+    assert_eq!(
+        window.ids.first(),
+        Some(&mid(900)),
+        "the page gave up all of itself"
+    );
+    assert_eq!(window.ids.last(), Some(&mid(1199)));
 }
 
 #[test]
@@ -519,7 +567,7 @@ fn a_message_evicted_takes_what_was_kept_for_it_but_a_poll_shown_apart() {
     store.apply_event(poll_created(1199));
     store.subscribe(Topic::Poll(parse(json!(poll_id(1199)))));
     store.take_changes();
-    store.prepend_window(cid(1), page(800), true, None);
+    store.prepend_window(cid(1), page(800), true, None, None);
     assert!(store.message(mid(1198)).is_none(), "the newest are let go");
     let changes = store.take_changes();
     assert!(changes.contains(&Topic::HeldThreadOf(mid(1198))));
@@ -559,6 +607,24 @@ fn links_into_a_channel_removed_find_it_unavailable_though_no_window_held_it() {
     assert_eq!(
         store.linked_message(mid(5)).map(|link| link.state),
         Some(LinkedState::Unavailable)
+    );
+}
+
+#[test]
+fn a_link_found_after_being_missed_is_no_longer_missing() {
+    let (mut store, _) = store();
+    store.mark_missing(Missing::Link(mid(5)));
+    store.ingest(
+        Included {
+            linked_messages: Some(vec![link(5, "deleted")]),
+            ..Included::default()
+        },
+        None,
+    );
+    assert!(!store.missing(Missing::Link(mid(5))));
+    assert_eq!(
+        store.linked_message(mid(5)).map(|link| link.state),
+        Some(LinkedState::Deleted)
     );
 }
 
@@ -721,7 +787,9 @@ fn a_call_ended_takes_its_rings_and_participants_though_the_call_was_never_held(
     })));
     assert!(store.my_rings().is_empty());
     assert_eq!(store.take_changes(), vec![Topic::Rings]);
-    assert_eq!(store.held_size(), empty);
+    // What stays is when the stream last changed the call, which `remember` forgets in time, so a
+    // read sent before the call ended cannot bring it back.
+    assert_eq!(store.held_size(), empty + 1);
 }
 
 #[test]
@@ -931,4 +999,103 @@ fn a_poll_closed_by_request_replaces_the_one_held_and_drops_votes_on_answers_gon
     let other: PollId = parse(json!(poll_id(2)));
     store.update_poll(record("poll", json!({"id": poll_id(2)})));
     assert!(store.poll(other).is_none());
+}
+
+#[test]
+fn a_read_of_a_call_keeps_who_speaks_in_it() {
+    let (mut store, clock) = store();
+    let call = json!({"id": voice_session_id(1), "session": voice_session_id(1)});
+    store.apply_event(voice_created("voiceSession", call.clone()));
+    let participant = |n: usize| {
+        let mut laid = call.clone();
+        merge(&mut laid, json!({"user": user_id(n)}));
+        laid
+    };
+    store.apply_event(voice_created("voiceParticipant", participant(2)));
+    store.apply_event(voice_created("voiceParticipant", participant(3)));
+    clock.set(5_000);
+    store.apply_event(ServerEvent::VoiceSpeaking {
+        channel: cid(1),
+        user: uid(2),
+        speaking: true,
+    });
+    store.ingest(
+        Included {
+            voice_sessions: Some(vec![record("voiceSession", call.clone())]),
+            voice_participants: Some(vec![
+                record("voiceParticipant", participant(2)),
+                record("voiceParticipant", participant(3)),
+            ]),
+            ..Included::default()
+        },
+        None,
+    );
+    let voice = store.channel_voice(cid(1));
+    let spoken: Vec<(bool, Option<i64>)> = voice
+        .participants
+        .iter()
+        .map(|participant| (participant.speaking, participant.last_spoke_at))
+        .collect();
+    assert_eq!(spoken, vec![(true, Some(5_000)), (false, None)]);
+}
+
+#[test]
+fn a_read_sent_before_someone_joined_keeps_them_in_the_call() {
+    let (mut store, clock) = store();
+    let call = json!({"id": voice_session_id(1), "session": voice_session_id(1)});
+    let participant = |n: usize| {
+        let mut laid = call.clone();
+        merge(&mut laid, json!({"user": user_id(n)}));
+        laid
+    };
+    store.apply_event(voice_created("voiceSession", call.clone()));
+    store.apply_event(voice_created("voiceParticipant", participant(2)));
+    let sent = 1_000;
+    clock.set(2_000);
+    store.apply_event(voice_created("voiceParticipant", participant(3)));
+    store.apply_event(ServerEvent::VoiceSpeaking {
+        channel: cid(1),
+        user: uid(3),
+        speaking: true,
+    });
+    store.ingest(
+        Included {
+            voice_sessions: Some(vec![record("voiceSession", call.clone())]),
+            voice_participants: Some(vec![record("voiceParticipant", participant(2))]),
+            ..Included::default()
+        },
+        Some(sent),
+    );
+    let voice = store.channel_voice(cid(1));
+    let held: Vec<(UserId, bool)> = voice
+        .participants
+        .iter()
+        .map(|participant| (participant.user, participant.speaking))
+        .collect();
+    assert_eq!(held, vec![(uid(2), false), (uid(3), true)]);
+}
+
+#[test]
+fn a_read_sent_before_a_call_ended_does_not_bring_it_back() {
+    let (mut store, clock) = store();
+    let call = json!({"id": voice_session_id(1), "session": voice_session_id(1)});
+    let mut participant = call.clone();
+    merge(&mut participant, json!({"user": user_id(2)}));
+    store.apply_event(voice_created("voiceSession", call.clone()));
+    let sent = 1_000;
+    clock.set(2_000);
+    store.apply_event(parse(json!({
+        "serverEvent": "voiceSession", "type": "delete", "id": voice_session_id(1),
+    })));
+    store.ingest(
+        Included {
+            voice_sessions: Some(vec![record("voiceSession", call)]),
+            voice_participants: Some(vec![record("voiceParticipant", participant)]),
+            ..Included::default()
+        },
+        Some(sent),
+    );
+    let voice = store.channel_voice(cid(1));
+    assert!(voice.session.is_none());
+    assert!(voice.participants.is_empty());
 }

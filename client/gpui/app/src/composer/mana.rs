@@ -19,6 +19,7 @@ use aspen_client_core::mana::{ChannelMana, MANA_FRAME_MS, MANA_SHOW_BELOW};
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::{ChannelId, CommunityId};
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{
     ActiveTheme, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
@@ -110,25 +111,29 @@ impl Bar {
                         .left_0()
                         .right_0()
                         .h_1()
+                        // The fill grows from the start edge.
+                        .flex()
+                        .flex_row_dir(cx)
                         .bg(theme.border)
                         .child(div().h_full().w(relative(share as f32)).bg(theme.primary))
                         .test_support(),
                 )
                 .child(
                     h_flex()
+                        .flex_row_dir(cx)
                         .absolute()
                         .top_1()
                         .bottom_0()
-                        .right_0()
+                        .inset_e(px(0.), cx)
                         .items_center()
                         .gap_3()
-                        .pl_2()
-                        .pr_4()
+                        .ps(rems(0.5), cx)
+                        .pe(rems(1.), cx)
                         .bg(theme.muted)
-                        // A step under the typing line's text, as `text-sm` is under the
-                        // TypeScript client's message text, so it fits below the bar.
-                        .text_xs()
-                        .line_height(rems(1.))
+                        // A step under the typing line's message text, as in the TypeScript
+                        // client, its line short enough to fit below the bar.
+                        .text_sm()
+                        .line_height(rems(1.25))
                         .child(
                             div()
                                 .when(mana.queued, |text| {

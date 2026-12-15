@@ -32,7 +32,7 @@ use aspen_wire::permissions::Permissions;
 use aspen_wire::{CategoryId, ChannelId, CommunityId};
 use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem, ShowContextMenu};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon as KitIcon, Sizable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -250,6 +250,7 @@ impl Home {
                     self.arrange(arranged, window, cx);
                 }
             }
+            Some(RowKey::Menu) => window.dispatch_action(Box::new(ShowContextMenu), cx),
             None => return,
         }
         cx.stop_propagation();
@@ -324,7 +325,7 @@ impl Home {
                             .on_click(move |_, window, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
                                 window.push_notification(
-                                    Notification::new().message(tr::reports::copied_link()),
+                                    Notification::new().message(tr::self_links::copied_link()),
                                     cx,
                                 );
                             }),
@@ -584,7 +585,14 @@ impl Home {
                     .list
                     .rows
                     .handle(&key, stop.as_deref() == Some(key.as_str()), cx);
-                self.channel_row(listed, category, at, count, &focus, arrange, window, cx)
+                let row =
+                    self.channel_row(listed, category, at, count, &focus, arrange, window, cx);
+                match self.call_participants(listed, cx) {
+                    Some(participants) => {
+                        v_flex().child(row).child(participants).into_any_element()
+                    }
+                    None => row,
+                }
             })
             .collect();
         let list_keys = keys.clone();
@@ -852,11 +860,9 @@ impl Home {
                     .border_1()
                     .border_color(Hsla::from(tokens.accent).opacity(0.5))
             })
-            .on_click(
-                cx.listener(move |home, _: &ClickEvent, window, cx| {
-                    home.open(Some(id), window, cx)
-                }),
-            )
+            .on_click(cx.listener(move |home, _: &ClickEvent, window, cx| {
+                home.press_channel(id, window, cx)
+            }))
             .child(label)
             .children(line)
             .when(arrange, |row| {
@@ -898,6 +904,23 @@ impl Home {
             format!("channel-{key}"),
             row,
             self.channel_menu(id, &listed.name, listed.ty),
+        )
+    }
+}
+
+impl Home {
+    /// Who is in a listed voice channel's call, beneath its row.
+    fn call_participants(&self, listed: &Listed, cx: &App) -> Option<AnyElement> {
+        if listed.ty != ChannelType::Voice {
+            return None;
+        }
+        crate::calls::participants::list(
+            &self.sync,
+            listed.id,
+            self.community,
+            #[cfg(calls)]
+            &self.calls,
+            cx,
         )
     }
 }

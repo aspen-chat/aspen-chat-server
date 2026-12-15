@@ -6,6 +6,7 @@
 use crate::media::Media;
 use aspen_client_core::i18n::tr;
 use aspen_client_io::{Io, SaveFailure};
+use futures::future::LocalBoxFuture;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
@@ -27,10 +28,21 @@ fn failure_text(failure: &SaveFailure) -> String {
     }
 }
 
-/// Saves the file at `url` under `name`: natively where the reader picks, starting in their
-/// downloads, and in a browser as its downloads are saved.
-pub fn save_from(io: &Io, url: String, name: String, window: &mut Window, cx: &mut App) {
-    let io = io.clone();
+/// Where a file is saved: a path natively, and a download's name in a browser.
+#[cfg(not(target_family = "wasm"))]
+type Target = std::path::PathBuf;
+#[cfg(target_family = "wasm")]
+type Target = String;
+
+/// Saves a file named `name` by `save`: natively where the reader picks, starting in their
+/// downloads, and in a browser as its downloads are saved. What goes wrong is said in a
+/// notification.
+fn save_as(
+    name: String,
+    save: impl FnOnce(Target) -> LocalBoxFuture<'static, Result<(), SaveFailure>> + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     #[cfg(not(target_family = "wasm"))]
     {
         let start = dirs::download_dir()
@@ -49,7 +61,7 @@ pub fn save_from(io: &Io, url: String, name: String, window: &mut Window, cx: &m
                         return;
                     }
                 };
-                if let Err(failure) = io.save_media(url, path).await {
+                if let Err(failure) = save(path).await {
                     let _ = cx.update(|window, cx| tell(failure_text(&failure), window, cx));
                 }
             })
@@ -58,11 +70,42 @@ pub fn save_from(io: &Io, url: String, name: String, window: &mut Window, cx: &m
     #[cfg(target_family = "wasm")]
     window
         .spawn(cx, async move |cx| {
-            if let Err(failure) = io.save_media(url, name).await {
+            if let Err(failure) = save(name).await {
                 let _ = cx.update(|window, cx| tell(failure_text(&failure), window, cx));
             }
         })
         .detach();
+}
+
+/// Saves the file at `url` under `name`.
+pub fn save_from(io: &Io, url: String, name: String, window: &mut Window, cx: &mut App) {
+    let io = io.clone();
+    save_as(name, move |target| io.save_media(url, target), window, cx);
+}
+
+/// Saves `bytes`, a file of the media type `mime` this app made, under `name`.
+pub fn save_made(
+    io: &Io,
+    name: String,
+    bytes: Vec<u8>,
+    mime: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let io = io.clone();
+    #[cfg(not(target_family = "wasm"))]
+    let _ = mime;
+    save_as(
+        name,
+        move |target| {
+            #[cfg(not(target_family = "wasm"))]
+            return io.save_bytes(target, bytes);
+            #[cfg(target_family = "wasm")]
+            return io.save_bytes(target, bytes, mime);
+        },
+        window,
+        cx,
+    );
 }
 
 /// Puts the picture at `url` on the clipboard as a PNG, the one picture type every clipboard

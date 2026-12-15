@@ -26,9 +26,15 @@ pub fn identity_of(
 /// What a person is called where no nickname of theirs applies: the display name they chose,
 /// unless it is blank, and their username otherwise. The TypeScript client's `displayNameOf`.
 pub fn shown_name(user: &aspen_wire::message_enum::User) -> &str {
-    match user.display_name.as_deref().map(str::trim) {
+    name_shown(user.display_name.as_deref(), &user.name)
+}
+
+/// [`shown_name`] of a person known by their `display_name` and username `name` alone, as a
+/// report's snapshot of their profile keeps them.
+pub fn name_shown<'a>(display_name: Option<&'a str>, name: &'a str) -> &'a str {
+    match display_name.map(str::trim) {
         Some(display) if !display.is_empty() => display,
-        _ => &user.name,
+        _ => name,
     }
 }
 
@@ -59,5 +65,7 @@ mod tests {
         assert_eq!(named(Some("  Ana B  ")), "Ana B");
         assert_eq!(named(Some("   ")), "ana");
         assert_eq!(named(None), "ana");
+        assert_eq!(name_shown(Some("\t"), "ana"), "ana");
+        assert_eq!(name_shown(Some(" Ana "), "ana"), "Ana");
     }
 }

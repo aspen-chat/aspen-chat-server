@@ -1,18 +1,24 @@
 //! A message's text drawn from `aspen_client_markup`'s tree, as the TypeScript client's
 //! `Markdown.tsx` and the `.message-body` styles draw it: each line of text one `StyledText`
 //! whose runs carry their own face, colour, and marks, with its links and spoilers as ranges
-//! that answer a click.
+//! that answer a click. A link to a route of the home is drawn as a chip naming what it leads to
+//! rather than its address (`SelfLink`), the address its tooltip.
 
-use crate::custom_emoji::{self, EmojiText, Glyph};
+use crate::custom_emoji::{self, EmojiText, Glyph, MakeKey};
 use crate::fonts::{self, CODE_FAMILY, TEXT_FAMILY};
+use crate::message_text::{self, MessageText};
+use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::{reads_right_to_left, tr};
 use aspen_client_core::identity::shown_name;
+use aspen_client_core::route::{link_dm, link_names};
 use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::Sync;
 use aspen_client_markup::draw::{Block, Footnote, List, Piece, RichText, Run, Style, Table};
+use aspen_client_markup::links::SelfLinkTarget;
 use aspen_client_markup::syntax::{Align, MentionKind};
 use aspen_client_markup::{Document, KnownHosts, LinkTarget, link_target};
 use aspen_wire::{CommunityId, CustomEmojiId, MessageId, RoleId, UserId};
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -34,11 +40,27 @@ pub struct SpoilerKey {
 #[derive(Debug, Clone)]
 pub enum Clicked {
     Reveal(SpoilerKey),
-    Open(LinkTarget),
+    /// A link, as `href` writes it, to `target`.
+    Open {
+        target: LinkTarget,
+        href: String,
+    },
 }
 
 /// Answers a click on a message's text.
 pub type OnClick = Rc<dyn Fn(Clicked, &mut Window, &mut App)>;
+
+/// A link drawn as the names of what it leads to.
+struct Chip {
+    /// The names, from the outside in, with a caret between each two.
+    shown: String,
+    /// The names as a screen reader hears them, a comma between each two.
+    spoken: String,
+}
+
+/// What separates two names in a chip (`CaretRight`); mirrored where the line reads right to
+/// left, as a bidirectionally mirrored character.
+const CARET: &str = " \u{203A} ";
 
 /// What drawing a message's text needs beyond the text.
 pub struct Drawing<'a> {
@@ -53,6 +75,8 @@ pub struct Drawing<'a> {
     pub sync: &'a Sync,
     /// Whether the deployment's files may be read over plain HTTP (`media_url`).
     pub loopback: bool,
+    /// The size and spacing the message is drawn at, which part its paragraphs.
+    pub text: MessageText,
 }
 
 /// Draws `document`, the text of `drawing.message`.
@@ -86,10 +110,18 @@ struct Written {
 }
 
 impl Drawer<'_, '_> {
-    /// Blocks one under another, apart by what a line's height adds to its text (half the text's
-    /// size), or close together in a tight list's item.
+    fn paragraph_gap(&self) -> Rems {
+        self.drawing.text.paragraph_gap(message_text::BODY)
+    }
+
+    /// Blocks one under another, apart by what a line's height adds to its text, or close
+    /// together in a tight list's item.
     fn blocks(&mut self, blocks: &[Block], tight: bool) -> Div {
-        let gap = if tight { rems(0.) } else { rems(0.4375) };
+        let gap = if tight {
+            rems(0.)
+        } else {
+            self.paragraph_gap()
+        };
         v_flex()
             .w_full()
             .min_w_0()
@@ -105,7 +137,7 @@ impl Drawer<'_, '_> {
                 let size = match level {
                     1 => rems(1.25),
                     2 => rems(1.125),
-                    _ => rems(0.875),
+                    _ => message_text::BODY,
                 };
                 div()
                     .text_size(size)
@@ -116,9 +148,9 @@ impl Drawer<'_, '_> {
             Block::Quote(blocks) => {
                 let (line, muted) = (theme.border, theme.muted_foreground);
                 div()
-                    .border_l_3()
+                    .border_s(px(3.), self.cx)
                     .border_color(line)
-                    .pl_3()
+                    .ps(rems(0.75), self.cx)
                     .text_color(muted)
                     .child(self.blocks(blocks, false))
                     .into_any_element()
@@ -133,7 +165,7 @@ impl Drawer<'_, '_> {
                 .border_1()
                 .border_color(theme.border)
                 .font_family(CODE_FAMILY)
-                .text_size(rems(0.765625))
+                .text_size(message_text::CODE)
                 .child(SharedString::from(text.trim_end_matches('\n').to_owned()))
                 .into_any_element(),
             Block::Table(table) => self.table(table),
@@ -149,7 +181,7 @@ impl Drawer<'_, '_> {
     fn list(&mut self, list: &List) -> AnyElement {
         v_flex()
             .min_w_0()
-            .when(!list.tight, |items| items.gap(rems(0.4375)))
+            .when(!list.tight, |items| items.gap(self.paragraph_gap()))
             .children(list.items.iter().enumerate().map(|(at, item)| {
                 let marker: SharedString = match (item.checked, list.start) {
                     (Some(true), _) => "☑".into(),
@@ -158,9 +190,16 @@ impl Drawer<'_, '_> {
                     (None, None) => "•".into(),
                 };
                 h_flex()
+                    .flex_row_dir(self.cx)
                     .items_start()
                     .gap_2()
-                    .child(div().flex_none().min_w(rems(1.)).text_right().child(marker))
+                    .child(
+                        div()
+                            .flex_none()
+                            .min_w(rems(1.))
+                            .text_end(self.cx)
+                            .child(marker),
+                    )
                     .child(self.blocks(&item.blocks, list.tight).flex_1())
             }))
             .into_any_element()
@@ -177,6 +216,7 @@ impl Drawer<'_, '_> {
             .border_color(line)
             .children(table.rows.iter().enumerate().map(|(row, cells)| {
                 h_flex()
+                    .flex_row_dir(self.cx)
                     .when(row == 0, |row| {
                         row.bg(head).font_weight(FontWeight::SEMIBOLD)
                     })
@@ -188,9 +228,18 @@ impl Drawer<'_, '_> {
                             .min_w_0()
                             .px_2()
                             .py_1()
-                            .when(column > 0, |cell| cell.border_l_1().border_color(line))
-                            .when(align == Align::Center, |cell| cell.text_center())
-                            .when(align == Align::Right, |cell| cell.text_right());
+                            .when(column > 0, |cell| {
+                                cell.border_s(px(1.), self.cx).border_color(line)
+                            })
+                            // A column with no alignment written takes the reading
+                            // direction's; one written left or right is that side, as GFM
+                            // writes `text-align`.
+                            .map(|cell| match align {
+                                Align::None => cell.text_start(self.cx),
+                                Align::Left => cell.text_left(),
+                                Align::Center => cell.text_center(),
+                                Align::Right => cell.text_right(),
+                            });
                         match cells.get(column) {
                             Some(text) => cell.child(self.text(text)),
                             None => cell,
@@ -213,6 +262,7 @@ impl Drawer<'_, '_> {
             .text_color(muted)
             .children(notes.iter().enumerate().map(|(at, note)| {
                 h_flex()
+                    .flex_row_dir(self.cx)
                     .items_start()
                     .gap_1()
                     .child(div().flex_none().child(format!("{}.", at + 1)))
@@ -237,6 +287,24 @@ impl Drawer<'_, '_> {
             })
             .collect();
 
+        let targets: Vec<LinkTarget> = text
+            .links
+            .iter()
+            .map(|link| link_target(&link.href, drawing.hosts))
+            .collect();
+        let chips: Vec<Option<Chip>> = targets
+            .iter()
+            .map(|target| match target {
+                LinkTarget::SelfLink(target) => Some(self.chip(target)),
+                LinkTarget::Invite { .. } | LinkTarget::External(_) | LinkTarget::Text => None,
+            })
+            .collect();
+        // The link whose chip `at`, a run of it, is drawn as.
+        let chip_of = |at: usize| {
+            let link = text.links.iter().position(|link| link.runs.contains(&at))?;
+            Some((link, chips[link].as_ref()?))
+        };
+
         let mut line = Written::default();
         let mut runs = Vec::with_capacity(text.runs.len());
         // Where the concealed spoilers' runs lie in the text, by byte.
@@ -245,21 +313,42 @@ impl Drawer<'_, '_> {
         let mut spans: Vec<Range<usize>> = Vec::with_capacity(text.runs.len());
         for (at, run) in text.runs.iter().enumerate() {
             let start = line.text.len();
-            self.write(run, &mut line);
-            let written = &line.text;
+            let spoken = line.spoken.len();
+            let chip = chip_of(at);
+            match chip {
+                // A chip is written once, in its first run's place; its other runs take none.
+                Some((link, chip)) => {
+                    if text.links[link].runs.start == at {
+                        line.text.push_str(&chip.shown);
+                        line.spoken.push_str(&chip.spoken);
+                    }
+                }
+                None => self.write(run, &mut line),
+            }
             let in_link = text.links.iter().any(|link| link.runs.contains(&at));
             let hidden = text
                 .spoilers
                 .iter()
                 .zip(&concealed)
                 .any(|(spoiler, concealed)| *concealed && spoiler.contains(&at));
+            // What a concealed spoiler hides is not heard either: its key says it is there.
+            if hidden {
+                line.spoken.truncate(spoken);
+            }
+            let written = &line.text;
             let in_spoiler = text.spoilers.iter().any(|spoiler| spoiler.contains(&at));
             spans.push(start..written.len());
             if hidden {
                 concealed_rooms.push(start..written.len());
             }
             if written.len() > start {
-                runs.push(self.run_style(run, written.len() - start, in_link, in_spoiler, hidden));
+                let marks = Marks {
+                    link: in_link,
+                    chip: chip.is_some(),
+                    in_spoiler,
+                    hidden,
+                };
+                runs.push(self.run_style(run, written.len() - start, marks));
             }
         }
         let range_of = |runs: &Range<usize>| -> Range<usize> {
@@ -273,6 +362,7 @@ impl Drawer<'_, '_> {
         };
         // A concealed spoiler takes the click over a link inside it: revealing comes first.
         let mut clicks: Vec<(Range<usize>, Clicked)> = Vec::new();
+        let mut keys: Vec<(Range<usize>, MakeKey)> = Vec::new();
         for (spoiler, range) in text.spoilers.iter().enumerate() {
             if concealed[spoiler] {
                 let key = SpoilerKey {
@@ -281,16 +371,31 @@ impl Drawer<'_, '_> {
                     spoiler,
                 };
                 clicks.push((range_of(range), Clicked::Reveal(key)));
+                keys.push((range_of(range), self.spoiler_key(key)));
             }
         }
-        for link in &text.links {
+        // A chip's address is its tooltip, as a link's title is.
+        let mut tips: Vec<(Range<usize>, String)> = text
+            .links
+            .iter()
+            .zip(&chips)
+            .filter(|(_, chip)| chip.is_some())
+            .map(|(link, _)| (range_of(&link.runs), link.href.clone()))
+            .collect();
+        for (link, target) in text.links.iter().zip(targets) {
             let range = range_of(&link.runs);
             if clicks.iter().any(|(taken, _)| overlaps(taken, &range)) {
                 continue;
             }
-            match link_target(&link.href, drawing.hosts) {
+            match target {
                 LinkTarget::Text => {}
-                target => clicks.push((range, Clicked::Open(target))),
+                target => clicks.push((
+                    range,
+                    Clicked::Open {
+                        target,
+                        href: link.href.clone(),
+                    },
+                )),
             }
         }
         let Written {
@@ -311,24 +416,25 @@ impl Drawer<'_, '_> {
                     }
                 });
         let line = div().w_full().when(right_to_left, |line| line.text_right());
-        if glyphs.is_empty() {
+        // Each emoji is named on hover, as its picture's title is.
+        tips.extend(glyphs.iter().map(|(room, glyph)| {
+            let name = match glyph {
+                Glyph::Unknown => tr::emoji::unknown(),
+                Glyph::Blank { name } | Glyph::Picture { name, .. } => name.clone(),
+            };
+            (room.clone(), name)
+        }));
+        let interactive = if tips.is_empty() {
+            interactive
+        } else {
+            interactive.tooltip(move |at, window, cx| {
+                let (_, tip) = tips.iter().find(|(room, _)| room.contains(&at))?;
+                Some(Tooltip::new(tip.clone()).build(window, cx))
+            })
+        };
+        if glyphs.is_empty() && keys.is_empty() {
             return line.child(interactive).into_any_element();
         }
-        // Each emoji is named on hover, as its picture's title is.
-        let names: Vec<(Range<usize>, String)> = glyphs
-            .iter()
-            .map(|(room, glyph)| {
-                let name = match glyph {
-                    Glyph::Unknown => tr::emoji::unknown(),
-                    Glyph::Blank { name } | Glyph::Picture { name, .. } => name.clone(),
-                };
-                (room.clone(), name)
-            })
-            .collect();
-        let interactive = interactive.tooltip(move |at, window, cx| {
-            let (_, name) = names.iter().find(|(room, _)| room.contains(&at))?;
-            Some(Tooltip::new(name.clone()).build(window, cx))
-        });
         let drawn = glyphs
             .into_iter()
             .filter(|(room, _)| {
@@ -337,14 +443,63 @@ impl Drawer<'_, '_> {
             })
             .map(|(room, glyph)| (room, glyph.draw(self.cx)))
             .collect();
-        line.child(EmojiText::new(
-            ElementId::NamedInteger("emoji-text".into(), index as u64),
-            layout,
-            interactive,
-            drawn,
-            spoken,
-        ))
+        line.child(
+            EmojiText::new(
+                ElementId::NamedInteger("emoji-text".into(), index as u64),
+                layout,
+                interactive,
+                drawn,
+                spoken,
+            )
+            .with_keys(keys),
+        )
         .into_any_element()
+    }
+
+    /// What the keyboard reaches a concealed spoiler by, as the TypeScript client's `Spoiler`
+    /// is reached: a button over it, in the order of the text, that Enter, Space, or a click
+    /// reveals it by.
+    fn spoiler_key(&self, key: SpoilerKey) -> MakeKey {
+        let on_click = self.drawing.on_click.clone();
+        let ring = self.cx.theme().ring;
+        Box::new(move |focus: FocusHandle| {
+            let on_key = on_click.clone();
+            div()
+                .id(("spoiler", key.spoiler))
+                .size_full()
+                .rounded_sm()
+                .cursor_pointer()
+                .track_focus(&focus.tab_stop(true))
+                .role(Role::Button)
+                .aria_label(tr::reveal_spoiler())
+                .focus_visible(|key| key.border_1().border_color(ring))
+                .on_click(move |_, window, cx| on_click(Clicked::Reveal(key), window, cx))
+                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    let keystroke = &event.keystroke;
+                    if matches!(keystroke.key.as_str(), "enter" | "space")
+                        && !keystroke.modifiers.modified()
+                    {
+                        on_key(Clicked::Reveal(key), window, cx);
+                        cx.stop_propagation();
+                    }
+                })
+                .into_any_element()
+        })
+    }
+
+    /// The chip a link to `target` is drawn as, asking for the DM it names when the store lacks
+    /// it, whose title names it.
+    fn chip(&self, target: &SelfLinkTarget) -> Chip {
+        let drawing = self.drawing;
+        if let Some(dm) = link_dm(target) {
+            drawing.sync.ensure_channel(dm);
+        }
+        let home = drawing.hosts.home.first().map_or("", String::as_str);
+        let names = link_names(target, drawing.store, home);
+        Chip {
+            shown: names.join(CARET),
+            spoken: names.join(", "),
+        }
     }
 
     /// Writes what `run` shows into `line`.
@@ -409,14 +564,13 @@ impl Drawer<'_, '_> {
         named.map_or_else(|| text.to_owned(), |name| format!("@{name}"))
     }
 
-    fn run_style(
-        &self,
-        run: &Run,
-        len: usize,
-        link: bool,
-        in_spoiler: bool,
-        hidden: bool,
-    ) -> TextRun {
+    fn run_style(&self, run: &Run, len: usize, marks: Marks) -> TextRun {
+        let Marks {
+            link,
+            chip,
+            in_spoiler,
+            hidden,
+        } = marks;
         let theme = self.cx.theme();
         let Style {
             emphasis,
@@ -445,6 +599,12 @@ impl Drawer<'_, '_> {
         if link {
             color = theme.link;
         }
+        if chip {
+            let tokens = self.cx.tokens();
+            font.weight = FontWeight::MEDIUM;
+            color = tokens.accent_strong.into();
+            background = Some(tokens.accent_soft.into());
+        }
         if in_spoiler {
             background = Some(theme.muted);
         }
@@ -459,7 +619,7 @@ impl Drawer<'_, '_> {
             color,
             background_color: background,
             // An emoji's room is drawn over by its picture, which no line crosses.
-            underline: (link && !hidden && !emoji).then(|| UnderlineStyle {
+            underline: (link && !chip && !hidden && !emoji).then(|| UnderlineStyle {
                 thickness: px(1.),
                 color: Some(color),
                 wavy: false,
@@ -470,6 +630,16 @@ impl Drawer<'_, '_> {
             }),
         }
     }
+}
+
+/// What a run lies in, besides its own style.
+#[derive(Clone, Copy)]
+struct Marks {
+    link: bool,
+    /// A link drawn as a chip ([`Chip`]).
+    chip: bool,
+    in_spoiler: bool,
+    hidden: bool,
 }
 
 fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {

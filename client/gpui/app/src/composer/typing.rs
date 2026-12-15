@@ -5,6 +5,7 @@
 //! over the conversation itself.
 
 use crate::foot::TYPING_LINE;
+use crate::message_text::BODY;
 use aspen_client_core::composer::typing::{SentencePart, sentence};
 use aspen_client_core::i18n::{self, Direction};
 use aspen_client_core::identity::shown_name;
@@ -37,7 +38,7 @@ pub fn line(
         .border_t_1()
         .border_color(theme.border)
         .bg(theme.muted)
-        .text_sm()
+        .text_size(BODY)
         .line_height(TYPING_LINE)
         .text_color(theme.muted_foreground);
     if parts.is_empty() {

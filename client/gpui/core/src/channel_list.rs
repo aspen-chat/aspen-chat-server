@@ -31,7 +31,10 @@ pub fn glyph_kind(ty: ChannelType) -> GlyphKind {
         ChannelType::Text => GlyphKind::Text,
         ChannelType::Voice => GlyphKind::Voice,
         ChannelType::Plugin => GlyphKind::Plugin,
-        ChannelType::Thread | ChannelType::Dm | ChannelType::GroupDm => GlyphKind::Other,
+        ChannelType::Thread
+        | ChannelType::Dm
+        | ChannelType::GroupDm
+        | ChannelType::Unrecognized => GlyphKind::Other,
     }
 }
 

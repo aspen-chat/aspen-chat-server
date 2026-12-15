@@ -7,7 +7,7 @@
 //! applies its change to the store itself (`reads_events_of`).
 
 use super::Sync;
-use crate::community_settings::PresetPlan;
+use crate::community_settings::{PresetPlan, names_keeping};
 use crate::net::Error;
 use aspen_client_api::operations as ops;
 use aspen_client_api::{
@@ -26,7 +26,7 @@ use aspen_wire::message_enum::server_event::{
 };
 use aspen_wire::message_enum::{Category, Channel, ChannelOverride, Community, Role};
 use aspen_wire::notification_setting::NotificationLevel;
-use aspen_wire::permissions::{Override, Permission, Permissions, to_names};
+use aspen_wire::permissions::{Override, Permissions, to_names};
 use aspen_wire::role::RoleOverride;
 use aspen_wire::{CategoryId, ChannelId, CommunityId, RoleId, UserId};
 
@@ -374,20 +374,63 @@ impl Sync {
         Ok(())
     }
 
+    /// Sets how much of a community's channels without a level of their own or their
+    /// category's the caller is told of (`setCommunityNotifications`), or with `None` returns
+    /// them to the community's default, which follows its size. The store follows at once.
+    pub async fn set_community_notifications(
+        &self,
+        community: CommunityId,
+        level: Option<NotificationLevel>,
+    ) -> Result<(), Error> {
+        match level {
+            Some(level) => {
+                self.0
+                    .client
+                    .call(ops::set_community_notifications(
+                        &community,
+                        &NotificationSettingRequest { level },
+                    ))
+                    .await?;
+            }
+            None => {
+                self.0
+                    .client
+                    .call(ops::reset_community_notifications(&community))
+                    .await?;
+            }
+        }
+        self.write(|store| {
+            store.apply_event(ServerEvent::NotificationSettingChanged {
+                community: Some(community),
+                category: None,
+                channel: None,
+                level,
+            })
+        });
+        Ok(())
+    }
+
     /// Sets a role's override of a channel or category, or with `None` clears it; whatever is
-    /// neither allowed nor denied is inherited. The store follows the event.
+    /// neither allowed nor denied is inherited. The permissions the held override names that
+    /// this build does not know stay as they were (`names_keeping`). The store follows the event.
     pub async fn set_override(
         &self,
         target: OverrideTarget,
         role: RoleId,
         set: Option<(Permissions, Permissions)>,
     ) -> Result<(), Error> {
-        let names = |permissions: Permissions| -> Vec<Permission> { to_names(permissions) };
         match (target, set) {
             (OverrideTarget::Channel(channel), Some((allow, deny))) => {
+                let (held_allow, held_deny) = self
+                    .store()
+                    .channel_overrides(channel)
+                    .into_iter()
+                    .find(|o| o.role == role)
+                    .map(|o| (o.allow.clone(), o.deny.clone()))
+                    .unwrap_or_default();
                 let request = ChannelOverrideCreateRequest {
-                    allow: names(allow),
-                    deny: names(deny),
+                    allow: names_keeping(allow, &held_allow),
+                    deny: names_keeping(deny, &held_deny),
                 };
                 self.0
                     .client
@@ -402,9 +445,16 @@ impl Sync {
                     .await
             }
             (OverrideTarget::Category(category), Some((allow, deny))) => {
+                let (held_allow, held_deny) = self
+                    .store()
+                    .category_overrides(category)
+                    .into_iter()
+                    .find(|o| o.role == role)
+                    .map(|o| (o.allow.clone(), o.deny.clone()))
+                    .unwrap_or_default();
                 let request = CategoryOverrideCreateRequest {
-                    allow: names(allow),
-                    deny: names(deny),
+                    allow: names_keeping(allow, &held_allow),
+                    deny: names_keeping(deny, &held_deny),
                 };
                 self.0
                     .client

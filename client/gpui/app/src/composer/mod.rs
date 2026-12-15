@@ -44,12 +44,13 @@ use crate::foot::{CONTROL, FORM_PAD_BOTTOM, FORM_PAD_TOP};
 use crate::gallery::Gallery;
 use crate::icons::Icon;
 use crate::media::{Arrived, Media};
+use crate::message_text::MessageText;
 use aspen_client_api::ScheduledMessageCreateRequestContent;
 use aspen_client_core::composer::drafts::{Draft, Drafts};
 use aspen_client_core::composer::picks::{PickedText, encode_picked, trim_picked};
 use aspen_client_core::composer::{LengthNote, message_length};
 use aspen_client_core::dms::dm_title_of;
-use aspen_client_core::i18n::{self, Direction, tr};
+use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Runtime as _;
 use aspen_client_core::notify_rules::is_dm;
 use aspen_client_core::preferences::EMOTICON_EMOJI;
@@ -133,6 +134,8 @@ pub struct Composer {
     held: held::Rows,
     mana: mana::Bar,
     keep_soon: Option<Task<()>>,
+    /// The size and spacing the reader chose for messages, which the box is drawn at.
+    text: MessageText,
     /// Who else is typing here; `None` in a thread not made yet.
     _typing: Option<Viewing>,
     _input_events: Subscription,
@@ -240,6 +243,7 @@ impl Composer {
             }
             composer.let_go_of_files(cx);
         });
+        let text = MessageText::of(&sync);
         let mut composer = Composer {
             this: cx.entity().downgrade(),
             sync,
@@ -270,6 +274,7 @@ impl Composer {
             held: held::Rows::default(),
             mana: mana::Bar::default(),
             keep_soon: None,
+            text,
             _typing: typing,
             _input_events: input_events,
             _caret: caret_watch,
@@ -283,6 +288,9 @@ impl Composer {
     /// Follows what the store changed: a refusal shown goes once the last of this place's held
     /// messages that failed is dealt with.
     pub fn changed(&mut self, topics: &[Topic], cx: &mut Context<Self>) {
+        if MessageText::changed(topics) {
+            self.text = MessageText::of(&self.sync);
+        }
         let place = self.held_place();
         if topics.contains(&place.topic()) {
             let failures = failures(&self.sync.store(), place);
@@ -733,14 +741,8 @@ impl Composer {
     /// The Send button: a paper plane, pointing the way the text runs, or while a time is held,
     /// Schedule, with a clock.
     fn send_button(&self, can_send: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let right_to_left = i18n::shown().direction == Direction::RightToLeft;
         let (icon, label) = match self.scheduled_for {
-            None => (
-                Glyph::new(Icon::PaperPlaneRight).when(right_to_left, |plane| {
-                    plane.transform(Transformation::scale(size(-1., 1.)))
-                }),
-                tr::send(),
-            ),
+            None => (Icon::PaperPlaneRight.along_text(), tr::send()),
             Some(_) => (Glyph::new(Icon::Clock), tr::scheduled::schedule()),
         };
         Button::new("send")
@@ -943,32 +945,35 @@ impl Render for Composer {
                                     .test_support(),
                             )
                             .child(
-                                Textarea::new(&self.input)
-                                    .min_h(CONTROL)
-                                    .aria_label(placeholder.clone())
-                                    .on_paste(move |item, window, cx| {
-                                        paste
-                                            .update(cx, |composer, cx| {
-                                                composer.pasted(item, window, cx)
-                                            })
-                                            .unwrap_or(false)
-                                    }),
+                                self.text.field(
+                                    Textarea::new(&self.input)
+                                        .min_h(CONTROL)
+                                        .aria_label(placeholder.clone())
+                                        .on_paste(move |item, window, cx| {
+                                            paste
+                                                .update(cx, |composer, cx| {
+                                                    composer.pasted(item, window, cx)
+                                                })
+                                                .unwrap_or(false)
+                                        }),
+                                ),
                             )
                             .when(empty, |field| {
                                 // The box's own placeholder would run past its end where it is too
                                 // long for one line; this one is cut short with an ellipsis.
                                 field.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .left(BOX_INSET)
-                                        .right(BOX_INSET)
-                                        .flex()
-                                        .items_center()
-                                        .text_sm()
-                                        .text_color(theme.muted_foreground)
-                                        .child(div().min_w_0().truncate().child(placeholder)),
+                                    self.text.field(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .bottom_0()
+                                            .left(BOX_INSET)
+                                            .right(BOX_INSET)
+                                            .flex()
+                                            .items_center()
+                                            .text_color(theme.muted_foreground)
+                                            .child(div().min_w_0().truncate().child(placeholder)),
+                                    ),
                                 )
                             }),
                     )

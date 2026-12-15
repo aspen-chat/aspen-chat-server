@@ -16,6 +16,7 @@ use utoipa::ToSchema;
 
 /// What a message is. Both poll kinds and echoes carry no `content`; the client renders the poll
 /// kinds from the poll record the message's `poll` field names, and an echo from its reply.
+#[crate::open]
 #[derive(
     Debug,
     Clone,
@@ -88,6 +89,10 @@ impl MessageKind {
             | MessageKind::Call
             | MessageKind::MissedCall
             | MessageKind::Command => false,
+            // A kind this build cannot read tells of nothing, as the TypeScript client's
+            // `messageKinds` allows it nothing.
+            #[cfg(feature = "unknown_values")]
+            MessageKind::Unrecognized => false,
         }
     }
 
@@ -105,6 +110,10 @@ impl MessageKind {
             MessageKind::Warning => "warning",
             MessageKind::MemberJoined => "member_joined",
             MessageKind::CommunityGrew => "community_grew",
+            // Only a client build reads one, and it stores nothing; PostgreSQL refuses the empty
+            // label, so storing one fails.
+            #[cfg(feature = "unknown_values")]
+            MessageKind::Unrecognized => "",
         }
     }
 }

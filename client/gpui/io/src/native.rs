@@ -59,11 +59,7 @@ impl Io {
             .map_err(|error| format!("could not start the I/O runtime: {error}"))?;
         #[cfg(target_os = "android")]
         android_verifier()?;
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .read_timeout(READ_TIMEOUT)
-            .build()
-            .map_err(|error| format!("could not make the HTTP client: {error}"))?;
+        let http = http_client(reqwest::Client::builder())?;
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
@@ -78,7 +74,7 @@ impl Io {
     }
 
     /// Runs `work` on the runtime; the future answers once it has, and dropping it stops the work.
-    fn run<T: Send + 'static>(
+    pub(crate) fn run<T: Send + 'static>(
         &self,
         work: impl Future<Output = T> + Send + 'static,
     ) -> impl Future<Output = Option<T>> + 'static {
@@ -143,7 +139,7 @@ impl Io {
     }
 }
 
-struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+pub(crate) struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
 
 impl<T> Drop for AbortOnDrop<T> {
     fn drop(&mut self) {
@@ -153,44 +149,15 @@ impl<T> Drop for AbortOnDrop<T> {
 
 impl Transport for Io {
     fn send(&self, request: Request) -> LocalBoxFuture<'static, Result<Response, Unanswered>> {
-        let http = self.http.clone();
-        let sending = self.run(async move {
-            let method = reqwest::Method::from_bytes(request.method.as_str().as_bytes())
-                .expect("an HTTP method's name is a method");
-            let mut builder = http.request(method, &request.url);
-            for (name, value) in request.headers {
-                builder = builder.header(name, value);
-            }
-            if let Some(body) = request.body {
-                builder = builder.body(body);
-            }
-            let unanswered = |error: reqwest::Error| Unanswered {
-                cause: error.to_string(),
-            };
-            let mut response = builder.send().await.map_err(unanswered)?;
-            let status = response.status().as_u16();
-            let headers = response
-                .headers()
-                .iter()
-                .filter_map(|(name, value)| {
-                    Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
-                })
-                .collect();
-            let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(unanswered)? {
-                if body.len() + chunk.len() > MAX_ANSWER_BYTES {
-                    return Err(Unanswered {
-                        cause: format!("the answer is longer than {MAX_ANSWER_BYTES} bytes"),
-                    });
-                }
-                body.extend_from_slice(&chunk);
-            }
-            Ok(Response {
-                status,
-                headers,
-                body,
-            })
-        });
+        let method = reqwest::Method::from_bytes(request.method.as_str().as_bytes())
+            .expect("an HTTP method's name is a method");
+        let sending = self.run(exchange(
+            self.http.clone(),
+            method,
+            request.url,
+            request.headers,
+            request.body,
+        ));
         async move {
             sending.await.unwrap_or_else(|| {
                 Err(Unanswered {
@@ -255,6 +222,58 @@ impl Transport for Io {
     }
 }
 
+/// `builder` with the timeouts every request of the app's has, built.
+pub(crate) fn http_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, String> {
+    builder
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
+        .build()
+        .map_err(|error| format!("could not make the HTTP client: {error}"))
+}
+
+/// Sends one request on `http` and reads its answer whole, failing past [`MAX_ANSWER_BYTES`].
+pub(crate) async fn exchange(
+    http: reqwest::Client,
+    method: reqwest::Method,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: Option<Vec<u8>>,
+) -> Result<Response, Unanswered> {
+    let mut builder = http.request(method, &url);
+    for (name, value) in headers {
+        builder = builder.header(name, value);
+    }
+    if let Some(body) = body {
+        builder = builder.body(body);
+    }
+    let unanswered = |error: reqwest::Error| Unanswered {
+        cause: error.to_string(),
+    };
+    let mut response = builder.send().await.map_err(unanswered)?;
+    let status = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+        })
+        .collect();
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(unanswered)? {
+        if body.len() + chunk.len() > MAX_ANSWER_BYTES {
+            return Err(Unanswered {
+                cause: format!("the answer is longer than {MAX_ANSWER_BYTES} bytes"),
+            });
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Response {
+        status,
+        headers,
+        body,
+    })
+}
+
 /// A file's bytes as pieces to send, read from disk as they are asked for.
 fn file_chunks(
     body: FileBody,
@@ -291,6 +310,27 @@ fn file_chunks(
             },
         )
         .boxed(),
+    }
+}
+
+impl Io {
+    /// Writes `bytes`, a file this app made, to `path`.
+    pub fn save_bytes(
+        &self,
+        path: std::path::PathBuf,
+        bytes: Vec<u8>,
+    ) -> LocalBoxFuture<'static, Result<(), crate::SaveFailure>> {
+        let unwritten = |error: std::io::Error| crate::SaveFailure::Unwritten(error.to_string());
+        let saving =
+            self.run(async move { tokio::fs::write(&path, bytes).await.map_err(unwritten) });
+        async move {
+            saving.await.unwrap_or_else(|| {
+                Err(unwritten(std::io::Error::from(
+                    std::io::ErrorKind::Interrupted,
+                )))
+            })
+        }
+        .boxed_local()
     }
 }
 
@@ -425,18 +465,32 @@ impl Outgoing for Socket {
     }
 }
 
-impl Connector for Io {
-    fn connect(&self, url: String) -> LocalBoxFuture<'static, Result<Connected, String>> {
+/// A WebSocket the runtime runs: what to send on it, what arrived, and the task running it,
+/// which ends the connection when dropped. `arrived` adds to `incoming` as the socket does.
+pub(crate) struct OpenSocket {
+    pub frames: mpsc::UnboundedSender<Message>,
+    pub incoming: mpsc::UnboundedReceiver<Incoming>,
+    pub arrived: mpsc::UnboundedSender<Incoming>,
+    pub task: AbortOnDrop<()>,
+}
+
+impl Io {
+    /// Opens the WebSocket `request` asks for, answering once it is open.
+    pub(crate) fn open_socket(
+        &self,
+        request: tokio_tungstenite::tungstenite::handshake::client::Request,
+    ) -> impl Future<Output = Result<OpenSocket, String>> + Send + 'static {
         let (arrived, incoming) = mpsc::unbounded::<Incoming>();
         let (frames, mut outgoing) = mpsc::unbounded::<Message>();
         let (opened, opening) = oneshot::channel::<Result<(), String>>();
         let tls = Arc::clone(&self.tls);
+        let arrived_here = arrived.clone();
         let task = self.runtime.spawn(async move {
             let config = WebSocketConfig::default()
                 .max_message_size(Some(MAX_FRAME_BYTES))
                 .max_frame_size(Some(MAX_FRAME_BYTES));
             let connected = tokio_tungstenite::connect_async_tls_with_config(
-                url,
+                request,
                 Some(config),
                 true,
                 Some(tokio_tungstenite::Connector::Rustls(tls)),
@@ -474,7 +528,8 @@ impl Connector for Io {
                                 (u16::from(frame.code), frame.reason.to_string())
                             });
                         }
-                        // Pings are answered by tungstenite; the stream sends no binary frames.
+                        // Pings are answered by tungstenite; neither the event stream nor a
+                        // voice server sends binary frames.
                         Some(Ok(_)) => {}
                         Some(Err(error)) => break (1006, error.to_string()),
                         None => break (1006, String::new()),
@@ -489,16 +544,41 @@ impl Connector for Io {
         let task = AbortOnDrop(task);
         async move {
             match opening.await {
-                Ok(Ok(())) => Ok(Connected {
-                    outgoing: std::rc::Rc::new(Socket {
-                        frames,
-                        _task: task,
-                    }),
-                    incoming: incoming.boxed_local(),
+                Ok(Ok(())) => Ok(OpenSocket {
+                    frames,
+                    incoming,
+                    arrived: arrived_here,
+                    task,
                 }),
                 Ok(Err(reason)) => Err(reason),
                 Err(_) => Err("the connection's task ended".into()),
             }
+        }
+    }
+}
+
+impl Connector for Io {
+    fn connect(&self, url: String) -> LocalBoxFuture<'static, Result<Connected, String>> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let request = match url.into_client_request() {
+            Ok(request) => request,
+            Err(error) => return futures::future::ready(Err(error.to_string())).boxed_local(),
+        };
+        let opening = self.open_socket(request);
+        async move {
+            let OpenSocket {
+                frames,
+                incoming,
+                arrived: _,
+                task,
+            } = opening.await?;
+            Ok(Connected {
+                outgoing: std::rc::Rc::new(Socket {
+                    frames,
+                    _task: task,
+                }),
+                incoming: incoming.boxed_local(),
+            })
         }
         .boxed_local()
     }

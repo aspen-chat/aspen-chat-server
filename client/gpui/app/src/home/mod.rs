@@ -6,6 +6,7 @@
 
 mod channels;
 mod dms;
+mod going;
 mod header;
 mod marks;
 mod pane;
@@ -15,8 +16,12 @@ mod user_bar;
 
 use crate::conversation::{Conversation, OpenThread};
 use crate::failure::failure_text;
+use crate::joining::invite::InviteScreen;
+use crate::joining::{JoinForm, bootstrapped, empty_home};
 use crate::manage::add::Opened;
 use crate::media::{Arrived, Media};
+use crate::navigate::Navigate;
+use crate::plugin_channel::{PluginChannel, PluginChannelEvent, plugin_channel};
 use crate::theme::ActiveTokens as _;
 use crate::threads::{CloseThread, ThreadPanel};
 use aspen_client_core::channel_list::landing_channel;
@@ -25,6 +30,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{Client, Spawn, Storage};
 use aspen_client_core::notify_rules::is_dm;
 use aspen_client_core::preferences::{CHANNEL_LIST, LANGUAGE};
+use aspen_client_core::route::Destination;
 use aspen_client_core::store::{RecordStore, Topic};
 use aspen_client_core::sync::{PresenceWatch, Status, Sync, SyncListener};
 use aspen_client_io::Io;
@@ -34,6 +40,7 @@ use aspen_wire::{ChannelId, CommunityId, MessageId};
 use channels::ListState;
 use futures::StreamExt;
 use futures::channel::mpsc;
+use going::Absent;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
@@ -79,10 +86,27 @@ pub struct Home {
     /// it.
     channel: Option<ChannelId>,
     conversation: Option<Entity<Conversation>>,
+    /// The plugin's view of the open channel, when it is of a plugin's kind, and the subscription
+    /// to what its page asks.
+    plugin: Option<(Entity<PluginChannel>, Subscription)>,
     /// The thread open beside the conversation, and what it and the conversation ask.
     thread: Option<Entity<ThreadPanel>>,
     _conversation_events: Option<Subscription>,
     _thread_events: Option<Subscription>,
+    /// Opens a link to the app where it leads ([`Home::go`]).
+    navigate: Navigate,
+    /// Where a link leads while what it names is read.
+    going: Option<Destination>,
+    /// Reading the channel `going` names, which the store lacks.
+    reading: Option<(ChannelId, Task<()>)>,
+    /// What a link led to that is not there, said in place of a channel.
+    missing: Option<Absent>,
+    /// The invite screen a link opened, shown in place of a channel.
+    invite: Option<Entity<InviteScreen>>,
+    /// The join form the home shows while the caller belongs to no community.
+    join: Option<Entity<JoinForm>>,
+    /// The message the channel being opened opens around.
+    linked: Option<MessageId>,
     /// Keeps the open channel's online count current.
     presence: Option<PresenceWatch>,
     rail: RailState,
@@ -100,6 +124,11 @@ pub struct Home {
     _arrivals: Subscription,
     /// Tells the sync when the window gains and loses focus ([`crate::activity`]).
     _focus: Subscription,
+    /// The account's call, and the redraw each of its changes asks for.
+    #[cfg(calls)]
+    calls: Entity<crate::calls::live::Calls>,
+    #[cfg(calls)]
+    _calls_changed: Subscription,
     /// Whether the account's language has been shown since its preferences were first read;
     /// until then each change is checked for their arrival, which announces no key when the
     /// account has never chosen.
@@ -148,9 +177,17 @@ impl Home {
         Media::install(&io, cx);
         let arrivals = Media::global(cx).arrivals().clone();
         let arrivals = cx.subscribe(&arrivals, |_, _, _: &Arrived, cx| cx.notify());
+        #[cfg(calls)]
+        let calls = cx.new(|_| crate::calls::live::Calls::new(sync.clone(), io.clone()));
+        #[cfg(calls)]
+        let calls_changed = cx.observe(&calls, |_, _, cx| cx.notify());
         let home = cx.entity().downgrade();
         let opened: Opened = Rc::new(move |channel, window, cx| {
             let _ = home.update(cx, |home, cx| home.open(Some(channel), window, cx));
+        });
+        let home = cx.entity().downgrade();
+        let navigate: Navigate = Rc::new(move |destination, window, cx| {
+            let _ = home.update(cx, |home, cx| home.go(destination, window, cx));
         });
         Home {
             sync,
@@ -160,9 +197,17 @@ impl Home {
             dms: false,
             channel: None,
             conversation: None,
+            plugin: None,
             thread: None,
             _conversation_events: None,
             _thread_events: None,
+            navigate,
+            going: None,
+            reading: None,
+            missing: None,
+            invite: None,
+            join: None,
+            linked: None,
             presence: None,
             rail: RailState::default(),
             dms_focus: cx.focus_handle(),
@@ -173,6 +218,10 @@ impl Home {
             _notes: notes,
             _arrivals: arrivals,
             _focus: focus,
+            #[cfg(calls)]
+            calls,
+            #[cfg(calls)]
+            _calls_changed: calls_changed,
             language_followed: false,
         }
     }
@@ -185,6 +234,7 @@ impl Home {
                 Note::Status => {}
             }
         }
+        self.arrive(window, cx);
         if !self.language_followed || topics.contains(&Topic::Preference(LANGUAGE.key.to_string()))
         {
             self.language_followed = crate::language::follow_account(&self.sync, cx);
@@ -196,13 +246,24 @@ impl Home {
         if let Some(thread) = &self.thread {
             thread.update(cx, |thread, cx| thread.changed(&topics, window, cx));
         }
+        if let Some((plugin, _)) = &self.plugin {
+            plugin.update(cx, |plugin, cx| plugin.changed(&topics, cx));
+        }
+        // A volume, a device chosen, a mute for this user, or a block may have changed.
+        #[cfg(calls)]
+        self.calls
+            .update(cx, |calls, cx| calls.preferences_changed(cx));
         cx.notify();
     }
 
     /// Keeps what is shown among what the caller holds: the first community when the one shown
     /// is gone or none was chosen, and where it lands when the open channel is gone from it. Among
     /// the DMs, a DM gone (a group left) leaves none open.
+    /// Where a link led stays while it is read, or while it says it is not there.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.going.is_some() || self.missing.is_some() || self.invite.is_some() {
+            return;
+        }
         let (community, channel) = {
             let store = self.sync.store();
             let community = self
@@ -232,7 +293,11 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.community == Some(community) && !self.dms {
+        if self.community == Some(community)
+            && !self.dms
+            && self.missing.is_none()
+            && self.invite.is_none()
+        {
             return;
         }
         self.dms = false;
@@ -242,10 +307,15 @@ impl Home {
         cx.notify();
     }
 
-    /// Opens `channel`: its header, and beneath it a text channel's or a DM's conversation. A
-    /// voice or a plugin's channel shows its header alone, as this client has neither calls nor
-    /// plugins' views.
+    /// Opens `channel`: its header, and beneath it a text channel's or a DM's conversation, a
+    /// plugin's view of a channel of its kind, or a voice channel's screen (drawn as the window
+    /// renders).
     fn open(&mut self, channel: Option<ChannelId>, window: &mut Window, cx: &mut Context<Self>) {
+        self.going = None;
+        self.reading = None;
+        if self.missing.take().is_some() | self.invite.take().is_some() {
+            cx.notify();
+        }
         if self.channel == channel {
             return;
         }
@@ -261,7 +331,8 @@ impl Home {
         self.conversation = text.map(|channel| {
             let sync = self.sync.clone();
             let (io, drafts) = (self.io.clone(), self.drafts.clone());
-            cx.new(|cx| Conversation::new(sync, io, drafts, channel, window, cx))
+            let (navigate, linked) = (self.navigate.clone(), self.linked);
+            cx.new(|cx| Conversation::new(sync, io, drafts, navigate, channel, linked, window, cx))
         });
         self._conversation_events = self.conversation.as_ref().map(|conversation| {
             cx.subscribe_in(
@@ -270,9 +341,78 @@ impl Home {
                 |home, _, OpenThread(starter), window, cx| home.open_thread(*starter, window, cx),
             )
         });
+        let plugin = channel.filter(|channel| {
+            self.sync
+                .store()
+                .channel(*channel)
+                .is_some_and(|held| held.ty == ChannelType::Plugin)
+        });
+        self.plugin = plugin.map(|channel| {
+            let view = plugin_channel(self.sync.clone(), channel, cx);
+            let asked = cx.subscribe_in(&view, window, |home, _, event, window, cx| match event {
+                PluginChannelEvent::Open {
+                    channel,
+                    community,
+                    message,
+                } => home.go(
+                    Destination::Channel {
+                        community: *community,
+                        channel: *channel,
+                        message: *message,
+                        thread: None,
+                    },
+                    window,
+                    cx,
+                ),
+            });
+            (view, asked)
+        });
         self.close_thread(cx);
         self.presence = channel.map(|channel| self.sync.watch_channel_presence(channel));
+        #[cfg(calls)]
+        {
+            let stage = self.voice_channel();
+            self.calls
+                .update(cx, |calls, cx| calls.show_stage(stage, cx));
+        }
         cx.notify();
+    }
+
+    /// The open channel, when it is a voice channel.
+    fn voice_channel(&self) -> Option<ChannelId> {
+        self.channel.filter(|channel| {
+            self.sync
+                .store()
+                .channel(*channel)
+                .is_some_and(|held| held.ty == ChannelType::Voice)
+        })
+    }
+
+    /// Opens `channel` where it is: among its community's channels, or among the DMs, as the
+    /// call bar's place does.
+    #[cfg(calls)]
+    fn open_channel(&mut self, channel: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
+        let community = self
+            .sync
+            .store()
+            .channel(channel)
+            .and_then(|held| held.community);
+        self.dms = community.is_none();
+        if community.is_some() {
+            self.community = community;
+        }
+        self.open(Some(channel), window, cx);
+        cx.notify();
+    }
+
+    /// Opens a channel pressed in the list; a voice channel's call is joined too, unless the
+    /// caller is in it or joining it already.
+    fn press_channel(&mut self, channel: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(Some(channel), window, cx);
+        #[cfg(calls)]
+        if self.voice_channel() == Some(channel) {
+            self.calls.update(cx, |calls, cx| calls.join(channel, cx));
+        }
     }
 
     /// Shows the caller's DM `dm` among their DMs, as a profile card's Message does.
@@ -285,7 +425,7 @@ impl Home {
     /// Shows `channel`'s community and opens `channel` in it, as choosing the channel in the
     /// channel list does; `false` when it is not a channel of a community the caller holds.
     #[cfg(feature = "automation")]
-    pub(crate) fn open_channel(
+    pub(crate) fn open_community_channel(
         &mut self,
         channel: ChannelId,
         window: &mut Window,
@@ -322,11 +462,13 @@ impl Home {
             return;
         }
         let (sync, io, drafts) = (self.sync.clone(), self.io.clone(), self.drafts.clone());
+        let navigate = self.navigate.clone();
         let thread = cx.new(|cx| {
             ThreadPanel::new(
                 sync,
                 io,
                 drafts,
+                navigate,
                 &conversation,
                 channel,
                 starter,
@@ -384,6 +526,24 @@ impl Home {
                 })
                 .into_any_element(),
         )
+    }
+}
+
+impl Home {
+    /// Whether the caller, their first read answered, belongs to no community.
+    fn belongs_nowhere(&self) -> bool {
+        bootstrapped(&self.sync) && self.sync.store().communities().is_empty()
+    }
+
+    /// The empty home's join form, made the first time it shows and kept while it does.
+    fn join_form(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<JoinForm> {
+        if let Some(join) = &self.join {
+            return join.clone();
+        }
+        let (sync, navigate) = (self.sync.clone(), self.navigate.clone());
+        let join = cx.new(|cx| JoinForm::new(sync, navigate, false, window, cx));
+        self.join = Some(join.clone());
+        join
     }
 }
 
@@ -454,11 +614,44 @@ impl Render for Home {
             Some(channel) if self.dms => self.dm_header(channel, window, cx),
             _ => self.channel_header(window, cx),
         };
-        let main = match &self.conversation {
-            Some(conversation) => conversation.clone().into_any_element(),
-            None if self.dms => self.dms_index(cx),
-            None => div().flex_1().into_any_element(),
+        if !self.belongs_nowhere() {
+            self.join = None;
+        }
+        let main = match (&self.conversation, &self.missing, &self.invite) {
+            (_, _, Some(invite)) => invite.clone().into_any_element(),
+            (_, Some(absent), None) => self.missing_screen(&absent.clone(), cx),
+            (Some(conversation), None, None) => conversation.clone().into_any_element(),
+            (None, None, None) if self.dms => self.dms_index(cx),
+            (None, None, None) if self.belongs_nowhere() => {
+                let join = self.join_form(window, cx);
+                empty_home(&self.sync, &self.navigate, &join, cx)
+            }
+            (None, None, None) => match (&self.plugin, self.voice_channel()) {
+                (Some((plugin, _)), _) => plugin.clone().into_any_element(),
+                (None, Some(channel)) => crate::calls::screen::screen(
+                    &self.sync,
+                    channel,
+                    #[cfg(calls)]
+                    &self.calls,
+                    cx,
+                ),
+                (None, None) => div().flex_1().into_any_element(),
+            },
         };
+        #[cfg(calls)]
+        let call_bar = {
+            let home = cx.entity().downgrade();
+            crate::calls::bar::bar(
+                &self.calls,
+                &self.sync,
+                std::rc::Rc::new(move |channel, window, cx| {
+                    let _ = home.update(cx, |home, cx| home.open_channel(channel, window, cx));
+                }),
+                cx,
+            )
+        };
+        #[cfg(not(calls))]
+        let call_bar: Option<AnyElement> = None;
         let width = self.pane.width(&self.sync);
         let edge = self.pane.edge(
             tr::layout::channel_list(),
@@ -493,6 +686,7 @@ impl Render for Home {
                     .border_color(tokens.line)
                     .child(sidebar_header)
                     .child(channel_list)
+                    .children(call_bar)
                     .child(footer)
                     .child(edge),
             )

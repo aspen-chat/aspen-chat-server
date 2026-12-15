@@ -3,6 +3,11 @@
 //! (`snapshots/server_event.json`). A change to the macro, or to an entity, shows here as a diff
 //! to review; `ASPEN_UPDATE_SNAPSHOTS=1 cargo test -p aspen_wire --test schema_snapshots` writes
 //! the files afresh once the change is meant.
+//!
+//! They are the schemas the server writes, so a client build (`unknown_values`), whose open enums
+//! also read `Unrecognized`, does not check them.
+
+#![cfg(not(feature = "unknown_values"))]
 
 use aspen_wire::message_enum::{schemas, server_event::ServerEvent};
 use std::collections::BTreeMap;

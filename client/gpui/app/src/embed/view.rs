@@ -573,6 +573,7 @@ impl Render for BrowserView {
                 let painted = cx.entity();
                 div()
                     .id("browser-view")
+                    .test_support()
                     .size_full()
                     .track_focus(&self.focus)
                     .role(Role::Iframe)

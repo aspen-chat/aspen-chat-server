@@ -46,12 +46,18 @@ pub fn from_menu(
 }
 
 /// An alert under a form, saying why its last try failed.
-pub(crate) fn failed(id: &'static str, error: Option<String>, cx: &App) -> Option<AnyElement> {
+pub(crate) fn failed(
+    id: impl Into<ElementId>,
+    error: Option<String>,
+    cx: &App,
+) -> Option<AnyElement> {
     let theme = cx.theme();
     error.map(|error| {
         div()
             .id(id)
+            .test_support()
             .role(Role::Alert)
+            .aria_label(error.clone())
             .text_sm()
             .text_color(theme.danger)
             .child(error)
@@ -192,7 +198,8 @@ pub struct Confirm {
     sync: Sync,
     hint: SharedString,
     button: SharedString,
-    busy: SharedString,
+    /// The button's label while its work runs; `None` keeps its own, as `ConfirmModal` does.
+    busy: Option<SharedString>,
     work: Send<()>,
     pending: bool,
     error: Option<String>,
@@ -203,7 +210,7 @@ impl Confirm {
         sync: Sync,
         hint: SharedString,
         button: SharedString,
-        busy: SharedString,
+        busy: Option<SharedString>,
         work: Send<()>,
     ) -> Self {
         Confirm {
@@ -251,10 +258,9 @@ impl Render for Confirm {
                     Button::new("confirm")
                         .danger()
                         .disabled(self.pending)
-                        .label(if self.pending {
-                            self.busy.clone()
-                        } else {
-                            self.button.clone()
+                        .label(match (&self.busy, self.pending) {
+                            (Some(busy), true) => busy.clone(),
+                            (Some(_), false) | (None, _) => self.button.clone(),
                         })
                         .on_click(
                             cx.listener(|confirm, _, window, cx| confirm.confirm(window, cx)),
@@ -289,17 +295,19 @@ pub fn open_name_form(
     open(title, form, window, cx);
 }
 
-/// Opens a dialog that asks before `work`.
+/// Opens a dialog that asks before `work`, which its button, labelled `button`, does; `busy`
+/// labels the button while the work runs, `None` keeping `button`.
+#[allow(clippy::too_many_arguments)]
 pub fn open_confirm(
     sync: &Sync,
     title: SharedString,
     hint: SharedString,
     button: SharedString,
+    busy: Option<SharedString>,
     work: Send<()>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let busy: SharedString = aspen_client_core::i18n::tr::deleting().into();
     let confirm = cx.new(|_| Confirm::new(sync.clone(), hint, button, busy, work));
     open(title, confirm, window, cx);
 }

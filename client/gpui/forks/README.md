@@ -24,28 +24,49 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     and every other event is named in the match rather than by a wildcard. 0.3.0 drops a click when
     a key is pressed, or repeats, while the button is down.
 
-  And one of Aspen's own: `Window::set_base_text_style`, a text style every element's style is
-  refined over, which reaches what a view's own style cannot, such as the overlays gpui-kit draws
-  beside the view. The client sets its font fallback with it.
+  And Aspen's own:
+  - `Window::set_base_text_style`, a text style every element's style is refined over, which reaches
+    what a view's own style cannot, such as the overlays gpui-kit draws beside the view. The client
+    sets its font fallback with it.
+  - `Window::with_text_scale` and `TextScale`, which scale the text drawn within part of a window:
+    each font size in rems by a factor, and its line height by that and a further one, leaving sizes
+    in pixels, spacing, and pictures as they are. The message list draws messages at the reader's
+    message text size and spacing with it.
+  - In `elements/list.rs`, what the message list needs to hold the view still.
+    `ListState::scroll_to_center_item` holds an item in the middle of the view through every layout,
+    whatever changes around or inside it, until a scroll lets it go (a message jumped to).
+    `ListState::shrinking_keeps_bottom_edge` makes a list scrolled anywhere but its end keep its
+    bottom edge as it loses height (to a growing draft), even in the frame its items are remeasured,
+    when the move waits until the top item is measured. `ListState::laid_out_scroll_top` says where
+    the last layout put the top of the view, which `logical_scroll_top` does not say of a list
+    aligned to its bottom and pinned to its end (it answers the item count), and `bounds_for_item`,
+    `item_is_above_viewport`, and `item_is_below_viewport` answer from it, `bounds_for_item` for
+    items above the view too once measured. `ListState::hold_end` turns a list pinned to its end
+    into one held at the item at the top of the view, so items spliced in after the end come below
+    the view (a page read below a window short of the latest). `ListState::scroll_to_reveal_item`
+    reveals from where the view was laid out, so a list pinned to its end does not jump, and
+    revealing the last item of a list aligned to its bottom pins it to its end, as scrolling there
+    does (the End key). Upstream has none of these.
 
   Its manifest is the published one with a `[workspace]` table added and the `[[example]]` targets,
   whose sources are not imported, removed, each marked.
 
-- **Upstream's own fix:** both are on GPUI's `main`, unreleased. Drop this fork when the client
-  moves to a GPUI release that has them and no other change here is left; `gpui_renderer_wgpu` and
-  `gpui_platform_android` move with it.
+- **Upstream's own fix:** both of upstream's are on GPUI's `main`, unreleased; Aspen's own are not
+  upstream. Drop this fork when the client moves to a GPUI release that has them and no other change
+  here is left; `gpui_renderer_wgpu` and `gpui_platform_android` move with it.
 
 ### Running its tests
 
-Upstream's unit tests (`src/`), these two among them, read fonts and test helpers from elsewhere in
-the GPUI repository and do not compile here. Run them with the fork's sources laid over a checkout
-of GPUI at `v0.3.0`:
+Upstream's unit tests (`src/`), these among them, read fonts and test helpers from elsewhere in the
+GPUI repository and do not compile here. Run them with the fork's sources laid over a checkout of
+GPUI at `v0.3.0`:
 
 ```sh
 cp client/gpui/forks/gpui/src/window.rs <gpui>/crates/gpui/src/
-cp client/gpui/forks/gpui/src/elements/div.rs <gpui>/crates/gpui/src/elements/
+cp client/gpui/forks/gpui/src/elements/div.rs client/gpui/forks/gpui/src/elements/list.rs \
+  <gpui>/crates/gpui/src/elements/
 (cd <gpui> && cargo test -p gpui --features test-support --lib -- \
-  test_external_file_drop_after_key_down key_down_does_not_cancel_mouse_click)
+  test_external_file_drop_after_key_down key_down_does_not_cancel_mouse_click test_aspen_)
 ```
 
 ## `gpui_renderer_wgpu`
@@ -173,6 +194,9 @@ ln -s "$PWD/client/gpui/fonts" <gpui>/fonts
     the back key from the native input queue, which an app targeting Android 16 is never sent, so
     back always finished the activity. An app sets `android:enableOnBackInvokedCallback="true"` so
     that Android 13 to 15 send back the same way; the native queue's back key counts only before 13.
+  - `open_url` (`src/browse.rs`) starts an `ACTION_VIEW` intent for the URL, so a link opens in the
+    browser, or a `mailto:` address in the mail app; upstream logs that a Kotlin shell would have
+    to.
   - Its windows give GPUI's accessibility tree to Android (`src/a11y.rs`) through
     `accesskit_android`'s `InjectingAdapter` on the activity's surface view; upstream keeps the
     platform traits' defaults, which give it to nothing.

@@ -12,6 +12,7 @@ members = [
     "browser",
     "browser_protocol",
     "embed_shell",
+    "webrtc",
 ]
 # Each fork is a workspace of its own (`forks/README.md`); the one a member names by path, rather
 # than patches in, would otherwise be taken for a member.
@@ -23,6 +24,12 @@ license = "MPL-2.0"
 publish = false
 
 [workspace.dependencies]
+# What the server and its clients exchange, reading a value of an open enum that a newer
+# deployment added as `Unknown` (`unknown_values`), so this client keeps working against one.
+aspen_wire = { path = "../../server/wire", features = ["unknown_values"] }
+# The call engine the phones run too, whose platform interface the desktop implements
+# (`aspen_client_io::call`, `aspen_client_webrtc`).
+voice_client = { path = "../../voice_client" }
 # GPUI Kit (Apache-2.0): GPUI 0.3.0, which it pins, and its controls. Its threaded web build stays
 # off: the web build is single-threaded, so it can embed cross-origin frames without COOP and COEP.
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
