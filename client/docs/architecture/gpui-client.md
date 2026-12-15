@@ -802,10 +802,15 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   - the call screen in place of the conversation while a voice channel is open (`calls::screen`),
     and above a DM's messages, no taller than 55% of the pane, while a call is under way there or
     the user is in it (`calls::screen::dm_call`): Join (for someone with Join voice in it) or Leave
-    Call, the shared screens (one large, the rest as thumbnails that focus it), and a tile for each
-    participant, their camera in place of their picture while it shows, those with a camera tiled
-    first, marked blocked or muted for the reader, then a darkened tile for each person a DM's call
-    still rings. The screens and cameras of someone silenced are neither watched nor drawn, and the
+    Call, the shared screens (one large, 16:9 and no taller than 60% of the window, the rest as
+    thumbnails that focus it), and a tile for each participant, marked blocked or muted for the
+    reader, then a darkened tile for each person a DM's call still rings. A participant whose
+    camera shows has a 16:9 tile of its own, tiled first, the picture cropped to fill it and their
+    name and marks over its foot; the rest have a tile of their avatar. The large screen and each
+    camera tile have a button, and a camera tile a double click, that makes the picture full screen
+    (`calls::full_screen`): drawn letterboxed over the whole window, which is made full screen too
+    unless it already was, and left by Escape, F, the button in its corner, or the picture's ceasing
+    to show. The screens and cameras of someone silenced are neither watched nor drawn, and the
     sound of their share is not played.
 
   A DM's header offers Start a call, or Join the call while one is under way, to someone with Join

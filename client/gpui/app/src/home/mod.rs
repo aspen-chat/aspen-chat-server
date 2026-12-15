@@ -129,6 +129,8 @@ pub struct Home {
     calls: Entity<crate::calls::live::Calls>,
     #[cfg(calls)]
     _calls_changed: Subscription,
+    #[cfg(calls)]
+    full_screen: crate::calls::full_screen::FullScreen,
     /// Whether the account's language has been shown since its preferences were first read;
     /// until then each change is checked for their arrival, which announces no key when the
     /// account has never chosen.
@@ -185,6 +187,7 @@ impl Home {
         #[cfg(calls)]
         let calls_changed = cx.observe_in(&calls, window, |home, calls, window, cx| {
             crate::calls::ended::show(&calls, window, cx);
+            home.full_screen.follow(&calls, window, cx);
             // The dial tone plays only while connected.
             home.follow_rings(window, cx);
             cx.notify();
@@ -230,6 +233,8 @@ impl Home {
             calls,
             #[cfg(calls)]
             _calls_changed: calls_changed,
+            #[cfg(calls)]
+            full_screen: Default::default(),
             language_followed: false,
             rings: crate::calls::rings::Rings::default(),
         }
@@ -685,6 +690,7 @@ impl Render for Home {
                         channel,
                         #[cfg(calls)]
                         &self.calls,
+                        window,
                         cx,
                     )
                 });
@@ -710,6 +716,7 @@ impl Render for Home {
                     channel,
                     #[cfg(calls)]
                     &self.calls,
+                    window,
                     cx,
                 ),
                 (None, None) => div().flex_1().into_any_element(),
@@ -729,6 +736,18 @@ impl Render for Home {
         };
         #[cfg(not(calls))]
         let call_bar: Option<AnyElement> = None;
+        #[cfg(calls)]
+        let full_screen = {
+            let community = self
+                .calls
+                .read(cx)
+                .channel()
+                .and_then(|channel| self.sync.store().channel(channel)?.community);
+            self.full_screen
+                .render(&self.calls, &self.sync, community, cx)
+        };
+        #[cfg(not(calls))]
+        let full_screen: Option<AnyElement> = None;
         let width = self.pane.width(&self.sync);
         let edge = self.pane.edge(
             tr::layout::channel_list(),
@@ -738,6 +757,7 @@ impl Render for Home {
             cx,
         );
         div()
+            .relative()
             .flex_row_dir(cx)
             .size_full()
             .on_drag_move(cx.listener(|home, event: &DragMoveEvent<EdgeDrag>, _, cx| {
@@ -777,5 +797,6 @@ impl Render for Home {
                     .child(main),
             )
             .children(self.thread.clone())
+            .children(full_screen)
     }
 }

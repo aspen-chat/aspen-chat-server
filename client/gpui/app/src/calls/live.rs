@@ -53,6 +53,14 @@ impl CallObserver for Forward {
     }
 }
 
+/// A picture of the call made full screen (`ScreenTile`'s `expandable`): someone's camera, or a
+/// shared screen, `None` for the user's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expanded {
+    Camera(UserId),
+    Screen(Option<UserId>),
+}
+
 /// Where this app's calls take their sound from and play it: the system's microphone and
 /// speakers unless set, or a tone measured instead of played, which the drivers set so a call
 /// they drive neither opens the machine's microphone nor plays aloud.
@@ -158,6 +166,8 @@ pub struct Calls {
     /// The serial of the latest share asked for.
     share_serial: u64,
     focused_screen: Option<Option<UserId>>,
+    /// The picture asked to be full screen ([`Calls::expanded`] says whether it still shows).
+    expanded: Option<Expanded>,
     /// Whether the dialog saying why the call ended has been shown for the end the engine
     /// holds (`ended::show`).
     end_shown: bool,
@@ -221,6 +231,7 @@ impl Calls {
             shares: None,
             share_serial: 0,
             focused_screen: None,
+            expanded: None,
             end_shown: false,
             looping: HashMap::new(),
             _snapshots: None,
@@ -752,6 +763,53 @@ impl Calls {
                     .map(|video| Some(UserId(video.user))),
             )
             .collect()
+    }
+
+    /// Makes `expanded` full screen, or none.
+    pub fn expand(&mut self, expanded: Option<Expanded>, cx: &mut Context<Self>) {
+        if self.expanded != expanded {
+            self.expanded = expanded;
+            cx.notify();
+        }
+    }
+
+    /// The picture asked to be full screen, whether or not it is still shown
+    /// (`full_screen::FullScreen::follow` forgets one that is not).
+    pub fn asked_expanded(&self) -> Option<Expanded> {
+        self.expanded
+    }
+
+    /// The picture made full screen, while it is still shown: a camera still sent, by someone
+    /// not silenced, or a screen among those shown.
+    pub fn expanded(&self) -> Option<Expanded> {
+        let expanded = self.expanded?;
+        let shown = self.video_shown()
+            && match expanded {
+                Expanded::Camera(user) => {
+                    let store = self.sync.store();
+                    if store.me().is_some_and(|me| me.id == user) {
+                        self.camera_on()
+                    } else {
+                        !store.silenced(user)
+                            && self.state.videos.iter().any(|video| {
+                                video.user == user.0 && video.source == MediaSource::Camera
+                            })
+                    }
+                }
+                Expanded::Screen(user) => self.screens_shown().contains(&user),
+            };
+        shown.then_some(expanded)
+    }
+
+    /// The newest picture of what is full screen, once one has arrived.
+    pub fn expanded_picture(&self) -> Option<Arc<RenderImage>> {
+        let me = self.sync.store().me().map(|me| me.id);
+        match self.expanded()? {
+            Expanded::Camera(user) if Some(user) == me => self.own_camera(),
+            Expanded::Camera(user) => self.picture(user.0, MediaSource::Camera),
+            Expanded::Screen(None) => self.own_screen(),
+            Expanded::Screen(Some(user)) => self.picture(user.0, MediaSource::Screen),
+        }
     }
 
     /// The shared screen shown large: the one the user focused while it is shown, else the
