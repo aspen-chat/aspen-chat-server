@@ -1,7 +1,7 @@
 //! Drives the personal pages headlessly against a running deployment: the activity feed's tabs,
 //! marking read from it, its filters, saved messages and their mark, a channel's pins, a
-//! thread's starter heading its replies, and message search, checking what the deployment holds
-//! after each change and saving a PNG of each state:
+//! thread's starter heading its replies, message search, and a person's menu, checking what the
+//! deployment holds after each change and saving a PNG of each state:
 //! `cargo run -p aspen_gpui --example personal -- http://127.0.0.1:19740 <directory>`.
 //! Registers two accounts who share a community, so the deployment must allow registration
 //! without an invite. A development build only, since the address is plain HTTP at this machine.
@@ -23,13 +23,13 @@ use aspen_client_core::net::Client;
 use aspen_client_io::Io;
 use aspen_wire::{MessageId, UserId};
 use futures::executor::block_on;
-use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
+use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{click, linger, press, save, sign_in, type_into};
+use support::drive::{Screen, click, linger, press, save, sign_in, type_into};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -215,6 +215,7 @@ fn main() {
     pins(&mut cx, window, &mine, &seeded, &directory);
     thread_head(&mut cx, window, &seeded, &directory);
     search(&mut cx, window, mention, &directory);
+    person_menu(&mut cx, window, &pal, &directory);
 }
 
 /// The activity feed: each tab, Mark all read, and the filters.
@@ -491,4 +492,63 @@ fn search(
                 .any(|element| within(element, &flashed))
     });
     save(cx, window, directory, "search-went");
+}
+
+/// Right-clicks `pal`'s name on their newest message shown, and waits for their menu.
+fn open_person_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pal: &str) {
+    let name = tr::profile::show(pal);
+    settle(cx, window, "their name in the messages", |window| {
+        !found(window, &name, |element| within(element, "messages")).is_empty()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let at = found(window, &name, |element| within(element, "messages"))
+            .last()
+            .expect("their name")
+            .bounds()
+            .center();
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Right, cx);
+        window.pointer_up(at, MouseButton::Right, cx);
+    })
+    .unwrap();
+    settle(cx, window, "their menu", |window| {
+        shows(window, &tr::user_menu::copy_username())
+    });
+}
+
+/// A person's menu, opened on their name in a message: what it offers someone else, Copy
+/// username, and Mention, which writes their tag in the channel's box.
+fn person_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pal: &str, directory: &Path) {
+    open_person_menu(cx, window, pal);
+    for offered in [
+        tr::user_menu::profile(),
+        tr::profile::message(),
+        tr::user_menu::mention(),
+        tr::blocking::block(),
+        tr::reports::report_profile(),
+    ] {
+        cx.update_window(window, |_, window, _| {
+            assert!(shows(window, &offered), "their menu offers no {offered}");
+        })
+        .unwrap();
+    }
+    save(cx, window, directory, "person-menu");
+    click_where(cx, window, &tr::user_menu::copy_username(), |_| true);
+    let copied = cx
+        .update(|cx| cx.read_from_clipboard())
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    assert!(copied.contains(pal), "Copy username copied {copied:?}");
+
+    open_person_menu(cx, window, pal);
+    click_where(cx, window, &tr::user_menu::mention(), |_| true);
+    let written = Screen {
+        label: tr::message_placeholder("general"),
+    }
+    .value(cx, window);
+    assert!(
+        written.ends_with(&format!("@{pal} ")),
+        "Mention wrote {written:?}"
+    );
+    save(cx, window, directory, "person-mention");
 }

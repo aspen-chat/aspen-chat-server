@@ -351,7 +351,7 @@ impl Composer {
 
     /// Whether the caller may post here: send messages, or in a thread, send in threads, and
     /// to start one, start threads too.
-    fn may_post(&self, store: &RecordStore) -> bool {
+    pub fn may_post(&self, store: &RecordStore) -> bool {
         let needs = match self.starts_thread_of {
             Some(_) => Permissions::SEND_IN_THREADS | Permissions::START_THREADS,
             None if self.in_thread(store) => Permissions::SEND_IN_THREADS,

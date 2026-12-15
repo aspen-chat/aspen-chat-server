@@ -248,6 +248,14 @@ impl ThreadPanel {
         self.starter
     }
 
+    /// The thread's conversation, once the starter names a thread.
+    pub fn conversation(&self) -> Option<&Entity<Conversation>> {
+        match &self.body {
+            Body::Thread { conversation, .. } => Some(conversation),
+            Body::New { .. } => None,
+        }
+    }
+
     /// Follows what the store changed: the thread made, or removed with the first reply that
     /// made it, and what its conversation or box shows.
     pub fn changed(&mut self, topics: &[Topic], window: &mut Window, cx: &mut Context<Self>) {

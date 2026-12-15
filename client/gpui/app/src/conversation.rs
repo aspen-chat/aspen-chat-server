@@ -245,6 +245,11 @@ impl Conversation {
         conversation
     }
 
+    /// The box beneath the messages, where a tag from a person's menu is written.
+    pub fn composer(&self) -> (ChannelId, &Entity<Composer>) {
+        (self.channel, &self.composer)
+    }
+
     /// Heads the list with `head`, the first row of one scrolling list with the replies
     /// (`ThreadPanel.tsx`).
     pub fn set_head(&mut self, head: Head, cx: &mut Context<Self>) {

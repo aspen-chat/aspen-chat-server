@@ -37,6 +37,7 @@ mod navigate;
 mod notices;
 mod people_picker;
 mod person_chip;
+mod person_menu;
 mod personal;
 mod pins;
 pub mod plugin_channel;

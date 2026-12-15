@@ -556,6 +556,37 @@ impl Home {
         cx.notify();
     }
 
+    /// Shows the caller's DM `dm` and joins its call: a person's menu's Call.
+    #[cfg(calls)]
+    pub(crate) fn call_dm(&mut self, dm: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_dm(dm, window, cx);
+        self.calls.update(cx, |calls, cx| calls.join(dm, cx));
+    }
+
+    /// The box shown writing into `channel`, the conversation's or the open thread's, where the
+    /// caller may post: where a person's menu's Mention writes their tag.
+    pub(crate) fn composer_in(
+        &self,
+        channel: ChannelId,
+        cx: &App,
+    ) -> Option<Entity<crate::composer::Composer>> {
+        let thread = self
+            .thread
+            .as_ref()
+            .and_then(|thread| thread.read(cx).conversation().cloned());
+        let composer = self
+            .conversation
+            .iter()
+            .chain(thread.as_ref())
+            .map(|conversation| conversation.read(cx).composer())
+            .find(|(shown, _)| *shown == channel)
+            .map(|(_, composer)| composer.clone())?;
+        composer
+            .read(cx)
+            .may_post(&self.sync.store())
+            .then_some(composer)
+    }
+
     /// Opens the thread `starter` starts, or the box that starts one, beside the conversation.
     fn open_thread(&mut self, starter: MessageId, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(conversation), Some(channel)) = (self.conversation.clone(), self.channel) else {

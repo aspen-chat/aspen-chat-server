@@ -3,10 +3,10 @@
 //! `cargo run -p aspen_gpui --example a11y -- http://127.0.0.1:19620 <directory>`.
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
 //! (signing in, the conversation, a message's menu, a dialog, Settings, a channel's pins,
-//! message search, the activity feed, and saved messages), audits each by the rules
-//! in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked to be
-//! the same in every palette, scheme, and contrast, so the rules hold in each; the colours are
-//! held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
+//! message search, a person's menu, the activity feed, and saved messages), audits each by the
+//! rules in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked
+//! to be the same in every palette, scheme, and contrast, so the rules hold in each; the colours
+//! are held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
 //! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
 //! `gi.repository.Atspi`.
@@ -25,7 +25,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::net::MemoryStorage;
 use aspen_client_io::{Io, Profile};
 use aspen_gpui::theme::{Choices, Contrast, ContrastChoice, Look, Palette, SchemeChoice};
-use gpui_kit::test::TestQueryExt;
+use gpui_kit::test::{TestEventExt, TestQueryExt};
 use gpui_kit::*;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -283,6 +283,34 @@ fn main() {
     });
     linger(&mut cx, window, Duration::from_millis(500));
     audit(&mut cx, &mut auditor, "search", json!({}));
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
+
+    // The other member's menu, opened on their name in the conversation.
+    settle(&mut cx, window, |window| {
+        !window
+            .find_all_by_label(&tr::profile::show(&other))
+            .is_empty()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let at = window
+            .find_all_by_label(&tr::profile::show(&other))
+            .last()
+            .expect("their name")
+            .bounds()
+            .center();
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Right, cx);
+        window.pointer_up(at, MouseButton::Right, cx);
+    })
+    .unwrap();
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::user_menu::copy_username())
+            .is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "person-menu", json!({}));
     press(&mut cx, window, "escape");
     linger(&mut cx, window, Duration::from_millis(300));
 

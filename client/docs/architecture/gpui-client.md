@@ -748,6 +748,23 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   caller's own card sets their nickname where Change nickname allows. Nothing of the system
   account's is offered. The card opens as a dialog in the window's middle, where the TypeScript
   client anchors a popover by the name.
+- **A person's menu** (`app::person_menu`, `UserMenuItems` in `UserMenu.tsx`) opens on a right
+  click, a long press, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and
+  `person_chip`, and after a call's own items on a participant, named Actions for them. It offers
+  what the card does, by the same `CardReach`, `member_moderation`, and `assignable_roles`, in three
+  groups parted by rules: Profile, Message, Call (on the builds with calls; it opens the DM and
+  joins its call), Mention, and Copy username; the reader's own Change nickname (which opens their
+  card, where the field is), Block (which asks first, as `blocking::confirm_block` does) or Unblock,
+  Report profile, and Report nickname; and the Roles submenu, Clear nickname, Remove from community
+  (which asks first), and Ban from community. Mention writes the person's tag into the box of the
+  channel the menu opened in, as a picked tag (`Composer::insert_tag`), where that box is shown
+  (`Home::composer_in`: the conversation's or the open thread's) and the reader may post and tag
+  members there. A member whose membership the reader does not hold is read as the menu opens, where
+  the reader could act on members, and the menu is built again (`PopupMenu::rebuild`) when it
+  arrives. Choosing a role closes the menu, where the TypeScript client's submenu stays open for
+  another. Ban from the deployment and Copy ID (the ID wizard's) are not offered yet.
+  `--example personal` opens a member's menu on their name, copies their username, and mentions
+  them; `--example a11y` audits it.
 - **The caller's profile** (`app::edit_profile`): the picture, display name, pronouns, status with
   its emoji, and bio, each cut to the deployment's `Limits`, saved as one merge patch
   (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a
@@ -914,21 +931,22 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   Pressing a voice channel opens it and joins its call, where Join voice lets the user; its menu
   (`calls::voice_channel_items`, ahead of the channel menu's own items) offers Join the call and
   Join muted, or Leave while its call is the one joined. A right click on a participant
-  (`calls::menu`) opens their profile; for someone else, their volume and Mute for me; and for a
-  reader with Manage calls in the community, Server mute (or Unmute, as the store's `voiceMute`
-  records say, read once if it holds none) and Remove from call, as the TypeScript client's
-  `ParticipantMenu` does. Community settings' Members list who is muted in calls to such a reader
-  (`calls::muted_list`), by the server's pages, each with Unmute. `--example call_moderation` drives
-  these against a deployment, with a member in the call whom the app's user blocks, server mutes,
-  unmutes from the list, and removes, and an owner who mutes and removes the app's user. The volume
-  (0 to 200%) and Mute for me are kept in the account's preferences under the TypeScript client's
-  keys (`voice.volume.{user}`, `voice.muted.{user}`, held together by
-  `spec/preference_vectors.json`); the gain the engine is given for each is that volume times
-  `audio.outputVolume`, or nothing for someone silenced (blocked here or on another deployment the
-  user uses), and the sound of their share likewise its own volume and mute
-  (`voice.streamVolume.{user}`, `voice.streamMuted.{user}`), told again whenever a preference or a
-  block changes. Drivers give the app a tone for a microphone through the `CallAudio` global, and
-  the pattern for a camera and a screen through `CallCamera` and `CallScreen`.
+  (`calls::menu`) opens, for someone else, their volume and Mute for me; for a reader with Manage
+  calls in the community, Server mute (or Unmute, as the store's `voiceMute` records say, read once
+  if it holds none) and Remove from call; and then, after a rule, the person's own menu
+  (`person_menu`, see Profiles), on everyone's, as the TypeScript client's `ParticipantMenu` does.
+  Community settings' Members list who is muted in calls to such a reader (`calls::muted_list`), by
+  the server's pages, each with Unmute. `--example call_moderation` drives these against a
+  deployment, with a member in the call whom the app's user blocks, server mutes, unmutes from the
+  list, and removes, and an owner who mutes and removes the app's user. The volume (0 to 200%) and
+  Mute for me are kept in the account's preferences under the TypeScript client's keys
+  (`voice.volume.{user}`, `voice.muted.{user}`, held together by `spec/preference_vectors.json`);
+  the gain the engine is given for each is that volume times `audio.outputVolume`, or nothing for
+  someone silenced (blocked here or on another deployment the user uses), and the sound of their
+  share likewise its own volume and mute (`voice.streamVolume.{user}`, `voice.streamMuted.{user}`),
+  told again whenever a preference or a block changes. Drivers give the app a tone for a microphone
+  through the `CallAudio` global, and the pattern for a camera and a screen through `CallCamera` and
+  `CallScreen`.
 
   The microphone, the speaker, and the camera are chosen in Settings' Audio and video and behind the
   arrow at the end of the call bar's mute (there too while the server mutes the user or they listen

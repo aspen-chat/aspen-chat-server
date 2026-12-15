@@ -1,6 +1,7 @@
 //! A person named inside a line of the app's own text as a chip (`UserMention` with `chip` in
 //! `Mention.tsx`): "@" and the name they go by where they are seen (their nickname in a
-//! community), in their name's colour, which opens their card when pressed.
+//! community), in their name's colour, which opens their card when pressed and their menu when
+//! right-clicked.
 
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
@@ -9,6 +10,7 @@ use aspen_client_core::sync::Sync;
 use aspen_wire::{CommunityId, UserId};
 use gpui_kit::*;
 
+use crate::named_menu::NamedContextMenu as _;
 use crate::profile_card::{self, Place};
 use crate::theme::ActiveTokens as _;
 
@@ -44,7 +46,8 @@ pub fn person_chip(
     let community = place.community;
     let name = name_in(user, community, sync);
     let color = crate::manage::colors::name_color(sync, user, community, cx);
-    let sync = sync.clone();
+    let menu = crate::person_menu::label(sync, user, place);
+    let (sync, menu_sync) = (sync.clone(), sync.clone());
     div()
         .id(id)
         .flex_none()
@@ -61,5 +64,8 @@ pub fn person_chip(
         .tab_index(0)
         .on_click(move |_, window, cx| profile_card::open(&sync, user, place, window, cx))
         .child(format!("@{name}"))
+        .named_context_menu(menu, move |popup, window, cx| {
+            crate::person_menu::menu(popup, &menu_sync, user, place, window, cx)
+        })
         .into_any_element()
 }

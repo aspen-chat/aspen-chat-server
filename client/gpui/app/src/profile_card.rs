@@ -19,7 +19,7 @@ use crate::manage::bans::open_ban;
 use crate::manage::colors::{name_color, role_color};
 use crate::manage::report::{ReportTarget, open_report};
 use crate::manage::{failed, hint, labelled};
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedContextMenu as _, NamedDropdownMenu as _};
 use crate::presence;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::community_settings::{BanChoice, assignable_roles, member_moderation};
@@ -69,7 +69,7 @@ impl Reach {
         reach.0.insert(id, (home, io.clone()));
     }
 
-    fn of(window: &Window, cx: &App) -> Option<(WeakEntity<Home>, Io)> {
+    pub(crate) fn of(window: &Window, cx: &App) -> Option<(WeakEntity<Home>, Io)> {
         cx.try_global::<Reach>()?
             .0
             .get(&window.window_handle().window_id())
@@ -115,6 +115,11 @@ pub fn name_button(
     name: String,
     place: Place,
 ) -> PersonButton {
+    let menu = Person {
+        sync: sync.clone(),
+        user,
+        place,
+    };
     let sync = sync.clone();
     PersonButton(
         div()
@@ -126,6 +131,7 @@ pub fn name_button(
             .hover(|style| style.underline())
             .on_click(move |_, window, cx| open(&sync, user, place, window, cx))
             .child(name),
+        menu,
     )
 }
 
@@ -140,6 +146,11 @@ pub fn picture_button(
     cx: &App,
 ) -> PersonButton {
     let picture = avatar(name, icon, AvatarSize::Md, sync, cx);
+    let menu = Person {
+        sync: sync.clone(),
+        user,
+        place,
+    };
     let sync = sync.clone();
     PersonButton(
         div()
@@ -153,13 +164,22 @@ pub fn picture_button(
             .cursor_pointer()
             .on_click(move |_, window, cx| open(&sync, user, place, window, cx))
             .child(picture),
+        menu,
     )
 }
 
-/// A name or picture showing a person's card, styled where it is drawn. It is registered for
-/// the drivers' queries as it renders, since that wrapper takes no styles.
+/// A name or picture showing a person's card when pressed and their menu (`person_menu`) when
+/// right-clicked, styled where it is drawn. It is registered for the drivers' queries as it
+/// renders, since that wrapper takes no styles.
 #[derive(IntoElement)]
-pub struct PersonButton(Stateful<Div>);
+pub struct PersonButton(Stateful<Div>, Person);
+
+/// Whose menu a [`PersonButton`] opens, and where.
+struct Person {
+    sync: Sync,
+    user: UserId,
+    place: Place,
+}
 
 impl Styled for PersonButton {
     fn style(&mut self) -> &mut StyleRefinement {
@@ -169,7 +189,13 @@ impl Styled for PersonButton {
 
 impl RenderOnce for PersonButton {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.0.test_support()
+        let Person { sync, user, place } = self.1;
+        self.0.test_support().named_context_menu(
+            crate::person_menu::label(&sync, user, place),
+            move |popup, window, cx| {
+                crate::person_menu::menu(popup, &sync, user, place, window, cx)
+            },
+        )
     }
 }
 

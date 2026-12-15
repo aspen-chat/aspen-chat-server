@@ -11,7 +11,7 @@
 use super::Composer;
 use super::completions::Row;
 use crate::icons::Icon;
-use aspen_client_core::composer::picks::splice;
+use aspen_client_core::composer::picks::{PickKind, PickTarget, splice};
 use aspen_client_core::composer::tags::{
     MAX_SUGGESTIONS, SuggestionKind, TagPlace, TagSuggestion, tag_suggestions,
 };
@@ -208,6 +208,38 @@ impl Composer {
         self.input.update(cx, |input, cx| {
             input.set_selected_range(start..end, cx);
             input.replace(text, window, cx);
+        });
+        self.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Puts `user`'s tag at the end of what is written, after a space when the text does not end
+    /// in one, as though picked from the list (`useTagging`'s `insert`), and focuses the box
+    /// with the caret after it: Mention, from a person's menu.
+    pub fn insert_tag(&mut self, user: UserId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.sync.store().user(user).map(|user| user.name.clone()) else {
+            return;
+        };
+        let end = self.written.text.len();
+        let gap = end > 0 && !self.written.text.ends_with(char::is_whitespace);
+        let mut at = end;
+        if gap {
+            self.written = splice(&self.written, end, end, " ", None, "");
+            at += 1;
+        }
+        let shown = format!("@{name}");
+        let target = PickTarget {
+            kind: PickKind::User,
+            id: user.0.to_string(),
+        };
+        let inserted = format!("{}{shown} ", if gap { " " } else { "" });
+        self.written = splice(&self.written, at, at, &shown, Some(target), " ");
+        self.caret = at + shown.len() + 1;
+        let caret = self.caret;
+        self.input.update(cx, |input, cx| {
+            input.set_selected_range(end..end, cx);
+            input.replace(inserted, window, cx);
+            input.set_selected_range(caret..caret, cx);
         });
         self.focus(window, cx);
         cx.notify();
