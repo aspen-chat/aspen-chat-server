@@ -269,6 +269,8 @@ struct State {
     attachment_loads: HashSet<AttachmentId>,
     /// The warnings whose warned message is being read.
     warned_loads: HashSet<MessageId>,
+    /// The messages whose links are being read.
+    link_loads: HashSet<MessageId>,
 }
 
 impl Default for State {
@@ -322,6 +324,7 @@ impl Default for State {
             poll_loads: HashSet::new(),
             attachment_loads: HashSet::new(),
             warned_loads: HashSet::new(),
+            link_loads: HashSet::new(),
         }
     }
 }

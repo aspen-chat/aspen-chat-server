@@ -20,6 +20,8 @@ use gpui_kit::*;
 pub enum AvatarSize {
     /// The pictures on a closed folder of the rail.
     Xs,
+    /// The author of a message shown inside another.
+    Sm,
     /// A person beside their DM in the list.
     Md,
     /// A community on the rail.
@@ -31,6 +33,7 @@ impl AvatarSize {
     fn measures(self) -> (Pixels, Pixels) {
         match self {
             AvatarSize::Xs => (px(20.), px(8.)),
+            AvatarSize::Sm => (px(28.), px(12.)),
             AvatarSize::Md => (px(32.), px(12.)),
             AvatarSize::Lg => (px(48.), px(16.)),
         }

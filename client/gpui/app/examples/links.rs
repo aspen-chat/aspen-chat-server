@@ -204,15 +204,20 @@ fn links_in_messages(
         format!("{base}/communities/{}/channels/{}", community.0, channel.0)
     };
 
-    // A link to a message far back in a channel opens the channel around it, flashed.
+    // A message linked to is shown beneath the link, read for a message that arrived by event;
+    // the way to it opens its channel around it, flashed.
     click_role_starting(cx, window, Role::ListBoxOption, "random");
     settle(cx, window, |window| showing(window, "random"));
     pal.post(
         random,
         &format!("{}/messages/{}", place(community, general), far_back.0),
     );
+    settle(cx, window, |window| {
+        shows(window, &tr::reports::jump_to_message())
+    });
     linger(cx, window, Duration::from_millis(500));
-    click_newest_text(cx, window, &tr::message_placeholder("random"), px(20.));
+    save(cx, window, directory, "linked-message");
+    click_role_starting(cx, window, Role::Link, &tr::reports::jump_to_message());
     settle(cx, window, |window| showing(window, "general"));
     linger(cx, window, Duration::from_millis(500));
     save(cx, window, directory, "link-to-message");
@@ -343,6 +348,29 @@ fn links_in_messages(
     click_newest_text(cx, window, &in_dm, px(20.));
     settle(cx, window, |window| shows(window, &tr::dms::not_found()));
     save(cx, window, directory, "link-not-in-dm");
+
+    // A message deleted, and one the reader may not read, are said to be so where they would be.
+    let gone = pal.post(general, "Soon gone.");
+    block_on(pal.client.call(operations::delete_message(&gone))).expect("deleting a message");
+    let unreadable = stranger.post(their_channel, "Only for my community.");
+    click_role_starting(cx, window, Role::ListBoxOption, &pal.name);
+    settle(cx, window, |window| shows(window, &in_dm));
+    pal.post(
+        dm,
+        &format!(
+            "{}/messages/{}\n{}/messages/{}",
+            place(community, general),
+            gone.0,
+            place(theirs, their_channel),
+            unreadable.0,
+        ),
+    );
+    settle(cx, window, |window| {
+        shows(window, &tr::reports::embed_deleted())
+            && shows(window, &tr::reports::embed_unavailable())
+    });
+    linger(cx, window, Duration::from_millis(500));
+    save(cx, window, directory, "linked-gone-and-unreadable");
 }
 
 /// Clicks the element of `role` whose label starts with `start`, once one shows.

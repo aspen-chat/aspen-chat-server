@@ -4,6 +4,7 @@
 //! shows the thread's summary under it, and asks the view holding the conversation to open the
 //! thread ([`OpenThread`]) when it or the message's Reply in thread is pressed.
 
+mod linked;
 mod unsent;
 
 use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
@@ -70,6 +71,8 @@ struct ListMetrics {
     text: TextMetrics,
     /// The width a message's body is drawn in, which its pictures and cards fit within.
     body: f32,
+    /// The width a message linked to draws its pictures and cards within (`linked::column`).
+    embedded: f32,
     /// From the list's top to the window's foot, past the message box, so a draft growing
     /// taller regroups nothing.
     height: f32,
@@ -346,7 +349,7 @@ impl Conversation {
                 self.list.remeasure_items(at..at + 1);
                 regroup = true;
             }
-            // A reply's line shows what it answers.
+            // A reply's line, an echo, and what a link finds show the message they name.
             if let Topic::Message(id) | Topic::Link(id) = topic {
                 for at in self.showing(*id) {
                     self.list.remeasure_items(at..at + 1);
@@ -373,14 +376,19 @@ impl Conversation {
                     }
                 }
             }
-            // An attachment's record arrived, or was found gone, for the messages naming it.
+            // An attachment's record arrived, or was found gone, for the messages naming it, and
+            // those linking to one that does.
             if let Topic::Attachment(attachment) = topic {
                 let store = self.sync.store();
+                let names = |message: &Message| message.attachments.contains(attachment);
                 for (at, id) in self.ids.iter().enumerate() {
-                    if store
-                        .message(*id)
-                        .is_some_and(|message| message.attachments.contains(attachment))
-                    {
+                    if store.message(*id).is_some_and(|message| {
+                        names(message)
+                            || message
+                                .linked_messages
+                                .iter()
+                                .any(|linked| store.message(*linked).is_some_and(names))
+                    }) {
                         self.list.remeasure_items(at..at + 1);
                         regroup = true;
                     }
@@ -421,7 +429,20 @@ impl Conversation {
             self.list.reset(ids.len());
         }
         self.ids = ids;
-        let held: HashSet<&MessageId> = self.ids.iter().collect();
+        // What the rows draw: their messages, and those the messages link to.
+        let held: HashSet<MessageId> = {
+            let store = self.sync.store();
+            self.ids
+                .iter()
+                .flat_map(|id| {
+                    let linked = store
+                        .message(*id)
+                        .map(|message| message.linked_messages.clone())
+                        .unwrap_or_default();
+                    std::iter::once(*id).chain(linked)
+                })
+                .collect()
+        };
         self.documents.get_mut().retain(|id, _| held.contains(id));
         self.revealed.retain(|key| held.contains(&key.message));
         self.revealed_files.retain(|id, _| held.contains(id));
@@ -620,9 +641,8 @@ impl Conversation {
         }));
     }
 
-    /// The rows of the replies to `message`.
-    /// The rows that draw something of `message` besides its own: the replies quoting it, and
-    /// its echo, drawn from it.
+    /// The rows that draw something of `message` besides its own: the replies quoting it, its
+    /// echo, drawn from it, and the messages linking to it.
     fn showing(&self, message: MessageId) -> Vec<usize> {
         let store = self.sync.store();
         self.ids
@@ -630,7 +650,9 @@ impl Conversation {
             .enumerate()
             .filter(|(_, id)| {
                 store.message(**id).is_some_and(|row| {
-                    row.reply_to == Some(message) || row.echo_of == Some(message)
+                    row.reply_to == Some(message)
+                        || row.echo_of == Some(message)
+                        || linked::links_to(row, message)
                 })
             })
             .map(|(at, _)| at)
@@ -643,11 +665,15 @@ impl Conversation {
         }
     }
 
-    /// Lays out again the rows that were waiting on the file at `url`; any row may draw it, an
-    /// emoji's picture among them, so the list is drawn again whatever waited.
+    /// Lays out again the rows that were waiting on the file at `url`, as their own or a linked
+    /// message's; any row may draw it, an emoji's picture among them, so the list is drawn again
+    /// whatever waited.
     fn arrived(&mut self, url: &str, cx: &mut Context<Self>) {
         for message in self.waits.arrived(url) {
             self.remeasure(message);
+            for at in self.showing(message) {
+                self.list.remeasure_items(at..at + 1);
+            }
         }
         cx.notify();
     }
@@ -854,16 +880,17 @@ impl Conversation {
         // The `text_sm` messages are set in, and the line height the TypeScript client falls
         // back on; an average character of the sans faces is about half the text's size.
         let font = f32::from(rem) * 0.875;
+        let body =
+            (width - f32::from(BESIDE_COLUMN.to_pixels(rem)) - f32::from(ROW_END.to_pixels(rem)))
+                .max(1.);
         let metrics = ListMetrics {
             text: TextMetrics {
                 column: (width - f32::from(BESIDE_COLUMN.to_pixels(rem))).max(1.),
                 line_height: font * 1.5,
                 char_width: font / 2.,
             },
-            body: (width
-                - f32::from(BESIDE_COLUMN.to_pixels(rem))
-                - f32::from(ROW_END.to_pixels(rem)))
-            .max(1.),
+            body,
+            embedded: linked::column(body, rem),
             height: f32::from(window.viewport_size().height - bounds.origin.y),
         };
         if self.metrics != Some(metrics) {
@@ -1262,6 +1289,9 @@ impl Conversation {
             .children(files)
             .when(!cards.is_empty(), |body| {
                 body.child(v_flex().mt_1().gap_1().children(cards))
+            })
+            .when(editing.is_none(), |body| {
+                body.children(self.linked_messages(message, &store, cx))
             })
             .children(
                 Chips {

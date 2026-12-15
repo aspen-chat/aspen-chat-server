@@ -375,8 +375,15 @@ and pressed, `app::navigate::follow` takes it where it leads:
 - **Any other page or mail address** opens in the system's browser, checked by
   `core::safe_url::message_link_url` first.
 
-`app/examples/links.rs` presses each kind of link headlessly against a deployment and saves a screen
-of where each leads.
+A message that links to others shows each beneath it as `LinkedMessages` does
+(`app/src/conversation/linked.rs`): its author, its time as the way to it, then its text, files, and
+link cards with nothing to act on, or a line saying it was deleted or is not the reader's to see.
+What a link finds comes with the history it was read in; for a message that arrived by event or was
+edited, `Sync::ensure_links` reads the message's links once, and a link that read does not answer,
+or every link of a message gone or refused, is marked `Missing::Link`, shown as unavailable.
+
+`app/examples/links.rs` presses each kind of link headlessly against a deployment, and the way to a
+message linked to, and saves a screen of where each leads and of what each link finds.
 
 ## Forks
 
