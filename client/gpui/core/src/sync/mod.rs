@@ -22,6 +22,7 @@ mod manage;
 mod moderation;
 mod on_demand;
 mod preferences;
+mod profile;
 mod reads;
 mod sidebar;
 mod uploads;
@@ -29,7 +30,7 @@ mod uploads;
 pub use actions::Edited;
 pub use composing::{MEMBER_SEARCH_PAGE, can_send_held_again};
 pub use conversations::{Echoed, REACTORS_PAGE};
-pub use kept::{Load, MessagePage, SAVED_PAGE};
+pub use kept::{Load, MessagePage, PollMade, SAVED_PAGE, VOTERS_PAGE};
 pub use live::{
     PRESENCE_POLL, PRESENCE_READ_MS, PresenceWatch, TYPING_EXPIRY_MS, TYPING_REFRESH_MS, Viewing,
     WATCH_ACK_TIMEOUT_MS,

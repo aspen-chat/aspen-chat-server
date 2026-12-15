@@ -59,6 +59,10 @@ struct CosmicTextSystemState {
     /// Caches the `FontId`s associated with a specific family to avoid iterating the font database
     /// for every font face in a family.
     font_ids_by_family_cache: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
+    /// Aspen fork: the faces each family gives as a member of a user fallback chain, kept apart
+    /// from `font_ids_by_family_cache` because a chain admits faces a primary font may not have
+    /// (see `FaceRole`).
+    fallback_ids_by_family_cache: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
     system_font_fallback: String,
     // Aspen fork: whether a family no face has is drawn in `system_font_fallback` (see
     // `new_with_font_dirs`) rather than reported missing.
@@ -213,6 +217,7 @@ impl CosmicTextSystem {
             loaded_fonts: Vec::new(),
             loaded_font_ids_by_key: FxHashMap::default(),
             font_ids_by_family_cache: FxHashMap::default(),
+            fallback_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_families_use_system_font: false, // Aspen fork
             missing_glyph_sink: None,
@@ -233,6 +238,7 @@ impl CosmicTextSystem {
             loaded_fonts: Vec::new(),
             loaded_font_ids_by_key: FxHashMap::default(),
             font_ids_by_family_cache: FxHashMap::default(),
+            fallback_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_families_use_system_font: false, // Aspen fork
             missing_glyph_sink: None,
@@ -265,6 +271,7 @@ impl CosmicTextSystem {
             loaded_fonts: Vec::new(),
             loaded_font_ids_by_key: FxHashMap::default(),
             font_ids_by_family_cache: FxHashMap::default(),
+            fallback_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_families_use_system_font: true,
             missing_glyph_sink: None,
@@ -305,8 +312,12 @@ impl PlatformTextSystem for CosmicTextSystem {
         let candidates = if let Some(font_ids) = state.font_ids_by_family_cache.get(&key) {
             font_ids.as_slice()
         } else {
-            let font_ids =
-                state.load_family(&font.family, &font.features, font.fallbacks.as_ref())?;
+            let font_ids = state.load_family(
+                &font.family,
+                &font.features,
+                font.fallbacks.as_ref(),
+                FaceRole::Primary,
+            )?;
             state.font_ids_by_family_cache.insert(key.clone(), font_ids);
             state.font_ids_by_family_cache[&key].as_ref()
         };
@@ -438,6 +449,7 @@ impl CosmicTextSystemState {
     #[profiling::function]
     fn add_fonts(&mut self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.font_ids_by_family_cache.clear();
+        self.fallback_ids_by_family_cache.clear();
         let db = self.font_system.db_mut();
         for bytes in fonts {
             db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes)));
@@ -451,6 +463,7 @@ impl CosmicTextSystemState {
         name: &str,
         features: &FontFeatures,
         fallbacks: Option<&FontFallbacks>,
+        role: FaceRole,
     ) -> Result<SmallVec<[FontId; 4]>> {
         let loaded_font_key = FontKey::new(
             SharedString::from(name.to_owned()),
@@ -470,11 +483,15 @@ impl CosmicTextSystemState {
                         features.clone(),
                         None,
                     );
-                    let fb_ids = if let Some(cached) = self.font_ids_by_family_cache.get(&fb_key) {
+                    let fb_ids = if let Some(cached) =
+                        self.fallback_ids_by_family_cache.get(&fb_key)
+                    {
                         cached.clone()
                     } else {
-                        let loaded = self.load_family(fallback_name, features, None)?;
-                        self.font_ids_by_family_cache.insert(fb_key, loaded.clone());
+                        let loaded =
+                            self.load_family(fallback_name, features, None, FaceRole::Fallback)?;
+                        self.fallback_ids_by_family_cache
+                            .insert(fb_key, loaded.clone());
                         loaded
                     };
                     let Some(&fb_id) = fb_ids.first() else {
@@ -528,6 +545,10 @@ impl CosmicTextSystemState {
                 weight,
             };
             if let Some(&font_id) = self.loaded_font_ids_by_key.get(&key) {
+                // Aspen fork: a face a chain loaded is still refused as a primary font.
+                if !role.admits(&self.loaded_fonts[font_id.0].font, &postscript_name) {
+                    continue;
+                }
                 self.loaded_fonts[font_id.0].user_fallback_chain = Arc::clone(&user_fallback_chain);
                 loaded_font_ids.push(font_id);
                 continue;
@@ -539,25 +560,9 @@ impl CosmicTextSystemState {
                 .get_font(database_id, weight)
                 .context("Could not load font")?;
 
-            // HACK: To let the storybook run and render Windows caption icons. We should actually do better font fallback.
-            let allowed_bad_font_names = [
-                "SegoeFluentIcons", // NOTE: Segoe fluent icons postscript name is inconsistent
-                "Segoe Fluent Icons",
-            ];
-
-            // This only decides whether a face can be a primary font. The
-            // editor measures layout with the width of 'm' and would panic
-            // without it.
-            //
-            // Don't remove the face from the font database. Arabic, Devanagari
-            // and emoji fonts often have no Latin glyphs, and they are exactly
-            // what cosmic-text falls back to when the primary font lacks a
-            // glyph.
-            if font.as_swash().charmap().map('m') == 0
-                && !allowed_bad_font_names.contains(&postscript_name.as_str())
-            {
+            if !role.admits(&font, &postscript_name) {
                 continue;
-            };
+            }
 
             let font_id = FontId(self.loaded_fonts.len());
             loaded_font_ids.push(font_id);
@@ -1411,6 +1416,37 @@ fn face_info_into_properties(
             cosmic_text::Stretch::UltraCondensed => font_kit::properties::Stretch::ULTRA_CONDENSED,
             cosmic_text::Stretch::UltraExpanded => font_kit::properties::Stretch::ULTRA_EXPANDED,
         },
+    }
+}
+
+/// Aspen fork: what a family is loaded as, which decides the faces it gives.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FaceRole {
+    /// The font a run asks for. Its face must have 'm': the editor measures layout with the
+    /// width of 'm' and would panic without it.
+    Primary,
+    /// A member of a user fallback chain, drawn only where it covers what the primary lacks, so
+    /// it needs no Latin: emoji, Arabic, and Devanagari faces often have none.
+    Fallback,
+}
+
+impl FaceRole {
+    fn admits(self, font: &cosmic_text::Font, postscript_name: &str) -> bool {
+        // HACK: To let the storybook run and render Windows caption icons. We should actually do
+        // better font fallback.
+        const ALLOWED_BAD_FONT_NAMES: [&str; 2] = [
+            "SegoeFluentIcons", // NOTE: Segoe fluent icons postscript name is inconsistent
+            "Segoe Fluent Icons",
+        ];
+        match self {
+            // The face stays in the font database either way, so cosmic-text's own fallback can
+            // still reach it.
+            Self::Primary => {
+                font.as_swash().charmap().map('m') != 0
+                    || ALLOWED_BAD_FONT_NAMES.contains(&postscript_name)
+            }
+            Self::Fallback => true,
+        }
     }
 }
 

@@ -566,13 +566,15 @@ jobs:
         working-directory: client
       # GPUI's Linux platform: fontconfig's build script finds it through pkg-config, FreeType's
       # takes the system's library over building its bundled sources, and the desktop app links
-      # xkbcommon and its X11 half. Wayland is opened at run time. CEF's wrapper is built with
-      # Ninja, and libcef.so links the libraries Chromium's Linux build does.
+      # xkbcommon and its X11 half. Wayland is opened at run time. The app's tests draw emoji in
+      # Noto Color Emoji, which its font fallback names. CEF's wrapper is built with Ninja, and
+      # libcef.so links the libraries Chromium's Linux build does.
       - name: System packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libfontconfig-dev \
-            libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev ninja-build cmake \
+            libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev fonts-noto-color-emoji \
+            ninja-build cmake \
             libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libgbm1 \
             libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2 \
             libasound2t64 libdbus-1-3

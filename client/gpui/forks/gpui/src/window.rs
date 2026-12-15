@@ -1537,6 +1537,9 @@ pub struct Window {
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: ElementIdStack,
     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
+    /// Aspen fork: what every text style of this window starts from, beneath every element's
+    /// (`set_base_text_style`).
+    base_text_style: TextStyleRefinement,
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
@@ -2745,6 +2748,7 @@ impl Window {
             root: None,
             element_id_stack: ElementIdStack::default(),
             text_style_stack: Vec::new(),
+            base_text_style: TextStyleRefinement::default(),
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
@@ -3122,8 +3126,11 @@ impl Window {
     }
 
     /// The current text style. Which is composed of all the style refinements provided to `with_text_style`.
+    ///
+    /// Aspen fork: on top of the window's base text style (`set_base_text_style`).
     pub fn text_style(&self) -> TextStyle {
         let mut style = TextStyle::default();
+        style.refine(&self.base_text_style);
         for refinement in &self.text_style_stack {
             style.refine(refinement);
         }
@@ -4911,6 +4918,14 @@ impl Window {
             &self.rendered_frame.painted_images
                 [range.start.painted_images_index..range.end.painted_images_index],
         );
+    }
+
+    /// Aspen fork: sets what every text style of this window starts from, beneath every
+    /// element's own, so it reaches what a view's own style cannot, such as overlays a library
+    /// draws beside the view. An element's refinement still overrides it.
+    pub fn set_base_text_style(&mut self, style: TextStyleRefinement) {
+        self.base_text_style = style;
+        self.refresh();
     }
 
     /// Push a text style onto the stack, and call a function with that style active.

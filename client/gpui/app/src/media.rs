@@ -522,7 +522,7 @@ fn decode(bytes: &[u8]) -> Option<Decoded> {
 
 /// The limits a picture is decoded within: no side past what is ever drawn after scaling, by
 /// more than four times, and the decoder's own allocations within the animation's budget.
-fn limits() -> Limits {
+pub(crate) fn limits() -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_SIDE * 4);
     limits.max_image_height = Some(MAX_SIDE * 4);
@@ -575,7 +575,7 @@ fn fitted(image: RgbaImage) -> RgbaImage {
 }
 
 /// A frame swapped from RGBA to the BGRA GPUI's atlas takes.
-fn bgra(mut frame: Frame) -> Frame {
+pub(crate) fn bgra(mut frame: Frame) -> Frame {
     for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }

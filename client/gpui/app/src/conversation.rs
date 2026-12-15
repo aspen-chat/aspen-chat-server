@@ -331,6 +331,19 @@ impl Conversation {
                     }
                 }
             }
+            // A poll's tally, write-ins, or closing changed, or it arrived or was found gone, for
+            // the message holding it and the one announcing its close.
+            if let Topic::Poll(poll) = topic {
+                let store = self.sync.store();
+                for (at, id) in self.ids.iter().enumerate() {
+                    if store
+                        .message(*id)
+                        .is_some_and(|message| message.poll == Some(*poll))
+                    {
+                        self.list.remeasure_items(at..at + 1);
+                    }
+                }
+            }
             // An attachment's record arrived, or was found gone, for the messages naming it.
             if let Topic::Attachment(attachment) = topic {
                 let store = self.sync.store();
@@ -839,7 +852,7 @@ impl Conversation {
                     id: message.id,
                     author: message.author,
                     at: message.timestamp.timestamp_millis(),
-                    alone: !matches!(message.kind, MessageKind::Standard | MessageKind::Poll),
+                    alone: groups::stands_alone(message.kind),
                     height: groups::estimate_height(
                         &contents_of(message, &store, self.loopback),
                         metrics.text,
@@ -1083,6 +1096,19 @@ impl Conversation {
         let community = store
             .channel(self.channel)
             .and_then(|channel| channel.community);
+        // A system notice stands alone, under no header, with nothing to do to it.
+        if let Some(notice) =
+            crate::notices::notice(message, community, &self.sync, &self.on_jump, cx)
+        {
+            return div()
+                .id(SharedString::from(format!("message-{id}")))
+                .w_full()
+                .pl(BESIDE_COLUMN)
+                .pr(ROW_END)
+                .py_1p5()
+                .child(notice)
+                .into_any_element();
+        }
         let in_thread = store
             .channel(self.channel)
             .is_some_and(|channel| channel.parent_channel.is_some());
@@ -1223,10 +1249,27 @@ impl Conversation {
             &media.cards,
             cx,
         );
+        let poll = message
+            .poll
+            .filter(|_| message.kind == MessageKind::Poll)
+            .map(|poll| {
+                let this = self.this.clone();
+                crate::polls::card(
+                    poll,
+                    &self.sync,
+                    Rc::new(move |cx| {
+                        let _ = this.update(cx, |conversation, cx| {
+                            conversation.remeasure(id);
+                            cx.notify();
+                        });
+                    }),
+                )
+            });
         let body = v_flex()
             .w_full()
             .min_w_0()
             .children(text)
+            .children(poll)
             .children(files)
             .when(!cards.is_empty(), |body| {
                 body.child(v_flex().mt_1().gap_1().children(cards))
@@ -1400,12 +1443,11 @@ impl Conversation {
             })
             .unwrap_or_default()
             .into();
-        let initial: SharedString = author
-            .chars()
-            .next()
-            .map(String::from)
-            .unwrap_or_default()
-            .into();
+        let icon = store.user(message.author).and_then(|user| user.icon);
+        let place = crate::profile_card::Place {
+            community,
+            channel: Some(self.channel),
+        };
         let sent = i18n::date_time(self.io.local_time(message.timestamp.timestamp_millis()));
         let reply_line = message.reply_to.map(|original| {
             if store.message(original).is_none()
@@ -1430,18 +1472,18 @@ impl Conversation {
                     .items_start()
                     .gap_3()
                     .child(
-                        div()
-                            .flex_none()
-                            .size(AVATAR)
-                            .mt_0p5()
-                            .rounded_full()
-                            .bg(theme.secondary)
-                            .text_color(theme.secondary_foreground)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_sm()
-                            .child(initial),
+                        crate::profile_card::picture_button(
+                            ElementId::Name(format!("author-picture-{}", message.id.0).into()),
+                            &self.sync,
+                            message.author,
+                            &author,
+                            icon,
+                            place,
+                            cx,
+                        )
+                        .flex_none()
+                        .size(AVATAR)
+                        .mt_0p5(),
                     )
                     .child(
                         v_flex()
@@ -1453,19 +1495,26 @@ impl Conversation {
                                     .gap_x_2()
                                     .items_baseline()
                                     .child(
-                                        div()
-                                            .text_sm()
-                                            .font_semibold()
-                                            .when_some(
-                                                crate::manage::colors::name_color(
-                                                    &self.sync,
-                                                    message.author,
-                                                    community,
-                                                    cx,
-                                                ),
-                                                |name, color| name.text_color(color),
-                                            )
-                                            .child(author),
+                                        crate::profile_card::name_button(
+                                            ElementId::Name(
+                                                format!("author-name-{}", message.id.0).into(),
+                                            ),
+                                            &self.sync,
+                                            message.author,
+                                            author.to_string(),
+                                            place,
+                                        )
+                                        .text_sm()
+                                        .font_semibold()
+                                        .when_some(
+                                            crate::manage::colors::name_color(
+                                                &self.sync,
+                                                message.author,
+                                                community,
+                                                cx,
+                                            ),
+                                            |name, color| name.text_color(color),
+                                        ),
                                     )
                                     .when(message.kind == MessageKind::ThreadEcho, |line| {
                                         line.child(

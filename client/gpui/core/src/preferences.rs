@@ -224,6 +224,76 @@ pub const EMOTICON_EMOJI: AccountPreference<bool> = Preference {
     scope: PhantomData,
 };
 
+/// Whether others are told when the caller is typing; they still see others typing. On unless
+/// turned off under Privacy, on every device the caller uses (`Sync` follows it).
+pub const TYPING_NOTICES: AccountPreference<bool> = Preference {
+    key: Cow::Borrowed("privacy.typingNotices"),
+    fallback: || true,
+    parse: Value::as_bool,
+    scope: PhantomData,
+};
+
+/// The language the app shows: a tag of a catalogue it has (`i18n::languages`), or
+/// [`crate::i18n::AUTOMATIC`] to follow the platform's languages. A tag this build lacks reads as
+/// itself and resolves as automatic does, so a newer client's choice is kept, not overwritten.
+pub const LANGUAGE: AccountPreference<String> = Preference {
+    key: Cow::Borrowed("language"),
+    fallback: || crate::i18n::AUTOMATIC.to_owned(),
+    parse: |raw| raw.as_str().map(str::to_owned),
+    scope: PhantomData,
+};
+
+/// The sizes message text may be drawn at, in pixels for body text, smallest first.
+pub const MESSAGE_TEXT_SIZES: [u8; 5] = [14, 16, 18, 20, 24];
+
+/// How large messages are drawn: their text and everything with it (names, times, reactions, the
+/// message box), in pixels for body text; one of [`MESSAGE_TEXT_SIZES`].
+pub const MESSAGE_TEXT_SIZE: AccountPreference<u8> = Preference {
+    key: Cow::Borrowed("look.messageTextSize"),
+    fallback: || 16,
+    parse: |raw| {
+        let size = raw.as_f64()?;
+        MESSAGE_TEXT_SIZES
+            .into_iter()
+            .find(|allowed| f64::from(*allowed) == size)
+    },
+    scope: PhantomData,
+};
+
+/// The line spacings messages may be drawn at, as multiples of the normal, tightest first:
+/// Normal, Wide, and Wider.
+pub const MESSAGE_SPACINGS: [f64; 3] = [1., 1.2, 1.4];
+
+/// How far apart the lines and paragraphs of messages are drawn; one of [`MESSAGE_SPACINGS`].
+pub const MESSAGE_SPACING: AccountPreference<f64> = Preference {
+    key: Cow::Borrowed("look.messageSpacing"),
+    fallback: || 1.,
+    parse: |raw| {
+        let spacing = raw.as_f64()?;
+        MESSAGE_SPACINGS
+            .into_iter()
+            .find(|allowed| *allowed == spacing)
+    },
+    scope: PhantomData,
+};
+
+/// Whether this install shows the system's notifications for messages the caller's notification
+/// settings ask to be told of. Off until turned on.
+pub const DESKTOP_NOTIFICATIONS: DevicePreference<bool> = Preference {
+    key: Cow::Borrowed("notifications.desktop"),
+    fallback: || false,
+    parse: Value::as_bool,
+    scope: PhantomData,
+};
+
+/// Whether this install plays a sound for such messages. On until turned off.
+pub const NOTIFICATION_SOUNDS: DevicePreference<bool> = Preference {
+    key: Cow::Borrowed("notifications.sounds"),
+    fallback: || true,
+    parse: Value::as_bool,
+    scope: PhantomData,
+};
+
 /// Whether names are drawn in their roles' colours (`NAME_COLORS`). On unless turned off on this
 /// device.
 pub const NAME_COLORS: DevicePreference<bool> = Preference {
@@ -585,6 +655,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn message_text_sizes_and_spacings_read_only_the_steps_offered() {
+        assert_eq!((MESSAGE_TEXT_SIZE.parse)(&json!(20)), Some(20));
+        assert_eq!((MESSAGE_TEXT_SIZE.parse)(&json!(20.0)), Some(20));
+        assert_eq!((MESSAGE_TEXT_SIZE.parse)(&json!(17)), None);
+        assert_eq!((MESSAGE_TEXT_SIZE.parse)(&json!("20")), None);
+        assert_eq!((MESSAGE_SPACING.parse)(&json!(1.4)), Some(1.4));
+        assert_eq!((MESSAGE_SPACING.parse)(&json!(1.3)), None);
+        assert_eq!(
+            (LANGUAGE.parse)(&json!("xx-from-a-newer-client")).as_deref(),
+            Some("xx-from-a-newer-client")
+        );
+        assert_eq!((LANGUAGE.parse)(&json!(3)), None);
+    }
+
     /// Every preference this client defines is in the vectors both clients pass, as they
     /// hold it.
     #[test]
@@ -593,6 +678,14 @@ mod tests {
             serde_json::from_str(include_str!("../../../../spec/preference_vectors.json")).unwrap();
         assert_eq!(vectors["storagePrefix"], STORAGE_PREFIX);
         assert_eq!(vectors["folderColors"], json!(FolderColor::ALL));
+        assert_eq!(vectors["messageTextSizes"], json!(MESSAGE_TEXT_SIZES));
+        let spacings: Vec<f64> = vectors["messageSpacings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|spacing| spacing.as_f64().unwrap())
+            .collect();
+        assert_eq!(spacings, MESSAGE_SPACINGS);
 
         fn account<T: Serialize>(preference: &AccountPreference<T>) -> Value {
             json!({
@@ -613,6 +706,12 @@ mod tests {
             ("RAIL_FOLDERS", account(&RAIL_FOLDERS)),
             ("EMOTICON_EMOJI", account(&EMOTICON_EMOJI)),
             ("NAME_COLORS", device(&NAME_COLORS)),
+            ("TYPING_NOTICES", account(&TYPING_NOTICES)),
+            ("LANGUAGE", account(&LANGUAGE)),
+            ("MESSAGE_TEXT_SIZE", account(&MESSAGE_TEXT_SIZE)),
+            ("MESSAGE_SPACING", account(&MESSAGE_SPACING)),
+            ("DESKTOP_NOTIFICATIONS", device(&DESKTOP_NOTIFICATIONS)),
+            ("NOTIFICATION_SOUNDS", device(&NOTIFICATION_SOUNDS)),
         ];
         let listed = vectors["preferences"].as_array().unwrap();
         assert_eq!(
@@ -625,8 +724,16 @@ mod tests {
                 .iter()
                 .find(|listed| listed["name"] == name)
                 .unwrap_or_else(|| panic!("{name} is not in the vectors"));
-            for field in ["key", "scope", "fallback"] {
+            for field in ["key", "scope"] {
                 assert_eq!(listed[field], definition[field], "{name}'s {field}");
+            }
+            // A number is the same whole or not (`1` and `1.0`), as JSON reads it.
+            match (listed["fallback"].as_f64(), definition["fallback"].as_f64()) {
+                (Some(listed), Some(defined)) => assert_eq!(listed, defined, "{name}'s fallback"),
+                _ => assert_eq!(
+                    listed["fallback"], definition["fallback"],
+                    "{name}'s fallback"
+                ),
             }
         }
 

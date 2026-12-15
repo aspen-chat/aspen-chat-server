@@ -434,7 +434,9 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
 
   The web build is linted without its tests, whose dependencies do not build for
   `wasm32-unknown-unknown`, and without `aspen-desktop` and `aspen-browser`, which are native alone.
-  On Linux, GPUI needs fontconfig, FreeType, and xkbcommon's development files (with its X11 half).
+  On Linux, GPUI needs fontconfig, FreeType, and xkbcommon's development files (with its X11 half),
+  and the app's tests need Noto Color Emoji (`fonts-noto-color-emoji`), which its font fallback
+  names.
 
 - **The browser helper** (`gpui/browser`, `aspen-browser`) links CEF, whose binary distribution its
   build downloads (about 300 MB) and whose C++ wrapper it builds with CMake and Ninja. Set
@@ -466,6 +468,12 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   emoji sent and what the deployment holds scheduled. `--example moderation -- <origin> <directory>`
   drives managing a community (channels, settings, roles, bans) as its owner, and what a member is
   and is not offered, reporting a message among it, checking what the deployment holds after each.
+  `--example polls -- <origin> <directory>` drives polls (opening one from the box, voting,
+  write-ins, the voters dialog, closing) and the join and growth notices, on a deployment whose
+  large-community threshold is two members (`aspen-ul settings set --large-community-members 2`).
+  `--example profiles -- <origin> <directory>` drives people's cards from each place they open,
+  blocking from one, editing the caller's profile and picture, their presence, and each setting,
+  among them the pseudo-locales and more contrast, checking what the deployment holds after each.
 
 ## Verification before handing work back
 

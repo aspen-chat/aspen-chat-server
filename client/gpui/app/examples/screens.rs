@@ -245,10 +245,14 @@ fn main() {
     };
     let window = open(&mut cx, &io, profile);
     settle(&mut cx, window, |window| {
-        window.try_find_by_label(&tr::sign_out()).is_some()
+        window.try_find_by_label(&tr::settings::title()).is_some()
     });
     save(&mut cx, window, &directory, "reopened");
 
+    click_label(&mut cx, window, &tr::settings::title());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::sign_out()).is_some()
+    });
     click_label(&mut cx, window, &tr::sign_out());
     settle(&mut cx, window, |window| {
         window.try_find_by_label(&tr::sign_in()).is_some()

@@ -2,14 +2,21 @@
 //! TypeScript client sets `--font-sans` and `--font-mono`. The faces are google/fonts' whole
 //! variable files (`client/gpui/fonts/`, fetched by `faces.py`), one per family and slant.
 
-use gpui_kit::App;
 use gpui_kit::component::Theme;
+use gpui_kit::{App, Font, FontFallbacks, TextStyleRefinement, Window};
 use std::borrow::Cow;
 
 /// The family of Aspen's text face.
 pub const TEXT_FAMILY: &str = "Inclusive Sans";
 /// The family of Aspen's code face.
 pub const CODE_FAMILY: &str = "Intel One Mono";
+
+/// The families drawing what Aspen's faces lack, in the order tried, as the TypeScript client's
+/// `--font-sans` and `--font-mono` stacks do: Noto Sans, then the colour emoji face. A family the
+/// system does not have is passed over. Where the platform's own fallback chooses instead, Linux
+/// draws emoji from the first face covering them, DejaVu Sans's black outlines among them,
+/// ahead of Noto Color Emoji.
+pub const FALLBACK_FAMILIES: [&str; 2] = ["Noto Sans", "Noto Color Emoji"];
 
 /// Both faces, upright and italic.
 const FACES: [&[u8]; 4] = [
@@ -32,6 +39,28 @@ pub fn install(cx: &mut App) -> Result<(), String> {
     Ok(())
 }
 
+/// Falls back to [`FALLBACK_FAMILIES`] in all of `window`'s text, the overlays gpui-kit draws
+/// beside the app's view included.
+pub fn fall_back(window: &mut Window) {
+    window.set_base_text_style(TextStyleRefinement {
+        font_fallbacks: Some(fallbacks()),
+        ..Default::default()
+    });
+}
+
+/// `family` with [`FALLBACK_FAMILIES`] behind it, for text whose runs name their own font, which
+/// the window's base style (`fall_back`) does not reach.
+pub fn face(family: &'static str) -> Font {
+    Font {
+        fallbacks: Some(fallbacks()),
+        ..gpui_kit::font(family)
+    }
+}
+
+fn fallbacks() -> FontFallbacks {
+    FontFallbacks::from_fonts(FALLBACK_FAMILIES.map(str::to_owned).to_vec())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,6 +79,38 @@ mod tests {
     #[test]
     fn both_families_draw_beside_the_systems_fonts() {
         draws(CosmicTextSystem::new("Noto Sans"));
+    }
+
+    /// Emoji are drawn in colour, by Noto Color Emoji through the chain, where Linux's own fallback would draw
+    /// some of them in DejaVu Sans's outlines. CI installs the face (`fonts-noto-color-emoji`).
+    #[test]
+    fn emoji_fall_back_to_the_colour_face() {
+        let text_system = CosmicTextSystem::new("Noto Sans");
+        text_system
+            .add_fonts(FACES.iter().map(|face| Cow::Borrowed(*face)).collect())
+            .unwrap();
+        assert!(
+            text_system
+                .all_font_names()
+                .iter()
+                .any(|name| name == FALLBACK_FAMILIES[1]),
+            "Noto Color Emoji is installed (fonts-noto-color-emoji)"
+        );
+        let id = text_system.font_id(&face(TEXT_FAMILY)).unwrap();
+        for text in ["😀", "🙂", "❤\u{fe0f}", "❤", "👍🏽"] {
+            let line = text_system.layout_line(
+                text,
+                px(16.),
+                &[FontRun {
+                    len: text.len(),
+                    font_id: id,
+                }],
+            );
+            assert!(!line.runs.is_empty(), "{text:?} drew nothing");
+            for glyph in line.runs.iter().flat_map(|run| &run.glyphs) {
+                assert!(glyph.is_emoji, "{text:?} was drawn in a monochrome face");
+            }
+        }
     }
 
     /// Text in each family, Latin with its diacritics and Vietnamese among it, is shaped by that

@@ -11,10 +11,10 @@ mod marks;
 mod pane;
 mod rail;
 pub(crate) mod rows;
+mod user_bar;
 
 use crate::conversation::{Conversation, OpenThread};
 use crate::failure::failure_text;
-use crate::foot::foot_height;
 use crate::manage::add::Opened;
 use crate::media::{Arrived, Media};
 use crate::theme::ActiveTokens as _;
@@ -22,10 +22,9 @@ use crate::threads::{CloseThread, ThreadPanel};
 use aspen_client_core::channel_list::landing_channel;
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::identity::shown_name;
 use aspen_client_core::net::{Client, Spawn, Storage};
 use aspen_client_core::notify_rules::is_dm;
-use aspen_client_core::preferences::CHANNEL_LIST;
+use aspen_client_core::preferences::{CHANNEL_LIST, LANGUAGE};
 use aspen_client_core::store::{RecordStore, Topic};
 use aspen_client_core::sync::{PresenceWatch, Status, Sync, SyncListener};
 use aspen_client_io::Io;
@@ -36,9 +35,9 @@ use channels::ListState;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::base::LogicalStyledExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
-use gpui_kit::component::{ActiveTheme, Disableable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pane::{EdgeDrag, Pane};
@@ -94,12 +93,17 @@ pub struct Home {
     older_dms: Option<Task<()>>,
     /// The channel list's width.
     pane: Pane,
-    signing_out: Option<Task<()>>,
     /// Opens a channel just made from a dialog of `manage`.
     opened: Opened,
     _notes: Task<()>,
     /// Redraws the rail as its communities' pictures arrive.
     _arrivals: Subscription,
+    /// Tells the sync when the window gains and loses focus ([`crate::activity`]).
+    _focus: Subscription,
+    /// Whether the account's language has been shown since its preferences were first read;
+    /// until then each change is checked for their arrival, which announces no key when the
+    /// account has never chosen.
+    language_followed: bool,
 }
 
 impl Home {
@@ -138,6 +142,9 @@ impl Home {
             }
         });
         sync.start();
+        crate::activity::opened(&sync, window);
+        let focus = crate::activity::follow_focus(&sync, window, cx);
+        crate::profile_card::Reach::register(cx.entity().downgrade(), &io, window, cx);
         Media::install(&io, cx);
         let arrivals = Media::global(cx).arrivals().clone();
         let arrivals = cx.subscribe(&arrivals, |_, _, _: &Arrived, cx| cx.notify());
@@ -162,10 +169,11 @@ impl Home {
             list: ListState::default(),
             older_dms: None,
             pane: Pane::new(CHANNEL_LIST, cx),
-            signing_out: None,
             opened,
             _notes: notes,
             _arrivals: arrivals,
+            _focus: focus,
+            language_followed: false,
         }
     }
 
@@ -176,6 +184,10 @@ impl Home {
                 Note::Changed(changed) => topics.extend(changed),
                 Note::Status => {}
             }
+        }
+        if !self.language_followed || topics.contains(&Topic::Preference(LANGUAGE.key.to_string()))
+        {
+            self.language_followed = crate::language::follow_account(&self.sync, cx);
         }
         self.settle(window, cx);
         if let Some(conversation) = &self.conversation {
@@ -263,6 +275,13 @@ impl Home {
         cx.notify();
     }
 
+    /// Shows the caller's DM `dm` among their DMs, as a profile card's Message does.
+    pub(crate) fn show_dm(&mut self, dm: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
+        self.dms = true;
+        self.open(Some(dm), window, cx);
+        cx.notify();
+    }
+
     /// Shows `channel`'s community and opens `channel` in it, as choosing the channel in the
     /// channel list does; `false` when it is not a channel of a community the caller holds.
     #[cfg(feature = "automation")]
@@ -327,51 +346,6 @@ impl Home {
             self._thread_events = None;
             cx.notify();
         }
-    }
-
-    /// Revokes the session. `Root` leaves this screen when the client reports the session
-    /// ended, as it does for a refresh token the deployment refuses, so nothing more is done
-    /// here.
-    fn sign_out(&mut self, cx: &mut Context<Self>) {
-        let client = self.sync.client().clone();
-        self.signing_out = Some(cx.spawn(async move |_, _| client.logout().await));
-        cx.notify();
-    }
-
-    /// The caller's name and signing out, at the sidebar's foot, as tall as a channel's foot
-    /// beside it at rest ([`foot_height`]).
-    fn footer(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let tokens = cx.tokens();
-        let me: SharedString = self
-            .sync
-            .store()
-            .me()
-            .map(shown_name)
-            .unwrap_or_default()
-            .to_owned()
-            .into();
-        div()
-            .flex_row_dir(cx)
-            .flex_none()
-            .min_h(foot_height(window))
-            .items_center()
-            .justify_between()
-            .py_3()
-            .ps(px(8.), cx)
-            .pe(px(20.), cx)
-            .gap_2()
-            .border_t_1()
-            .border_color(tokens.line)
-            .child(div().text_sm().truncate().child(me))
-            .child(
-                Button::new("sign-out")
-                    .danger()
-                    .compact()
-                    .label(tr::sign_out())
-                    .disabled(self.signing_out.is_some())
-                    .on_click(cx.listener(|home, _, _, cx| home.sign_out(cx))),
-            )
-            .into_any_element()
     }
 
     /// The sync's state, when it is not simply live.
@@ -505,6 +479,7 @@ impl Render for Home {
                 home.pane.dropped(&home.sync);
                 cx.notify();
             }))
+            .child(crate::activity::listener(&self.sync))
             .child(rail)
             .child(
                 v_flex()

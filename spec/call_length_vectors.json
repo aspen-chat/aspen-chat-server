@@ -1,0 +1,185 @@
+{
+  "description": "How long a DM call lasted, as its notice says it (client/packages/app/src/features/messages/callLength.ts, and the GPUI client's aspen_client_core::i18n::call_length): hours, minutes, and seconds, each a unit named in full as the locale names it (Intl.NumberFormat's style unit with unitDisplay long, ICU4X's long units), joined as the locale joins a list of things (Intl.ListFormat's long conjunction, ICU's wide and-list), leaving out parts that are zero and seconds once the call reached an hour; no time at all is 0 seconds. locale: the language. seconds: how long the call lasted. text: what is written.",
+  "vectors": [
+    {
+      "name": "en: no time at all",
+      "locale": "en",
+      "seconds": 0,
+      "text": "0 seconds"
+    },
+    {
+      "name": "en: one second",
+      "locale": "en",
+      "seconds": 1,
+      "text": "1 second"
+    },
+    {
+      "name": "en: seconds alone",
+      "locale": "en",
+      "seconds": 59,
+      "text": "59 seconds"
+    },
+    {
+      "name": "en: a minute",
+      "locale": "en",
+      "seconds": 60,
+      "text": "1 minute"
+    },
+    {
+      "name": "en: minutes and seconds",
+      "locale": "en",
+      "seconds": 125,
+      "text": "2 minutes and 5 seconds"
+    },
+    {
+      "name": "en: just short of an hour",
+      "locale": "en",
+      "seconds": 3599,
+      "text": "59 minutes and 59 seconds"
+    },
+    {
+      "name": "en: an hour",
+      "locale": "en",
+      "seconds": 3600,
+      "text": "1 hour"
+    },
+    {
+      "name": "en: seconds left out once it reached an hour",
+      "locale": "en",
+      "seconds": 3930,
+      "text": "1 hour and 5 minutes"
+    },
+    {
+      "name": "en: hours alone, the seconds left out",
+      "locale": "en",
+      "seconds": 7259,
+      "text": "2 hours"
+    },
+    {
+      "name": "en: past a day, still in hours",
+      "locale": "en",
+      "seconds": 90061,
+      "text": "25 hours and 1 minute"
+    },
+    {
+      "name": "es: no time at all",
+      "locale": "es",
+      "seconds": 0,
+      "text": "0 segundos"
+    },
+    {
+      "name": "es: one second",
+      "locale": "es",
+      "seconds": 1,
+      "text": "1 segundo"
+    },
+    {
+      "name": "es: seconds alone",
+      "locale": "es",
+      "seconds": 59,
+      "text": "59 segundos"
+    },
+    {
+      "name": "es: a minute",
+      "locale": "es",
+      "seconds": 60,
+      "text": "1 minuto"
+    },
+    {
+      "name": "es: minutes and seconds",
+      "locale": "es",
+      "seconds": 125,
+      "text": "2 minutos y 5 segundos"
+    },
+    {
+      "name": "es: just short of an hour",
+      "locale": "es",
+      "seconds": 3599,
+      "text": "59 minutos y 59 segundos"
+    },
+    {
+      "name": "es: an hour",
+      "locale": "es",
+      "seconds": 3600,
+      "text": "1 hora"
+    },
+    {
+      "name": "es: seconds left out once it reached an hour",
+      "locale": "es",
+      "seconds": 3930,
+      "text": "1 hora y 5 minutos"
+    },
+    {
+      "name": "es: hours alone, the seconds left out",
+      "locale": "es",
+      "seconds": 7259,
+      "text": "2 horas"
+    },
+    {
+      "name": "es: past a day, still in hours",
+      "locale": "es",
+      "seconds": 90061,
+      "text": "25 horas y 1 minuto"
+    },
+    {
+      "name": "de: no time at all",
+      "locale": "de",
+      "seconds": 0,
+      "text": "0 Sekunden"
+    },
+    {
+      "name": "de: one second",
+      "locale": "de",
+      "seconds": 1,
+      "text": "1 Sekunde"
+    },
+    {
+      "name": "de: seconds alone",
+      "locale": "de",
+      "seconds": 59,
+      "text": "59 Sekunden"
+    },
+    {
+      "name": "de: a minute",
+      "locale": "de",
+      "seconds": 60,
+      "text": "1 Minute"
+    },
+    {
+      "name": "de: minutes and seconds",
+      "locale": "de",
+      "seconds": 125,
+      "text": "2 Minuten und 5 Sekunden"
+    },
+    {
+      "name": "de: just short of an hour",
+      "locale": "de",
+      "seconds": 3599,
+      "text": "59 Minuten und 59 Sekunden"
+    },
+    {
+      "name": "de: an hour",
+      "locale": "de",
+      "seconds": 3600,
+      "text": "1 Stunde"
+    },
+    {
+      "name": "de: seconds left out once it reached an hour",
+      "locale": "de",
+      "seconds": 3930,
+      "text": "1 Stunde und 5 Minuten"
+    },
+    {
+      "name": "de: hours alone, the seconds left out",
+      "locale": "de",
+      "seconds": 7259,
+      "text": "2 Stunden"
+    },
+    {
+      "name": "de: past a day, still in hours",
+      "locale": "de",
+      "seconds": 90061,
+      "text": "25 Stunden und 1 Minute"
+    }
+  ]
+}

@@ -612,7 +612,21 @@ impl Render for ReactionsDialog {
                     .px_1()
                     .py_1()
                     .text_sm()
-                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .child(
+                        crate::profile_card::name_button(
+                            ("reactor", at),
+                            &self.sync,
+                            user,
+                            name.clone(),
+                            crate::profile_card::Place {
+                                community: self.community,
+                                channel: None,
+                            },
+                        )
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
+                    )
                     .when(removable, |row| {
                         let label = tr::remove_reactor(&name);
                         row.child(

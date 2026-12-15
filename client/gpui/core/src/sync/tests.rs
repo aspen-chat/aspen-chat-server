@@ -551,6 +551,39 @@ fn typing_notices_turned_off_say_the_caller_stopped_and_keep_quiet_until_on() {
 }
 
 #[test]
+fn typing_notices_follow_the_accounts_preference() {
+    let h = live(
+        |request| {
+            (path(request) == "/api/v1/users/@me/preferences").then(|| {
+                preferences(
+                    json!({ "privacy.typingNotices": false }),
+                    "2027-01-15T07:00:00Z",
+                )
+            })
+        },
+        vec![],
+    );
+    h.forget_told();
+    let channel = channel_id();
+    h.sync.note_typing(channel);
+    assert_eq!(h.told(), vec![], "turned off on another device");
+    h.sync.install_account_preferences(
+        serde_json::from_value(json!({
+            "values": { "privacy.typingNotices": true },
+            "updatedAt": "2027-01-15T08:00:00Z",
+        }))
+        .unwrap(),
+    );
+    h.sync.note_typing(channel);
+    assert_eq!(
+        h.told(),
+        vec![ClientMessage::Typing {
+            channel_id: channel
+        }]
+    );
+}
+
+#[test]
 fn the_channels_shown_are_told_latest_first_up_to_the_limit_until_the_last_view_goes() {
     let h = live(|_| None, vec![]);
     let limit = aspen_wire::limits::LIMITS.viewing_channels as usize;
@@ -1023,6 +1056,76 @@ fn a_vote_and_a_write_in_are_the_callers_own_but_an_answer_found_is_not_written(
     let added = h.pool.run_until(h.sync.write_in(poll_id(), label()));
     assert_eq!(added.ok(), Some(2));
     assert!(h.sync.store().my_write_ins(poll_id()).contains(&2));
+}
+
+#[test]
+fn a_poll_opened_is_held_at_once_or_shown_waiting_for_mana() {
+    let polls = format!("/api/v1/channels/{CHANNEL}/polls");
+    let status = Rc::new(Cell::new(201));
+    let answer = Rc::clone(&status);
+    let mut h = live(
+        move |request| {
+            (path(request) == polls && request.method == crate::net::Method::Post).then(|| {
+                match answer.get() {
+                    201 => json(201, record_json("poll", json!({ "id": POLL }))),
+                    _ => json(202, record_json("heldMessage", json!({}))),
+                }
+            })
+        },
+        vec![],
+    );
+    let request: aspen_client_api::PollCreateRequest = serde_json::from_value(json!({
+        "question": "Lunch?",
+        "options": [{ "label": "Soup" }, { "label": "Salad", "emoji": "🥗" }],
+        "multipleChoice": false,
+        "allowWriteIns": true,
+        "anonymous": false,
+        "durationSeconds": 3600,
+    }))
+    .unwrap();
+    let made = h.pool.run_until(h.sync.create_poll(channel_id(), &request));
+    assert!(matches!(made, Ok(PollMade::Posted(_))));
+    assert!(h.sync.store().poll(poll_id()).is_some());
+    assert!(h.sync.store().my_votes(poll_id()).is_empty());
+    status.set(202);
+    let made = h.pool.run_until(h.sync.create_poll(channel_id(), &request));
+    assert!(matches!(made, Ok(PollMade::Held(_))));
+    let held = h
+        .sync
+        .store()
+        .held_messages(HeldPlace::Channel(channel_id()))
+        .len();
+    assert_eq!(held, 1);
+}
+
+#[test]
+fn an_answers_voters_are_read_a_page_at_a_time_and_kept() {
+    let voters = format!("/api/v1/polls/{POLL}/votes/3");
+    let mut h = live(
+        move |request| {
+            (path(request) == voters).then(|| {
+                json(
+                    200,
+                    json!({
+                        "data": [record_json("user", json!({ "id": AUTHOR }))],
+                        "nextCursor": "next",
+                    }),
+                )
+            })
+        },
+        vec![],
+    );
+    let page = h
+        .pool
+        .run_until(h.sync.load_voters(poll_id(), 3, Some("first".into())))
+        .unwrap();
+    assert_eq!(page.next_cursor.as_deref(), Some("next"));
+    assert!(h.sync.store().user(page.data[0].id).is_some());
+    let asked = h
+        .requests(&format!("/api/v1/polls/{POLL}/votes/3"))
+        .remove(0);
+    assert!(asked.url.contains("cursor=first"));
+    assert!(asked.url.contains(&format!("limit={VOTERS_PAGE}")));
 }
 
 #[test]
