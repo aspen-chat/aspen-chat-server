@@ -491,6 +491,9 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   `--example call_moderation -- <origin> <directory>` drives blocking someone in a call, server
   muting and removing them from the participant menu, the Muted in calls list, being muted and
   removed by the owner, and joining and leaving from a voice channel's menu.
+  `--example dm_calls -- <origin> <directory>` drives a DM's calls and rings against a caller
+  ringing the app from an engine of their own: declining, a ring left to run out, accepting, and the
+  app ringing them, checking the ringtone and the dial tone by what the app plays.
 
 ## Verification before handing work back
 

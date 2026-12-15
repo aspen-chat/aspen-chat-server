@@ -68,7 +68,17 @@ pub fn bar(calls: &Entity<Calls>, sync: &Sync, open: OpenChannel, cx: &App) -> O
                     | CallStatus::Connected
                     | CallStatus::Rejoining,
                     _,
-                ) => sync.store().channel(channel).map(|held| held.name.clone()),
+                ) => {
+                    // A DM is named by its people, as its header names it.
+                    let store = sync.store();
+                    store.channel(channel).map(|held| {
+                        if aspen_client_core::notify_rules::is_dm(held) {
+                            aspen_client_core::dms::dm_title_of(&store, held)
+                        } else {
+                            held.name.clone()
+                        }
+                    })
+                }
             };
             (status, detail)
         }

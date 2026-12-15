@@ -10,6 +10,7 @@
 //! to draw (`video::Videos`).
 
 use super::engine::CallEngine;
+use super::sounds::Looped;
 use super::video::{Bound, Videos, Wanted};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{
@@ -19,7 +20,7 @@ use aspen_client_core::preferences::{
 use aspen_client_core::sync::{CallEvent, Sync};
 use aspen_client_io::Io;
 use aspen_client_webrtc::{
-    Audio, CameraChoice, CameraError, Device, ScreenChoice, ShareState, WebRtc,
+    Audio, CameraChoice, CameraError, Device, Playing, ScreenChoice, ShareState, WebRtc,
 };
 use aspen_wire::voice::VoiceSessionEndReason;
 use aspen_wire::{ChannelId, UserId};
@@ -144,7 +145,7 @@ pub struct Calls {
     /// tells the engine only of those it has not heard of and a change of volume only of what
     /// changed.
     told: HashMap<(Uuid, MediaSource), f64>,
-    /// The voice channel whose screen shows, while one does.
+    /// The channel whose call shows, a voice channel's screen or a DM's pane, while one does.
     stage: Option<ChannelId>,
     /// The videos the engine was last asked to watch.
     watched: Vec<WatchedVideo>,
@@ -160,6 +161,9 @@ pub struct Calls {
     /// Whether the dialog saying why the call ended has been shown for the end the engine
     /// holds (`ended::show`).
     end_shown: bool,
+    /// The ringtone and the dial tone while each is wanted, with what plays it, `None` when it
+    /// could not start.
+    looping: HashMap<Looped, Option<Playing>>,
     _snapshots: Option<Task<()>>,
     _answering: Option<Task<()>>,
     _frames: Option<Task<()>>,
@@ -218,6 +222,7 @@ impl Calls {
             share_serial: 0,
             focused_screen: None,
             end_shown: false,
+            looping: HashMap::new(),
             _snapshots: None,
             _answering: None,
             _frames: None,
@@ -380,6 +385,33 @@ impl Calls {
         cx.notify();
     }
 
+    /// Plays the ringtone while `ringtone` and the dial tone while `dial_tone` (`calls::rings`),
+    /// starting or stopping each only when its answer changes.
+    pub fn loop_rings(&mut self, ringtone: bool, dial_tone: bool, cx: &mut Context<Self>) {
+        for (looped, wanted) in [(Looped::Ringtone, ringtone), (Looped::DialTone, dial_tone)] {
+            match (wanted, self.looping.contains_key(&looped)) {
+                (true, false) => {
+                    let playing = match self.webrtc(cx) {
+                        Ok(webrtc) => super::sounds::play_looped(&webrtc, looped),
+                        Err(reason) => {
+                            log::warn!("the {looped:?} cannot be played: {reason}");
+                            None
+                        }
+                    };
+                    self.looping.insert(looped, playing);
+                }
+                (false, true) => {
+                    if let (Some(Some(playing)), Some(webrtc)) =
+                        (self.looping.remove(&looped), &self.webrtc)
+                    {
+                        webrtc.stop_playing(playing);
+                    }
+                }
+                (true, true) | (false, false) => {}
+            }
+        }
+    }
+
     /// The account's WebRTC, made now if it is not yet, with the devices chosen.
     fn webrtc(&mut self, cx: &mut Context<Self>) -> Result<Arc<WebRtc>, String> {
         if let Some(webrtc) = &self.webrtc {
@@ -439,8 +471,8 @@ impl Calls {
         before.is_some_and(|before| before.camera != wanted.camera)
     }
 
-    /// The voice channel whose screen shows now, if any; video is watched while it is the
-    /// call's.
+    /// The channel whose call shows now (a voice channel's screen, or a DM's above its
+    /// messages), if any; video is watched while it is the call's.
     pub fn show_stage(&mut self, channel: Option<ChannelId>, cx: &mut Context<Self>) {
         if self.stage != channel {
             self.stage = channel;

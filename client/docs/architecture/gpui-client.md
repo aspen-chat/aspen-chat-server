@@ -799,12 +799,29 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
     status, its channel (pressed, it opens it), mute, deafen, the camera and share while the call
     lets the user send them, and leave; under them, why the camera or the screen is not sent
     (`cameraNone`, `cameraFailed`, `cameraUnsent`, `shareFailed`, `shareUnsent`), until dismissed;
-  - the call screen in place of the conversation while a voice channel is open (`calls::screen`):
-    Join (for someone with Join voice in it) or Leave Call, the shared screens (one large, the rest
-    as thumbnails that focus it), and a tile for each participant, their camera in place of their
-    picture while it shows, those with a camera tiled first, marked blocked or muted for the reader.
-    The screens and cameras of someone silenced are neither watched nor drawn, and the sound of
-    their share is not played.
+  - the call screen in place of the conversation while a voice channel is open (`calls::screen`),
+    and above a DM's messages, no taller than 55% of the pane, while a call is under way there or
+    the user is in it (`calls::screen::dm_call`): Join (for someone with Join voice in it) or Leave
+    Call, the shared screens (one large, the rest as thumbnails that focus it), and a tile for each
+    participant, their camera in place of their picture while it shows, those with a camera tiled
+    first, marked blocked or muted for the reader, then a darkened tile for each person a DM's call
+    still rings. The screens and cameras of someone silenced are neither watched nor drawn, and the
+    sound of their share is not played.
+
+  A DM's header offers Start a call, or Join the call while one is under way, to someone with Join
+  voice in it, and nothing while they are in it; its row in the DM list is marked while a call is
+  under way, and the call bar names a DM's people. A call in a DM rings its other people
+  (`calls::rings`, the TypeScript client's `IncomingCall` and `DmCall`) until each joins or
+  declines, the call ends, or the ring's `until` passes, judged by the deployment's clock: the first
+  ring of the user still in force opens a dialog naming the caller and where from, with Decline
+  (Escape too) and Accept, which opens the DM and joins its call, and no close button; nothing rings
+  in do not disturb. While it shows, the ringtone loops, unless the DM is muted; while the user is
+  connected to a call that rings someone else, the dial tone loops under it. Both play through the
+  call's sounds (`WebRtc::play`), so the echo canceller hears them. `Home` follows the rings again
+  whenever the store or the call changes, and wakes when the next ring runs out, since a ring ends
+  with no event. `--example dm_calls` drives this against a deployment with a caller ringing the app
+  from an engine of their own: declining, a ring left to run out, accepting, and the app ringing
+  them, checking the ringtone and dial tone by what the app plays.
 
   The engine hears of the call from the event stream as well as from its voice server:
   `Sync::on_call_event` tells `Calls` of a `voiceSessionEnded` (the engine's `session_ended`, which

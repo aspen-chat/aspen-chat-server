@@ -1,8 +1,9 @@
-//! A voice channel's screen, in place of a history (`VoiceScreen.tsx`): everyone in its call as
-//! tiles, up to [`CALL_TILES_LIMIT`] and then how many more, each their picture ringed while
-//! they speak, their name, and their marks; and, where this build has calls, Join while the
-//! user is not in it and may join it (Join voice), or a red Leave Call while they are in it or
-//! joining. Leaving only leaves: nobody can end a call for everyone.
+//! A call's screen (`CallStage` in `VoiceScreen.tsx`), in place of a voice channel's history or
+//! above a DM's messages: everyone in its call as tiles, up to [`CALL_TILES_LIMIT`] and then how
+//! many more, each their picture ringed while they speak, their name, and their marks, then a
+//! darkened tile for each person a DM's call still rings (`calls::rings`); and, where this build
+//! has calls, Join while the user is not in it and may join it (Join voice), or a red Leave Call
+//! while they are in it or joining. Leaving only leaves: nobody can end a call for everyone.
 //!
 //! While the user is in the call, its video shows too: the shared screens above the tiles, one
 //! of them large and the rest as thumbnails to pick from, and each camera in its person's tile
@@ -52,7 +53,7 @@ pub fn screen(
     let video = Video::of(sync, calls, channel, cx);
     #[cfg(not(calls))]
     let video = Video;
-    let (community, name, shown, more) = {
+    let (community, join, shown, more) = {
         let store = sync.store();
         let held = store.channel(channel);
         let community = held.and_then(|held| held.community);
@@ -67,8 +68,17 @@ pub fn screen(
         .cloned()
         .collect();
         let more = voice.participants.len() - shown.len();
-        (community, name, shown, more)
+        // A DM's Join names no channel.
+        let join = match held {
+            Some(held) if aspen_client_core::notify_rules::is_dm(held) => tr::voice::join_call(),
+            Some(_) | None => tr::voice::join(name),
+        };
+        (community, join, shown, more)
     };
+    let rung: Vec<AnyElement> = super::rings::rung(sync, channel)
+        .into_iter()
+        .map(|user| ringing_tile(sync, user, community, cx))
+        .collect();
     let tiles: Vec<AnyElement> = shown
         .iter()
         .map(|participant| {
@@ -77,7 +87,7 @@ pub fn screen(
         })
         .collect();
     #[cfg(not(calls))]
-    let _ = &name;
+    let _ = &join;
     v_flex()
         .id("voice-screen")
         .flex_1()
@@ -90,7 +100,7 @@ pub fn screen(
             #[cfg(calls)]
             {
                 screen
-                    .children(actions(sync, calls, channel, &name, cx))
+                    .children(actions(sync, calls, channel, &join, cx))
                     .children(screens(&video, calls, community, sync, cx))
             }
             #[cfg(not(calls))]
@@ -98,7 +108,7 @@ pub fn screen(
                 screen
             }
         })
-        .child(if tiles.is_empty() {
+        .child(if tiles.is_empty() && rung.is_empty() {
             div()
                 .flex_1()
                 .flex()
@@ -116,6 +126,7 @@ pub fn screen(
                 .justify_center()
                 .gap_3()
                 .children(tiles)
+                .children(rung)
                 .into_any_element()
         })
         .when(more > 0, |screen| {
@@ -130,14 +141,54 @@ pub fn screen(
         .into_any_element()
 }
 
-/// Leave Call while the user is in this call or joining it, or Join while they may join it;
+/// A DM's call above its messages (`DmCall.tsx`), while one is under way there or the user is in
+/// it or joining it: the same screen a voice channel's call shows, no taller than a little over
+/// half the pane, so the conversation stays in view. No one moderates it: its people hold no
+/// community permission.
+pub fn dm_call(
+    sync: &Sync,
+    channel: ChannelId,
+    #[cfg(calls)] calls: &Entity<super::live::Calls>,
+    cx: &App,
+) -> Option<AnyElement> {
+    #[cfg(calls)]
+    let here = calls.read(cx).channel() == Some(channel);
+    #[cfg(not(calls))]
+    let here = false;
+    if !here && sync.store().channel_voice(channel).participants.is_empty() {
+        return None;
+    }
+    let tokens = cx.tokens();
+    Some(
+        v_flex()
+            .id("dm-call")
+            .test_support()
+            .role(Role::Region)
+            .aria_label(tr::voice::dm_call_label())
+            .flex_none()
+            .max_h(relative(0.55))
+            .min_h_0()
+            .border_b_1()
+            .border_color(tokens.line)
+            .child(screen(
+                sync,
+                channel,
+                #[cfg(calls)]
+                calls,
+                cx,
+            ))
+            .into_any_element(),
+    )
+}
+
+/// Leave Call while the user is in this call or joining it, or `join` while they may join it;
 /// nothing for someone without Join voice, whom the server would refuse.
 #[cfg(calls)]
 fn actions(
     sync: &Sync,
     calls: &Entity<super::live::Calls>,
     channel: ChannelId,
-    name: &str,
+    join: &str,
     cx: &App,
 ) -> Option<AnyElement> {
     use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -155,7 +206,7 @@ fn actions(
         Button::new("voice-join")
             .primary()
             .icon(Icon::Phone)
-            .label(tr::voice::join(name))
+            .label(join.to_owned())
             .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.join(channel, cx)))
     } else {
         return None;
@@ -440,5 +491,33 @@ fn tile(
                     }
                 }),
         )
+        .into_any_element()
+}
+
+/// A person a DM's call rings who has not joined: their picture and name, darkened, said to be
+/// ringing.
+fn ringing_tile(sync: &Sync, user: UserId, community: Option<CommunityId>, cx: &App) -> AnyElement {
+    let tokens = cx.tokens();
+    let name = name_in(user, community, sync);
+    let icon = sync.store().user(user).and_then(|held| held.icon);
+    v_flex()
+        .id(ElementId::Name(format!("voice-ringing-{}", user.0).into()))
+        .test_support()
+        .role(Role::ListItem)
+        .aria_label(name.clone())
+        .aria_description(tr::voice::ringing())
+        .w(TILE.width)
+        .h(TILE.height)
+        .p_3()
+        .gap_1()
+        .items_center()
+        .justify_center()
+        .rounded_lg()
+        .bg(tokens.surface_sunken)
+        .border_1()
+        .border_color(tokens.line)
+        .opacity(0.6)
+        .child(avatar(&name, icon, AvatarSize::Lg, sync, cx))
+        .child(div().max_w_full().truncate().text_sm().child(name))
         .into_any_element()
 }

@@ -15,7 +15,7 @@ use super::rows::{RowKey, row_key};
 use crate::avatar::{AvatarSize, avatar};
 use crate::blocking::{confirm_block, set_blocked};
 use crate::failure::say_failure;
-use crate::icons::Icon;
+use crate::icons::{Icon, Weight};
 use crate::people_picker::{self, Choosing};
 use crate::profile_card::{self, Place};
 use crate::theme::ActiveTokens as _;
@@ -372,6 +372,8 @@ impl Home {
             };
             avatar(&name, icon, AvatarSize::Md, &self.sync, cx)
         };
+        // A call under way in it (`DmLayout.tsx`'s `calling`).
+        let calling = !self.sync.store().channel_voice(id).participants.is_empty();
         let bell = mute
             .as_ref()
             .map(|mute| mute_bell(format!("{key}-muted"), self.mute_text(mute).into(), cx));
@@ -428,6 +430,18 @@ impl Home {
                 .child(picture)
                 .child(div().flex_1().min_w_0().truncate().child(dm.title.clone()))
                 .children(mention_badge(i64::from(*tags), cx))
+                .when(calling, |row| {
+                    row.child(
+                        div()
+                            .id(ElementId::Name(format!("{key}-calling").into()))
+                            .test_support()
+                            .role(Role::Image)
+                            .aria_label(tr::voice::call_under_way())
+                            .flex_none()
+                            .text_color(tokens.online)
+                            .child(KitIcon::new(Icon::Phone.weight(Weight::Fill)).size(px(14.))),
+                    )
+                })
                 .children(bell)
                 .child(menu_button);
         super::with_menu(format!("channel-{key}"), row, self.dm_menu(dm, cx))
@@ -628,6 +642,7 @@ impl Home {
                         )
                         .child(names),
                 )
+                .children(self.dm_call_button(channel, cx))
                 .when(group, |header| {
                     header
                         .child(
@@ -655,6 +670,48 @@ impl Home {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// The DM header's call button (`DmCallButton`): Start a call, or Join the call while one is
+    /// under way, for anyone with Join voice in it (a block between the two people of a
+    /// one-to-one DM leaves neither), and nothing while the user is in this DM's call or joining
+    /// it.
+    fn dm_call_button(&self, channel: ChannelId, cx: &Context<Self>) -> Option<AnyElement> {
+        #[cfg(calls)]
+        {
+            if !crate::calls::may_join(&self.sync, channel)
+                || self.calls.read(cx).channel() == Some(channel)
+            {
+                return None;
+            }
+            let label = if self
+                .sync
+                .store()
+                .channel_voice(channel)
+                .participants
+                .is_empty()
+            {
+                tr::voice::start_call()
+            } else {
+                tr::voice::join_call()
+            };
+            let calls = self.calls.clone();
+            Some(
+                Button::new("dm-call")
+                    .ghost()
+                    .small()
+                    .icon(Icon::Phone)
+                    .accessibility_label(label.clone())
+                    .tooltip(label)
+                    .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.join(channel, cx)))
+                    .into_any_element(),
+            )
+        }
+        #[cfg(not(calls))]
+        {
+            let _ = (channel, cx);
+            None
+        }
     }
 
     /// What the DMs show with none open: how to start one, and that there are none yet when

@@ -133,6 +133,9 @@ pub struct Home {
     /// until then each change is checked for their arrival, which announces no key when the
     /// account has never chosen.
     language_followed: bool,
+    /// DM calls' rings: the incoming call, the ringtone and dial tone, and when the next runs
+    /// out.
+    pub(crate) rings: crate::calls::rings::Rings,
 }
 
 impl Home {
@@ -180,8 +183,10 @@ impl Home {
         #[cfg(calls)]
         let calls = cx.new(|cx| crate::calls::live::Calls::new(sync.clone(), io.clone(), cx));
         #[cfg(calls)]
-        let calls_changed = cx.observe_in(&calls, window, |_, calls, window, cx| {
+        let calls_changed = cx.observe_in(&calls, window, |home, calls, window, cx| {
             crate::calls::ended::show(&calls, window, cx);
+            // The dial tone plays only while connected.
+            home.follow_rings(window, cx);
             cx.notify();
         });
         let home = cx.entity().downgrade();
@@ -226,6 +231,7 @@ impl Home {
             #[cfg(calls)]
             _calls_changed: calls_changed,
             language_followed: false,
+            rings: crate::calls::rings::Rings::default(),
         }
     }
 
@@ -256,7 +262,45 @@ impl Home {
         #[cfg(calls)]
         self.calls
             .update(cx, |calls, cx| calls.preferences_changed(cx));
+        self.follow_rings(window, cx);
         cx.notify();
+    }
+
+    /// Decides again what DM calls' rings show (`calls::rings`), as the store or the call
+    /// changes and as a ring runs out.
+    pub(crate) fn follow_rings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sync = self.sync.clone();
+        let open_dm = self.channel.filter(|_| self.dms);
+        #[cfg(calls)]
+        let joined = self.calls.read(cx).channel();
+        #[cfg(not(calls))]
+        let joined = None;
+        let channels: Vec<ChannelId> = open_dm.into_iter().chain(joined).collect();
+        #[cfg(calls)]
+        let (calls, answered) = {
+            let home = cx.entity().downgrade();
+            let answered: crate::calls::rings::incoming::Answered =
+                std::rc::Rc::new(move |accepted, window, cx| {
+                    let _ = home.update(cx, |home, cx| {
+                        if let Some(channel) = accepted {
+                            home.show_dm(channel, window, cx);
+                            home.calls.update(cx, |calls, cx| calls.join(channel, cx));
+                        }
+                        home.follow_rings(window, cx);
+                    });
+                });
+            (self.calls.clone(), answered)
+        };
+        self.rings.follow(
+            &sync,
+            #[cfg(calls)]
+            &calls,
+            #[cfg(calls)]
+            answered,
+            &channels,
+            window,
+            cx,
+        );
     }
 
     /// Keeps what is shown among what the caller holds: the first community when the one shown
@@ -374,11 +418,30 @@ impl Home {
         self.presence = channel.map(|channel| self.sync.watch_channel_presence(channel));
         #[cfg(calls)]
         {
-            let stage = self.voice_channel();
+            let stage = self.stage();
             self.calls
                 .update(cx, |calls, cx| calls.show_stage(stage, cx));
         }
+        self.follow_rings(window, cx);
         cx.notify();
+    }
+
+    /// The open channel, when it shows a call: a voice channel's screen, or a DM's call above
+    /// its messages.
+    #[cfg(calls)]
+    fn stage(&self) -> Option<ChannelId> {
+        self.channel.filter(|channel| {
+            self.sync
+                .store()
+                .channel(*channel)
+                .is_some_and(|held| match held.ty {
+                    ChannelType::Voice | ChannelType::Dm | ChannelType::GroupDm => true,
+                    ChannelType::Text
+                    | ChannelType::Thread
+                    | ChannelType::Plugin
+                    | ChannelType::Unrecognized => false,
+                })
+        })
     }
 
     /// The open channel, when it is a voice channel.
@@ -615,7 +678,26 @@ impl Render for Home {
         let main = match (&self.conversation, &self.missing, &self.invite) {
             (_, _, Some(invite)) => invite.clone().into_any_element(),
             (_, Some(absent), None) => self.missing_screen(&absent.clone(), cx),
-            (Some(conversation), None, None) => conversation.clone().into_any_element(),
+            (Some(conversation), None, None) => {
+                let call = self.channel.filter(|_| self.dms).and_then(|channel| {
+                    crate::calls::screen::dm_call(
+                        &self.sync,
+                        channel,
+                        #[cfg(calls)]
+                        &self.calls,
+                        cx,
+                    )
+                });
+                match call {
+                    Some(call) => v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .child(call)
+                        .child(conversation.clone())
+                        .into_any_element(),
+                    None => conversation.clone().into_any_element(),
+                }
+            }
             (None, None, None) if self.dms => self.dms_index(cx),
             (None, None, None) if self.belongs_nowhere() => {
                 let join = self.join_form(window, cx);

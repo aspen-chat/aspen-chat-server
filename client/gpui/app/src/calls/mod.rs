@@ -19,6 +19,7 @@ pub mod live;
 mod menu;
 pub mod muted_list;
 pub mod participants;
+pub mod rings;
 pub mod screen;
 #[cfg(calls)]
 mod sounds;
