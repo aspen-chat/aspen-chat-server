@@ -12,8 +12,9 @@
 //! WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
 //! Lite), it gives the account the deployment's top role with `admin grant`, allows that role to
-//! review reports and manage their categories with `admin allow`, and audits the
-//! Administration Dashboard's tabs too; without it, it says it left them out.
+//! review reports, manage their categories, and ban users with `admin allow`, and audits the
+//! deployment ban dialog a person's menu opens and the Administration Dashboard's tabs too;
+//! without it, it says it left them out.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
 //! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
 //! `gi.repository.Atspi`.
@@ -177,11 +178,13 @@ fn main() {
     let io = Io::new().unwrap();
     let name = support::register(&io, &origin);
     if !operator.is_empty() {
-        // The top role `admin grant` makes leaves out what the reports tabs need.
-        let commands: [&[&str]; 3] = [
+        // The top role `admin grant` makes leaves out what the reports tabs need, and Ban users,
+        // which the person menu's Ban from this server needs.
+        let commands: [&[&str]; 4] = [
             &["admin", "grant", &name],
             &["admin", "allow", "reviewReports"],
             &["admin", "allow", "manageReportCategories"],
+            &["admin", "allow", "banUsers"],
         ];
         for args in commands {
             let status = std::process::Command::new(&operator[0])
@@ -477,7 +480,18 @@ fn main() {
     });
     linger(&mut cx, window, Duration::from_millis(500));
     audit(&mut cx, &mut auditor, "person-menu", json!({}));
-    press(&mut cx, window, "escape");
+    if operator.is_empty() {
+        press(&mut cx, window, "escape");
+    } else {
+        // Ban from this server, which Ban users offers, opens the dashboard's ban dialog.
+        click_label(&mut cx, window, &tr::deployments::ban());
+        settle(&mut cx, window, |window| {
+            window.try_find_by_label(&tr::members::ban_now()).is_some()
+        });
+        linger(&mut cx, window, Duration::from_millis(500));
+        audit(&mut cx, &mut auditor, "person-ban-deployment", json!({}));
+        press(&mut cx, window, "escape");
+    }
     linger(&mut cx, window, Duration::from_millis(300));
 
     click_label(&mut cx, window, &tr::activity::open());
