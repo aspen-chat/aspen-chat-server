@@ -2,6 +2,7 @@
 //! toolkit, so its tests run alone, as the TypeScript client's `packages/protocol` is free of
 //! React. Where the two clients must agree, a vector file in `spec/` holds both to the same cases.
 
+pub mod admin;
 pub mod age_gate;
 pub mod channel_list;
 pub mod community_settings;

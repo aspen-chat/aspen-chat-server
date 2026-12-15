@@ -6,6 +6,7 @@
 //! holds to the TypeScript client's. `tr` has a function for each string; `parts` writes one
 //! whose arguments stand for something other than text (a person's chip, a link).
 
+pub mod figures;
 pub mod icu;
 
 use std::cell::RefCell;
@@ -195,6 +196,9 @@ struct Shown {
     lists: icu_list::ListFormatter,
     /// Hours, minutes, and seconds named in full: `2 minutes` in English.
     durations: Durations,
+    /// The locale figures are written in, and the dashboard's formatters, made when first asked.
+    locale: Locale,
+    figures: std::cell::OnceCell<figures::Figures>,
 }
 
 thread_local! {
@@ -379,10 +383,12 @@ pub fn show(resolved: Resolved) {
         field_date_times,
         lists: list_formatter(&locale),
         durations: Durations::of(&locale),
+        figures: std::cell::OnceCell::new(),
         plurals: plural_rules(&locale, PluralRuleType::Cardinal),
         ordinals: plural_rules(&locale, PluralRuleType::Ordinal),
         english_plurals: plural_rules(&english_locale, PluralRuleType::Cardinal),
         numbers,
+        locale,
         resolved,
         own,
         english,
@@ -407,6 +413,11 @@ fn current() -> Rc<Shown> {
 }
 
 impl Shown {
+    fn figures(&self) -> &figures::Figures {
+        self.figures
+            .get_or_init(|| figures::Figures::of(&self.locale))
+    }
+
     /// The template of `key` and whether it is in the shown language (else English's).
     fn template(&self, key: Key) -> (Option<&str>, bool) {
         match self.own.get(key.0) {

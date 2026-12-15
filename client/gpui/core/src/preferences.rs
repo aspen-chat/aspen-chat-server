@@ -234,6 +234,24 @@ pub const TYPING_NOTICES: AccountPreference<bool> = Preference {
     scope: PhantomData,
 };
 
+/// Whether the caller works with bots: the ID wizard and their bots dialog, under Settings'
+/// Developer section. Off until turned on, on every device the caller uses.
+pub const DEVELOPER_MODE: AccountPreference<bool> = Preference {
+    key: Cow::Borrowed("developer.mode"),
+    fallback: || false,
+    parse: Value::as_bool,
+    scope: PhantomData,
+};
+
+/// Whether everything with an id offers to copy it, last among its controls, while
+/// [`DEVELOPER_MODE`] is on. On unless turned off, and kept while developer mode is off.
+pub const ID_WIZARD: AccountPreference<bool> = Preference {
+    key: Cow::Borrowed("developer.idWizard"),
+    fallback: || true,
+    parse: Value::as_bool,
+    scope: PhantomData,
+};
+
 /// The language the app shows: a tag of a catalogue it has (`i18n::languages`), or
 /// [`crate::i18n::AUTOMATIC`] to follow the platform's languages. A tag this build lacks reads as
 /// itself and resolves as automatic does, so a newer client's choice is kept, not overwritten.
@@ -911,6 +929,8 @@ mod tests {
             ("EMOTICON_EMOJI", account(&EMOTICON_EMOJI)),
             ("NAME_COLORS", device(&NAME_COLORS)),
             ("TYPING_NOTICES", account(&TYPING_NOTICES)),
+            ("DEVELOPER_MODE", account(&DEVELOPER_MODE)),
+            ("ID_WIZARD", account(&ID_WIZARD)),
             ("LANGUAGE", account(&LANGUAGE)),
             ("MESSAGE_TEXT_SIZE", account(&MESSAGE_TEXT_SIZE)),
             ("MESSAGE_SPACING", account(&MESSAGE_SPACING)),

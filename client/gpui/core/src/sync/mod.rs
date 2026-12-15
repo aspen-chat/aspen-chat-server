@@ -14,6 +14,7 @@
 //! messages, polls, plugins, commands, frequent emoji) in `kept`.
 
 mod actions;
+mod admin;
 mod calls;
 mod composing;
 mod conversations;
@@ -31,6 +32,7 @@ mod sidebar;
 mod uploads;
 
 pub use actions::Edited;
+pub use admin::{CursorPage, DirectoryQuery};
 pub use composing::{MEMBER_SEARCH_PAGE, can_send_held_again};
 pub use conversations::{Echoed, REACTORS_PAGE};
 pub use joining::InviteLookup;
@@ -304,6 +306,8 @@ struct State {
     warned_loads: HashSet<MessageId>,
     /// The messages whose links are being read.
     link_loads: HashSet<MessageId>,
+    /// Whether the count of open report cases is being read (`ensure_open_reports`).
+    report_counts_load: bool,
 }
 
 impl Default for State {
@@ -360,6 +364,7 @@ impl Default for State {
             attachment_loads: HashSet::new(),
             warned_loads: HashSet::new(),
             link_loads: HashSet::new(),
+            report_counts_load: false,
         }
     }
 }
