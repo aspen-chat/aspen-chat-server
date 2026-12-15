@@ -48,22 +48,25 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     revealing the last item of a list aligned to its bottom pins it to its end, as scrolling there
     does (the End key). Upstream has none of these.
   - Lines laid out from their clusters (`src/text_system/clusters.rs`), where the text system gives
-    each glyph's pen position and advance (`GlyphMetrics`, carried in `ShapedGlyphs`; the cosmic-text
-    text system below gives them, macOS's and Windows' do not and lay out as upstream does). GPUI
-    takes from the shaper only each cluster's glyphs and width: clusters start on grapheme
-    boundaries, levels come from the bidi algorithm (UAX #9, with ICU4X's classes), a wrapped line
-    is broken in reading order at UAX #14's opportunities, with trailing spaces hanging, and each
-    row is reordered on its own (L1 and L2) and drawn from its first glyph's pen
+    each glyph's pen position and advance (`GlyphMetrics`, carried in `ShapedGlyphs`; the
+    cosmic-text text system below gives them, macOS's and Windows' do not and lay out as upstream
+    does). GPUI takes from the shaper only each cluster's glyphs and width: clusters start on
+    grapheme boundaries, levels come from the bidi algorithm (UAX #9, with ICU4X's classes), a
+    wrapped line is broken in reading order at UAX #14's opportunities, with trailing spaces
+    hanging, and each row is reordered on its own (L1 and L2) and drawn from its first glyph's pen
     (`LineLayout::pen_at`). Upstream wraps the drawn line from left to right in the order the
     platform's bidi put it, so a right-to-left paragraph's first row holds its last words, and a
     right-to-left run cut by a wrap reads backwards.
   - Carets, hit tests, selections, and arrow-key neighbours answered from the same clusters, by
     grapheme and in either direction: `ShapedLine::x_for_index`, `index_for_x`,
-    `closest_index_for_x`, `selected_spans`, `visual_neighbor`, and `is_rtl`, and on
-    `WrappedLineLayout` its own `position_for_index` and `index_for_position`, `selection_bounds`
-    (one box per run of adjacent selected clusters in each row, reaching up and down to the ink of
-    the row's glyphs, measured by `TextSystem::glyph_ink`), `visual_neighbor`, `is_rtl`, and
-    `row_ranges`. Upstream answers by glyph, left to right.
+    `closest_index_for_x` (the boundary whose caret is drawn nearest, so a press where the text
+    changes direction puts the caret where the press was), `selected_spans`, `arrow_neighbor`, and
+    `is_rtl`, and on `WrappedLineLayout` its own `position_for_index` and `index_for_position`,
+    `selection_bounds` (one box per run of adjacent selected clusters in each row, reaching up and
+    down to the ink of the row's glyphs, measured by `TextSystem::glyph_ink`), `arrow_neighbor`,
+    `is_rtl`, and `row_ranges`. `arrow_neighbor` moves as Chromium moves a caret in a line whose
+    direction is `auto`: in logical order, forward towards the paragraph's end. Upstream answers by
+    glyph, left to right.
   - `LineWrapper::break_indices` finds break opportunities with ICU4X's dictionary segmenter, so
     Thai, Lao, Khmer, and Myanmar break between words; upstream's breaks them only at spaces.
 
@@ -221,9 +224,9 @@ cargo test
 
 ## `harfrust`
 
-- **Upstream:** [harfbuzz/harfrust](https://github.com/harfbuzz/harfrust), version 0.5.2 as published
-  on crates.io, the version cosmic-text 0.19.0 shapes with. MIT, `LICENSE`, which the published
-  crate does not carry, so it is the repository's, as 0.15.0 publishes it.
+- **Upstream:** [harfbuzz/harfrust](https://github.com/harfbuzz/harfrust), version 0.5.2 as
+  published on crates.io, the version cosmic-text 0.19.0 shapes with. MIT, `LICENSE`, which the
+  published crate does not carry, so it is the repository's, as 0.15.0 publishes it.
 - **Imported in:** the commit "GPUI client: import harfrust 0.5.2 to fork": the published manifest,
   README, and sources, without cargo's `Cargo.toml.orig`, `.cargo_vcs_info.json`, and `Cargo.lock`.
 - **What differs:**

@@ -97,7 +97,10 @@ const vectors = {
 const written = `${JSON.stringify(vectors, null, 2)}\n`;
 if (check) {
   const current = readFileSync(outPath, "utf8");
-  if (JSON.parse(current).cases.length !== cases.length || JSON.stringify(JSON.parse(current).cases) !== JSON.stringify(cases)) {
+  if (
+    JSON.parse(current).cases.length !== cases.length ||
+    JSON.stringify(JSON.parse(current).cases) !== JSON.stringify(cases)
+  ) {
     console.error("spec/text/caret_vectors.json differs from what Chromium answers now");
     process.exit(1);
   }
