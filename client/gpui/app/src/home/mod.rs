@@ -93,6 +93,8 @@ pub struct Home {
     navigate: Navigate,
     /// Where a link leads while what it names is read.
     going: Option<Destination>,
+    /// Reading the channel `going` names, which the store lacks.
+    reading: Option<(ChannelId, Task<()>)>,
     /// What a link led to that is not there, said in place of a channel.
     missing: Option<Absent>,
     /// The invite screen a link opened, shown in place of a channel.
@@ -187,6 +189,7 @@ impl Home {
             _thread_events: None,
             navigate,
             going: None,
+            reading: None,
             missing: None,
             invite: None,
             join: None,
@@ -284,6 +287,7 @@ impl Home {
     /// plugins' views.
     fn open(&mut self, channel: Option<ChannelId>, window: &mut Window, cx: &mut Context<Self>) {
         self.going = None;
+        self.reading = None;
         if self.missing.take().is_some() | self.invite.take().is_some() {
             cx.notify();
         }
@@ -492,9 +496,9 @@ impl Render for Home {
         if !self.belongs_nowhere() {
             self.join = None;
         }
-        let main = match (&self.conversation, self.missing, &self.invite) {
+        let main = match (&self.conversation, &self.missing, &self.invite) {
             (_, _, Some(invite)) => invite.clone().into_any_element(),
-            (_, Some(absent), None) => self.missing_screen(absent, cx),
+            (_, Some(absent), None) => self.missing_screen(&absent.clone(), cx),
             (Some(conversation), None, None) => conversation.clone().into_any_element(),
             (None, None, None) if self.dms => self.dms_index(cx),
             (None, None, None) if self.belongs_nowhere() => {

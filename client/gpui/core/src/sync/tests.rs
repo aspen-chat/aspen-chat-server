@@ -2270,6 +2270,34 @@ fn a_plugin_s_events_reach_each_listener_until_it_stops_listening() {
     drop(listening);
 }
 
+#[test]
+fn a_channel_read_says_it_is_there_or_gone_and_a_failure_says_nothing_of_it() {
+    const HERE: &str = "aaaaaaaa-aaaa-7aaa-8aaa-0000000000a1";
+    const REFUSED: &str = "aaaaaaaa-aaaa-7aaa-8aaa-0000000000a2";
+    const FAILING: &str = "aaaaaaaa-aaaa-7aaa-8aaa-0000000000a3";
+    let mut h = live(
+        |request| match path(request).strip_prefix("/api/v1/channels/") {
+            Some(HERE) => Some(json(
+                200,
+                record_json("channel", json!({ "id": HERE, "community": COMMUNITY })),
+            )),
+            Some(REFUSED) => Some(problem(403, "forbidden")),
+            Some(FAILING) => Some(problem(500, "internalError")),
+            _ => None,
+        },
+        vec![],
+    );
+    let id = |written: &str| -> ChannelId { serde_json::from_value(json!(written)).unwrap() };
+    h.pool.run_until(h.sync.read_channel(id(HERE))).unwrap();
+    assert!(h.sync.store().channel(id(HERE)).is_some());
+    h.pool.run_until(h.sync.read_channel(id(REFUSED))).unwrap();
+    assert!(h.sync.store().missing(Missing::Channel(id(REFUSED))));
+    assert!(h.pool.run_until(h.sync.read_channel(id(FAILING))).is_err());
+    let store = h.sync.store();
+    assert!(store.channel(id(FAILING)).is_none());
+    assert!(!store.missing(Missing::Channel(id(FAILING))));
+}
+
 mod joining;
 mod uploads;
 

@@ -8,9 +8,11 @@
 use crate::dms::dm_title_of;
 use crate::i18n::tr;
 use crate::identity::shown_name;
+use crate::invite_links::APP_LINK_BASE;
+use crate::net::normalize_server_url;
 use crate::store::{RecordStore, Topic};
 use aspen_client_api::LinkedState;
-use aspen_client_markup::links::{Place, SelfLinkTarget, SelfRoute};
+use aspen_client_markup::links::{AspenLink, Place, SelfLinkTarget, SelfRoute};
 use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use uuid::Uuid;
 
@@ -64,6 +66,87 @@ pub fn destination(target: &SelfLinkTarget) -> Option<Destination> {
 /// `None` for another deployment's, which opens in the browser.
 pub fn invite_destination(code: &str, domain: &str, home_domain: &str) -> Option<Destination> {
     (domain == home_domain).then(|| Destination::Invite(code.to_owned()))
+}
+
+/// The longest link the system may hand the app: far longer than any it shares, so anything
+/// longer is not one of them (`MAX_LINK_CHARS`, the desktop shell's), counted in UTF-16 code
+/// units as it counts them.
+pub const APP_LINK_MAX_CHARS: usize = 2048;
+
+/// `text` when it is a link the system hands the app (`aspen://app/…`, the scheme it is
+/// registered for), and `None` for anything else the app is given: another `aspen:` address,
+/// a flag, a file.
+pub fn app_link(text: &str) -> Option<&str> {
+    let route = text.strip_prefix(APP_LINK_BASE)?;
+    (route.starts_with('/') && text.encode_utf16().count() <= APP_LINK_MAX_CHARS).then_some(text)
+}
+
+/// What `text`, a link handed to the app or a scanned code, leads to (`parseAspenLink`), as
+/// [`aspen_client_markup::links::aspen_link`] reads it, with a sign-in code's server read as a
+/// deployment's address the way one typed is ([`normalize_server_url`]): a link naming a server
+/// this client would refuse to reach leads nowhere.
+pub fn aspen_link(
+    text: &str,
+    home_hosts: &[String],
+    loopback_plain_text: bool,
+) -> Option<AspenLink> {
+    match aspen_client_markup::links::aspen_link(text, home_hosts)? {
+        AspenLink::DeviceLink { server, id } => Some(AspenLink::DeviceLink {
+            server: normalize_server_url(&server, loopback_plain_text).ok()?,
+            id,
+        }),
+        link @ (AspenLink::Invite { .. }
+        | AspenLink::Registration { .. }
+        | AspenLink::Channel { .. }
+        | AspenLink::Dm { .. }) => Some(link),
+    }
+}
+
+/// Where `link` opens in this client: the home's invite, registration, channel, and DM
+/// screens. `None` for a link to another deployment, which this client does not sign in to,
+/// and for a sign-in code, which it has no screen to approve. `home_hosts` are the home's
+/// addresses, as [`aspen_link`] was given them, since an invite's `?at=` may name the home.
+pub fn aspen_link_destination(link: &AspenLink, home_hosts: &[String]) -> Option<Destination> {
+    let home = |domain: &Option<String>| {
+        domain
+            .as_ref()
+            .is_none_or(|domain| home_hosts.contains(domain))
+    };
+    match link {
+        AspenLink::Invite { code, domain } => {
+            home(domain).then(|| Destination::Invite(code.clone()))
+        }
+        AspenLink::Registration { code, domain } => {
+            home(domain).then(|| Destination::Registration(code.clone()))
+        }
+        AspenLink::Channel {
+            domain,
+            community,
+            channel,
+        } => {
+            if !home(domain) {
+                return None;
+            }
+            Some(Destination::Channel {
+                community: Some(id(community)?),
+                channel: id(channel)?,
+                message: None,
+                thread: None,
+            })
+        }
+        AspenLink::Dm { domain, channel } => {
+            if !home(domain) {
+                return None;
+            }
+            Some(Destination::Channel {
+                community: None,
+                channel: id(channel)?,
+                message: None,
+                thread: None,
+            })
+        }
+        AspenLink::DeviceLink { .. } => None,
+    }
 }
 
 /// What a link to `target` is called (`SelfLink`'s path): the names of what its ids stand for,
@@ -507,6 +590,128 @@ mod tests {
         );
         assert_eq!(
             invite_destination("abc", "other.example", "chat.example"),
+            None
+        );
+    }
+
+    /// `parseAspenLink`'s shape for `link`, as `spec/markup/aspen_links.json` writes it.
+    fn link_json(link: &AspenLink) -> serde_json::Value {
+        use serde_json::json;
+        match link {
+            AspenLink::Invite { code, domain } => {
+                json!({"kind": "invite", "invite": {"code": code, "domain": domain}})
+            }
+            AspenLink::Registration { code, domain } => {
+                json!({"kind": "registration", "code": code, "domain": domain})
+            }
+            AspenLink::DeviceLink { server, id } => {
+                json!({"kind": "deviceLink", "server": server, "id": id})
+            }
+            AspenLink::Channel {
+                domain,
+                community,
+                channel,
+            } => json!({
+                "kind": "channel", "domain": domain, "community": community, "channel": channel,
+            }),
+            AspenLink::Dm { domain, channel } => {
+                json!({"kind": "dm", "domain": domain, "channel": channel})
+            }
+        }
+    }
+
+    #[test]
+    fn links_to_the_app_are_read_as_the_vectors_say() {
+        let path = format!(
+            "{}/../../../spec/markup/aspen_links.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let home: Vec<String> = serde_json::from_value(file["hosts"]["home"].clone()).unwrap();
+        let cases = file["vectors"].as_array().unwrap();
+        assert!(cases.len() >= 40, "{path} holds the vectors");
+        let failures: Vec<String> = cases
+            .iter()
+            .filter_map(|case| {
+                let input = case["input"].as_str().unwrap();
+                let read = aspen_link(input, &home, false)
+                    .as_ref()
+                    .map_or(serde_json::Value::Null, link_json);
+                (read != case["link"]).then(|| {
+                    format!(
+                        "{}: {input:?}\n  expected {}\n  got      {read}",
+                        case["name"], case["link"]
+                    )
+                })
+            })
+            .collect();
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn only_the_apps_own_links_are_taken_from_the_system() {
+        assert_eq!(
+            app_link("aspen://app/invite/abc"),
+            Some("aspen://app/invite/abc")
+        );
+        assert_eq!(app_link("aspen://app"), None);
+        assert_eq!(app_link("aspen://apps/invite/abc"), None);
+        assert_eq!(app_link("aspen://passkey/done"), None);
+        assert_eq!(app_link("https://chat.example/invite/abc"), None);
+        assert_eq!(app_link("--flag"), None);
+        let longest = format!("aspen://app/{}", "a".repeat(APP_LINK_MAX_CHARS - 12));
+        assert_eq!(app_link(&longest), Some(longest.as_str()));
+        assert_eq!(app_link(&format!("{longest}a")), None);
+    }
+
+    #[test]
+    fn a_link_opens_the_home_screen_it_names() {
+        let home = vec!["chat.example".to_owned()];
+        let open = |text: &str| {
+            aspen_link(text, &home, false).and_then(|link| aspen_link_destination(&link, &home))
+        };
+        assert_eq!(
+            open("aspen://app/invite/abc"),
+            Some(Destination::Invite("abc".to_owned()))
+        );
+        assert_eq!(
+            open("https://elsewhere.example/invite/abc?at=chat.example"),
+            Some(Destination::Invite("abc".to_owned()))
+        );
+        assert_eq!(open("https://elsewhere.example/invite/abc"), None);
+        assert_eq!(
+            open("aspen://app/register?invite=abc"),
+            Some(Destination::Registration("abc".to_owned()))
+        );
+        assert_eq!(
+            open(&format!(
+                "https://chat.example/communities/{COMMUNITY}/channels/{CHANNEL}"
+            )),
+            Some(Destination::Channel {
+                community: Some(uuid(COMMUNITY)),
+                channel: uuid(CHANNEL),
+                message: None,
+                thread: None,
+            })
+        );
+        assert_eq!(
+            open(&format!("aspen://app/dms/{DM}")),
+            Some(Destination::Channel {
+                community: None,
+                channel: uuid(DM),
+                message: None,
+                thread: None,
+            })
+        );
+        assert_eq!(
+            open(&format!("aspen://app/at/other.example/dms/{DM}")),
+            None
+        );
+        assert_eq!(
+            open(
+                "aspen://app/device-link?server=chat.example#AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+            ),
             None
         );
     }

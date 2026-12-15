@@ -5,20 +5,26 @@
 //! `ChannelScreen`'s missing states).
 
 use super::{Home, landing};
+use crate::conversation::home_host;
 use crate::joining::invite::InviteScreen;
+use crate::navigate::aspen_link_page;
+use crate::saved::LOOPBACK_PLAIN_TEXT;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::route::Destination;
+use aspen_client_core::route::{Destination, app_link, aspen_link, aspen_link_destination};
 use aspen_client_core::store::Missing;
 use aspen_client_core::sync::Status;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::Channel;
 use aspen_wire::{ChannelId, MessageId};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{StyledExt as _, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// What a link led to that the caller does not hold, said where the channel would be.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a link led to that the caller does not hold, or that could not be shown, said where the
+/// channel would be.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Absent {
     /// A community they are not in, or one that is gone (`communityNotFound`).
     Community,
@@ -26,6 +32,11 @@ pub(super) enum Absent {
     Channel,
     /// A DM they are not in, or one that is gone (`dms.notFound`).
     Dm,
+    /// A link to the app that names no route of it (`NotFound`).
+    Route,
+    /// What a link names could not be read, for a reason other than its not being there or not
+    /// being the caller's (`RouteError`): trying again goes there anew.
+    Unread(Destination),
 }
 
 /// A record a link names, as far as the store can say.
@@ -46,6 +57,7 @@ impl Home {
         cx: &mut Context<Self>,
     ) {
         self.going = None;
+        self.reading = None;
         self.missing = None;
         self.invite = None;
         match destination {
@@ -110,7 +122,7 @@ impl Home {
                     Some(_) => Absent::Channel,
                     None => Absent::Dm,
                 };
-                let held = match self.found(channel, live) {
+                let held = match self.found(channel, live, window, cx) {
                     Found::Here(held) => held,
                     Found::Gone => return self.show_missing(absent, window, cx),
                     Found::Coming => return,
@@ -134,7 +146,7 @@ impl Home {
                 {
                     return self.show_missing(Absent::Community, window, cx);
                 }
-                let starter = match thread.map(|thread| self.found(thread, live)) {
+                let starter = match thread.map(|thread| self.found(thread, live, window, cx)) {
                     None | Some(Found::Gone) => None,
                     Some(Found::Here(thread)) => thread.starter_message,
                     Some(Found::Coming) => return,
@@ -158,8 +170,15 @@ impl Home {
     }
 
     /// The channel `id` as the store holds it, asking the deployment for it once the sync is
-    /// live.
-    fn found(&self, id: ChannelId, live: bool) -> Found {
+    /// live. The answer arrives as a change to the store, which goes on from here; a read that
+    /// fails otherwise says so in place of the channel, since no change will come of it.
+    fn found(
+        &mut self,
+        id: ChannelId,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Found {
         let store = self.sync.store();
         if let Some(channel) = store.channel(id) {
             return Found::Here(channel.clone());
@@ -168,8 +187,26 @@ impl Home {
             return Found::Gone;
         }
         drop(store);
-        if live {
-            self.sync.ensure_channel(id);
+        if live
+            && self
+                .reading
+                .as_ref()
+                .is_none_or(|(reading, _)| *reading != id)
+        {
+            let sync = self.sync.clone();
+            let read = cx.spawn_in(window, async move |home, cx| {
+                let read = sync.read_channel(id).await;
+                let _ = home.update_in(cx, |home, window, cx| {
+                    home.reading = None;
+                    if let Err(error) = read {
+                        log::warn!("reading the channel a link names: {error}");
+                        if let Some(going) = home.going.clone() {
+                            home.show_missing(Absent::Unread(going), window, cx);
+                        }
+                    }
+                });
+            });
+            self.reading = Some((id, read));
         }
         Found::Coming
     }
@@ -180,6 +217,29 @@ impl Home {
         self.dms = absent == Absent::Dm;
         self.missing = Some(absent);
         cx.notify();
+    }
+
+    /// Opens `url`, a link the system handed the app (`aspen://app/…`), where it leads: a
+    /// screen of the home, another deployment's page in the system's browser, or what says
+    /// there is nothing there when it names no route of the app.
+    pub(crate) fn open_app_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(url) = app_link(url) else {
+            return log::info!("not opening a link the app does not take");
+        };
+        let homes: Vec<String> = home_host(self.sync.client().base_url())
+            .into_iter()
+            .collect();
+        let Some(link) = aspen_link(url, &homes, LOOPBACK_PLAIN_TEXT) else {
+            return self.show_missing(Absent::Route, window, cx);
+        };
+        if let Some(destination) = aspen_link_destination(&link, &homes) {
+            return self.go(destination, window, cx);
+        }
+        match aspen_link_page(&link) {
+            Some(page) => cx.open_url(&page),
+            // A sign-in code: approving one is not offered in this client.
+            None => log::info!("not opening a link this client has no screen for"),
+        }
     }
 
     /// Opens `channel` around `linked`, the message a link to it names, flashing it; an open
@@ -204,13 +264,38 @@ impl Home {
         self.linked = None;
     }
 
-    /// What is said in place of a channel a link led to that is not there.
-    pub(super) fn missing_screen(&self, absent: Absent, cx: &App) -> AnyElement {
+    /// What is said in place of a channel a link led to that is not there, or could not be
+    /// shown: with a way home, and for a read that failed, a way to try again.
+    pub(super) fn missing_screen(&self, absent: &Absent, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens();
         let text = match absent {
             Absent::Community => tr::community_not_found(),
             Absent::Channel => tr::channel_not_found(),
             Absent::Dm => tr::dms::not_found(),
+            Absent::Route => tr::not_found_heading(),
+            Absent::Unread(_) => tr::route_error_heading(),
+        };
+        let retry = match absent {
+            Absent::Unread(destination) => {
+                let destination = destination.clone();
+                Some(Button::new("retry").label(tr::retry()).on_click(
+                    cx.listener(move |home, _, window, cx| {
+                        home.go(destination.clone(), window, cx)
+                    }),
+                ))
+            }
+            Absent::Community | Absent::Channel | Absent::Dm | Absent::Route => None,
+        };
+        let home = matches!(absent, Absent::Route | Absent::Unread(_)).then(|| {
+            Button::new("back-home")
+                .ghost()
+                .label(tr::back_home())
+                .on_click(cx.listener(|home, _, window, cx| home.go(Destination::Home, window, cx)))
+        });
+        // The screens of their own have a heading; the rest say why the channel is not shown.
+        let (role, ink) = match home {
+            Some(_) => (Role::Heading, tokens.ink),
+            None => (Role::Paragraph, tokens.ink_muted),
         };
         v_flex()
             .id("missing")
@@ -218,17 +303,21 @@ impl Home {
             .flex_1()
             .items_center()
             .justify_center()
+            .gap_3()
             .p_6()
-            .text_color(tokens.ink_muted)
+            .text_color(ink)
             .child(
                 div()
                     .id("missing-text")
                     .test_support()
-                    .role(Role::Paragraph)
+                    .role(role)
                     .aria_label(text.clone())
                     .text_center()
+                    .when(home.is_some(), |text| text.text_xl().font_semibold())
                     .child(text),
             )
+            .children(retry)
+            .children(home)
             .into_any_element()
     }
 

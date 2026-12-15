@@ -368,20 +368,7 @@ fn invite_at(
     address: &RouteAddress,
     home_hosts: &[String],
 ) -> Option<(String, Option<String>, bool)> {
-    let (path, domain, named) = match ABROAD_ROUTE.captures(&address.path) {
-        Some(abroad) => (
-            abroad[2].to_owned(),
-            Some(decoded_domain(&abroad[1])?),
-            true,
-        ),
-        None => {
-            let domain = address
-                .host
-                .clone()
-                .filter(|host| !home_hosts.contains(host));
-            (address.path.clone(), domain, false)
-        }
-    };
+    let (domain, path, named) = deployment_route_of(address, home_hosts)?;
     let code = INVITE.captures(&path)?[1].to_owned();
     let at = if named {
         None
@@ -391,6 +378,110 @@ fn invite_at(
     Some(match at {
         Some(at) => (code, Some(at), true),
         None => (code, domain, named),
+    })
+}
+
+/// What a link to the app leads to (`AspenLink`), as a QR code or a link the system hands the app
+/// names it. `domain` is the deployment a link is of: `None` for the one in use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AspenLink {
+    Invite {
+        code: String,
+        domain: Option<String>,
+    },
+    Registration {
+        code: String,
+        domain: Option<String>,
+    },
+    /// A sign-in code: the server it belongs to, as the link writes it, and its id.
+    DeviceLink { server: String, id: String },
+    Channel {
+        domain: Option<String>,
+        community: String,
+        channel: String,
+    },
+    Dm {
+        domain: Option<String>,
+        channel: String,
+    },
+}
+
+/// A community channel's route, as mail's links name it.
+static CHANNEL_ROUTE: LazyLock<Regex> =
+    LazyLock::new(|| pattern(&format!("^/communities/({UUID})/channels/({UUID})$")));
+/// A DM's route, likewise.
+static DM_ROUTE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!("^/dms/({UUID})$")));
+/// A sign-in code's id: 32 random bytes, unpadded base64url, as the server makes them.
+static DEVICE_LINK_ID: LazyLock<Regex> = LazyLock::new(|| pattern("^[A-Za-z0-9_-]{32,128}$"));
+
+/// The deployment `address`'s route is of, the route within it, and whether the link names the
+/// deployment itself (`deploymentRoute`): under `/at/{domain}`, that deployment's; otherwise the
+/// one the link is on, `None` for one of `home_hosts` or none. `None` for an `/at/` with no
+/// domain to read.
+fn deployment_route_of(
+    address: &RouteAddress,
+    home_hosts: &[String],
+) -> Option<(Option<String>, String, bool)> {
+    if let Some(abroad) = ABROAD_ROUTE.captures(&address.path) {
+        return Some((
+            Some(decoded_domain(&abroad[1])?),
+            abroad[2].to_owned(),
+            true,
+        ));
+    }
+    let domain = address
+        .host
+        .clone()
+        .filter(|host| !home_hosts.contains(host));
+    Some((domain, address.path.clone(), false))
+}
+
+/// What `text`, a scanned code or a link handed to the app, leads to (`parseAspenLink`): a
+/// sign-in code, a registration invite, a community invite, or a channel or DM, read from the
+/// link as a whole in any form one takes. What it leads to is the deployment's whose address it
+/// is on: the one in use for `home_hosts` (host and port, in lower case) and for a link on no
+/// deployment's address. A sign-in code's server is as the link writes it, for the caller to
+/// read as a deployment's address. `None` for anything else, bare invite codes included, since
+/// text that merely looks like a code is not one.
+pub fn aspen_link(text: &str, home_hosts: &[String]) -> Option<AspenLink> {
+    let address = route_address(text)?;
+    if address.path == "/device-link" {
+        // The id is after `#`, which keeps it out of every server's log; a hash-routed page,
+        // whose route is its fragment, carries it as `link`.
+        let id = match address
+            .url
+            .fragment()
+            .filter(|fragment| !fragment.is_empty())
+        {
+            Some(fragment) => fragment.to_owned(),
+            None => query_value(&address.url, "link").unwrap_or_default(),
+        };
+        let server = query_value(&address.url, "server")?;
+        return DEVICE_LINK_ID
+            .is_match(&id)
+            .then_some(AspenLink::DeviceLink { server, id });
+    }
+    if let Some((code, domain, _)) = invite_at(&address, home_hosts) {
+        return Some(AspenLink::Invite { code, domain });
+    }
+    let (domain, path, named) = deployment_route_of(&address, home_hosts)?;
+    // Accounts are made at a deployment's own address, never under another's `/at/`.
+    if path == "/register" && !named {
+        let code = query_value(&address.url, "invite").unwrap_or_default();
+        return CODE
+            .is_match(&code)
+            .then_some(AspenLink::Registration { code, domain });
+    }
+    if let Some(channel) = CHANNEL_ROUTE.captures(&path) {
+        return Some(AspenLink::Channel {
+            domain,
+            community: channel[1].to_owned(),
+            channel: channel[2].to_owned(),
+        });
+    }
+    DM_ROUTE.captures(&path).map(|dm| AspenLink::Dm {
+        domain,
+        channel: dm[1].to_owned(),
     })
 }
 

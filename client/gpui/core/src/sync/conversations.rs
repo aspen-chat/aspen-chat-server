@@ -109,7 +109,8 @@ impl Sync {
 
     /// Reads one channel the store lacks in the background, once: a DM from before the last
     /// listing, or a thread a message names, whose summary it shows. One the caller may not
-    /// see, or that is gone, is marked missing.
+    /// see, or that is gone, is marked missing; a read that fails otherwise is left for the next
+    /// view that needs it to ask again.
     pub fn ensure_channel(&self, channel: ChannelId) {
         {
             let store = self.store();
@@ -121,16 +122,26 @@ impl Sync {
             return;
         }
         let sync = self.clone();
-        let generation = self.0.state.borrow().generation;
         self.spawn(async move {
-            let since = sync.0.runtime.now_ms();
-            let read = sync.0.client.call(ops::get_channel(&channel)).await;
+            let _ = sync.read_channel(channel).await;
             sync.0.state.borrow_mut().channel_loads.remove(&channel);
-            if !sync.current(generation) {
-                return;
-            }
-            match read {
-                Ok(found) => sync.write(|store| {
+        });
+    }
+
+    /// Reads the channel `channel` into the store, or marks it missing where the deployment
+    /// says it is gone or not the caller's to see: either is an answer, `Ok`. `Err` for a read
+    /// that failed otherwise, which says nothing of the channel. A read that ends after the
+    /// session's sync started over writes nothing.
+    pub async fn read_channel(&self, channel: ChannelId) -> Result<(), Error> {
+        let generation = self.0.state.borrow().generation;
+        let since = self.0.runtime.now_ms();
+        let read = self.0.client.call(ops::get_channel(&channel)).await;
+        if !self.current(generation) {
+            return Ok(());
+        }
+        match read {
+            Ok(found) => {
+                self.write(|store| {
                     store.ingest(
                         Included {
                             channels: Some(vec![found]),
@@ -138,16 +149,15 @@ impl Sync {
                         },
                         Some(since),
                     )
-                }),
-                Err(error)
-                    if error.is(ProblemCode::NotFound) || error.is(ProblemCode::Forbidden) =>
-                {
-                    sync.write(|store| store.mark_missing(Missing::Channel(channel)))
-                }
-                // Passing; the next view that needs it asks again.
-                Err(_) => {}
+                });
+                Ok(())
             }
-        });
+            Err(error) if error.is(ProblemCode::NotFound) || error.is(ProblemCode::Forbidden) => {
+                self.write(|store| store.mark_missing(Missing::Channel(channel)));
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Posts `content` with the files `attachments` names in the thread `thread`, as

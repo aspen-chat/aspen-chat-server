@@ -382,11 +382,12 @@ and pressed, `app::navigate::follow` takes it where it leads:
 
 - **A route of the home** opens here: `core::route` maps it to a `Destination`, which `Home::go`
   shows, as `selfLinkRoute` and the router do. A channel or DM the store lacks is read first
-  (`Sync::ensure_channel`); a thread opens beside its channel; a message opens its channel around it
-  (`Conversation::show_linked`), its row flashed in the accent's soft tint (held while motion is
-  reduced) until the reader scrolls. A community the caller is not in, a channel they may not see,
-  and a DM not theirs are said in place of the channel, as `CommunityScreen` and `ChannelScreen` say
-  them.
+  (`Sync::read_channel`), and a read that fails for another reason than its not being there says so
+  with Try again and a way home, as `RouteError` does; a thread opens beside its channel; a message
+  opens its channel around it (`Conversation::show_linked`), its row flashed in the accent's soft
+  tint (held while motion is reduced) until the reader scrolls. A community the caller is not in, a
+  channel they may not see, and a DM not theirs are said in place of the channel, as
+  `CommunityScreen` and `ChannelScreen` say them.
 - **An invite of the home** opens its invite screen, and a registration link its community invite's,
   or home (see Getting into a community).
 - **What this client has no screen for** (the dashboard, adding a bot, attributions, another
@@ -410,8 +411,29 @@ What a link finds comes with the history it was read in; for a message that arri
 edited, `Sync::ensure_links` reads the message's links once, and a link that read does not answer,
 or every link of a message gone or refused, is marked `Missing::Link`, shown as unavailable.
 
+### Links the system hands the app
+
+The desktop app takes `aspen://app/…` links, the ones invites and sign-in codes are shared as where
+a deployment names no web client, as the Electron app does (`appLinks.ts`): from its command line,
+from macOS's open-URL events, and from later launches. One instance runs at a time
+(`desktop/src/instance.rs`): a launch while one runs hands it its link, or asks it to come to the
+front, through a local socket in the app's data directory (a named pipe on Windows), and quits. Only
+links that start `aspen://app/` and are at most 2048 UTF-16 code units long are taken
+(`core::route::app_link`), and the window comes to the front for each.
+
+`Root::open_link` holds a link until a deployment is signed in to, then `Home::open_app_link` reads
+it as `parseAspenLink` does (`core::route::aspen_link`, over `markup::links::aspen_link`, held to it
+by `spec/markup/aspen_links.json`): a channel, DM, invite, or registration link of the home opens
+its screen; another deployment's opens on that deployment's web client; and a link naming no route
+of the app says there is nothing there, with a way home, as `NotFound` does. A sign-in code opens
+nothing, as this client has no screen to approve one.
+
+Nothing registers the scheme with the system, which is the installers' to do, and the GPUI apps have
+none yet; until then a link reaches the app only on its command line.
+
 `app/examples/links.rs` presses each kind of link headlessly against a deployment, and the way to a
-message linked to, and saves a screen of where each leads and of what each link finds.
+message linked to, and saves a screen of where each leads and of what each link finds; then hands
+the app links to a channel, an invite, and no page.
 
 ## Getting into a community
 

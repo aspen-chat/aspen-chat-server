@@ -1,7 +1,8 @@
 //! Drives links in messages headlessly against a running deployment: a link to a message, a
 //! channel, a DM, a thread, and a community opening where it leads, flashing the message it
-//! names, and what is said where it leads somewhere the reader may not go. Saves a PNG of each
-//! state: `cargo run -p aspen_gpui --example links -- http://127.0.0.1:19460 <directory>`.
+//! names, and what is said where it leads somewhere the reader may not go; and links the system
+//! hands the app (`aspen://app/…`), to a channel, to an invite, and to no page. Saves a PNG of
+//! each state: `cargo run -p aspen_gpui --example links -- http://127.0.0.1:19460 <directory>`.
 //! Registers accounts who share a community, so the deployment must allow registration without
 //! an invite. A development build only, since the address is plain HTTP at this machine.
 
@@ -25,7 +26,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{linger, save, sign_in};
+use support::drive::{linger, open_app_link, save, sign_in};
 
 /// Where the screens are saved, and the screen of a wait that times out.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
@@ -188,6 +189,72 @@ fn main() {
     links_in_messages(
         &mut cx, window, &origin, &me, &pal, &stranger, community, general, &directory,
     );
+    app_links(&mut cx, window, &me, &stranger, community, &directory);
+}
+
+/// Links the system hands the app (`aspen://app/…`): a channel's opens it, an invite's shows
+/// the invite, and one naming no route of the app says there is nothing there, with a way home.
+fn app_links(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    me: &Person,
+    stranger: &Person,
+    community: CommunityId,
+    directory: &Path,
+) {
+    let random = block_on(
+        me.client
+            .call(operations::list_community_channels(&community)),
+    )
+    .expect("listing the channels")
+    .data
+    .into_iter()
+    .find(|channel| channel.name == "random")
+    .expect("the seeded community has random")
+    .id;
+    open_app_link(
+        cx,
+        window,
+        &format!(
+            "aspen://app/communities/{}/channels/{}",
+            community.0, random.0
+        ),
+    );
+    settle(cx, window, |window| showing(window, "random"));
+    save(cx, window, directory, "app-link-channel");
+
+    let theirs_name = format!("Theirs {}", fastrand::u16(..));
+    let theirs = block_on(
+        stranger
+            .client
+            .call(operations::create_community(&request(json!({
+                "name": theirs_name,
+            })))),
+    )
+    .expect("making the stranger's community")
+    .id;
+    let invite = block_on(
+        stranger
+            .client
+            .call(operations::create_invite(&theirs, &request(json!({})))),
+    )
+    .expect("inviting");
+    open_app_link(cx, window, &format!("aspen://app/invite/{}", invite.code));
+    settle(cx, window, |window| {
+        shows(window, &tr::invited_to(&theirs_name))
+    });
+    save(cx, window, directory, "app-link-invite");
+
+    open_app_link(cx, window, "aspen://app/no/such/page");
+    settle(cx, window, |window| {
+        shows(window, &tr::not_found_heading()) && shows(window, &tr::back_home())
+    });
+    save(cx, window, directory, "app-link-not-found");
+    support::drive::click_label(cx, window, &tr::back_home());
+    settle(cx, window, |window| {
+        !shows(window, &tr::not_found_heading())
+            && shows(window, &tr::message_placeholder("general"))
+    });
 }
 
 /// A link to each place pressed in turn, each posted by `pal` as the newest message of the
