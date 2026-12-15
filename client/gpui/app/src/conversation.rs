@@ -1461,6 +1461,23 @@ impl Conversation {
         }));
     }
 
+    #[cfg(feature = "automation")]
+    pub(crate) fn state(&self) -> crate::automation::ConversationState {
+        let store = self.sync.store();
+        let held = store.messages(self.channel);
+        let top = self.list.logical_scroll_top();
+        crate::automation::ConversationState {
+            viewport: self.list.viewport_bounds(),
+            held: self.ids.len(),
+            has_older: held.is_some_and(|window| window.has_older),
+            at_latest: held.is_none_or(|window| window.at_latest),
+            loading: self.loading.is_some(),
+            at_top: top.item_ix == 0 && top.offset_in_item <= px(0.),
+            // A list anchored to its foot holds no anchor of its own while it shows its end.
+            at_bottom: top.item_ix >= self.ids.len(),
+        }
+    }
+
     /// Lays the newest row out again, under which the caller's unsent messages are drawn.
     fn remeasure_foot(&self) {
         if let Some(last) = self.ids.len().checked_sub(1) {

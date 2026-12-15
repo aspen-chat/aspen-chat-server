@@ -11,9 +11,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// Whether plain `http:` may reach this machine's own addresses: in a development build alone,
-/// whose server runs there.
-pub const LOOPBACK_PLAIN_TEXT: bool = cfg!(debug_assertions);
+/// Whether plain `http:` may reach this machine's own addresses: in a development build, whose
+/// server runs there, and in a build with the `loopback-http` feature.
+pub const LOOPBACK_PLAIN_TEXT: bool = cfg!(any(debug_assertions, feature = "loopback-http"));
 
 /// The install's storage and saved sign-ins, once they are open.
 #[derive(Clone)]

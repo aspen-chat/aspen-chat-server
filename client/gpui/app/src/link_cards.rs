@@ -9,7 +9,7 @@
 use crate::attachments::play_mark;
 use crate::embed::BrowserView;
 use crate::icons::{Icon, Weight};
-use crate::media::{Media, Seen, Waits};
+use crate::media::{Fit, Media, Seen, Waits};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::media::video::player_src;
 use aspen_client_core::media::{MAX_PICTURE_HEIGHT, kept_room};
@@ -192,14 +192,9 @@ fn card_picture(
     cx: &App,
 ) -> Option<AnyElement> {
     let theme = cx.theme();
-    let seen = Media::global(cx).picture(src, cx);
-    let size = width.zip(height).or(match &seen {
-        Seen::Ready(image) => {
-            let size = image.size(0);
-            Some((size.width.0.max(1) as u32, size.height.0.max(1) as u32))
-        }
-        Seen::Reading | Seen::Failed => None,
-    });
+    let media = Media::global(cx);
+    let seen = media.picture(src, Fit::contain(px(room), px(MAX_PICTURE_HEIGHT)), cx);
+    let size = width.zip(height).or_else(|| media.source_size(src));
     match seen {
         Seen::Failed => None,
         Seen::Reading => {
@@ -259,7 +254,7 @@ fn video_card(
     });
     let height = width * video_height.max(1) as f32 / video_width.max(1) as f32;
     let poster = preview.image_url.as_deref().map(|src| {
-        let seen = Media::global(cx).picture(src, cx);
+        let seen = Media::global(cx).picture(src, Fit::cover(px(width), px(height)), cx);
         if let Seen::Reading = seen {
             drawing.waits.wait(src, drawing.message);
         }

@@ -11,6 +11,11 @@ description = "The GPUI client for Linux, macOS, Windows, and iOS."
 # machine without Xcode's Metal Toolchain can build it for the simulator. Shipping builds leave it
 # off and precompile them.
 runtime-shaders = ["gpui_platform_ios/runtime_shaders"]
+# What the `memory` example drives the app with (`aspen_gpui::automation`), and plain HTTP to a
+# deployment on this machine in a release build, which it is measured against. Shipping builds
+# leave both off.
+automation = ["aspen_gpui/automation"]
+loopback-http = ["aspen_gpui/loopback-http"]
 
 [dependencies]
 aspen_client_io = { path = "../io" }
@@ -24,7 +29,8 @@ log = "0.4"
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 interprocess = "2.4"
 
-# Checking that the socket's directory is the user's own.
+# Checking that the socket's directory is the user's own, and `mallopt`, which `allocator` sets
+# glibc's allocator up with.
 [target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
 libc = "0.2"
 
@@ -36,3 +42,13 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 # gpui-kit opens the platform on desktop; on a phone the application supplies it.
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_platform_ios = "0.3.0"
+
+[dev-dependencies]
+aspen_client_core = { path = "../core" }
+aspen_wire = { path = "../../../server/wire" }
+futures = { version = "0.3", default-features = false, features = ["executor"] }
+uuid = "1.16.0"
+
+[[example]]
+name = "memory"
+required-features = ["automation", "loopback-http"]

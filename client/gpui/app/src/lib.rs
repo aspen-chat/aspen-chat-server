@@ -5,6 +5,8 @@ mod activity;
 mod age_gate;
 mod announce;
 mod attachments;
+#[cfg(feature = "automation")]
+pub mod automation;
 mod avatar;
 mod blocking;
 pub mod calls;

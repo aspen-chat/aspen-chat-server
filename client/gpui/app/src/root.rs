@@ -399,6 +399,19 @@ impl Root {
         self.open_links(window, cx);
     }
 
+    /// The home of the deployment signed in to, while it is shown: not while a gate the session
+    /// owes holds it.
+    #[cfg(feature = "automation")]
+    pub(crate) fn signed_in_home(&self) -> Option<&Entity<Home>> {
+        match &self.screen {
+            Screen::Home {
+                shown: Shown::App(home),
+                ..
+            } => Some(home),
+            _ => None,
+        }
+    }
+
     fn refused(&self, unreadable: bool, cx: &mut Context<Self>) -> AnyElement {
         let (heading, body, other) = if unreadable {
             (
@@ -461,6 +474,8 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Before anything beneath draws a picture, which is decoded for the window's scale.
+        crate::media::Media::note_window(window, cx);
         // The regional CJK face follows the language shown, which can change while it is open.
         crate::fonts::fall_back(window);
         // Titled after where the reader is, no more closely than a community, as the TypeScript

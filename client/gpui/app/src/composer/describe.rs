@@ -3,7 +3,7 @@
 //! within the deployment's `attachmentDescriptionChars`, and kept when saved. Its X closes it
 //! without saving.
 
-use crate::media::{Media, Seen};
+use crate::media::{Fit, Media, Seen};
 use aspen_client_core::i18n::tr;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -94,7 +94,9 @@ impl Render for Describe {
         let theme = cx.theme();
         // What is being described is the picture itself, so it has no text in place of it.
         let picture = self.picture.as_ref().map(|src| {
-            let drawn = match Media::global(cx).picture(src, cx) {
+            // No taller than `PICTURE_HEIGHT`, and as wide as the dialog lets that be.
+            let fit = Fit::contain(px(f32::INFINITY), PICTURE_HEIGHT);
+            let drawn = match Media::global(cx).picture(src, fit, cx) {
                 Seen::Ready(image) => img(image)
                     .w_full()
                     .max_h(PICTURE_HEIGHT)

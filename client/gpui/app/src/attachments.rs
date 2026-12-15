@@ -13,14 +13,14 @@
 
 use crate::files;
 use crate::icons::{Icon, Weight};
-use crate::media::{Head, Media, Seen, Waits};
+use crate::media::{Fit, Head, Media, Seen, Waits};
 use crate::named_menu::NamedContextMenu as _;
 use crate::sideways::Sideways;
 use aspen_client_core::groups;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::media::{
-    self as sorting, Held, INLINE_IMAGE_LIMIT, Picture, Shown, Sorted, TextFile, kept_room,
-    split_inline,
+    self as sorting, Held, INLINE_IMAGE_LIMIT, MAX_PICTURE_HEIGHT, Picture, Shown, Sorted,
+    TextFile, kept_room, split_inline,
 };
 use aspen_client_core::store::{Missing, RecordStore};
 use aspen_client_core::sync::Sync;
@@ -614,7 +614,8 @@ fn video_poster(drawing: &MediaDrawing, video: &Shown, cx: &App) -> AnyElement {
         .description
         .clone()
         .unwrap_or_else(|| video.file_name.clone());
-    let seen = media.picture(&poster.src, cx);
+    let fit = Fit::contain(px(width), px(height));
+    let seen = media.picture(&poster.src, fit, cx);
     if matches!(seen, Seen::Reading) {
         drawing.waits.wait(&poster.src, drawing.message.id);
     }
@@ -627,7 +628,7 @@ fn video_poster(drawing: &MediaDrawing, video: &Shown, cx: &App) -> AnyElement {
         Seen::Reading | Seen::Failed => div().size_full().bg(theme.muted).into_any_element(),
     };
     if covered(drawing, video) {
-        let blurred = picture(media.blurred(&poster.src, cx));
+        let blurred = picture(media.blurred(&poster.src, fit, cx));
         let room = div().w(px(width)).h(px(height)).into_any_element();
         return spoiler_cover(drawing, video.id, room, false, Some(blurred), cx);
     }
@@ -690,19 +691,21 @@ fn picture_item(
     let theme = cx.theme();
     let media = Media::global(cx);
     let full = picture.shown();
+    // As `kept_room` draws it: within the column, no taller than a message's pictures.
+    let fit = Fit::contain(px(drawing.column), px(MAX_PICTURE_HEIGHT));
     // The copy where there is one and it has not failed, unless the original is already here.
     let original_here = matches!(media.held(full), Some(Seen::Ready(_)));
     let preview = picture
         .preview
         .as_ref()
         .filter(|_| !original_here)
-        .filter(|preview| !matches!(media.picture(&preview.src, cx), Seen::Failed));
+        .filter(|preview| !matches!(media.picture(&preview.src, fit, cx), Seen::Failed));
     let src = preview.map_or(full, |preview| preview.src.as_str());
     let size = match preview {
         Some(preview) => Some((preview.width, preview.height)),
         None => picture.width.zip(picture.height),
     };
-    let seen = media.picture(src, cx);
+    let seen = media.picture(src, fit, cx);
     if let Seen::Failed = seen {
         // A link's picture that cannot be loaded shows as the link it came from; an attachment
         // is said to be unavailable.
@@ -724,15 +727,8 @@ fn picture_item(
     if let Seen::Reading = seen {
         drawing.waits.wait(src, drawing.message.id);
     }
-    let arrived = match &seen {
-        Seen::Ready(image) => {
-            let size = image.size(0);
-            Some((size.width.0.max(1) as u32, size.height.0.max(1) as u32))
-        }
-        Seen::Reading | Seen::Failed => None,
-    };
     let room = size
-        .or(arrived)
+        .or_else(|| media.source_size(src))
         .map(|(width, height)| kept_room(width, height, drawing.column));
     let sized = |element: Div| match room {
         Some((width, height)) => element.w(px(width)).h(px(height)),
@@ -745,7 +741,7 @@ fn picture_item(
             .attachment
             .is_some_and(|id| !drawing.revealed.contains(&id));
     let drawn = match (&seen, covered) {
-        (Seen::Ready(_), true) => match media.blurred(src, cx) {
+        (Seen::Ready(_), true) => match media.blurred(src, fit, cx) {
             Seen::Ready(blurred) => img(blurred)
                 .size_full()
                 .object_fit(ObjectFit::Fill)

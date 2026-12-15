@@ -513,6 +513,33 @@ impl Home {
         cx.notify();
     }
 
+    /// Shows `channel`'s community and opens `channel` in it, as choosing the channel in the
+    /// channel list does; `false` when it is not a channel of a community the caller holds.
+    #[cfg(feature = "automation")]
+    pub(crate) fn open_community_channel(
+        &mut self,
+        channel: ChannelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let community = self
+            .sync
+            .store()
+            .channel(channel)
+            .and_then(|held| held.community);
+        let Some(community) = community else {
+            return false;
+        };
+        self.choose_community(community, window, cx);
+        self.open(Some(channel), window, cx);
+        true
+    }
+
+    #[cfg(feature = "automation")]
+    pub(crate) fn conversation(&self) -> Option<&Entity<Conversation>> {
+        self.conversation.as_ref()
+    }
+
     /// Opens the thread `starter` starts, or the box that starts one, beside the conversation.
     fn open_thread(&mut self, starter: MessageId, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(conversation), Some(channel)) = (self.conversation.clone(), self.channel) else {

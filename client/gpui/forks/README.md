@@ -197,12 +197,20 @@ cp client/gpui/forks/gpui/src/platform/test/window.rs <gpui>/crates/gpui/src/pla
   which `tests/colr/build.py` writes with fontTools, and a COLRv1 and a bitmap emoji font where one
   is installed (or named by `ASPEN_COLRV1_EMOJI_FONT`).
 
+- **Vulkan before GL:** a native window's context is made on an instance with Vulkan alone, refusing
+  software adapters, and only when that gives none that configures the surface on one with Vulkan
+  and GL, as upstream makes it (`create_context_and_surface`; `WgpuContext::instance` takes the
+  backends). wgpu's GL backend opens EGL as its instance is made, which loads every vendor glvnd
+  lists, so upstream's instance maps Mesa's libgallium and libLLVM and NVIDIA's EGL libraries, up to
+  100 MB resident, on a machine drawing with NVIDIA's Vulkan driver. The headless context tests and
+  benchmarks use keeps both backends.
+
 - **Upstream's own fix:** GPUI's `main` draws variable fonts at the requested weight since
   zed-industries/gpui#313 and #359 (with fallback faces following the weight, which this fork does
   not do). It does not draw COLRv1 paint graphs: since zed-industries/gpui#417 it draws such a
   glyph's outline in the text colour, and zed-industries/gpui#86, open, asks for colour. Drop this
-  fork when the client moves to a GPUI release that has the weights and draws COLRv1 in colour; run
-  `tests/colr.rs` against it first.
+  fork when the client moves to a GPUI release that has the weights, draws COLRv1 in colour, and
+  makes no GL instance where Vulkan draws; run `tests/colr.rs` against it first.
 
 ### Running its tests
 

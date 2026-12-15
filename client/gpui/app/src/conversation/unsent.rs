@@ -11,7 +11,7 @@
 use super::Conversation;
 use crate::icons::Icon;
 use crate::markdown::{self, Drawing};
-use crate::media::{Media, Seen};
+use crate::media::{Fit, Media, Seen};
 use crate::message_text;
 use crate::theme::{Contrast, Look};
 use aspen_client_core::i18n::{self, tr};
@@ -467,7 +467,7 @@ impl Conversation {
                 .text_sm()
         };
         let thumbnail = |src: &str, cx: &App| {
-            let drawn = match Media::global(cx).picture(src, cx) {
+            let drawn = match Media::global(cx).picture(src, Fit::square(THUMBNAIL), cx) {
                 Seen::Ready(image) => img(image)
                     .size_full()
                     .object_fit(ObjectFit::Cover)
