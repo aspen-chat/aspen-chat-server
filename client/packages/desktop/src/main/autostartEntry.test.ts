@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { autostartEntry, execArgument } from "./autostartEntry.ts";
+
+/** The entries the GPUI client's autostart writes too (`client/gpui/desktop/src/autostart.rs`). */
+const vectors = JSON.parse(
+  readFileSync(
+    new URL("../../../../../spec/autostart_entry_vectors.json", import.meta.url),
+    "utf8",
+  ),
+) as { cases: { description: string; executable: string; name: string; entry: string }[] };
 
 void describe("execArgument", () => {
   void it("quotes a plain path", () => {
@@ -29,4 +38,10 @@ void describe("autostartEntry", () => {
   void it("keeps a name to one line", () => {
     assert.match(autostartEntry("/a", "As\npen"), /^Name=As pen$/m);
   });
+
+  for (const vector of vectors.cases) {
+    void it(`writes ${vector.description.toLowerCase()} as spec/autostart_entry_vectors.json says`, () => {
+      assert.equal(autostartEntry(vector.executable, vector.name), vector.entry);
+    });
+  }
 });

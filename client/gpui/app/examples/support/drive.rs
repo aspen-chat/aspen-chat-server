@@ -176,6 +176,43 @@ pub fn click_label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: 
     .unwrap();
 }
 
+/// Scrolls Settings, by the wheel, until the control labelled `label` lies inside it, as a
+/// person would before clicking it.
+pub fn reveal_in_settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    for _ in 0..60 {
+        let step = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let inside = window.find("settings").bounds();
+                let at = window.find_by_label(label).bounds().center();
+                let step = if at.y > inside.bottom() - px(8.) {
+                    -120.
+                } else if at.y < inside.top() + px(8.) {
+                    120.
+                } else {
+                    return None;
+                };
+                window.dispatch_event(
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: inside.center(),
+                        delta: ScrollDelta::Pixels(point(px(0.), px(step))),
+                        modifiers: Modifiers::default(),
+                        touch_phase: TouchPhase::Moved,
+                        source: ScrollSource::default(),
+                    }),
+                    cx,
+                );
+                Some(())
+            })
+            .unwrap();
+        if step.is_none() {
+            return;
+        }
+        cx.run_until_parked();
+    }
+    panic!("{label} never scrolled into view");
+}
+
 /// The one element labelled `label` whose role is `role`, where another element shares the name:
 /// a category's heading and the button inside it that folds the category are both named by it.
 pub fn find_with_role(window: &Window, label: &str, role: Role) -> ElementSnapshot {

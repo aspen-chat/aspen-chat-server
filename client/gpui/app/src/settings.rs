@@ -1,10 +1,11 @@
 //! The caller's settings (`SettingsDialog.tsx`), in the TypeScript client's order of what this
 //! client has: their account, audio and video (on the builds with calls), notifications, the
-//! language shown, appearance, messages, privacy, and the people they blocked, with About Aspen and Sign out at the foot. Each setting is kept
-//! where the TypeScript client keeps it: on this install (the palette, the colour scheme, the
-//! contrast, the language until the account's is read), on this device as a device preference,
-//! or with the account as an account preference, which every device of theirs follows
-//! (`preferences.md`).
+//! desktop app's (where its shell offers them, `background::settings_section`), the language
+//! shown, appearance, messages, privacy, and the people they blocked, with About Aspen and Sign
+//! out at the foot. Each setting is kept where the TypeScript client keeps it: on this install
+//! (the palette, the colour scheme, the contrast, the language until the account's is read, the
+//! desktop app's in `background.json`), on this device as a device preference, or with the
+//! account as an account preference, which every device of theirs follows (`preferences.md`).
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::failure::failure_text;
@@ -103,7 +104,7 @@ impl AudioSettings {
 }
 
 /// A section of Settings: a heading over what it holds.
-fn section(id: &'static str, heading: String, cx: &App) -> Stateful<Div> {
+pub(crate) fn section(id: &'static str, heading: String, cx: &App) -> Stateful<Div> {
     let tokens = cx.tokens();
     v_flex()
         .id(id)
@@ -157,7 +158,7 @@ fn radio_choices(
 }
 
 /// A checkbox with a hint beneath it.
-fn toggle(
+pub(crate) fn toggle(
     id: &'static str,
     label: String,
     detail: String,
@@ -737,6 +738,7 @@ impl Render for Settings {
         #[cfg(not(calls))]
         let audio: Option<AnyElement> = None;
         let notifications = self.notifications(cx);
+        let desktop = crate::background::settings_section(cx);
         let language = self.language(cx);
         let appearance = self.appearance(window, cx);
         let messages = self.account_toggle(
@@ -773,6 +775,7 @@ impl Render for Settings {
                     .child(account)
                     .children(audio)
                     .child(notifications)
+                    .children(desktop)
                     .child(language)
                     .child(appearance)
                     .child(messages)

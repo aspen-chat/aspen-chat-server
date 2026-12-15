@@ -1,0 +1,41 @@
+{
+  "description": "The XDG autostart entry that opens the desktop app in the background when the reader signs in to a Linux desktop, which the Electron app (client/packages/desktop/src/main/autostartEntry.ts) and the GPUI client (client/gpui/desktop/src/autostart.rs) both write: the executable quoted as an argument of the Exec key as the Desktop Entry Specification asks (inside double quotes, with \", `, $, and \\ escaped by a backslash, and % doubled), followed by --background, each backslash then doubled again by the escaping of a string value; the name kept to one line.",
+  "cases": [
+    {
+      "description": "A plain path",
+      "executable": "/opt/Aspen/aspen",
+      "name": "Aspen",
+      "entry": "[Desktop Entry]\nType=Application\nName=Aspen\nExec=\"/opt/Aspen/aspen\" --background\nIcon=aspen\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    },
+    {
+      "description": "An AppImage's path, with a space",
+      "executable": "/home/me/Apps/Aspen 1.0.AppImage",
+      "name": "Aspen",
+      "entry": "[Desktop Entry]\nType=Application\nName=Aspen\nExec=\"/home/me/Apps/Aspen 1.0.AppImage\" --background\nIcon=aspen\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    },
+    {
+      "description": "What the Exec key's quoting reserves, and a field code's percent",
+      "executable": "/home/a\"b/$x`y\\z%f",
+      "name": "Aspen",
+      "entry": "[Desktop Entry]\nType=Application\nName=Aspen\nExec=\"/home/a\\\\\"b/\\\\$x\\\\`y\\\\\\\\z%%f\" --background\nIcon=aspen\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    },
+    {
+      "description": "A backslash, escaped once for the quoting and once for the string",
+      "executable": "/a\\b",
+      "name": "Aspen",
+      "entry": "[Desktop Entry]\nType=Application\nName=Aspen\nExec=\"/a\\\\\\\\b\" --background\nIcon=aspen\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    },
+    {
+      "description": "A name kept to one line",
+      "executable": "/a",
+      "name": "As\npen\r!",
+      "entry": "[Desktop Entry]\nType=Application\nName=As pen !\nExec=\"/a\" --background\nIcon=aspen\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    },
+    {
+      "description": "A path in another script",
+      "executable": "/home/مستخدم/应用/aspen",
+      "name": "Aspen GPUI",
+      "entry": "[Desktop Entry]\nType=Application\nName=Aspen GPUI\nExec=\"/home/مستخدم/应用/aspen\" --background\nIcon=aspen\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    }
+  ]
+}

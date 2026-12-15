@@ -107,8 +107,9 @@ impl Storage for FileStorage {
     }
 }
 
-/// Writes `contents` to `path` through a file beside it, renamed over it once written.
-fn replace(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+/// Writes `contents` to `path` through a file beside it, renamed over it once written, so a
+/// crash leaves the old or the new.
+pub fn replace(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let partial = path.with_extension("partial");
     std::fs::write(&partial, contents)?;
     std::fs::rename(&partial, path)

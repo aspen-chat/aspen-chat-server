@@ -22,9 +22,17 @@ futures = "0.3"
 gpui-kit.workspace = true
 log = "0.4"
 
-# The local socket a launch hands its link to the running instance through.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
+# The local socket a launch hands its link to the running instance through.
 interprocess = "2.4"
+# `background.json`, which the shell keeps in the profile.
+serde_json = "1"
+
+# The tray: a StatusNotifierItem on the session bus, and its icon decoded from the PNGs the
+# Electron app's tray shows. ksni speaks D-Bus through zbus on async-io, not tokio.
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
 
 # Checking that the socket's directory is the user's own.
 [target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]

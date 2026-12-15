@@ -132,6 +132,7 @@ the other's files or both run the same vectors.
   | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                           | `packages/app/src/theme/nameColors.test.ts`                                                           |
   | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                            | `packages/app/src/features/messages/callLength.test.ts`                                               |
   | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                 | `packages/app/attributions/plugin.test.ts`                                                            |
+  | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                          | `packages/desktop/src/main/autostartEntry.test.ts`                                                    |
 
 ## Text
 
@@ -567,14 +568,14 @@ or every link of a message gone or refused, is marked `Missing::Link`, shown as 
 The desktop app takes `aspen://app/…` links, the ones invites and sign-in codes are shared as where
 a deployment names no web client, as the Electron app does (`appLinks.ts`): from its command line,
 from macOS's open-URL events, and from later launches. One instance runs at a time
-(`desktop/src/instance.rs`): a launch while one runs hands it its link, or asks it to come to the
-front, and quits. They meet at a local socket made for the user alone: on Unix in a directory of the
-app's data directory checked to be the user's and closed to others; on Windows a named pipe named
-after the user's SID and session, made as the first of its name and reachable by that SID alone,
-whose server a launch checks runs as the same user before handing it anything. Where the socket is
-not the user's, the launch runs on its own and hands nothing over. Only links that start
-`aspen://app/` and are at most 2048 UTF-16 code units long are taken (`core::route::app_link`), and
-the window comes to the front for each.
+(`desktop/src/instance.rs`): a launch while one runs hands it its link, or asks it to show its
+window, hidden or not, and come to the front, and quits. They meet at a local socket made for the
+user alone: on Unix in a directory of the app's data directory checked to be the user's and closed
+to others; on Windows a named pipe named after the user's SID and session, made as the first of its
+name and reachable by that SID alone, whose server a launch checks runs as the same user before
+handing it anything. Where the socket is not the user's, the launch runs on its own and hands
+nothing over. Only links that start `aspen://app/` and are at most 2048 UTF-16 code units long are
+taken (`core::route::app_link`), and the window is shown and comes to the front for each.
 
 `Root::open_link` holds a link until a deployment is signed in to, then `Home::open_app_link` reads
 it as `parseAspenLink` does (`core::route::aspen_link`, over `markup::links::aspen_link`, held to it
@@ -773,6 +774,25 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   as in Chromium, so does Ctrl with the wheel, a notch a step and a touchpad's scroll a step for
   each 50 pixels. Settings' Appearance offers the steps as a menu, and in a build with no zoom of
   its own says what zooms it instead. The title bar's strip grows with it.
+- **Running in the background** (`app::background`, as
+  [Running in the background](background-and-tray.md) describes the Electron app's): closing the
+  window hides it, through the `gpui` fork's `Window::set_shown`, so the screens, event streams, and
+  any call go on, and the first hide says so in a system notification. The desktop shell
+  (`desktop/src/background.rs`) keeps `background.json` in the profile, read as the Electron app
+  reads it, and gives the app the tray and opening at sign-in; the app decides the rest for every
+  shell alike, so a build that installs none closes its window as before. On Linux the tray is a
+  StatusNotifierItem served by `ksni` on a thread of its own (`desktop/src/tray.rs`), drawn from
+  `packages/desktop/build/icons/`: clicking it shows the window, and its menu holds Show or Hide,
+  Mute microphone during a call under any account (ticked while muted, greyed where the reader
+  cannot unmute), and Quit, in the app's language and its direction. A close that would end the app
+  (hiding turned off, or the tray's Quit) asks first while a message waits for files still
+  uploading, and choosing to keep uploading ends the quit. A second launch, or a link the system
+  hands the app, shows the hidden window. Opening at sign-in is the XDG autostart entry
+  `aspen-gpui.desktop` (`desktop/src/autostart.rs`, the same text as the Electron app's,
+  `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the Electron app's, and
+  starting the app with `--background`, which opens its window hidden. Settings shows both choices,
+  the second read back from the entry and offered only in a release build outside Flatpak. Windows
+  and macOS have neither hiding nor a tray yet, so their window closes.
 - **The log file** (`desktop/src/file_log.rs`, as [the desktop log](desktop-log.md) describes the
   Electron app's): `aspen.log` in the profile's `logs/` directory (`~/Library/Logs/Aspen GPUI` on
   macOS), rolled to `aspen.old.log` at 256 KiB, each entry stamped in UTC to the millisecond, cut at
@@ -784,7 +804,10 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
 
 `app/examples/shell.rs` drives About, the attributions, and the documents, signed out and in,
 checking each by what it shows and the window's title, and the zoom: a window opened over a profile
-that kept one, Settings' menu, the keys, and Ctrl with the wheel.
+that kept one, Settings' menu, the keys, and Ctrl with the wheel. `app/examples/background.rs`
+drives running in the background through a shell of its own: closing, the first hide's notice, the
+tray's menu in English and in a right-to-left language, its Mute through a call and a moderator's
+mute, opening at sign-in, and the sending guard while an upload is held back by a slow proxy.
 
 ## Calls
 

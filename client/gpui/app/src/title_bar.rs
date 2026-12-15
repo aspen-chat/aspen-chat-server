@@ -97,6 +97,12 @@ pub fn strip(title: &str, zoom: f32, window: &Window, cx: &App) -> Option<AnyEle
     let tokens = cx.tokens();
     Some(
         TitleBar::new()
+            // Its X asks as the system's close does, so it may hide the window in the tray.
+            .on_close_window(|_, window, cx| {
+                if crate::background::close_requested(window, cx) {
+                    window.remove_window();
+                }
+            })
             .h(height(zoom))
             .bg(tokens.surface_rail)
             .border_color(tokens.line)

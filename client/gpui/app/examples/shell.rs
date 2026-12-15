@@ -24,7 +24,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 use support::drive::{
-    Kept, answer_yes, click, click_label, linger, open_at, save, settle, type_into,
+    Kept, answer_yes, click, click_label, linger, open_at, reveal_in_settings, save, settle,
+    type_into,
 };
 
 /// The desktop app's attributions, as its build script lists them for this machine.
@@ -110,43 +111,6 @@ fn ctrl_wheel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, delta: Scrol
     })
     .unwrap();
     settle(cx, window, |_| true);
-}
-
-/// Scrolls Settings, by the wheel, until the control labelled `label` lies inside it, as a
-/// person would before clicking it.
-fn reveal_in_settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
-    for _ in 0..60 {
-        let step = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                let inside = window.find("settings").bounds();
-                let at = window.find_by_label(label).bounds().center();
-                let step = if at.y > inside.bottom() - px(8.) {
-                    -120.
-                } else if at.y < inside.top() + px(8.) {
-                    120.
-                } else {
-                    return None;
-                };
-                window.dispatch_event(
-                    PlatformInput::Scroll(ScrollEvent {
-                        position: inside.center(),
-                        delta: ScrollDelta::Pixels(point(px(0.), px(step))),
-                        modifiers: Modifiers::default(),
-                        touch_phase: TouchPhase::Moved,
-                        source: ScrollSource::default(),
-                    }),
-                    cx,
-                );
-                Some(())
-            })
-            .unwrap();
-        if step.is_none() {
-            return;
-        }
-        cx.run_until_parked();
-    }
-    panic!("{label} never scrolled into view");
 }
 
 fn main() {

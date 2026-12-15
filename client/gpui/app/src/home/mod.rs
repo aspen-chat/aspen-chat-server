@@ -187,12 +187,16 @@ impl Home {
         let calls = cx.new(|cx| crate::calls::live::Calls::new(sync.clone(), io.clone(), cx));
         #[cfg(calls)]
         let calls_changed = cx.observe_in(&calls, window, |home, calls, window, cx| {
+            crate::background::refresh(cx);
             crate::calls::ended::show(&calls, window, cx);
             home.full_screen.follow(&calls, window, cx);
             // The dial tone plays only while connected.
             home.follow_rings(window, cx);
             cx.notify();
         });
+        // Followed once it is made, for the sending guard and the tray.
+        let made = cx.entity();
+        cx.defer(move |cx| crate::background::follow(&made, cx));
         let home = cx.entity().downgrade();
         let opened: Opened = Rc::new(move |channel, window, cx| {
             let _ = home.update(cx, |home, cx| home.open(Some(channel), window, cx));
@@ -239,6 +243,18 @@ impl Home {
             language_followed: false,
             rings: crate::calls::rings::Rings::default(),
         }
+    }
+
+    /// The account's sync, whose uploads the sending guard asks after
+    /// ([`crate::background`]).
+    pub(crate) fn sync(&self) -> &Sync {
+        &self.sync
+    }
+
+    /// The account's call, which the tray's menu mutes ([`crate::background`]).
+    #[cfg(calls)]
+    pub(crate) fn calls(&self) -> &Entity<crate::calls::live::Calls> {
+        &self.calls
     }
 
     fn noted(&mut self, notes: Vec<Note>, window: &mut Window, cx: &mut Context<Self>) {

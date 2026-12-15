@@ -8,6 +8,7 @@ mod announce;
 mod attachments;
 mod attributions;
 mod avatar;
+pub mod background;
 mod blocking;
 pub mod calls;
 mod composer;
