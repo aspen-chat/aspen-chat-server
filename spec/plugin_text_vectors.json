@@ -1,0 +1,77 @@
+{
+  "comment": "A plugin's text as both clients show it: a key of its catalogue (`PluginInfo.messages`, already in the reader's language) with its `%{name}` placeholders filled from the text's `args`. The TypeScript client's `pluginText` (packages/protocol/test/plugins.test.ts) and the GPUI client's `aspen_client_core::plugins::plugin_text` both pass every case.",
+  "messages": {
+    "watched": "Mentions %{word}",
+    "plain": "Plain",
+    "two": "%{who} invited %{whom}",
+    "repeated": "%{word}, %{word}!",
+    "unclosed": "Holds %{word",
+    "empty": "Holds %{} as it is",
+    "spaced": "Holds %{a word}",
+    "unicode": "«%{título}» — %{ñ}"
+  },
+  "cases": [
+    {
+      "name": "fills a placeholder",
+      "key": "watched",
+      "args": { "word": "pizza" },
+      "text": "Mentions pizza"
+    },
+    {
+      "name": "leaves a placeholder it has no value for",
+      "key": "watched",
+      "args": {},
+      "text": "Mentions %{word}"
+    },
+    { "name": "shows a key the catalogue lacks as the key", "key": "missing", "args": {}, "text": "missing" },
+    {
+      "name": "fills a key the catalogue lacks as its own text",
+      "key": "%{word}",
+      "args": { "word": "pizza" },
+      "text": "pizza"
+    },
+    { "name": "shows text with no placeholders as it is", "key": "plain", "args": {}, "text": "Plain" },
+    {
+      "name": "fills each placeholder by its name",
+      "key": "two",
+      "args": { "who": "Ana", "whom": "Bo" },
+      "text": "Ana invited Bo"
+    },
+    {
+      "name": "fills a placeholder every time it appears",
+      "key": "repeated",
+      "args": { "word": "hey" },
+      "text": "hey, hey!"
+    },
+    {
+      "name": "does not read placeholders in what it filled in",
+      "key": "two",
+      "args": { "who": "%{whom}", "whom": "Bo" },
+      "text": "%{whom} invited Bo"
+    },
+    {
+      "name": "leaves a placeholder that is never closed",
+      "key": "unclosed",
+      "args": { "word": "pizza" },
+      "text": "Holds %{word"
+    },
+    {
+      "name": "leaves a placeholder with no name",
+      "key": "empty",
+      "args": { "": "nothing" },
+      "text": "Holds %{} as it is"
+    },
+    {
+      "name": "takes a name with a space in it whole",
+      "key": "spaced",
+      "args": { "a word": "this" },
+      "text": "Holds this"
+    },
+    {
+      "name": "fills names and values in any script",
+      "key": "unicode",
+      "args": { "título": "Hola", "ñ": "😀" },
+      "text": "«Hola» — 😀"
+    }
+  ]
+}

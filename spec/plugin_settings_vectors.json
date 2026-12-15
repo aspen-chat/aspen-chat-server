@@ -1,0 +1,187 @@
+{
+  "comment": "A plugin's settings form as both clients keep it (`client/docs/architecture/plugins/settings.md`): what each field starts from, which secrets may be cleared, and the JSON Merge Patch a save sends. An edit is `typed` text in a field of one line (empty is nothing), `lines` typed in a field of several (a list is split at each newline), or a `draft` set directly (a checkbox, a number, a choice, the community's roles or channels). The TypeScript client's `settingsDrafts.ts` (settingsDrafts.test.ts) and the GPUI client's `aspen_client_core::plugins::settings` both pass every case.",
+  "fields": [
+    { "name": "key", "label": "key", "type": "text", "secret": true },
+    { "name": "token", "label": "token", "type": "text", "secret": true, "required": true },
+    { "name": "greeting", "label": "greeting", "type": "text" },
+    { "name": "motd", "label": "motd", "type": "longText" },
+    { "name": "limit", "label": "limit", "type": "integer", "min": 0, "max": 10 },
+    { "name": "loud", "label": "loud", "type": "boolean", "default": false },
+    { "name": "words", "label": "words", "type": "textList" },
+    {
+      "name": "action",
+      "label": "action",
+      "type": "choice",
+      "default": "mask",
+      "options": [
+        { "value": "mask", "label": "mask" },
+        { "value": "refuse", "label": "refuse" }
+      ]
+    },
+    { "name": "alerts", "label": "alerts", "type": "channel" },
+    { "name": "roles", "label": "roles", "type": "roleList" }
+  ],
+  "initial": [
+    { "name": "a value set", "field": "greeting", "values": { "greeting": "hello" }, "draft": "hello" },
+    { "name": "nothing set and no default", "field": "greeting", "values": {}, "draft": null },
+    { "name": "a default", "field": "action", "values": {}, "draft": "mask" },
+    { "name": "a value over a default", "field": "action", "values": { "action": "refuse" }, "draft": "refuse" },
+    { "name": "a checkbox's default", "field": "loud", "values": {}, "draft": false },
+    { "name": "a checkbox set", "field": "loud", "values": { "loud": true }, "draft": true },
+    { "name": "a checkbox holding something else", "field": "loud", "values": { "loud": "yes" }, "draft": false },
+    { "name": "a number", "field": "limit", "values": { "limit": 3 }, "draft": 3 },
+    { "name": "a number holding text", "field": "limit", "values": { "limit": "3" }, "draft": null },
+    { "name": "a list", "field": "words", "values": { "words": ["a", "b"] }, "draft": ["a", "b"] },
+    { "name": "a list with no value", "field": "words", "values": {}, "draft": [] },
+    { "name": "a list keeps only its text", "field": "roles", "values": { "roles": ["r1", 2, null, "r2"] }, "draft": ["r1", "r2"] },
+    { "name": "a secret, never read back", "field": "key", "values": {}, "draft": null },
+    { "name": "a channel", "field": "alerts", "values": { "alerts": "c1" }, "draft": "c1" },
+    { "name": "text holding a number", "field": "greeting", "values": { "greeting": 4 }, "draft": null }
+  ],
+  "clearable": [
+    { "name": "a secret set", "field": "key", "secretSet": true, "clearable": true },
+    { "name": "a secret not set", "field": "key", "secretSet": false, "clearable": false },
+    { "name": "a required secret", "field": "token", "secretSet": true, "clearable": false },
+    { "name": "text that is no secret", "field": "greeting", "secretSet": true, "clearable": false }
+  ],
+  "saves": [
+    {
+      "name": "sends nothing for a form left as it was",
+      "values": { "greeting": "hello", "limit": 3 },
+      "edits": [],
+      "clearing": [],
+      "patch": {}
+    },
+    {
+      "name": "sends a secret typed",
+      "values": { "greeting": "hello", "limit": 3 },
+      "edits": [{ "field": "key", "typed": "s" }],
+      "clearing": [],
+      "patch": { "key": "s" }
+    },
+    {
+      "name": "leaves a secret alone when its field is typed in and emptied again",
+      "values": { "greeting": "hello", "limit": 3 },
+      "edits": [
+        { "field": "key", "typed": "s" },
+        { "field": "key", "typed": "" }
+      ],
+      "clearing": [],
+      "patch": {}
+    },
+    {
+      "name": "sends only what changed beside an emptied secret",
+      "values": { "greeting": "hello", "limit": 3 },
+      "edits": [
+        { "field": "key", "typed": "" },
+        { "field": "limit", "draft": 4 }
+      ],
+      "clearing": [],
+      "patch": { "limit": 4 }
+    },
+    {
+      "name": "clears a secret only when asked to",
+      "values": { "greeting": "hello", "limit": 3 },
+      "edits": [],
+      "clearing": ["key"],
+      "patch": { "key": null }
+    },
+    {
+      "name": "clears a secret beside another change",
+      "values": { "greeting": "hello", "limit": 3 },
+      "edits": [{ "field": "limit", "draft": 4 }],
+      "clearing": ["key"],
+      "patch": { "key": null, "limit": 4 }
+    },
+    {
+      "name": "restores the default of other text that is emptied",
+      "values": { "greeting": "hello" },
+      "edits": [{ "field": "greeting", "typed": "" }],
+      "clearing": [],
+      "patch": { "greeting": null }
+    },
+    {
+      "name": "sends other text typed",
+      "values": { "greeting": "hello" },
+      "edits": [{ "field": "greeting", "typed": "hi" }],
+      "clearing": [],
+      "patch": { "greeting": "hi" }
+    },
+    {
+      "name": "sends nothing for text typed back to what it was",
+      "values": { "greeting": "hello" },
+      "edits": [
+        { "field": "greeting", "typed": "hi" },
+        { "field": "greeting", "typed": "hello" }
+      ],
+      "clearing": [],
+      "patch": {}
+    },
+    {
+      "name": "sends several lines of text as typed, an empty one too",
+      "values": { "motd": "Welcome" },
+      "edits": [{ "field": "motd", "lines": "" }],
+      "clearing": [],
+      "patch": { "motd": "" }
+    },
+    {
+      "name": "sends a list a line an entry, trimmed, blank lines dropped",
+      "values": {},
+      "edits": [{ "field": "words", "lines": " cat\n\ndog \n  \nfish" }],
+      "clearing": [],
+      "patch": { "words": ["cat", "dog", "fish"] }
+    },
+    {
+      "name": "sends nothing for a list typed back to what it was",
+      "values": { "words": ["cat", "dog"] },
+      "edits": [
+        { "field": "words", "lines": "cat" },
+        { "field": "words", "lines": "cat\ndog" }
+      ],
+      "clearing": [],
+      "patch": {}
+    },
+    {
+      "name": "sends a checkbox ticked",
+      "values": {},
+      "edits": [{ "field": "loud", "draft": true }],
+      "clearing": [],
+      "patch": { "loud": true }
+    },
+    {
+      "name": "sends a choice",
+      "values": {},
+      "edits": [{ "field": "action", "draft": "refuse" }],
+      "clearing": [],
+      "patch": { "action": "refuse" }
+    },
+    {
+      "name": "restores a choice's default when none is chosen",
+      "values": { "action": "refuse" },
+      "edits": [{ "field": "action", "draft": null }],
+      "clearing": [],
+      "patch": { "action": null }
+    },
+    {
+      "name": "restores a number's default when it is emptied",
+      "values": { "limit": 3 },
+      "edits": [{ "field": "limit", "draft": null }],
+      "clearing": [],
+      "patch": { "limit": null }
+    },
+    {
+      "name": "sends the roles chosen",
+      "values": { "roles": ["r1"] },
+      "edits": [{ "field": "roles", "draft": ["r1", "r2"] }],
+      "clearing": [],
+      "patch": { "roles": ["r1", "r2"] }
+    },
+    {
+      "name": "sends a channel chosen",
+      "values": {},
+      "edits": [{ "field": "alerts", "draft": "c1" }],
+      "clearing": [],
+      "patch": { "alerts": "c1" }
+    }
+  ]
+}

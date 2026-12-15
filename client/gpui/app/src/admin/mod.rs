@@ -20,6 +20,7 @@ mod moderation_log;
 mod newsletter;
 mod overview;
 pub(crate) mod parts;
+mod plugins;
 mod report_categories;
 mod reports;
 mod roles;
@@ -114,6 +115,8 @@ pub struct Dashboard {
     focus: Vec<(AdminTab, FocusHandle)>,
     /// The reports tab while it shows, which reads again on what the sync tells.
     reports: Option<WeakEntity<reports::Reports>>,
+    /// The plugins tab while it shows, which reads again as the catalogue changes.
+    plugins: Option<WeakEntity<plugins::Plugins>>,
 }
 
 impl Dashboard {
@@ -137,6 +140,7 @@ impl Dashboard {
             shown: None,
             focus,
             reports: None,
+            plugins: None,
         }
     }
 
@@ -150,6 +154,11 @@ impl Dashboard {
     pub fn changed(&mut self, topics: &[Topic], cx: &mut Context<Self>) {
         if let Some(reports) = self.reports.as_ref().and_then(WeakEntity::upgrade) {
             reports.update(cx, |reports, cx| reports.changed(topics, cx));
+        }
+        if topics.contains(&Topic::Plugins)
+            && let Some(plugins) = self.plugins.as_ref().and_then(WeakEntity::upgrade)
+        {
+            plugins.update(cx, |plugins, cx| plugins.reload(cx));
         }
         if topics.contains(&Topic::Admin) || topics.contains(&Topic::Reports) {
             self.sync.ensure_open_reports();
@@ -228,7 +237,11 @@ impl Dashboard {
             AdminTab::Roles => cx
                 .new(|cx| roles::DeploymentRoles::new(sync, window, cx))
                 .into(),
-            AdminTab::Plugins => cx.new(|_| Unmade).into(),
+            AdminTab::Plugins => {
+                let plugins = cx.new(|cx| plugins::Plugins::new(sync, cx));
+                self.plugins = Some(plugins.downgrade());
+                plugins.into()
+            }
             AdminTab::Transfers => cx
                 .new(|cx| transfers::Transfers::new(sync, io, window, cx))
                 .into(),
@@ -381,14 +394,5 @@ impl Dashboard {
                     .child(body),
             )
             .into_any_element()
-    }
-}
-
-/// A tab not yet drawn by this client.
-struct Unmade;
-
-impl Render for Unmade {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
     }
 }

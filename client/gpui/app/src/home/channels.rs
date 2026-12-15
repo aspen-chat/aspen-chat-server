@@ -19,6 +19,7 @@ use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::manage::menus::{self, LevelOf};
 use crate::named_menu::NamedDropdownMenu as _;
+use crate::plugins::glyph;
 use crate::theme::ActiveTokens as _;
 use crate::unread::mark_unread;
 use aspen_client_core::channel_list::{
@@ -26,6 +27,7 @@ use aspen_client_core::channel_list::{
     step_channel, visible_channels,
 };
 use aspen_client_core::i18n::tr;
+use aspen_client_core::plugins::{PluginMark, channel_mark};
 use aspen_client_core::reorder::{Side, insert, reorder};
 use aspen_client_core::store::{MuteInForce, RecordStore};
 use aspen_client_markup::links::channel_url;
@@ -69,6 +71,8 @@ struct Listed {
     id: ChannelId,
     name: String,
     ty: ChannelType,
+    /// The glyph of a plugin's kind of channel.
+    mark: PluginMark,
     row: ChannelRow,
     current: bool,
 }
@@ -119,6 +123,7 @@ fn groups(store: &RecordStore, community: CommunityId, open: Option<ChannelId>) 
         id: channel.id,
         name: channel.name.clone(),
         ty: channel.ty,
+        mark: channel_mark(store, channel.plugin_type.as_deref()),
         row: channel_row(store, channel, open == Some(channel.id)),
         current: open == Some(channel.id),
     };
@@ -794,7 +799,7 @@ impl Home {
         let glyph = match glyph_kind(listed.ty) {
             GlyphKind::Text => KitIcon::new(Icon::Hash).text_color(tokens.ink_faint),
             GlyphKind::Voice => KitIcon::new(Icon::SpeakerHigh),
-            GlyphKind::Plugin => KitIcon::new(Icon::PuzzlePiece).text_color(tokens.ink_faint),
+            GlyphKind::Plugin => KitIcon::new(glyph(listed.mark)).text_color(tokens.ink_faint),
             GlyphKind::Other => KitIcon::new(Icon::CircleDashed).text_color(tokens.ink_faint),
         }
         .size(px(16.))

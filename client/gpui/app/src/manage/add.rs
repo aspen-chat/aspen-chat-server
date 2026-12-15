@@ -47,10 +47,36 @@ pub fn offers(sync: &Sync, community: CommunityId) -> (bool, bool, bool) {
         .unwrap_or_default()
 }
 
+/// What kind of channel a `CreateChannel` form makes.
+#[derive(Clone, PartialEq, Eq)]
+pub enum NewChannel {
+    Text,
+    Voice,
+    /// A kind a plugin adds, by its `Channel.plugin_type`.
+    Plugin(String),
+}
+
+impl NewChannel {
+    fn ty(&self) -> ChannelType {
+        match self {
+            NewChannel::Text => ChannelType::Text,
+            NewChannel::Voice => ChannelType::Voice,
+            NewChannel::Plugin(_) => ChannelType::Plugin,
+        }
+    }
+
+    fn plugin_type(&self) -> Option<String> {
+        match self {
+            NewChannel::Plugin(kind) => Some(kind.clone()),
+            NewChannel::Text | NewChannel::Voice => None,
+        }
+    }
+}
+
 pub struct CreateChannel {
     sync: Sync,
     community: CommunityId,
-    ty: ChannelType,
+    kind: NewChannel,
     /// The category it is filed under when the form was opened from one, which hides the choice.
     fixed: bool,
     category: Option<CategoryId>,
@@ -73,7 +99,7 @@ impl CreateChannel {
     pub fn new(
         sync: Sync,
         community: CommunityId,
-        ty: ChannelType,
+        kind: NewChannel,
         category: Option<CategoryId>,
         opened: Opened,
         window: &mut Window,
@@ -93,7 +119,7 @@ impl CreateChannel {
         CreateChannel {
             sync,
             community,
-            ty,
+            kind,
             fixed: category.is_some(),
             category,
             input,
@@ -146,17 +172,22 @@ impl CreateChannel {
         self.pending = true;
         self.error = None;
         let (overrides, _, _) = self.overrides();
-        let (sync, community, ty, category) =
-            (self.sync.clone(), self.community, self.ty, self.category);
+        let (sync, community, ty, category, plugin_type) = (
+            self.sync.clone(),
+            self.community,
+            self.kind.ty(),
+            self.category,
+            self.kind.plugin_type(),
+        );
         cx.spawn_in(window, async move |form, cx| {
             let made = sync
-                .create_channel(community, name, ty, category, overrides)
+                .create_channel(community, name, ty, category, overrides, plugin_type)
                 .await;
             let _ = form.update_in(cx, |form, window, cx| match made {
                 Ok(channel) => {
                     window.close_dialog(cx);
                     let readable = form.sync.store().channel(channel.id).is_some();
-                    if readable && channel.ty == ChannelType::Text {
+                    if readable && matches!(channel.ty, ChannelType::Text | ChannelType::Plugin) {
                         (form.opened)(channel.id, window, cx);
                     }
                 }
@@ -250,7 +281,7 @@ impl Render for CreateChannel {
         }];
         options.push(PresetOption::of(Preset::Private));
         // A voice channel has no posting to withhold.
-        if self.ty == ChannelType::Text {
+        if self.kind == NewChannel::Text {
             options.push(PresetOption::of(Preset::ReadOnly));
         }
         let category = self.category_choice(cx);
@@ -431,16 +462,31 @@ impl AddView {
                         .into(),
                 )
             }
-            AddOption::Text | AddOption::Voice => {
-                let ty = if what == AddOption::Text {
-                    ChannelType::Text
-                } else {
-                    ChannelType::Voice
-                };
+            AddOption::Kind { plugin_type, name } => {
                 let form = cx.new(|cx| {
-                    CreateChannel::new(sync, community, ty, category, opened, window, cx)
+                    CreateChannel::new(
+                        sync,
+                        community,
+                        NewChannel::Plugin(plugin_type),
+                        category,
+                        opened,
+                        window,
+                        cx,
+                    )
                 });
-                let heading = if ty == ChannelType::Text {
+                (tr::plugins::new_channel_of_kind(name), form.into())
+            }
+            AddOption::Text | AddOption::Voice => {
+                let kind = if what == AddOption::Text {
+                    NewChannel::Text
+                } else {
+                    NewChannel::Voice
+                };
+                let text = kind == NewChannel::Text;
+                let form = cx.new(|cx| {
+                    CreateChannel::new(sync, community, kind, category, opened, window, cx)
+                });
+                let heading = if text {
                     tr::new_text_channel()
                 } else {
                     tr::new_voice_channel()
@@ -458,12 +504,30 @@ impl AddView {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum AddOption {
     People,
     Text,
     Voice,
+    /// A kind of channel a plugin the deployment runs adds; the deployment refuses one whose
+    /// plugin does not run in the community, saying so.
+    Kind {
+        plugin_type: String,
+        name: String,
+    },
     Category,
+}
+
+impl AddOption {
+    fn id(&self) -> SharedString {
+        match self {
+            AddOption::People => "add-People".into(),
+            AddOption::Text => "add-Text".into(),
+            AddOption::Voice => "add-Voice".into(),
+            AddOption::Kind { plugin_type, .. } => format!("add-kind-{plugin_type}").into(),
+            AddOption::Category => "add-Category".into(),
+        }
+    }
 }
 
 impl Render for AddView {
@@ -497,6 +561,25 @@ impl Render for AddView {
                 let (people, channels, categories) = offers(&self.sync, self.community);
                 let people = people && self.category.is_none();
                 let categories = categories && self.category.is_none();
+                let kinds: Vec<(AddOption, bool, String, String)> = self
+                    .sync
+                    .store()
+                    .plugins()
+                    .iter()
+                    .flat_map(|plugin| {
+                        plugin.channel_types.iter().map(|kind| {
+                            (
+                                AddOption::Kind {
+                                    plugin_type: kind.plugin_type.clone(),
+                                    name: kind.name.clone(),
+                                },
+                                channels,
+                                kind.name.clone(),
+                                tr::plugins::channel_kind_hint(&plugin.name),
+                            )
+                        })
+                    })
+                    .collect();
                 let options = [
                     (
                         AddOption::People,
@@ -516,43 +599,43 @@ impl Render for AddView {
                         tr::add_options::voice_channel(),
                         tr::add_options::voice_channel_hint(),
                     ),
-                    (
-                        AddOption::Category,
-                        categories,
-                        tr::add_options::category(),
-                        tr::add_options::category_hint(),
-                    ),
-                ];
-                v_flex()
-                    .gap_2()
-                    .children(options.into_iter().filter(|o| o.1).map(
-                        |(option, _, title, help)| {
-                            v_flex()
-                                .id(SharedString::from(format!("add-{option:?}")))
-                                .role(Role::Button)
-                                .aria_label(title.clone())
-                                .aria_description(help.clone())
-                                .gap_0p5()
-                                .px_3()
-                                .py_2()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(theme.border)
-                                .cursor_pointer()
-                                .hover(|row| row.bg(theme.accent))
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.choose(option, window, cx)
-                                }))
-                                .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(theme.muted_foreground)
-                                        .child(help),
-                                )
-                                .test_support()
-                        },
-                    ))
+                ]
+                .into_iter()
+                .chain(kinds)
+                .chain([(
+                    AddOption::Category,
+                    categories,
+                    tr::add_options::category(),
+                    tr::add_options::category_hint(),
+                )]);
+                v_flex().gap_2().children(options.filter(|o| o.1).map(
+                    |(option, _, title, help)| {
+                        v_flex()
+                            .id(option.id())
+                            .role(Role::Button)
+                            .aria_label(title.clone())
+                            .aria_description(help.clone())
+                            .gap_0p5()
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(theme.border)
+                            .cursor_pointer()
+                            .hover(|row| row.bg(theme.accent))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.choose(option.clone(), window, cx)
+                            }))
+                            .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(theme.muted_foreground)
+                                    .child(help),
+                            )
+                            .test_support()
+                    },
+                ))
             }
         }
     }

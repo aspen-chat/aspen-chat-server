@@ -294,6 +294,9 @@ impl ProfileCard {
             _events: events,
         };
         card.load_member(window, cx);
+        // What plugins say about them is read afresh each time a card opens, the read driven by
+        // the sync.
+        drop(card.sync.load_user_annotations(user));
         card
     }
 
@@ -829,7 +832,14 @@ impl Render for ProfileCard {
                         )
                     }),
             )
-            .when(user.bot, |who| {
+            .when_some(user.plugin.as_deref(), |who, plugin| {
+                who.child(crate::plugins::drawn::account_line(
+                    plugin,
+                    &self.sync.store(),
+                    cx,
+                ))
+            })
+            .when(user.bot && user.plugin.is_none(), |who| {
                 who.child(
                     div()
                         .text_xs()
@@ -869,7 +879,12 @@ impl Render for ProfileCard {
                         .child(KitIcon::new(Icon::EnvelopeSimple).xsmall())
                         .child(email),
                 )
-            });
+            })
+            .children(crate::plugins::drawn::user_notes(
+                self.user,
+                &self.sync.store(),
+                cx,
+            ));
         let bio = user.bio.clone().map(|bio| {
             v_flex()
                 .gap_1()

@@ -151,6 +151,8 @@ the other's files or both run the same vectors.
   | `spec/bot_command_pattern_vectors.json`         | `core/src/composer/commands.rs`                     | `packages/app/src/features/commands/pattern.test.ts`                                                  |
   | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                 | `packages/app/attributions/plugin.test.ts`                                                            |
   | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                          | `packages/desktop/src/main/autostartEntry.test.ts`                                                    |
+  | `spec/plugin_text_vectors.json`                 | `core/src/plugins/mod.rs`                           | `packages/protocol/test/plugins.test.ts`                                                              |
+  | `spec/plugin_settings_vectors.json`             | `core/src/plugins/settings.rs`                      | `packages/app/src/features/plugins/settingsDrafts.test.ts`                                            |
 
 ## Text
 
@@ -493,6 +495,12 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
   added, which the deployment refuses unless the issuer's discovery document names it; one removed
   after asking, saying how many accounts lose their link; and the addresses to register at each
   provider, each copied by a button.
+- **Plugins** (`admin::plugins`): the installed plugins in the order they decide messages in, each
+  turned on or off, moved earlier or later, set to run everywhere or where a community turns it on,
+  and its settings changed, by holders of Manage plugins; installing, upgrading, and removing stay
+  the terminal's, as the tab says. The list is read again whenever the catalogue changes
+  (`Topic::Plugins`, from `pluginCatalogueChanged`), so an install or a removal shows while the tab
+  is open.
 - **The ID wizard** (`app::copy_id`), on in Settings' developer mode, adds Copy ID last to the menus
   of communities, channels, categories, messages, and call participants, to the profile card, and as
   a column of the dashboard's tables (`PreferenceStore::id_wizard`). It copies an id as the API
@@ -524,6 +532,23 @@ command they are given, and check what each change leaves there; `dashboard3.rs`
 newsletter, federation, and identity provider tabs, as far as a deployment that sends no mail, has
 no domain, and reaches no provider allows; `app/examples/a11y.rs` audits its tabs when it is given
 that command too.
+
+## Plugins
+
+What plugins add is drawn from the catalogue (`RecordStore::plugins`), with no code of any plugin's:
+their text through `core::plugins::plugin_text`, and their settings through
+`core::plugins::settings`, whose form (`app::plugins::settings_form`) the dashboard and a
+community's Plugins tab (`manage::settings::plugins`) share. That tab turns a plugin on with the
+permissions its account asks for that the caller holds, and follows the community's use of each
+plugin through `communityPlugin` events. In a conversation (`conversation::plugins`,
+`app::plugins::drawn`) a plugin's account's card is drawn beneath its message, its buttons pressing
+as the reader; the notes plugins keep about a message are chips beneath it, each opening to say
+which plugin wrote it; and the plugins that changed a message's text are named after it, as its
+edited mark is (`markdown::AfterMark`). The profile card names a plugin's own account and the notes
+kept about a person; a DM says which plugins read DMs; a plugin's kind of channel is listed with its
+glyph and offered by Add new. `app/examples/plugins.rs` drives all of it against a deployment
+running the example plugins, installing and removing one through the operator command while the app
+is open.
 
 ## The browser
 

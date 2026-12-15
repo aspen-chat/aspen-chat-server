@@ -35,6 +35,7 @@ pub mod notify_rules;
 pub mod paging;
 pub mod place;
 pub mod plugin_view;
+pub mod plugins;
 pub mod polls;
 pub mod preferences;
 pub mod presence;

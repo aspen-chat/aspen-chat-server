@@ -6,6 +6,7 @@
 mod layout;
 mod members;
 mod overview;
+mod plugins;
 mod roles;
 
 use crate::dialogs::Enter;
@@ -40,18 +41,20 @@ fn tab_setting(tab: CommunityTab) -> Option<Setting> {
         CommunityTab::Layout => Some(Setting::CommunityTabLayout),
         CommunityTab::Roles => Some(Setting::CommunityTabRoles),
         CommunityTab::Members => Some(Setting::CommunityTabMembers),
-        CommunityTab::Emoji | CommunityTab::Plugins => None,
+        CommunityTab::Plugins => Some(Setting::CommunityTabPlugins),
+        CommunityTab::Emoji => None,
     }
 }
 
-/// The tabs this client draws: a community's emoji and plugins are not managed here yet.
+/// The tabs this client draws: a community's emoji are not managed here yet.
 fn drawn(tab: CommunityTab) -> bool {
     match tab {
         CommunityTab::Overview
         | CommunityTab::Layout
         | CommunityTab::Roles
-        | CommunityTab::Members => true,
-        CommunityTab::Emoji | CommunityTab::Plugins => false,
+        | CommunityTab::Members
+        | CommunityTab::Plugins => true,
+        CommunityTab::Emoji => false,
     }
 }
 
@@ -64,14 +67,15 @@ pub struct CommunitySettings {
     /// The tabs that hold what is typed until it is saved, once made, for the guard to ask.
     overview: Option<Entity<overview::Overview>>,
     roles: Option<Entity<roles::Roles>>,
+    plugins: Option<Entity<plugins::Plugins>>,
     search: Entity<InputState>,
     /// The panel's scroller, which a setting the search picked is scrolled to the middle of.
     scroll: ScrollHandle,
     _searching: Subscription,
 }
 
-/// What the Overview's name and the Roles editor hold unsaved, as the TypeScript client's
-/// `useUnsavedChanges` in each tab reports it.
+/// What the Overview's name, the Roles editor, and the plugins' settings hold unsaved, as the
+/// TypeScript client's `useUnsavedChanges` in each tab reports it.
 impl crate::unsaved::Unsaved for CommunitySettings {
     fn unsaved(&self, cx: &App) -> bool {
         self.overview
@@ -81,6 +85,10 @@ impl crate::unsaved::Unsaved for CommunitySettings {
                 .roles
                 .as_ref()
                 .is_some_and(|roles| roles.read(cx).unsaved(cx))
+            || self
+                .plugins
+                .as_ref()
+                .is_some_and(|plugins| plugins.read(cx).unsaved(cx))
     }
 }
 
@@ -127,7 +135,12 @@ impl CommunitySettings {
             CommunityTab::Members => cx
                 .new(|cx| members::Members::new(sync, self.io.clone(), community, window, cx))
                 .into(),
-            CommunityTab::Emoji | CommunityTab::Plugins => return None,
+            CommunityTab::Plugins => {
+                let plugins = cx.new(|_| plugins::Plugins::new(sync, community));
+                self.plugins = Some(plugins.clone());
+                plugins.into()
+            }
+            CommunityTab::Emoji => return None,
         };
         self.views.insert(tab, view.clone());
         Some(view)
@@ -230,6 +243,7 @@ pub fn open_settings(
             views: HashMap::new(),
             overview: None,
             roles: None,
+            plugins: None,
             search,
             scroll: ScrollHandle::new(),
             _searching: searching,

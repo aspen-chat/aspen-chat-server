@@ -81,16 +81,57 @@ pub struct Drawing<'a> {
     pub text: MessageText,
 }
 
+/// A mark drawn faint where a message's text ends (`MessageBody`'s `afterText`): its edited
+/// mark, or the plugins that changed it, each with what its tooltip says.
+pub struct AfterMark {
+    pub text: String,
+    pub tip: String,
+}
+
 /// Draws `document`, the text of `drawing.message`.
 pub fn body(document: &Document, drawing: &Drawing, cx: &App) -> AnyElement {
+    body_after(document, drawing, &[], cx)
+}
+
+/// Draws `document` as [`body`] does, with `after` where its text ends: after its last word
+/// where the line has room, beside a last block whose lines are not text.
+pub fn body_after(
+    document: &Document,
+    drawing: &Drawing,
+    after: &[AfterMark],
+    cx: &App,
+) -> AnyElement {
     let mut drawer = Drawer {
         drawing,
         cx,
         texts: 0,
         room: None,
         bold: false,
+        after,
     };
     drawer.blocks(&document.blocks, false).into_any_element()
+}
+
+/// `after` as a line of its own, for a message whose text is not drawn or ends with a block
+/// whose lines are not text.
+pub fn after_line(id: impl Into<ElementId>, after: &[AfterMark], cx: &App) -> Stateful<Div> {
+    let faint = cx.tokens().ink_faint;
+    div()
+        .id(id)
+        .flex()
+        .flex_wrap()
+        .gap_x_1()
+        .text_xs()
+        .text_color(faint)
+        .children(after.iter().enumerate().map(|(at, mark)| {
+            let tip = SharedString::from(mark.tip.clone());
+            div()
+                .id(("after-mark", at))
+                .aria_label(mark.text.clone())
+                .aria_description(mark.tip.clone())
+                .child(mark.text.clone())
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        }))
 }
 
 struct Drawer<'a, 'b> {
@@ -103,6 +144,8 @@ struct Drawer<'a, 'b> {
     /// Whether the line drawn is a heading's or a table's head, semibold throughout: each run
     /// names its own face, which a weight set on what holds the line does not reach.
     bold: bool,
+    /// What is drawn where the text ends.
+    after: &'a [AfterMark],
 }
 
 /// A line's text as it is set and as it is read out, with its custom emoji.
@@ -113,6 +156,8 @@ struct Written {
     spoken: String,
     /// Each emoji's room in `text`, with what it shows.
     glyphs: Vec<(Range<usize>, Glyph)>,
+    /// Where each mark after the text lies in `text`, with its tooltip.
+    after: Vec<(Range<usize>, String)>,
 }
 
 impl Drawer<'_, '_> {
@@ -175,10 +220,15 @@ impl Drawer<'_, '_> {
                 .into_any_element(),
             Block::Table(table) => self.table(table),
             Block::Rule => div().h(px(1.)).w_full().bg(theme.border).into_any_element(),
-            // What follows a message's text (the edited mark, a time) is not drawn yet, so a
-            // line held for it is empty.
-            Block::AfterText => div().into_any_element(),
-            Block::AfterRow(block) => self.block(block),
+            Block::AfterText => after_line("after-text", self.after, self.cx).into_any_element(),
+            Block::AfterRow(block) if self.after.is_empty() => self.block(block),
+            Block::AfterRow(block) => h_flex()
+                .w_full()
+                .items_end()
+                .gap_1()
+                .child(div().flex_1().min_w_0().child(self.block(block)))
+                .child(after_line("after-row", self.after, self.cx))
+                .into_any_element(),
             Block::Footnotes(notes) => self.footnotes(notes),
         }
     }
@@ -410,7 +460,9 @@ impl Drawer<'_, '_> {
             text: written,
             spoken,
             glyphs,
+            after,
         } = line;
+        tips.extend(after);
         let right_to_left = reads_right_to_left(&written);
         let written = SharedString::from(written);
         let styled = StyledText::new(written.clone()).with_runs(runs);
@@ -549,7 +601,17 @@ impl Drawer<'_, '_> {
                 return;
             }
             Piece::FootnoteReference { number } => superscript(*number),
-            Piece::AfterText => String::new(),
+            Piece::AfterText => {
+                for mark in self.after {
+                    line.text.push(' ');
+                    line.spoken.push(' ');
+                    let start = line.text.len();
+                    line.text.push_str(&mark.text);
+                    line.spoken.push_str(&mark.text);
+                    line.after.push((start..line.text.len(), mark.tip.clone()));
+                }
+                return;
+            }
         };
         line.text.push_str(&shown);
         line.spoken.push_str(&shown);
@@ -600,6 +662,7 @@ impl Drawer<'_, '_> {
         let code = matches!(run.piece, Piece::Code(_));
         let mention = matches!(run.piece, Piece::Mention { .. });
         let emoji = matches!(run.piece, Piece::CustomEmoji { .. });
+        let after = matches!(run.piece, Piece::AfterText);
         let mut font = fonts::face(if code { CODE_FAMILY } else { TEXT_FAMILY });
         if strong || mention || self.bold {
             font.weight = FontWeight::SEMIBOLD;
@@ -624,6 +687,9 @@ impl Drawer<'_, '_> {
             font.weight = FontWeight::MEDIUM;
             color = tokens.accent_strong.into();
             background = Some(tokens.accent_soft.into());
+        }
+        if after {
+            color = self.cx.tokens().ink_faint.into();
         }
         if in_spoiler {
             background = Some(theme.muted);

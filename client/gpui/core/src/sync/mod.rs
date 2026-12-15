@@ -29,6 +29,7 @@ mod manage;
 mod moderation;
 mod on_demand;
 mod personal;
+mod plugins;
 mod preferences;
 mod profile;
 mod reads;
@@ -349,6 +350,8 @@ struct State {
     /// The read of the catalogue to follow the one in flight (`reload_plugins`), if one is due.
     plugin_reload: Option<Load>,
     pin_loads: HashMap<ChannelId, Load>,
+    community_plugin_loads: HashMap<CommunityId, Load>,
+    user_annotation_loads: HashMap<UserId, Load>,
     command_loads: HashMap<ChannelId, Load>,
     frequent_emoji_loads: HashMap<Option<CommunityId>, Load>,
     poll_loads: HashSet<PollId>,
@@ -409,6 +412,8 @@ impl Default for State {
             plugin_load: None,
             plugin_reload: None,
             pin_loads: HashMap::new(),
+            community_plugin_loads: HashMap::new(),
+            user_annotation_loads: HashMap::new(),
             command_loads: HashMap::new(),
             frequent_emoji_loads: HashMap::new(),
             poll_loads: HashSet::new(),

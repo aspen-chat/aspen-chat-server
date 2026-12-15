@@ -128,6 +128,8 @@ pub enum Setting {
     CommunityTabRoles,
     #[strum(serialize = "community.tab.members")]
     CommunityTabMembers,
+    #[strum(serialize = "community.tab.plugins")]
+    CommunityTabPlugins,
     #[strum(serialize = "community.banned")]
     CommunityBanned,
     #[strum(serialize = "community.voiceMuted")]
@@ -726,6 +728,15 @@ pub static COMMUNITY_SETTINGS: &[Entry<CommunityContext, CommunityTab>] = &[
             tr::members::voice_muted_heading,
             members,
             CommunityTab::Members,
+        )
+    },
+    Entry {
+        availability: Some(|c| allowed_if(c.tabs.contains(&CommunityTab::Plugins))),
+        ..community(
+            Setting::CommunityTabPlugins,
+            tr::plugins::tab,
+            nowhere,
+            CommunityTab::Plugins,
         )
     },
 ];

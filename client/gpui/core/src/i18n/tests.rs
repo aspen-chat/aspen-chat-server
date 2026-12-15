@@ -235,6 +235,19 @@ fn scheduled_times_are_written_with_their_weekday() {
 }
 
 #[test]
+fn a_cards_time_is_written_out_with_its_weekday() {
+    let at = LocalTime {
+        at_ms: 1_797_289_500_000,
+        offset_seconds: -5 * 3600,
+    };
+    show(resolve(ENGLISH, &[]));
+    assert_eq!(
+        full_date_time(at),
+        "Monday, December 14, 2026 at 6:05\u{202f}PM"
+    );
+}
+
+#[test]
 fn a_documents_date_is_written_out() {
     // 2026-12-15T02:05:00Z, still the 14th five hours behind UTC.
     let at = LocalTime {
