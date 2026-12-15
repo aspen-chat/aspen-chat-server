@@ -486,6 +486,10 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   `admin allow`: the directories, bans from the deployment, taking a community down, developer mode
   and the ID wizard, the moderation log, reviewing and resolving reports, and report categories,
   with an account holding no role offered none of it.
+  `--example integration -- <origin> <directory> <operator command…>` drives what joins one area to
+  another, giving its account the top role and Ban users as the dashboard driver does: Settings'
+  search opening Sign-in and security on a section, Enter in each kind of dialog, and a person's
+  menu copying their id and banning them from the deployment.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does

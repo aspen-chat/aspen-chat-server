@@ -818,7 +818,8 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   does not hold is read as the menu opens, where the reader could act on members, and the menu is
   built again (`PopupMenu::rebuild`) when it arrives. Choosing a role closes the menu, where the
   TypeScript client's submenu stays open for another. `--example personal` opens a member's menu on
-  their name, copies their username, and mentions them; `--example a11y` audits it.
+  their name, copies their username, and mentions them; `--example integration` copies their id and
+  bans them from the deployment; `--example a11y` audits it.
 - **Dialogs that save** open through `app::unsaved::open` (`UnsavedChangesGuard.tsx`), their form
   saying whether it holds what the reader typed and has not saved (`unsaved::Unsaved`). Asked to
   close then (its X, Escape, or a press beside it, each of which reaches the dialog's `on_cancel`),
@@ -885,8 +886,9 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   id no index of the TypeScript client's has. An entry in a dialog names it (`dialog`), and the
   dialog's opener takes the setting to go to and calls `Reveal::go` with its own scroller.
   `--example personal` searches both surfaces, for nothing, for what the owner may not use, and for
-  what lies below the fold, which it checks is scrolled into view; `--example a11y` audits the
-  results.
+  what lies below the fold, which it checks is scrolled into view; `--example integration` picks a
+  section of Sign-in and security and checks the dialog opens scrolled to it; `--example a11y`
+  audits the results.
 
 - **The language** (`app::language`) is the install's choice until the account's preferences are
   read, and the account's after (`FollowLanguagePreference`); automatic follows the system's
