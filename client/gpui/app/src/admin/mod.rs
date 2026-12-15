@@ -13,6 +13,8 @@ mod communities;
 mod directory;
 mod moderation_log;
 pub(crate) mod parts;
+mod report_categories;
+mod reports;
 mod users;
 
 use crate::home::marks::mention_badge;
@@ -97,6 +99,8 @@ pub struct Dashboard {
     shown: Option<(AdminTab, AnyView)>,
     /// The tab links, for the keyboard to move between.
     focus: Vec<(AdminTab, FocusHandle)>,
+    /// The reports tab while it shows, which reads again on what the sync tells.
+    reports: Option<WeakEntity<reports::Reports>>,
 }
 
 impl Dashboard {
@@ -119,6 +123,7 @@ impl Dashboard {
             asked,
             shown: None,
             focus,
+            reports: None,
         }
     }
 
@@ -130,6 +135,9 @@ impl Dashboard {
 
     /// What the sync told: a change to what the caller holds may move them to another tab.
     pub fn changed(&mut self, topics: &[Topic], cx: &mut Context<Self>) {
+        if let Some(reports) = self.reports.as_ref().and_then(WeakEntity::upgrade) {
+            reports.update(cx, |reports, cx| reports.changed(topics, cx));
+        }
         if topics.contains(&Topic::Admin) || topics.contains(&Topic::Reports) {
             self.sync.ensure_open_reports();
             cx.notify();
@@ -173,12 +181,18 @@ impl Dashboard {
             AdminTab::Moderation => cx
                 .new(|cx| moderation_log::ModerationLog::new(sync, io, navigate, cx))
                 .into(),
+            AdminTab::ReportCategories => cx
+                .new(|cx| report_categories::ReportCategories::new(sync, window, cx))
+                .into(),
+            AdminTab::Reports => {
+                let reports = cx.new(|cx| reports::Reports::new(sync, io, navigate, cx));
+                self.reports = Some(reports.downgrade());
+                reports.into()
+            }
             AdminTab::Overview
             | AdminTab::Fleet
             | AdminTab::Invites
             | AdminTab::Roles
-            | AdminTab::Reports
-            | AdminTab::ReportCategories
             | AdminTab::Settings
             | AdminTab::Newsletter
             | AdminTab::Federation
@@ -317,6 +331,8 @@ impl Dashboard {
         };
         div()
             .id("admin-content")
+            .test_support()
+            .role(Role::ScrollView)
             .flex_1()
             .min_h_0()
             .w_full()

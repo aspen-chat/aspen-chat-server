@@ -406,6 +406,16 @@ closed, redraws it (`Topic::Admin`, `Topic::Reports`).
   deployment or lifts the ban; a community's row counts what banning it would reach, then hides or
   erases it after a second confirmation (`Sync::take_down_community`, which forgets it from the
   store).
+- **Reports** (`admin::reports`): open, resolved, and dismissed cases, a page at a time
+  (`Sync::report_cases`, joined by `core::admin::joined_cases`), read again on `reportsChanged`.
+  Each shows what was reported: the message, drawn with its text as a message is and the names of
+  its files, with the conversation around it a press away (a DM's read is logged); the profile as
+  reported beside how it is now; or the nickname, and what it is now where the reviewer may read the
+  member. Take action opens the resolution (`admin::reports::Resolve`): a warning, deleting the
+  message, clearing the nickname, resetting a profile's aspects, and a ban, each offered by the
+  permission it takes. Dismiss and Restore move a case in and out of review.
+- **Report categories** (`admin::report_categories`): the built-in ones hidden and shown, the
+  deployment's own also renamed, described, and moved (`core::admin::moved`), and new ones added.
 - **The moderation log** (`admin::moderation_log`) names each entry's moderator, action
   (`admin::action_name`, whose words `spec/moderation_actions.json` holds to the server's list), the
   message, person, or name it was about, and the community and channel or DM, each a link while it

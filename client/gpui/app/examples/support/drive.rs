@@ -264,15 +264,32 @@ pub fn reveal(
     label: &str,
     scroller: impl Fn(&Window) -> Option<ElementSnapshot>,
 ) {
+    reveal_where(
+        cx,
+        window,
+        label,
+        |window| window.find_all_by_label(label).into_iter().next(),
+        scroller,
+    );
+}
+
+/// [`reveal`] for the element `target` finds, which `what` names in a failure.
+pub fn reveal_where(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    target: impl Fn(&Window) -> Option<ElementSnapshot>,
+    scroller: impl Fn(&Window) -> Option<ElementSnapshot>,
+) {
     settle(cx, window, |window| {
-        scroller(window).is_some() && !window.find_all_by_label(label).is_empty()
+        scroller(window).is_some() && target(window).is_some()
     });
     for _ in 0..80 {
         let step = cx
             .update_window(window, |_, window, cx| {
                 window.render_frame(cx);
                 let inside = scroller(window)?.bounds();
-                let at = window.find_all_by_label(label).first()?.bounds().center();
+                let at = target(window)?.bounds().center();
                 let step = if at.y > inside.bottom() - px(16.) {
                     -80.
                 } else if at.y < inside.top() + px(16.) {
@@ -298,7 +315,7 @@ pub fn reveal(
         }
         cx.run_until_parked();
     }
-    panic!("{label} never scrolled into view");
+    panic!("{what} never scrolled into view");
 }
 
 /// Settings' scrolled sections, for [`reveal`].

@@ -482,15 +482,16 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   Dashboard as an administrator it gives the deployment's top role, running the operator command
   (for Ultra Lite, `aspen-ul --data <data> --runtime <runtime>`) for `admin grant` and
   `admin allow`: the directories, bans from the deployment, taking a community down, developer mode
-  and the ID wizard, and the moderation log, with an account holding no role offered none of it.
+  and the ID wizard, the moderation log, reviewing and resolving reports, and report categories,
+  with an account holding no role offered none of it.
 - **The accessibility driver.**
   `cargo run -p aspen_gpui --example a11y -- <origin> <directory> [operator command…]` audits the
   screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe audit does
   its pages (The GPUI client's Accessibility says what it holds), and exits non-zero on a violation.
   Given the operator command as the dashboard driver is, it grants its account the deployment's top
-  role and audits the dashboard's tabs too. It runs in a D-Bus session of its own and never reads
-  the desktop's; it needs `dbus-run-session`, `at-spi-bus-launcher` (at-spi2-core), and Python's
-  `gi.repository.Atspi`.
+  role, allows that role to review reports and manage their categories, and audits the dashboard's
+  tabs too. It runs in a D-Bus session of its own and never reads the desktop's; it needs
+  `dbus-run-session`, `at-spi-bus-launcher` (at-spi2-core), and Python's `gi.repository.Atspi`.
 - **Calls.** Calls need the WebRTC library `scripts/webrtc_build.py build --platform linux` builds
   into `target/webrtc/linux-x64/` at the repository root (about a minute and a half once the Android
   checkout is there); without it `aspen_client_webrtc` builds without calls, and its loopback test

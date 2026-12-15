@@ -4,18 +4,23 @@
 //! (people, a DM's channel) is put in the store, so names and cards read as elsewhere.
 
 use super::Sync;
-use crate::admin::OffsetPage;
+use crate::admin::{OffsetPage, REPORT_PAGE, joined_cases};
 use crate::net::Error;
 use aspen_client_api::operations::{
-    self as ops, ListCommunitiesQuery, ListUserDmsQuery, ListUsersQuery, ReadModerationLogQuery,
+    self as ops, GetReportContextQuery, ListCommunitiesQuery, ListReportCasesQuery,
+    ListUserDmsQuery, ListUsersQuery, ReadModerationLogQuery,
 };
 use aspen_client_api::{
     AdminAccess, AdminCommunityEntry, AdminOverview, AdminUserBan, AdminUserEntry, CommunityReach,
     CommunityTakedown, CommunityTakedownRequest, DeploymentRoleOrderRequest, Included,
-    ModerationEntry, ProblemCode, UserBanOutcome, UserBanRequest,
+    ModerationEntry, ProblemCode, ReportCaseList, ReportCategoryOrder, ReportContext, ReportCounts,
+    ReportResolutionRequest, ReportStatus, UserBanOutcome, UserBanRequest,
 };
-use aspen_wire::message_enum::{Channel, DeploymentRole};
-use aspen_wire::{CommunityId, DeploymentRoleId, UserId};
+use aspen_wire::message_enum::request::{ReportCategoryCreateRequest, ReportCategoryUpdateRequest};
+use aspen_wire::message_enum::{Attachment, Channel, DeploymentRole, ReportCategory, User};
+use aspen_wire::{
+    CommunityId, DeploymentRoleId, MessageId, ReportCaseId, ReportCategoryId, UserId,
+};
 
 /// What a directory asks for: a page of its rows, searched by name, in an order.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -314,5 +319,148 @@ impl Sync {
             data: page.data,
             next_cursor: page.next_cursor,
         })
+    }
+
+    /// The people and files a review names, held as every view draws them, but for what the
+    /// stream changed since `since`.
+    fn put_reviewed(&self, users: &[User], attachments: &[Attachment], since: i64) {
+        self.write(|store| {
+            store.ingest(
+                Included {
+                    users: Some(users.to_vec()),
+                    attachments: Some(attachments.to_vec()),
+                    ..Default::default()
+                },
+                Some(since),
+            )
+        });
+    }
+
+    /// The first `pages` pages of the cases in `status`, as one, or as many as there are. The
+    /// list's `next_cursor` says whether a page follows them. Takes Review reports.
+    pub async fn report_cases(
+        &self,
+        status: ReportStatus,
+        pages: usize,
+    ) -> Result<ReportCaseList, Error> {
+        let since = self.0.runtime.now_ms();
+        let page = |cursor: Option<String>| {
+            ops::list_report_cases(&ListReportCasesQuery {
+                filter_status: Some(status),
+                cursor,
+                limit: Some(REPORT_PAGE),
+            })
+        };
+        let mut list = self.0.client.call(page(None)).await?;
+        for _ in 1..pages {
+            let Some(cursor) = list.next_cursor.clone() else {
+                break;
+            };
+            let next = self.0.client.call(page(Some(cursor))).await?;
+            list = joined_cases(list, next);
+        }
+        self.put_reviewed(&list.users, &list.attachments, since);
+        Ok(list)
+    }
+
+    /// How many cases are open, and how many dismissed. Takes Review reports.
+    pub async fn report_counts(&self) -> Result<ReportCounts, Error> {
+        self.0.client.call(ops::get_report_counts()).await
+    }
+
+    /// The messages around a case's reported message, or before or after one of them. The
+    /// deployment logs the read of a DM's. Takes Review reports.
+    pub async fn report_context(
+        &self,
+        case: ReportCaseId,
+        before: Option<MessageId>,
+        after: Option<MessageId>,
+    ) -> Result<ReportContext, Error> {
+        let since = self.0.runtime.now_ms();
+        let context = self
+            .0
+            .client
+            .call(ops::get_report_context(
+                &case,
+                &GetReportContextQuery { before, after },
+            ))
+            .await?;
+        self.put_reviewed(&context.users, &context.attachments, since);
+        Ok(context)
+    }
+
+    /// Dismisses an open case, or restores a dismissed one to review. Takes Review reports, and
+    /// a case the caller may act on.
+    pub async fn set_report_case_dismissed(
+        &self,
+        case: ReportCaseId,
+        dismissed: bool,
+    ) -> Result<(), Error> {
+        if dismissed {
+            self.0.client.call(ops::dismiss_report_case(&case)).await?;
+            Ok(())
+        } else {
+            self.0.client.call(ops::restore_report_case(&case)).await
+        }
+    }
+
+    /// Resolves an open case with what `request` asks for, each action taking its own
+    /// permission.
+    pub async fn resolve_report_case(
+        &self,
+        case: ReportCaseId,
+        request: &ReportResolutionRequest,
+    ) -> Result<(), Error> {
+        self.0
+            .client
+            .call(ops::resolve_report_case(&case, request))
+            .await?;
+        Ok(())
+    }
+
+    /// Every report category, hidden ones too, in the order they are offered. Takes Manage report
+    /// categories or Review reports.
+    pub async fn all_report_categories(&self) -> Result<Vec<ReportCategory>, Error> {
+        Ok(self
+            .0
+            .client
+            .call(ops::list_all_report_categories())
+            .await?
+            .data)
+    }
+
+    /// Adds a category of the deployment's own, offered after the others it added. Takes Manage
+    /// report categories, as each of the category writes below does.
+    pub async fn create_report_category(
+        &self,
+        request: &ReportCategoryCreateRequest,
+    ) -> Result<ReportCategory, Error> {
+        self.0
+            .client
+            .call(ops::create_report_category(request))
+            .await
+    }
+
+    /// Renames, describes, hides, or shows a category; a built-in one may only be hidden or
+    /// shown.
+    pub async fn update_report_category(
+        &self,
+        category: ReportCategoryId,
+        request: &ReportCategoryUpdateRequest,
+    ) -> Result<ReportCategory, Error> {
+        self.0
+            .client
+            .call(ops::update_report_category(&category, request))
+            .await
+    }
+
+    /// Puts the deployment's own categories in `order`.
+    pub async fn order_report_categories(&self, order: Vec<ReportCategoryId>) -> Result<(), Error> {
+        self.0
+            .client
+            .call(ops::order_report_categories(&ReportCategoryOrder {
+                categories: order,
+            }))
+            .await
     }
 }

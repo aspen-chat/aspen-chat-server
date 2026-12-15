@@ -7,7 +7,8 @@
 //! the same in every palette, scheme, and contrast, so the rules hold in each; the colours are
 //! held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
-//! Lite), it gives the account the deployment's top role with `admin grant` and audits the
+//! Lite), it gives the account the deployment's top role with `admin grant`, allows that role to
+//! review reports and manage their categories with `admin allow`, and audits the
 //! Administration Dashboard's tabs too; without it, it says it left them out.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
 //! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
@@ -101,10 +102,20 @@ fn dashboard(
     auditor: &mut atspi::Auditor,
     audit: &impl Fn(&mut HeadlessAppContext, &mut atspi::Auditor, &str, Value) -> Value,
 ) {
-    settle(cx, window, |window| {
-        !window.find_all_by_label(&tr::admin::open()).is_empty()
-    });
-    click_label(cx, window, &tr::admin::open());
+    // The tile's name counts the reports awaiting review when there are any, so it is found by
+    // its role and place.
+    let tile = |window: &Window| {
+        window
+            .find_all_by_role(Role::Link)
+            .into_iter()
+            .find(|element| support::drive::within(element, "rail-admin"))
+    };
+    settle(cx, window, |window| tile(window).is_some());
+    cx.update_window(window, |_, window, cx| {
+        let tile = tile(window).unwrap();
+        support::drive::click(window, &tile, cx);
+    })
+    .unwrap();
     for (tab, screen, shown) in [
         (
             tr::admin::users(),
@@ -120,6 +131,16 @@ fn dashboard(
             tr::admin::moderation_log(),
             "dashboard-moderation-log",
             tr::admin::moderation_log_hint(),
+        ),
+        (
+            tr::reports::title(),
+            "dashboard-reports",
+            tr::reports::hint(),
+        ),
+        (
+            tr::reports::categories_title(),
+            "dashboard-report-categories",
+            tr::reports::categories_hint(),
         ),
     ] {
         settle(cx, window, |window| {
@@ -151,14 +172,22 @@ fn main() {
     let io = Io::new().unwrap();
     let name = support::register(&io, &origin);
     if !operator.is_empty() {
-        let status = std::process::Command::new(&operator[0])
-            .args(&operator[1..])
-            .args(["admin", "grant", &name])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .expect("running the operator command");
-        assert!(status.success(), "admin grant failed: {status}");
+        // The top role `admin grant` makes leaves out what the reports tabs need.
+        let commands: [&[&str]; 3] = [
+            &["admin", "grant", &name],
+            &["admin", "allow", "reviewReports"],
+            &["admin", "allow", "manageReportCategories"],
+        ];
+        for args in commands {
+            let status = std::process::Command::new(&operator[0])
+                .args(&operator[1..])
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .expect("running the operator command");
+            assert!(status.success(), "{args:?} failed: {status}");
+        }
     }
     let other = support::register(&io, &origin);
     let seeded = support::seed_community(&io, &origin, &name, &other);

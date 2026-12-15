@@ -25,13 +25,17 @@ mod support;
 
 use aspen_client_api::ProblemCode;
 use aspen_client_api::operations;
-use aspen_client_api::operations::{ListChannelMessagesQuery, ReadModerationLogQuery};
+use aspen_client_api::operations::{
+    ListChannelMessagesQuery, ListReportCasesQuery, ReadModerationLogQuery,
+};
+use aspen_client_api::{ReportCase, ReportKind, ReportStatus};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
 use aspen_client_io::Io;
-use aspen_wire::{ChannelId, CommunityId, UserId};
+use aspen_wire::report::BuiltinCategory;
+use aspen_wire::{ChannelId, CommunityId, MessageId, ReportCaseId, UserId};
 use futures::executor::block_on;
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -39,7 +43,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 use support::drive::{
-    click_label, find_with_role, linger, reveal, save, settings_scroller, sign_in_at, type_into,
+    click_label, find_with_role, linger, reveal, reveal_where, save, settings_scroller, sign_in_at,
+    type_into, within,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -119,6 +124,44 @@ fn press_role(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str,
     });
     cx.update_window(window, |_, window, cx| {
         let element = find_with_role(window, label, role);
+        support::drive::click(window, &element, cx);
+    })
+    .unwrap();
+}
+
+/// The dashboard's open tab, which scrolls: the largest scroller inside it, since a tab may
+/// scroll parts of itself too.
+fn content_scroller(window: &Window) -> Option<ElementSnapshot> {
+    window
+        .find_all_by_role(Role::ScrollView)
+        .into_iter()
+        .filter(|element| within(element, "admin-content"))
+        .max_by(|a, b| {
+            let area = |element: &ElementSnapshot| {
+                f32::from(element.bounds().size.width) * f32::from(element.bounds().size.height)
+            };
+            area(a).total_cmp(&area(b))
+        })
+}
+
+/// Waits until an element labelled `label` is drawn inside the element named `container`,
+/// scrolls the tab to it, then clicks it, where others elsewhere share the label.
+fn press_within(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    label: &str,
+    container: &str,
+) {
+    let inside = |window: &Window| {
+        window
+            .find_all_by_label(label)
+            .into_iter()
+            .find(|element| within(element, container))
+    };
+    settle(cx, window, label, |window| inside(window).is_some());
+    reveal_where(cx, window, label, inside, content_scroller);
+    cx.update_window(window, |_, window, cx| {
+        let element = inside(window).unwrap();
         support::drive::click(window, &element, cx);
     })
     .unwrap();
@@ -428,6 +471,226 @@ fn moderation_log(
     save(cx, window, directory, "moderation-log-copied");
 }
 
+/// The cases `pal`'s reports opened about `member`: their message, and their profile.
+struct Reported {
+    message: MessageId,
+    message_case: ReportCaseId,
+    profile_case: ReportCaseId,
+}
+
+/// The open or `status` cases about `subject`, as the administrator reads them.
+fn cases_of(admin: &Person, subject: UserId, status: ReportStatus) -> Vec<ReportCase> {
+    let query = ListReportCasesQuery {
+        filter_status: Some(status),
+        cursor: None,
+        limit: Some(100),
+    };
+    block_on(admin.client.call(operations::list_report_cases(&query)))
+        .expect("reading report cases")
+        .cases
+        .into_iter()
+        .filter(|case| case.subject == subject)
+        .collect()
+}
+
+/// `pal` reports a message `member` posts in a community of their own, and `member`'s profile.
+fn report(io: &Io, origin: &str, admin: &Person, member: &Person, pal: &Person) -> Reported {
+    let seeded = support::seed_community(io, origin, &member.name, &pal.name);
+    let message = support::post(
+        io,
+        origin,
+        &member.name,
+        &seeded.channel,
+        "Buy cheap followers at example.com",
+    );
+    let categories = block_on(pal.client.call(operations::list_report_categories()))
+        .expect("reading the report categories")
+        .data;
+    let spam = categories
+        .iter()
+        .find(|category| category.builtin == Some(BuiltinCategory::Spam))
+        .expect("the deployment offers Spam")
+        .id;
+    block_on(pal.client.call(operations::report_message(
+        &message,
+        &request(json!({ "category": spam, "explanation": "Selling followers" })),
+    )))
+    .expect("reporting the message");
+    block_on(pal.client.call(operations::report_profile(
+        &member.id,
+        &request(json!({ "category": spam, "aspects": ["bio"], "explanation": null })),
+    )))
+    .expect("reporting the profile");
+    let open = cases_of(admin, member.id, ReportStatus::Open);
+    let case = |kind: ReportKind| {
+        open.iter()
+            .find(|case| case.kind == kind)
+            .unwrap_or_else(|| panic!("no open {kind:?} case"))
+            .id
+    };
+    Reported {
+        message,
+        message_case: case(ReportKind::Message),
+        profile_case: case(ReportKind::Profile),
+    }
+}
+
+/// Reads the reported message's conversation, resolves its case with a warning and the
+/// message's deletion, then dismisses the profile's case and restores it.
+fn reports(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    admin: &Person,
+    member: &Person,
+    reported: &Reported,
+    directory: &Path,
+) {
+    press_role(cx, window, &tr::reports::title(), Role::Link);
+    let message_case = format!("case-{}", reported.message_case);
+    let profile_case = format!("case-{}", reported.profile_case);
+    shows(
+        cx,
+        window,
+        &tr::reports::case_heading(tr::reports::kind_message(), &member.name),
+    );
+    press_within(cx, window, &tr::reports::show_context(), &message_case);
+    shows(cx, window, &tr::reports::hide_context());
+    linger(cx, window, Duration::from_millis(500));
+    save(cx, window, directory, "reports");
+
+    press_within(cx, window, &tr::reports::take_action(), &message_case);
+    press_role(cx, window, &tr::reports::warn(), Role::CheckBox);
+    shows(cx, window, &tr::reports::warn_text_label());
+    let warning = "Please don't sell followers here.";
+    type_into(cx, window, &tr::reports::warn_text_label(), warning);
+    press_role(cx, window, &tr::reports::delete_message(), Role::CheckBox);
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "report-resolve");
+    press_role(cx, window, &tr::reports::resolve(), Role::Button);
+    settle(cx, window, "the resolved case leaving", |window| {
+        !window
+            .find_all_by_label(&tr::reports::take_action())
+            .iter()
+            .any(|element| within(element, &message_case))
+    });
+    let resolved = cases_of(admin, member.id, ReportStatus::Resolved);
+    let done = resolved
+        .iter()
+        .find(|case| case.id == reported.message_case)
+        .and_then(|case| case.resolution.as_ref())
+        .expect("the message's case was not resolved");
+    assert_eq!(done.warning.as_deref(), Some(warning));
+    assert_eq!(done.deleted_message, Some(true));
+    let gone = block_on(member.client.call(operations::get_message(
+        &reported.message,
+        &operations::GetMessageQuery { include: None },
+    )));
+    assert!(gone.is_err(), "the reported message was not deleted");
+
+    press_within(cx, window, &tr::reports::dismiss(), &profile_case);
+    settle(cx, window, "the dismissed case leaving", |window| {
+        !window
+            .find_all_by_label(&tr::reports::dismiss())
+            .iter()
+            .any(|element| within(element, &profile_case))
+    });
+    assert!(
+        cases_of(admin, member.id, ReportStatus::Dismissed)
+            .iter()
+            .any(|case| case.id == reported.profile_case),
+        "the profile's case was not dismissed"
+    );
+    press_within(
+        cx,
+        window,
+        &tr::reports::dismissed(),
+        "admin-reports-statuses",
+    );
+    press_within(cx, window, &tr::reports::restore(), &profile_case);
+    settle(cx, window, "the restored case leaving", |window| {
+        !window
+            .find_all_by_label(&tr::reports::restore())
+            .iter()
+            .any(|element| within(element, &profile_case))
+    });
+    assert!(
+        cases_of(admin, member.id, ReportStatus::Open)
+            .iter()
+            .any(|case| case.id == reported.profile_case),
+        "the profile's case was not restored"
+    );
+
+    press_within(
+        cx,
+        window,
+        &tr::reports::resolved(),
+        "admin-reports-statuses",
+    );
+    shows(cx, window, &tr::reports::did_warn(warning));
+    linger(cx, window, Duration::from_millis(500));
+    save(cx, window, directory, "reports-resolved");
+}
+
+/// Adds two categories of the deployment's own, moves the first below the second, and hides it.
+fn report_categories(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    admin: &Person,
+    directory: &Path,
+) {
+    press_role(cx, window, &tr::reports::categories_title(), Role::Link);
+    let stamp = std::process::id();
+    let (first, second) = (format!("Scams {stamp}"), format!("Impersonation {stamp}"));
+    for name in [&first, &second] {
+        let field = tr::reports::name_label();
+        reveal(cx, window, &field, content_scroller);
+        type_into(cx, window, &field, name);
+        press_within(
+            cx,
+            window,
+            &tr::reports::add(),
+            "admin-report-categories-add",
+        );
+        shows(cx, window, &tr::reports::move_up(name));
+    }
+    let order = || -> Vec<String> {
+        block_on(admin.client.call(operations::list_all_report_categories()))
+            .expect("reading the categories")
+            .data
+            .into_iter()
+            .filter(|category| category.builtin.is_none())
+            .map(|category| category.name)
+            .filter(|name| name.ends_with(&stamp.to_string()))
+            .collect()
+    };
+    assert_eq!(order(), [first.clone(), second.clone()]);
+    press_within(
+        cx,
+        window,
+        &tr::reports::move_down(&first),
+        "admin-report-categories-list",
+    );
+    settle(cx, window, "the category moving", |_| {
+        order() == [second.clone(), first.clone()]
+    });
+    press_within(
+        cx,
+        window,
+        &tr::reports::hide_label(&first),
+        "admin-report-categories-list",
+    );
+    shows(cx, window, &tr::reports::show_label(&first));
+    let hidden = block_on(admin.client.call(operations::list_all_report_categories()))
+        .expect("reading the categories")
+        .data
+        .into_iter()
+        .find(|category| category.name == first)
+        .is_some_and(|category| category.hidden);
+    assert!(hidden, "the category was not hidden");
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "report-categories");
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let origin = args.next().expect("the deployment's origin");
@@ -446,12 +709,15 @@ fn main() {
         operator(&command, &["admin", "allow", permission]);
     }
     let logged = moderate(&io, &origin, &admin, &member, &pal);
+    let reported = report(&io, &origin, &admin, &member, &pal);
 
     let mut cx = support::drive::app();
     let window = sign_in_at(&mut cx, &io, &origin, &admin.name, WINDOW);
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
     tabs(&mut cx, window, &directory);
+    reports(&mut cx, window, &admin, &member, &reported, &directory);
+    report_categories(&mut cx, window, &admin, &directory);
     users(&mut cx, window, &admin, &member, &pal, &directory);
     communities(&mut cx, window, &admin, &logged, &directory);
     developer(&mut cx, window, &directory);

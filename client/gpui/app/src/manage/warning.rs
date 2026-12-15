@@ -159,7 +159,7 @@ fn warned_message(
 
 /// A profile as the reports found it: its picture, names, pronouns, status, and bio, the
 /// aspects named marked, and listed beneath.
-fn snapshot(
+pub(crate) fn snapshot(
     profile: &ProfileSnapshot,
     aspects: &[ProfileAspect],
     sync: &Sync,

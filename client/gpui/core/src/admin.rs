@@ -1,10 +1,11 @@
 //! What the Administration Dashboard decides, as `src/features/admin` decides it in the
 //! TypeScript client: which tabs the caller may open, who took a moderation log entry's action,
 //! the caller's rank among the deployment's roles and what it lets them give, which permission a
-//! chosen one includes, and how a directory pages and sorts. Every request is checked by the
+//! chosen one includes, how a directory pages and sorts, and how report cases page and their
+//! categories move. Every request is checked by the
 //! deployment itself; these decide only what is offered.
 
-use aspen_client_api::{ActorKind, AdminAccess, DeploymentPermissionInclusion};
+use aspen_client_api::{ActorKind, AdminAccess, DeploymentPermissionInclusion, ReportCaseList};
 use aspen_wire::DeploymentRoleId;
 use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::message_enum::DeploymentRole;
@@ -330,6 +331,56 @@ impl<T> OffsetPage<T> {
 /// "1000+": it counts one more, so as to know (`LINKED_COUNTED`).
 pub const LINKED_COUNTED: i64 = 1000;
 
+/// How many report cases a page lists (`PAGE` in `Reports.tsx`).
+pub const REPORT_PAGE: i64 = 15;
+
+/// Where the deployment stops counting cases (`MAX_COUNTED_CASES`).
+const MAX_COUNTED_CASES: i64 = 1000;
+
+/// A count of cases as shown: "999+" from where the deployment stops counting.
+pub fn case_count_text(count: i64) -> String {
+    if count >= MAX_COUNTED_CASES {
+        "999+".to_owned()
+    } else {
+        count.to_string()
+    }
+}
+
+/// Two pages of cases as one, the later's after the earlier's, continuing where it does
+/// (`reportPages.ts`).
+pub fn joined_cases(earlier: ReportCaseList, later: ReportCaseList) -> ReportCaseList {
+    let ReportCaseList {
+        attachments,
+        cases,
+        categories,
+        channels,
+        communities,
+        messages,
+        next_cursor,
+        users,
+    } = later;
+    let mut list = earlier;
+    list.attachments.extend(attachments);
+    list.cases.extend(cases);
+    list.categories.extend(categories);
+    list.channels.extend(channels);
+    list.communities.extend(communities);
+    list.messages.extend(messages);
+    list.users.extend(users);
+    list.next_cursor = next_cursor;
+    list
+}
+
+/// `order` with `id` moved `by` places (-1 up, 1 down), or `None` when it is not there or would
+/// leave the list: the deployment's own report categories, put in order.
+pub fn moved<T: PartialEq + Copy>(order: &[T], id: T, by: isize) -> Option<Vec<T>> {
+    let at = order.iter().position(|each| *each == id)?;
+    let to = at.checked_add_signed(by).filter(|to| *to < order.len())?;
+    let mut order = order.to_vec();
+    order.swap(at, to);
+    Some(order)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,5 +576,58 @@ mod tests {
             );
         }
         assert_eq!(action_name("someNewerAction"), "someNewerAction");
+    }
+
+    #[test]
+    fn a_case_count_stops_where_the_deployment_stops_counting() {
+        assert_eq!(case_count_text(0), "0");
+        assert_eq!(case_count_text(999), "999");
+        assert_eq!(case_count_text(1000), "999+");
+        assert_eq!(case_count_text(5000), "999+");
+    }
+
+    #[test]
+    fn pages_of_cases_join_in_order_and_continue_where_the_later_does() {
+        let page = |cases: &[&str], next: Option<&str>| -> ReportCaseList {
+            serde_json::from_value(serde_json::json!({
+                "attachments": [], "categories": [], "channels": [], "communities": [],
+                "messages": [], "users": [],
+                "cases": cases.iter().map(|id| case(id)).collect::<Vec<_>>(),
+                "nextCursor": next,
+            }))
+            .unwrap()
+        };
+        let joined = joined_cases(page(&[ID_A], Some("b")), page(&[ID_B], None));
+        let ids: Vec<String> = joined
+            .cases
+            .iter()
+            .map(|case| case.id.0.to_string())
+            .collect();
+        assert_eq!(ids, [ID_A, ID_B]);
+        assert_eq!(joined.next_cursor, None);
+        let more = joined_cases(page(&[ID_A], None), page(&[ID_B], Some("c")));
+        assert_eq!(more.next_cursor.as_deref(), Some("c"));
+    }
+
+    const ID_A: &str = "01900000-0000-7000-8000-00000000000a";
+    const ID_B: &str = "01900000-0000-7000-8000-00000000000b";
+
+    fn case(id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id, "kind": "message", "subject": ID_A, "status": "open",
+            "openedAt": "2026-12-01T00:00:00Z", "lastReportedAt": "2026-12-01T00:00:00Z",
+            "reportCount": 1, "reports": [], "mayAct": true, "subjectBanned": false,
+            "closedAt": null, "closedBy": null, "community": null, "message": null,
+            "resolution": null,
+        })
+    }
+
+    #[test]
+    fn a_category_moves_within_the_list_and_no_further() {
+        assert_eq!(moved(&[1, 2, 3], 2, -1), Some(vec![2, 1, 3]));
+        assert_eq!(moved(&[1, 2, 3], 2, 1), Some(vec![1, 3, 2]));
+        assert_eq!(moved(&[1, 2, 3], 1, -1), None);
+        assert_eq!(moved(&[1, 2, 3], 3, 1), None);
+        assert_eq!(moved(&[1, 2, 3], 4, 1), None);
     }
 }

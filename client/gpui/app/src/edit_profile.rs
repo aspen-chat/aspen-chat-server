@@ -43,7 +43,7 @@ pub fn open(sync: &Sync, io: &Io, window: &mut Window, cx: &mut App) {
 }
 
 /// Cuts `text` to at most `max` characters, as a field's `maxLength` would.
-fn within(text: &str, max: Option<u32>) -> Option<String> {
+pub(crate) fn within(text: &str, max: Option<u32>) -> Option<String> {
     let max = max? as usize;
     (text.chars().count() > max).then(|| text.chars().take(max).collect())
 }
