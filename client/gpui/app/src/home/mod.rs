@@ -25,7 +25,6 @@ mod user_bar;
 use crate::admin::Dashboard;
 use crate::conversation::{Conversation, OpenThread};
 use crate::failure::failure_text;
-use crate::joining::invite::InviteScreen;
 use crate::joining::{JoinForm, bootstrapped, empty_home};
 use crate::manage::add::Opened;
 use crate::media::{Arrived, Media};
@@ -150,8 +149,10 @@ pub struct Home {
     reading: Option<(ChannelId, Task<()>)>,
     /// What a link led to that is not there, said in place of a channel.
     missing: Option<Absent>,
-    /// The invite screen a link opened, shown in place of a channel.
-    invite: Option<Entity<InviteScreen>>,
+    /// The screen a link opened in place of a channel: an invite's
+    /// ([`crate::joining::invite::InviteScreen`]), or a bot's add screen
+    /// ([`crate::bots::add::BotAddScreen`]).
+    invite: Option<AnyView>,
     /// The join form the home shows while the caller belongs to no community.
     join: Option<Entity<JoinForm>>,
     /// The message the channel being opened opens around.

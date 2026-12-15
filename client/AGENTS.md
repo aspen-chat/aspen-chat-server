@@ -490,7 +490,10 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   jobs, and file transfers. `--example dashboard3` takes them too and drives the newsletter (a draft
   saved, changed, tested, and deleted, never sent), federation (a deployment found, checked, its
   note changed and cleared, its lists shown, and forgotten), and identity providers (an address
-  copied and a provider that cannot be reached refused).
+  copied and a provider that cannot be reached refused). `--example bots` takes them too and drives
+  bots from Settings' developer mode: one made, its token shown once and copied, a new token, made
+  public, its add link with a permission it suggests posted and followed to add it to a community,
+  and deleted after asking, checking what the deployment holds after each.
   `--example commands -- <origin> <directory>` drives bots' commands in the message box: two bots it
   makes publish their commands, and a member picks one, types an argument its pattern refuses, picks
   a person as one, is refused a name both bots answer, and sends, checking what the deployment holds

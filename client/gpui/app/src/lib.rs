@@ -13,6 +13,7 @@ pub mod automation;
 mod avatar;
 pub mod background;
 mod blocking;
+mod bots;
 pub mod calls;
 pub mod chart;
 mod composer;

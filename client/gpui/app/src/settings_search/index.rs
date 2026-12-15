@@ -76,6 +76,8 @@ pub enum Setting {
     UserDeveloperMode,
     #[strum(serialize = "user.developer.idWizard")]
     UserDeveloperIdWizard,
+    #[strum(serialize = "user.developer.bots")]
+    UserDeveloperBots,
     #[strum(serialize = "community.tab.overview")]
     CommunityTabOverview,
     #[strum(serialize = "community.name")]
@@ -396,6 +398,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
             developer,
         )
     },
+    user(Setting::UserDeveloperBots, tr::bots::manage, developer),
 ];
 
 /// What decides which of a community's settings the reader may use.

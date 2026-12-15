@@ -497,6 +497,15 @@ A change to them, or a report opened or closed, redraws it (`Topic::Admin`, `Top
   of communities, channels, categories, messages, and call participants, to the profile card, and as
   a column of the dashboard's tables (`PreferenceStore::id_wizard`). It copies an id as the API
   writes it, its bare UUID.
+- **Bots** (`app::bots`), from Your bots in Settings' developer mode, as `BotsDialog.tsx` has them:
+  the user's bots, followed in the store; one made, its token shown once with a copy button; a new
+  token, asked twice and reverified; public or private; its picture; its add link
+  (`/bots/{id}/add?permissions=`, `core::bots::add_path`) with the permissions it suggests; offered
+  to someone, the offer withdrawn; and deleted after asking. The offers made to the user sit beneath
+  the button (`bots::offers`), each accepted, which shows the bot's new token once, or declined. The
+  link opens the add screen (`bots::add`, `Destination::BotAdd`) in the conversation's place: the
+  communities where the user may add bots, and the permissions to give, each one the user holds and
+  may grant (`core::bots::giving`). `app/examples/bots.rs` drives it against a deployment.
 
 A tab that reads again on a timer (`admin::parts::every`) keeps the timer in its view, which is
 dropped when another tab opens, so only the tab shown reads.
