@@ -689,12 +689,13 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   and chosen before a call, and its playout runs while the call or a sound needs it: a sound given
   with no call, or as the call ends, is heard whole, played alone. A tone factory measures its cues
   apart from its call (`Audio::Tone`'s `cues`), so a check can tell a cue from a voice;
-  `Audio::Room` also hears in its microphone half of what it plays, as a microphone beside the
-  speakers does, and the loopback test requires a looped sound of every frequency played there to
-  reach the other side at a tenth of its level or less (with the sound kept out of the canceller's
-  reference it reaches it at about a third). The microphone itself opens only while a call sends it
-  (`WebRtc::recording`): the engine is given its track before it reads whether the user may speak,
-  which opens nothing, and someone joining to listen never opens it.
+  `Audio::Room` also hears in its microphone half of what it plays, a fiftieth of a second later, as
+  a microphone beside the speakers does, and the loopback test requires a looped sound of every
+  frequency played there to reach the other side at a tenth of its level or less on average (it
+  reaches it at about a hundredth; with the sound kept out of the canceller's reference, at about a
+  third). The microphone itself opens only while a call sends it (`WebRtc::recording`): the engine
+  is given its track before it reads whether the user may speak, which opens nothing, and someone
+  joining to listen never opens it.
 - **Video.** A camera is WebRTC's own capture module (`WebRtc::open_camera`), which reads V4L2 on
   Linux: it needs no portal session or prompt, so the machine with no camera answers
   `CameraError::NoCamera` the same way in a check as at a desk. The PipeWire camera portal, which a

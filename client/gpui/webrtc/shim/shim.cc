@@ -100,34 +100,53 @@ void complete(void* completion, bool ok, const std::string& value) {
 }
 
 // What a microphone in the same room as a factory's speakers hears of them (`AWR_AUDIO_ROOM`):
-// everything its call plays, the cues among it, at half its level. A check of echo cancellation
+// everything its call plays, the cues among it, at half its level and a fixed `kDelay` later, as
+// a room's echo is. The delay is counted in samples on both sides, not by when each side's thread
+// happens to run, so the echo's path holds still as a room's does. A check of echo cancellation
 // sends what such a microphone captures and measures what of the room reaches the other side.
 class Room {
  public:
   void Played(std::span<const int16_t> data) {
     std::lock_guard<std::mutex> held(mutex_);
-    air_.insert(air_.end(), data.begin(), data.end());
-    if (air_.size() > kHeld) {
-      air_.erase(air_.begin(), air_.begin() + static_cast<std::ptrdiff_t>(air_.size() - kHeld));
+    for (const int16_t sample : data) {
+      air_[written_ % kHeld] = sample;
+      ++written_;
     }
   }
 
-  // Adds to `data` what the room holds of the next `data.size()` samples.
+  // Adds to `data` what the room holds of the next `data.size()` samples: silence until the
+  // speakers have played `kDelay` samples, and wherever they have fallen behind the microphone.
   void Heard(std::span<int16_t> data) {
     std::lock_guard<std::mutex> held(mutex_);
-    const size_t taken = std::min(air_.size(), data.size());
-    for (size_t i = 0; i < taken; ++i) {
-      const double mixed = data[i] + air_[i] / 2.0;
-      data[i] = static_cast<int16_t>(std::clamp(mixed, -32768.0, 32767.0));
+    if (!hearing_ && written_ >= kDelay) {
+      hearing_ = true;
+      heard_ = written_ - kDelay;
     }
-    air_.erase(air_.begin(), air_.begin() + static_cast<std::ptrdiff_t>(taken));
+    if (hearing_ && written_ - heard_ >= kHeld) {
+      heard_ = written_ - kDelay;
+    }
+    for (int16_t& sample : data) {
+      if (hearing_) {
+        if (heard_ < written_) {
+          const double mixed = sample + air_[heard_ % kHeld] / 2.0;
+          sample = static_cast<int16_t>(std::clamp(mixed, -32768.0, 32767.0));
+        }
+        ++heard_;
+      }
+    }
   }
 
  private:
-  // A fifth of a second at 48 kHz: what was played longer ago than that is let go.
-  static constexpr size_t kHeld = 9600;
+  // A fiftieth of a second at 48 kHz, as from speakers a few metres off.
+  static constexpr uint64_t kDelay = 960;
+  // A second at 48 kHz: what was played longer ago than that is let go.
+  static constexpr uint64_t kHeld = 48000;
   std::mutex mutex_;
-  std::deque<int16_t> air_;
+  std::vector<int16_t> air_ = std::vector<int16_t>(kHeld);
+  // Samples the speakers have played, and the next of them the microphone hears.
+  uint64_t written_ = 0;
+  uint64_t heard_ = 0;
+  bool hearing_ = false;
 };
 
 // A tone of `hz` at a quarter of full scale, as a microphone, for checks: what arrives at the

@@ -38,6 +38,17 @@ impl PeerConnectionObserver for Heard {
     }
 }
 
+/// Every level told, a tenth of a second each, from the last time the list was emptied.
+fn levels() -> (Arc<Mutex<Vec<f64>>>, PlayedLevel) {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let kept = told.clone();
+    (told, Arc::new(move |rms| kept.lock().unwrap().push(rms)))
+}
+
+fn mean(levels: &[f64]) -> f64 {
+    levels.iter().sum::<f64>() / levels.len().max(1) as f64
+}
+
 fn level() -> (Arc<Mutex<f64>>, PlayedLevel) {
     let loudest = Arc::new(Mutex::new(0.0_f64));
     let kept = loudest.clone();
@@ -572,9 +583,9 @@ fn noise() -> Vec<i16> {
 /// other side hears neither its own voice back nor this side's sounds.
 #[test]
 fn what_one_side_plays_is_not_sent_to_the_other() {
-    let (sent_back, other_played) = level();
+    let (sent_back, other_played) = levels();
     let (played_here, here_played) = level();
-    let (cues_here, here_cues) = level();
+    let (cues_here, here_cues) = levels();
     let here = WebRtc::new(Audio::Room {
         hz: 0.0,
         played: here_played,
@@ -596,26 +607,32 @@ fn what_one_side_plays_is_not_sent_to_the_other() {
             .until("this side's sound reaches the other", || true)
             .await;
         let sound = here.play(0, &noise(), true).expect("the sound is played");
-        // Long enough for the canceller to have learnt the room.
+        // Long enough for the canceller to have learnt the room; then two seconds are
+        // averaged, since what a canceller leaves comes and goes tenth by tenth.
         std::thread::sleep(Duration::from_secs(5));
-        *sent_back.lock().unwrap() = 0.0;
-        *cues_here.lock().unwrap() = 0.0;
-        std::thread::sleep(Duration::from_secs(1));
-        let reached = *sent_back.lock().unwrap();
-        let played = *cues_here.lock().unwrap();
+        sent_back.lock().unwrap().clear();
+        cues_here.lock().unwrap().clear();
+        std::thread::sleep(Duration::from_secs(2));
+        let reached = mean(&sent_back.lock().unwrap());
+        let played = mean(&cues_here.lock().unwrap());
         here.stop_playing(sound);
         std::thread::sleep(Duration::from_millis(500));
-        *sent_back.lock().unwrap() = 0.0;
+        sent_back.lock().unwrap().clear();
         std::thread::sleep(Duration::from_secs(1));
-        let voice = *sent_back.lock().unwrap();
+        let voice = sent_back
+            .lock()
+            .unwrap()
+            .iter()
+            .copied()
+            .fold(0.0, f64::max);
         println!(
-            "the sound played at {played:.4} and reached the other at {reached:.4}; the \
-             other's voice came back at {voice:.4}"
+            "the sound played at {played:.4} and reached the other at {reached:.4} on average; \
+             the other's voice came back at {voice:.4} at most"
         );
         assert!(played > 0.1, "the sound played at {played:.4}");
         assert!(
             reached < played / 10.0,
-            "the sound played at {played:.4} reached the other at {reached:.4}"
+            "the sound played at {played:.4} reached the other at {reached:.4} on average"
         );
         assert!(voice < 0.02, "the other's voice came back at {voice:.4}");
         sending.close();
