@@ -24,6 +24,15 @@ log = "0.4"
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 interprocess = "2.4"
 
+# Checking that the socket's directory is the user's own.
+[target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
+libc = "0.2"
+
+# Reading whose a pipe is, and naming it for its user.
+[target.'cfg(windows)'.dependencies]
+widestring = "1.2"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_RemoteDesktop", "Win32_System_Threading"] }
+
 # gpui-kit opens the platform on desktop; on a phone the application supplies it.
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_platform_ios = "0.3.0"

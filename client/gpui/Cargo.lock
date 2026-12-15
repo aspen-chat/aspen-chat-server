@@ -575,7 +575,10 @@ dependencies = [
  "gpui-kit",
  "gpui_platform_ios",
  "interprocess",
+ "libc",
  "log",
+ "widestring",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

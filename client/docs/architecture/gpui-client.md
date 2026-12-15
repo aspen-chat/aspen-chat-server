@@ -417,9 +417,13 @@ The desktop app takes `aspen://app/…` links, the ones invites and sign-in code
 a deployment names no web client, as the Electron app does (`appLinks.ts`): from its command line,
 from macOS's open-URL events, and from later launches. One instance runs at a time
 (`desktop/src/instance.rs`): a launch while one runs hands it its link, or asks it to come to the
-front, through a local socket in the app's data directory (a named pipe on Windows), and quits. Only
-links that start `aspen://app/` and are at most 2048 UTF-16 code units long are taken
-(`core::route::app_link`), and the window comes to the front for each.
+front, and quits. They meet at a local socket made for the user alone: on Unix in a directory of the
+app's data directory checked to be the user's and closed to others; on Windows a named pipe named
+after the user's SID and session, made as the first of its name and reachable by that SID alone,
+whose server a launch checks runs as the same user before handing it anything. Where the socket is
+not the user's, the launch runs on its own and hands nothing over. Only links that start
+`aspen://app/` and are at most 2048 UTF-16 code units long are taken (`core::route::app_link`), and
+the window comes to the front for each.
 
 `Root::open_link` holds a link until a deployment is signed in to, then `Home::open_app_link` reads
 it as `parseAspenLink` does (`core::route::aspen_link`, over `markup::links::aspen_link`, held to it
