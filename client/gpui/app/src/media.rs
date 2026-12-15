@@ -150,6 +150,26 @@ impl Media {
         })
     }
 
+    #[cfg(feature = "automation")]
+    pub(crate) fn kept(&self) -> crate::automation::PicturesKept {
+        let mut kept = crate::automation::PicturesKept {
+            ready: 0,
+            reading: 0,
+            bytes: 0,
+        };
+        for slot in self.pictures.borrow().values() {
+            match slot {
+                Slot::Ready(decoded) => {
+                    kept.ready += 1;
+                    kept.bytes += decoded.bytes;
+                }
+                Slot::Reading => kept.reading += 1,
+                Slot::Failed => {}
+            }
+        }
+        kept
+    }
+
     /// The picture at `url`, read now unless it is kept or on its way.
     pub fn picture(&self, url: &str, cx: &App) -> Seen {
         self.seen(url, cx, |decoded| decoded.image.clone())

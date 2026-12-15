@@ -6,6 +6,15 @@ license.workspace = true
 publish.workspace = true
 description = "The GPUI client's views, on aspen_client_core, for every platform it runs on."
 
+[features]
+# What a program driving the app needs and a person does not (`automation`), for
+# `aspen-desktop`'s `memory` example. Shipping builds leave it off.
+automation = []
+# Lets a release build reach a deployment on this machine over plain HTTP, as a development build
+# always may (`saved::LOOPBACK_PLAIN_TEXT`): the TypeScript client's `VITE_ALLOW_LOOPBACK_HTTP=1`,
+# for measuring a release build against a local deployment. Shipping builds leave it off.
+loopback-http = []
+
 [dependencies]
 aspen_client_api = { path = "../api" }
 aspen_client_core = { path = "../core" }

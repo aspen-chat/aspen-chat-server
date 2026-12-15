@@ -249,6 +249,15 @@ impl Root {
         }
     }
 
+    /// The deployment signed in to, while one is.
+    #[cfg(feature = "automation")]
+    pub(crate) fn signed_in_home(&self) -> Option<&Entity<Home>> {
+        match &self.screen {
+            Screen::Home { home, .. } => Some(home),
+            _ => None,
+        }
+    }
+
     fn refused(&self, unreadable: bool, cx: &mut Context<Self>) -> AnyElement {
         let (heading, body, other) = if unreadable {
             (

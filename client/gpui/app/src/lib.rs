@@ -3,6 +3,8 @@
 
 mod age_gate;
 mod attachments;
+#[cfg(feature = "automation")]
+pub mod automation;
 mod avatar;
 mod blocking;
 mod composer;

@@ -568,12 +568,16 @@ dependencies = [
 name = "aspen-desktop"
 version = "0.1.0"
 dependencies = [
+ "aspen_client_core",
  "aspen_client_io",
  "aspen_gpui",
+ "aspen_wire",
  "env_logger",
+ "futures",
  "gpui-kit",
  "gpui_platform_ios",
  "log",
+ "uuid",
 ]
 
 [[package]]
