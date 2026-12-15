@@ -171,17 +171,19 @@ and holds the view by the row at its top and an offset into it. It does what the
   move it a screen at a time.
 - **The reader's message text size and spacing** (`MESSAGE_TEXT_SIZE`, `MESSAGE_SPACING`, see
   [preferences.md](preferences.md)) are `app::message_text::MessageText`, which the rows, the
-  messages waiting to send under them, and the message box are drawn at. Its `scaled` draws an
-  element with the window's text scaled (the gpui fork's `Window::with_text_scale`): text sized in
-  rems, which is all of a message's (names, times, reactions, bodies, replies' lines), grows by the
-  size over 16 pixels, and every line height by that and the spacing, while spacing, borders, and
-  pictures keep their sizes. A custom emoji's picture in a reaction, sized to match text, follows
-  the size (`MessageText::sized`), and a body's paragraphs part by what a line's height adds to its
-  text (`paragraph_gap`). The message box and a message being edited are drawn by `field` at the
-  size but never below 16 pixels. Settings' samples are drawn the same way. The list's estimates
-  (the groups' metrics and how far an end lies) follow both, and a change redraws every row while
-  the list keeps the row at the top of the view there (`ListState::remeasure`, which keeps its place
-  in proportion).
+  messages waiting to send under them, and the message box are drawn at. At the normal size a body
+  and its author's name are a rem, 16 pixels (`message_text::BODY`, `.message-text`'s `text-base`),
+  and code blocks and text attachments seven eighths of that (`message_text::CODE`). Its `scaled`
+  draws an element with the window's text scaled (the gpui fork's `Window::with_text_scale`): text
+  sized in rems, which is all of a message's (names, times, reactions, bodies, replies' lines),
+  grows by the size over 16 pixels, and every line height by that and the spacing, while spacing,
+  borders, and pictures keep their sizes. A custom emoji's picture in a reaction, sized to match
+  text, follows the size (`MessageText::sized`), and a body's paragraphs part by what a line's
+  height adds to its text (`paragraph_gap`). The message box and a message being edited are drawn by
+  `field` at the size but never below 16 pixels. Settings' samples are drawn the same way. The
+  list's estimates (the groups' metrics and how far an end lies) follow both, and a change redraws
+  every row while the list keeps the row at the top of the view there (`ListState::remeasure`, which
+  keeps its place in proportion).
 
 What differs from the TypeScript client:
 
@@ -202,7 +204,8 @@ What differs from the TypeScript client:
 
 `app/examples/list.rs` drives these against a deployment: reading a long channel back and down
 again, holding still meanwhile, jumping to what a reply answers, a growing draft, the keyboard, and
-the message text size and spacing written from another device.
+the message text size and spacing written from another device, and the rows right to left under
+`ar-XB`.
 
 ## What a message shows besides its text
 

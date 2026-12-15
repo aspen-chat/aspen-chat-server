@@ -1136,7 +1136,7 @@ impl Conversation {
         }
         let rem = window.rem_size();
         let width = f32::from(bounds.size.width);
-        // The `text_sm` messages are set in, at the reader's size and spacing; an average
+        // The size messages are set in, at the reader's size and spacing; an average
         // character of the sans faces is about half the text's size.
         let font = f32::from(self.text.sized(message_text::BODY).to_pixels(rem));
         let body =
@@ -1536,8 +1536,8 @@ impl Conversation {
             return self
                 .row_frame(id, starter, cx)
                 .w_full()
-                .pl(BESIDE_COLUMN)
-                .pr(ROW_END)
+                .ps(BESIDE_COLUMN, cx)
+                .pe(ROW_END, cx)
                 .py_1p5()
                 .child(notice)
                 .into_any_element();
@@ -1615,7 +1615,7 @@ impl Conversation {
                 };
                 let body = div()
                     .w_full()
-                    .text_sm()
+                    .text_size(message_text::BODY)
                     .child(markdown::body(&self.document(message), &drawing, cx))
                     .into_any_element();
                 Some(match message.kind {
@@ -1863,11 +1863,12 @@ impl Conversation {
         v_flex()
             .w_full()
             .gap_1()
-            .child(div().w_full().text_sm().child(markdown::body(
-                &self.document(held),
-                &drawing,
-                cx,
-            )))
+            .child(
+                div()
+                    .w_full()
+                    .text_size(message_text::BODY)
+                    .child(markdown::body(&self.document(held), &drawing, cx)),
+            )
             .children(view_thread_link(
                 held.channel_id,
                 store,
@@ -2011,8 +2012,8 @@ impl Conversation {
                                             author.to_string(),
                                             place,
                                         )
-                                        .text_sm()
-                                        .font_semibold()
+                                        .text_size(message_text::BODY)
+                                        .font_medium()
                                         .when_some(
                                             crate::manage::colors::name_color(
                                                 &self.sync,
@@ -2026,6 +2027,7 @@ impl Conversation {
                                     .when(message.kind == MessageKind::ThreadEcho, |line| {
                                         line.child(
                                             h_flex()
+                                                .flex_row_dir(cx)
                                                 .gap_1()
                                                 .whitespace_nowrap()
                                                 .text_xs()
@@ -2077,6 +2079,7 @@ impl Conversation {
             }))
             .child(
                 h_flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .gap_2()
                     .text_xs()

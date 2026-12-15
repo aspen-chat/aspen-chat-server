@@ -13,10 +13,15 @@ const NORMAL_SIZE: f32 = 16.;
 
 /// A line's height for its text's size at the normal spacing, which the line spacing multiplies
 /// and paragraphs part by (`.message-text` and `.message-body` in the TypeScript client).
-const LINE_HEIGHT: f32 = 1.5;
+pub const LINE_HEIGHT: f32 = 1.5;
 
-/// The size of a message's body text (`text_sm`), which the reader's size scales.
-pub const BODY: Rems = rems(0.875);
+/// The size of a message's body text and its author's name, a rem (`.message-text`'s
+/// `text-base` in the TypeScript client), which the reader's size scales.
+pub const BODY: Rems = rems(1.);
+
+/// The size of a code block's text and a text attachment's lines: seven eighths of the body's
+/// (`0.875em` in `.message-body code` and `.text-attachment pre code`).
+pub const CODE: Rems = rems(BODY.0 * 0.875);
 
 /// How the reader chose to have messages drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -176,19 +181,27 @@ impl Element for Scaled {
 
 #[cfg(test)]
 mod tests {
-    use super::MessageText;
+    use super::{BODY, MessageText};
     use gpui_kit::rems;
 
     #[test]
     fn paragraphs_part_by_what_a_line_adds() {
         let normal = MessageText::default();
-        assert_eq!(normal.paragraph_gap(rems(0.875)), rems(0.4375));
+        assert_eq!(normal.paragraph_gap(BODY), rems(0.5));
         let wide = MessageText {
             size: 20.,
             spacing: 1.4,
         };
-        assert_eq!(wide.sized(rems(0.875)), rems(1.09375));
-        let gap = wide.paragraph_gap(rems(0.875)).0;
-        assert!((gap - 1.09375 * (1.5 * 1.4 - 1.)).abs() < 1e-6, "{gap}");
+        assert_eq!(wide.sized(BODY), rems(1.25));
+        let gap = wide.paragraph_gap(BODY).0;
+        assert!((gap - 1.25 * (1.5 * 1.4 - 1.)).abs() < 1e-6, "{gap}");
+    }
+
+    /// Message text is drawn at the TypeScript client's size: `.message-text` is `text-base`,
+    /// a rem, and its code `0.875em` of that.
+    #[test]
+    fn bodies_are_a_rem_and_their_code_seven_eighths_of_one() {
+        assert_eq!(BODY, rems(1.));
+        assert_eq!(super::CODE, rems(0.875));
     }
 }
