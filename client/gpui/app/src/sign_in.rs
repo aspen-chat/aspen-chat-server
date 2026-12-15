@@ -48,8 +48,15 @@ impl SignIn {
             .into_iter()
             .map(|input| {
                 cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
-                        this.submit(window, cx);
+                    match event {
+                        InputEvent::PressEnter { .. } => this.submit(window, cx),
+                        // What was refused is being corrected: the refusal no longer applies.
+                        InputEvent::Change => {
+                            if this.error.take().is_some() {
+                                cx.notify();
+                            }
+                        }
+                        InputEvent::Focus | InputEvent::Blur => {}
                     }
                 })
             })

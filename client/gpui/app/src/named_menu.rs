@@ -1,0 +1,127 @@
+//! Menus as assistive technology meets them. A menu is named by the control that opens it, as
+//! the web client's are by their trigger (`aria-labelledby`), so a screen reader says which menu
+//! opened; and the Menu key opens a focused thing's menu wherever Shift+F10 does.
+//!
+//! gpui-kit's own `dropdown_menu` and `context_menu` leave the menu unnamed, so this crate's
+//! `clippy.toml` refuses them outside this module: every menu is built through
+//! [`NamedDropdownMenu`] or [`NamedContextMenu`], which take its name.
+
+use gpui_kit::component::menu::{
+    ContextMenu, ContextMenuExt, DropdownMenu, PopupMenu, ShowContextMenu,
+};
+use gpui_kit::*;
+use std::rc::Rc;
+
+/// Builds a menu's items, as gpui-kit's menus take them.
+type Build = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
+
+/// Told whether a menu is now open.
+type OnOpenChange = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
+
+/// `build`, with the menu it builds named `name`.
+fn named(
+    name: SharedString,
+    build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    move |menu, window, cx| build(menu.accessibility_label(name.clone()), window, cx)
+}
+
+/// A control that opens a menu when pressed.
+pub trait NamedDropdownMenu: DropdownMenu {
+    /// Opens the menu `build` makes below the control's start when it is pressed, named `name`,
+    /// which is the control's own label (what a screen reader read on reaching it).
+    fn named_menu(
+        self,
+        name: impl Into<SharedString>,
+        build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+    ) -> NamedDropdown<Self> {
+        NamedDropdown {
+            trigger: self,
+            anchor: Anchor::TopLeft,
+            build: Rc::new(named(name.into(), build)),
+            on_open_change: None,
+        }
+    }
+}
+
+impl<T: DropdownMenu> NamedDropdownMenu for T {}
+
+/// An element with a menu opened by a right click, a long press, Shift+F10, or the Menu key.
+pub trait NamedContextMenu: ContextMenuExt + Sized {
+    /// Opens the menu `build` makes, named `name`: what the element is, as its menu is of it
+    /// ("Message from Ada", "#general").
+    #[track_caller]
+    fn named_context_menu(
+        self,
+        name: impl Into<SharedString>,
+        build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+    ) -> ContextMenu<Self> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the one place a context menu is made, named"
+        )]
+        let menu = self.context_menu(named(name.into(), build));
+        menu
+    }
+}
+
+impl<T: ContextMenuExt> NamedContextMenu for T {}
+
+/// A control with the menu [`NamedDropdownMenu::named_menu`] gave it.
+#[derive(IntoElement)]
+pub struct NamedDropdown<T: DropdownMenu> {
+    trigger: T,
+    anchor: Anchor,
+    build: Build,
+    on_open_change: Option<OnOpenChange>,
+}
+
+impl<T: DropdownMenu> NamedDropdown<T> {
+    /// Which of the control's corners the menu opens at; its top left unless set.
+    pub fn anchor(mut self, anchor: Anchor) -> Self {
+        self.anchor = anchor;
+        self
+    }
+
+    /// Called with the menu's new state each time it opens or closes.
+    pub fn on_open_change(
+        mut self,
+        changed: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_open_change = Some(Rc::new(changed));
+        self
+    }
+}
+
+impl<T: DropdownMenu> RenderOnce for NamedDropdown<T> {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let build = self.build;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the one place a dropdown menu is made, named"
+        )]
+        let popover = self
+            .trigger
+            .dropdown_menu_with_anchor(self.anchor, move |menu, window, cx| {
+                build(menu, window, cx)
+            });
+        match self.on_open_change {
+            Some(changed) => popover
+                .on_open_change(move |open, window, cx| changed(open, window, cx))
+                .into_any_element(),
+            None => popover.into_any_element(),
+        }
+    }
+}
+
+/// Binds the Menu key to what Shift+F10 does (gpui-kit binds that one): opening the menu of
+/// whatever holds focus. Bound once for the app, however many windows it opens.
+pub fn bind_menu_key(cx: &mut App) {
+    struct Bound;
+    impl Global for Bound {}
+    if cx.has_global::<Bound>() {
+        return;
+    }
+    cx.set_global(Bound);
+    cx.bind_keys([KeyBinding::new("menu", ShowContextMenu, None)]);
+}

@@ -14,6 +14,8 @@
 use crate::files;
 use crate::icons::{Icon, Weight};
 use crate::media::{Head, Media, Seen, Waits};
+use crate::named_menu::NamedContextMenu as _;
+use crate::sideways::Sideways;
 use aspen_client_core::groups;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::media::{
@@ -26,7 +28,7 @@ use aspen_client_io::Io;
 use aspen_wire::AttachmentId;
 use aspen_wire::message_enum::Message;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{ActiveTheme, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -309,7 +311,7 @@ fn item(drawing: &MediaDrawing, file: &Shown, contents: AnyElement) -> AnyElemen
         .min_w_0()
         .max_w_full()
         .child(contents)
-        .context_menu(move |popup, _, _| menu.menu(popup))
+        .named_context_menu(file.file_name.clone(), move |popup, _, _| menu.menu(popup))
         .into_any_element()
 }
 
@@ -514,7 +516,7 @@ fn text_card(drawing: &MediaDrawing, text: &TextFile, cx: &App) -> AnyElement {
         }
         Head::Read(head) => {
             let shown = SharedString::from(head.text.trim_end_matches('\n').to_owned());
-            let code = |lines: Div| {
+            fn code<E: Styled + ParentElement>(lines: E, shown: SharedString) -> E {
                 lines
                     .px_3()
                     .py_2()
@@ -522,16 +524,13 @@ fn text_card(drawing: &MediaDrawing, text: &TextFile, cx: &App) -> AnyElement {
                     .text_size(crate::message_text::CODE)
                     .whitespace_nowrap()
                     .child(shown)
-            };
+            }
             let lines = if still {
-                code(div()).overflow_hidden().into_any_element()
+                code(div(), shown).overflow_hidden().into_any_element()
             } else {
-                code(div())
-                    .id(lines_id)
-                    .role(Role::Label)
+                code(Sideways::new(lines_id), shown)
+                    .role(Role::Region)
                     .aria_label(tr::text_attachment_label(&file.file_name))
-                    .overflow_x_scroll()
-                    .test_support()
                     .into_any_element()
             };
             let (io, url, name) = (
@@ -740,6 +739,7 @@ fn picture_item(
         None => element.size(GUESSED_SIDE),
     };
     let alt = picture.alt(|name| tr::image_alt(name));
+    let menu_name = alt.clone();
     let covered = picture.spoiler
         && picture
             .attachment
@@ -812,7 +812,7 @@ fn picture_item(
         .min_w_0()
         .max_w_full()
         .child(shown)
-        .context_menu(move |popup, _, _| menu.menu(popup))
+        .named_context_menu(menu_name, move |popup, _, _| menu.menu(popup))
         .into_any_element()
 }
 

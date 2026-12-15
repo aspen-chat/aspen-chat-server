@@ -8132,6 +8132,19 @@ impl Window {
         self.a11y.debug_tree_json()
     }
 
+    /// Aspen fork: hands a headless window's accessibility to an adapter `attach` makes, as
+    /// `TestWindow::attach_a11y_adapter` says; false for a window of a real platform, which
+    /// attaches its own, or when nothing was attached.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn attach_a11y_adapter(
+        &mut self,
+        attach: impl FnOnce(crate::A11yCallbacks) -> Box<dyn FnMut(accesskit::TreeUpdate)>,
+    ) -> bool {
+        self.platform_window
+            .as_test()
+            .is_some_and(|window| window.attach_a11y_adapter(attach))
+    }
+
     /// Register a listener for an accessibility action on a specific node.
     /// The listener will be called when a screen reader requests the given
     /// action on the node identified by `node_id`.

@@ -115,8 +115,11 @@ impl NameForm {
             input.focus(window, cx);
         });
         let events = cx.subscribe_in(&input, window, |form, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                form.submit(window, cx);
+            match event {
+                InputEvent::PressEnter { .. } => form.submit(window, cx),
+                // What was refused is being corrected: the refusal no longer applies.
+                InputEvent::Change => form.error = None,
+                InputEvent::Focus | InputEvent::Blur => {}
             }
             cx.notify();
         });

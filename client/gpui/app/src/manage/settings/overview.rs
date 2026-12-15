@@ -6,6 +6,7 @@
 use crate::failure::failure_text;
 use crate::manage::picker::MemberPicker;
 use crate::manage::{failed, hint, labelled};
+use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
@@ -18,7 +19,7 @@ use aspen_wire::{ChannelId, CommunityId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, h_flex, v_flex,
 };
@@ -71,8 +72,11 @@ impl Overview {
                 &name,
                 window,
                 |overview, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        overview.rename(window, cx);
+                    match event {
+                        InputEvent::PressEnter { .. } => overview.rename(window, cx),
+                        // What was refused is being corrected: the refusal no longer applies.
+                        InputEvent::Change => overview.renaming.error = None,
+                        InputEvent::Focus | InputEvent::Blur => {}
                     }
                     cx.notify();
                 },
@@ -270,31 +274,36 @@ impl Overview {
                         .label(shown)
                         .icon(KitIcon::new(crate::icons::Icon::CaretDown).small())
                         .accessibility_label(tr::community_settings::default_channel_label())
-                        .dropdown_menu(move |menu, _, _| {
-                            texts.iter().fold(menu, |menu, (id, name)| {
-                                let (id, view) = (*id, view.clone());
-                                menu.item(
-                                    PopupMenuItem::new(format!("# {name}"))
-                                        .checked(chosen == Some(id))
-                                        .on_click(move |_, window, cx| {
-                                            if chosen == Some(id) {
-                                                return;
-                                            }
-                                            let _ =
-                                                view.update(cx, |overview: &mut Overview, cx| {
-                                                    overview.update(
-                                                        CommunityUpdateRequest {
-                                                            default_channel: Some(Some(id)),
-                                                            ..Default::default()
-                                                        },
-                                                        window,
-                                                        cx,
-                                                    )
-                                                });
-                                        }),
-                                )
-                            })
-                        }),
+                        .named_menu(
+                            tr::community_settings::default_channel_label(),
+                            move |menu, _, _| {
+                                texts.iter().fold(menu, |menu, (id, name)| {
+                                    let (id, view) = (*id, view.clone());
+                                    menu.item(
+                                        PopupMenuItem::new(format!("# {name}"))
+                                            .checked(chosen == Some(id))
+                                            .on_click(move |_, window, cx| {
+                                                if chosen == Some(id) {
+                                                    return;
+                                                }
+                                                let _ = view.update(
+                                                    cx,
+                                                    |overview: &mut Overview, cx| {
+                                                        overview.update(
+                                                            CommunityUpdateRequest {
+                                                                default_channel: Some(Some(id)),
+                                                                ..Default::default()
+                                                            },
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    },
+                                                );
+                                            }),
+                                    )
+                                })
+                            },
+                        ),
                 ))
                 .child(hint(tr::community_settings::default_channel_hint(), cx))
                 .into_any_element()

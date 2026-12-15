@@ -5,12 +5,13 @@
 
 use crate::files::save_made;
 use crate::icons::Icon;
+use crate::named_menu::NamedDropdownMenu as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::qr::{MARK_SVG, QrDrawing};
 use aspen_client_io::Io;
 use gpui_kit::component::Icon as KitIcon;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Sizable as _, WindowExt as _, v_flex};
 use gpui_kit::*;
@@ -152,7 +153,7 @@ pub fn invite_qr(
         .small()
         .icon(KitIcon::new(Icon::DownloadSimple))
         .label(tr::qr::download())
-        .dropdown_menu(move |menu, _, _| {
+        .named_menu(tr::qr::download(), move |menu, _, _| {
             [(tr::qr::png(), true), (tr::qr::svg(), false)]
                 .into_iter()
                 .fold(menu, |menu, (name, as_png)| {

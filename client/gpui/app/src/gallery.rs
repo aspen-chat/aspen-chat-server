@@ -231,14 +231,17 @@ impl Gallery {
                     .into_any_element()
             })
             .collect();
-        h_flex()
+        let row = h_flex()
             .id("gallery-thumbnails")
             .justify_center()
             .gap_2()
-            .py_1()
-            .overflow_x_scroll()
-            .occlude()
-            .children(thumbnails)
+            .py_1();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a row of buttons, each a stop of its own"
+        )]
+        let row = row.overflow_x_scroll();
+        row.occlude().children(thumbnails)
     }
 }
 

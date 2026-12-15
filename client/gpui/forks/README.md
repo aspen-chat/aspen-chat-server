@@ -77,8 +77,22 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     place and an emoji drawn over its room lands beside it.
   - `LineWrapper::break_indices` finds break opportunities with ICU4X's dictionary segmenter, so
     Thai, Lao, Khmer, and Myanmar break between words; upstream's breaks them only at spaces.
+  - In the accessibility tree a frame writes (`Interactivity::write_a11y_info`): a control pressed
+    on mouse down rather than on click (a button, link, check box, tab, menu item, option, and the
+    like, `pressed_like_a_button`) offers the Click action, which GPUI answers by pressing it at its
+    centre; 0.3.0 offers it only for click listeners, so a screen reader finds no way to press
+    gpui-kit's menu triggers, selects, and tabs. And a div given the label role is named by its
+    `aria_label`, set as its value: AccessKit's adapters name a label by its value alone, so 0.3.0
+    reads every such div as empty.
+  - An element with click listeners answers the Click action by calling them, as Enter from the
+    keyboard does (`press_click_listeners_from_a11y`). 0.3.0 presses the pointer at the element's
+    centre, which lands on nothing, or on something else, when the element is scrolled out of its
+    view or covered, so a screen reader cannot press a check box below the fold of a dialog.
+  - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
+    to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
+    through AT-SPI.
 
-  `client/gpui/app/tests/text` holds these against HarfBuzz, ICU4X, and UAX #9 over
+  `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
 
   Its manifest is the published one with a `[workspace]` table added and the `[[example]]` targets,
@@ -98,6 +112,7 @@ GPUI at `v0.3.0`:
 cp client/gpui/forks/gpui/src/window.rs <gpui>/crates/gpui/src/
 cp client/gpui/forks/gpui/src/elements/div.rs client/gpui/forks/gpui/src/elements/list.rs \
   <gpui>/crates/gpui/src/elements/
+cp client/gpui/forks/gpui/src/platform/test/window.rs <gpui>/crates/gpui/src/platform/test/
 (cd <gpui> && cargo test -p gpui --features test-support --lib -- \
   test_external_file_drop_after_key_down key_down_does_not_cancel_mouse_click test_aspen_)
 ```
@@ -338,26 +353,33 @@ rm Cargo.lock
     public, so a participant of the client's own is ordered by where it is painted and redraws when
     what it adds to a copy changes, as the crate's own `SelectableText` does.
 
+  And in what `Popover` says to a screen reader (`src/popover.rs`, `surface`): a popover's surface
+  is a dialog named by `Popover::accessibility_label`, and one marked `Popover::menu` takes no role,
+  so the menu inside it is what a screen reader meets. Upstream's surface is always an unnamed
+  dialog, so every menu is read as an unnamed dialog with a menu in it.
+
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
   marked. Two of its unit tests are changed to compile against the `gpui` fork and the published
   files, each marked: one builds a `WrappedLineLayout`, which has a field of the fork's own, from
   its default, and one reads the crate's README rather than the repository's.
 
-- **Upstream's own fix:** none. Drop this fork if gpui-base draws and reports selections by cluster
-  and moves its arrows by the paragraph, or if the client moves off gpui-kit.
+- **Upstream's own fix:** none. Drop this fork if gpui-base draws and reports selections by cluster,
+  moves its arrows by the paragraph, and lets a popover be named or be a menu's, or if the client
+  moves off gpui-kit.
 
 ### Running its tests
 
 The client's checks hold the changes: `composer::tests` (the message box's selection boxes and arrow
 keys) and `selectable::tests` (a message's selection) in `aspen_gpui`, which lay text out with the
-client's fonts. The crate's own unit tests run here, with their `test-support` feature; the input's
+client's fonts, and the `a11y` example reads a menu's popover back as a screen reader does. The
+crate's own unit tests run here, with their `test-support` feature; the input's and the popover's
 are the ones its changes touch:
 
 ```sh
 cd client/gpui/forks/gpui-base
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
-cargo test --features test-support --lib -- input::
+cargo test --features test-support --lib -- input:: popover::
 rm Cargo.lock
 ```
 
@@ -481,4 +503,90 @@ tests in `src/` run too. Like `gpui_renderer_wgpu`, it is a workspace of its own
 cd client/gpui/forks/markdown
 cp ../../Cargo.lock .   # ignored
 cargo test
+```
+
+## `accesskit_atspi_common`
+
+- **Upstream:** [AccessKit/accesskit](https://github.com/AccessKit/accesskit),
+  `platforms/atspi-common`, version 0.19.1 as published on crates.io (commit `c88605b9`): the layer
+  of AccessKit's Linux adapter (`accesskit_unix` 0.22.1, which `gpui_platform_linux` hands GPUI's
+  tree to) that says each node to AT-SPI. MIT OR Apache-2.0, `LICENSE-MIT` and `LICENSE-APACHE`; the
+  parts derived from Chromium are under `LICENSE.chromium`. The package names these files but does
+  not carry them, so they are the repository root's at the same commit.
+- **Imported in:** the commit "GPUI client: import accesskit_atspi_common 0.19.1 to fork": the
+  published manifest, sources, changelog, and README, with the three licence texts.
+- **What differs:**
+  - A landmark says which landmark it is in its `xml-roles` attribute (`landmark_xml_role`), as
+    Firefox and Chromium say an ARIA role. AT-SPI has one role for every landmark, so 0.19.1 says
+    main, navigation, a region, and the rest alike, and Orca can neither name one nor move to the
+    main one.
+  - A disabled control that cannot be read-only (a button, a link, a menu item) is neither enabled
+    nor sensitive, as Chromium says it. 0.19.1 calls it both, so a screen reader reads a disabled
+    button as one it can press.
+  - A node inside a live region says so, as a browser says an ARIA live region to AT-SPI: its
+    `container-live` attribute names the politeness, and the region itself also says `live`. 0.19.1
+    announces a live region's changes but says nothing of it otherwise, so a reader browsing the
+    tree cannot tell the announcer from any other group.
+
+  Its manifest has a `[workspace]` table, marked.
+
+- **Upstream's own fix:** none yet. Drop this fork when GPUI's Linux platform moves to an AccessKit
+  adapter that says both; run its tests against it first.
+
+### Running its tests
+
+`node::aspen_tests` holds the changes; upstream's unit tests run beside them. It is a workspace of
+its own:
+
+```sh
+cd client/gpui/forks/accesskit_atspi_common
+cp ../../Cargo.lock .   # ignored
+cargo test
+```
+
+The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
+
+## `gpui-component`
+
+- **Upstream:** [longbridge/gpui-kit](https://github.com/longbridge/gpui-kit), `crates/component`,
+  version 1.0.0 as published on crates.io (commit `9c586e3a`): gpui-kit's components, which
+  `gpui-kit` re-exports as `gpui_kit::component`. Apache-2.0, `LICENSE-APACHE`.
+- **Imported in:** the commit "GPUI client: import gpui-component 1.0.0 to fork": the published
+  manifest, build script, sources, tests, locales, README, and licence, without cargo's
+  `Cargo.toml.orig` and `.cargo_vcs_info.json` or its `Cargo.lock`.
+- **What differs:**
+  - The Close buttons it draws on dialogs, sheets, alerts, and notifications are named by
+    `set_close_label`, which the client calls with its own word in the language it shows
+    (`language.rs`); 1.0.0 names them "Close" in every language.
+  - `Popover::menu` and `Popover::accessibility_label` pass through to gpui-base's (above), and a
+    dropdown menu's popover is a menu's.
+  - An icon-only `Button`'s name and its tooltip are one text: a name given alone
+    (`accessibility_label`) is shown as its tooltip too, and a tooltip differing from the name fails
+    a debug assertion; a hint goes in `accessibility_description`, which is new. A tooltip that
+    repeats the name is not said again as the description. 1.0.0 shows no tooltip for a button named
+    alone and says a differing tooltip after the name, so a pointer and a screen reader can be told
+    different things.
+
+  Its manifest has a `[workspace]` table, marked.
+
+- **Upstream's own fix:** none yet. Drop this fork when a release of gpui-kit names its Close
+  buttons in the app's language, and call what it offers from `language.rs`, and keeps an icon-only
+  button's name and tooltip one text.
+
+### Running its tests
+
+Its unit tests read assets, themes, and fixtures from elsewhere in the gpui-kit repository and do
+not compile here. Run them with the fork's changed sources, and gpui-base's popover they call, laid
+over a checkout of gpui-kit at `9c586e3a`, with the client's toolchain:
+
+```sh
+cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.rs} \
+  <gpui-kit>/crates/component/src/
+cp client/gpui/forks/gpui-component/src/dialog/dialog.rs <gpui-kit>/crates/component/src/dialog/
+cp client/gpui/forks/gpui-component/src/button/button.rs <gpui-kit>/crates/component/src/button/
+cp client/gpui/forks/gpui-component/src/popover.rs <gpui-kit>/crates/component/src/
+cp client/gpui/forks/gpui-component/src/menu/dropdown_menu.rs <gpui-kit>/crates/component/src/menu/
+cp client/gpui/forks/gpui-base/src/popover.rs <gpui-kit>/crates/base/src/
+(cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib -- \
+  button:: dialog:: alert:: sheet:: notification:: popover:: menu::)
 ```

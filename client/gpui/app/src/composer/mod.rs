@@ -35,6 +35,7 @@ mod keyboard;
 mod mana;
 mod reply_bar;
 mod scheduled;
+pub(crate) use scheduled::line_of;
 mod scheduling;
 mod tagging;
 mod typing;

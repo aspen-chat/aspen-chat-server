@@ -25,18 +25,26 @@ pub(super) fn head_height(window: &Window) -> Pixels {
 }
 
 impl Home {
-    /// The community's name, heading its channels.
-    pub(super) fn sidebar_header(&self, window: &Window, cx: &App) -> AnyElement {
-        let tokens = cx.tokens();
-        let name = self
-            .community
+    /// What the sidebar is titled, and so named as a region: the community's name, or Direct
+    /// messages.
+    pub(crate) fn sidebar_title(&self) -> String {
+        if self.dms {
+            return tr::dms::label();
+        }
+        self.community
             .and_then(|community| {
                 self.sync
                     .store()
                     .community(community)
                     .map(|community| community.name.clone())
             })
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    /// The community's name, heading its channels.
+    pub(super) fn sidebar_header(&self, window: &Window, cx: &App) -> AnyElement {
+        let tokens = cx.tokens();
+        let name = self.sidebar_title();
         // Someone here only by moderating the server holds no roles in it, not even everyone's.
         let moderating = self.community.is_some_and(|community| {
             let store = self.sync.store();

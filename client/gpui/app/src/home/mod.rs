@@ -20,6 +20,7 @@ use crate::joining::invite::InviteScreen;
 use crate::joining::{JoinForm, bootstrapped, empty_home};
 use crate::manage::add::Opened;
 use crate::media::{Arrived, Media};
+use crate::named_menu::NamedContextMenu as _;
 use crate::navigate::Navigate;
 use crate::plugin_channel::{PluginChannel, PluginChannelEvent, plugin_channel};
 use crate::theme::ActiveTokens as _;
@@ -43,7 +44,7 @@ use futures::channel::mpsc;
 use going::Absent;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -528,16 +529,18 @@ fn landing(store: &RecordStore, community: CommunityId) -> Option<ChannelId> {
 
 /// `row` with `menu` opening on a right click and on Shift+F10 from within it. The menu is held
 /// by a wrapper of its own because a context menu needs the element it wraps to be styleable,
-/// which a row registered for UI queries (`test_support`) no longer is. `id` is the row's.
+/// which a row registered for UI queries (`test_support`) no longer is. `id` is the row's, and
+/// `name` the menu's.
 fn with_menu(
     id: String,
+    name: String,
     row: impl IntoElement,
     menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
 ) -> AnyElement {
     div()
         .id(ElementId::Name(format!("{id}-menu").into()))
         .child(row)
-        .context_menu(menu)
+        .named_context_menu(name, menu)
         .into_any_element()
 }
 
@@ -650,6 +653,8 @@ impl Render for Home {
             .child(
                 v_flex()
                     .id("sidebar")
+                    .role(Role::Region)
+                    .aria_label(self.sidebar_title())
                     .relative()
                     .w(px(width))
                     .h_full()
@@ -665,6 +670,8 @@ impl Render for Home {
             )
             .child(
                 v_flex()
+                    .id("main")
+                    .role(Role::Main)
                     .flex_1()
                     .h_full()
                     .min_w_0()

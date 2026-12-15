@@ -200,8 +200,7 @@ impl Layout {
         match row_key(&event.keystroke, at, keys.len()) {
             Some(RowKey::Focus(to)) => self.rows.focus(&keys[to].0, window, cx),
             Some(RowKey::Move(step)) => self.step(keys[at].1, step, window, cx),
-            // The layout's rows have buttons, not menus.
-            Some(RowKey::Menu) | None => return,
+            None => return,
         }
         cx.stop_propagation();
     }

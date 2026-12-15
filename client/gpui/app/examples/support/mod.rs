@@ -140,6 +140,20 @@ pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded
     Seeded { channel, newest }
 }
 
+/// Posts `content` to `channel` as `name`, signed in afresh, and answers the message.
+pub fn post(io: &Io, origin: &str, name: &str, channel: &ChannelId, content: &str) -> MessageId {
+    let author = signed_in(io, origin, name);
+    match block_on(author.call(operations::create_message(
+        channel,
+        &request(json!({ "content": content })),
+    )))
+    .expect("posting")
+    {
+        CreateMessageAnswer::Status201(message) => message.id,
+        CreateMessageAnswer::Status202(_) => panic!("the message was held"),
+    }
+}
+
 /// Makes a community `owner` owns and `other` has joined by an invite.
 fn shared_community(owner: &Client, other: &Client) -> CommunityId {
     let name = format!("Screens {}", fastrand::u16(..));

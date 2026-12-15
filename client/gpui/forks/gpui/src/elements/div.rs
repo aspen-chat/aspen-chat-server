@@ -2700,6 +2700,9 @@ impl Interactivity {
                                                 );
                                             }
 
+                                            self.press_click_listeners_from_a11y(
+                                                hitbox, window,
+                                            );
                                             self.paint_mouse_listeners(
                                                 hitbox,
                                                 element_state.as_mut(),
@@ -3651,6 +3654,36 @@ impl Interactivity {
         style
     }
 
+    /// Aspen fork: answers assistive technology's Click on an element with click listeners by
+    /// calling them, as Enter does from the keyboard, wherever the element is. The window's own
+    /// answer presses the pointer at the element's centre, which lands on nothing, or on
+    /// something else, when the element is scrolled out of its view or covered.
+    fn press_click_listeners_from_a11y(&mut self, hitbox: &Hitbox, window: &Window) {
+        if !window.a11y.is_active()
+            || self.click_listeners.is_empty()
+            || self
+                .a11y_action_listeners
+                .iter()
+                .any(|(action, _)| *action == accesskit::Action::Click)
+        {
+            return;
+        }
+        let listeners = self.click_listeners.clone();
+        let bounds = hitbox.bounds;
+        self.a11y_action_listeners.push((
+            accesskit::Action::Click,
+            Box::new(move |_, window, cx| {
+                let event = ClickEvent::Keyboard(KeyboardClickEvent {
+                    button: KeyboardButton::Enter,
+                    bounds,
+                });
+                for listener in &listeners {
+                    listener(&event, window, cx);
+                }
+            }),
+        ));
+    }
+
     pub(crate) fn write_a11y_info(&self, node: &mut accesskit::Node) {
         if let Some(id) = &self.aria.author_id {
             node.set_author_id(id.to_string());
@@ -3688,6 +3721,14 @@ impl Interactivity {
         if let Some(value) = &self.aria.value {
             node.set_value(value.to_string());
         }
+        // Aspen fork: AccessKit's adapters name a `Label` by its value alone, as a text element
+        // sets it, so a div given the label role is named by its `aria_label` only through this.
+        if node.role() == accesskit::Role::Label
+            && node.value().is_none()
+            && let Some(label) = &self.aria.label
+        {
+            node.set_value(label.to_string());
+        }
         if let Some(placeholder) = &self.aria.placeholder {
             node.set_placeholder(placeholder.to_string());
         }
@@ -3715,7 +3756,14 @@ impl Interactivity {
         if let Some(count) = self.aria.column_count {
             node.set_column_count(count);
         }
-        if !self.click_listeners.is_empty() {
+        // Aspen fork: a control pressed through its mouse-down listeners (a button that opens a
+        // menu as the button goes down) offers to be pressed too, since the Click action's
+        // fallback (`Window::handle_a11y_action`) presses it as a pointer would. 0.3.0 offers it
+        // only for click listeners, which leaves such a control no way to be pressed from
+        // assistive technology.
+        if !self.click_listeners.is_empty()
+            || (!self.mouse_down_listeners.is_empty() && pressed_like_a_button(node.role()))
+        {
             node.add_action(accesskit::Action::Click);
         }
         if self.tracked_focus_handle.is_some() || self.focusable {
@@ -3725,6 +3773,29 @@ impl Interactivity {
             node.add_action(*action);
         }
     }
+}
+
+/// Aspen fork: the roles of controls a person presses, which offer the Click action when they
+/// respond to a press at all (`Interactivity::write_a11y_info`).
+fn pressed_like_a_button(role: accesskit::Role) -> bool {
+    use accesskit::Role;
+    matches!(
+        role,
+        Role::Button
+            | Role::DefaultButton
+            | Role::Link
+            | Role::CheckBox
+            | Role::RadioButton
+            | Role::Switch
+            | Role::Tab
+            | Role::ComboBox
+            | Role::MenuItem
+            | Role::MenuItemCheckBox
+            | Role::MenuItemRadio
+            | Role::ListBoxOption
+            | Role::TreeItem
+            | Role::DisclosureTriangle
+    )
 }
 
 /// The per-frame state of an interactive element. Used for tracking stateful interactions like clicks
@@ -4574,7 +4645,10 @@ mod tests {
         Keystroke, Modifiers, MouseMoveEvent, ScrollDelta, TestAppContext, TouchEvent, TouchId,
         canvas, util::FluentBuilder as _,
     };
-    use std::{cell::Cell, rc::Weak};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Weak,
+    };
 
     struct GroupHoverTestView {
         render_count: Rc<Cell<usize>>,
@@ -4622,6 +4696,114 @@ mod tests {
                     ),
             )
         }
+    }
+
+    /// Aspen fork: what `Interactivity::write_a11y_info` says of a control pressed on mouse down,
+    /// and of a div given the label role.
+    #[test]
+    fn test_aspen_a11y_of_pressed_controls_and_labels() {
+        let written = |element: Stateful<Div>, role| {
+            let mut node = accesskit::Node::new(role);
+            element.element.interactivity.write_a11y_info(&mut node);
+            node
+        };
+        let pressed = |role| {
+            div()
+                .id("pressed")
+                .role(role)
+                .on_mouse_down(MouseButton::Left, |_, _, _| {})
+        };
+        let button = written(pressed(accesskit::Role::Button), accesskit::Role::Button);
+        assert!(button.supports_action(accesskit::Action::Click));
+        let group = written(pressed(accesskit::Role::Group), accesskit::Role::Group);
+        assert!(!group.supports_action(accesskit::Action::Click));
+
+        let label = written(
+            div()
+                .id("said")
+                .role(accesskit::Role::Label)
+                .aria_label("Said"),
+            accesskit::Role::Label,
+        );
+        assert_eq!(label.value(), Some("Said"));
+        let heading = written(
+            div()
+                .id("heading")
+                .role(accesskit::Role::Heading)
+                .aria_label("Heading"),
+            accesskit::Role::Heading,
+        );
+        assert_eq!(heading.value(), None);
+    }
+
+    struct FarClickView {
+        clicks: Rc<Cell<usize>>,
+    }
+
+    impl Render for FarClickView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let clicks = self.clicks.clone();
+            div().size_full().child(
+                div()
+                    .id("far")
+                    .role(accesskit::Role::Button)
+                    .aria_label("Far")
+                    .absolute()
+                    .top(px(100_000.))
+                    .size(px(10.))
+                    .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+            )
+        }
+    }
+
+    /// Aspen fork: assistive technology's Click presses an element's click listeners even where
+    /// a pointer pressed at its centre would land outside the window.
+    #[gpui::test]
+    fn test_aspen_a11y_click_reaches_an_element_out_of_view(cx: &mut TestAppContext) {
+        let clicks = Rc::new(Cell::new(0));
+        let window = cx.add_window({
+            let clicks = clicks.clone();
+            move |_, _| FarClickView { clicks }
+        });
+        let window = AnyWindowHandle::from(window);
+        let callbacks = Rc::new(RefCell::new(None));
+        let updates = Rc::new(RefCell::new(Vec::<accesskit::TreeUpdate>::new()));
+        let attached = cx
+            .update_window(window, |_, window, _| {
+                let (callbacks, updates) = (callbacks.clone(), updates.clone());
+                window.attach_a11y_adapter(move |given| {
+                    *callbacks.borrow_mut() = Some(given);
+                    Box::new(move |update| updates.borrow_mut().push(update))
+                })
+            })
+            .unwrap();
+        assert!(attached);
+        let initial = (callbacks.borrow().as_ref().unwrap().activation)();
+        assert!(initial.is_some());
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        let far = updates
+            .borrow()
+            .iter()
+            .flat_map(|update| update.nodes.iter())
+            .find(|(_, node)| node.label() == Some("Far"))
+            .map(|(id, node)| (*id, node.supports_action(accesskit::Action::Click)))
+            .expect("the element is in the tree");
+        assert!(far.1, "the element offers Click");
+        (callbacks.borrow().as_ref().unwrap().action)(accesskit::ActionRequest {
+            action: accesskit::Action::Click,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: far.0,
+            data: None,
+        });
+        cx.run_until_parked();
+        assert_eq!(clicks.get(), 1);
     }
 
     #[gpui::test]

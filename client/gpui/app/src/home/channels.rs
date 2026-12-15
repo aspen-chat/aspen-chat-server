@@ -17,6 +17,7 @@ use super::{DragGhost, Home, with_menu};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::manage::menus::{self, LevelOf};
+use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
 use crate::unread::mark_unread;
 use aspen_client_core::channel_list::{
@@ -32,7 +33,7 @@ use aspen_wire::permissions::Permissions;
 use aspen_wire::{CategoryId, ChannelId, CommunityId};
 use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem, ShowContextMenu};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon as KitIcon, Sizable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -250,7 +251,6 @@ impl Home {
                     self.arrange(arranged, window, cx);
                 }
             }
-            Some(RowKey::Menu) => window.dispatch_action(Box::new(ShowContextMenu), cx),
             None => return,
         }
         cx.stop_propagation();
@@ -481,10 +481,10 @@ impl Home {
             .xsmall()
             .icon(Icon::DotsThreeVertical)
             .accessibility_label(label.clone())
-            .tooltip(label)
+            .tooltip(label.clone())
             .when(!(shown || open), |button| button.opacity(0.))
             .group_hover(group, |style| style.opacity(1.))
-            .dropdown_menu(menu)
+            .named_menu(label, menu)
             .on_open_change(move |open, _, cx| {
                 let (open, id) = (*open, id.clone());
                 let _ = home.update(cx, |home, cx| {
@@ -690,6 +690,7 @@ impl Home {
             .group(group.clone())
             .role(Role::Heading)
             .aria_level(2)
+            .aria_label(heading.name.clone())
             .child(
                 h_flex_dir(cx)
                     .id(ElementId::Name(key.clone().into()))
@@ -735,6 +736,7 @@ impl Home {
             ));
         with_menu(
             format!("{key}-heading"),
+            tr::mute::options(&heading.name),
             heading_element,
             self.category_menu(category, &heading.name),
         )
@@ -902,6 +904,7 @@ impl Home {
             });
         with_menu(
             format!("channel-{key}"),
+            tr::mute::options(&listed.name),
             row,
             self.channel_menu(id, &listed.name, listed.ty),
         )

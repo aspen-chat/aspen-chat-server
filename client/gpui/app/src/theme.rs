@@ -151,12 +151,11 @@ impl Choices {
         }
     }
 
-    /// The contrast drawn. GPUI does not report the system's contrast preference, so `System`
-    /// draws the palette's own until it does (a defect of the GPUI client's, listed in its
-    /// progress log).
-    pub fn contrast(&self) -> Contrast {
+    /// The contrast drawn where the system asks for `system` (`system_contrast`).
+    pub fn contrast(&self, system: Contrast) -> Contrast {
         match self.contrast {
-            ContrastChoice::Standard | ContrastChoice::System => Contrast::Standard,
+            ContrastChoice::System => system,
+            ContrastChoice::Standard => Contrast::Standard,
             ContrastChoice::More => Contrast::More,
         }
     }
@@ -194,7 +193,10 @@ pub fn apply(choices: Choices, appearance: WindowAppearance, cx: &mut App) {
     let look = Look {
         choices,
         scheme: choices.scheme(appearance),
-        contrast: choices.contrast(),
+        contrast: choices.contrast(
+            cx.try_global::<crate::system_contrast::SystemContrast>()
+                .map_or(Contrast::Standard, |system| system.0),
+        ),
     };
     let config = Rc::new(kit_theme(look.tokens(), look.scheme, choices.palette));
     cx.set_global(look);
@@ -401,6 +403,232 @@ mod tests {
                 assert_ne!(selection(tokens), tokens.surface, "{}", palette.name());
             }
         }
+    }
+
+    /// Why a pair of colours the client draws text in is left short of 4.5:1.
+    #[derive(Debug, Clone, Copy)]
+    enum Short {
+        /// A poll's share bar of the reader's own choice is `accent-soft`, under the choice's
+        /// note (`ink-faint`) and voters (`ink-muted`), in `styles.css` as in the web client
+        /// (`PollCard.tsx`); in Aspen's dark scheme the bar is too light for either. (The tint
+        /// behind a message a link led to starts from it too, and fades in a moment.)
+        OwnPollShare,
+    }
+
+    /// Text colours on the grounds the client draws them on, beyond the inks on the surfaces
+    /// above, each with where; and those left short, with why.
+    #[allow(clippy::type_complexity)]
+    const DRAWN: &[(
+        &str,
+        fn(&Tokens) -> Rgba,
+        &str,
+        fn(&Tokens) -> Rgba,
+        Option<Short>,
+    )] = &[
+        // A row or button under the pointer.
+        ("ink", |t| t.ink, "surface-hover", |t| t.surface_hover, None),
+        (
+            "ink-muted",
+            |t| t.ink_muted,
+            "surface-hover",
+            |t| t.surface_hover,
+            None,
+        ),
+        (
+            "ink-faint",
+            |t| t.ink_faint,
+            "surface-hover",
+            |t| t.surface_hover,
+            None,
+        ),
+        // The rail's tiles and folders.
+        ("ink", |t| t.ink, "surface-rail", |t| t.surface_rail, None),
+        (
+            "ink-muted",
+            |t| t.ink_muted,
+            "surface-rail",
+            |t| t.surface_rail,
+            None,
+        ),
+        // A role chip, a person chip, a mention, the home's chosen tab.
+        ("ink", |t| t.ink, "accent-soft", |t| t.accent_soft, None),
+        (
+            "accent",
+            |t| t.accent,
+            "accent-soft",
+            |t| t.accent_soft,
+            None,
+        ),
+        (
+            "accent-strong",
+            |t| t.accent_strong,
+            "accent-soft",
+            |t| t.accent_soft,
+            None,
+        ),
+        (
+            "ink-muted",
+            |t| t.ink_muted,
+            "accent-soft",
+            |t| t.accent_soft,
+            Some(Short::OwnPollShare),
+        ),
+        (
+            "ink-faint",
+            |t| t.ink_faint,
+            "accent-soft",
+            |t| t.accent_soft,
+            Some(Short::OwnPollShare),
+        ),
+        // Links and the accent's text.
+        ("accent", |t| t.accent, "surface", |t| t.surface, None),
+        (
+            "accent",
+            |t| t.accent,
+            "surface-raised",
+            |t| t.surface_raised,
+            None,
+        ),
+        (
+            "accent",
+            |t| t.accent,
+            "surface-sunken",
+            |t| t.surface_sunken,
+            None,
+        ),
+        (
+            "accent",
+            |t| t.accent,
+            "surface-hover",
+            |t| t.surface_hover,
+            None,
+        ),
+        (
+            "accent-strong",
+            |t| t.accent_strong,
+            "surface",
+            |t| t.surface,
+            None,
+        ),
+        // Errors, and irreversible actions.
+        ("danger", |t| t.danger, "surface", |t| t.surface, None),
+        (
+            "danger",
+            |t| t.danger,
+            "surface-raised",
+            |t| t.surface_raised,
+            None,
+        ),
+        (
+            "danger",
+            |t| t.danger,
+            "danger-soft",
+            |t| t.danger_soft,
+            None,
+        ),
+        ("ink", |t| t.ink, "danger-soft", |t| t.danger_soft, None),
+        // Primary and danger buttons (gpui-kit's `primary_foreground`, `danger_foreground`).
+        (
+            "accent-contrast",
+            |t| t.accent_contrast,
+            "accent",
+            |t| t.accent,
+            None,
+        ),
+        (
+            "accent-contrast",
+            |t| t.accent_contrast,
+            "accent-strong",
+            |t| t.accent_strong,
+            None,
+        ),
+        (
+            "accent-contrast",
+            |t| t.accent_contrast,
+            "danger",
+            |t| t.danger,
+            None,
+        ),
+        // Code blocks.
+        (
+            "code-keyword",
+            |t| t.code_keyword,
+            "surface-sunken",
+            |t| t.surface_sunken,
+            None,
+        ),
+        (
+            "code-string",
+            |t| t.code_string,
+            "surface-sunken",
+            |t| t.surface_sunken,
+            None,
+        ),
+        (
+            "code-comment",
+            |t| t.code_comment,
+            "surface-sunken",
+            |t| t.surface_sunken,
+            None,
+        ),
+        (
+            "code-number",
+            |t| t.code_number,
+            "surface-sunken",
+            |t| t.surface_sunken,
+            None,
+        ),
+        (
+            "code-type",
+            |t| t.code_type,
+            "surface-sunken",
+            |t| t.surface_sunken,
+            None,
+        ),
+        (
+            "code-attr",
+            |t| t.code_attr,
+            "surface-sunken",
+            |t| t.surface_sunken,
+            None,
+        ),
+    ];
+
+    /// WCAG's 4.5:1 for small text, held for every pair in [`DRAWN`] in every palette, scheme,
+    /// and contrast, as the web client's axe audit holds what it draws. A pair left short must
+    /// still be short somewhere, so a palette that mends it takes it off the list.
+    #[test]
+    fn text_reaches_small_text_contrast_on_every_ground_it_is_drawn_on() {
+        let mut failures = Vec::new();
+        for (ink_name, ink, ground_name, ground, short) in DRAWN {
+            let mut short_somewhere = false;
+            for palette in Palette::ALL {
+                for scheme in [Scheme::Light, Scheme::Dark] {
+                    for level in [Contrast::Standard, Contrast::More] {
+                        let tokens = palette.tokens(scheme, level);
+                        let ratio = contrast(ink(tokens), ground(tokens));
+                        if ratio < 4.5 {
+                            short_somewhere = true;
+                            if short.is_none() {
+                                failures.push(format!(
+                                    "{} {scheme:?} {level:?}: {ink_name} on {ground_name} is \
+                                     {ratio:.2}:1",
+                                    palette.name()
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(short) = short
+                && !short_somewhere
+            {
+                failures.push(format!(
+                    "{ink_name} on {ground_name} reaches 4.5:1 everywhere: take {short:?} off"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     /// Colours mixed in Oklab, as Chromium draws them from the TypeScript client's stylesheet

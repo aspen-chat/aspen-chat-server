@@ -24,6 +24,7 @@ use crate::joining::{AddStep, open_add_community};
 use crate::manage::menus::{self, LevelOf};
 use crate::manage::open_confirm;
 use crate::manage::settings::open_settings;
+use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::channel_list::{
     PlaceMarks, RailMarks, folder_label, folder_marks, folder_name, place_label,
@@ -47,7 +48,7 @@ use futures::FutureExt as _;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem, ShowContextMenu};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tooltip::Tooltip;
@@ -352,7 +353,6 @@ impl Home {
                     self.save_rail(layout, true, window, cx);
                 }
             }
-            Some(RowKey::Menu) => window.dispatch_action(Box::new(ShowContextMenu), cx),
             None => return,
         }
         cx.stop_propagation();
@@ -809,11 +809,13 @@ impl Home {
         match &row {
             Row::Folder { folder, .. } => with_menu(
                 format!("rail-{key}"),
+                tr::folders::options(folder_name(folder)),
                 row_element,
                 self.folder_menu(folder, cx),
             ),
             Row::Community { shown, .. } => with_menu(
                 format!("rail-{key}"),
+                tr::mute::options(&shown.name),
                 row_element,
                 self.community_menu(shown),
             ),
@@ -907,7 +909,7 @@ impl Home {
         .xsmall()
         .icon(Icon::DotsThree)
         .accessibility_label(options.clone())
-        .tooltip(options)
+        .tooltip(options.clone())
         .rounded_full()
         .border_1()
         .border_color(tokens.line)
@@ -916,7 +918,7 @@ impl Home {
         .group_hover(format!("rail-{}", folder_key(&folder.id)), |style| {
             style.opacity(1.)
         })
-        .dropdown_menu(self.folder_menu(folder, cx))
+        .named_menu(options, self.folder_menu(folder, cx))
         .on_open_change(move |open, _, cx| {
             let (open, key) = (*open, menu_key.clone());
             let _ = home.update(cx, |home, cx| {

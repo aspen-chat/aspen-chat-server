@@ -3,6 +3,7 @@
 
 mod activity;
 mod age_gate;
+mod announce;
 mod attachments;
 mod avatar;
 mod blocking;
@@ -30,6 +31,7 @@ mod markdown;
 mod media;
 mod message_actions;
 mod message_text;
+mod named_menu;
 mod navigate;
 mod notices;
 mod people_picker;
@@ -47,8 +49,11 @@ mod schedule_form;
 mod selectable;
 mod server_form;
 mod settings;
+mod sideways;
 mod sign_in;
 mod signed_out;
+mod spoken;
+mod system_contrast;
 pub mod theme;
 mod threads;
 mod unread;

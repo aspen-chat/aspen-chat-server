@@ -9,6 +9,7 @@ use crate::emoji_picker::{self, Clearing};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
+use crate::named_menu::NamedDropdownMenu as _;
 use crate::polls::keep_line_within;
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::PollCreateRequest;
@@ -20,7 +21,7 @@ use aspen_wire::poll::PollOption;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -128,6 +129,8 @@ impl PollForm {
         match event {
             InputEvent::PressEnter { .. } => self.submit(window, cx),
             InputEvent::Change => {
+                // What was refused is being corrected: the refusal no longer applies.
+                self.error = None;
                 let max = self.limits().map(|limits| limit(&limits) as usize);
                 keep_line_within(input, max, window, cx);
                 cx.notify();
@@ -304,7 +307,7 @@ impl PollForm {
             .label((DURATIONS[chosen].1)())
             .dropdown_caret(true)
             .accessibility_label(label.clone())
-            .dropdown_menu(move |menu, _, _| {
+            .named_menu(label.clone(), move |menu, _, _| {
                 DURATIONS
                     .iter()
                     .enumerate()

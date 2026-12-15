@@ -224,7 +224,9 @@ flowchart TB
         fork_renderer[/"gpui_renderer_wgpu<br/>variable fonts drawn at the weight<br/>asked for, COLRv1 glyphs painted"/]
         fork_cosmic[/"cosmic-text<br/>lines shaped whole, each grapheme<br/>in the face that draws it"/]
         fork_harfrust[/"harfrust<br/>Bengali's ra-phala<br/>formed as HarfBuzz forms it"/]
-        fork_gpui_base[/"gpui-base<br/>the message box's selections<br/>by cluster, arrows by paragraph"/]
+        fork_gpui_base[/"gpui-base<br/>the message box's selections<br/>by cluster, arrows by paragraph,<br/>popovers named or a menu's"/]
+        fork_gpui_component[/"gpui-component<br/>Close named in the app's language,<br/>icon buttons' tooltips their names"/]
+        fork_accesskit_atspi[/"accesskit_atspi_common<br/>landmarks, disabled controls,<br/>and live regions said to AT-SPI"/]
         fork_platform_android[/"gpui_platform_android<br/>GPUI on Android, from pgpui:<br/>keyboard, insets, back, accessibility"/]
         fork_accesskit_android[/"accesskit_android<br/>no event sent while<br/>accessibility is off"/]
         fork_markdown[/"markdown<br/>markdown-rs, reading * and _<br/>as micromark does"/]
@@ -249,12 +251,14 @@ flowchart TB
     gpui_voice_client --> gpui_wire
     gpui_markup --> fork_markdown
     gpui_kit -- "through gpui_platform's<br/>Linux and web backends" --> fork_renderer
-    gpui_kit --> fork_gpui_base
+    gpui_kit --> fork_gpui_base & fork_gpui_component
+    fork_gpui_component --> fork_gpui_base
+    gpui_kit -- "through gpui_platform's<br/>Linux backend and accesskit_unix" --> fork_accesskit_atspi
     fork_renderer --> fork_cosmic
     fork_cosmic --> fork_harfrust
     gpui_android --> gpui_app & gpui_io & gpui_kit & fork_platform_android
     fork_platform_android --> fork_renderer & fork_accesskit_android
-    gpui_kit & fork_gpui_base & fork_renderer & fork_platform_android --> fork_gpui
+    gpui_kit & fork_gpui_base & fork_gpui_component & fork_renderer & fork_platform_android --> fork_gpui
 ```
 
 - `aspen_client_core` is to the GPUI client what `@aspen/protocol` is to the TypeScript one, and

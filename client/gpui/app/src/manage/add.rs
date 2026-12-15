@@ -10,6 +10,8 @@ use super::{failed, hint, labelled};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::joining::invites::InviteManager;
+use crate::named_menu::NamedDropdownMenu as _;
+use crate::spoken;
 use aspen_client_core::community_settings::{Preset, explain, preset_overrides};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::sync::Sync;
@@ -18,7 +20,7 @@ use aspen_wire::permissions::{Override, Permission, Permissions};
 use aspen_wire::{CategoryId, ChannelId, CommunityId, RoleId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
@@ -79,8 +81,11 @@ impl CreateChannel {
         let input = cx.new(|cx| InputState::new(window, cx));
         input.update(cx, |input, cx| input.focus(window, cx));
         let events = cx.subscribe_in(&input, window, |form, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                form.submit(window, cx);
+            match event {
+                InputEvent::PressEnter { .. } => form.submit(window, cx),
+                // What was refused is being corrected: the refusal no longer applies.
+                InputEvent::Change => form.error = None,
+                InputEvent::Focus | InputEvent::Blur => {}
             }
             cx.notify();
         });
@@ -196,7 +201,7 @@ impl CreateChannel {
             .label(shown)
             .icon(KitIcon::new(Icon::CaretDown).small())
             .accessibility_label(tr::category_label())
-            .dropdown_menu(move |menu, _, _| {
+            .named_menu(tr::category_label(), move |menu, _, _| {
                 let menu = menu.item(PopupMenuItem::new(tr::no_category()).on_click(choose(None)));
                 categories.iter().fold(menu, |menu, (id, name)| {
                     menu.item(PopupMenuItem::new(name.clone()).on_click(choose(Some(*id))))
@@ -317,8 +322,11 @@ impl CreateCategory {
         let input = cx.new(|cx| InputState::new(window, cx));
         input.update(cx, |input, cx| input.focus(window, cx));
         let events = cx.subscribe_in(&input, window, |form, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                form.submit(window, cx);
+            match event {
+                InputEvent::PressEnter { .. } => form.submit(window, cx),
+                // What was refused is being corrected: the refusal no longer applies.
+                InputEvent::Change => form.error = None,
+                InputEvent::Focus | InputEvent::Blur => {}
             }
             cx.notify();
         });
@@ -479,11 +487,8 @@ impl Render for AddView {
                                 })),
                         )
                         .child(
-                            div()
-                                .id("add-heading")
-                                .role(Role::Heading)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(heading.clone()),
+                            spoken::heading("add-heading", 2, heading.clone())
+                                .font_weight(FontWeight::SEMIBOLD),
                         ),
                 )
                 .child(form.clone()),

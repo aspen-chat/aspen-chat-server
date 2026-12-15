@@ -15,9 +15,10 @@ use super::Composer;
 use crate::failure::failure_text;
 use crate::foot::CONTROL;
 use crate::icons::Icon;
+use crate::named_menu::NamedDropdownMenu as _;
 use crate::polls::create::open_create_poll;
 use crate::schedule_form::ScheduleForm;
-use crate::welcome::said;
+use crate::spoken::said;
 use aspen_client_api::ScheduledMessageCreateRequestContent;
 use aspen_client_core::composer::picks::{PickNames, decode_picked};
 use aspen_client_core::composer::schedule::{ScheduleBounds, time_problem};
@@ -30,7 +31,7 @@ use aspen_wire::permissions::Permissions;
 use aspen_wire::{CommunityId, HeldMessageId, UserId};
 use chrono::{DateTime, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Icon as Glyph, Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::*;
 use std::rc::Rc;
@@ -113,9 +114,7 @@ impl Composer {
             .icon(Glyph::new(Icon::Plus))
             .accessibility_label(tr::composer_more())
             .tooltip(tr::composer_more())
-            // Above the button, where the TypeScript client's menu flips to from the foot of
-            // the window.
-            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |popup, _, cx| {
+            .named_menu(tr::composer_more(), move |popup, _, cx| {
                 let Some(composer) = this.upgrade() else {
                     return popup;
                 };
@@ -132,6 +131,9 @@ impl Composer {
                         ))
                     })
             })
+            // Above the button, where the TypeScript client's menu flips to from the foot of
+            // the window.
+            .anchor(Anchor::BottomLeft)
             .into_any_element()
     }
 

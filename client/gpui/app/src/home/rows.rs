@@ -1,8 +1,8 @@
 //! Moving through a list's rows from the keyboard, as a grid list does in the TypeScript client:
 //! the list is one stop of the Tab key, at the row focused last or the row selected, and the
 //! arrow keys, Home, and End move among its rows. Alt with an arrow moves the row itself, where
-//! the list lets the reader arrange it, and the Menu key opens the row's menu, where it has one,
-//! as Shift+F10 does (`context-menus.md`).
+//! the list lets the reader arrange it. The Menu key and Shift+F10 open a row's menu wherever
+//! focus is (`named_menu::bind_menu_key`).
 
 use aspen_client_core::reorder::Step;
 use gpui_kit::*;
@@ -15,8 +15,6 @@ pub enum RowKey {
     Focus(usize),
     /// Move the focused row one place.
     Move(Step),
-    /// Open the focused row's menu.
-    Menu,
 }
 
 /// What `keystroke` asks of the row at `at` among `count` rows; `None` for a key the list leaves
@@ -34,7 +32,6 @@ pub fn row_key(keystroke: &Keystroke, at: usize, count: usize) -> Option<RowKey>
         ("down", false) => Some(RowKey::Focus((at + 1).min(last))),
         ("home", false) => Some(RowKey::Focus(0)),
         ("end", false) => Some(RowKey::Focus(last)),
-        ("menu", false) => Some(RowKey::Menu),
         _ => None,
     }
 }
@@ -113,8 +110,6 @@ mod tests {
             row_key(&key("alt-down"), 1, 3),
             Some(RowKey::Move(Step::Down))
         );
-        assert_eq!(row_key(&key("menu"), 1, 3), Some(RowKey::Menu));
-        assert_eq!(row_key(&key("alt-menu"), 1, 3), None);
         assert_eq!(row_key(&key("shift-down"), 1, 3), None);
         assert_eq!(row_key(&key("left"), 1, 3), None);
         assert_eq!(row_key(&key("down"), 0, 0), None);

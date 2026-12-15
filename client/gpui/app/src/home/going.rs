@@ -296,7 +296,6 @@ impl Home {
         };
         v_flex()
             .id("missing")
-            .role(Role::Main)
             .flex_1()
             .items_center()
             .justify_center()

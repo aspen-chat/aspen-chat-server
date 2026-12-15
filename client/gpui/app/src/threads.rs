@@ -12,6 +12,7 @@ use crate::conversation::Conversation;
 use crate::failure::say_failure;
 use crate::icons::Icon;
 use crate::navigate::Navigate;
+use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::i18n::tr;
@@ -314,13 +315,9 @@ impl ThreadPanel {
                     .text_color(tokens.ink_faint),
             )
             .child(
-                div()
-                    .id("thread-heading")
-                    .role(Role::Heading)
-                    .aria_level(2)
+                spoken::heading("thread-heading", 2, tr::threads::heading())
                     .flex_1()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr::threads::heading()),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
             .children(thread.zip(following).map(|(thread, following)| {
                 let label = if following {
@@ -338,8 +335,8 @@ impl ThreadPanel {
                     })
                     .selected(following)
                     .loading(self.following.is_some())
-                    .accessibility_label(label.clone())
-                    .tooltip(format!("{label}. {}", tr::threads::follow_hint()))
+                    .tooltip(label)
+                    .accessibility_description(tr::threads::follow_hint())
                     .on_click(cx.listener(move |panel, _, window, cx| {
                         panel.set_following(thread, !following, window, cx)
                     }))

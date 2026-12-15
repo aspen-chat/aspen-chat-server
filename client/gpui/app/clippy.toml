@@ -1,0 +1,7 @@
+disallowed-methods = [
+    { path = "gpui_component::menu::DropdownMenu::dropdown_menu", reason = "a menu is named by the control that opens it: use `named_menu::NamedDropdownMenu::named_menu`" },
+    { path = "gpui_component::menu::DropdownMenu::dropdown_menu_with_anchor", reason = "a menu is named by the control that opens it: use `named_menu::NamedDropdownMenu::named_menu`" },
+    { path = "gpui_component::menu::ContextMenuExt::context_menu", reason = "a menu is named by what it is of: use `named_menu::NamedContextMenu::named_context_menu`" },
+    { path = "gpui::StatefulInteractiveElement::overflow_x_scroll", reason = "a region scrolling sideways is reached and scrolled by the keyboard: use `sideways::Sideways`, or `#[expect]` with the reason for a row of controls Tab reaches one by one" },
+    { path = "gpui::StatefulInteractiveElement::overflow_scroll", reason = "a region scrolling sideways is reached and scrolled by the keyboard: use `sideways::Sideways`, or `#[expect]` with the reason for a row of controls Tab reaches one by one" },
+]

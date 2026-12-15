@@ -3,8 +3,8 @@ use std::rc::Rc;
 use gpui::{
     Anchor, AnyElement, App, Context, DismissEvent, ElementId, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, KeyBinding, MouseButton, ParentElement as _,
-    Render, RenderOnce, Role, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Subscription, Window, div, prelude::FluentBuilder as _,
+    Render, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled, Subscription, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::{
@@ -255,6 +255,10 @@ pub struct Popover {
     mouse_button: MouseButton,
     overlay_closable: bool,
     on_open_change: Option<OpenChangeHandler>,
+    /// Aspen fork: the surface holds a menu, and takes no role of its own (`menu`).
+    menu: bool,
+    /// Aspen fork: the dialog's name (`accessibility_label`).
+    accessibility_label: Option<SharedString>,
 }
 
 impl Popover {
@@ -274,7 +278,24 @@ impl Popover {
             mouse_button: MouseButton::Left,
             overlay_closable: true,
             on_open_change: None,
+            menu: false,
+            accessibility_label: None,
         }
+    }
+
+    /// Aspen fork: the popover holds a menu, which is what assistive technology
+    /// meets on opening it. Its surface takes no role, rather than being read
+    /// as an unnamed dialog around the menu.
+    pub fn menu(mut self) -> Self {
+        self.menu = true;
+        self
+    }
+
+    /// Aspen fork: names the dialog the popover's surface is, as a dialog is
+    /// named by its title, for a screen reader to say on opening it.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
     }
 
     pub fn anchor(mut self, anchor: impl Into<Anchor>) -> Self {
@@ -370,6 +391,20 @@ impl Popover {
     }
 }
 
+/// A popover surface is a non-modal dialog: it takes focus and is dismissed
+/// with Escape, which is what this role tells assistive technology to expect.
+/// Aspen fork: named as asked, and a menu's is the menu alone.
+fn surface(
+    content: gpui::Stateful<gpui::Div>,
+    menu: bool,
+    label: Option<SharedString>,
+) -> gpui::Stateful<gpui::Div> {
+    content.when(!menu, |this| {
+        this.role(Role::Dialog)
+            .when_some(label, |this, label| this.aria_label(label))
+    })
+}
+
 /// Styles the trigger container: the element that takes part in the parent
 /// layout and whose bounds the popup is anchored to.
 impl Styled for Popover {
@@ -429,12 +464,7 @@ impl RenderOnce for Popover {
             return popup.into_any_element();
         }
 
-        let content = div()
-            .id("content")
-            // A popover surface is a non-modal dialog: it takes focus and is
-            // dismissed with Escape, which is what this role tells assistive
-            // technology to expect.
-            .role(Role::Dialog)
+        let content = surface(div().id("content"), self.menu, self.accessibility_label)
             .occlude()
             .tab_group()
             .track_focus(&focus_handle)
@@ -508,6 +538,22 @@ mod tests {
             assert!(!state.read(cx).is_open());
             assert!(!GlobalState::is_in_deferred_context(cx));
         });
+    }
+
+    /// Aspen fork: a popover's surface is a dialog named as it is asked to be,
+    /// and a menu's popover is the menu alone, with no dialog around it.
+    #[test]
+    fn a_popover_is_a_named_dialog_and_a_menus_is_the_menu() {
+        use gpui::{Element as _, IntoElement as _, accesskit};
+
+        let dialog = surface(div().id("named"), false, Some("Pick an emoji".into())).into_element();
+        assert_eq!(dialog.a11y_role(), Some(Role::Dialog));
+        let mut node = accesskit::Node::new(Role::Dialog);
+        dialog.write_a11y_info(&mut node);
+        assert_eq!(node.label(), Some("Pick an emoji"));
+
+        let menu = surface(div().id("menu"), true, Some("Unused".into())).into_element();
+        assert_eq!(menu.a11y_role(), None);
     }
 
     struct PopoverHarness {

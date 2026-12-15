@@ -7,6 +7,7 @@
 mod linked;
 mod unsent;
 
+use crate::announce::Arrivals;
 use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
 use crate::composer::Composer;
 use crate::embed::{self, BrowserView};
@@ -19,6 +20,7 @@ use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
 use crate::media::{Arrived, Media, Waits};
 use crate::message_actions::{self, Chosen, OnChosen, Pointer, Target, Under};
 use crate::message_text::{self, MessageText};
+use crate::named_menu::NamedContextMenu as _;
 use crate::navigate::{self, Navigate};
 use crate::reactions::Chips;
 use crate::replies::{self, OnJump};
@@ -48,7 +50,6 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
-use gpui_kit::component::menu::{ContextMenuExt as _, ShowContextMenu};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, StyledExt, h_flex, v_flex};
@@ -93,6 +94,7 @@ pub struct Conversation {
     channel: ChannelId,
     /// The window's messages as the list holds them, oldest first.
     ids: Vec<MessageId>,
+    arrivals: Arrivals,
     list: ListState,
     composer: Entity<Composer>,
     /// What went wrong with the last read, shown until the next succeeds.
@@ -317,6 +319,7 @@ impl Conversation {
             io,
             channel,
             ids: Vec::new(),
+            arrivals: Arrivals::default(),
             list,
             composer,
             failure: None,
@@ -520,6 +523,12 @@ impl Conversation {
             }
         }
         self.ids = ids;
+        let community = self
+            .sync
+            .store()
+            .channel(self.channel)
+            .and_then(|channel| channel.community);
+        self.arrivals.hear(&self.ids, community, &self.sync, cx);
         self.settle_shown();
         // What the rows draw: their messages, and those the messages link to.
         let held: HashSet<MessageId> = {
@@ -1103,9 +1112,6 @@ impl Conversation {
         let modifiers = &keystroke.modifiers;
         let plain = !(modifiers.control || modifiers.alt || modifiers.shift || modifiers.platform);
         match keystroke.key.as_str() {
-            "menu" if plain && self.focus_in.is_some() => {
-                window.dispatch_action(Box::new(ShowContextMenu), cx);
-            }
             "pageup" if plain => self.scroll_page(Heading::Older, window, cx),
             "pagedown" if plain => self.scroll_page(Heading::Newer, window, cx),
             _ => return,
@@ -1786,7 +1792,7 @@ impl Conversation {
         }
         let (menu_target, on_chosen, sync) =
             (target.clone(), self.on_chosen.clone(), self.sync.clone());
-        row.context_menu(move |popup, _, _| {
+        row.named_context_menu(tr::message_actions_label(), move |popup, _, _| {
             message_actions::menu(popup, &menu_target, &on_chosen, &sync)
         })
         .into_any_element()

@@ -40,6 +40,15 @@ gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre
 # event while accessibility is off: 0.7.5 unwraps the exception Android throws then, and aborts the
 # app once the service that read the tree has gone.
 accesskit_android = { path = "forks/accesskit_android" }
+# AccessKit's AT-SPI layer, which Linux's adapter reads GPUI's tree through, made to say which
+# landmark a landmark is (`xml-roles`, as browsers do), that a disabled button is disabled, and which
+# nodes are in a live region: 0.19.1 exposes main, navigation, and every other landmark alike, so
+# Orca can neither name one nor move to the main one, and reads a disabled button as pressable.
+accesskit_atspi_common = { path = "forks/accesskit_atspi_common" }
+# gpui-kit's components, made to name the Close buttons of their dialogs, sheets, alerts, and
+# notifications in the app's language (`set_close_label`), where 1.0.0 names them "Close" in every
+# one, and to keep an icon-only button's tooltip its name.
+gpui-component = { path = "forks/gpui-component" }
 # cosmic-text, which GPUI's Linux, Android, and web text system shapes with, made to shape for a
 # caller that wraps lines itself: each run of one direction shaped whole, so kerning and contextual
 # forms reach across the places a line may break, and each grapheme drawn from a face that has all

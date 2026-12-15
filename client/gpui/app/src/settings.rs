@@ -11,14 +11,16 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::hint;
 use crate::message_text::{self, MessageText};
+use crate::named_menu::NamedDropdownMenu as _;
+use crate::spoken;
 use crate::theme::{self, ActiveTokens as _, Choices, ContrastChoice, Look, Palette, SchemeChoice};
 use aspen_client_core::i18n::{self, ACCENTED, AUTOMATIC, MIRRORED, tr};
 use aspen_client_core::identity::{handle_of, shown_name};
 use aspen_client_core::net::Storage;
 use aspen_client_core::preferences::{
-    AccountPreference, AccountValue, DESKTOP_NOTIFICATIONS, DevicePreference, EMOTICON_EMOJI,
-    LANGUAGE, MESSAGE_SPACING, MESSAGE_SPACINGS, MESSAGE_TEXT_SIZE, MESSAGE_TEXT_SIZES,
-    NAME_COLORS, NOTIFICATION_SOUNDS, TYPING_NOTICES,
+    ANNOUNCE_MESSAGES, AccountPreference, AccountValue, DESKTOP_NOTIFICATIONS, DevicePreference,
+    EMOTICON_EMOJI, LANGUAGE, MESSAGE_SPACING, MESSAGE_SPACINGS, MESSAGE_TEXT_SIZE,
+    MESSAGE_TEXT_SIZES, NAME_COLORS, NOTIFICATION_SOUNDS, TYPING_NOTICES,
 };
 use aspen_client_core::profile::finds;
 use aspen_client_core::sync::Sync;
@@ -28,7 +30,7 @@ use aspen_wire::federation::Protocol;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{
     Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
@@ -113,14 +115,10 @@ fn section(id: &'static str, heading: String, cx: &App) -> Stateful<Div> {
         .rounded_lg()
         .bg(tokens.surface_raised)
         .child(
-            div()
-                .id(SharedString::from(format!("{id}-heading")))
-                .role(Role::Heading)
-                .aria_level(3)
+            spoken::heading(SharedString::from(format!("{id}-heading")), 3, heading)
                 .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(tokens.ink_muted)
-                .child(heading),
+                .text_color(tokens.ink_muted),
         )
 }
 
@@ -407,7 +405,7 @@ impl Settings {
                         .label(shown)
                         .icon(KitIcon::new(Icon::CaretDown).xsmall())
                         .accessibility_label(tr::settings::language_label())
-                        .dropdown_menu(move |menu, _, _| {
+                        .named_menu(tr::settings::language_label(), move |menu, _, _| {
                             options.iter().fold(menu, |menu, (tag, name)| {
                                 let (view, tag) = (view.clone(), tag.clone());
                                 menu.item(
@@ -456,7 +454,7 @@ impl Settings {
                 .label(palette_name(choices.palette))
                 .icon(KitIcon::new(Icon::CaretDown).xsmall())
                 .accessibility_label(tr::palette_label())
-                .dropdown_menu(move |menu, _, _| {
+                .named_menu(tr::palette_label(), move |menu, _, _| {
                     Palette::ALL.into_iter().fold(menu, |menu, palette| {
                         let view = view.clone();
                         menu.item(
@@ -630,6 +628,27 @@ impl Settings {
             .into_any_element()
     }
 
+    /// What helps with assistive technology: whether messages arriving in the conversation on
+    /// screen are read out (`ANNOUNCE_MESSAGES`, `announce::Arrivals`), kept with this install.
+    fn accessibility(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.sync.preferences().device(&ANNOUNCE_MESSAGES);
+        let view = cx.entity().downgrade();
+        section("settings-accessibility", tr::settings::accessibility(), cx)
+            .child(toggle(
+                "settings-announce-messages",
+                tr::settings::announce_messages(),
+                tr::settings::announce_messages_hint(),
+                on,
+                move |checked, _, cx| {
+                    let _ = view.update(cx, |settings: &mut Settings, cx| {
+                        settings.set_device(&ANNOUNCE_MESSAGES, &checked, cx)
+                    });
+                },
+                cx,
+            ))
+            .into_any_element()
+    }
+
     fn blocked(&self, cx: &mut Context<Self>) -> AnyElement {
         let count = self.sync.store().blocked_users().len();
         let sync = self.sync.clone();
@@ -679,6 +698,7 @@ impl Render for Settings {
             tr::settings::typing_notices_hint(),
             cx,
         );
+        let accessibility = self.accessibility(cx);
         let blocked = self.blocked(cx);
         let sync = self.sync.clone();
         // The sections scroll and the foot stays in view, within the window's height less the
@@ -699,6 +719,7 @@ impl Render for Settings {
                     .child(language)
                     .child(appearance)
                     .child(messages)
+                    .child(accessibility)
                     .child(privacy)
                     .child(blocked)
                     .test_support(),
