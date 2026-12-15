@@ -8,7 +8,7 @@
 //! Swiping, pinching, and zooming are a touch screen's, which this client does not run on yet.
 
 use crate::icons::{Icon, Weight};
-use crate::media::{Arrived, Media, Seen};
+use crate::media::{Arrived, Fit, Media, Seen};
 use aspen_client_core::i18n::{self, Direction, tr};
 use aspen_client_core::media::Picture;
 use aspen_wire::AttachmentId;
@@ -19,6 +19,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
 use std::rc::Rc;
+
+/// The side of a thumbnail in the strip beneath the stage.
+const THUMBNAIL: Rems = rems(3.5);
 
 pub type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type OnReveal = Rc<dyn Fn(AttachmentId, &mut Window, &mut App)>;
@@ -105,11 +108,19 @@ impl Gallery {
     /// way or where it cannot be drawn, and a blur of it where it is a spoiler not revealed.
     fn stage(&self, picture: &Picture, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let media = Media::global(cx);
-        let original = media.picture(picture.shown(), cx);
-        let copy = picture
-            .preview
-            .as_ref()
-            .map(|preview| (preview.src.as_str(), media.picture(&preview.src, cx)));
+        // The stage is the window less its controls, so a picture fitted to the window fills it.
+        let viewport = window.viewport_size();
+        let fit = Fit::contain(viewport.width, viewport.height);
+        let original = media.picture(picture.shown(), fit, cx);
+        // The copy is asked for only while the original is not here, so the stage does not make
+        // it larger for nothing.
+        let copy = match original {
+            Seen::Ready(_) => None,
+            Seen::Reading | Seen::Failed => picture
+                .preview
+                .as_ref()
+                .map(|preview| (preview.src.as_str(), media.picture(&preview.src, fit, cx))),
+        };
         let (src, seen) = match (original, copy) {
             (Seen::Ready(image), _) => (picture.shown(), Seen::Ready(image)),
             (Seen::Reading | Seen::Failed, Some((src, Seen::Ready(image)))) => {
@@ -122,10 +133,15 @@ impl Gallery {
         };
         let covered = self.covered(picture);
         let drawn = match seen {
-            Seen::Ready(image) if covered => match media.blurred(src, cx) {
+            Seen::Ready(image) if covered => match media.blurred(src, fit, cx) {
                 Seen::Ready(blurred) => {
-                    let size = image.size(0);
-                    fitted_blur(blurred, size, window)
+                    let natural = media.source_size(src).map_or_else(
+                        || image.size(0),
+                        |(width, height)| {
+                            size(DevicePixels(width as i32), DevicePixels(height as i32))
+                        },
+                    );
+                    fitted_blur(blurred, natural, window)
                 }
                 Seen::Reading | Seen::Failed => div().size_full().into_any_element(),
             },
@@ -190,10 +206,11 @@ impl Gallery {
                     .as_ref()
                     .map_or(picture.shown(), |preview| preview.src.as_str());
                 let covered = self.covered(picture);
+                let fit = Fit::square(THUMBNAIL);
                 let seen = if covered {
-                    media.blurred(src, cx)
+                    media.blurred(src, fit, cx)
                 } else {
-                    media.picture(src, cx)
+                    media.picture(src, fit, cx)
                 };
                 let label = if covered {
                     tr::gallery::spoiler()
@@ -203,7 +220,7 @@ impl Gallery {
                 let current = at == self.index;
                 Button::new(("gallery-thumbnail", at))
                     .text()
-                    .size(rems(3.5))
+                    .size(THUMBNAIL)
                     .rounded(px(6.))
                     .accessibility_label(label)
                     .aria_selected(current)

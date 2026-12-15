@@ -3,6 +3,7 @@
 //! pictures and cards its link previews make (`linkPictures.ts`), and where each is read from
 //! (`images.ts`). Every address a deployment sent passes [`crate::safe_url`] first.
 
+pub mod fit;
 pub mod text;
 pub mod video;
 

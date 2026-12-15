@@ -7,7 +7,7 @@
 //! words around it, and [`EmojiText`] draws each picture over its run; GPUI's text has no place
 //! for an element among its words.
 
-use crate::media::{Media, Seen};
+use crate::media;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::safe_url::media_url;
 use aspen_client_core::store::RecordStore;
@@ -91,13 +91,13 @@ impl Glyph {
                 .border_color(theme.border)
                 .into_any_element(),
             Glyph::Blank { .. } => blank().into_any_element(),
-            Glyph::Picture { src, .. } => match Media::global(cx).picture(src, cx) {
-                Seen::Ready(image) => img(image)
-                    .size_full()
-                    .object_fit(ObjectFit::Contain)
-                    .into_any_element(),
-                Seen::Reading | Seen::Failed => blank().into_any_element(),
-            },
+            Glyph::Picture { src, .. } => {
+                let muted = theme.muted;
+                media::filling(src.clone(), ObjectFit::Contain, move || {
+                    div().size_full().rounded_sm().bg(muted).into_any_element()
+                })
+                .into_any_element()
+            }
         }
     }
 }

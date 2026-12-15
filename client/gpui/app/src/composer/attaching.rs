@@ -17,7 +17,7 @@ use super::Composer;
 use super::describe::Describe;
 use crate::gallery::Gallery;
 use crate::icons::{Icon, Weight};
-use crate::media::{Media, Seen};
+use crate::media::{Fit, Media, Seen};
 use aspen_client_api::AttachmentUpdateRequest;
 use aspen_client_core::composer::transferred::{carried_name, names_only};
 use aspen_client_core::i18n::tr;
@@ -788,10 +788,11 @@ impl Composer {
         let thumbnail = match &file.thumbnail {
             Some(thumbnail) => {
                 let media = Media::global(cx);
+                let fit = Fit::square(THUMBNAIL);
                 let seen = if file.spoiler {
-                    media.blurred(&thumbnail.src, cx)
+                    media.blurred(&thumbnail.src, fit, cx)
                 } else {
-                    media.picture(&thumbnail.src, cx)
+                    media.picture(&thumbnail.src, fit, cx)
                 };
                 let drawn = match seen {
                     Seen::Ready(image) => img(image)

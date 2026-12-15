@@ -4,7 +4,7 @@
 //! whose picture cannot be read or drawn, shows the initials. Pictures are read and kept by the
 //! app's one [`Media`], whose arrivals redraw whoever drew them waiting.
 
-use crate::media::{Media, Seen};
+use crate::media::{Fit, Media, Seen};
 use crate::saved::LOOPBACK_PLAIN_TEXT;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::initials::initials;
@@ -68,7 +68,7 @@ pub fn avatar(
         }
         Some((Some(record), _)) => {
             Some(match media_url(&record.download_url, LOOPBACK_PLAIN_TEXT) {
-                Some(address) => Media::global(cx).picture(&address, cx),
+                Some(address) => Media::global(cx).picture(&address, Fit::square(size), cx),
                 None => {
                     log::warn!("an icon at {} cannot be shown", record.download_url);
                     Seen::Failed

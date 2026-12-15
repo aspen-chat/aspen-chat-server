@@ -315,6 +315,8 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Before anything beneath draws a picture, which is decoded for the window's scale.
+        crate::media::Media::note_window(window, cx);
         let content = match &self.screen {
             Screen::AgeChecking { .. } => div().into_any_element(),
             Screen::AgeQuestion => age_gate::question(
