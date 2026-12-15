@@ -374,6 +374,42 @@ impl Sync {
         Ok(())
     }
 
+    /// Sets how much of a community's channels without a level of their own or their
+    /// category's the caller is told of (`setCommunityNotifications`), or with `None` returns
+    /// them to the community's default, which follows its size. The store follows at once.
+    pub async fn set_community_notifications(
+        &self,
+        community: CommunityId,
+        level: Option<NotificationLevel>,
+    ) -> Result<(), Error> {
+        match level {
+            Some(level) => {
+                self.0
+                    .client
+                    .call(ops::set_community_notifications(
+                        &community,
+                        &NotificationSettingRequest { level },
+                    ))
+                    .await?;
+            }
+            None => {
+                self.0
+                    .client
+                    .call(ops::reset_community_notifications(&community))
+                    .await?;
+            }
+        }
+        self.write(|store| {
+            store.apply_event(ServerEvent::NotificationSettingChanged {
+                community: Some(community),
+                category: None,
+                channel: None,
+                level,
+            })
+        });
+        Ok(())
+    }
+
     /// Sets a role's override of a channel or category, or with `None` clears it; whatever is
     /// neither allowed nor denied is inherited. The permissions the held override names that
     /// this build does not know stay as they were (`names_keeping`). The store follows the event.

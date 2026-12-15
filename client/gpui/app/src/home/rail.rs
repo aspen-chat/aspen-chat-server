@@ -6,10 +6,12 @@
 //! one's ring; pressing it opens it in place, its communities standing on its tint below it.
 //! Its menu, from a right click or its options button, renames, tints, and ungroups it. The
 //! arrangement follows the account (`RAIL_ORDER` and `RAIL_FOLDERS`, written together), and
-//! the deployment keeps its share of the order as the order of the caller's memberships.
+//! the deployment keeps its share of the order as the order of the caller's memberships. A
+//! community's menu, from a right click, is `CommunityMenu`'s ([`Home::community_menu`]).
 //!
 //! The rail is one list: the arrow keys move among its rows, Alt with an arrow moves the row
-//! focused ([`step_in_rail`]), and Enter opens a community or opens and closes a folder.
+//! focused ([`step_in_rail`]), Enter opens a community or opens and closes a folder, and the
+//! Menu key or Shift+F10 opens the menu of the row focused.
 
 use super::marks::{mention_badge, unread_dot};
 use super::rows::{RowKey, Rows, row_key};
@@ -17,7 +19,11 @@ use super::{DragGhost, Home, with_menu};
 use crate::avatar::{AvatarSize, avatar};
 use crate::failure::say_failure;
 use crate::icons::Icon;
+use crate::joining::invites::{offers_invites, open_invites};
 use crate::joining::{AddStep, open_add_community};
+use crate::manage::menus::{self, LevelOf};
+use crate::manage::open_confirm;
+use crate::manage::settings::open_settings;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::channel_list::{
     PlaceMarks, RailMarks, folder_label, folder_marks, folder_name, place_label,
@@ -34,12 +40,15 @@ use aspen_client_core::rail::{
 };
 use aspen_client_core::reorder::Side;
 use aspen_client_core::store::RecordStore;
-use aspen_client_core::sync::Status;
+use aspen_client_core::sync::{Status, Sync};
+use aspen_client_markup::links::community_url;
 use aspen_wire::{CommunityId, IconId};
+use futures::FutureExt as _;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem, ShowContextMenu};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
@@ -47,6 +56,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::rc::Rc;
 
 /// The rail's width, and its rows'.
 const RAIL_WIDTH: f32 = 64.;
@@ -342,6 +352,7 @@ impl Home {
                     self.save_rail(layout, true, window, cx);
                 }
             }
+            Some(RowKey::Menu) => window.dispatch_action(Box::new(ShowContextMenu), cx),
             None => return,
         }
         cx.stop_propagation();
@@ -407,6 +418,114 @@ impl Home {
                         let _ = ungroup.update(cx, |home, cx| home.ungroup(&ungrouped, window, cx));
                     }),
                 )
+        }
+    }
+
+    /// A community's menu (`CommunityMenu`): mark every channel of it read, while one is unread;
+    /// what its channels without a setting of their own tell of, as its settings choose; invite
+    /// people, for holders of Create invites or Manage invites; its settings; copy the link to
+    /// it; and leave it, for anyone but its owner, once they confirm. Leaving the community shown
+    /// goes home as any way of losing it does, the shown community being settled on the first
+    /// the caller is still in (`Home::settle`). The ID wizard's Copy community ID is not offered:
+    /// this client has no ID wizard.
+    fn community_menu(
+        &self,
+        shown: &Shown,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        let (sync, io) = (self.sync.clone(), self.io.clone());
+        let (community, name, unread) = (shown.id, shown.name.clone(), shown.marks.unread);
+        move |popup, window, cx| {
+            let (channels, leaves) = {
+                let store = sync.store();
+                let channels: Vec<_> = store
+                    .channels(community)
+                    .iter()
+                    .map(|channel| channel.id)
+                    .collect();
+                let owner = store.community(community).and_then(|held| held.owner);
+                let leaves = store.my_user_id().is_some_and(|me| owner != Some(me));
+                (channels, leaves)
+            };
+            let link = community_url(sync.client().base_url(), &community.0.to_string());
+            let (reading, inviting, setting, leaving) =
+                (sync.clone(), sync.clone(), sync.clone(), sync.clone());
+            let io = io.clone();
+            let left = name.clone();
+            popup
+                .accessibility_label(tr::mute::options(&name))
+                .when(unread, |popup| {
+                    popup.item(
+                        PopupMenuItem::new(tr::context_menu::mark_read())
+                            .icon(Icon::CheckCircle)
+                            .on_click(move |_, window, cx| {
+                                let (sync, channels) = (reading.clone(), channels.clone());
+                                window
+                                    .spawn(cx, async move |cx| {
+                                        if let Err(error) = sync.mark_channels_read(&channels).await
+                                        {
+                                            let _ = cx.update(|window, cx| {
+                                                say_failure(&sync, &error, window, cx)
+                                            });
+                                        }
+                                    })
+                                    .detach();
+                            }),
+                    )
+                })
+                .map(|popup| {
+                    menus::notifications(popup, &sync, LevelOf::Community(community), window, cx)
+                })
+                .when(offers_invites(&sync, community), |popup| {
+                    popup.item(
+                        PopupMenuItem::new(tr::invite_people())
+                            .icon(Icon::UserPlus)
+                            .on_click(move |_, window, cx| {
+                                open_invites(&inviting, community, window, cx)
+                            }),
+                    )
+                })
+                .item(
+                    PopupMenuItem::new(tr::community_settings::open())
+                        .icon(Icon::Gear)
+                        .on_click(move |_, window, cx| {
+                            open_settings(&setting, &io, community, window, cx)
+                        }),
+                )
+                .when_some(link, |popup, link| {
+                    popup.item(
+                        PopupMenuItem::new(tr::reports::copy_link())
+                            .icon(Icon::Link)
+                            .on_click(move |_, window, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                                window.push_notification(
+                                    Notification::new().message(tr::self_links::copied_link()),
+                                    cx,
+                                );
+                            }),
+                    )
+                })
+                .when(leaves, |popup| {
+                    popup.separator().item(
+                        PopupMenuItem::new(tr::community_settings::leave())
+                            .icon(Icon::SignOut)
+                            .danger()
+                            .on_click(move |_, window, cx| {
+                                open_confirm(
+                                    &leaving,
+                                    tr::context_menu::leave_heading(&left).into(),
+                                    tr::community_settings::leave_confirm(&left).into(),
+                                    tr::community_settings::leave().into(),
+                                    None,
+                                    Rc::new(move |sync: Sync, ()| {
+                                        async move { sync.leave_community(community).await }
+                                            .boxed_local()
+                                    }),
+                                    window,
+                                    cx,
+                                )
+                            }),
+                    )
+                })
         }
     }
 
@@ -693,7 +812,11 @@ impl Home {
                 row_element,
                 self.folder_menu(folder, cx),
             ),
-            Row::Community { .. } => row_element.into_any_element(),
+            Row::Community { shown, .. } => with_menu(
+                format!("rail-{key}"),
+                row_element,
+                self.community_menu(shown),
+            ),
         }
     }
 

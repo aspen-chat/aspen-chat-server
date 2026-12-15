@@ -110,6 +110,7 @@ the other's files or both run the same vectors.
   | ----------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
   | `spec/store/`, over `spec/store_templates.json` | `core/tests/store_vectors.rs`                       | `packages/protocol/test/storeVectors.test.ts`                                                         |
   | `spec/markup/`                                  | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/markupVectors.test.ts`                                            |
+  | `spec/markup/share_links.json`                  | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/links.test.ts`                                                    |
   | `spec/spoiler_vectors.json`                     | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/maskSpoilers.test.ts` (and the server's `notification::spoilers`) |
   | `spec/reply_preview_vectors.json`               | `markup/tests/vectors.rs`                           | `packages/app/src/features/messages/replyPreview.test.ts`                                             |
   | `spec/age_gate_vectors.json`                    | `core/src/age_gate.rs`                              | `packages/app/src/api/ageGate.test.ts`                                                                |
@@ -270,10 +271,13 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   Alt+Down on a row, writes it with `arrangeChannels` for a holder of Manage channels. Categories
   fold through the deployment's collapses, so a fold follows the user between devices. Each row is
   named for assistive technology with what it shows (unread, muted, its tags).
-- **Menus.** A channel's and a category's menu open from a right click, Shift+F10, and a button on
-  the row named for it. Each row is wrapped in an element of its own that holds its menu
-  (`home::with_menu`), since the row itself is registered for UI queries (`test_support`), which
-  leaves it unstyleable.
+- **Menus.** A channel's and a category's menu open from a right click, Shift+F10, the Menu key, and
+  a button on the row named for it; a community's on the rail from a right click, Shift+F10, and the
+  Menu key. A community's menu (`CommunityMenu.tsx`'s items) marks it read, sets what it tells of,
+  invites, opens its settings, copies its link (`markup::links::community_url`), and leaves it after
+  a confirmation, for anyone but its owner. Each row is wrapped in an element of its own that holds
+  its menu (`home::with_menu`), since the row itself is registered for UI queries (`test_support`),
+  which leaves it unstyleable.
 - **Keys.** Up, Down, Home, and End move between the rows of a list (the rail, and each category's
   channels), each list one stop of the Tab key at its chosen row; Alt with Up or Down moves the row,
   across the end of its category into the next.
@@ -285,7 +289,8 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   rules over them meet in one line; both are drawn from `app::foot`'s dimensions.
 
 `app/examples/sidebar.rs` drives all of this headlessly against a deployment, checks what each
-change leaves there, and saves a screen of each state.
+change leaves there, and saves a screen of each state; `app/examples/community_menu.rs` does the
+same for a community's menu, as a member and as its owner.
 
 ## Managing and moderating a community
 

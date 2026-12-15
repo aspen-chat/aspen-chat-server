@@ -671,7 +671,7 @@ fn confirm_removal(
             sync.clone(),
             tr::poll::remove_write_in_hint(option).into(),
             tr::poll::remove().into(),
-            tr::poll::removing().into(),
+            Some(tr::poll::removing().into()),
             work,
         )
     });

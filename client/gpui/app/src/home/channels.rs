@@ -32,7 +32,7 @@ use aspen_wire::permissions::Permissions;
 use aspen_wire::{CategoryId, ChannelId, CommunityId};
 use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem, ShowContextMenu};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon as KitIcon, Sizable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -250,6 +250,7 @@ impl Home {
                     self.arrange(arranged, window, cx);
                 }
             }
+            Some(RowKey::Menu) => window.dispatch_action(Box::new(ShowContextMenu), cx),
             None => return,
         }
         cx.stop_propagation();
@@ -324,7 +325,7 @@ impl Home {
                             .on_click(move |_, window, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
                                 window.push_notification(
-                                    Notification::new().message(tr::reports::copied_link()),
+                                    Notification::new().message(tr::self_links::copied_link()),
                                     cx,
                                 );
                             }),

@@ -2356,6 +2356,62 @@ fn a_channel_read_says_it_is_there_or_gone_and_a_failure_says_nothing_of_it() {
     assert!(!store.missing(Missing::Channel(id(FAILING))));
 }
 
+#[test]
+fn a_communitys_notification_level_is_set_and_reset_and_held_at_once() {
+    use aspen_wire::notification_setting::NotificationLevel;
+    let setting = format!("/api/v1/communities/{COMMUNITY}/notification-settings/@me");
+    let answered = setting.clone();
+    let refused = Rc::new(Cell::new(false));
+    let refusing = Rc::clone(&refused);
+    let mut h = live(
+        move |request| {
+            (path(request) == answered).then(|| match (refusing.get(), request.method) {
+                (true, _) => problem(403, "forbidden"),
+                (false, crate::net::Method::Put) => json(
+                    200,
+                    json!({
+                        "community": COMMUNITY, "category": null, "channel": null,
+                        "level": "tags",
+                    }),
+                ),
+                (false, _) => Response {
+                    status: 204,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                },
+            })
+        },
+        vec![],
+    );
+    let level = |h: &Harness| h.sync.store().community_notification_level(community_id());
+    assert_eq!(level(&h), None);
+    h.pool
+        .run_until(
+            h.sync
+                .set_community_notifications(community_id(), Some(NotificationLevel::Tags)),
+        )
+        .unwrap();
+    let sent = h.requests(&setting);
+    assert_eq!(sent[0].method, crate::net::Method::Put);
+    let body: Value = serde_json::from_slice(sent[0].body.as_deref().unwrap()).unwrap();
+    assert_eq!(body, json!({ "level": "tags" }));
+    assert_eq!(level(&h), Some(NotificationLevel::Tags));
+    // A refusal leaves the level held as it was.
+    refused.set(true);
+    assert!(
+        h.pool
+            .run_until(h.sync.set_community_notifications(community_id(), None))
+            .is_err()
+    );
+    assert_eq!(level(&h), Some(NotificationLevel::Tags));
+    refused.set(false);
+    h.pool
+        .run_until(h.sync.set_community_notifications(community_id(), None))
+        .unwrap();
+    assert_eq!(h.requests(&setting)[2].method, crate::net::Method::Delete);
+    assert_eq!(level(&h), None);
+}
+
 mod joining;
 mod uploads;
 
