@@ -70,8 +70,12 @@ release (`release`).
   client's lockfile copied in (`client/gpui/forks/README.md`). Its API crate is generated from the
   `openapi.yaml` the `servers` job writes; its core is built from the emoji picker's data and its
   tests read the Fontsource packages, both of which `pnpm install --ignore-scripts` lays out in
-  `client/`. GPUI's Linux platform needs fontconfig, FreeType, and xkbcommon with its X11 half, and
-  the app's tests draw emoji in Noto Color Emoji, all of which the job installs with apt. The
+  `client/`. GPUI's Linux platform needs fontconfig, FreeType, and xkbcommon with its X11 half, the
+  app's tests draw emoji in Noto Color Emoji, and its text checks draw every script of
+  `spec/text/corpus.json` from the Noto faces (`fonts-noto-core`, `fonts-noto-cjk`) and DejaVu Sans,
+  all of which the job installs with apt. The text checks' comparison with Chromium's pixels
+  (`client/gpui/scripts/text_pixels.mjs`) is not run: GPUI's offscreen renderer needs a Vulkan
+  adapter, which a runner has only through Mesa's software one, and it has not been run there. The
   browser helper links CEF: its build downloads CEF's binary distribution into `CEF_PATH`, which the
   job caches by the `cef` release `client/gpui/browser/Cargo.toml` pins, and builds CEF's C++
   wrapper with CMake and Ninja; apt installs Ninja and the libraries `libcef.so` links, and the job
