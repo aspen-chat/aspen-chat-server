@@ -804,10 +804,10 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
     the user is in it (`calls::screen::dm_call`): Join (for someone with Join voice in it) or Leave
     Call, the shared screens (one large, 16:9 and no taller than 60% of the window, the rest as
     thumbnails that focus it), and a tile for each participant, marked blocked or muted for the
-    reader, then a darkened tile for each person a DM's call still rings. A participant whose
-    camera shows has a 16:9 tile of its own, tiled first, the picture cropped to fill it and their
-    name and marks over its foot; the rest have a tile of their avatar. The large screen and each
-    camera tile have a button, and a camera tile a double click, that makes the picture full screen
+    reader, then a darkened tile for each person a DM's call still rings. A participant whose camera
+    shows has a 16:9 tile of its own, tiled first, the picture cropped to fill it and their name and
+    marks over its foot; the rest have a tile of their avatar. The large screen and each camera tile
+    have a button, and a camera tile a double click, that makes the picture full screen
     (`calls::full_screen`): drawn letterboxed over the whole window, which is made full screen too
     unless it already was, and left by Escape, F, the button in its corner, or the picture's ceasing
     to show. The screens and cameras of someone silenced are neither watched nor drawn, and the
@@ -866,18 +866,19 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   the pattern for a camera and a screen through `CallCamera` and `CallScreen`.
 
   The microphone, the speaker, and the camera are chosen in Settings' Audio and video and behind the
-  arrow at the end of the call bar's mute, deafen, and camera (`calls::devices`), with the input and
-  output volumes, as device preferences under the TypeScript client's keys (`audio.input`,
-  `audio.output`, `video.input`, `audio.inputVolume`, `audio.outputVolume`), each choice kept by id
-  and label and found again by `DeviceChoice::resolve`, which `spec/preference_vectors.json` holds
-  to the TypeScript client's `resolveDevice`. A device remembered but not connected stays chosen,
-  shown as such. The account's WebRTC is made by the first join or the first list of devices, and is
-  given each choice as it changes (`Calls::preferences_changed`); a camera on moves to the one
-  chosen. PulseAudio gives its devices no id, so a microphone or speaker is known by its name, and a
-  name two devices share chooses neither but the system's default, since the two cannot be told
-  apart. `--example calls` drives it against a deployment with a second account in the call, which
-  sends the app a camera and counts the frames of the app's camera and share it receives, and opens
-  the microphone's arrow and Settings' Audio and video.
+  arrow at the end of the call bar's mute (there too while the server mutes the user or they listen
+  only), deafen, and camera (`calls::devices`), with the input and output volumes, as device
+  preferences under the TypeScript client's keys (`audio.input`, `audio.output`, `video.input`,
+  `audio.inputVolume`, `audio.outputVolume`), each choice kept by id and label and found again by
+  `DeviceChoice::resolve`, which `spec/preference_vectors.json` holds to the TypeScript client's
+  `resolveDevice`. A device remembered but not connected stays chosen, shown as such. The account's
+  WebRTC is made by the first join or the first list of devices, and is given each choice as it
+  changes (`Calls::preferences_changed`); a camera on moves to the one chosen. PulseAudio gives its
+  devices no id, so a microphone or speaker is known by its name, and a name two devices share
+  chooses neither but the system's default, since the two cannot be told apart. `--example calls`
+  drives it against a deployment with a second account in the call, which sends the app a camera and
+  counts the frames of the app's camera and share it receives, and opens the microphone's arrow and
+  Settings' Audio and video.
 
 - **Threads.** WebRTC runs its own network and signalling threads; the engine runs on a thread of
   its own. Completions resolve the engine's futures from WebRTC's threads, and a track or connection

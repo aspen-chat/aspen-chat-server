@@ -215,7 +215,6 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, cx: &App) -> AnyElement {
     let (muted, deafened) = (state.muted, state.deafened);
     let connected = state.status == CallStatus::Connected && held.unavailable().is_none();
     let listening_only = !state.grants.speak && state.status == CallStatus::Connected;
-    let mute_pressable = !state.server_muted && !listening_only;
     let mute: AnyElement = if state.server_muted {
         mark(
             Icon::MicrophoneSlash,
@@ -362,7 +361,9 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, cx: &App) -> AnyElement {
     };
     h_flex()
         .gap_2()
-        .child(with_arrow(mute, mute_pressable.then_some(Kind::Microphone)))
+        // The microphone's choice and volume stay offered while the server mutes the user or they
+        // listen only: the choice is theirs, and holds once they may speak.
+        .child(with_arrow(mute, Some(Kind::Microphone)))
         .child(with_arrow(deafen, Some(Kind::Speaker)))
         .children(camera.map(|camera| with_arrow(camera, Some(Kind::Camera))))
         .children(share.map(|share| with_arrow(share, None)))

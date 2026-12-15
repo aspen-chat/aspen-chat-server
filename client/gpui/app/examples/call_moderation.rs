@@ -307,7 +307,8 @@ fn main() {
     sidebar_gone(&mut cx, window, &tr::profile::show(member_name));
     drop(member_engine);
 
-    // The owner's server mute of the app's user reaches the call bar.
+    // The owner's server mute of the app's user reaches the call bar, which still offers the
+    // microphone's choice.
     block_on(owner.call(operations::moderate_voice_participant(
         &channel,
         &app_id,
@@ -315,6 +316,7 @@ fn main() {
     )))
     .expect("muting the app's user");
     shows(&mut cx, window, &tr::voice::server_muted_you());
+    shows(&mut cx, window, &tr::voice::microphone_options());
     save(&mut cx, window, &screens, "06-server-muted");
 
     // Removed by the owner, the app's user is told why; closing the alert lets the end go.
