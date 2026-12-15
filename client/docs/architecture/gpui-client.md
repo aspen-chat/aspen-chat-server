@@ -68,13 +68,16 @@ the other's files or both run the same vectors.
   names) where the TypeScript client takes Fontsource's slices. `aspen_gpui`'s
   `fonts::tests::the_faces_are_the_release_the_typescript_client_bundles` reads the Fontsource
   packages `pnpm install` lays out and fails when the two are different releases. What they lack
-  falls back to Noto Sans and then Noto Color Emoji (`fonts::FALLBACK_FAMILIES`), the head of the
-  TypeScript client's stacks, set beneath every text style of the window (`fonts::fall_back`) so
-  that it reaches the dialogs and popovers gpui-kit draws beside the app's view, and named in the
-  runs of a message's text (`fonts::face`), which carry their own font. Left to the platform's own
-  fallback, Linux draws an emoji in the first face covering it, DejaVu Sans's black outlines among
-  them. The faces are the system's: the client does not yet bundle the TypeScript client's Noto
-  Color Emoji slices.
+  falls back to Noto Sans, Noto Color Emoji (`fonts::FALLBACK_FAMILIES`), and the five regional CJK
+  faces, the regional face of the language shown first as the TypeScript client's `--font-han` puts
+  it (`fonts::han_order`, read from `packages/app/fallbackFonts.json`), set beneath every text style
+  of the window (`fonts::fall_back`) so that it reaches the dialogs and popovers gpui-kit draws
+  beside the app's view, and named in the runs of a message's text (`fonts::face`), which carry
+  their own font. The window's is set as the root is drawn, so it follows a change of language. Left
+  to the platform's own fallback, Linux draws an emoji in the first face covering it, DejaVu Sans's
+  black outlines among them, and a Han character in the regional face of the machine's language. The
+  faces are the system's: the client does not yet bundle the TypeScript client's Noto Color Emoji
+  slices.
 - **The icons.** Phosphor's (MIT), the ones the TypeScript client imports, in all six weights, from
   the phosphor-icons/core commit its installed `@phosphor-icons/react` was built from
   (`client/gpui/icons`, fetched by `icons/icons.py`, which refuses any SVG that is not what the

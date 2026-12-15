@@ -16,6 +16,7 @@ pub enum Check {
     BidiOrder,
     Wrap,
     Marks,
+    HanByLanguage,
 }
 
 /// Why a known failure is left.

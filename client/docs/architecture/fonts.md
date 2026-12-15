@@ -61,7 +61,9 @@ Until the faces load, text in those scripts shows in the system's fonts (`font-d
 
 `--font-han` puts the regional face first for the page's language (`<html lang>`, which follows the
 language Aspen is shown in). Otherwise the order is Simplified Chinese, Traditional Chinese, Hong
-Kong Chinese, Japanese, Korean.
+Kong Chinese, Japanese, Korean. The languages that put each face first are `fallbackFonts.json`'s
+`hanLanguages`, written as `:lang()` rules in that order, so where several match (`zh-Hant-HK`) the
+last, Hong Kong's, wins. The GPUI client reads the same file (`fonts::han_order`).
 
 **Why:** one Han character is drawn differently in Japanese, Korean, and Simplified, Traditional,
 and Hong Kong Chinese, and a message does not say which it is in.

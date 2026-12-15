@@ -12,11 +12,77 @@ pub const TEXT_FAMILY: &str = "Inclusive Sans";
 pub const CODE_FAMILY: &str = "Intel One Mono";
 
 /// The families drawing what Aspen's faces lack, in the order tried, as the TypeScript client's
-/// `--font-sans` and `--font-mono` stacks do: Noto Sans, then the colour emoji face. A family the
-/// system does not have is passed over. Where the platform's own fallback chooses instead, Linux
-/// draws emoji from the first face covering them, DejaVu Sans's black outlines among them,
-/// ahead of Noto Color Emoji.
+/// `--font-sans` and `--font-mono` stacks do: Noto Sans, then the colour emoji face, then the
+/// regional CJK faces in [`han_order`] for the language shown. A family the system does not have
+/// is passed over. Where the platform's own fallback chooses instead, Linux draws emoji from the
+/// first face covering them, DejaVu Sans's black outlines among them, ahead of Noto Color Emoji,
+/// and Han characters from the regional face of the system's own language.
 pub const FALLBACK_FAMILIES: [&str; 2] = ["Noto Sans", "Noto Color Emoji"];
+
+/// A regional CJK face, by its Fontsource id, as `client/packages/app/fallbackFonts.json` names
+/// them.
+#[derive(serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Han {
+    Sc,
+    Tc,
+    Hk,
+    Jp,
+    Kr,
+}
+
+impl Han {
+    /// The family of the face, as Linux's `fonts-noto-cjk` names it.
+    pub fn family(self) -> &'static str {
+        match self {
+            Han::Sc => "Noto Sans CJK SC",
+            Han::Tc => "Noto Sans CJK TC",
+            Han::Hk => "Noto Sans CJK HK",
+            Han::Jp => "Noto Sans CJK JP",
+            Han::Kr => "Noto Sans CJK KR",
+        }
+    }
+}
+
+/// The regional faces and the languages that put each first, read from the file the TypeScript
+/// client's stylesheets are written from, so both clients choose alike.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HanFaces {
+    han: Vec<Han>,
+    han_languages: std::collections::BTreeMap<Han, Vec<String>>,
+}
+
+static HAN_FACES: std::sync::LazyLock<HanFaces> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../packages/app/fallbackFonts.json"))
+        .expect("fallbackFonts.json names its regional faces")
+});
+
+/// The regional CJK faces in the order tried for a reader of `locale` (a BCP 47 tag): the one
+/// its language calls for first, then the rest in the order of a reader whose language calls for
+/// none (Simplified Chinese first). A face's languages match as CSS's `:lang()` matches them,
+/// whole subtags from the start, regardless of case; where several faces' do, the last in that
+/// order wins, as the TypeScript client's later `:lang()` rule does.
+pub fn han_order(locale: &str) -> Vec<Han> {
+    let faces = &*HAN_FACES;
+    let matches = |range: &str| {
+        let (range, locale) = (range.to_ascii_lowercase(), locale.to_ascii_lowercase());
+        locale == range
+            || locale
+                .strip_prefix(&range)
+                .is_some_and(|rest| rest.starts_with('-'))
+    };
+    let first = faces.han.iter().copied().rev().find(|han| {
+        faces
+            .han_languages
+            .get(han)
+            .is_some_and(|ranges| ranges.iter().any(|range| matches(range)))
+    });
+    first
+        .into_iter()
+        .chain(faces.han.iter().copied().filter(|han| Some(*han) != first))
+        .collect()
+}
 
 /// Both faces, upright and italic.
 const FACES: [&[u8]; 4] = [
@@ -44,8 +110,9 @@ pub fn install(cx: &mut App) -> Result<(), String> {
     Ok(())
 }
 
-/// Falls back to [`FALLBACK_FAMILIES`] in all of `window`'s text, the overlays gpui-kit draws
-/// beside the app's view included.
+/// Falls back to [`FALLBACK_FAMILIES`] and the regional CJK faces in all of `window`'s text, the
+/// overlays gpui-kit draws beside the app's view included. Called as the window is drawn, so it
+/// follows the language shown.
 pub fn fall_back(window: &mut Window) {
     window.set_base_text_style(TextStyleRefinement {
         font_fallbacks: Some(fallbacks()),
@@ -53,17 +120,36 @@ pub fn fall_back(window: &mut Window) {
     });
 }
 
-/// `family` with [`FALLBACK_FAMILIES`] behind it, for text whose runs name their own font, which
-/// the window's base style (`fall_back`) does not reach.
+/// `family` with [`FALLBACK_FAMILIES`] and the regional CJK faces behind it, for text whose runs
+/// name their own font, which the window's base style (`fall_back`) does not reach.
 pub fn face(family: &'static str) -> Font {
+    face_for(family, &shown_locale())
+}
+
+/// [`face`] for a reader of `locale` rather than the language Aspen is shown in.
+pub fn face_for(family: &'static str, locale: &str) -> Font {
     Font {
-        fallbacks: Some(fallbacks()),
+        fallbacks: Some(fallbacks_for(locale)),
         ..gpui_kit::font(family)
     }
 }
 
+fn shown_locale() -> String {
+    aspen_client_core::i18n::shown().locale
+}
+
 fn fallbacks() -> FontFallbacks {
-    FontFallbacks::from_fonts(FALLBACK_FAMILIES.map(str::to_owned).to_vec())
+    fallbacks_for(&shown_locale())
+}
+
+fn fallbacks_for(locale: &str) -> FontFallbacks {
+    FontFallbacks::from_fonts(
+        FALLBACK_FAMILIES
+            .into_iter()
+            .chain(han_order(locale).into_iter().map(Han::family))
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 #[cfg(test)]

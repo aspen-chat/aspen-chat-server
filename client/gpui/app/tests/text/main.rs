@@ -76,6 +76,16 @@ impl Stack {
         Line::new(text, &layout)
     }
 
+    /// `text` on one line in Aspen's text face, its fallbacks those of a reader of `locale`.
+    fn line_for(&self, text: &str, locale: &str) -> Line {
+        let runs = [TextRun {
+            font: fonts::face_for(fonts::TEXT_FAMILY, locale),
+            ..Self::runs(text).remove(0)
+        }];
+        let layout = self.text.layout_line(text, px(FONT_SIZE), &runs, None);
+        Line::new(text, &layout)
+    }
+
     fn shaped(&self, text: &str) -> ShapedLine {
         self.text.shape_line(
             text.to_owned().into(),
@@ -789,6 +799,64 @@ fn nothing_is_drawn_as_notdef() {
                     face.family
                 ),
             );
+        }
+    }
+    report.finish();
+}
+
+/// Readers' languages and the regional face each one's Han characters are drawn in, as the
+/// TypeScript client's `:lang()` rules choose it (`fallbackFonts.ts`): a language that calls for
+/// none, English or Spanish, gets Simplified Chinese's.
+const HAN_READERS: [(&str, fonts::Han); 12] = [
+    ("en", fonts::Han::Sc),
+    ("es-419", fonts::Han::Sc),
+    ("zh", fonts::Han::Sc),
+    ("zh-CN", fonts::Han::Sc),
+    ("zh-Hans", fonts::Han::Sc),
+    ("zh-TW", fonts::Han::Tc),
+    ("zh-Hant", fonts::Han::Tc),
+    ("zh-HK", fonts::Han::Hk),
+    ("zh-Hant-HK", fonts::Han::Hk),
+    ("ja", fonts::Han::Jp),
+    ("ja-JP", fonts::Han::Jp),
+    ("ko", fonts::Han::Kr),
+];
+
+/// Every Han character is drawn in the regional face its reader's language calls for, through
+/// the fallbacks `aspen_gpui::fonts` gives a reader of that language, never the one the system's
+/// own fallback picks by the machine's language.
+#[test]
+fn han_follows_the_readers_language() {
+    let stack = Stack::new();
+    let scripts = icu_properties::CodePointMapData::<icu_properties::props::Script>::new();
+    let mut report = Report::new(Check::HanByLanguage);
+    for case in corpus::cases() {
+        if !case.features.contains(&Feature::HanByLanguage) {
+            continue;
+        }
+        let text = case.text.as_str();
+        for (locale, han) in HAN_READERS {
+            let line = stack.line_for(text, locale);
+            for (start, font) in line.cluster_fonts() {
+                let end = line.cluster_end(start, text);
+                if !text[start..end]
+                    .chars()
+                    .any(|c| scripts.get(c) == icu_properties::props::Script::Han)
+                {
+                    continue;
+                }
+                let family = stack.face(font).family;
+                if family != han.family() {
+                    report.fail(
+                        &case,
+                        format!(
+                            "for {locale}, {} is drawn in {family}, not {}",
+                            describe(text, start..end),
+                            han.family()
+                        ),
+                    );
+                }
+            }
         }
     }
     report.finish();

@@ -1,7 +1,7 @@
 {
   "description": "Text Aspen promises to draw right in every client: each script and text feature a message may hold, in real words. The GPUI client's text checks (client/gpui/app/tests/text/) shape, break, reorder, and move a caret through each case and compare it with independent references (HarfBuzz, ICU4X, Chromium), and client/gpui/scripts/text_pixels.mjs draws each in GPUI and in Chromium and compares the pictures. id: a name that stays put. text: the case. what: what it exercises. features: which checks beyond those every case takes apply to it, from the closed list in features below.",
   "features": {
-    "han-by-language": "The Han characters must be drawn in the regional CJK face the reader's language calls for, Simplified Chinese where it calls for none (client/packages/app/fallbackFonts.ts, HAN_LANGUAGES).",
+    "han-by-language": "The Han characters must be drawn in the regional CJK face the reader's language calls for, Simplified Chinese where it calls for none (client/packages/app/fallbackFonts.json, hanLanguages).",
     "caret": "A caret moved through it with the arrow keys must stop where the TypeScript client's message box stops (spec/text/caret_vectors.json, written from Chromium).",
     "wrap": "It is laid out at narrow widths too, and must break only where UAX #14 allows."
   },
