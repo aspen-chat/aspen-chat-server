@@ -28,9 +28,14 @@ icu_decimal = "2"
 icu_experimental = "0.7"
 icu_list = "2"
 icu_locale_core = "2"
+# Lower-cases by a language's rules for the settings search, as `toLocaleLowerCase` does
+# (Unicode-3.0).
+icu_casemap = "2"
 # Decomposes names so a search for one finds it whatever its accents (Unicode-3.0).
 icu_normalizer = "2"
 icu_plurals = "2"
+# Which characters are marks, which the settings search takes off as `\p{M}` does (Unicode-3.0).
+icu_properties = "2"
 icu_time = "2"
 # Ordered maps and sets, where the store lets go of what was put longest ago.
 indexmap = "2"

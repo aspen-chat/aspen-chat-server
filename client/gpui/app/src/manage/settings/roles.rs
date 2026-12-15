@@ -84,6 +84,11 @@ pub struct Roles {
 }
 
 impl Roles {
+    /// Whether the role shown has changes not yet saved.
+    pub fn unsaved(&self, _: &App) -> bool {
+        self.draft.is_some()
+    }
+
     pub fn new(
         sync: Sync,
         community: CommunityId,

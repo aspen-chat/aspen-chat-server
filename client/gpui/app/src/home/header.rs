@@ -20,14 +20,17 @@ use gpui_kit::*;
 /// The least height of a pane's head bar, its rule included (`pane-head-height`): the taller of
 /// its title's 1.5rem line and its 1.75rem icon buttons, in 0.75rem of padding above and below,
 /// over a 1px rule.
-pub(super) fn head_height(window: &Window) -> Pixels {
+pub(crate) fn head_height(window: &Window) -> Pixels {
     window.rem_size() * 3.25 + px(1.)
 }
 
 impl Home {
-    /// What the sidebar is titled, and so named as a region: the community's name, or Direct
-    /// messages.
+    /// What the sidebar is titled, and so named as a region: the community's name, Direct
+    /// messages, or the personal page's heading.
     pub(crate) fn sidebar_title(&self) -> String {
+        if self.personal.is_some() {
+            return self.personal_page.heading();
+        }
         if self.dms {
             return tr::dms::label();
         }
@@ -156,19 +159,18 @@ impl Home {
             .into_any_element()
     }
 
-    /// The open channel's glyph and name, and how many of those who may view it are online.
+    /// The open channel's glyph and name, how many of those who may view it are online, and, for
+    /// a channel of messages, its search and its pins.
     pub(super) fn channel_header(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let tokens = cx.tokens();
+        let channel = self.channel?;
         let (name, ty, online) = {
             let store = self.sync.store();
-            let channel = store.channel(self.channel?)?;
-            (
-                channel.name.clone(),
-                channel.ty,
-                store.channel_online(channel.id),
-            )
+            let held = store.channel(channel)?;
+            (held.name.clone(), held.ty, store.channel_online(channel))
         };
-        let glyph = match glyph_kind(ty) {
+        let kind = glyph_kind(ty);
+        let glyph = match kind {
             GlyphKind::Text => Icon::Hash,
             GlyphKind::Voice => Icon::SpeakerHigh,
             GlyphKind::Plugin => Icon::PuzzlePiece,
@@ -202,7 +204,7 @@ impl Home {
                                 .flex_none()
                                 .text_color(tokens.ink_faint),
                         )
-                        .child(div().min_w_0().truncate().child(name)),
+                        .child(div().min_w_0().truncate().child(name.clone())),
                 )
                 .children(online.map(|count| {
                     div()
@@ -215,6 +217,22 @@ impl Home {
                         .child(div().size(px(10.)).rounded_full().bg(tokens.online))
                         .child(tr::channel_online(count))
                 }))
+                // A call's or a plugin's channel holds no messages to pin.
+                .when(kind == GlyphKind::Text, |header| {
+                    header
+                        .child(div().flex_1())
+                        .child(crate::search::button(
+                            &self.sync,
+                            &self.io,
+                            &self.navigate,
+                            crate::search::Opened {
+                                channel,
+                                name: name.clone(),
+                                community: self.community,
+                            },
+                        ))
+                        .child(crate::pins::button(&self.pins, channel, &name))
+                })
                 .into_any_element(),
         )
     }

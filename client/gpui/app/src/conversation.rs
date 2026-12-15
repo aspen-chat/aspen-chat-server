@@ -172,6 +172,8 @@ pub struct Conversation {
     players: HashMap<MessageId, HashMap<String, Entity<BrowserView>>>,
     /// The pictures open over the conversation.
     gallery: Option<Entity<Gallery>>,
+    /// What heads a thread's replies, drawn above its first once the window reaches it.
+    head: Option<Head>,
     /// Whether the deployment's files may be read over plain HTTP (`Client::loopback_plain_text`).
     loopback: bool,
     /// The deployment's host, as a player that must name the page framing it is told.
@@ -184,6 +186,10 @@ pub struct Conversation {
     _arrivals: Subscription,
     _release: Subscription,
 }
+
+/// Draws what heads a thread's replies in its list: the starter, drawn by its channel's
+/// conversation ([`Conversation::starter_row`]).
+pub type Head = Rc<dyn Fn(&App) -> AnyElement>;
 
 impl Conversation {
     /// A channel's or a DM's messages, at the newest or, for a link to one, around `linked`.
@@ -237,6 +243,38 @@ impl Conversation {
         );
         conversation.load_latest(cx);
         conversation
+    }
+
+    /// The box beneath the messages, where a tag from a person's menu is written.
+    pub fn composer(&self) -> (ChannelId, &Entity<Composer>) {
+        (self.channel, &self.composer)
+    }
+
+    /// Heads the list with `head`, the first row of one scrolling list with the replies
+    /// (`ThreadPanel.tsx`).
+    pub fn set_head(&mut self, head: Head, cx: &mut Context<Self>) {
+        self.head = Some(head);
+        self.remeasure_head();
+        cx.notify();
+    }
+
+    /// Lays out the head again, whose height follows what its conversation shows of it.
+    pub fn remeasure_head(&self) {
+        if self.head.is_some() && !self.ids.is_empty() {
+            self.list.remeasure_items(0..1);
+        }
+    }
+
+    /// The head, while the window reaches the thread's beginning, or has not been read: a
+    /// thread is read from its newest, and the head stands above its oldest reply.
+    fn head_row(&self, cx: &App) -> Option<AnyElement> {
+        let head = self.head.as_ref()?;
+        let begins = self
+            .sync
+            .store()
+            .messages(self.channel)
+            .is_none_or(|window| !window.has_older);
+        begins.then(|| head(cx))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -342,6 +380,7 @@ impl Conversation {
             hosts,
             navigate,
             linked: None,
+            head: None,
             documents: RefCell::default(),
             revealed: HashSet::new(),
             on_click,
@@ -461,6 +500,8 @@ impl Conversation {
         for at in self.naming(topics) {
             self.list.remeasure_items(at..at + 1);
         }
+        // The head is drawn from records of every kind, and is one row.
+        self.remeasure_head();
         if regroup {
             self.regroup();
         }
@@ -1512,7 +1553,7 @@ impl Conversation {
             .store()
             .messages(self.channel)
             .and_then(|window| line_at(window, self.line_after));
-        match line {
+        let row = match line {
             Some(LineAt::Top) if at == 0 => v_flex()
                 .w_full()
                 .child(new_messages_line(cx))
@@ -1524,6 +1565,10 @@ impl Conversation {
                 .child(new_messages_line(cx))
                 .into_any_element(),
             _ => message,
+        };
+        match (at == 0).then(|| self.head_row(cx)).flatten() {
+            Some(head) => v_flex().w_full().child(head).child(row).into_any_element(),
+            None => row,
         }
     }
 
@@ -1756,11 +1801,30 @@ impl Conversation {
         let author = author_name(message, community, &store);
         let sent = i18n::date_time(self.io.local_time(message.timestamp.timestamp_millis()));
         let contents = if self.continuing.contains(&id) && !starter {
+            // A grouped message has no header to carry its mark, which stands in the room beside
+            // its column where a header's picture would be, by its first line.
+            let saved = store.is_saved(id).then(|| {
+                div()
+                    .absolute()
+                    .top(px(8.))
+                    .inset_s(px(0.), cx)
+                    .w(BESIDE_COLUMN)
+                    .flex()
+                    .flex_row_dir(cx)
+                    .justify_end()
+                    .pe(px(14.), cx)
+                    .child(message_actions::saved_mark(
+                        ElementId::Name(format!("saved-{}", id.0).into()),
+                        cx,
+                    ))
+            });
             div()
+                .relative()
                 .ps(BESIDE_COLUMN, cx)
                 .pe(ROW_END, cx)
                 .py_0p5()
                 .child(body)
+                .children(saved)
                 .into_any_element()
         } else {
             self.headed(message, community, &author, &sent, body, &store, cx)
@@ -2068,7 +2132,15 @@ impl Conversation {
                                             .text_xs()
                                             .text_color(theme.muted_foreground)
                                             .child(sent.to_owned()),
-                                    ),
+                                    )
+                                    .when(store.is_saved(message.id), |line| {
+                                        line.child(message_actions::saved_mark(
+                                            ElementId::Name(
+                                                format!("saved-{}", message.id.0).into(),
+                                            ),
+                                            cx,
+                                        ))
+                                    }),
                             )
                             .child(body),
                     ),
@@ -2337,7 +2409,15 @@ impl Render for Conversation {
                             });
                         }
                     }))
-                    .children(self.no_replies(cx))
+                    // With no reply to draw it above, the head stands alone over the note.
+                    .when(self.ids.is_empty(), |list| {
+                        list.child(
+                            v_flex()
+                                .w_full()
+                                .children(self.head_row(cx))
+                                .children(self.no_replies(cx)),
+                        )
+                    })
                     .child(messages)
                     .child(Scrollbar::vertical(&self.list))
                     .when(self.offers_jump(), |list| list.child(self.jump_pill(cx))),

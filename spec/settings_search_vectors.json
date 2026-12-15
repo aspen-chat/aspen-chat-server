@@ -1,0 +1,38 @@
+{
+  "description": "How the settings search folds text and finds entries, which the TypeScript client (features/settings-search/match.ts) and the GPUI client (aspen_client_core::settings_search) both follow. `fold` is text as compared: lower-cased by the locale's rules, compatibility-decomposed, its marks (General_Category M) taken off. `words` is a query split on white space, folded, empty words dropped. `search` lists the entries every word is found in, among label, hint, place, and tags: those found in the label alone first, then the rest, each in the index's order; `found` names them by id.",
+  "fold": [
+    { "text": "Configuración", "locale": "es", "folded": "configuracion" },
+    { "text": "ＡＢＣ", "locale": "en", "folded": "abc" },
+    { "text": "İ", "locale": "tr", "folded": "i" },
+    { "text": "CONSTANTINOPLE", "locale": "tr", "folded": "constantınople" },
+    { "text": "Ångström", "locale": "en", "folded": "angstrom" },
+    { "text": "ﬁle", "locale": "en", "folded": "file" },
+    { "text": "Ελληνικά", "locale": "el", "folded": "ελληνικα" },
+    { "text": "がぎ", "locale": "ja", "folded": "かき" },
+    { "text": "हिंदी", "locale": "hi", "folded": "हद" },
+    { "text": "设置", "locale": "zh", "folded": "设置" }
+  ],
+  "words": [
+    { "query": "  Two　words ", "locale": "en", "words": ["two", "words"] },
+    { "query": "   ", "locale": "en", "words": [] },
+    { "query": "Söund\tLEVEL", "locale": "de", "words": ["sound", "level"] }
+  ],
+  "search": {
+    "entries": [
+      { "id": "hint", "label": "Speaker", "hint": "Plays notification sounds", "place": ["Audio"] },
+      { "id": "label", "label": "Notification sounds", "place": ["Audio"] },
+      { "id": "tagged", "label": "Microphone", "place": ["Audio"], "tags": "mic, input" },
+      { "id": "nested", "label": "Delete community", "place": ["Overview", "Danger zone"] }
+    ],
+    "cases": [
+      { "query": "   ", "found": [] },
+      { "query": "notification sounds", "found": ["label", "hint"] },
+      { "query": "sounds plays", "found": ["hint"] },
+      { "query": "sounds camera", "found": [] },
+      { "query": "mic", "found": ["tagged"] },
+      { "query": "audio", "found": ["hint", "label", "tagged"] },
+      { "query": "zone delete", "found": ["nested"] },
+      { "query": "NOTIFICATIÓN", "found": ["label", "hint"] }
+    ]
+  }
+}

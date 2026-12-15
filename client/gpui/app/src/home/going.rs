@@ -7,6 +7,7 @@
 use super::{Home, landing};
 use crate::joining::invite::InviteScreen;
 use crate::navigate::aspen_link_page;
+use crate::personal::{Page, Personal};
 use crate::saved::LOOPBACK_PLAIN_TEXT;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
@@ -60,6 +61,9 @@ impl Home {
         self.reading = None;
         self.missing = None;
         self.invite = None;
+        if !matches!(destination, Destination::Activity | Destination::Saved) {
+            self.personal = None;
+        }
         match destination {
             Destination::Home => {
                 self.dms = false;
@@ -75,6 +79,8 @@ impl Home {
                 self.dms = true;
                 self.open(None, window, cx);
             }
+            Destination::Activity => self.show_personal(Page::Activity, window, cx),
+            Destination::Saved => self.show_personal(Page::Saved, window, cx),
             Destination::Community(_) | Destination::Channel { .. } => {
                 self.going = Some(destination);
                 self.arrive(window, cx);
@@ -83,6 +89,21 @@ impl Home {
             Destination::Registration(code) => self.open_registration(code, window, cx),
         }
         cx.notify();
+    }
+
+    /// Shows the activity feed or the saved messages in place of the channels and the
+    /// conversation, keeping what each page has read while the reader moves between the two.
+    fn show_personal(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.personal_page = page;
+        if let Some(personal) = &self.personal {
+            personal.update(cx, |personal, cx| personal.show(page, cx));
+            return;
+        }
+        let (sync, io, drafts) = (self.sync.clone(), self.io.clone(), self.drafts.clone());
+        let navigate = self.navigate.clone();
+        self.personal = Some(cx.new(|cx| Personal::new(sync, io, drafts, navigate, page, cx)));
+        self.close_thread(cx);
+        let _ = window;
     }
 
     /// Goes on to where a link leads once the store holds what it names, or says it is not
@@ -163,6 +184,8 @@ impl Home {
             }
             Destination::Home
             | Destination::Dms
+            | Destination::Activity
+            | Destination::Saved
             | Destination::Invite(_)
             | Destination::Registration(_) => self.going = None,
         }

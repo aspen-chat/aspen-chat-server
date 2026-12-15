@@ -1,0 +1,733 @@
+//! Drives the personal pages headlessly against a running deployment: the activity feed's tabs,
+//! marking read from it, its filters, saved messages and their mark, a channel's pins, a
+//! thread's starter heading its replies, message search, a person's menu, a dialog asking
+//! before it loses what was typed, and the settings search, checking what the deployment holds
+//! after each change and saving a PNG of each state:
+//! `cargo run -p aspen_gpui --example personal -- http://127.0.0.1:19740 <directory>`.
+//! Registers two accounts who share a community, so the deployment must allow registration
+//! without an invite. A development build only, since the address is plain HTTP at this machine.
+
+#[path = "support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "what the drivers share serves each driver's part of the app; this one's is not all"
+)]
+mod support;
+
+use aspen_client_api::ActivityView;
+use aspen_client_api::operations;
+use aspen_client_api::operations::{
+    ReadActivityQuery, ReadSavedMessagesQuery, ReplyInThreadAnswer,
+};
+use aspen_client_core::i18n::tr;
+use aspen_client_core::net::Client;
+use aspen_client_io::Io;
+use aspen_wire::{MessageId, UserId};
+use futures::executor::block_on;
+use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
+use gpui_kit::*;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use support::drive::{Screen, click, linger, press, save, sign_in, type_into};
+
+/// Where the screens are saved, and the screen of a wait that times out.
+static SCREENS: OnceLock<PathBuf> = OnceLock::new();
+
+/// Runs the app, real time passing, until `done` holds of a rendered frame. A wait that times out
+/// saves the screen as `failed.png` and names every labelled element, to show where it stopped.
+fn settle(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    mut done: impl FnMut(&mut Window) -> bool,
+) {
+    let started = Instant::now();
+    loop {
+        cx.run_until_parked();
+        let ready = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                done(window)
+            })
+            .unwrap();
+        if ready {
+            return;
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            save(cx, window, SCREENS.get().unwrap(), "failed");
+            let labels = cx
+                .update_window(window, |_, window, _| {
+                    window
+                        .elements()
+                        .iter()
+                        .filter_map(|element| element.label().map(str::to_owned))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap();
+            panic!("the screen never showed {what}; its labels are {labels:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Runs the app, real time passing, until the deployment holds what `holds` looks for.
+fn until_held<T>(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    mut read: impl FnMut() -> T,
+    holds: impl Fn(&T) -> bool,
+) -> T {
+    let started = Instant::now();
+    loop {
+        linger(cx, window, Duration::from_millis(100));
+        let value = read();
+        if holds(&value) {
+            return value;
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            save(cx, window, SCREENS.get().unwrap(), "failed");
+            panic!("the deployment never held {what}");
+        }
+    }
+}
+
+/// A request as JSON names its fields.
+fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+/// Whether `element` lies inside the element whose id is the name `id`.
+fn within(element: &ElementSnapshot, id: &str) -> bool {
+    element
+        .path()
+        .iter()
+        .any(|on| matches!(on, ElementId::Name(name) if name.as_ref() == id))
+}
+
+fn found(
+    window: &Window,
+    label: &str,
+    keep: impl Fn(&ElementSnapshot) -> bool,
+) -> Vec<ElementSnapshot> {
+    window
+        .find_all_by_label(label)
+        .into_iter()
+        .filter(|element| keep(element))
+        .collect()
+}
+
+/// Clicks the one element labelled `label` that `keep` keeps, where others share the label.
+fn click_where(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    label: &str,
+    keep: impl Fn(&ElementSnapshot) -> bool,
+) {
+    cx.update_window(window, |_, window, cx| {
+        let mut found = found(window, label, keep);
+        assert_eq!(found.len(), 1, "{} elements labelled {label}", found.len());
+        click(window, &found.pop().unwrap(), cx);
+    })
+    .unwrap();
+}
+
+fn shows(window: &Window, label: &str) -> bool {
+    !window.find_all_by_label(label).is_empty()
+}
+
+/// What a tab's count of entries must be.
+type Entries = fn(usize) -> bool;
+
+/// How many entries of the page offer to go to what they show.
+fn goes(window: &Window) -> usize {
+    window.find_all_by_label(&tr::pins::jump()).len()
+}
+
+/// How many messages `client` has saved, as the deployment holds them.
+fn saves(client: &Client) -> usize {
+    block_on(client.call(operations::read_saved_messages(
+        &ReadSavedMessagesQuery::default(),
+    )))
+    .expect("reading the saved messages")
+    .data
+    .len()
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let origin = args.next().expect("the deployment's origin");
+    let directory = PathBuf::from(args.next().expect("the directory to save screens in"));
+    std::fs::create_dir_all(&directory).unwrap();
+    SCREENS.set(directory.clone()).unwrap();
+    let io = Io::new().unwrap();
+    let (me, pal) = (
+        support::register(&io, &origin),
+        support::register(&io, &origin),
+    );
+    let seeded = support::seed_community(&io, &origin, &me, &pal);
+    let mine = support::signed_in(&io, &origin, &me);
+    let theirs = support::signed_in(&io, &origin, &pal);
+    let my_id: UserId = mine.session().expect("signed in").user_id;
+    // The reader has read the seeded conversation; what follows is news to them.
+    block_on(mine.call(operations::put_read_state(
+        &seeded.channel,
+        &request(json!({ "lastRead": seeded.newest })),
+    )))
+    .expect("reading general");
+    // A thread the reader starts, which they follow, and their friend answers.
+    let reply = |client: &Client, content: &str| match block_on(client.call(
+        operations::reply_in_thread(&seeded.newest, &request(json!({ "content": content }))),
+    ))
+    .expect("replying in the thread")
+    {
+        ReplyInThreadAnswer::Status201(message) => message,
+        ReplyInThreadAnswer::Status202(_) => panic!("the reply was held"),
+    };
+    let started = reply(&mine, "Starting a thread about the release");
+    let thread = started.channel_id;
+    reply(&theirs, "A reply in the thread, from the other side");
+    let mention: MessageId = support::post(
+        &io,
+        &origin,
+        &pal,
+        &seeded.channel,
+        &format!("Hey <@{}>, the release notes need your eyes", my_id.0),
+    );
+    for saved in [seeded.newest, mention] {
+        block_on(mine.call(operations::save_message(&saved))).expect("saving");
+    }
+    for pinned in [seeded.newest, mention] {
+        block_on(mine.call(operations::pin_message(&pinned))).expect("pinning");
+    }
+
+    let mut cx = support::drive::app();
+    let window = sign_in(&mut cx, &io, &origin, &me);
+    settle(&mut cx, window, "general", |window| {
+        shows(window, &tr::message_placeholder("general"))
+    });
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+
+    activity(&mut cx, window, &mine, &seeded, mention, thread, &directory);
+    saved(&mut cx, window, &mine, &directory);
+    pins(&mut cx, window, &mine, &seeded, &directory);
+    thread_head(&mut cx, window, &seeded, &directory);
+    search(&mut cx, window, mention, &directory);
+    person_menu(&mut cx, window, &pal, &directory);
+    unsaved(&mut cx, window, &directory);
+    settings_search(&mut cx, window, &directory);
+    community_settings_search(&mut cx, window, &directory);
+}
+
+/// The activity feed: each tab, Mark all read, and the filters.
+fn activity(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    mine: &Client,
+    seeded: &support::Seeded,
+    mention: MessageId,
+    thread: aspen_wire::ChannelId,
+    directory: &Path,
+) {
+    click_where(cx, window, &tr::activity::open(), |element| {
+        within(element, "rail")
+    });
+    // The channel's entry, with its count, and the thread's.
+    settle(cx, window, "the Unread tab's entries", |window| {
+        shows(window, &tr::activity::mark_all_read())
+            && shows(window, &tr::activity::unread_count(1))
+            && goes(window) == 2
+    });
+    save(cx, window, directory, "activity-unread");
+
+    // Mentions holds the mention; Threads the thread's entry; All a page of what the other
+    // said, the thread's replies folded into one entry; DMs nothing.
+    let tabs: [(String, &str, Entries); 4] = [
+        (tr::activity::tab_mentions(), "activity-mentions", |goes| {
+            goes == 1
+        }),
+        (tr::activity::tab_threads(), "activity-threads", |goes| {
+            goes == 1
+        }),
+        (tr::activity::tab_dms(), "activity-dms", |goes| goes == 0),
+        (tr::activity::tab_all(), "activity-all", |goes| goes > 2),
+    ];
+    for (tab, file, entries) in tabs {
+        click_where(cx, window, &tab, |_| true);
+        settle(cx, window, &tab, |window| {
+            !shows(window, &tr::activity::mark_all_read())
+                && entries(goes(window))
+                && (goes(window) > 0 || shows(window, &tr::activity::none_dms()))
+        });
+        save(cx, window, directory, file);
+    }
+
+    // On All, the filters leave the community out: nothing of it shows, and the DMs have
+    // nothing.
+    let community_name = block_on(mine.call(operations::get_channel(&seeded.channel)))
+        .ok()
+        .and_then(|channel| channel.community)
+        .and_then(|community| {
+            block_on(mine.call(operations::get_community(&community, &Default::default()))).ok()
+        })
+        .map(|community| community.data.name)
+        .expect("the community's name");
+    click_where(cx, window, &community_name, |element| {
+        within(element, "activity-filters")
+    });
+    settle(cx, window, "the feed with the community hidden", |window| {
+        shows(window, &tr::activity::none())
+    });
+    save(cx, window, directory, "activity-filtered");
+    click_where(cx, window, &community_name, |element| {
+        within(element, "activity-filters")
+    });
+    settle(cx, window, "the feed with the community shown", |window| {
+        goes(window) > 2
+    });
+
+    // Mark all read, from the Unread tab, moves the channel's and the thread's positions.
+    click_where(cx, window, &tr::activity::tab_unread(), |_| true);
+    settle(cx, window, "Mark all read", |window| {
+        shows(window, &tr::activity::mark_all_read())
+    });
+    click_where(cx, window, &tr::activity::mark_all_read(), |_| true);
+    until_held(
+        cx,
+        window,
+        "general read to the mention",
+        || {
+            block_on(mine.call(operations::get_read_state(&seeded.channel)))
+                .expect("reading general's position")
+                .last_read
+        },
+        |read| *read >= mention,
+    );
+    until_held(
+        cx,
+        window,
+        "the thread read",
+        || {
+            block_on(mine.call(operations::read_activity(&ReadActivityQuery {
+                filter_view: Some(ActivityView::Threads),
+                filter_unread: Some(true),
+                ..Default::default()
+            })))
+            .expect("reading the unread replies")
+            .data
+            .iter()
+            .any(|reply| reply.channel_id == thread)
+        },
+        |unread| !unread,
+    );
+    settle(cx, window, "nothing unread", |window| {
+        shows(window, &tr::activity::none_unread())
+    });
+    save(cx, window, directory, "activity-read");
+}
+
+/// Saved messages: both saves listed, and one removed.
+fn saved(cx: &mut HeadlessAppContext, window: AnyWindowHandle, mine: &Client, directory: &Path) {
+    click_where(cx, window, &tr::saved::open(), |element| {
+        within(element, "personal-rail")
+    });
+    settle(cx, window, "two saved messages", |window| {
+        window.find_all_by_label(&tr::saved::remove()).len() == 2
+    });
+    save(cx, window, directory, "saved");
+    cx.update_window(window, |_, window, cx| {
+        let first = window.find_all_by_label(&tr::saved::remove()).remove(0);
+        click(window, &first, cx);
+    })
+    .unwrap();
+    until_held(cx, window, "one save", || saves(mine), |count| *count == 1);
+    settle(cx, window, "one saved message", |window| {
+        window.find_all_by_label(&tr::saved::remove()).len() == 1
+    });
+    save(cx, window, directory, "saved-removed");
+}
+
+/// How many messages of `channel` are pinned, as the deployment holds them.
+fn pinned(client: &Client, channel: &aspen_wire::ChannelId) -> usize {
+    block_on(client.call(operations::list_channel_pins(channel)))
+        .expect("reading the pins")
+        .data
+        .len()
+}
+
+/// The remaining save leads to its channel, where it carries the saved mark; the channel's pins
+/// list both pins, one is unpinned from the list, and going to the other closes it.
+fn pins(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    mine: &Client,
+    seeded: &support::Seeded,
+    directory: &Path,
+) {
+    click_where(cx, window, &tr::pins::jump(), |_| true);
+    settle(cx, window, "general with its saved mark", |window| {
+        shows(window, &tr::message_placeholder("general"))
+            && window.find_all_by_label(&tr::saved::marker()).len() == 1
+    });
+    save(cx, window, directory, "saved-mark");
+
+    click_where(cx, window, &tr::pins::show(), |_| true);
+    let in_list = |element: &ElementSnapshot| within(element, "pins-list");
+    settle(cx, window, "two pins", |window| {
+        found(window, &tr::pins::unpin(), in_list).len() == 2
+            && found(window, &tr::pins::jump(), in_list).len() == 2
+    });
+    save(cx, window, directory, "pins");
+    cx.update_window(window, |_, window, cx| {
+        let first = found(window, &tr::pins::unpin(), in_list).remove(0);
+        click(window, &first, cx);
+    })
+    .unwrap();
+    until_held(
+        cx,
+        window,
+        "one pin",
+        || pinned(mine, &seeded.channel),
+        |count| *count == 1,
+    );
+    settle(cx, window, "one pin", |window| {
+        found(window, &tr::pins::unpin(), in_list).len() == 1
+    });
+    save(cx, window, directory, "pins-unpinned");
+    click_where(cx, window, &tr::pins::jump(), in_list);
+    settle(cx, window, "the pins closed", |window| {
+        found(window, &tr::pins::jump(), in_list).is_empty()
+    });
+}
+
+/// The thread's panel heads its replies with its starter, in the same scrolling list.
+fn thread_head(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    seeded: &support::Seeded,
+    directory: &Path,
+) {
+    let starter = format!("author-name-{}", seeded.newest.0);
+    cx.update_window(window, |_, window, cx| {
+        let summary = window
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element
+                    .label()
+                    .is_some_and(|label| label.starts_with(&tr::threads::replies(2)))
+            })
+            .expect("the thread's summary");
+        click(window, &summary, cx);
+    })
+    .unwrap();
+    settle(
+        cx,
+        window,
+        "the starter heading the thread's replies",
+        |window| {
+            window.elements().iter().any(|element| {
+                within(element, &starter)
+                    && within(element, "thread-panel")
+                    && within(element, "messages")
+            })
+        },
+    );
+    save(cx, window, directory, "thread-head");
+}
+
+/// How many results the search shows.
+fn results(window: &Window) -> usize {
+    window
+        .elements()
+        .iter()
+        .filter(|element| {
+            element
+                .label()
+                .is_some_and(|label| label.starts_with(&format!("{}: ", tr::search::jump())))
+        })
+        .count()
+}
+
+/// Search, from general's header: by words, and by whom they tag, going to what it found.
+fn search(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    mention: MessageId,
+    directory: &Path,
+) {
+    click_where(cx, window, &tr::search::open(), |_| true);
+    settle(cx, window, "the search", |window| {
+        shows(window, &tr::search::text())
+    });
+    type_into(cx, window, &tr::search::text(), "release");
+    press(cx, window, "enter");
+    settle(cx, window, "what mentions the release", |window| {
+        results(window) >= 2
+    });
+    save(cx, window, directory, "search");
+    // Words and Tagging me together: only the mention.
+    click_where(cx, window, &tr::search::tagging_me(), |_| true);
+    click_where(cx, window, &tr::search::submit(), |_| true);
+    settle(cx, window, "the one mention", |window| results(window) == 1);
+    save(cx, window, directory, "search-tagging-me");
+    cx.update_window(window, |_, window, cx| {
+        let result = window
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element
+                    .label()
+                    .is_some_and(|label| label.starts_with(&format!("{}: ", tr::search::jump())))
+            })
+            .expect("the result");
+        click(window, &result, cx);
+    })
+    .unwrap();
+    let flashed = format!("message-message-id-{}", mention.0);
+    settle(cx, window, "the search closed on the mention", |window| {
+        results(window) == 0
+            && window
+                .elements()
+                .iter()
+                .any(|element| within(element, &flashed))
+    });
+    save(cx, window, directory, "search-went");
+}
+
+/// Right-clicks `pal`'s name on their newest message shown, and waits for their menu.
+fn open_person_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pal: &str) {
+    let name = tr::profile::show(pal);
+    settle(cx, window, "their name in the messages", |window| {
+        !found(window, &name, |element| within(element, "messages")).is_empty()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let at = found(window, &name, |element| within(element, "messages"))
+            .last()
+            .expect("their name")
+            .bounds()
+            .center();
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Right, cx);
+        window.pointer_up(at, MouseButton::Right, cx);
+    })
+    .unwrap();
+    settle(cx, window, "their menu", |window| {
+        shows(window, &tr::user_menu::copy_username())
+    });
+}
+
+/// A person's menu, opened on their name in a message: what it offers someone else, Copy
+/// username, and Mention, which writes their tag in the channel's box.
+fn person_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pal: &str, directory: &Path) {
+    open_person_menu(cx, window, pal);
+    for offered in [
+        tr::user_menu::profile(),
+        tr::profile::message(),
+        tr::user_menu::mention(),
+        tr::blocking::block(),
+        tr::reports::report_profile(),
+    ] {
+        cx.update_window(window, |_, window, _| {
+            assert!(shows(window, &offered), "their menu offers no {offered}");
+        })
+        .unwrap();
+    }
+    save(cx, window, directory, "person-menu");
+    click_where(cx, window, &tr::user_menu::copy_username(), |_| true);
+    let copied = cx
+        .update(|cx| cx.read_from_clipboard())
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    assert!(copied.contains(pal), "Copy username copied {copied:?}");
+
+    open_person_menu(cx, window, pal);
+    click_where(cx, window, &tr::user_menu::mention(), |_| true);
+    let written = Screen {
+        label: tr::message_placeholder("general"),
+    }
+    .value(cx, window);
+    assert!(
+        written.ends_with(&format!("@{pal} ")),
+        "Mention wrote {written:?}"
+    );
+    save(cx, window, directory, "person-mention");
+}
+
+/// A dialog that saves asks before closing on what was typed and not saved: Escape asks, Cancel
+/// keeps the dialog and what was typed, and Discard closes both. Nothing typed closes at once.
+fn unsaved(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
+    let open_editor = |cx: &mut HeadlessAppContext| {
+        click_where(cx, window, &tr::profile::edit(), |_| true);
+        settle(cx, window, "the profile editor", |window| {
+            shows(window, &tr::profile::display_name())
+        });
+    };
+    let closed = |window: &mut Window| !shows(window, &tr::profile::display_name());
+    open_editor(cx);
+    press(cx, window, "escape");
+    settle(cx, window, "the untouched editor closed", closed);
+
+    open_editor(cx);
+    type_into(cx, window, &tr::profile::display_name(), "Not saved");
+    press(cx, window, "escape");
+    settle(cx, window, "the question", |window| {
+        shows(window, &tr::unsaved::discard())
+    });
+    save(cx, window, directory, "unsaved-asks");
+    click_where(cx, window, &tr::cancel(), |_| true);
+    settle(cx, window, "the editor kept", |window| {
+        !shows(window, &tr::unsaved::discard())
+    });
+    linger(cx, window, Duration::from_millis(500));
+    cx.update_window(window, |_, window, _| {
+        let typed = window
+            .find_by_label(&tr::profile::display_name())
+            .value()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(typed.ends_with("Not saved"), "the editor holds {typed:?}");
+    })
+    .unwrap();
+    press(cx, window, "escape");
+    settle(cx, window, "the question again", |window| {
+        shows(window, &tr::unsaved::discard())
+    });
+    click_where(cx, window, &tr::unsaved::discard(), |_| true);
+    settle(cx, window, "the editor discarded", |window| {
+        closed(window) && !shows(window, &tr::unsaved::discard())
+    });
+    save(cx, window, directory, "unsaved-discarded");
+}
+
+/// Whether the element labelled `label` lies within what the scroller with the id `scroller`
+/// shows.
+fn scrolled_into_view(window: &mut Window, scroller: &str, label: &str) -> bool {
+    let shown = named(window, scroller).map(|element| element.bounds());
+    let at = window
+        .try_find_by_label(label)
+        .map(|element| element.bounds());
+    shown
+        .zip(at)
+        .is_some_and(|(shown, at)| shown.contains(&at.center()))
+}
+
+/// The element whose id is the name `id`, if it is drawn.
+fn named(window: &mut Window, id: &str) -> Option<ElementSnapshot> {
+    window.elements().into_iter().find(
+        |element| matches!(element.path().last(), Some(ElementId::Name(name)) if name.as_ref() == id),
+    )
+}
+
+/// The settings search: a query nothing matches says so, and picking what one finds empties the
+/// field and scrolls the setting, below the fold, into the sections' view.
+fn settings_search(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
+    click_where(cx, window, &tr::settings::title(), |_| true);
+    settle(cx, window, "settings", |window| {
+        shows(window, &tr::sign_out())
+    });
+    let announce = tr::settings::announce_messages();
+    let below = cx
+        .update_window(window, |_, window, _| {
+            !scrolled_into_view(window, "settings", &announce)
+        })
+        .unwrap();
+    assert!(
+        below,
+        "the setting looked for is in view before the search scrolls to it"
+    );
+
+    type_into(cx, window, &tr::setting_search::label(), "zzqx");
+    settle(cx, window, "that nothing matched", |window| {
+        shows(window, &tr::setting_search::none())
+    });
+    save(cx, window, directory, "settings-search-none");
+    for _ in 0.."zzqx".len() {
+        press(cx, window, "backspace");
+    }
+    let going = "setting-go-user.accessibility.announce";
+    type_into(cx, window, &tr::setting_search::label(), "read out");
+    settle(cx, window, "the setting found", |window| {
+        named(window, going).is_some()
+    });
+    save(cx, window, directory, "settings-search-found");
+    cx.update_window(window, |_, window, cx| {
+        let row = named(window, going).expect("the setting found");
+        click(window, &row, cx);
+    })
+    .unwrap();
+    settle(cx, window, "the setting scrolled into view", |window| {
+        scrolled_into_view(window, "settings", &announce)
+    });
+    cx.update_window(window, |_, window, _| {
+        let typed = window
+            .find_by_label(&tr::setting_search::label())
+            .value()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(typed.is_empty(), "the field still holds {typed:?}");
+    })
+    .unwrap();
+    save(cx, window, directory, "settings-search-revealed");
+    press(cx, window, "escape");
+    settle(cx, window, "settings closed", |window| {
+        !shows(window, &tr::sign_out())
+    });
+}
+
+/// Community settings' search, as the community's owner: what an owner cannot do (leave) is
+/// listed and cannot be picked, and picking Delete scrolls its confirmation into the panel's view.
+fn community_settings_search(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &Path,
+) {
+    click_where(cx, window, &tr::community_settings::open(), |element| {
+        element.role() == Some(Role::Button)
+    });
+    settle(cx, window, "community settings", |window| {
+        shows(window, &tr::setting_search::label())
+    });
+    type_into(cx, window, &tr::setting_search::label(), "leave");
+    let leaving = "setting-go-community.leave";
+    settle(cx, window, "leaving found", |window| {
+        named(window, leaving).is_some()
+    });
+    cx.update_window(window, |_, window, _| {
+        let row = named(window, leaving).expect("leaving found");
+        assert_eq!(row.disabled(), Some(true), "the owner may pick leaving");
+    })
+    .unwrap();
+    save(cx, window, directory, "community-search-unavailable");
+    for _ in "leave".chars() {
+        press(cx, window, "backspace");
+    }
+    let confirm = tr::community_settings::delete_confirm_label();
+    let below = cx
+        .update_window(window, |_, window, _| {
+            !scrolled_into_view(window, "community-settings-panel", &confirm)
+        })
+        .unwrap();
+    assert!(below, "deleting is in view before the search scrolls to it");
+    type_into(cx, window, &tr::setting_search::label(), "delete");
+    let deleting = "setting-go-community.delete";
+    settle(cx, window, "deleting found", |window| {
+        named(window, deleting).is_some()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let row = named(window, deleting).expect("deleting found");
+        click(window, &row, cx);
+    })
+    .unwrap();
+    settle(cx, window, "deleting scrolled into view", |window| {
+        scrolled_into_view(window, "community-settings-panel", &confirm)
+    });
+    save(cx, window, directory, "community-search-revealed");
+    press(cx, window, "escape");
+    settle(cx, window, "community settings closed", |window| {
+        !shows(window, &tr::setting_search::label())
+    });
+}

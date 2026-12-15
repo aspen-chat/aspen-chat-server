@@ -3,11 +3,13 @@
 //! `cargo run -p aspen_gpui --example a11y -- http://127.0.0.1:19620 <directory>`.
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
 //! (signing in, creating an account, resetting a password where the deployment sends mail, a
-//! sign-in code, the conversation, a message's menu, a dialog, Settings, Sign-in and security),
-//! audits each by the rules in `support/atspi_audit.py`, and saves its tree and a picture of it.
-//! The tree is checked to be the same in every palette, scheme, and contrast, so the rules hold
-//! in each; the colours are held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero,
-//! listing them, on any violation.
+//! sign-in code, the conversation, a message's menu, a dialog, Settings and its search, Sign-in
+//! and security, a channel's pins, message search, a person's menu, the activity feed, saved
+//! messages, and the question a dialog asks before losing what was typed), audits each by the
+//! rules in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked
+//! to be the same in every palette, scheme, and contrast, so the rules hold in each; the colours
+//! are held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any
+//! violation.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
 //! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
 //! `gi.repository.Atspi`.
@@ -26,7 +28,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::net::MemoryStorage;
 use aspen_client_io::{Io, Profile};
 use aspen_gpui::theme::{Choices, Contrast, ContrastChoice, Look, Palette, SchemeChoice};
-use gpui_kit::test::TestQueryExt;
+use gpui_kit::test::{TestEventExt, TestQueryExt};
 use gpui_kit::*;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -104,6 +106,16 @@ fn main() {
     let name = support::register(&io, &origin);
     let other = support::register(&io, &origin);
     let seeded = support::seed_community(&io, &origin, &name, &other);
+    // Something pinned and saved, so their lists show a message rather than their empty notes.
+    let reader = support::signed_in(&io, &origin, &name);
+    futures::executor::block_on(
+        reader.call(aspen_client_api::operations::pin_message(&seeded.newest)),
+    )
+    .expect("pinning");
+    futures::executor::block_on(
+        reader.call(aspen_client_api::operations::save_message(&seeded.newest)),
+    )
+    .expect("saving");
 
     let mut auditor = atspi::Auditor::start();
     let mut cx = support::drive::app();
@@ -277,6 +289,20 @@ fn main() {
     });
     linger(&mut cx, window, Duration::from_secs(1));
     audit(&mut cx, &mut auditor, "settings", json!({}));
+    // What the settings search finds, emptied again for the sections that follow.
+    let query = "volume";
+    type_into(&mut cx, window, &tr::setting_search::label(), query);
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::setting_search::label())
+            .and_then(|field| field.value().map(str::to_owned))
+            .is_some_and(|typed| typed == query)
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "settings-search", json!({}));
+    for _ in query.chars() {
+        press(&mut cx, window, "backspace");
+    }
     reveal(&mut cx, window, &tr::security::open());
     click_label(&mut cx, window, &tr::security::open());
     settle(&mut cx, window, |window| {
@@ -312,6 +338,92 @@ fn main() {
         "arrival",
         &[tr::notifications::announced(&other, arriving)],
     );
+
+    click_label(&mut cx, window, &tr::pins::show());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::pins::unpin()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "pins", json!({}));
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
+
+    click_label(&mut cx, window, &tr::search::open());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::search::text()).is_some()
+    });
+    type_into(&mut cx, window, &tr::search::text(), "release");
+    press(&mut cx, window, "enter");
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::search::results()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "search", json!({}));
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
+
+    // The other member's menu, opened on their name in the conversation.
+    settle(&mut cx, window, |window| {
+        !window
+            .find_all_by_label(&tr::profile::show(&other))
+            .is_empty()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let at = window
+            .find_all_by_label(&tr::profile::show(&other))
+            .last()
+            .expect("their name")
+            .bounds()
+            .center();
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Right, cx);
+        window.pointer_up(at, MouseButton::Right, cx);
+    })
+    .unwrap();
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::user_menu::copy_username())
+            .is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "person-menu", json!({}));
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
+
+    click_label(&mut cx, window, &tr::activity::open());
+    // The Unread tab, read: whatever it holds, or the note that it holds nothing.
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::activity::none_unread())
+            .is_some()
+            || window
+                .try_find_by_label(&tr::activity::mark_all_read())
+                .is_some()
+    });
+    linger(&mut cx, window, Duration::from_secs(1));
+    audit(&mut cx, &mut auditor, "activity", json!({}));
+    click_label(&mut cx, window, &tr::saved::open());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::saved::remove()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_secs(1));
+    audit(&mut cx, &mut auditor, "saved", json!({}));
+
+    // A dialog that saves, asking before it closes on what was typed.
+    click_label(&mut cx, window, &tr::profile::edit());
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::profile::display_name())
+            .is_some()
+    });
+    type_into(&mut cx, window, &tr::profile::display_name(), "Not saved");
+    press(&mut cx, window, "escape");
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::unsaved::discard()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "unsaved-question", json!({}));
+    click_label(&mut cx, window, &tr::unsaved::discard());
 
     let violations = unexplained(auditor.finish());
     if !violations.is_empty() {

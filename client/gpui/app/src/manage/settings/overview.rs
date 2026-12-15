@@ -7,6 +7,8 @@ use crate::failure::failure_text;
 use crate::manage::picker::MemberPicker;
 use crate::manage::{failed, hint, labelled};
 use crate::named_menu::NamedDropdownMenu as _;
+use crate::settings_search::index::CommunityContext;
+use crate::settings_search::{Setting, anchor};
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
@@ -14,7 +16,6 @@ use aspen_client_core::net::Error;
 use aspen_client_core::sync::Sync;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::request::CommunityUpdateRequest;
-use aspen_wire::permissions::Permissions;
 use aspen_wire::{ChannelId, CommunityId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -38,6 +39,8 @@ pub struct Overview {
     sync: Sync,
     community: CommunityId,
     name: Entity<InputState>,
+    /// The name the field was filled with as the tab opened.
+    name_was: String,
     renaming: Work,
     joining: Work,
     picker: Entity<MemberPicker>,
@@ -65,7 +68,7 @@ impl Overview {
             .map(|community| community.name.clone())
             .unwrap_or_default();
         let name = cx.new(|cx| InputState::new(window, cx));
-        name.update(cx, |name, cx| name.set_value(was, window, cx));
+        name.update(cx, |name, cx| name.set_value(was.clone(), window, cx));
         let typed_name = cx.new(|cx| InputState::new(window, cx));
         let events = vec![
             cx.subscribe_in(
@@ -108,6 +111,7 @@ impl Overview {
             sync,
             community,
             name,
+            name_was: was,
             renaming: Work::default(),
             joining: Work::default(),
             picker,
@@ -156,6 +160,13 @@ impl Overview {
             .community(self.community)
             .map(|community| community.name.clone())
             .unwrap_or_default()
+    }
+
+    /// Whether the reader typed a name and has not saved it: one that is neither the name now
+    /// nor the one the field was filled with, which a rename by someone else leaves behind.
+    pub fn unsaved(&self, cx: &App) -> bool {
+        let typed = self.typed(cx);
+        typed != self.held_name() && typed != self.name_was
     }
 
     fn typed(&self, cx: &App) -> String {
@@ -265,7 +276,7 @@ impl Overview {
         let channel_choice = if texts.is_empty() {
             hint(tr::community_settings::no_text_channels(), cx).into_any_element()
         } else {
-            v_flex()
+            let choice = v_flex()
                 .gap_1()
                 .child(labelled(
                     tr::community_settings::default_channel_label().into(),
@@ -305,13 +316,14 @@ impl Overview {
                             },
                         ),
                 ))
-                .child(hint(tr::community_settings::default_channel_hint(), cx))
-                .into_any_element()
+                .child(hint(tr::community_settings::default_channel_hint(), cx));
+            anchor(Setting::CommunityDefaultChannel, choice, cx)
         };
         Some(
             section(tr::community_settings::joining_heading(), cx)
                 .child(channel_choice)
-                .child(
+                .child(anchor(
+                    Setting::CommunitySuppressJoinMessages,
                     v_flex()
                         .gap_1()
                         .child(
@@ -333,7 +345,8 @@ impl Overview {
                             tr::community_settings::suppress_join_messages_hint(),
                             cx,
                         )),
-                )
+                    cx,
+                ))
                 .children(failed("joining-failed", self.joining.error.clone(), cx)),
         )
     }
@@ -358,13 +371,9 @@ fn section(heading: String, cx: &App) -> Div {
 
 impl Render for Overview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (access, member, owner_name, community_name) = {
+        let (context, owner_name, community_name) = {
             let store = self.sync.store();
-            let access = store.access(self.community);
-            let member = store
-                .my_user_id()
-                .and_then(|me| store.member_roles(self.community, me))
-                .is_some();
+            let context = CommunityContext::of(&store, self.community);
             let community = store.community(self.community);
             let owner_name = community
                 .and_then(|community| community.owner)
@@ -375,18 +384,20 @@ impl Render for Overview {
                         .or_else(|| store.user(owner).map(|user| shown_name(user).to_owned()))
                         .unwrap_or_default()
                 });
-            (access, member, owner_name, self.held_name())
+            (context, owner_name, self.held_name())
         };
-        let manage = access
-            .as_ref()
-            .is_some_and(|access| access.has(Permissions::MANAGE_COMMUNITY));
-        let moderator = access.as_ref().is_some_and(|access| access.moderator);
-        let owner = access.as_ref().is_some_and(|access| access.owner);
+        let CommunityContext {
+            manage,
+            moderator,
+            member,
+            owner,
+            tabs: _,
+        } = context;
         let danger = cx.theme().danger;
         let typed = self.typed(cx);
         let rename_ready = !self.renaming.pending && !typed.is_empty() && typed != community_name;
         let rename = (manage || moderator).then(|| {
-            section(tr::community_settings::name_label(), cx)
+            let section = section(tr::community_settings::name_label(), cx)
                 .child(Input::new(&self.name).aria_label(tr::community_settings::name_label()))
                 .children(failed("rename-failed", self.renaming.error.clone(), cx))
                 .child(
@@ -403,9 +414,13 @@ impl Render for Overview {
                                 cx.listener(|overview, _, window, cx| overview.rename(window, cx)),
                             ),
                     ),
-                )
+                );
+            anchor(Setting::CommunityName, section, cx)
         });
-        let joining = manage.then(|| self.joining(cx)).flatten();
+        let joining = manage
+            .then(|| self.joining(cx))
+            .flatten()
+            .map(|joining| anchor(Setting::CommunityJoining, joining, cx));
         let heir_name = self.heir.and_then(|heir| {
             self.sync
                 .store()
@@ -422,7 +437,7 @@ impl Render for Overview {
             ))
             .when(owner, |section| {
                 section
-                    .child(self.picker.clone())
+                    .child(anchor(Setting::CommunityTransfer, self.picker.clone(), cx))
                     .children(heir_name.filter(|_| self.confirming_transfer).map(|heir| {
                         div()
                             .text_sm()
@@ -454,9 +469,10 @@ impl Render for Overview {
                         ),
                     )
             });
+        let ownership = anchor(Setting::CommunityOwnership, ownership, cx);
         let typed_name = self.typed_name.read(cx).value().trim().to_owned();
         let delete = (owner || moderator).then(|| {
-            v_flex()
+            let section = v_flex()
                 .gap_2()
                 .p_3()
                 .rounded_md()
@@ -490,10 +506,11 @@ impl Render for Overview {
                                 cx.listener(|overview, _, window, cx| overview.delete(window, cx)),
                             ),
                     ),
-                )
+                );
+            anchor(Setting::CommunityDelete, section, cx)
         });
         let leave = (!owner && member).then(|| {
-            v_flex()
+            let section = v_flex()
                 .gap_2()
                 .children(self.confirming_leave.then(|| {
                     div()
@@ -517,7 +534,8 @@ impl Render for Overview {
                                 cx.listener(|overview, _, window, cx| overview.leave(window, cx)),
                             ),
                     ),
-                )
+                );
+            anchor(Setting::CommunityLeave, section, cx)
         });
         let note = (moderator && !member).then(|| {
             div()

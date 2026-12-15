@@ -1,0 +1,128 @@
+{
+  "description": "How several deployments' pages of messages are put in one list, newest first, which message search and the activity feed both do and both clients do alike: the TypeScript client's `mergeResults` and `positionTime` (src/features/search/merge.ts, rounds.ts) and the GPUI client's (aspen_client_core::search) both pass. `merge` lists each deployment's messages so far (`key`, newest first, `exhausted` once it has nothing older to give, and `readTo`, the moment in milliseconds it has read back to when that is further than its oldest message); the merged list is newest first by timestamp, then by id, and holds back what is older than where any deployment with more to give has read to, so a later page never lands above what is shown. A deployment with more to give that has read nothing holds back everything. `positionTime` is the moment, in milliseconds, a position in history (a UUIDv7) names.",
+  "merge": [
+    {
+      "name": "two deployments newest first",
+      "sources": [
+        {
+          "key": "",
+          "exhausted": true,
+          "messages": [
+            { "id": "01900000-0000-7000-8000-000000000005", "timestamp": "2027-01-15T08:05:00Z" },
+            { "id": "01900000-0000-7000-8000-000000000001", "timestamp": "2027-01-15T08:01:00Z" }
+          ]
+        },
+        {
+          "key": "far.example",
+          "exhausted": true,
+          "messages": [
+            { "id": "01900000-0000-7000-8000-000000000003", "timestamp": "2027-01-15T08:03:00Z" }
+          ]
+        }
+      ],
+      "expected": [
+        { "key": "", "id": "01900000-0000-7000-8000-000000000005" },
+        { "key": "far.example", "id": "01900000-0000-7000-8000-000000000003" },
+        { "key": "", "id": "01900000-0000-7000-8000-000000000001" }
+      ]
+    },
+    {
+      "name": "one moment ordered by id",
+      "sources": [
+        {
+          "key": "",
+          "exhausted": true,
+          "messages": [
+            { "id": "01900000-0000-7000-8000-00000000000a", "timestamp": "2027-01-15T08:00:00Z" }
+          ]
+        },
+        {
+          "key": "far.example",
+          "exhausted": true,
+          "messages": [
+            { "id": "01900000-0000-7000-8000-00000000000b", "timestamp": "2027-01-15T08:00:00Z" }
+          ]
+        }
+      ],
+      "expected": [
+        { "key": "far.example", "id": "01900000-0000-7000-8000-00000000000b" },
+        { "key": "", "id": "01900000-0000-7000-8000-00000000000a" }
+      ]
+    },
+    {
+      "name": "nothing older than the oldest of a deployment with more to give",
+      "sources": [
+        {
+          "key": "",
+          "exhausted": false,
+          "messages": [
+            { "id": "01900000-0000-7000-8000-000000000005", "timestamp": "2027-01-15T08:05:00Z" },
+            { "id": "01900000-0000-7000-8000-000000000004", "timestamp": "2027-01-15T08:04:00Z" }
+          ]
+        },
+        {
+          "key": "far.example",
+          "exhausted": true,
+          "messages": [
+            { "id": "01900000-0000-7000-8000-000000000006", "timestamp": "2027-01-15T08:06:00Z" },
+            { "id": "01900000-0000-7000-8000-000000000002", "timestamp": "2027-01-15T08:02:00Z" }
+          ]
+        }
+      ],
+      "expected": [
+        { "key": "far.example", "id": "01900000-0000-7000-8000-000000000006" },
+        { "key": "", "id": "01900000-0000-7000-8000-000000000005" },
+        { "key": "", "id": "01900000-0000-7000-8000-000000000004" }
+      ]
+    },
+    {
+      "name": "as far back as a deployment has read past its oldest message",
+      "sources": [
+        {
+          "key": "",
+          "exhausted": false,
+          "readTo": 1800000000000,
+          "messages": [
+            { "id": "01900000-0000-7000-8000-000000000005", "timestamp": "2027-01-15T08:05:00Z" }
+          ]
+        },
+        {
+          "key": "far.example",
+          "exhausted": true,
+          "messages": [
+            { "id": "01900000-0000-7000-8000-000000000002", "timestamp": "2027-01-15T08:02:00Z" },
+            { "id": "01900000-0000-7000-8000-000000000001", "timestamp": "2026-01-01T00:00:00Z" }
+          ]
+        }
+      ],
+      "expected": [
+        { "key": "", "id": "01900000-0000-7000-8000-000000000005" },
+        { "key": "far.example", "id": "01900000-0000-7000-8000-000000000002" }
+      ]
+    },
+    {
+      "name": "everything held back by a deployment with more to give that has read nothing",
+      "sources": [
+        { "key": "", "exhausted": false, "messages": [] },
+        {
+          "key": "far.example",
+          "exhausted": true,
+          "messages": [
+            { "id": "01900000-0000-7000-8000-000000000002", "timestamp": "2027-01-15T08:02:00Z" }
+          ]
+        }
+      ],
+      "expected": []
+    },
+    {
+      "name": "a deployment that has nothing more shows all it has",
+      "sources": [{ "key": "", "exhausted": true, "messages": [] }],
+      "expected": []
+    }
+  ],
+  "positionTime": [
+    { "position": "01900000-0000-7000-8000-000000000000", "ms": 1717986918400 },
+    { "position": "0195ec7c-a3f0-7000-8000-000000000000", "ms": 1743429346288 },
+    { "position": "00000000-0000-0000-0000-000000000000", "ms": 0 }
+  ]
+}

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import vectors from "../../../../../../spec/settings_search_vectors.json";
 import en from "@/i18n/locales/en.json";
 import type { Messages } from "@/i18n/messages";
 import { foldForSearch, queryWords, searchSettings } from "./match";
-import { settingIndex } from "./settingEntries";
+import { settingIndex, type SettingEntry } from "./settingEntries";
 
 const m = en as Messages;
 
@@ -76,5 +77,42 @@ describe("searchSettings", () => {
     const found = searchSettings(entries, "delete", { allowed: false }, m, "en");
     expect(found.map((f) => [f.entry.id, f.availability])).toEqual([["gated", "denied"]]);
     expect(ids("delete", true)).toEqual(["gated"]);
+  });
+});
+
+// What the GPUI client's search (`aspen_client_core::settings_search`) holds to as well.
+describe("the settings search's vectors", () => {
+  it("folds as they say", () => {
+    for (const { text, locale, folded } of vectors.fold) {
+      expect(foldForSearch(text, locale), text).toBe(folded);
+    }
+  });
+
+  it("splits queries as they say", () => {
+    for (const { query, locale, words } of vectors.words) {
+      expect(queryWords(query, locale), query).toEqual(words);
+    }
+  });
+
+  it("finds as they say", () => {
+    const entries = settingIndex<null>()(
+      vectors.search.entries.map((entry): SettingEntry<null, never> => {
+        const hint = "hint" in entry ? entry.hint : undefined;
+        const tags = "tags" in entry ? entry.tags : undefined;
+        return {
+          id: entry.id,
+          label: () => entry.label,
+          ...(hint === undefined ? {} : { hint: () => hint }),
+          place: () => entry.place,
+          ...(tags === undefined ? {} : { tags: () => tags }),
+        };
+      }),
+    );
+    for (const { query, found } of vectors.search.cases) {
+      expect(
+        searchSettings(entries, query, null, m, "en").map((f) => f.entry.id),
+        query,
+      ).toEqual(found);
+    }
   });
 });

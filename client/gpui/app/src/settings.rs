@@ -12,6 +12,7 @@ use crate::icons::Icon;
 use crate::manage::hint;
 use crate::message_text::{self, MessageText};
 use crate::named_menu::NamedDropdownMenu as _;
+use crate::settings_search::{Setting, anchor};
 use crate::spoken;
 use crate::theme::{self, ActiveTokens as _, Choices, ContrastChoice, Look, Palette, SchemeChoice};
 use aspen_client_core::i18n::{self, ACCENTED, AUTOMATIC, MIRRORED, tr};
@@ -49,11 +50,20 @@ pub fn open(
 ) {
     #[cfg(calls)]
     let audio = AudioSettings::new(sync, calls, cx);
-    let settings = cx.new(|_| Settings {
-        sync: sync.clone(),
-        io: io.clone(),
-        #[cfg(calls)]
-        audio,
+    crate::settings_search::Reveal::install(cx);
+    let settings = cx.new(|cx| {
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr::setting_search::placeholder()));
+        let searching = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
+        Settings {
+            sync: sync.clone(),
+            io: io.clone(),
+            #[cfg(calls)]
+            audio,
+            search,
+            scroll: ScrollHandle::new(),
+            _searching: searching,
+        }
     });
     window.open_dialog(cx, move |dialog, _, _| {
         dialog
@@ -78,6 +88,11 @@ pub struct Settings {
     io: Io,
     #[cfg(calls)]
     audio: AudioSettings,
+    /// The settings search's field (`settings_search`).
+    search: Entity<InputState>,
+    /// The sections' scroller, which a setting the search picked is scrolled to the middle of.
+    scroll: ScrollHandle,
+    _searching: Subscription,
 }
 
 /// What Audio and video draws from: the account's calls, which list the devices as Settings
@@ -122,15 +137,18 @@ fn section(id: &'static str, heading: String, cx: &App) -> Stateful<Div> {
         )
 }
 
-/// Choices offered as radio buttons under a label, which names their group.
+/// Choices offered as radio buttons under a label, which names their group, anchored as
+/// `setting` for the settings search.
 fn radio_choices(
     id: &'static str,
+    setting: Setting,
     label: String,
     options: Vec<String>,
     selected: Option<usize>,
     on_choose: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> Div {
-    v_flex()
+    cx: &App,
+) -> AnyElement {
+    let choices = v_flex()
         .gap_1()
         .child(
             div()
@@ -154,19 +172,21 @@ fn radio_choices(
                         .selected_index(selected)
                         .on_click(move |at, window, cx| on_choose(*at, window, cx)),
                 ),
-        )
+        );
+    anchor(setting, choices, cx)
 }
 
-/// A checkbox with a hint beneath it.
+/// A checkbox with a hint beneath it, anchored as `setting` for the settings search.
 fn toggle(
     id: &'static str,
+    setting: Setting,
     label: String,
     detail: String,
     checked: bool,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> Div {
-    v_flex()
+) -> AnyElement {
+    let toggle = v_flex()
         .gap_1()
         .child(
             Checkbox::new(id)
@@ -174,7 +194,8 @@ fn toggle(
                 .checked(checked)
                 .on_click(move |checked, window, cx| on_change(*checked, window, cx)),
         )
-        .child(hint(detail, cx).pl(px(24.)))
+        .child(hint(detail, cx).pl(px(24.)));
+    anchor(setting, toggle, cx)
 }
 
 fn palette_name(palette: Palette) -> String {
@@ -281,6 +302,14 @@ impl Settings {
         cx.spawn(async move |_, _| client.logout().await).detach();
     }
 
+    /// Takes the reader to `setting`, which the search picked: empties the field, which brings
+    /// the sections back, and reveals it among them.
+    fn go(&mut self, setting: Setting, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        crate::settings_search::Reveal::go(setting, self.scroll.clone(), window, cx);
+    }
+
     fn account(&self, cx: &mut Context<Self>) -> AnyElement {
         let me = self.sync.store().me().cloned();
         let (sync, io) = (self.sync.clone(), self.io.clone());
@@ -340,11 +369,31 @@ impl Settings {
             output,
         } = &self.audio;
         section("settings-audio", tr::settings::audio(), cx)
-            .child(device_select(Kind::Microphone, &self.sync, calls, cx))
-            .child(volume(tr::voice::input_volume(), input, cx))
-            .child(device_select(Kind::Speaker, &self.sync, calls, cx))
-            .child(volume(tr::voice::output_volume(), output, cx))
-            .child(device_select(Kind::Camera, &self.sync, calls, cx))
+            .child(anchor(
+                Setting::UserAudioMicrophone,
+                device_select(Kind::Microphone, &self.sync, calls, cx),
+                cx,
+            ))
+            .child(anchor(
+                Setting::UserAudioInputVolume,
+                volume(tr::voice::input_volume(), input, cx),
+                cx,
+            ))
+            .child(anchor(
+                Setting::UserAudioSpeaker,
+                device_select(Kind::Speaker, &self.sync, calls, cx),
+                cx,
+            ))
+            .child(anchor(
+                Setting::UserAudioOutputVolume,
+                volume(tr::voice::output_volume(), output, cx),
+                cx,
+            ))
+            .child(anchor(
+                Setting::UserAudioCamera,
+                device_select(Kind::Camera, &self.sync, calls, cx),
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -360,6 +409,7 @@ impl Settings {
         section("settings-notifications", tr::notifications::settings(), cx)
             .child(toggle(
                 "settings-desktop-notifications",
+                Setting::UserNotificationsSystem,
                 tr::notifications::desktop(),
                 tr::notifications::desktop_hint(),
                 desktop,
@@ -372,6 +422,7 @@ impl Settings {
             ))
             .child(toggle(
                 "settings-notification-sounds",
+                Setting::UserNotificationsSounds,
                 tr::notifications::sounds(),
                 tr::notifications::sounds_hint(),
                 sounds,
@@ -506,7 +557,8 @@ impl Settings {
             tr::settings::message_spacing_wider(),
         ];
         section("settings-appearance", tr::settings::appearance(), cx)
-            .child(
+            .child(anchor(
+                Setting::UserAppearancePalette,
                 v_flex()
                     .gap_1()
                     .child(
@@ -516,9 +568,11 @@ impl Settings {
                             .child(tr::palette_label()),
                     )
                     .child(h_flex().child(palettes)),
-            )
+                cx,
+            ))
             .child(radio_choices(
                 "settings-scheme",
+                Setting::UserAppearanceTheme,
                 tr::theme_mode_label(),
                 vec![
                     tr::theme_modes::system(),
@@ -531,9 +585,11 @@ impl Settings {
                         settings.choose_look(|chosen| chosen.scheme = SCHEMES[at], window, cx)
                     });
                 },
+                cx,
             ))
             .child(radio_choices(
                 "settings-contrast",
+                Setting::UserAppearanceContrast,
                 tr::contrast_label(),
                 vec![
                     tr::contrast_modes::system(),
@@ -548,10 +604,12 @@ impl Settings {
                         settings.choose_look(|chosen| chosen.contrast = CONTRASTS[at], window, cx)
                     });
                 },
+                cx,
             ))
             .child(hint(tr::contrast_hint(), cx))
             .child(radio_choices(
                 "settings-text-size",
+                Setting::UserAppearanceMessageTextSize,
                 tr::settings::message_text_size(),
                 MESSAGE_TEXT_SIZES
                     .iter()
@@ -568,6 +626,7 @@ impl Settings {
                         )
                     });
                 },
+                cx,
             ))
             .child(
                 text.scaled(
@@ -579,6 +638,7 @@ impl Settings {
             .child(hint(tr::settings::message_text_size_hint(), cx))
             .child(radio_choices(
                 "settings-spacing",
+                Setting::UserAppearanceMessageSpacing,
                 tr::settings::message_spacing(),
                 spacing_names.to_vec(),
                 MESSAGE_SPACINGS.iter().position(|step| *step == spacing),
@@ -587,6 +647,7 @@ impl Settings {
                         settings.set_account(&MESSAGE_SPACING, &MESSAGE_SPACINGS[at], window, cx)
                     });
                 },
+                cx,
             ))
             .child(
                 text.scaled(
@@ -600,6 +661,7 @@ impl Settings {
             .child(hint(tr::settings::message_spacing_hint(), cx))
             .child(toggle(
                 "settings-name-colors",
+                Setting::UserAppearanceNameColors,
                 tr::settings::name_colors(),
                 tr::settings::name_colors_hint(),
                 name_colors,
@@ -616,7 +678,7 @@ impl Settings {
     fn account_toggle(
         &self,
         id: &'static str,
-        heading: String,
+        setting: Setting,
         preference: &'static AccountPreference<bool>,
         label: String,
         detail: String,
@@ -624,20 +686,19 @@ impl Settings {
     ) -> AnyElement {
         let on = self.sync.preferences().account(preference);
         let view = cx.entity().downgrade();
-        section(id, heading, cx)
-            .child(toggle(
-                id,
-                label,
-                detail,
-                on,
-                move |checked, window, cx| {
-                    let _ = view.update(cx, |settings: &mut Settings, cx| {
-                        settings.set_account(preference, &checked, window, cx)
-                    });
-                },
-                cx,
-            ))
-            .into_any_element()
+        toggle(
+            id,
+            setting,
+            label,
+            detail,
+            on,
+            move |checked, window, cx| {
+                let _ = view.update(cx, |settings: &mut Settings, cx| {
+                    settings.set_account(preference, &checked, window, cx)
+                });
+            },
+            cx,
+        )
     }
 
     /// What helps with assistive technology: whether messages arriving in the conversation on
@@ -648,6 +709,7 @@ impl Settings {
         section("settings-accessibility", tr::settings::accessibility(), cx)
             .child(toggle(
                 "settings-announce-messages",
+                Setting::UserAccessibilityAnnounce,
                 tr::settings::announce_messages(),
                 tr::settings::announce_messages_hint(),
                 on,
@@ -686,6 +748,25 @@ impl Settings {
 
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let query = self.search.read(cx).value().to_string();
+        let found = (!query.trim().is_empty()).then(|| {
+            let context = crate::settings_search::index::UserContext { calls: cfg!(calls) };
+            let found = crate::settings_search::find(
+                crate::settings_search::index::USER_SETTINGS,
+                &query,
+                &context,
+            );
+            let view = cx.entity().downgrade();
+            crate::settings_search::results(
+                found,
+                move |setting, _, window, cx| {
+                    let _ = view.update(cx, |settings: &mut Settings, cx| {
+                        settings.go(setting, window, cx)
+                    });
+                },
+                cx,
+            )
+        });
         let account = self.account(cx);
         #[cfg(calls)]
         let audio = Some(self.audio(cx));
@@ -694,21 +775,24 @@ impl Render for Settings {
         let notifications = self.notifications(cx);
         let language = self.language(cx);
         let appearance = self.appearance(cx);
-        let messages = self.account_toggle(
-            "settings-emoticons",
-            tr::settings::messages(),
-            &EMOTICON_EMOJI,
-            tr::settings::emoticon_emoji(),
-            tr::settings::emoticon_emoji_hint(),
-            cx,
-        );
-        let privacy = self.account_toggle(
-            "settings-typing-notices",
-            tr::settings::privacy(),
-            &TYPING_NOTICES,
-            tr::settings::typing_notices(),
-            tr::settings::typing_notices_hint(),
-            cx,
+        let messages =
+            section("settings-emoticons", tr::settings::messages(), cx).child(self.account_toggle(
+                "settings-emoticons",
+                Setting::UserMessagesEmoticons,
+                &EMOTICON_EMOJI,
+                tr::settings::emoticon_emoji(),
+                tr::settings::emoticon_emoji_hint(),
+                cx,
+            ));
+        let privacy = section("settings-typing-notices", tr::settings::privacy(), cx).child(
+            self.account_toggle(
+                "settings-typing-notices",
+                Setting::UserPrivacyTyping,
+                &TYPING_NOTICES,
+                tr::settings::typing_notices(),
+                tr::settings::typing_notices_hint(),
+                cx,
+            ),
         );
         let accessibility = self.accessibility(cx);
         let blocked = self.blocked(cx);
@@ -718,6 +802,7 @@ impl Render for Settings {
         let room = (window.viewport_size().height - px(260.)).max(px(240.));
         v_flex()
             .gap_3()
+            .child(crate::settings_search::field(&self.search))
             .child(
                 v_flex()
                     .id("settings")
@@ -725,15 +810,20 @@ impl Render for Settings {
                     .gap_3()
                     .max_h(room)
                     .overflow_y_scroll()
-                    .child(account)
-                    .children(audio)
-                    .child(notifications)
-                    .child(language)
-                    .child(appearance)
-                    .child(messages)
-                    .child(accessibility)
-                    .child(privacy)
-                    .child(blocked)
+                    .track_scroll(&self.scroll)
+                    .map(|sections| match found {
+                        Some(found) => sections.child(found),
+                        None => sections
+                            .child(anchor(Setting::UserAccount, account, cx))
+                            .children(audio.map(|audio| anchor(Setting::UserAudio, audio, cx)))
+                            .child(anchor(Setting::UserNotifications, notifications, cx))
+                            .child(anchor(Setting::UserLanguage, language, cx))
+                            .child(anchor(Setting::UserAppearance, appearance, cx))
+                            .child(messages)
+                            .child(accessibility)
+                            .child(privacy)
+                            .child(anchor(Setting::UserBlocked, blocked, cx)),
+                    })
                     .test_support(),
             )
             .child(

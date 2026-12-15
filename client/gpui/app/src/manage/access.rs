@@ -22,7 +22,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -239,6 +239,14 @@ pub struct AccessView {
     checking: bool,
     picker: Entity<MemberPicker>,
     checked: Option<UserId>,
+}
+
+/// A preset or roles chosen and not applied, or Advanced's settings changed and not saved
+/// (`AccessDialog.tsx`'s two `useUnsavedChanges`).
+impl crate::unsaved::Unsaved for AccessView {
+    fn unsaved(&self, _: &App) -> bool {
+        !selects(self.preset, &self.chosen, &self.followed) || self.draft.is_some()
+    }
 }
 
 impl ChoosesPreset for AccessView {
@@ -784,7 +792,8 @@ pub fn open_access(
         }
     };
     let view = cx.new(|cx| AccessView::new(sync.clone(), target, community, window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    let guarded = view.clone();
+    crate::unsaved::open(&guarded, window, cx, move |dialog, _, _| {
         dialog.title(title.clone()).w(px(640.)).child(view.clone())
     });
 }

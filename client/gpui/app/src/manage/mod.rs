@@ -97,6 +97,12 @@ pub struct NameForm {
     _events: Subscription,
 }
 
+impl crate::unsaved::Unsaved for NameForm {
+    fn unsaved(&self, cx: &App) -> bool {
+        self.name(cx) != self.was
+    }
+}
+
 impl NameForm {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -295,7 +301,10 @@ pub fn open_name_form(
     let sync = sync.clone();
     let busy: SharedString = aspen_client_core::i18n::tr::community_settings::saving().into();
     let form = cx.new(|cx| NameForm::new(sync, label, button, busy, was, send, window, cx));
-    open(title, form, window, cx);
+    let guarded = form.clone();
+    crate::unsaved::open(&guarded, window, cx, move |dialog, _, _| {
+        dialog.title(title.clone()).child(form.clone())
+    });
 }
 
 /// Opens a dialog that asks before `work`, which its button, labelled `button`, does; `busy`

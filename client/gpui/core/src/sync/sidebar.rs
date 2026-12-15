@@ -303,7 +303,11 @@ impl Sync {
         self.mark_many_read(positions).await
     }
 
-    async fn mark_many_read(&self, positions: Vec<ReadPosition>) -> Result<(), Error> {
+    /// Marks channels, DMs, and threads read up to each position, as marking everything read
+    /// at once does (`AspenSync.markManyRead`): the store moves at once, and the positions that
+    /// moved are reported together, as many to a request as the deployment takes
+    /// (`readPositionsPerRequest`).
+    pub async fn mark_many_read(&self, positions: Vec<ReadPosition>) -> Result<(), Error> {
         let moved: Vec<ReadPosition> = self.write(|store| {
             store.batch(|store| {
                 for position in &positions {
@@ -312,9 +316,7 @@ impl Sync {
                 positions
                     .into_iter()
                     .filter(|position| {
-                        let before = store.read_state(position.channel).map(|s| s.last_read);
-                        store.set_last_read(position.channel, position.last_read);
-                        before.is_some_and(|before| before < position.last_read)
+                        super::reads::read_in_store(store, position.channel, position.last_read)
                     })
                     .collect()
             })

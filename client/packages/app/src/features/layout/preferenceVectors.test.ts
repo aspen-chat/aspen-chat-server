@@ -2,7 +2,14 @@ import * as protocol from "@aspen/protocol";
 import type { PreferenceDefinition, PreferenceStorage } from "@aspen/protocol";
 import { describe, expect, it } from "vitest";
 import vectors from "../../../../../../spec/preference_vectors.json";
+import * as activity from "@/features/activity/filter";
 import * as panes from "./paneSizes";
+
+/** Where the definitions are: the protocol's, and the activity feed's own. */
+const definitions = { ...protocol, ...activity } as unknown as Record<
+  string,
+  PreferenceDefinition<unknown>
+>;
 
 describe("the preferences both clients keep", () => {
   it("keeps device preferences under the prefix", async () => {
@@ -31,7 +38,7 @@ describe("the preferences both clients keep", () => {
   });
 
   it.each(vectors.preferences)("defines $name as $key", ({ name, key, scope, fallback }) => {
-    const definition = (protocol as unknown as Record<string, PreferenceDefinition<unknown>>)[name];
+    const definition = definitions[name];
     expect(definition).toBeDefined();
     expect({
       key: definition?.key,

@@ -30,9 +30,7 @@ use aspen_wire::message_enum::Attachment;
 use aspen_wire::permissions::Permissions;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::{
-    ActiveTheme, Icon as Glyph, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Icon as Glyph, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -752,7 +750,8 @@ impl Composer {
                 cx,
             )
         });
-        window.open_dialog(cx, move |dialog, _, _| {
+        let guarded = form.clone();
+        crate::unsaved::open(&guarded, window, cx, move |dialog, _, _| {
             dialog.title(heading.clone()).child(form.clone())
         });
     }

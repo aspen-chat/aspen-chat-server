@@ -906,6 +906,8 @@ mod tests {
             })
         }
         let defined = [
+            ("ACTIVITY_TAB", device(&crate::activity::ACTIVITY_TAB)),
+            ("ACTIVITY_HIDDEN", device(&crate::activity::ACTIVITY_HIDDEN)),
             ("RAIL_ORDER", account(&RAIL_ORDER)),
             ("RAIL_FOLDERS", account(&RAIL_FOLDERS)),
             ("EMOTICON_EMOJI", account(&EMOTICON_EMOJI)),

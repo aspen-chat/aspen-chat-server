@@ -34,7 +34,8 @@ pub fn open(sync: &Sync, io: &Io, window: &mut Window, cx: &mut App) {
     };
     let editor =
         cx.new(|cx| EditProfile::new(sync.clone(), io.clone(), ProfileForm::of(&me), window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    let form = editor.clone();
+    crate::unsaved::open(&form, window, cx, move |dialog, _, _| {
         dialog
             .w(px(440.))
             .title(tr::profile::heading())
@@ -65,6 +66,15 @@ pub struct EditProfile {
     saving: bool,
     error: Option<String>,
     _events: Vec<Subscription>,
+}
+
+impl crate::unsaved::Unsaved for EditProfile {
+    fn unsaved(&self, cx: &App) -> bool {
+        self.sync
+            .store()
+            .me()
+            .is_some_and(|me| !patch_is_empty(&self.form(cx).patch(me)))
+    }
 }
 
 impl EditProfile {

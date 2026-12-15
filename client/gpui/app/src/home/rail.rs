@@ -364,7 +364,8 @@ impl Home {
         let rename = cx.new(|cx| RenameFolder::new(home, folder, window, cx));
         // Enter in the name confirms the dialog, which saves through `on_ok`: the dialog holds
         // the only handle to the view, so it is gone once the dialog closes.
-        window.open_dialog(cx, move |dialog, _, _| {
+        let form = rename.clone();
+        crate::unsaved::open(&form, window, cx, move |dialog, _, _| {
             let saving = rename.clone();
             dialog
                 .title(tr::folders::rename_heading())
@@ -537,7 +538,10 @@ impl Home {
         if !cx.has_active_drag() {
             self.rail.drop_at = None;
         }
-        let current = self.community.filter(|_| !self.dms).map(key_of);
+        let current = self
+            .community
+            .filter(|_| !self.dms && self.personal.is_none())
+            .map(key_of);
         let stop = self
             .rail
             .rows
@@ -570,6 +574,7 @@ impl Home {
             .bg(tokens.surface_rail)
             .border_e(px(1.), cx)
             .border_color(tokens.line)
+            .child(self.personal_entry(window, cx))
             .child(self.dms_entry(window, cx))
             .child(
                 div()
@@ -999,6 +1004,12 @@ struct RenameFolder {
     folder: RailFolder,
     input: Entity<InputState>,
     _events: Subscription,
+}
+
+impl crate::unsaved::Unsaved for RenameFolder {
+    fn unsaved(&self, cx: &App) -> bool {
+        self.name(cx) != self.folder.name
+    }
 }
 
 impl RenameFolder {

@@ -23,6 +23,7 @@ mod live;
 mod manage;
 mod moderation;
 mod on_demand;
+mod personal;
 mod preferences;
 mod profile;
 mod reads;
@@ -40,6 +41,7 @@ pub use live::{
     WATCH_ACK_TIMEOUT_MS,
 };
 pub use manage::OverrideTarget;
+pub use personal::{GiveUp, MessageSearch, SearchPage};
 pub use reads::{
     ACCESS_RELOAD_SPREAD, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS, MESSAGE_PAGE_SIZE, READ_REPORT,
     Reply, Sent, Watched,

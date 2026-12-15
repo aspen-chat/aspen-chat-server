@@ -52,7 +52,7 @@ pub enum PollMade {
 
 /// What a read of listed messages (saved messages) brings with each, so it renders as in a
 /// channel.
-const LISTED_INCLUDES: [MessageInclude; 7] = [
+pub(super) const LISTED_INCLUDES: [MessageInclude; 7] = [
     MessageInclude::Authors,
     MessageInclude::Memberships,
     MessageInclude::Attachments,
@@ -323,7 +323,7 @@ impl Sync {
     }
 
     /// Stores a list of messages read at `since` and what came with them.
-    fn ingest_listed(&self, messages: &[Message], mut included: Included, since: i64) {
+    pub(super) fn ingest_listed(&self, messages: &[Message], mut included: Included, since: i64) {
         let ids: Vec<MessageId> = messages.iter().map(|message| message.id).collect();
         let reactions = included.reactions.take().unwrap_or_default();
         included

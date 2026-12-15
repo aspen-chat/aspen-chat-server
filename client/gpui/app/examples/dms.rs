@@ -543,8 +543,15 @@ fn reactions(
     // Everyone who reacted, by emoji; the owner may take another's reaction away.
     hover_on(cx, window, &tr::you_reacted_with("🚀"));
     click_label(cx, window, &tr::more_message_actions());
-    settle(cx, window, |window| shows(window, &tr::view_reactions()));
-    click_label(cx, window, &tr::view_reactions());
+    // The menu's item, not the button the message's row shows beside it.
+    let item = |element: &ElementSnapshot| element.role() == Some(Role::MenuItem);
+    settle(cx, window, |window| {
+        window
+            .find_all_by_label(&tr::view_reactions())
+            .iter()
+            .any(item)
+    });
+    click_where(cx, window, &tr::view_reactions(), item);
     let remove = tr::remove_reactor(&pal.name);
     settle(cx, window, |window| shows(window, &remove));
     save(cx, window, directory, "reactors");

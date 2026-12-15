@@ -5,14 +5,15 @@
 //! or, while they are blocked, that they are silenced. Those are this install's preferences,
 //! which the TypeScript client reads too, and the call applies them at once
 //! ([`Calls::preferences_changed`]). With Manage calls in the call's community, Server mute or
-//! unmute, which the community keeps past the call, and Remove from call. Everyone's menu, the
-//! user's own too, offers their profile.
+//! unmute, which the community keeps past the call, and Remove from call. After a rule, the
+//! person's own menu (`person_menu`), on everyone's, the user's own too.
 
 use super::live::Calls;
 use crate::failure::say_failure;
 use crate::icons::Icon;
 use crate::named_menu::NamedContextMenu as _;
-use crate::profile_card::{self, Place};
+use crate::person_menu;
+use crate::profile_card::Place;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{
@@ -65,7 +66,33 @@ pub fn with_participant_menu(
         .into_any_element()
 }
 
+/// The call's own items, then, parted by a rule, the person's (`person_menu`).
 fn menu(
+    popup: PopupMenu,
+    sync: &Sync,
+    calls: &Entity<Calls>,
+    participant: &Participant,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let popup = call_items(popup, sync, calls, participant, window, cx);
+    let popup = if participant.me {
+        popup
+    } else {
+        popup.separator()
+    };
+    person_menu::items(
+        popup,
+        sync,
+        participant.user,
+        participant.place,
+        true,
+        window,
+        cx,
+    )
+}
+
+fn call_items(
     popup: PopupMenu,
     sync: &Sync,
     calls: &Entity<Calls>,
@@ -83,7 +110,6 @@ fn menu(
         sharing,
         muted,
     } = *participant;
-    let profile = sync.clone();
     let popup = popup
         .accessibility_label(tr::voice::participant_actions(name))
         .when(!me, |popup| {
@@ -103,14 +129,7 @@ fn menu(
                     cx,
                 )
             }))
-        })
-        .item(
-            PopupMenuItem::new(tr::user_menu::profile())
-                .icon(Icon::User)
-                .on_click(move |_, window, cx| {
-                    profile_card::open(&profile, user, place, window, cx)
-                }),
-        );
+        });
     if me {
         return popup;
     }

@@ -135,6 +135,9 @@ the other's files or both run the same vectors.
   | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                            | `packages/app/src/features/messages/callLength.test.ts`                                               |
   | `spec/user_code_vectors.json`                   | `core/src/device_link.rs`                           | `packages/app/src/features/auth/userCode.test.ts`                                                     |
   | `spec/device_name_vectors.json`                 | `core/src/device_link.rs`                           | `packages/app/src/features/auth/deviceName.test.ts`                                                   |
+  | `spec/activity_vectors.json`                    | `core/src/activity.rs`                              | `packages/app/src/features/activity/activityVectors.test.ts`                                          |
+  | `spec/search_vectors.json`                      | `core/src/search.rs`                                | `packages/app/src/features/search/searchVectors.test.ts`                                              |
+  | `spec/settings_search_vectors.json`             | `core/src/settings_search.rs`                       | `packages/app/src/features/settings-search/match.test.ts`                                             |
 
 ## Text
 
@@ -507,16 +510,18 @@ state.
   to the deployment's `dm_recipients`. Older DMs are read a page at a time from a button at the
   list's foot. A DM's message box closes with a note where its other person is blocked (with Unblock
   beside it) or is the system account.
-- **Threads** open in a panel beside the conversation (`app::threads`), 384 pixels wide: the starter
-  drawn by the parent conversation, then the thread's own conversation and message box. A thread not
-  yet started shows the box alone, and its first reply starts it (`reply_in_thread`); the panel
-  turns into the thread's as that reply's thread is announced. The box is `Composer`, told which
-  message it starts a thread of, so drafts, held messages, and failures are kept per place
-  (`thread-of:{message}` until the thread exists), and files go with a reply as with any message;
-  the first reply's box offers no time to send it at, since a scheduled message cannot start a
-  thread. A reply may be sent to the parent channel too, and a reply already sent echoed from its
-  menu; an echo is drawn from its reply, so the reply's edits show in it. The bell follows and
-  unfollows the thread.
+- **Threads** open in a panel beside the conversation (`app::threads`), 384 pixels wide: the
+  thread's own conversation and message box, its starter, drawn by the parent conversation, heading
+  the replies as the first row of the same scrolling list once the window reaches the thread's
+  beginning (`Conversation::set_head`), alone over the note when there are none, and laid out again
+  as the parent conversation changes what it shows of it. A thread not yet started shows the starter
+  over the box, and its first reply starts it (`reply_in_thread`); the panel turns into the thread's
+  as that reply's thread is announced. The box is `Composer`, told which message it starts a thread
+  of, so drafts, held messages, and failures are kept per place (`thread-of:{message}` until the
+  thread exists), and files go with a reply as with any message; the first reply's box offers no
+  time to send it at, since a scheduled message cannot start a thread. A reply may be sent to the
+  parent channel too, and a reply already sent echoed from its menu; an echo is drawn from its
+  reply, so the reply's edits show in it. The bell follows and unfollows the thread.
 - **Reactions.** A message's chips add and take back the reader's reaction; a right click on one,
   "+N", or "View reactions" opens everyone who reacted, a page at a time, where a holder of Manage
   messages takes another's reaction away. The menu offers the quick reactions first
@@ -527,6 +532,62 @@ state.
   said in a toast once the dialog has gone, where the TypeScript client says it in the picker.
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
+
+## Activity and saved messages
+
+The rail's first entry, above the DMs', opens the reader's personal pages (`app/src/personal/`,
+`Destination::Activity` and `Destination::Saved`): the activity feed and their saved messages, shown
+in place of the channels and the conversation until something else opens. The sidebar becomes the
+page's rail, its heading, the links between the two pages, the feed's filters on the activity page,
+and the user bar at its foot; the page scrolls only downwards, in a column of at most 48rem. Both
+list messages out of their channels through `app/src/listed.rs`, whose row shows the author, the
+time, where it was said (`aspen_client_core::place`), a way to it, the row's own actions, and the
+message drawn as its channel draws it, its text, poll, files, and link cards (`Bodies`, which keeps
+what the reader revealed and the gallery they opened). Right-clicking a row offers the same by name,
+with copying its text and its link. A message by someone the reader blocked is not quoted, and one
+the deployment says is gone or not theirs leaves its list.
+
+The feed's tab (`ACTIVITY_TAB`) and what it leaves out (`ACTIVITY_HIDDEN`) are device preferences,
+and what to ask the deployment for because of them, the Unread tab's entries, and a thread's replies
+folded into one entry are decided in `aspen_client_core::activity`, which
+`spec/activity_vectors.json` holds to the TypeScript client's answers. The feed is read with
+`Sync::read_activity`, a page at a time, until a page carries no cursor; a message that arrives live
+joins its top when `RecordStore::in_activity` and the filter hold it (the home passes the sync's
+arrivals on). Unread lists the channels and DMs the store holds unread and the followed threads the
+`threads` view gives with `filter[unread]`, each with its five latest unread messages or replies
+read through `load_latest`; Mark read moves one position and Mark all read reports every shown
+position through `Sync::mark_many_read`, as many to a request as the deployment takes, then reads
+the feed afresh. A thread's entry carries its own message box, kept by its thread so what is written
+survives the entry moving up. Saved messages are read a page of `SAVED_PAGE` at a time as far as the
+saves shown, each removable from its row; saving and pinning are also in every message's actions,
+the bookmark filled while saved, and a saved message carries a quiet filled bookmark named Saved
+after its header's time, or, grouped under another's header, in the room beside its column where a
+header's picture would be. The channel and DM headers' pin control (`app/src/pins.rs`) opens the
+channel's pins, newest first, through the same rows, with Unpin for those who may pin there; going
+to one closes the list. The list is the store's, read the first time it shows and kept by `pin`
+events; a pin of a message the store lacks drops every held list, and the list shown reads its own
+again as it is drawn. The GPUI client signs in to one deployment, so the feed and the saves are that
+deployment's alone; merging several, as the TypeScript client does, would go through
+`aspen_client_core::search::merge`, which `spec/search_vectors.json` holds. `--example personal`
+drives the feed's tabs, its filters, Mark all read, the saved page, the saved mark, the pins list
+with Unpin and going to a pin, and a thread's starter heading its replies, checking what the
+deployment holds after each; `--example a11y` audits the pins, the feed, and the saved page.
+
+## Message search
+
+The channel and DM headers' search control (`app/src/search.rs`) opens a dialog searching the
+messages the reader may read in the channel or DM, its community, or this server, by words, what
+they hold, whether they tag the reader, and, in a community's channel or the community, who wrote
+them, through the member picker with its Anyone option. Enter in a field searches. A deployment
+reads only so far back in one request, so a round that found nothing is asked again from where it
+read to (`Sync::search_until_found`), the wait saying how far back it has got with Stop searching
+beside it; a search given up or failed part way keeps where it had read to, and Show older goes on
+from there. Each result is a plain-text preview, its spoilers masked before its tags are read as
+names (`mask_spoilers`, `decode_tags`), clamped to three lines, with where it was said
+(`aspen_client_core::place`), and going to it closes the dialog and opens it in place, a reply in
+its thread. The client signs in to one deployment, so there is no searching every deployment.
+`--example personal` searches by words and by whom they tag and goes to a result; `--example a11y`
+audits the dialog with its results.
 
 ## Links
 
@@ -694,6 +755,32 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   caller's own card sets their nickname where Change nickname allows. Nothing of the system
   account's is offered. The card opens as a dialog in the window's middle, where the TypeScript
   client anchors a popover by the name.
+- **A person's menu** (`app::person_menu`, `UserMenuItems` in `UserMenu.tsx`) opens on a right
+  click, a long press, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and
+  `person_chip`, and after a call's own items on a participant, named Actions for them. It offers
+  what the card does, by the same `CardReach`, `member_moderation`, and `assignable_roles`, in three
+  groups parted by rules: Profile, Message, Call (on the builds with calls; it opens the DM and
+  joins its call), Mention, and Copy username; the reader's own Change nickname (which opens their
+  card, where the field is), Block (which asks first, as `blocking::confirm_block` does) or Unblock,
+  Report profile, and Report nickname; and the Roles submenu, Clear nickname, Remove from community
+  (which asks first), and Ban from community. Mention writes the person's tag into the box of the
+  channel the menu opened in, as a picked tag (`Composer::insert_tag`), where that box is shown
+  (`Home::composer_in`: the conversation's or the open thread's) and the reader may post and tag
+  members there. A member whose membership the reader does not hold is read as the menu opens, where
+  the reader could act on members, and the menu is built again (`PopupMenu::rebuild`) when it
+  arrives. Choosing a role closes the menu, where the TypeScript client's submenu stays open for
+  another. Ban from the deployment and Copy ID (the ID wizard's) are not offered yet.
+  `--example personal` opens a member's menu on their name, copies their username, and mentions
+  them; `--example a11y` audits it.
+- **Dialogs that save** open through `app::unsaved::open` (`UnsavedChangesGuard.tsx`), their form
+  saying whether it holds what the reader typed and has not saved (`unsaved::Unsaved`). Asked to
+  close then (its X, Escape, or a press beside it, each of which reaches the dialog's `on_cancel`),
+  the dialog asks whether to discard it, and stays unless the reader says so; a form that closes
+  itself after saving does not ask. They are the profile editor, the profile card (the caller's own
+  nickname), a file's description, a folder's name, a channel's or category's name, community
+  settings (the Overview's name and the role being edited), and a channel's or category's access (a
+  preset or roles not applied, Advanced's settings not saved). `--example personal` types in the
+  profile editor, closes it, keeps it, and discards it; `--example a11y` audits the question.
 - **The caller's profile** (`app::edit_profile`): the picture, display name, pronouns, status with
   its emoji, and bio, each cut to the deployment's `Limits`, saved as one merge patch
   (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a
@@ -711,6 +798,33 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   follows the system's text size on a desktop (the TypeScript client does only on iOS), so this one
   does not either. Blocked users open in a dialog of their own, drawn a row at a time as the list
   scrolls and searched by name or handle without regard to case or accents (`core::profile::finds`).
+- **The settings search** (`app::settings_search`, `features/settings-search/`) heads Settings and
+  community settings. It matches as `matchSetting` does (`core::settings_search`, held to it by
+  `spec/settings_search_vectors.json`): the query and every entry's label, hint, place, and tags are
+  folded by the shown language's lowercasing (Turkish's dotted and dotless i among them),
+  compatibility decomposition, and the removal of combining marks, so accents, full-width forms, and
+  Japanese voicing marks are passed over; every word of the query must be found, and entries whose
+  label holds them come first. While something is typed, what it finds is listed in place of the
+  surface's content, each with where it lives; one the reader may not use is marked Access Denied (a
+  permission they lack) or Not Available (this build, account, or deployment does not offer it) and
+  cannot be picked. Picking one empties the field, opens its tab, and, once its anchor is drawn
+  (within ten seconds, for a tab read from the server), scrolls its middle to its scroller's middle
+  and outlines it in the accent colour for a second. The outline goes at once, where the TypeScript
+  client's fades, and focus stays where it was, where that client's moves into the setting.
+
+  Each surface has an index (`settings_search::index`: `USER_SETTINGS`, `COMMUNITY_SETTINGS`) of
+  entries named by the TypeScript client's ids, with the context that decides who may use each
+  (`UserContext`, `CommunityContext`, which community settings' Overview also draws its sections
+  by). To add a setting: a variant of `Setting` with its id, an entry naming it in its surface's
+  index, and its control wrapped in `anchor(Setting::…, control, cx)` where it is drawn. A new
+  surface (the dashboard's) adds an index and a context of its own beside these, a search field
+  (`settings_search::field`) and its results (`settings_search::results`) where the surface draws
+  its content, and calls `Reveal::go` with its scroller's `ScrollHandle` on a pick.
+  `every_setting_is_indexed_and_anchored_once` fails on a variant in no index or in two, and on one
+  anchored nowhere or twice. `--example personal` searches both surfaces, for nothing, for what the
+  owner may not use, and for what lies below the fold, which it checks is scrolled into view;
+  `--example a11y` audits the results.
+
 - **The language** (`app::language`) is the install's choice until the account's preferences are
   read, and the account's after (`FollowLanguagePreference`); automatic follows the system's
   languages through `sys-locale`. Showing one sets the catalogue and the layout's direction.
@@ -897,21 +1011,22 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   Pressing a voice channel opens it and joins its call, where Join voice lets the user; its menu
   (`calls::voice_channel_items`, ahead of the channel menu's own items) offers Join the call and
   Join muted, or Leave while its call is the one joined. A right click on a participant
-  (`calls::menu`) opens their profile; for someone else, their volume and Mute for me; and for a
-  reader with Manage calls in the community, Server mute (or Unmute, as the store's `voiceMute`
-  records say, read once if it holds none) and Remove from call, as the TypeScript client's
-  `ParticipantMenu` does. Community settings' Members list who is muted in calls to such a reader
-  (`calls::muted_list`), by the server's pages, each with Unmute. `--example call_moderation` drives
-  these against a deployment, with a member in the call whom the app's user blocks, server mutes,
-  unmutes from the list, and removes, and an owner who mutes and removes the app's user. The volume
-  (0 to 200%) and Mute for me are kept in the account's preferences under the TypeScript client's
-  keys (`voice.volume.{user}`, `voice.muted.{user}`, held together by
-  `spec/preference_vectors.json`); the gain the engine is given for each is that volume times
-  `audio.outputVolume`, or nothing for someone silenced (blocked here or on another deployment the
-  user uses), and the sound of their share likewise its own volume and mute
-  (`voice.streamVolume.{user}`, `voice.streamMuted.{user}`), told again whenever a preference or a
-  block changes. Drivers give the app a tone for a microphone through the `CallAudio` global, and
-  the pattern for a camera and a screen through `CallCamera` and `CallScreen`.
+  (`calls::menu`) opens, for someone else, their volume and Mute for me; for a reader with Manage
+  calls in the community, Server mute (or Unmute, as the store's `voiceMute` records say, read once
+  if it holds none) and Remove from call; and then, after a rule, the person's own menu
+  (`person_menu`, see Profiles), on everyone's, as the TypeScript client's `ParticipantMenu` does.
+  Community settings' Members list who is muted in calls to such a reader (`calls::muted_list`), by
+  the server's pages, each with Unmute. `--example call_moderation` drives these against a
+  deployment, with a member in the call whom the app's user blocks, server mutes, unmutes from the
+  list, and removes, and an owner who mutes and removes the app's user. The volume (0 to 200%) and
+  Mute for me are kept in the account's preferences under the TypeScript client's keys
+  (`voice.volume.{user}`, `voice.muted.{user}`, held together by `spec/preference_vectors.json`);
+  the gain the engine is given for each is that volume times `audio.outputVolume`, or nothing for
+  someone silenced (blocked here or on another deployment the user uses), and the sound of their
+  share likewise its own volume and mute (`voice.streamVolume.{user}`, `voice.streamMuted.{user}`),
+  told again whenever a preference or a block changes. Drivers give the app a tone for a microphone
+  through the `CallAudio` global, and the pattern for a camera and a screen through `CallCamera` and
+  `CallScreen`.
 
   The microphone, the speaker, and the camera are chosen in Settings' Audio and video and behind the
   arrow at the end of the call bar's mute (there too while the server mutes the user or they listen

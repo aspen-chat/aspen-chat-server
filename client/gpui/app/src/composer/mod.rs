@@ -137,6 +137,9 @@ pub struct Composer {
     keep_soon: Option<Task<()>>,
     /// The size and spacing the reader chose for messages, which the box is drawn at.
     text: MessageText,
+    /// What the box says while empty, where the place it stands in says it otherwise
+    /// ([`Composer::set_placeholder`]).
+    placeholder: Option<String>,
     /// Who else is typing here; `None` in a thread not made yet.
     _typing: Option<Viewing>,
     _input_events: Subscription,
@@ -276,6 +279,7 @@ impl Composer {
             mana: mana::Bar::default(),
             keep_soon: None,
             text,
+            placeholder: None,
             _typing: typing,
             _input_events: input_events,
             _caret: caret_watch,
@@ -347,7 +351,7 @@ impl Composer {
 
     /// Whether the caller may post here: send messages, or in a thread, send in threads, and
     /// to start one, start threads too.
-    fn may_post(&self, store: &RecordStore) -> bool {
+    pub fn may_post(&self, store: &RecordStore) -> bool {
         let needs = match self.starts_thread_of {
             Some(_) => Permissions::SEND_IN_THREADS | Permissions::START_THREADS,
             None if self.in_thread(store) => Permissions::SEND_IN_THREADS,
@@ -373,6 +377,9 @@ impl Composer {
     /// What the box says while empty: Reply… in a thread, Message and the people in a DM, and
     /// Message and the channel's name elsewhere.
     fn placeholder(&self, store: &RecordStore) -> String {
+        if let Some(placeholder) = &self.placeholder {
+            return placeholder.clone();
+        }
         if self.in_thread(store) {
             return tr::threads::placeholder();
         }
@@ -381,6 +388,12 @@ impl Composer {
             Some(channel) => tr::message_placeholder(&channel.name),
             None => tr::message_placeholder(""),
         }
+    }
+
+    /// Says `placeholder` while empty, in place of what its channel's box says: a thread's box
+    /// in the activity feed says it replies in the thread.
+    pub fn set_placeholder(&mut self, placeholder: String) {
+        self.placeholder = Some(placeholder);
     }
 
     /// The box's edit, taken in: the picks carried to the new text, and an emoticon just ended

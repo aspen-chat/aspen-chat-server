@@ -22,6 +22,7 @@ use crate::manage::add::Opened;
 use crate::media::{Arrived, Media};
 use crate::named_menu::NamedContextMenu as _;
 use crate::navigate::Navigate;
+use crate::personal::{Page, Personal};
 use crate::plugin_channel::{PluginChannel, PluginChannelEvent, plugin_channel};
 use crate::theme::ActiveTokens as _;
 use crate::threads::{CloseThread, ThreadPanel};
@@ -48,6 +49,7 @@ use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+pub(crate) use header::head_height;
 use pane::{EdgeDrag, Pane};
 use rail::RailState;
 use std::rc::Rc;
@@ -57,6 +59,8 @@ use std::rc::Rc;
 enum Note {
     Changed(Vec<Topic>),
     Status,
+    /// A message arrived live, which the activity feed may take in.
+    Arrived(Box<Message>),
 }
 
 struct Notes(mpsc::UnboundedSender<Note>);
@@ -70,7 +74,11 @@ impl SyncListener for Notes {
         let _ = self.0.unbounded_send(Note::Status);
     }
 
-    fn arrived(&self, _: &Message, _: bool) {}
+    fn arrived(&self, message: &Message, _: bool) {
+        let _ = self
+            .0
+            .unbounded_send(Note::Arrived(Box::new(message.clone())));
+    }
 }
 
 pub struct Home {
@@ -92,6 +100,13 @@ pub struct Home {
     plugin: Option<(Entity<PluginChannel>, Subscription)>,
     /// The thread open beside the conversation, and what it and the conversation ask.
     thread: Option<Entity<ThreadPanel>>,
+    /// The activity feed or the saved messages, shown in place of the channels and the
+    /// conversation while open.
+    personal: Option<Entity<Personal>>,
+    /// The page `personal` shows.
+    personal_page: Page,
+    /// The open channel's pins, listed by the header's pin control.
+    pins: Entity<crate::pins::Pins>,
     _conversation_events: Option<Subscription>,
     _thread_events: Option<Subscription>,
     /// Opens a link to the app where it leads ([`Home::go`]).
@@ -113,6 +128,8 @@ pub struct Home {
     rail: RailState,
     /// The rail's DMs entry.
     dms_focus: FocusHandle,
+    /// The rail's activity entry.
+    personal_focus: FocusHandle,
     list: ListState,
     /// Reading the page of DMs after those listed.
     older_dms: Option<Task<()>>,
@@ -201,6 +218,8 @@ impl Home {
         let navigate: Navigate = Rc::new(move |destination, window, cx| {
             let _ = home.update(cx, |home, cx| home.go(destination, window, cx));
         });
+        let pins =
+            cx.new(|cx| crate::pins::Pins::new(sync.clone(), io.clone(), navigate.clone(), cx));
         Home {
             sync,
             io,
@@ -211,6 +230,9 @@ impl Home {
             conversation: None,
             plugin: None,
             thread: None,
+            personal: None,
+            personal_page: Page::Activity,
+            pins,
             _conversation_events: None,
             _thread_events: None,
             navigate,
@@ -223,6 +245,7 @@ impl Home {
             presence: None,
             rail: RailState::default(),
             dms_focus: cx.focus_handle(),
+            personal_focus: cx.focus_handle(),
             list: ListState::default(),
             older_dms: None,
             pane: Pane::new(CHANNEL_LIST, cx),
@@ -243,11 +266,21 @@ impl Home {
 
     fn noted(&mut self, notes: Vec<Note>, window: &mut Window, cx: &mut Context<Self>) {
         let mut topics = Vec::new();
+        let mut arrivals = Vec::new();
         for note in notes {
             match note {
                 Note::Changed(changed) => topics.extend(changed),
                 Note::Status => {}
+                Note::Arrived(message) => arrivals.push(message),
             }
+        }
+        if let Some(personal) = &self.personal {
+            personal.update(cx, |personal, cx| {
+                for message in &arrivals {
+                    personal.arrived(message, cx);
+                }
+                personal.changed(&topics, cx);
+            });
         }
         self.arrive(window, cx);
         if !self.language_followed || topics.contains(&Topic::Preference(LANGUAGE.key.to_string()))
@@ -264,6 +297,7 @@ impl Home {
         if let Some((plugin, _)) = &self.plugin {
             plugin.update(cx, |plugin, cx| plugin.changed(&topics, cx));
         }
+        self.pins.update(cx, |pins, cx| pins.changed(&topics, cx));
         // A volume, a device chosen, a mute for this user, or a block may have changed.
         #[cfg(calls)]
         self.calls
@@ -314,7 +348,11 @@ impl Home {
     /// the DMs, a DM gone (a group left) leaves none open.
     /// Where a link led stays while it is read, or while it says it is not there.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.going.is_some() || self.missing.is_some() || self.invite.is_some() {
+        if self.going.is_some()
+            || self.missing.is_some()
+            || self.invite.is_some()
+            || self.personal.is_some()
+        {
             return;
         }
         let (community, channel) = {
@@ -350,9 +388,11 @@ impl Home {
             && !self.dms
             && self.missing.is_none()
             && self.invite.is_none()
+            && self.personal.is_none()
         {
             return;
         }
+        self.personal = None;
         self.dms = false;
         self.community = Some(community);
         let channel = landing(&self.sync.store(), community);
@@ -364,6 +404,9 @@ impl Home {
     /// plugin's view of a channel of its kind, or a voice channel's screen (drawn as the window
     /// renders).
     fn open(&mut self, channel: Option<ChannelId>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.personal.take().is_some() {
+            cx.notify();
+        }
         self.going = None;
         self.reading = None;
         if self.missing.take().is_some() | self.invite.take().is_some() {
@@ -540,6 +583,37 @@ impl Home {
         self.conversation.as_ref()
     }
 
+    /// Shows the caller's DM `dm` and joins its call: a person's menu's Call.
+    #[cfg(calls)]
+    pub(crate) fn call_dm(&mut self, dm: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_dm(dm, window, cx);
+        self.calls.update(cx, |calls, cx| calls.join(dm, cx));
+    }
+
+    /// The box shown writing into `channel`, the conversation's or the open thread's, where the
+    /// caller may post: where a person's menu's Mention writes their tag.
+    pub(crate) fn composer_in(
+        &self,
+        channel: ChannelId,
+        cx: &App,
+    ) -> Option<Entity<crate::composer::Composer>> {
+        let thread = self
+            .thread
+            .as_ref()
+            .and_then(|thread| thread.read(cx).conversation().cloned());
+        let composer = self
+            .conversation
+            .iter()
+            .chain(thread.as_ref())
+            .map(|conversation| conversation.read(cx).composer())
+            .find(|(shown, _)| *shown == channel)
+            .map(|(_, composer)| composer.clone())?;
+        composer
+            .read(cx)
+            .may_post(&self.sync.store())
+            .then_some(composer)
+    }
+
     /// Opens the thread `starter` starts, or the box that starts one, beside the conversation.
     fn open_thread(&mut self, starter: MessageId, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(conversation), Some(channel)) = (self.conversation.clone(), self.channel) else {
@@ -693,7 +767,13 @@ impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens();
         let rail = self.rail(window, cx);
-        let (sidebar_header, channel_list) = if self.dms {
+        let personal = self.personal.clone();
+        let (sidebar_header, channel_list) = if let Some(personal) = &personal {
+            (
+                crate::personal::heading(self.personal_page, window, cx),
+                personal.update(cx, |personal, cx| personal.rail(cx)),
+            )
+        } else if self.dms {
             (self.dms_header(window, cx), self.dms_list(window, cx))
         } else {
             (
@@ -704,6 +784,7 @@ impl Render for Home {
         let footer = self.footer(window, cx);
         let status = self.status_line(cx);
         let header = match self.channel {
+            _ if personal.is_some() => None,
             Some(channel) if self.dms => self.dm_header(channel, window, cx),
             _ => self.channel_header(window, cx),
         };
@@ -711,6 +792,7 @@ impl Render for Home {
             self.join = None;
         }
         let main = match (&self.conversation, &self.missing, &self.invite) {
+            _ if let Some(personal) = &personal => personal.clone().into_any_element(),
             (_, _, Some(invite)) => invite.clone().into_any_element(),
             (_, Some(absent), None) => self.missing_screen(&absent.clone(), cx),
             (Some(conversation), None, None) => {

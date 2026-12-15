@@ -8,7 +8,7 @@
 //! message's thread not made yet again.
 
 use crate::composer::Composer;
-use crate::conversation::Conversation;
+use crate::conversation::{Conversation, Head};
 use crate::failure::say_failure;
 use crate::icons::Icon;
 use crate::navigate::Navigate;
@@ -26,6 +26,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon as KitIcon, Selectable as _, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::rc::Rc;
 
 /// How wide the panel is drawn (`THREAD_PANEL`'s fallback).
 const PANEL_WIDTH: Pixels = px(384.);
@@ -122,6 +123,7 @@ enum Body {
     Thread {
         thread: ChannelId,
         conversation: Entity<Conversation>,
+        _remeasured: Option<Subscription>,
     },
     /// The message names no thread yet: the box whose first reply makes it.
     New { composer: Entity<Composer> },
@@ -163,11 +165,13 @@ impl ThreadPanel {
             .store()
             .message(starter)
             .and_then(|message| message.thread);
+        let parent = parent.downgrade();
         let body = Self::body(
             &sync,
             &io,
             &drafts,
             &navigate,
+            &parent,
             parent_channel,
             starter,
             thread,
@@ -180,7 +184,7 @@ impl ThreadPanel {
             io,
             drafts,
             navigate,
-            parent: parent.downgrade(),
+            parent,
             parent_channel,
             starter,
             body,
@@ -196,22 +200,39 @@ impl ThreadPanel {
         io: &Io,
         drafts: &Drafts,
         navigate: &Navigate,
+        parent: &WeakEntity<Conversation>,
         parent_channel: ChannelId,
         starter: MessageId,
         thread: Option<ChannelId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Body {
+        let head = starter_head(sync, parent, starter);
         let (sync, io, drafts) = (sync.clone(), io.clone(), drafts.clone());
         match thread {
             Some(thread) => {
                 sync.ensure_channel(thread);
                 let navigate = navigate.clone();
+                let conversation = cx.new(|cx| {
+                    let mut conversation =
+                        Conversation::thread(sync, io, drafts, navigate, thread, window, cx);
+                    conversation.set_head(head, cx);
+                    conversation
+                });
+                // What the channel's conversation shows of the starter (a spoiler revealed, a
+                // file opened) changes its height in this list.
+                let remeasured = parent.upgrade().map(|parent| {
+                    let conversation = conversation.downgrade();
+                    cx.observe(&parent, move |_, _, cx| {
+                        if let Some(conversation) = conversation.upgrade() {
+                            conversation.read(cx).remeasure_head();
+                        }
+                    })
+                });
                 Body::Thread {
                     thread,
-                    conversation: cx.new(|cx| {
-                        Conversation::thread(sync, io, drafts, navigate, thread, window, cx)
-                    }),
+                    conversation,
+                    _remeasured: remeasured,
                 }
             }
             None => Body::New {
@@ -225,6 +246,14 @@ impl ThreadPanel {
     /// The message whose thread the panel shows.
     pub fn starter(&self) -> MessageId {
         self.starter
+    }
+
+    /// The thread's conversation, once the starter names a thread.
+    pub fn conversation(&self) -> Option<&Entity<Conversation>> {
+        match &self.body {
+            Body::Thread { conversation, .. } => Some(conversation),
+            Body::New { .. } => None,
+        }
     }
 
     /// Follows what the store changed: the thread made, or removed with the first reply that
@@ -251,6 +280,7 @@ impl ThreadPanel {
                 &self.io,
                 &self.drafts,
                 &self.navigate,
+                &self.parent,
                 self.parent_channel,
                 self.starter,
                 named,
@@ -360,11 +390,7 @@ impl Render for ThreadPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens();
         let header = self.header(window, cx);
-        let starter = self
-            .parent
-            .upgrade()
-            .and_then(|parent| parent.read(cx).starter_row(self.starter, cx));
-        if starter.is_none() && !self.asked {
+        if !self.asked && self.sync.store().message(self.starter).is_none() {
             self.asked = true;
             let sync = self.sync.clone();
             let starter = self.starter;
@@ -375,30 +401,16 @@ impl Render for ThreadPanel {
             })
             .detach();
         }
-        let starter_gone = self.sync.store().missing(Missing::Message(self.starter));
-        let head = div()
-            .flex_none()
-            .max_h(px(240.))
-            .pb_2()
-            .border_b_1()
-            .border_color(tokens.line)
-            .children(starter)
-            .when(starter_gone, |head| {
-                head.child(
-                    div()
-                        .px_4()
-                        .py_2()
-                        .text_sm()
-                        .italic()
-                        .text_color(tokens.ink_faint)
-                        .child(tr::threads::starter_deleted()),
-                )
-            });
         let body = match &self.body {
             Body::Thread { conversation, .. } => conversation.clone().into_any_element(),
             Body::New { composer } => v_flex()
                 .flex_1()
                 .min_h_0()
+                .child(div().flex_none().max_h(px(240.)).child(starter_head(
+                    &self.sync,
+                    &self.parent,
+                    self.starter,
+                )(cx)))
                 .child(
                     div()
                         .flex_1()
@@ -422,7 +434,38 @@ impl Render for ThreadPanel {
             .border_s(px(1.), cx)
             .border_color(tokens.line)
             .child(header)
-            .child(head)
             .child(body)
     }
+}
+
+/// The head of the thread of `starter`: the starter as `parent`, its channel's conversation,
+/// draws it, or a note that it was deleted.
+fn starter_head(sync: &Sync, parent: &WeakEntity<Conversation>, starter: MessageId) -> Head {
+    let (sync, parent) = (sync.clone(), parent.clone());
+    Rc::new(move |cx| {
+        let tokens = cx.tokens();
+        let row = parent
+            .upgrade()
+            .and_then(|parent| parent.read(cx).starter_row(starter, cx));
+        let gone = sync.store().missing(Missing::Message(starter));
+        div()
+            .w_full()
+            .pb_2()
+            .mb_1()
+            .border_b_1()
+            .border_color(tokens.line)
+            .children(row)
+            .when(gone, |head| {
+                head.child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .text_sm()
+                        .italic()
+                        .text_color(tokens.ink_faint)
+                        .child(tr::threads::starter_deleted()),
+                )
+            })
+            .into_any_element()
+    })
 }

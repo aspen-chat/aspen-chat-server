@@ -1,0 +1,517 @@
+//! Each surface's index: what its search finds, in its order, named by the TypeScript client's
+//! ids (`userSettings.ts`, `communitySettings.ts`) where it has the same thing. Only what this
+//! client draws is listed; each entry is anchored once where it is drawn.
+
+use super::{Entry, allowed_if, offered_if};
+use aspen_client_core::community_settings::{CommunityTab, community_tabs_for};
+use aspen_client_core::i18n::tr;
+use aspen_client_core::store::RecordStore;
+use aspen_wire::CommunityId;
+use aspen_wire::permissions::Permissions;
+
+/// Everything a settings search finds, on every surface. Each is in one index and anchored once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr, strum::VariantArray)]
+pub enum Setting {
+    #[strum(serialize = "user.account")]
+    UserAccount,
+    #[strum(serialize = "user.audio")]
+    UserAudio,
+    #[strum(serialize = "user.audio.microphone")]
+    UserAudioMicrophone,
+    #[strum(serialize = "user.audio.inputVolume")]
+    UserAudioInputVolume,
+    #[strum(serialize = "user.audio.speaker")]
+    UserAudioSpeaker,
+    #[strum(serialize = "user.audio.outputVolume")]
+    UserAudioOutputVolume,
+    #[strum(serialize = "user.audio.camera")]
+    UserAudioCamera,
+    #[strum(serialize = "user.notifications")]
+    UserNotifications,
+    #[strum(serialize = "user.notifications.system")]
+    UserNotificationsSystem,
+    #[strum(serialize = "user.notifications.sounds")]
+    UserNotificationsSounds,
+    #[strum(serialize = "user.language")]
+    UserLanguage,
+    #[strum(serialize = "user.appearance")]
+    UserAppearance,
+    #[strum(serialize = "user.appearance.theme")]
+    UserAppearanceTheme,
+    #[strum(serialize = "user.appearance.palette")]
+    UserAppearancePalette,
+    #[strum(serialize = "user.appearance.contrast")]
+    UserAppearanceContrast,
+    #[strum(serialize = "user.appearance.messageTextSize")]
+    UserAppearanceMessageTextSize,
+    #[strum(serialize = "user.appearance.messageSpacing")]
+    UserAppearanceMessageSpacing,
+    #[strum(serialize = "user.appearance.nameColors")]
+    UserAppearanceNameColors,
+    #[strum(serialize = "user.messages.emoticons")]
+    UserMessagesEmoticons,
+    #[strum(serialize = "user.accessibility.announce")]
+    UserAccessibilityAnnounce,
+    #[strum(serialize = "user.privacy.typing")]
+    UserPrivacyTyping,
+    #[strum(serialize = "user.blocked")]
+    UserBlocked,
+    #[strum(serialize = "community.tab.overview")]
+    CommunityTabOverview,
+    #[strum(serialize = "community.name")]
+    CommunityName,
+    #[strum(serialize = "community.joining")]
+    CommunityJoining,
+    #[strum(serialize = "community.defaultChannel")]
+    CommunityDefaultChannel,
+    #[strum(serialize = "community.suppressJoinMessages")]
+    CommunitySuppressJoinMessages,
+    #[strum(serialize = "community.ownership")]
+    CommunityOwnership,
+    #[strum(serialize = "community.transfer")]
+    CommunityTransfer,
+    #[strum(serialize = "community.delete")]
+    CommunityDelete,
+    #[strum(serialize = "community.leave")]
+    CommunityLeave,
+    #[strum(serialize = "community.tab.layout")]
+    CommunityTabLayout,
+    #[strum(serialize = "community.tab.roles")]
+    CommunityTabRoles,
+    #[strum(serialize = "community.tab.members")]
+    CommunityTabMembers,
+}
+
+impl Setting {
+    /// Its id, as the TypeScript client names it.
+    pub fn name(self) -> &'static str {
+        self.into()
+    }
+}
+
+/// What decides which of Settings' controls this build and account offer.
+pub struct UserContext {
+    /// A build with calls, which chooses the microphone, speaker, and camera.
+    pub calls: bool,
+}
+
+fn nowhere() -> Vec<String> {
+    Vec::new()
+}
+
+fn audio() -> Vec<String> {
+    vec![tr::settings::audio()]
+}
+
+fn notifications() -> Vec<String> {
+    vec![tr::notifications::settings()]
+}
+
+fn appearance() -> Vec<String> {
+    vec![tr::settings::appearance()]
+}
+
+fn with_calls(context: &UserContext) -> super::Availability {
+    offered_if(context.calls)
+}
+
+/// A user setting with no tab, hint, or tags.
+const fn user(
+    id: Setting,
+    label: fn() -> String,
+    place: fn() -> Vec<String>,
+) -> Entry<UserContext, ()> {
+    Entry {
+        id,
+        label,
+        hint: None,
+        place,
+        tags: None,
+        tab: None,
+        availability: None,
+    }
+}
+
+/// Everything Settings (`settings.rs`) holds that its search finds, in its order.
+pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
+    user(Setting::UserAccount, tr::settings::account, nowhere),
+    Entry {
+        availability: Some(with_calls),
+        ..user(Setting::UserAudio, tr::settings::audio, nowhere)
+    },
+    Entry {
+        availability: Some(with_calls),
+        ..user(
+            Setting::UserAudioMicrophone,
+            tr::settings::microphone,
+            audio,
+        )
+    },
+    Entry {
+        availability: Some(with_calls),
+        ..user(
+            Setting::UserAudioInputVolume,
+            tr::voice::input_volume,
+            audio,
+        )
+    },
+    Entry {
+        availability: Some(with_calls),
+        ..user(Setting::UserAudioSpeaker, tr::settings::speaker, audio)
+    },
+    Entry {
+        availability: Some(with_calls),
+        ..user(
+            Setting::UserAudioOutputVolume,
+            tr::voice::output_volume,
+            audio,
+        )
+    },
+    Entry {
+        availability: Some(with_calls),
+        ..user(Setting::UserAudioCamera, tr::settings::camera, audio)
+    },
+    user(
+        Setting::UserNotifications,
+        tr::notifications::settings,
+        nowhere,
+    ),
+    Entry {
+        hint: Some(tr::notifications::desktop_hint),
+        ..user(
+            Setting::UserNotificationsSystem,
+            tr::notifications::desktop,
+            notifications,
+        )
+    },
+    Entry {
+        hint: Some(tr::notifications::sounds_hint),
+        ..user(
+            Setting::UserNotificationsSounds,
+            tr::notifications::sounds,
+            notifications,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::language_hint),
+        ..user(Setting::UserLanguage, tr::settings::language_label, || {
+            vec![tr::settings::language()]
+        })
+    },
+    user(Setting::UserAppearance, tr::settings::appearance, nowhere),
+    user(
+        Setting::UserAppearanceTheme,
+        tr::theme_mode_label,
+        appearance,
+    ),
+    user(
+        Setting::UserAppearancePalette,
+        tr::palette_label,
+        appearance,
+    ),
+    Entry {
+        hint: Some(tr::contrast_hint),
+        ..user(
+            Setting::UserAppearanceContrast,
+            tr::contrast_label,
+            appearance,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::message_text_size_hint),
+        ..user(
+            Setting::UserAppearanceMessageTextSize,
+            tr::settings::message_text_size,
+            appearance,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::message_spacing_hint),
+        ..user(
+            Setting::UserAppearanceMessageSpacing,
+            tr::settings::message_spacing,
+            appearance,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::name_colors_hint),
+        ..user(
+            Setting::UserAppearanceNameColors,
+            tr::settings::name_colors,
+            appearance,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::emoticon_emoji_hint),
+        ..user(
+            Setting::UserMessagesEmoticons,
+            tr::settings::emoticon_emoji,
+            || vec![tr::settings::messages()],
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::announce_messages_hint),
+        ..user(
+            Setting::UserAccessibilityAnnounce,
+            tr::settings::announce_messages,
+            || vec![tr::settings::accessibility()],
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::typing_notices_hint),
+        ..user(
+            Setting::UserPrivacyTyping,
+            tr::settings::typing_notices,
+            || vec![tr::settings::privacy()],
+        )
+    },
+    Entry {
+        hint: Some(tr::blocking::blocked_users_hint),
+        ..user(Setting::UserBlocked, tr::blocking::blocked_users, nowhere)
+    },
+];
+
+/// What decides which of a community's settings the reader may use.
+pub struct CommunityContext {
+    /// The tabs their access opens.
+    pub tabs: Vec<CommunityTab>,
+    /// Holds Manage community: the name and where new members start.
+    pub manage: bool,
+    /// A moderator of the deployment, who may rename and delete any community.
+    pub moderator: bool,
+    pub member: bool,
+    pub owner: bool,
+}
+
+impl CommunityContext {
+    /// What the reader holds in `community`, which community settings also draws its tabs and
+    /// the Overview's sections by.
+    pub fn of(store: &RecordStore, community: CommunityId) -> Self {
+        let access = store.access(community);
+        let member = store
+            .my_user_id()
+            .and_then(|me| store.member_roles(community, me))
+            .is_some();
+        Self {
+            tabs: community_tabs_for(access.as_ref()),
+            manage: access
+                .as_ref()
+                .is_some_and(|access| access.has(Permissions::MANAGE_COMMUNITY)),
+            moderator: access.as_ref().is_some_and(|access| access.moderator),
+            member,
+            owner: access.as_ref().is_some_and(|access| access.owner),
+        }
+    }
+}
+
+fn overview() -> Vec<String> {
+    vec![tr::community_settings::overview_tab()]
+}
+
+fn joining() -> Vec<String> {
+    vec![
+        tr::community_settings::overview_tab(),
+        tr::community_settings::joining_heading(),
+    ]
+}
+
+fn ownership() -> Vec<String> {
+    vec![
+        tr::community_settings::overview_tab(),
+        tr::community_settings::owner_heading(),
+    ]
+}
+
+/// A community setting on `tab`, with no hint or tags.
+const fn community(
+    id: Setting,
+    label: fn() -> String,
+    place: fn() -> Vec<String>,
+    tab: CommunityTab,
+) -> Entry<CommunityContext, CommunityTab> {
+    Entry {
+        id,
+        label,
+        hint: None,
+        place,
+        tags: None,
+        tab: Some(tab),
+        availability: None,
+    }
+}
+
+/// Everything community settings (`manage::settings`) holds that its search finds, in its order.
+pub static COMMUNITY_SETTINGS: &[Entry<CommunityContext, CommunityTab>] = &[
+    community(
+        Setting::CommunityTabOverview,
+        tr::community_settings::overview_tab,
+        nowhere,
+        CommunityTab::Overview,
+    ),
+    Entry {
+        availability: Some(|c| allowed_if(c.manage || c.moderator)),
+        ..community(
+            Setting::CommunityName,
+            tr::community_settings::name_label,
+            overview,
+            CommunityTab::Overview,
+        )
+    },
+    Entry {
+        availability: Some(|c| allowed_if(c.manage)),
+        ..community(
+            Setting::CommunityJoining,
+            tr::community_settings::joining_heading,
+            overview,
+            CommunityTab::Overview,
+        )
+    },
+    Entry {
+        hint: Some(tr::community_settings::default_channel_hint),
+        availability: Some(|c| allowed_if(c.manage)),
+        ..community(
+            Setting::CommunityDefaultChannel,
+            tr::community_settings::default_channel_label,
+            joining,
+            CommunityTab::Overview,
+        )
+    },
+    Entry {
+        hint: Some(tr::community_settings::suppress_join_messages_hint),
+        availability: Some(|c| allowed_if(c.manage)),
+        ..community(
+            Setting::CommunitySuppressJoinMessages,
+            tr::community_settings::suppress_join_messages,
+            joining,
+            CommunityTab::Overview,
+        )
+    },
+    community(
+        Setting::CommunityOwnership,
+        tr::community_settings::owner_heading,
+        overview,
+        CommunityTab::Overview,
+    ),
+    Entry {
+        availability: Some(|c| allowed_if(c.owner)),
+        ..community(
+            Setting::CommunityTransfer,
+            tr::community_settings::transfer_label,
+            ownership,
+            CommunityTab::Overview,
+        )
+    },
+    Entry {
+        hint: Some(tr::community_settings::delete_hint),
+        availability: Some(|c| allowed_if(c.owner || c.moderator)),
+        ..community(
+            Setting::CommunityDelete,
+            tr::community_settings::delete_heading,
+            overview,
+            CommunityTab::Overview,
+        )
+    },
+    Entry {
+        availability: Some(|c| offered_if(c.member && !c.owner)),
+        ..community(
+            Setting::CommunityLeave,
+            tr::community_settings::leave,
+            overview,
+            CommunityTab::Overview,
+        )
+    },
+    Entry {
+        availability: Some(|c| allowed_if(c.tabs.contains(&CommunityTab::Layout))),
+        ..community(
+            Setting::CommunityTabLayout,
+            tr::channel_layout::tab,
+            nowhere,
+            CommunityTab::Layout,
+        )
+    },
+    Entry {
+        availability: Some(|c| allowed_if(c.tabs.contains(&CommunityTab::Roles))),
+        ..community(
+            Setting::CommunityTabRoles,
+            tr::community_settings::roles_tab,
+            nowhere,
+            CommunityTab::Roles,
+        )
+    },
+    community(
+        Setting::CommunityTabMembers,
+        tr::community_settings::members_tab,
+        nowhere,
+        CommunityTab::Members,
+    ),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use strum::VariantArray as _;
+
+    /// Every source file of the app outside the settings search itself, which is where the
+    /// anchors are.
+    fn sources(directory: &Path, into: &mut Vec<String>) {
+        for entry in std::fs::read_dir(directory).expect("the app's sources") {
+            let path = entry.expect("a source").path();
+            if path.ends_with("settings_search") {
+                continue;
+            }
+            if path.is_dir() {
+                sources(&path, into);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                into.push(std::fs::read_to_string(&path).expect("a source's text"));
+            }
+        }
+    }
+
+    /// How many times `Setting::{variant}` is written, as a whole name: not the start of a longer
+    /// one (`UserAudio` in `UserAudioMicrophone`).
+    fn written(sources: &[String], variant: &str) -> usize {
+        let named = format!("Setting::{variant}");
+        sources
+            .iter()
+            .map(|text| {
+                text.match_indices(&named)
+                    .filter(|(at, _)| {
+                        text[at + named.len()..]
+                            .chars()
+                            .next()
+                            .is_none_or(|next| !(next.is_alphanumeric() || next == '_'))
+                    })
+                    .count()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn every_setting_is_indexed_and_anchored_once() {
+        let indexed: Vec<Setting> = USER_SETTINGS
+            .iter()
+            .map(|entry| entry.id)
+            .chain(COMMUNITY_SETTINGS.iter().map(|entry| entry.id))
+            .collect();
+        let mut sources_read = Vec::new();
+        sources(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut sources_read,
+        );
+        assert!(sources_read.len() > 100, "the app's sources were not found");
+        let mut wrong = Vec::new();
+        for setting in Setting::VARIANTS {
+            let entries = indexed.iter().filter(|id| *id == setting).count();
+            if entries != 1 {
+                wrong.push(format!("{} is in {entries} index entries", setting.name()));
+            }
+            let variant = format!("{setting:?}");
+            let anchors = written(&sources_read, &variant);
+            if anchors != 1 {
+                wrong.push(format!("{} is anchored {anchors} times", setting.name()));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+}
