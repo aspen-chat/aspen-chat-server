@@ -1,0 +1,463 @@
+{
+  "description": "Text Aspen promises to draw right in every client: each script and text feature a message may hold, in real words. The GPUI client's text checks (client/gpui/app/tests/text/) shape, break, reorder, and move a caret through each case and compare it with independent references (HarfBuzz, ICU4X, Chromium), and client/gpui/scripts/text_pixels.mjs draws each in GPUI and in Chromium and compares the pictures. id: a name that stays put. text: the case. what: what it exercises. features: which checks beyond those every case takes apply to it, from the closed list in features below.",
+  "features": {
+    "han-by-language": "The Han characters must be drawn in the regional CJK face the reader's language calls for, Simplified Chinese where it calls for none (client/packages/app/fallbackFonts.json, hanLanguages).",
+    "caret": "A caret moved through it with the arrow keys must stop where the TypeScript client's message box stops (spec/text/caret_vectors.json, written from Chromium).",
+    "wrap": "It is laid out at narrow widths too, and must break only where UAX #14 allows."
+  },
+  "cases": [
+    {
+      "id": "latin-plain",
+      "text": "Sign in to Aspen: 0O1lI, “quotes”, and dashes – —.",
+      "what": "The text face alone, with the punctuation messages use.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "latin-precomposed",
+      "text": "Māori, Łódź, Ærøskøbing, Şanlıurfa, Dvořák, naïve façade",
+      "what": "Precomposed Latin letters the text face draws itself.",
+      "features": []
+    },
+    {
+      "id": "latin-decomposed",
+      "text": "Ma\u0304ori, L\u0301o\u0301dz\u0301, nai\u0308ve, fac\u0327ade, D\u030cvor\u030ca\u0301k",
+      "what": "The same letters as base letters followed by combining marks, which the shaper must compose or place over their bases.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "latin-stacked-marks",
+      "text": "Z\u0335\u030da\u0334\u031bl\u0337g\u0336o\u0338, a\u0301\u0302\u0303\u0304, q\u0303\u0323, x\u0306\u0300",
+      "what": "Several combining marks stacked on one base, the kind people write for effect, which must stack rather than overlap or drift onto the next letter.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "vietnamese-precomposed",
+      "text": "Tiếng Việt có dấu: Hà Nội, Nguyễn Thị Minh Khai, đường phố, người ở Huế",
+      "what": "Vietnamese, two marks on one vowel, precomposed.",
+      "features": [
+        "wrap"
+      ]
+    },
+    {
+      "id": "vietnamese-decomposed",
+      "text": "Tie\u0302\u0301ng Vie\u0323\u0302t, Nguye\u0302\u0303n, ngu\u031bo\u031b\u0300i",
+      "what": "Vietnamese written with combining marks, as some keyboards send it: circumflex and tone mark stacked, horn and grave.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "greek-polytonic",
+      "text": "Ἀθῆναι, ἀλήθεια, ᾅδης, Ὅμηρος· ἡ γλῶσσα",
+      "what": "Greek with breathings, accents, and iota subscript, which the text face lacks and Noto Sans draws.",
+      "features": []
+    },
+    {
+      "id": "cyrillic-stress",
+      "text": "Молоко\u0301, за\u0301мок и замо\u0301к, ё и е\u0308, Їжак, Ґанок, Ўладзімір",
+      "what": "Cyrillic with combining stress marks and diaereses, as dictionaries and learners write it.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "marks-from-fallback",
+      "text": "a\u0332 ä\u0332 x\u0332y\u0332, t\u0361ʃ, e\u0360e, n\u0303\u0332, Z\u0335\u030da\u0334\u031b",
+      "what": "Combining marks the text face lacks (low line, double tilde, tie, overlays) on bases it has, so the whole cluster must come from a fallback face and the marks still sit on their own base. The Flutter trial drew ä\u0332 over the letter before it.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "marks-in-mixed-faces",
+      "text": "été ä\u0332 Z\u0335\u030da\u0334\u031b, Ё\u0332, שָ̲",
+      "what": "The Flutter trial's test line: marks on Latin, Cyrillic, and Hebrew bases, each base from a different face.",
+      "features": []
+    },
+    {
+      "id": "arabic-joining",
+      "text": "مرحبا بالعالم، كيف حالك اليوم؟",
+      "what": "Arabic letters in their initial, medial, final, and isolated forms, joined.",
+      "features": [
+        "caret",
+        "wrap"
+      ]
+    },
+    {
+      "id": "arabic-lam-alef",
+      "text": "لا لأ لإ لآ السلام الأمل الإنسان",
+      "what": "Lam followed by each alef, which must become the lam-alef ligature.",
+      "features": []
+    },
+    {
+      "id": "arabic-harakat",
+      "text": "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ",
+      "what": "Arabic with full vowel marks: shadda with a vowel stacked on it, sukun, and the superscript alef.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "persian-zwnj",
+      "text": "می\u200cخواهم کتاب\u200cهای فارسی را بخوانم؛ گچ، پژوهش، ۱۴۰۳",
+      "what": "Persian letters (گ چ پ ژ), the zero-width non-joiner that keeps می\u200c apart, and Persian digits.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "arabic-zwj",
+      "text": "ه\u200d \u200dه\u200d \u200dه — ع\u200d ك\u200d",
+      "what": "Zero-width joiners asking for the initial, medial, and final forms of letters standing alone.",
+      "features": []
+    },
+    {
+      "id": "hebrew-niqqud",
+      "text": "בְּרֵאשִׁית בָּרָא אֱלֹהִים אֵת הַשָּׁמַיִם וְאֵת הָאָרֶץ",
+      "what": "Hebrew with niqqud: dagesh, shin dot, and vowel points, several on one letter.",
+      "features": [
+        "caret",
+        "wrap"
+      ]
+    },
+    {
+      "id": "bidi-mixed",
+      "text": "The word سلام means peace, and שלום עולם means hello world.",
+      "what": "Right-to-left words inside a left-to-right sentence.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "bidi-rtl-paragraph",
+      "text": "قال: \"Aspen is open source\" ثم ذهب.",
+      "what": "A left-to-right quotation inside a right-to-left paragraph, which takes its direction from its first strong letter.",
+      "features": [
+        "caret",
+        "wrap"
+      ]
+    },
+    {
+      "id": "bidi-numbers",
+      "text": "عدد ١٢٣ و 456 في عام 2026، السعر 1,234.56 دولار — מחיר: 1,234.56 ₪, טלפון 03-1234567",
+      "what": "European and Arabic-Indic numbers inside right-to-left text, which must read left to right and keep their separators.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "bidi-mirroring",
+      "text": "(مرحبا) [عالم] {نص} «اقتباس» <x> — (שלום) [עולם]",
+      "what": "Brackets in right-to-left text, which must be mirrored so each opens on the right.",
+      "features": []
+    },
+    {
+      "id": "bidi-neutrals",
+      "text": "abc (שלום) def, 1 - 2 שלוש!",
+      "what": "Neutral punctuation and numbers between runs of either direction, resolved by their neighbours.",
+      "features": []
+    },
+    {
+      "id": "devanagari-conjuncts",
+      "text": "हिन्दी क्षत्रिय स्त्री कृष्ण धर्म प्रार्थना द्वारा",
+      "what": "Devanagari conjuncts (क्ष, त्र, स्त्र, द्व), the reph (र्म), the pre-base vowel sign of हि, and \u0943.",
+      "features": [
+        "caret",
+        "wrap"
+      ]
+    },
+    {
+      "id": "devanagari-zwj-zwnj",
+      "text": "क्\u200dष क्\u200cष र्\u200d",
+      "what": "A joiner asking for a half form and a non-joiner asking for a visible virama in place of the conjunct.",
+      "features": []
+    },
+    {
+      "id": "bengali",
+      "text": "বাংলা ভাষা কোথায় রবীন্দ্রনাথ ঠাকুর ক্ষমা",
+      "what": "Bengali conjuncts and the two-part vowel signs of কো, drawn on both sides of their consonant.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "tamil",
+      "text": "வணக்கம் தமிழ் கொண்டாட்டம் ஸ்ரீ கௌரவம்",
+      "what": "Tamil two-part vowel signs (கொ, கௌ), the pulli, and the ligature ஸ்ரீ.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "malayalam",
+      "text": "മലയാളം ഭാഷ ക്ഷേത്രം കൊണ്ടുവന്നു അവൻ",
+      "what": "Malayalam conjuncts, the pre-base vowel sign of ക്ഷേ, the two-part vowel of കൊ, and the chillu ൻ.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "thai",
+      "text": "ภาษาไทยเป็นภาษาที่ไม่มีการเว้นวรรคระหว่างคำ น้ำกำลังไหล",
+      "what": "Thai, whose words are not separated by spaces, with tone marks stacked over upper vowels (ที่, น้ำ) and sara am.",
+      "features": [
+        "caret",
+        "wrap"
+      ]
+    },
+    {
+      "id": "lao",
+      "text": "ຂ້ອຍຮັກພາສາລາວຫຼາຍ ສະບາຍດີ",
+      "what": "Lao, which like Thai sets no spaces between words, with tone marks and the ligature ຫຼ.",
+      "features": [
+        "wrap"
+      ]
+    },
+    {
+      "id": "khmer",
+      "text": "ព្រះរាជាណាចក្រកម្ពុជា ភាសាខ្មែរ សួស្តី",
+      "what": "Khmer subscript consonants (coeng), the pre-base vowel of ខ្មែ, and no spaces between words.",
+      "features": [
+        "caret",
+        "wrap"
+      ]
+    },
+    {
+      "id": "myanmar",
+      "text": "မြန်မာဘာသာ မင်္ဂလာပါ ကျေးဇူးတင်ပါတယ်",
+      "what": "Myanmar's medial ra drawn before its consonant, the asat, kinzi (င်္ဂ), and stacked vowels.",
+      "features": [
+        "caret",
+        "wrap"
+      ]
+    },
+    {
+      "id": "han-simplified",
+      "text": "这是简体中文的句子，没有空格也可以在汉字之间换行。",
+      "what": "Simplified Chinese, broken between ideographs but never before the full stop or comma.",
+      "features": [
+        "wrap"
+      ]
+    },
+    {
+      "id": "han-traditional",
+      "text": "這是繁體中文的句子，臺灣與香港使用。",
+      "what": "Traditional Chinese.",
+      "features": [
+        "wrap"
+      ]
+    },
+    {
+      "id": "japanese",
+      "text": "日本語の文章は、句読点の前で改行しません。ひらがなとカタカナ、ちょっと待ってください。",
+      "what": "Japanese, mixing kanji with hiragana and katakana, with small kana and punctuation a line must not begin with.",
+      "features": [
+        "caret",
+        "wrap"
+      ]
+    },
+    {
+      "id": "korean",
+      "text": "한국어 텍스트는 띄어쓰기를 합니다. 안녕하세요!",
+      "what": "Korean Hangul syllables, set with spaces between words.",
+      "features": [
+        "caret",
+        "wrap"
+      ]
+    },
+    {
+      "id": "han-variants",
+      "text": "骨 直 角 今 令 海 写 次",
+      "what": "Han characters drawn differently in Simplified and Traditional Chinese, Hong Kong, Japanese, and Korean: one text, whose face must follow the reader's language.",
+      "features": [
+        "han-by-language"
+      ]
+    },
+    {
+      "id": "hangul-jamo",
+      "text": "한글, ᄒᆞᆫ글",
+      "what": "Hangul written as conjoining jamo, modern (한글) and with the archaic arae-a (ᄒᆞᆫ글), which must join into syllable blocks.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "tibetan",
+      "text": "བོད་ཡིག བཀྲ་ཤིས་བདེ་ལེགས། སྒྲུབ་བརྒྱུད།",
+      "what": "Tibetan stacks of consonants (ཀྲ, སྒྲུ, བརྒྱུ) rising and hanging far past the line, the tsheg between syllables, and the shad.",
+      "features": [
+        "caret",
+        "wrap"
+      ]
+    },
+    {
+      "id": "tai-tham",
+      "text": "ᨲᩫ᩠ᩅᨾᩮᩬᩥᨦ ᨽᩣᩈᩣᩃ᩶ᩣ᩠ᨶᨶᩣ",
+      "what": "Tai Tham (Lanna): subjoined consonants, vowel signs on every side of their consonant, and tone marks.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "javanese",
+      "text": "ꦲꦏ꧀ꦱꦫꦗꦮ ꦱꦸꦒꦼꦁꦫꦮꦸꦃ",
+      "what": "Javanese: the pangkon (virama) joining a consonant below the next, vowel signs above and below.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "balinese",
+      "text": "ᬅᬓ᭄ᬱᬭᬩᬮᬶ ᬲ᭄ᬯᬲ᭄ᬢ᭄ᬬᬲ᭄ᬢᬸ",
+      "what": "Balinese: the adeg-adeg joining consonants into stacks, vowel signs above, below, and before.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "batak",
+      "text": "ᯘᯮᯒᯖ᯲ ᯅᯖᯂ᯲",
+      "what": "Batak: vowel signs and the pangolat (virama) after a consonant.",
+      "features": []
+    },
+    {
+      "id": "chakma",
+      "text": "𑄌𑄋𑄴𑄟𑄳𑄦 𑄃𑄧𑄏𑄛𑄖𑄴",
+      "what": "Chakma, from the supplementary planes: the maayyaa joining consonants and vowel signs around them.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "urdu",
+      "text": "اردو پاکستان کی قومی زبان ہے، اور یہ ٹھیک ہے۔",
+      "what": "Urdu: Arabic letters with Urdu's own (ٹ ھ ے ہ) and its full stop.",
+      "features": [
+        "caret",
+        "wrap"
+      ]
+    },
+    {
+      "id": "syriac",
+      "text": "ܠܫܢܐ ܣܘܪܝܝܐ ܒܪܝܟ ܡܪܝܐ",
+      "what": "Syriac, a joining right-to-left script with its own letters.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "thaana",
+      "text": "ދިވެހިބަސް ރާއްޖެ",
+      "what": "Thaana (Dhivehi): a vowel sign (fili) over or under every consonant, written right to left.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "nko",
+      "text": "ߒߞߏ ߛߓߍߛߎ߲ ߊ߲ ߓߊ߯",
+      "what": "N'Ko: a joining right-to-left script with tone marks over its vowels.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "adlam",
+      "text": "𞤀𞤣𞤤𞤢𞤥 𞤆𞤵𞤤𞤢𞤪 𞤊𞤵𞥅𞤼𞤢",
+      "what": "Adlam, a joining right-to-left script from the supplementary planes, with the length mark.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "hanifi-rohingya",
+      "text": "𐴌𐴟𐴇𐴥𐴝𐴚𐴒𐴙𐴝 𐴀𐴝𐴌𐴠",
+      "what": "Hanifi Rohingya, a joining right-to-left script from the supplementary planes, with vowel marks over its letters.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "mongolian",
+      "text": "ᠮᠣᠩᠭᠣᠯ ᠪᠢᠴᠢᠭ",
+      "what": "Mongolian, whose letters join and change shape by position, drawn as a line set sideways.",
+      "features": []
+    },
+    {
+      "id": "emoji-zwj",
+      "text": "👨\u200d👩\u200d👧\u200d👦 🧑🏽\u200d💻 👩🏿\u200d🤝\u200d👩🏻 🏳\ufe0f\u200d🌈 🏴\u200d☠\ufe0f ❤\ufe0f\u200d🔥",
+      "what": "Emoji joined with zero-width joiners into one picture each: a family, people with a skin tone, flags, and a heart on fire.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "emoji-skin-tones",
+      "text": "👍🏻👍🏼👍🏽👍🏾👍🏿 👋 🙏🏾",
+      "what": "Skin tone modifiers, each one picture with its base.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "emoji-flags",
+      "text": "🇯🇵🇺🇦🇧🇷🇪🇺 🏴\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f",
+      "what": "Regional indicator pairs, one flag each, and a subdivision flag made of tag characters.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "emoji-keycaps",
+      "text": "1\ufe0f\u20e3 #\ufe0f\u20e3 *\ufe0f\u20e3 0\ufe0f\u20e3",
+      "what": "Keycap sequences: a digit or sign, the emoji selector, and the enclosing keycap.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "emoji-presentation",
+      "text": "☺\ufe0e ☺\ufe0f ❤\ufe0e ❤\ufe0f ✈\ufe0e ✈\ufe0f ©\ufe0f",
+      "what": "Variation selectors 15 and 16 asking for text and emoji presentation of the same character.",
+      "features": []
+    },
+    {
+      "id": "emoji-in-text",
+      "text": "Ship it 🚀 تم 👍🏽 done ✅",
+      "what": "Emoji between words of either direction.",
+      "features": [
+        "caret"
+      ]
+    },
+    {
+      "id": "long-url",
+      "text": "See https://example.com/a/very/long/path/that/must/break/somewhere/sensible?query=parameter&other=value#fragment for details.",
+      "what": "A URL longer than any line, which must break inside itself only where UAX #14 allows.",
+      "features": [
+        "wrap"
+      ]
+    },
+    {
+      "id": "long-word",
+      "text": "Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaft",
+      "what": "A word longer than any line, which must be broken by grapheme only when no break is allowed.",
+      "features": [
+        "wrap"
+      ]
+    },
+    {
+      "id": "long-arabic",
+      "text": "هذه جملة عربية طويلة يجب أن تلتف على عدة أسطر بالترتيب الصحيح من اليمين إلى اليسار دون أن تنعكس الأسطر",
+      "what": "A right-to-left paragraph long enough to wrap, whose first line must hold its first words.",
+      "features": [
+        "wrap"
+      ]
+    }
+  ]
+}

@@ -41,19 +41,44 @@ gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre
 # app once the service that read the tree has gone.
 accesskit_android = { path = "forks/accesskit_android" }
 # AccessKit's AT-SPI layer, which Linux's adapter reads GPUI's tree through, made to say which
-# landmark a landmark is (`xml-roles`, as browsers do): 0.19.1 exposes main, navigation, and every
-# other landmark alike, so Orca can neither name one nor move to the main one.
+# landmark a landmark is (`xml-roles`, as browsers do), that a disabled button is disabled, and which
+# nodes are in a live region: 0.19.1 exposes main, navigation, and every other landmark alike, so
+# Orca can neither name one nor move to the main one, and reads a disabled button as pressable.
 accesskit_atspi_common = { path = "forks/accesskit_atspi_common" }
 # gpui-kit's components, made to name the Close buttons of their dialogs, sheets, alerts, and
-# notifications in the app's language (`set_close_label`): 1.0.0 names them "Close" in every one.
+# notifications in the app's language (`set_close_label`), where 1.0.0 names them "Close" in every
+# one, and to keep an icon-only button's tooltip its name.
 gpui-component = { path = "forks/gpui-component" }
-# GPUI itself, with two of upstream's fixes from after 0.3.0: a file dropped after typing is
-# dropped, and a key pressed during a click does not cancel it (0.3.0 reads nothing as hovered then).
+# cosmic-text, which GPUI's Linux, Android, and web text system shapes with, made to shape for a
+# caller that wraps lines itself: each run of one direction shaped whole, so kerning and contextual
+# forms reach across the places a line may break, and each grapheme drawn from a face that has all
+# of it. 0.19.0 shapes word by word, and splices the clusters its first face lacks in from another
+# face's shaping, which can cut a cluster between two faces.
+cosmic-text = { path = "forks/cosmic-text" }
+# GPUI itself, with two of upstream's fixes from after 0.3.0 (a file dropped after typing is dropped,
+# and a key pressed during a click does not cancel it, where 0.3.0 reads nothing as hovered), and
+# lines laid out from their clusters where the text system gives glyph metrics: in UAX #9's reading
+# order, wrapped at UAX #14's opportunities with ICU4X's dictionaries, carets and selections by
+# grapheme, placed where an aligned row is drawn. 0.3.0 lays a line out in the order its text system returns glyphs, which leaves a
+# right-to-left row's wrapped parts in logical order, and breaks Thai, Lao, Khmer, and Myanmar only
+# at spaces.
 gpui = { path = "forks/gpui" }
 # GPUI's cosmic-text text system, which Linux and the web build draw with, made to draw a variable
-# font at the weight asked for: GPUI 0.3.0's draws every weight of a face with a `wght` axis at the
-# face's default.
+# font at the weight asked for (GPUI 0.3.0's draws every weight of a face with a `wght` axis at the
+# face's default), to shape each line whole with the cosmic-text fork, and to hand GPUI each glyph's
+# pen position and advance, which its line layout places clusters by.
 gpui_renderer_wgpu = { path = "forks/gpui_renderer_wgpu" }
+# gpui-base, gpui-kit's engine, made to draw and move through text in either direction as GPUI's
+# cluster layout lays it out: the input's selection is a box per run of selected clusters, its arrow
+# keys follow the paragraph as Chromium's do, and the window's text selection holds the text between
+# a drag's carets. 1.0.0 draws a selection from its start's caret to its end's, mirrors the arrows
+# only in a right-to-left app, and selects the glyphs drawn between a drag's ends.
+gpui-base = { path = "forks/gpui-base" }
+# HarfRust, which cosmic-text shapes with, made to find a syllable's base as HarfBuzz does where a
+# font forms a consonant's below-base form with a format 3 contextual lookup: 0.5.2 never matches
+# one, so Noto Sans Bengali draws ra-phala (প্র) as a visible virama and a whole র. 0.14.0 has the
+# same fix, behind an API cosmic-text 0.19.0 does not use.
+harfrust = { path = "forks/harfrust" }
 # markdown-rs made to read `*` and `_` written against each other as CommonMark's flanking rules and
 # micromark do: 1.0.0 lets each open and close beside the other, so `x*_a_*y` nests where the
 # TypeScript client's reading does not (`aspen_client_markup`'s vectors hold the two together).

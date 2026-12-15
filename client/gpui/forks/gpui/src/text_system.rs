@@ -1,3 +1,5 @@
+// Aspen fork: lines laid out from their clusters, in either direction.
+mod clusters;
 mod font_fallbacks;
 mod font_features;
 mod line;
@@ -550,6 +552,30 @@ impl TextSystem {
         }
     }
 
+    /// Aspen fork: where a glyph's ink reaches from its origin on the baseline, at `font_size` and
+    /// a scale of one, whole pixels round it. Empty for a glyph with no ink, or one the platform
+    /// cannot rasterize.
+    pub fn glyph_ink(
+        &self,
+        font_id: FontId,
+        glyph_id: GlyphId,
+        font_size: Pixels,
+        is_emoji: bool,
+    ) -> Bounds<Pixels> {
+        self.raster_bounds(&RenderGlyphParams {
+            font_id,
+            glyph_id,
+            font_size,
+            subpixel_variant: Point::default(),
+            scale_factor: 1.,
+            is_emoji,
+            subpixel_rendering: false,
+            dilation: 0,
+        })
+        .map(|bounds| bounds.map(|value| px(value.0 as f32)))
+        .unwrap_or_default()
+    }
+
     pub(crate) fn rasterize_glyph_with_bounds(
         &self,
         params: &RenderGlyphParams,
@@ -819,6 +845,7 @@ impl WindowTextSystem {
             layout,
             text,
             decoration_runs,
+            clusters: Default::default(),
         }
     }
 

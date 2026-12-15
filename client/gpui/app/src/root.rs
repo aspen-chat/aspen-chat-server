@@ -69,7 +69,6 @@ enum Screen {
 
 impl Root {
     pub fn new(io: Io, profile: Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        crate::fonts::fall_back(window);
         crate::language::install(profile.storage.clone(), cx);
         crate::settings::install(profile.storage.clone(), cx);
         crate::named_menu::bind_menu_key(cx);
@@ -343,6 +342,8 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The regional CJK face follows the language shown, which can change while it is open.
+        crate::fonts::fall_back(window);
         // Titled after where the reader is, no more closely than a community, as the TypeScript
         // client titles its page (`documentTitle.ts`).
         let page = match &self.screen {

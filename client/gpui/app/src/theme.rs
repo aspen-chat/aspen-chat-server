@@ -216,6 +216,54 @@ fn hex(color: Rgba) -> Option<SharedString> {
     )
 }
 
+/// What selected text is drawn on, in the message box and in messages: the palette's soft accent,
+/// drawn nearer the surface, a twentieth at a time, as far as it takes for every ink text is
+/// drawn in to keep 4.5:1 on it (`selected_text_keeps_small_text_contrast`). A dark palette's
+/// soft accent is a deep tint its muted and faint inks were not chosen against.
+pub fn selection(tokens: &Tokens) -> Rgba {
+    let inks = [
+        tokens.ink,
+        tokens.ink_muted,
+        tokens.ink_faint,
+        tokens.accent,
+        tokens.danger,
+    ];
+    let mix = |share: f32| {
+        let channel = |soft: f32, surface: f32| soft * (1. - share) + surface * share;
+        Rgba {
+            r: channel(tokens.accent_soft.r, tokens.surface.r),
+            g: channel(tokens.accent_soft.g, tokens.surface.g),
+            b: channel(tokens.accent_soft.b, tokens.surface.b),
+            a: 1.,
+        }
+    };
+    (0..=SELECTION_STEPS)
+        .map(|step| mix(step as f32 / SELECTION_STEPS as f32))
+        .find(|ground| inks.iter().all(|ink| contrast(*ink, *ground) >= 4.5))
+        .unwrap_or(tokens.surface)
+}
+
+/// How many steps [`selection`] takes from the soft accent to the surface.
+const SELECTION_STEPS: u32 = 20;
+
+/// WCAG's relative luminance of an sRGB colour.
+fn luminance(color: Rgba) -> f32 {
+    let linear = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+}
+
+/// WCAG's contrast ratio between two colours.
+fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 /// gpui-kit's theme in Aspen's tokens, each component colour the token the TypeScript client
 /// draws the same part with. Colours left unset take gpui-kit's derivations from these.
 fn kit_theme(tokens: &Tokens, scheme: Scheme, palette: Palette) -> ThemeConfig {
@@ -226,7 +274,7 @@ fn kit_theme(tokens: &Tokens, scheme: Scheme, palette: Palette) -> ThemeConfig {
     colors.input = hex(tokens.line);
     colors.ring = hex(tokens.accent);
     colors.caret = hex(tokens.ink);
-    colors.selection = hex(tokens.accent_soft);
+    colors.selection = hex(selection(tokens));
     colors.link = hex(tokens.accent);
     colors.link_hover = hex(tokens.accent_strong);
     colors.link_active = hex(tokens.accent_strong);
@@ -284,22 +332,6 @@ mod tests {
     use super::*;
     use aspen_client_core::net::MemoryStorage;
 
-    fn luminance(color: Rgba) -> f32 {
-        let linear = |c: f32| {
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
-    }
-
-    fn contrast(a: Rgba, b: Rgba) -> f32 {
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-
     /// `styles.css` promises every ink 4.5:1 on each surface text is drawn on, in every palette,
     /// scheme, and contrast. Held here too, since the more-contrast colours are mixed by this
     /// crate's build rather than the browser.
@@ -329,6 +361,46 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// Selected text keeps its colour and is drawn on [`selection`], so every ink a message or the
+    /// message box draws text in reaches 4.5:1 on it too.
+    #[test]
+    fn selected_text_keeps_small_text_contrast() {
+        let mut failures = Vec::new();
+        for palette in Palette::ALL {
+            for scheme in [Scheme::Light, Scheme::Dark] {
+                for level in [Contrast::Standard, Contrast::More] {
+                    let tokens = palette.tokens(scheme, level);
+                    for (ink_name, ink) in [
+                        ("ink", tokens.ink),
+                        ("ink-muted", tokens.ink_muted),
+                        ("ink-faint", tokens.ink_faint),
+                        ("accent", tokens.accent),
+                        ("danger", tokens.danger),
+                    ] {
+                        let ratio = contrast(ink, selection(tokens));
+                        if ratio < 4.5 {
+                            failures.push(format!(
+                                "{} {scheme:?} {level:?}: {ink_name} on the selection is \
+                                 {ratio:.2}:1",
+                                palette.name()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+        // It stays the soft accent wherever that already passes, and a selection still shows.
+        let light = Palette::DEFAULT.tokens(Scheme::Light, Contrast::Standard);
+        assert_eq!(selection(light), light.accent_soft);
+        for palette in Palette::ALL {
+            for scheme in [Scheme::Light, Scheme::Dark] {
+                let tokens = palette.tokens(scheme, Contrast::Standard);
+                assert_ne!(selection(tokens), tokens.surface, "{}", palette.name());
             }
         }
     }

@@ -1006,3 +1006,127 @@ impl Drop for Composer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::fonts::TEXT_FAMILY;
+    use crate::selectable::tests::headless;
+    use gpui_kit::component::input::{Textarea, TextareaState};
+    use gpui_kit::test::TestEventExt as _;
+    use gpui_kit::*;
+
+    struct MessageBox {
+        input: Entity<TextareaState>,
+    }
+
+    impl Render for MessageBox {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .font_family(TEXT_FAMILY)
+                .text_size(px(16.))
+                .child(Textarea::new(&self.input))
+        }
+    }
+
+    /// The arrow keys move through a right-to-left paragraph as Chromium moves them in a line
+    /// whose direction is `auto` (`spec/text/caret_vectors.json`), whatever the app's own
+    /// direction: Right towards the paragraph's start, which is drawn at the right.
+    #[::core::prelude::v1::test]
+    fn the_arrows_follow_the_paragraphs_direction() {
+        let text = "שלום abc";
+        let mut cx = headless();
+        let window = cx
+            .open_window(size(px(600.), px(200.)), |window, cx| {
+                let input = cx.new(|cx| {
+                    let mut input = TextareaState::new(window, cx);
+                    input.set_value(text, window, cx);
+                    input
+                });
+                window.focus(&input.read(cx).focus_handle(cx), cx);
+                cx.new(|_| MessageBox { input })
+            })
+            .unwrap();
+        let cursors = cx
+            .update_window(window.into(), |_, window, cx| {
+                let _ = window.draw(cx);
+                let input = window
+                    .root::<MessageBox>()
+                    .flatten()
+                    .unwrap()
+                    .read(cx)
+                    .input
+                    .clone();
+                let mut cursors = Vec::new();
+                for (at, key) in [(4, "right"), (4, "left"), (text.len(), "right")] {
+                    input.update(cx, |input, cx| input.set_selected_range(at..at, cx));
+                    window.key_down(key, false, cx);
+                    cursors.push(input.read(cx).selected_range().start);
+                }
+                cursors
+            })
+            .unwrap();
+        // Right from after "של" is after "ש"; Left is after "שלו"; Right from the end, after
+        // "abc", moves back into it.
+        assert_eq!(cursors, [2, 6, text.len() - 1]);
+    }
+
+    /// A selection in the message box across a change of direction is drawn over the clusters it
+    /// holds, in as many boxes as they fall in, as Chromium draws a textarea's: in
+    /// "abc אבג def", the text from after "ab" to after "א" is "c", the space, and "א", which is
+    /// drawn at the right of "אבג", apart from the rest. The boxes are the input's own report of
+    /// what it draws ([`EntityInputHandler::selection_bounds_for_range`]).
+    #[::core::prelude::v1::test]
+    fn a_selection_across_directions_is_drawn_over_what_it_holds() {
+        let text = "abc אבג def";
+        let alef = text.find('א').unwrap();
+        let mut cx = headless();
+        let window = cx
+            .open_window(size(px(600.), px(200.)), |window, cx| {
+                let input = cx.new(|cx| {
+                    let mut input = TextareaState::new(window, cx);
+                    input.set_value(text, window, cx);
+                    input
+                });
+                window.focus(&input.read(cx).focus_handle(cx), cx);
+                cx.new(|_| MessageBox { input })
+            })
+            .unwrap();
+        let boxes = cx
+            .update_window(window.into(), |_, window, cx| {
+                let _ = window.draw(cx);
+                let input = window
+                    .root::<MessageBox>()
+                    .flatten()
+                    .unwrap()
+                    .read(cx)
+                    .input
+                    .clone();
+                let bounds = Bounds::new(point(px(0.), px(0.)), size(px(600.), px(200.)));
+                input.update(cx, |input, cx| {
+                    // The ranges are in UTF-16, in which each letter here is one unit.
+                    let length = text.encode_utf16().count();
+                    let whole = input.selection_bounds_for_range(0..length, bounds, window, cx);
+                    let part = input.selection_bounds_for_range(2..alef + 1, bounds, window, cx);
+                    (whole, part)
+                })
+            })
+            .unwrap();
+        let (whole, part) = boxes;
+        assert_eq!(whole.len(), 1, "the whole line is one box: {whole:?}");
+        assert_eq!(
+            part.len(),
+            2,
+            "c, the space, and alef are two boxes: {part:?}"
+        );
+        let (left, right) = (whole[0].left(), whole[0].right());
+        // "c " ends where the right-to-left run starts; alef ends the line's right-to-left run,
+        // at its right, before " def".
+        assert!(
+            part[0].left() > left && part[1].right() < right,
+            "{part:?} in {whole:?}"
+        );
+        let gap = part[1].left() - part[0].right();
+        assert!(gap > px(4.), "bet and gimel lie between them: {part:?}");
+    }
+}

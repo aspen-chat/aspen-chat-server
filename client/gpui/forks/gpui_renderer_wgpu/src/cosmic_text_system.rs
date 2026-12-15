@@ -5,9 +5,10 @@ use cosmic_text::{
 };
 use gpui::{
     Bounds, DevicePixels, FallbackFontClass, Font, FontFallbacks, FontFeatures, FontId,
-    FontMetrics, FontRun, GlyphId, IsZero as _, LineLayout, MissingGlyph, MissingGlyphSink, Pixels,
-    PlatformTextSystem, RenderGlyphParams, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ShapedGlyph,
-    ShapedRun, SharedString, Size, TextRenderingMode, point, size,
+    FontMetrics, FontRun, GlyphId, GlyphMetrics, IsZero as _, LineLayout, MissingGlyph,
+    MissingGlyphSink, Pixels, PlatformTextSystem, RenderGlyphParams, SUBPIXEL_VARIANTS_X,
+    SUBPIXEL_VARIANTS_Y, ShapedGlyph, ShapedRun, SharedString, Size, TextRenderingMode, point, px,
+    size,
 };
 
 use gpui_util::collections::FxHashMap;
@@ -22,6 +23,21 @@ use swash::{
 use unicode_segmentation::UnicodeSegmentation;
 
 pub struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
+
+/// Aspen fork: a face as [`CosmicTextSystem::face_source`] gives it.
+#[derive(Clone)]
+pub struct FaceSource {
+    /// The bytes of the file the face is in, a collection's whole.
+    pub data: Arc<dyn AsRef<[u8]> + Send + Sync>,
+    /// The face's index in a collection; 0 in a file of one face.
+    pub index: u32,
+    /// The file it was read from, or `None` for a face added from memory (`add_fonts`).
+    pub path: Option<std::path::PathBuf>,
+    pub family: String,
+    /// The weight it is drawn at: on its `wght` axis where `has_weight_axis`, else its own.
+    pub weight: u16,
+    pub has_weight_axis: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct FontKey {
@@ -193,6 +209,31 @@ impl CosmicTextSystem {
         Ok((gpui::FontWeight(font.weight.0 as f32), style))
     }
 
+    /// Aspen fork: the face `font_id` draws from, for checks that shape or measure the same face
+    /// apart from cosmic-text (the GPUI client's text checks hold this text system's shaping to
+    /// HarfBuzz's). `None` for an id this text system did not make.
+    pub fn face_source(&self, font_id: FontId) -> Option<FaceSource> {
+        let state = self.0.read();
+        let loaded = state.loaded_fonts.get(font_id.0)?;
+        let face = state.font_system.db().face(loaded.font.id())?;
+        // cosmic-text loads a face only once its file is mapped, so it is never a bare `File`.
+        let (data, path) = match &face.source {
+            cosmic_text::fontdb::Source::Binary(data) => (Arc::clone(data), None),
+            cosmic_text::fontdb::Source::SharedFile(path, data) => {
+                (Arc::clone(data), Some(path.clone()))
+            }
+            cosmic_text::fontdb::Source::File(_) => return None,
+        };
+        Some(FaceSource {
+            data,
+            index: face.index,
+            path,
+            family: face.families.first()?.0.clone(),
+            weight: loaded.weight.0,
+            has_weight_axis: loaded.weight_axis.is_some(),
+        })
+    }
+
     /// Builds reports for unresolved source indices after an outer text system
     /// has applied its own fallback.
     pub fn missing_glyphs(
@@ -207,7 +248,7 @@ impl CosmicTextSystem {
     }
 
     pub fn new(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new();
+        let font_system = lays_out_unwrapped(FontSystem::new());
 
         Self(RwLock::new(CosmicTextSystemState {
             font_system,
@@ -225,10 +266,10 @@ impl CosmicTextSystem {
     }
 
     pub fn new_without_system_fonts(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new_with_locale_and_db(
+        let font_system = lays_out_unwrapped(FontSystem::new_with_locale_and_db(
             "en-US".to_string(),
             cosmic_text::fontdb::Database::new(),
-        );
+        ));
 
         Self(RwLock::new(CosmicTextSystemState {
             font_system,
@@ -264,7 +305,7 @@ impl CosmicTextSystem {
             db.load_fonts_dir(dir);
         }
         Self(RwLock::new(CosmicTextSystemState {
-            font_system: FontSystem::new_with_locale_and_db(locale, db),
+            font_system: lays_out_unwrapped(FontSystem::new_with_locale_and_db(locale, db)),
             scratch: ShapeBuffer::default(),
             swash_scale_context: ScaleContext::new(),
             pending_glyph_images: FxHashMap::default(),
@@ -277,6 +318,14 @@ impl CosmicTextSystem {
             missing_glyph_sink: None,
         }))
     }
+}
+
+/// Aspen fork: `font_system` set to shape for GPUI, which wraps lines itself: each run of one
+/// direction shaped whole, and each grapheme drawn from a face that has all of it
+/// (`FontSystem::set_lays_out_unwrapped`, in Aspen's fork of cosmic-text).
+fn lays_out_unwrapped(mut font_system: FontSystem) -> FontSystem {
+    font_system.set_lays_out_unwrapped(true);
+    font_system
 }
 
 impl PlatformTextSystem for CosmicTextSystem {
@@ -944,6 +993,11 @@ impl CosmicTextSystemState {
             } else {
                 let loaded_fonts = &self.loaded_fonts;
                 let covers = |id: FontId, ch: char| charmap_covers(loaded_fonts, id, ch);
+                let colour = |id: FontId| {
+                    loaded_fonts
+                        .get(id.0)
+                        .is_some_and(|loaded| loaded.has_color_glyphs)
+                };
                 compute_run_spans(
                     text,
                     offs,
@@ -951,6 +1005,7 @@ impl CosmicTextSystemState {
                     run.font_id,
                     &properties.fallback_chain,
                     &covers,
+                    &colour,
                 )
             };
 
@@ -1007,7 +1062,8 @@ impl CosmicTextSystemState {
             )
         });
 
-        let mut runs: Vec<ShapedRun> = Vec::new();
+        // Aspen fork: each run's glyphs with their metrics, which GPUI lays lines out from.
+        let mut runs: Vec<(FontId, Vec<ShapedGlyph>, Vec<GlyphMetrics>)> = Vec::new();
         for glyph in &layout.glyphs {
             let mut font_id = FontId(glyph.metadata);
             let mut loaded_font = self.loaded_font(font_id);
@@ -1041,31 +1097,62 @@ impl CosmicTextSystemState {
                 is_emoji: loaded_font.has_color_glyphs,
             };
 
-            if let Some(last_run) = runs
+            let metrics = GlyphMetrics {
+                pen_x: glyph.x.into(),
+                advance: glyph.w.into(),
+            };
+            if let Some((_, glyphs, run_metrics)) = runs
                 .last_mut()
-                .filter(|last_run| last_run.font_id == font_id)
+                .filter(|(run_font_id, ..)| *run_font_id == font_id)
             {
-                last_run.glyphs.push(shaped_glyph);
+                glyphs.push(shaped_glyph);
+                run_metrics.push(metrics);
             } else {
-                runs.push(ShapedRun {
-                    font_id,
-                    glyphs: gpui::ShapedGlyphs::from_vec(vec![shaped_glyph]),
-                });
+                runs.push((font_id, vec![shaped_glyph], vec![metrics]));
             }
         }
+
+        let runs: Vec<ShapedRun> = runs
+            .into_iter()
+            .map(|(font_id, glyphs, metrics)| ShapedRun {
+                font_id,
+                glyphs: gpui::ShapedGlyphs::from_vec_with_metrics(glyphs, metrics),
+            })
+            .collect();
 
         if let Some((sink, missing_glyphs)) = self.missing_glyph_sink.as_ref().zip(missing_glyphs) {
             sink.report(missing_glyphs);
         }
 
+        let (ascent, descent) = self.asked_extent(font_runs, font_size);
         LineLayout {
             font_size,
             width: layout.w.into(),
-            ascent: layout.max_ascent.into(),
-            descent: layout.max_descent.into(),
+            ascent,
+            descent,
             runs,
             len: text.len(),
         }
+    }
+
+    /// Aspen fork: a line's ascent and descent, which place its baseline in its line height, are
+    /// those of the fonts its runs ask for, never of a fallback face drawing part of it, as CSS
+    /// places a line's baseline by its first available font. A line part of whose text is drawn
+    /// in a face taller or shorter than the one asked for sits where every other line does,
+    /// rather than moving by that face's metrics.
+    fn asked_extent(&self, font_runs: &[FontRun], font_size: Pixels) -> (Pixels, Pixels) {
+        font_runs
+            .iter()
+            .filter(|run| run.len > 0)
+            .map(|run| {
+                let loaded = self.loaded_font(run.font_id);
+                let metrics = loaded.font.as_swash().metrics(&loaded.coords);
+                let scale = f32::from(font_size) / f32::from(metrics.units_per_em);
+                (metrics.ascent * scale, metrics.descent * scale)
+            })
+            .fold((Pixels::ZERO, Pixels::ZERO), |(ascent, descent), (a, d)| {
+                (ascent.max(px(a)), descent.max(px(d)))
+            })
     }
 
     fn missing_glyphs(
@@ -1276,6 +1363,7 @@ fn compute_run_spans(
     primary: FontId,
     fallback_chain: &[(FontId, SharedString)],
     covers: &impl Fn(FontId, char) -> bool,
+    colour: &impl Fn(FontId) -> bool,
 ) -> SmallVec<[RunSpan; 4]> {
     let mut spans = SmallVec::new();
     let run_end = run_offset + run_len;
@@ -1297,8 +1385,8 @@ fn compute_run_spans(
     let mut span_font_id = primary;
     for (grapheme_idx, grapheme) in run_text.grapheme_indices(true) {
         let abs = run_offset + grapheme_idx;
-        let ch = grapheme.chars().next().unwrap_or('\0');
-        let next_slot = pick_covering_slot(ch, span_slot, primary, fallback_chain, covers);
+        let next_slot =
+            pick_covering_slot(grapheme, span_slot, primary, fallback_chain, covers, colour);
         if next_slot == span_slot {
             continue;
         }
@@ -1336,27 +1424,46 @@ fn slot_font_id(
     }
 }
 
+/// Aspen fork: the face of the chain that draws `grapheme` as cosmic-text's coverage shaping
+/// chooses one (`cosmic_text::face_draws`): the whole grapheme, not its first character alone,
+/// in a colour face where it asks for an emoji and in another where it asks for text. The
+/// primary face is tried first, then the face the run is in, then the chain in order; `None`
+/// where the primary draws it, and where none does, which leaves the system's faces to
+/// cosmic-text's fallback.
 fn pick_covering_slot(
-    ch: char,
+    grapheme: &str,
     current: Option<usize>,
     primary: FontId,
     fallback_chain: &[(FontId, SharedString)],
     covers: &impl Fn(FontId, char) -> bool,
+    colour: &impl Fn(FontId) -> bool,
 ) -> Option<usize> {
-    if (ch as u32) <= 0x7F {
+    if grapheme.len() == 1 && grapheme.is_ascii() {
         return None;
     }
-    if covers(primary, ch) {
+    let draws = |id: FontId| cosmic_text::face_draws(grapheme, |ch| covers(id, ch), colour(id));
+    if draws(primary) {
         return None;
     }
-    let current_id = slot_font_id(current, primary, fallback_chain);
-    if covers(current_id, ch) {
+    if current.is_some() && draws(slot_font_id(current, primary, fallback_chain)) {
         return current;
     }
-
+    if let Some(slot) = fallback_chain.iter().position(|(id, _)| draws(*id)) {
+        return Some(slot);
+    }
+    // A grapheme that asks for an emoji or for text no face of the chain draws so is left to the
+    // system's faces, as Chromium leaves it, rather than drawn in a face of the other kind.
+    if cosmic_text::Presentation::of(grapheme) != cosmic_text::Presentation::Either {
+        return None;
+    }
+    // Where no face has all of it, the first that has its first character.
+    let first = grapheme.chars().next()?;
+    if covers(primary, first) {
+        return None;
+    }
     fallback_chain
         .iter()
-        .position(|(fb_id, _)| covers(*fb_id, ch))
+        .position(|(id, _)| covers(*id, first))
 }
 
 fn charmap_covers(loaded_fonts: &[LoadedFont], id: FontId, ch: char) -> bool {
@@ -1566,6 +1673,77 @@ mod tests {
         ids.iter()
             .map(|&i| (fid(i), SharedString::from(format!("fb{i}"))))
             .collect()
+    }
+
+    fn no_colour(_: FontId) -> bool {
+        false
+    }
+
+    /// Aspen fork: a keycap's digit is in the primary face, but the keycap asks for an emoji
+    /// (its variation selector 16), so the whole grapheme goes to the colour face.
+    #[test]
+    fn a_keycap_is_drawn_whole_in_the_colour_face() {
+        let primary = fid(0);
+        let fb = chain(&[1, 2]);
+        // fb1 is a text face with the digit and the enclosing keycap; fb2 the colour face.
+        let covers = |id: FontId, ch: char| match id.0 {
+            0 => ch.is_ascii(),
+            _ => ch == '1' || ch == '\u{20E3}',
+        };
+        let colour = |id: FontId| id == fid(2);
+        assert_eq!(
+            pick_covering_slot("1\u{FE0F}\u{20E3}", None, primary, &fb, &covers, &colour),
+            Some(1)
+        );
+    }
+
+    /// Aspen fork: variation selector 16 asks for an emoji though the primary face has the
+    /// character as text.
+    #[test]
+    fn emoji_presentation_passes_over_a_text_face() {
+        let primary = fid(0);
+        let fb = chain(&[1]);
+        let covers = |_: FontId, ch: char| ch == '\u{A9}';
+        let colour = |id: FontId| id == fid(1);
+        assert_eq!(
+            pick_covering_slot("\u{A9}\u{FE0F}", None, primary, &fb, &covers, &colour),
+            Some(0)
+        );
+        assert_eq!(
+            pick_covering_slot("\u{A9}", None, primary, &fb, &covers, &colour),
+            None
+        );
+    }
+
+    /// Aspen fork: variation selector 15 asks for text, which the chain's one face with the
+    /// character, a colour face, does not draw; the system's faces are left to find one.
+    #[test]
+    fn text_presentation_passes_over_a_colour_face() {
+        let primary = fid(0);
+        let fb = chain(&[1, 2]);
+        let covers = |id: FontId, ch: char| id == fid(1) && ch == '\u{263A}';
+        let colour = |id: FontId| id == fid(1);
+        assert_eq!(
+            pick_covering_slot("\u{263A}\u{FE0E}", None, primary, &fb, &covers, &colour),
+            None
+        );
+        assert_eq!(
+            pick_covering_slot("\u{263A}", None, primary, &fb, &covers, &colour),
+            Some(0)
+        );
+    }
+
+    /// Aspen fork: a base the primary face has, with a mark it lacks, is drawn whole by the face
+    /// that has both, rather than split from its mark.
+    #[test]
+    fn a_grapheme_goes_whole_to_the_face_that_has_all_of_it() {
+        let primary = fid(0);
+        let fb = chain(&[1]);
+        let covers = |id: FontId, ch: char| id == fid(1) || ch.is_ascii();
+        assert_eq!(
+            pick_covering_slot("q\u{0303}", None, primary, &fb, &covers, &no_colour),
+            Some(0)
+        );
     }
 
     fn span(start: usize, end: usize, slot: Option<usize>, font_id: FontId) -> RunSpan {
@@ -1950,6 +2128,9 @@ mod tests {
     /// wrap boundary, the row before it extends past the line's width, and hit
     /// testing in that sliver used to panic (ZED-BW8, ZED-75K, ZED-81Z).
     #[test]
+    #[ignore = "Aspen fork: gpui lays a line out from its clusters (`text_system/clusters.rs`), \
+        placing each glyph at the sum of the advances before it, so the trailing zero-width space \
+        lands at the line's width, not past it, and the sliver this looks for does not arise"]
     fn index_for_position_past_line_width() -> Result<()> {
         let text_system = Arc::new(gpui::TextSystem::new(Arc::new(text_system()?)));
         let window_text_system = gpui::WindowTextSystem::new(text_system);
@@ -2049,7 +2230,7 @@ mod tests {
         let fb = chain(&[1, 2]);
         let covers = |id: FontId, _: char| id == fid(0) || id == fid(1);
         assert_eq!(
-            pick_covering_slot('a', Some(0), primary, &fb, &covers),
+            pick_covering_slot("a", Some(0), primary, &fb, &covers, &no_colour),
             None
         );
     }
@@ -2059,7 +2240,7 @@ mod tests {
         let primary = fid(0);
         let fb = chain(&[1]);
         let covers = |_: FontId, _: char| true;
-        assert_eq!(pick_covering_slot('a', None, primary, &fb, &covers), None);
+        assert_eq!(pick_covering_slot("a", None, primary, &fb, &covers, &no_colour), None);
     }
 
     #[test]
@@ -2069,7 +2250,7 @@ mod tests {
         // only fallback 2 at index 1 covers.
         let covers = |id: FontId, _: char| id == fid(2);
         assert_eq!(
-            pick_covering_slot('字', None, primary, &fb, &covers),
+            pick_covering_slot("字", None, primary, &fb, &covers, &no_colour),
             Some(1)
         );
     }
@@ -2082,7 +2263,7 @@ mod tests {
         // nothing covers. return `None` so the `cosmic-text` built in script
         // fallback can take over during shaping.
         assert_eq!(
-            pick_covering_slot('\u{1F600}', Some(1), primary, &fb, &covers),
+            pick_covering_slot("\u{1F600}", Some(1), primary, &fb, &covers, &no_colour),
             None
         );
     }
@@ -2092,7 +2273,7 @@ mod tests {
         let primary = fid(0);
         let fb: SmallVec<[(FontId, SharedString); 4]> = SmallVec::new();
         let covers = |_: FontId, _: char| false;
-        assert_eq!(pick_covering_slot('a', None, primary, &fb, &covers), None);
+        assert_eq!(pick_covering_slot("a", None, primary, &fb, &covers, &no_colour), None);
     }
 
     #[test]
@@ -2110,7 +2291,7 @@ mod tests {
         let fb: SmallVec<[(FontId, SharedString); 4]> = SmallVec::new();
         let covers = |_: FontId, _: char| false;
         let text = "hello";
-        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers);
+        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers, &no_colour);
         assert_eq!(spans.as_slice(), &[span(0, text.len(), None, primary)]);
     }
 
@@ -2127,7 +2308,7 @@ mod tests {
             }
         };
         let text = "a字b";
-        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers);
+        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers, &no_colour);
         // '字' is 3 bytes so split is at 1 then 4.
         assert_eq!(
             spans.as_slice(),
@@ -2154,7 +2335,7 @@ mod tests {
         let text = "xx字y";
         let run_offset = 2;
         let run_len = text.len() - run_offset;
-        let spans = compute_run_spans(text, run_offset, run_len, primary, &fb, &covers);
+        let spans = compute_run_spans(text, run_offset, run_len, primary, &fb, &covers, &no_colour);
         assert_eq!(
             spans.as_slice(),
             &[span(2, 5, Some(0), fid(1)), span(5, 6, None, primary)]
@@ -2177,7 +2358,7 @@ mod tests {
         };
         // \u{0905} devanagari short a + \u{0902} candrabindu mark.
         let text = "\u{0905}\u{0902}";
-        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers);
+        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers, &no_colour);
         assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
     }
 
@@ -2189,7 +2370,7 @@ mod tests {
         let covers = |id: FontId, ch: char| id == fid(1) && ch != '\u{200D}';
         // family zwj sequence woman zwj girl.
         let text = "\u{1F469}\u{200D}\u{1F467}";
-        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers);
+        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers, &no_colour);
         assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
     }
 
@@ -2205,7 +2386,7 @@ mod tests {
             }
         };
         let text = "字字字";
-        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers);
+        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, &covers, &no_colour);
         assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
     }
 
@@ -2214,7 +2395,7 @@ mod tests {
         let primary = fid(0);
         let fb = chain(&[1]);
         let covers = |_: FontId, _: char| true;
-        let spans = compute_run_spans("anything", 3, 0, primary, &fb, &covers);
+        let spans = compute_run_spans("anything", 3, 0, primary, &fb, &covers, &no_colour);
         assert!(spans.is_empty());
     }
 }

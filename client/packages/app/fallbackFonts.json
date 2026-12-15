@@ -1,5 +1,5 @@
 {
-  "comment": "The Noto families the app falls back to, read by fallbackFonts.ts for the app's stylesheets and by scripts/svg_fonts.py for the fonts SVG previews are drawn with. Fontsource ids after noto-sans- (noto-serif- for serifVariable): variable families, families in one weight only, variable serif families for scripts with no Noto Sans, and the regional CJK faces in the order a page of no CJK language uses; and the slices each family's faces before it already draw.",
+  "comment": "The Noto families the app falls back to, read by fallbackFonts.ts for the app's stylesheets and by scripts/svg_fonts.py for the fonts SVG previews are drawn with. Fontsource ids after noto-sans- (noto-serif- for serifVariable): variable families, families in one weight only, variable serif families for scripts with no Noto Sans, and the regional CJK faces in the order a page of no CJK language uses; for each regional face, the languages (as :lang() ranges) whose readers expect it first, the last face in that order whose languages match winning, so a Hong Kong page that names its script too finds its own after Traditional; and the slices each family's faces before it already draw. The GPUI client (client/gpui/app/src/fonts.rs) reads the regional faces and their languages too.",
   "variable": [
     "adlam",
     "arabic",
@@ -72,6 +72,13 @@
   ],
   "serifVariable": ["tibetan"],
   "han": ["sc", "tc", "hk", "jp", "kr"],
+  "hanLanguages": {
+    "sc": ["zh-Hans", "zh-CN", "zh-SG"],
+    "tc": ["zh-Hant", "zh-TW"],
+    "hk": ["zh-HK", "zh-MO", "zh-Hant-HK", "zh-Hant-MO"],
+    "jp": ["ja"],
+    "kr": ["ko"]
+  },
   "sharedSubsets": [
     "latin",
     "latin-ext",

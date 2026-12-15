@@ -17,6 +17,11 @@
 #[cfg(webrtc_linked)]
 mod linked;
 
+// `futures` serves `linked` alone, and Cargo cannot make a dependency hang on a cfg `build.rs`
+// sets; named here, a build without the library does not report it unused.
+#[cfg(not(webrtc_linked))]
+use futures as _;
+
 use std::sync::Arc;
 
 /// Told the root mean square of what a tone factory would have played, from 0 to 1.

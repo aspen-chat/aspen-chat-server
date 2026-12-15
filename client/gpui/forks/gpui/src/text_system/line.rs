@@ -1,3 +1,4 @@
+use super::clusters::{Clusters, Row};
 use crate::{
     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
     SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
@@ -5,7 +6,10 @@ use crate::{
 };
 use derive_more::{Deref, DerefMut};
 use smallvec::SmallVec;
-use std::{ops::Range, sync::Arc};
+use std::{
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
 
 /// Pre-computed glyph data for efficient painting without per-glyph cache lookups.
 ///
@@ -47,9 +51,93 @@ pub struct ShapedLine {
     /// The text that was shaped for this line.
     pub text: SharedString,
     pub(crate) decoration_runs: SmallVec<[DecorationRun; 32]>,
+    /// Aspen fork: the line's clusters, found on first use.
+    pub(crate) clusters: LazyClusters,
 }
 
+/// Aspen fork: a shaped line's clusters as one row, found the first time they are asked for, or
+/// `None` where the text system gave no glyph metrics, or the line's length is not its text's
+/// ([`ShapedLine::with_len`]).
+#[derive(Clone, Default, Debug)]
+pub(crate) struct LazyClusters(Arc<OnceLock<Option<(Clusters, Row)>>>);
+
 impl ShapedLine {
+    fn model(&self) -> Option<&(Clusters, Row)> {
+        self.clusters
+            .0
+            .get_or_init(|| {
+                (self.layout.has_metrics() && self.layout.len == self.text.len()).then(|| {
+                    let clusters = Clusters::new(&self.text, &self.layout, None);
+                    let row = clusters.row();
+                    (clusters, row)
+                })
+            })
+            .as_ref()
+    }
+
+    /// Where a caret at `index` is drawn. Aspen fork: at the edge of its grapheme that comes
+    /// first in the grapheme's direction, so in right-to-left text at its right.
+    pub fn x_for_index(&self, index: usize) -> Pixels {
+        match self.model() {
+            Some((clusters, row)) => clusters.caret_x(row, index),
+            None => self.layout.x_for_index(index),
+        }
+    }
+
+    /// The start of the grapheme drawn over `x`, or `None` past the line's end. Aspen fork: in
+    /// either direction.
+    pub fn index_for_x(&self, x: Pixels) -> Option<usize> {
+        match self.model() {
+            Some((clusters, row)) => {
+                if x >= row.width {
+                    None
+                } else {
+                    Some(clusters.index_at(row, x).unwrap_or(row.range.start))
+                }
+            }
+            None => self.layout.index_for_x(x),
+        }
+    }
+
+    /// The grapheme boundary drawn nearest to `x`. Aspen fork: in either direction.
+    pub fn closest_index_for_x(&self, x: Pixels) -> usize {
+        match self.model() {
+            Some((clusters, row)) => clusters.closest_index(row, x),
+            None => self.layout.closest_index_for_x(x),
+        }
+    }
+
+    /// Aspen fork: what a selection of `range` covers, left to right: each run of adjacent
+    /// clusters with a grapheme selected, from the line's start. Bidirectional text can need
+    /// several.
+    pub fn selected_spans(&self, range: Range<usize>) -> SmallVec<[Range<Pixels>; 2]> {
+        match self.model() {
+            Some((clusters, row)) => clusters.selected_spans(row, range),
+            None => {
+                let (start, end) = (
+                    self.layout.x_for_index(range.start),
+                    self.layout.x_for_index(range.end),
+                );
+                smallvec::smallvec![start.min(end)..start.max(end)]
+            }
+        }
+    }
+
+    /// Aspen fork: the grapheme boundary a caret at `index` moves to with the arrow key towards
+    /// the left (`left`) or the right (`Clusters::arrow_neighbor`: in logical order, forward
+    /// towards the paragraph's end). `None` at the line's end that way, or where the text system
+    /// gave no glyph metrics.
+    pub fn arrow_neighbor(&self, index: usize, left: bool) -> Option<usize> {
+        let (clusters, _) = self.model()?;
+        clusters.arrow_neighbor(index, left)
+    }
+
+    /// Aspen fork: whether the line's paragraph runs right to left, its first strong letter
+    /// deciding (UAX #9, P2 and P3).
+    pub fn is_rtl(&self) -> bool {
+        self.model().is_some_and(|(clusters, _)| clusters.is_rtl())
+    }
+
     /// Returns a forward-only cursor for this shaped line.
     pub fn cursor(&self) -> ShapedLineCursor<'_> {
         assert_eq!(
@@ -100,6 +188,8 @@ impl ShapedLine {
             runs: layout.runs.clone(),
             len,
         });
+        // Aspen fork: the clusters found from the line it was.
+        self.clusters = LazyClusters::default();
         self
     }
 
@@ -244,12 +334,14 @@ impl ShapedLine {
             layout: Arc::new(left_layout),
             text: left_text,
             decoration_runs: left_decorations,
+            clusters: Default::default(),
         };
 
         let right = ShapedLine {
             layout: Arc::new(right_layout),
             text: right_text,
             decoration_runs: right_decorations,
+            clusters: Default::default(),
         };
 
         (left, right)
@@ -370,6 +462,7 @@ impl<'a> ShapedLineCursor<'a> {
             }),
             text: SharedString::new(&self.line.text[previous_index..byte_index]),
             decoration_runs: decorations,
+            clusters: Default::default(),
         }
     }
 
@@ -454,6 +547,21 @@ impl WrappedLine {
     /// The length of the underlying, unwrapped layout, in utf-8 bytes.
     pub fn len(&self) -> usize {
         self.layout.len()
+    }
+
+    /// Aspen fork: [`WrappedLineLayout::selection_bounds`], each glyph's ink measured by
+    /// `text_system`.
+    pub fn selection_bounds_in(
+        &self,
+        range: Range<usize>,
+        line_height: Pixels,
+        text_system: &crate::TextSystem,
+    ) -> Vec<Bounds<Pixels>> {
+        let font_size = self.layout.font_size();
+        self.layout
+            .selection_bounds(range, line_height, |font_id, glyph_id, is_emoji| {
+                text_system.glyph_ink(font_id, glyph_id, font_size, is_emoji)
+            })
     }
 
     /// Paint this line of text to the window.
@@ -614,17 +722,21 @@ fn paint_line(
                         }
                     }
 
+                    // Aspen fork: a row starts from its first glyph's pen, where the glyph may
+                    // be drawn off it (a mark), not from the glyph.
+                    let row_start = layout.pen_at(WrapBoundary { run_ix, glyph_ix });
                     glyph_origin.x = aligned_origin_x(
                         origin,
                         align_width.unwrap_or(layout.width),
-                        glyph.position.x,
+                        row_start,
                         &align,
                         layout,
                         wraps.peek(),
                     );
                     glyph_origin.y += line_height;
                     anchor_x = glyph_origin.x;
-                    anchor_position = glyph.position.x;
+                    anchor_position = row_start;
+                    glyph_origin.x = anchor_x + (glyph.position.x - anchor_position);
                 }
 
                 let mut finished_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> =
@@ -749,9 +861,8 @@ fn paint_line(
 
         let mut last_line_end_x = first_glyph_x + layout.width;
         if let Some(boundary) = wrap_boundaries.last() {
-            let run = &layout.runs[boundary.run_ix];
-            let glyph = &run.glyphs[boundary.glyph_ix];
-            last_line_end_x -= glyph.position.x;
+            // Aspen fork: from the last row's start, not its first glyph.
+            last_line_end_x -= layout.pen_at(*boundary);
         }
 
         if let Some((mut underline_start, underline_style, underline_range)) =
@@ -852,17 +963,21 @@ fn paint_line_background(
                         }
                     }
 
+                    // Aspen fork: a row starts from its first glyph's pen, where the glyph may
+                    // be drawn off it (a mark), not from the glyph.
+                    let row_start = layout.pen_at(WrapBoundary { run_ix, glyph_ix });
                     glyph_origin.x = aligned_origin_x(
                         origin,
                         align_width.unwrap_or(layout.width),
-                        glyph.position.x,
+                        row_start,
                         &align,
                         layout,
                         wraps.peek(),
                     );
                     glyph_origin.y += line_height;
                     anchor_x = glyph_origin.x;
-                    anchor_position = glyph.position.x;
+                    anchor_position = row_start;
+                    glyph_origin.x = anchor_x + (glyph.position.x - anchor_position);
                 }
 
                 let mut finished_background: Option<(Point<Pixels>, Hsla)> = None;
@@ -915,9 +1030,8 @@ fn paint_line_background(
 
         let mut last_line_end_x = origin.x + layout.width;
         if let Some(boundary) = wrap_boundaries.last() {
-            let run = &layout.runs[boundary.run_ix];
-            let glyph = &run.glyphs[boundary.glyph_ix];
-            last_line_end_x -= glyph.position.x;
+            // Aspen fork: from the last row's start, not its first glyph.
+            last_line_end_x -= layout.pen_at(*boundary);
         }
 
         if let Some((mut background_origin, background_color)) = current_background.take() {
@@ -945,8 +1059,9 @@ fn aligned_origin_x(
     layout: &LineLayout,
     wrap_boundary: Option<&&WrapBoundary>,
 ) -> Pixels {
-    let end_of_line = if let Some(WrapBoundary { run_ix, glyph_ix }) = wrap_boundary {
-        layout.runs[*run_ix].glyphs[*glyph_ix].position.x
+    // Aspen fork: the next row's start, not its first glyph.
+    let end_of_line = if let Some(boundary) = wrap_boundary {
+        layout.pen_at(**boundary)
     } else {
         layout.width
     };
@@ -1001,6 +1116,7 @@ mod tests {
             }),
             text: SharedString::new(text),
             decoration_runs: SmallVec::from(decorations.to_vec()),
+            clusters: Default::default(),
         }
     }
 
@@ -1269,6 +1385,7 @@ mod tests {
                             glyph_ix: 2,
                         }]),
                         wrap_width: Some(px(16.)),
+                        rows: None,
                     }),
                     text: line.text,
                     decoration_runs: line.decoration_runs.into_vec(),
@@ -1428,6 +1545,7 @@ mod tests {
             }),
             text: "abcdef".into(),
             decoration_runs: SmallVec::new(),
+            clusters: Default::default(),
         };
 
         // First split at byte 2 — mid-run in run A
@@ -1718,6 +1836,7 @@ mod tests {
             }),
             text: "a😀bcdef".into(),
             decoration_runs: SmallVec::new(),
+            clusters: Default::default(),
         };
         let mut cursor = line.cursor();
         let first = cursor.take_until(5);

@@ -511,10 +511,11 @@ impl LineWrapper {
         (text, Cow::Borrowed(runs))
     }
 
-    /// The byte offsets in `text` at which a line break is allowed.
+    /// The byte offsets in `text` at which a line break is allowed (UAX #14). Aspen fork: with
+    /// ICU4X's dictionaries for the scripts that set no spaces between words (Thai, Lao, Khmer,
+    /// Myanmar), as browsers break them; without, those break only at spaces.
     pub(crate) fn break_indices(text: &str) -> impl Iterator<Item = usize> {
-        icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
-            .segment_str(text)
+        icu_segmenter::LineSegmenter::new_dictionary(Default::default()).segment_str(text)
     }
 
     #[inline(always)]
