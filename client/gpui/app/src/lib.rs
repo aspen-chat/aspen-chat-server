@@ -11,6 +11,7 @@ mod attributions;
 #[cfg(feature = "automation")]
 pub mod automation;
 mod avatar;
+pub mod background;
 mod blocking;
 pub mod calls;
 mod composer;

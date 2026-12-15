@@ -141,6 +141,7 @@ the other's files or both run the same vectors.
   | `spec/settings_search_vectors.json`             | `core/src/settings_search.rs`                       | `packages/app/src/features/settings-search/match.test.ts`                                             |
   | `spec/moderation_actions.json`                  | `core/src/admin.rs`                                 | `packages/app/src/i18n/messages.test.ts`                                                              |
   | `spec/attribution_license_file_vectors.json`    | `attributions/src/license_files.rs`                 | `packages/app/attributions/plugin.test.ts`                                                            |
+  | `spec/autostart_entry_vectors.json`             | `desktop/src/autostart.rs`                          | `packages/desktop/src/main/autostartEntry.test.ts`                                                    |
 
 ## Text
 
@@ -672,14 +673,14 @@ or every link of a message gone or refused, is marked `Missing::Link`, shown as 
 The desktop app takes `aspen://app/…` links, the ones invites and sign-in codes are shared as where
 a deployment names no web client, as the Electron app does (`appLinks.ts`): from its command line,
 from macOS's open-URL events, and from later launches. One instance runs at a time
-(`desktop/src/instance.rs`): a launch while one runs hands it its link, or asks it to come to the
-front, and quits. They meet at a local socket made for the user alone: on Unix in a directory of the
-app's data directory checked to be the user's and closed to others; on Windows a named pipe named
-after the user's SID and session, made as the first of its name and reachable by that SID alone,
-whose server a launch checks runs as the same user before handing it anything. Where the socket is
-not the user's, the launch runs on its own and hands nothing over. Only links that start
-`aspen://app/` and are at most 2048 UTF-16 code units long are taken (`core::route::app_link`), and
-the window comes to the front for each.
+(`desktop/src/instance.rs`): a launch while one runs hands it its link, or asks it to show its
+window, hidden or not, and come to the front, and quits. They meet at a local socket made for the
+user alone: on Unix in a directory of the app's data directory checked to be the user's and closed
+to others; on Windows a named pipe named after the user's SID and session, made as the first of its
+name and reachable by that SID alone, whose server a launch checks runs as the same user before
+handing it anything. Where the socket is not the user's, the launch runs on its own and hands
+nothing over. Only links that start `aspen://app/` and are at most 2048 UTF-16 code units long are
+taken (`core::route::app_link`), and the window is shown and comes to the front for each.
 
 `Root::open_link` reads a link as `parseAspenLink` does (`core::route::aspen_link`, over
 `markup::links::aspen_link`, held to it by `spec/markup/aspen_links.json`). Signed out, the
@@ -970,6 +971,25 @@ its settings with its operator command and reading its mail from Mailpit.
   as in Chromium, so does Ctrl with the wheel, a notch a step and a touchpad's scroll a step for
   each 50 pixels. Settings' Appearance offers the steps as a menu, and in a build with no zoom of
   its own says what zooms it instead. The title bar's strip grows with it.
+- **Running in the background** (`app::background`, as
+  [Running in the background](background-and-tray.md) describes the Electron app's): closing the
+  window hides it, through the `gpui` fork's `Window::set_shown`, so the screens, event streams, and
+  any call go on, and the first hide says so in a system notification. The desktop shell
+  (`desktop/src/background.rs`) keeps `background.json` in the profile, read as the Electron app
+  reads it, and gives the app the tray and opening at sign-in; the app decides the rest for every
+  shell alike, so a build that installs none closes its window as before. On Linux the tray is a
+  StatusNotifierItem served by `ksni` on a thread of its own (`desktop/src/tray.rs`), drawn from
+  `packages/desktop/build/icons/`: clicking it shows the window, and its menu holds Show or Hide,
+  Mute microphone during a call under any account (ticked while muted, greyed where the reader
+  cannot unmute), and Quit, in the app's language and its direction. A close that would end the app
+  (hiding turned off, or the tray's Quit) asks first while a message waits for files still
+  uploading, and choosing to keep uploading ends the quit. A second launch, or a link the system
+  hands the app, shows the hidden window. Opening at sign-in is the XDG autostart entry
+  `aspen-gpui.desktop` (`desktop/src/autostart.rs`, the same text as the Electron app's,
+  `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the Electron app's, and
+  starting the app with `--background`, which opens its window hidden. Settings shows both choices,
+  the second read back from the entry and offered only in a release build outside Flatpak. Windows
+  and macOS have neither hiding nor a tray yet, so their window closes.
 - **The log file** (`desktop/src/file_log.rs`, as [the desktop log](desktop-log.md) describes the
   Electron app's): `aspen.log` in the profile's `logs/` directory (`~/Library/Logs/Aspen GPUI` on
   macOS), rolled to `aspen.old.log` at 256 KiB, each entry stamped in UTC to the millisecond, cut at
@@ -981,7 +1001,10 @@ its settings with its operator command and reading its mail from Mailpit.
 
 `app/examples/shell.rs` drives About, the attributions, and the documents, signed out and in,
 checking each by what it shows and the window's title, and the zoom: a window opened over a profile
-that kept one, Settings' menu, the keys, and Ctrl with the wheel.
+that kept one, Settings' menu, the keys, and Ctrl with the wheel. `app/examples/background.rs`
+drives running in the background through a shell of its own: closing, the first hide's notice, the
+tray's menu in English and in a right-to-left language, its Mute through a call and a moderator's
+mute, opening at sign-in, and the sending guard while an upload is held back by a slow proxy.
 
 ## Calls
 
@@ -1208,26 +1231,30 @@ not fork is listed in its `KNOWN`, with the reason, and the run fails when one i
 
 ## Forks
 
-Ten crates are built from copies under `client/gpui/forks/`. Nine are put in place of the published
-ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input counts as the
-pointer's, a base text style for the window, a scale of the text within part of it, what the message
-list needs to hold the view still, lines laid out from their clusters in reading order (see Text),
-what its accessibility tree says of pressed controls and labels, Click pressing an element wherever
-it is, and a test window that says its title; `gpui_renderer_wgpu`, whose text system draws a
-variable font at the weight asked for, paints COLRv1 colour glyphs, chooses a face by the whole
-grapheme and its presentation, and places a line's baseline by the font asked for; `cosmic-text`,
-which shapes a line whole and each grapheme in the face that draws it; `harfrust`, which forms
-Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose input draws and moves its selection by
-cluster, and whose popovers can be named and leave a menu to be the menu; `markdown` (markdown-rs),
-which reads `*` and `_` written against each other as micromark does; `accesskit_android`, which
-sends Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which
-tells AT-SPI which landmark a landmark is, that a disabled button is disabled, and which nodes are
-in a live region; and `gpui-component`, whose Close buttons are named in the app's language, whose
-icon-only buttons' tooltips are their names, and whose overlays start below the title bar the app
-draws. The tenth, `gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names
-by path (see Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a
-workspace of its own, its tests run from its own directory. `forks/README.md` says what each
-changes, how to run its tests, and when it can be dropped.
+Eleven crates are built from copies under `client/gpui/forks/`. Ten are put in place of the
+published ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input
+counts as the pointer's, a base text style for the window, a scale of the text within part of it,
+what the message list needs to hold the view still, lines laid out from their clusters in reading
+order (see Text), what its accessibility tree says of pressed controls and labels, Click pressing an
+element wherever it is, a test window that says its title, which way a sorted column heading sorts
+(`aria_sort`), a window zoomed as a browser zooms a page (`Window::set_zoom`), and a window hidden
+and shown again in place (`Window::set_shown`); `gpui_platform_linux`, whose Wayland and X11 windows
+can be hidden and shown again, keeping their title, size, and state; `gpui_renderer_wgpu`, whose
+text system draws a variable font at the weight asked for, paints COLRv1 colour glyphs, chooses a
+face by the whole grapheme and its presentation, and places a line's baseline by the font asked for;
+`cosmic-text`, which shapes a line whole and each grapheme in the face that draws it; `harfrust`,
+which forms Bengali's ra-phala as HarfBuzz does; `gpui-base`, whose input draws and moves its
+selection by cluster, and whose popovers can be named and leave a menu to be the menu; `markdown`
+(markdown-rs), which reads `*` and `_` written against each other as micromark does;
+`accesskit_android`, which sends Android no accessibility event while accessibility is off;
+`accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is, that a disabled button is
+disabled, which way a sorted heading sorts, and which nodes are in a live region; and
+`gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
+tooltips are their names, and whose overlays start below the title bar the app draws. The eleventh,
+`gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path (see
+Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace of
+its own, its tests run from its own directory. `forks/README.md` says what each changes, how to run
+its tests, and when it can be dropped.
 
 ## Android
 

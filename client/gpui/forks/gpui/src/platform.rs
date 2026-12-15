@@ -1334,6 +1334,15 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>>;
     fn activate(&self);
+    /// Aspen fork: hides the window (`shown` false) or shows it again, keeping the window and
+    /// all it holds, as an app that closes to a tray keeps its window. Answers whether the
+    /// platform can; one that cannot answers `false` and leaves the window as it was. A hidden
+    /// window's [`Self::visibility`] is [`WindowVisibility::Hidden`], and it is asked for no
+    /// frames until it is shown again. A window opened with [`WindowParams::show`] false starts
+    /// hidden on a platform that answers `true` here.
+    fn set_shown(&self, _shown: bool) -> bool {
+        false
+    }
     /// Requests that the operating system draw attention to this window.
     fn request_attention(&self) {}
     fn is_active(&self) -> bool;

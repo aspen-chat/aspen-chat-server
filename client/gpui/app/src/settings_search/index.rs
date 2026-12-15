@@ -32,6 +32,12 @@ pub enum Setting {
     UserNotificationsSystem,
     #[strum(serialize = "user.notifications.sounds")]
     UserNotificationsSounds,
+    #[strum(serialize = "user.desktop")]
+    UserDesktop,
+    #[strum(serialize = "user.desktop.hideOnClose")]
+    UserDesktopHideOnClose,
+    #[strum(serialize = "user.desktop.openAtLogin")]
+    UserDesktopOpenAtLogin,
     #[strum(serialize = "user.language")]
     UserLanguage,
     #[strum(serialize = "user.appearance")]
@@ -103,6 +109,16 @@ pub struct UserContext {
     pub calls: bool,
     /// A platform whose reader may keep the system's title bar (`title_bar::CHOOSABLE`).
     pub title_bar: bool,
+    pub desktop: Desktop,
+}
+
+/// Which of the desktop app's choices its shell offers (`background::offered`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Desktop {
+    /// A tray, which closing the window may leave the app in.
+    pub hide_on_close: bool,
+    /// Opening, hidden, at sign-in to the computer.
+    pub open_at_login: bool,
 }
 
 fn nowhere() -> Vec<String> {
@@ -121,6 +137,10 @@ fn notifications() -> Vec<String> {
     vec![tr::notifications::settings()]
 }
 
+fn desktop() -> Vec<String> {
+    vec![tr::desktop_background::settings()]
+}
+
 fn appearance() -> Vec<String> {
     vec![tr::settings::appearance()]
 }
@@ -131,6 +151,18 @@ fn with_calls(context: &UserContext) -> super::Availability {
 
 fn with_title_bar(context: &UserContext) -> super::Availability {
     offered_if(context.title_bar)
+}
+
+fn with_desktop(context: &UserContext) -> super::Availability {
+    offered_if(context.desktop.hide_on_close || context.desktop.open_at_login)
+}
+
+fn with_hide_on_close(context: &UserContext) -> super::Availability {
+    offered_if(context.desktop.hide_on_close)
+}
+
+fn with_open_at_login(context: &UserContext) -> super::Availability {
+    offered_if(context.desktop.open_at_login)
 }
 
 /// A user setting with no tab, hint, or tags.
@@ -208,6 +240,32 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
             Setting::UserNotificationsSounds,
             tr::notifications::sounds,
             notifications,
+        )
+    },
+    Entry {
+        availability: Some(with_desktop),
+        ..user(
+            Setting::UserDesktop,
+            tr::desktop_background::settings,
+            nowhere,
+        )
+    },
+    Entry {
+        hint: Some(tr::desktop_background::hide_on_close_hint),
+        availability: Some(with_hide_on_close),
+        ..user(
+            Setting::UserDesktopHideOnClose,
+            tr::desktop_background::hide_on_close,
+            desktop,
+        )
+    },
+    Entry {
+        hint: Some(tr::desktop_background::open_at_login_hint),
+        availability: Some(with_open_at_login),
+        ..user(
+            Setting::UserDesktopOpenAtLogin,
+            tr::desktop_background::open_at_login,
+            desktop,
         )
     },
     Entry {

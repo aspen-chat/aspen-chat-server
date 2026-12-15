@@ -4,6 +4,9 @@ The desktop app keeps running without its window, so messages, notifications, an
 the reader. It is the Electron process itself that keeps running: the window is hidden, not
 destroyed, so its page, its event streams, and any call go on as they were.
 
+The GPUI desktop app does the same, on Linux so far, with its own window hidden in place of a page;
+[the GPUI client](gpui-client.md) says how, under The shell around the app.
+
 | Piece                                    | Where                                                              |
 | ---------------------------------------- | ------------------------------------------------------------------ |
 | The tray, hiding on close, open at login | `packages/desktop/src/main/background.ts`                          |
@@ -60,6 +63,9 @@ The choice Settings shows is read back from that store, so it is what the system
 offered only by an installed app: a development build would register the bare Electron, as with
 `aspen://` links. The Flatpak does not offer it, since a sandboxed app's autostart is the Background
 portal's to keep, which the app does not yet ask.
+
+The Linux entry is written by `autostartEntry.ts` here and by `desktop/src/autostart.rs` in the GPUI
+app, and `spec/autostart_entry_vectors.json` holds the two to the same text.
 
 ## What is kept
 

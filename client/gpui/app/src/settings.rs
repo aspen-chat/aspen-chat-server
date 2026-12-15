@@ -1,11 +1,11 @@
 //! The caller's settings (`SettingsDialog.tsx`), in the TypeScript client's order of what this
 //! client has: their account, audio and video (on the builds with calls), notifications, the
-//! language shown, appearance, messages, privacy, the people they blocked, and developer mode,
-//! with About Aspen and Sign out at the foot. Each setting is kept
-//! where the TypeScript client keeps it: on this install (the palette, the colour scheme, the
-//! contrast, the language until the account's is read), on this device as a device preference,
-//! or with the account as an account preference, which every device of theirs follows
-//! (`preferences.md`).
+//! desktop app's (where its shell offers them, `background::settings_section`), the language
+//! shown, appearance, messages, privacy, the people they blocked, and developer mode, with About
+//! Aspen and Sign out at the foot. Each setting is kept where the TypeScript client keeps it: on this install
+//! (the palette, the colour scheme, the contrast, the language until the account's is read, the
+//! desktop app's in `background.json`), on this device as a device preference, or with the
+//! account as an account preference, which every device of theirs follows (`preferences.md`).
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::failure::failure_text;
@@ -119,7 +119,7 @@ impl AudioSettings {
 }
 
 /// A section of Settings: a heading over what it holds.
-fn section(id: &'static str, heading: String, cx: &App) -> Stateful<Div> {
+pub(crate) fn section(id: &'static str, heading: String, cx: &App) -> Stateful<Div> {
     let tokens = cx.tokens();
     v_flex()
         .id(id)
@@ -177,7 +177,7 @@ fn radio_choices(
 }
 
 /// A checkbox with a hint beneath it, anchored as `setting` for the settings search.
-fn toggle(
+pub(crate) fn toggle(
     id: &'static str,
     setting: Setting,
     label: String,
@@ -864,6 +864,7 @@ impl Render for Settings {
             let context = crate::settings_search::index::UserContext {
                 calls: cfg!(calls),
                 title_bar: crate::title_bar::CHOOSABLE,
+                desktop: crate::background::offered(cx),
             };
             let found = crate::settings_search::find(
                 crate::settings_search::index::USER_SETTINGS,
@@ -887,6 +888,7 @@ impl Render for Settings {
         #[cfg(not(calls))]
         let audio: Option<AnyElement> = None;
         let notifications = self.notifications(cx);
+        let desktop = crate::background::settings_section(cx);
         let language = self.language(cx);
         let appearance = self.appearance(window, cx);
         let messages =
@@ -932,6 +934,9 @@ impl Render for Settings {
                             .child(anchor(Setting::UserAccount, account, cx))
                             .children(audio.map(|audio| anchor(Setting::UserAudio, audio, cx)))
                             .child(anchor(Setting::UserNotifications, notifications, cx))
+                            .children(
+                                desktop.map(|desktop| anchor(Setting::UserDesktop, desktop, cx)),
+                            )
                             .child(anchor(Setting::UserLanguage, language, cx))
                             .child(anchor(Setting::UserAppearance, appearance, cx))
                             .child(messages)

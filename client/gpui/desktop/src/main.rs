@@ -1,21 +1,34 @@
 //! The GPUI client for Linux, macOS, Windows, and iOS.
 
 mod allocator;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod autostart;
+#[cfg(not(target_os = "ios"))]
+mod background;
 #[cfg(not(target_os = "ios"))]
 mod file_log;
 #[cfg(not(target_os = "ios"))]
 mod instance;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod tray;
 mod shipped {
     include!(concat!(env!("OUT_DIR"), "/shipped.rs"));
 }
 
 use aspen_client_io::Io;
+use aspen_gpui::background::TrayAction;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::*;
 
 /// What reaches the window from outside it: a link to open, or `None` to come to the front.
 type Handed = Option<String>;
+
+/// What the window is asked from outside it: by another launch, or by the tray.
+enum Arrival {
+    Handed(Handed),
+    Tray(TrayAction),
+}
 
 fn main() {
     #[cfg(not(target_os = "ios"))]
@@ -30,7 +43,16 @@ fn main() {
     let launched = std::env::args_os()
         .skip(1)
         .find_map(|arg| aspen_gpui::app_link(arg.to_str()?).map(str::to_owned));
-    let (handed, mut arriving) = mpsc::unbounded::<Handed>();
+    // The launch at sign-in opens the window hidden, where the platform can show it again from
+    // the tray; a launch with a link to open shows it.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    let hidden = launched.is_none()
+        && std::env::args_os()
+            .skip(1)
+            .any(|arg| arg == autostart::BACKGROUND_ARG);
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    let hidden = false;
+    let (handed, arriving) = mpsc::unbounded::<Handed>();
     #[cfg(not(target_os = "ios"))]
     match &data_dir {
         Ok(dir) => match instance::claim(dir, launched.as_deref(), handed.clone()) {
@@ -56,6 +78,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let (tray_actions, tray_asked) = mpsc::unbounded::<TrayAction>();
+    #[cfg(not(target_os = "ios"))]
+    let shell = background::DesktopShell::new(data_dir.as_deref().ok(), tray_actions);
+    #[cfg(target_os = "ios")]
+    drop(tray_actions);
     let app = application().with_assets(aspen_gpui::icons::Assets::default());
     // macOS hands over the links it opens as an event, which may come before the app is ready.
     app.on_open_urls({
@@ -77,25 +104,41 @@ fn main() {
             cx.quit();
             return;
         }
+        #[cfg(not(target_os = "ios"))]
+        aspen_gpui::background::install(std::rc::Rc::new(shell), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(720.)), cx)),
+            show: !hidden,
+            focus: !hidden,
             ..aspen_gpui::title_bar::window_options(&*profile.storage)
         };
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+            aspen_gpui::background::attach(window, cx);
             cx.new(|cx| aspen_gpui::Root::new(io, profile, window, cx))
         });
         cx.spawn(async move |cx| -> Result<()> {
             let (window, root) = opening.await?;
-            while let Some(handed) = arriving.next().await {
-                cx.update_window(window, |_, window, cx| match handed {
-                    Some(link) => root.update(cx, |root, cx| root.open_link(link, window, cx)),
-                    None => window.activate_window(),
+            let mut arrivals = futures::stream::select(
+                arriving.map(Arrival::Handed),
+                tray_asked.map(Arrival::Tray),
+            );
+            while let Some(arrival) = arrivals.next().await {
+                cx.update_window(window, |_, window, cx| match arrival {
+                    Arrival::Handed(handed) => {
+                        aspen_gpui::background::reveal(window, cx);
+                        if let Some(link) = handed {
+                            root.update(cx, |root, cx| root.open_link(link, window, cx));
+                        }
+                    }
+                    Arrival::Tray(action) => aspen_gpui::background::act(action, window, cx),
                 })?;
             }
             Ok(())
         })
         .detach_and_log_err(cx);
-        cx.activate(true);
+        if !hidden {
+            cx.activate(true);
+        }
     });
 }
 

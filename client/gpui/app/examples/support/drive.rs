@@ -318,6 +318,11 @@ pub fn reveal_in(
     );
 }
 
+/// [`reveal_in`] Settings, for the control labelled `label`.
+pub fn reveal_in_settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+    reveal_in(cx, window, label, |window| window.try_find("settings"));
+}
+
 /// [`reveal_in`] for the element `target` finds, which `what` names in a failure.
 pub fn reveal_where(
     cx: &mut HeadlessAppContext,

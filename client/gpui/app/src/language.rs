@@ -65,6 +65,8 @@ pub fn choose(choice: &str, cx: &mut App) {
         chosen.storage.set(STORAGE_KEY, choice);
     }
     cx.refresh_windows();
+    // The tray's words, which no window draws.
+    crate::background::refresh(cx);
 }
 
 /// Shows the account's choice, once its preferences are read; until then this install's stays.

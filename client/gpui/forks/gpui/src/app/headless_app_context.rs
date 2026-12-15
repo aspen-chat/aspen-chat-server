@@ -118,7 +118,10 @@ impl HeadlessAppContext {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 focus: false,
-                show: false,
+                // Aspen fork: shown, as the window it stands for is; the test platform draws it
+                // offscreen either way, and starts a window opened unshown as hidden
+                // (`PlatformWindow::set_shown`).
+                show: true,
                 ..Default::default()
             },
             build_root,
