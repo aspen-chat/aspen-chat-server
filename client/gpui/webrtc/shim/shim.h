@@ -197,9 +197,14 @@ enum {
 AwrTrack* awr_factory_screen(AwrFactory* factory, AwrStr id, int32_t pattern, void* events);
 
 // Hands each frame of a video track to `awr_frame(context, ...)`, upright, as BGRA, mirrored
-// left to right when `mirror` is set, on whichever thread WebRTC delivers it. Null when the
-// track is not video.
-AwrSink* awr_track_watch(AwrTrack* track, int32_t mirror, void* context);
+// left to right when `mirror` is set, scaled down to fit within `max_width` by `max_height` where
+// it is larger (0: no bound), on whichever thread WebRTC delivers it. Null when the track is not
+// video.
+AwrSink* awr_track_watch(AwrTrack* track,
+                         int32_t mirror,
+                         int32_t max_width,
+                         int32_t max_height,
+                         void* context);
 // Stops a watch: once it answers, `awr_frame` is not called with its context again.
 void awr_sink_destroy(AwrSink* sink);
 

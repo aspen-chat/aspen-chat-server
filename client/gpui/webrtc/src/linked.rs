@@ -227,6 +227,8 @@ mod ffi {
         pub fn awr_track_watch(
             track: *mut AwrTrack,
             mirror: i32,
+            max_width: i32,
+            max_height: i32,
             context: *mut c_void,
         ) -> *mut AwrSink;
         pub fn awr_sink_destroy(sink: *mut AwrSink);
@@ -737,8 +739,21 @@ impl WebRtc {
     }
 
     /// Watches a video track the engine names, this client's camera (`mirror`ed, as a preview of
-    /// oneself is shown) or a received one; `None` when no such video track is held.
-    pub fn watch(&self, track: &TrackId, mirror: bool, sink: FrameSink) -> Option<VideoWatch> {
+    /// oneself is shown) or a received one, its frames scaled down to fit within `bound` where
+    /// larger; `None` when no such video track is held.
+    pub fn watch(
+        &self,
+        track: &TrackId,
+        mirror: bool,
+        bound: Option<(u32, u32)>,
+        sink: FrameSink,
+    ) -> Option<VideoWatch> {
+        let (max_width, max_height) = bound.map_or((0, 0), |(width, height)| {
+            (
+                i32::try_from(width).unwrap_or(i32::MAX),
+                i32::try_from(height).unwrap_or(i32::MAX),
+            )
+        });
         let track = self.tracks.get(track)?;
         let watching = Box::new(Watching(sink));
         // SAFETY: a live track; `watching` outlives the watch (`VideoWatch`'s drop).
@@ -746,6 +761,8 @@ impl WebRtc {
             ffi::awr_track_watch(
                 track.raw,
                 i32::from(mirror),
+                max_width,
+                max_height,
                 (&raw const *watching).cast_mut().cast(),
             )
         };

@@ -4,6 +4,7 @@
 
 #include <glib.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -564,7 +565,8 @@ class PatternSource : public FrameSource {
 // user's own camera is shown to them.
 class FrameSink : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
  public:
-  FrameSink(void* context, bool mirror) : context_(context), mirror_(mirror) {}
+  FrameSink(void* context, bool mirror, int max_width, int max_height)
+      : context_(context), mirror_(mirror), max_width_(max_width), max_height_(max_height) {}
   void OnFrame(const webrtc::VideoFrame& frame) override {
     webrtc::scoped_refptr<webrtc::I420BufferInterface> buffer =
         frame.video_frame_buffer()->ToI420();
@@ -573,6 +575,17 @@ class FrameSink : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
     }
     if (frame.rotation() != webrtc::kVideoRotation_0) {
       buffer = webrtc::I420Buffer::Rotate(*buffer, frame.rotation());
+    }
+    // Scaled within the bound, keeping its shape, before it is converted and crosses.
+    const double scale =
+        std::min({1.0, max_width_ > 0 ? static_cast<double>(max_width_) / buffer->width() : 1.0,
+                  max_height_ > 0 ? static_cast<double>(max_height_) / buffer->height() : 1.0});
+    if (scale < 1.0) {
+      const int scaled_width = std::max(2, static_cast<int>(buffer->width() * scale) & ~1);
+      const int scaled_height = std::max(2, static_cast<int>(buffer->height() * scale) & ~1);
+      auto scaled = webrtc::I420Buffer::Create(scaled_width, scaled_height);
+      scaled->ScaleFrom(*buffer);
+      buffer = scaled;
     }
     const int width = buffer->width();
     const int height = buffer->height();
@@ -592,6 +605,8 @@ class FrameSink : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
  private:
   void* const context_;
   const bool mirror_;
+  const int max_width_;
+  const int max_height_;
   // Kept between frames, which are mostly of one size, so a frame allocates nothing.
   std::vector<uint8_t> bgra_;
   std::vector<uint8_t> mirrored_;
@@ -1342,14 +1357,18 @@ AwrTrack* awr_factory_screen(AwrFactory* factory, AwrStr id, int32_t pattern, vo
   return new AwrTrack{track};
 }
 
-AwrSink* awr_track_watch(AwrTrack* track, int32_t mirror, void* context) {
+AwrSink* awr_track_watch(AwrTrack* track,
+                         int32_t mirror,
+                         int32_t max_width,
+                         int32_t max_height,
+                         void* context) {
   if (track->track->kind() != webrtc::MediaStreamTrackInterface::kVideoKind) {
     return nullptr;
   }
   auto* sink = new AwrSink{
       webrtc::scoped_refptr<webrtc::VideoTrackInterface>(
           static_cast<webrtc::VideoTrackInterface*>(track->track.get())),
-      std::make_unique<FrameSink>(context, mirror != 0)};
+      std::make_unique<FrameSink>(context, mirror != 0, max_width, max_height)};
   sink->track->AddOrUpdateSink(sink->sink.get(), webrtc::VideoSinkWants());
   return sink;
 }

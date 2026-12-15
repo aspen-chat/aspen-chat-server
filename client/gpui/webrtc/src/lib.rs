@@ -159,6 +159,7 @@ mod unlinked {
             &self,
             _track: &TrackId,
             _mirror: bool,
+            _bound: Option<(u32, u32)>,
             _sink: FrameSink,
         ) -> Option<VideoWatch> {
             match *self {}

@@ -272,7 +272,7 @@ fn a_picture_sent_is_drawn_on_the_other_side() {
             .expect("a pattern track");
         let (preview, preview_sink) = seeing();
         let _preview = sender
-            .watch(&camera, false, preview_sink)
+            .watch(&camera, false, None, preview_sink)
             .expect("the sent track is watched");
         let linked = Linked::new(&sender, &receiver, MediaKind::Video, camera).await;
         let received = linked
@@ -281,7 +281,7 @@ fn a_picture_sent_is_drawn_on_the_other_side() {
             .expect("the section has a track");
         let (seen, sink) = seeing();
         let watch = receiver
-            .watch(&received, false, sink)
+            .watch(&received, false, None, sink)
             .expect("the received track is watched");
         linked
             .until("30 frames were drawn", || seen.lock().unwrap().frames >= 30)
@@ -329,7 +329,7 @@ fn a_preview_of_oneself_is_mirrored() {
         .expect("a pattern track");
     let (mirrored, sink) = seeing();
     let _watch = webrtc
-        .watch(&camera, true, sink)
+        .watch(&camera, true, None, sink)
         .expect("the track is watched");
     let started = Instant::now();
     while mirrored.lock().unwrap().frames < 10 {
@@ -400,7 +400,7 @@ fn a_shared_screen_is_drawn_on_the_other_side_and_lets_go_of_its_listener() {
             .expect("the section has a track");
         let (seen, sink) = seeing();
         let _watch = receiver
-            .watch(&received, false, sink)
+            .watch(&received, false, None, sink)
             .expect("the received track is watched");
         linked
             .until("30 frames of the screen were drawn", || {
@@ -420,4 +420,27 @@ fn a_shared_screen_is_drawn_on_the_other_side_and_lets_go_of_its_listener() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(*told.lock().unwrap(), vec![ShareState::Started]);
+}
+
+#[test]
+fn a_watch_with_a_bound_gets_frames_within_it_of_the_same_shape() {
+    let (_, played) = level();
+    let webrtc = tone(0.0, played);
+    let camera = webrtc
+        .open_camera(&CameraChoice::Pattern)
+        .expect("a pattern track");
+    let (seen, sink) = seeing();
+    let _watch = webrtc
+        .watch(&camera, false, Some((400, 400)), sink)
+        .expect("the track is watched");
+    let started = Instant::now();
+    while seen.lock().unwrap().frames < 3 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the pattern made no frames"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // 1920 by 1080 fitted within 400 by 400, to even sizes.
+    assert_eq!(seen.lock().unwrap().size, (400, 224));
 }
