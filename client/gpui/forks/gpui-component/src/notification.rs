@@ -487,7 +487,8 @@ impl Render for Notification {
                     .child(
                         Button::new("close")
                             .icon(IconName::Close)
-                            .accessibility_label("Close")
+                            // Aspen fork: in the app's language (`set_close_label`).
+                            .accessibility_label(crate::close_label(cx))
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(|this, _, window, cx| {

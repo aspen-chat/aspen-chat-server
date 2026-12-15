@@ -929,7 +929,8 @@ impl RenderOnce for Dialog {
                                                         .small()
                                                         .ghost()
                                                         .icon(IconName::Close)
-                                                        .accessibility_label("Close")
+                                                        // Aspen fork: in the app's language (`set_close_label`).
+                                                        .accessibility_label(crate::close_label(cx))
                                                 })
                                         }))
                                         .when(closing, |surface| {
@@ -1126,6 +1127,32 @@ pub(crate) mod tests {
                 (gpui::Role::Dialog, some("Rename file"), None),
             ]
         );
+    }
+
+    /// Aspen fork: the Close button is named as `set_close_label` says, in
+    /// the app's language, and "Close" until it is set.
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn the_close_button_is_named_in_the_apps_language(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(900.), px(600.)));
+        let close_buttons = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| {
+                gpui_base::test_support::snapshots(window)
+                    .into_iter()
+                    .filter(|node| node.role() == Some(gpui::Role::Button))
+                    .filter_map(|node| node.label().map(str::to_owned))
+                    .filter(|label| label == "Close" || label == "Cerrar")
+                    .collect::<Vec<_>>()
+            })
+        };
+        open(cx, |dialog, _, _| dialog.title("Rename file"));
+        assert_eq!(close_buttons(cx), ["Close"]);
+        cx.update(|window, cx| {
+            crate::set_close_label("Cerrar", cx);
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        assert_eq!(close_buttons(cx), ["Cerrar"]);
     }
 
     /// A composed title has no text before it renders, so it does not name

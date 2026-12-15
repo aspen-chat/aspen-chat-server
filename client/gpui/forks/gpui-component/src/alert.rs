@@ -259,7 +259,8 @@ impl RenderOnce for Alert {
                 this.child(
                     Button::new("close")
                         .icon(IconName::Close)
-                        .accessibility_label("Close")
+                        // Aspen fork: in the app's language (`set_close_label`).
+                        .accessibility_label(crate::close_label(cx))
                         .ghost()
                         .xsmall()
                         .flex_shrink_0()

@@ -70,3 +70,9 @@ serde = "1"
 serde_json = "1"
 ttf-parser = "0.25"
 wuff = "0.2.10"
+
+# The adapter GPUI's Linux windows hand their accessibility tree to, which the `a11y` example
+# hands its headless window's to, to read it back through AT-SPI (MIT OR Apache-2.0). The
+# version GPUI's own Linux platform takes.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+accesskit_unix = "=0.22.1"

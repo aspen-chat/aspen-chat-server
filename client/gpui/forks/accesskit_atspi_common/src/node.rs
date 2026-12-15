@@ -24,12 +24,12 @@ use std::{
 };
 
 use crate::{
-    Action as AtspiAction, Error, ObjectEvent, Property, Rect as AtspiRect, Result,
     adapter::Adapter,
     context::{AppContext, Context},
     filters::filter,
     text_attributes::ATTRIBUTE_GETTERS,
     util::*,
+    Action as AtspiAction, Error, ObjectEvent, Property, Rect as AtspiRect, Result,
 };
 
 pub(crate) struct NodeWrapper<'a>(pub(crate) &'a Node<'a>);
@@ -370,9 +370,12 @@ impl NodeWrapper<'_> {
             _ => {}
         }
 
+        // Aspen fork: a disabled control that cannot be read-only (a button, a link, a menu item)
+        // is neither enabled nor sensitive, as Chromium says it; 0.19.1 calls it both, so Orca
+        // reads a disabled button as one it can press.
         if state.is_read_only_supported() && state.is_read_only_or_disabled() {
             atspi_state.insert(State::ReadOnly);
-        } else {
+        } else if !state.is_disabled() {
             atspi_state.insert(State::Enabled | State::Sensitive);
         }
 
@@ -421,6 +424,12 @@ impl NodeWrapper<'_> {
         }
         if let Some(role_description) = self.braille_role_description() {
             attributes.insert("brailleroledescription", role_description.to_string());
+        }
+        // Aspen fork: a landmark says which landmark it is, as Firefox and Chromium say an ARIA
+        // role, since every one of them is `AtspiRole::Landmark`, and Orca reads the kind (and
+        // moves between them by it) from this attribute alone.
+        if let Some(xml_role) = landmark_xml_role(self.0.role()) {
+            attributes.insert("xml-roles", xml_role.to_string());
         }
 
         attributes
@@ -487,7 +496,11 @@ impl NodeWrapper<'_> {
     }
 
     fn n_actions(&self) -> i32 {
-        if self.0.is_clickable(&filter) { 1 } else { 0 }
+        if self.0.is_clickable(&filter) {
+            1
+        } else {
+            0
+        }
     }
 
     fn get_action_name(&self, index: i32) -> String {
@@ -641,6 +654,22 @@ impl NodeWrapper<'_> {
             }
         }
     }
+}
+
+/// Aspen fork: the ARIA role of a landmark, as browsers name it in `xml-roles`; `None` for a
+/// role that is no landmark.
+fn landmark_xml_role(role: Role) -> Option<&'static str> {
+    Some(match role {
+        Role::Banner | Role::Header => "banner",
+        Role::Complementary => "complementary",
+        Role::ContentInfo | Role::Footer => "contentinfo",
+        Role::Main => "main",
+        Role::Navigation => "navigation",
+        Role::Region => "region",
+        Role::Search => "search",
+        Role::Form => "form",
+        _ => return None,
+    })
 }
 
 #[derive(Clone)]
@@ -1941,4 +1970,60 @@ pub struct CacheNode {
     pub description: String,
     pub role: AtspiRole,
     pub states: StateSet,
+}
+
+/// Aspen fork: what the fork changes of how a node reads through AT-SPI.
+#[cfg(test)]
+mod aspen_tests {
+    use super::*;
+    use accesskit::{Node as NodeData, TreeUpdate};
+
+    /// What `child` reads as, alone in a window.
+    fn read<T>(child: NodeData, reading: impl FnOnce(NodeWrapper<'_>) -> T) -> T {
+        let mut window = NodeData::new(Role::Window);
+        window.set_children(vec![LocalNodeId(1)]);
+        let tree = Tree::new(
+            TreeUpdate {
+                nodes: vec![(LocalNodeId(0), window), (LocalNodeId(1), child)],
+                tree: Some(accesskit::Tree::new(LocalNodeId(0))),
+                tree_id: TreeId::ROOT,
+                focus: LocalNodeId(0),
+            },
+            true,
+        );
+        let node = tree.state().root().children().next().unwrap();
+        reading(NodeWrapper(&node))
+    }
+
+    #[test]
+    fn a_disabled_button_is_neither_enabled_nor_sensitive() {
+        let mut button = NodeData::new(Role::Button);
+        button.set_disabled();
+        let states = read(button, |node| node.state(true));
+        assert!(!states.contains(State::Enabled));
+        assert!(!states.contains(State::Sensitive));
+
+        let states = read(NodeData::new(Role::Button), |node| node.state(true));
+        assert!(states.contains(State::Enabled | State::Sensitive));
+
+        let mut entry = NodeData::new(Role::TextInput);
+        entry.set_disabled();
+        let states = read(entry, |node| node.state(true));
+        assert!(states.contains(State::ReadOnly));
+        assert!(!states.contains(State::Sensitive));
+    }
+
+    #[test]
+    fn a_landmark_says_which_it_is() {
+        let kind = |role| {
+            read(NodeData::new(role), |node| {
+                node.attributes().get("xml-roles").cloned()
+            })
+        };
+        assert_eq!(kind(Role::Main).as_deref(), Some("main"));
+        assert_eq!(kind(Role::Navigation).as_deref(), Some("navigation"));
+        assert_eq!(kind(Role::Region).as_deref(), Some("region"));
+        assert_eq!(kind(Role::ContentInfo).as_deref(), Some("contentinfo"));
+        assert_eq!(kind(Role::Button), None);
+    }
 }

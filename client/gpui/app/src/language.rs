@@ -6,7 +6,7 @@
 //! the languages every request asks servers to write in, and the direction the app is laid out
 //! in.
 
-use aspen_client_core::i18n::{self, AUTOMATIC, Direction};
+use aspen_client_core::i18n::{self, AUTOMATIC, Direction, tr};
 use aspen_client_core::net::Storage;
 use aspen_client_core::preferences::LANGUAGE;
 use aspen_client_core::sync::Sync;
@@ -89,4 +89,6 @@ fn show(choice: &str, cx: &mut App) {
     i18n::show(resolved);
     // gpui-kit takes the direction from the system's otherwise.
     direction.set_global(cx);
+    // What the kit's own dialogs, sheets, and notifications name their Close buttons.
+    gpui_kit::component::set_close_label(tr::close(), cx);
 }

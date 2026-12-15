@@ -251,7 +251,8 @@ impl RenderOnce for Sheet {
                             .small()
                             .ghost()
                             .icon(IconName::Close)
-                            .accessibility_label("Close")
+                            // Aspen fork: in the app's language (`set_close_label`).
+                            .accessibility_label(crate::close_label(cx))
                             .debug_selector(|| "sheet-close".into())
                             .on_click(move |_, window, cx| {
                                 // Dispatch from the sheet's own focus node, not

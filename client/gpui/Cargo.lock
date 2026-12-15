@@ -35,8 +35,6 @@ dependencies = [
 [[package]]
 name = "accesskit_atspi_common"
 version = "0.19.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "023da0e5097f46df7092d5280b02efb9bbf8d93298daeced42652463e357d636"
 dependencies = [
  "accesskit 0.24.1",
  "accesskit_consumer 0.38.0",
@@ -787,6 +785,7 @@ dependencies = [
 name = "aspen_gpui"
 version = "0.1.0"
 dependencies = [
+ "accesskit_unix 0.22.1",
  "aspen_browser_protocol",
  "aspen_client_api",
  "aspen_client_core",
@@ -3384,8 +3383,6 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f7120d6584a1008974c4cd47085dc7e3a418db22dc499fa2fac062961300339"
 dependencies = [
  "anyhow",
  "core-text",

@@ -1,7 +1,7 @@
 #[cfg(feature = "gpui-fast")]
 extern crate gpui_fast as gpui;
 
-use gpui::App;
+use gpui::{App, SharedString};
 use std::ops::Deref;
 use std::sync::LazyLock;
 
@@ -161,6 +161,23 @@ pub fn locale() -> impl Deref<Target = str> {
 #[inline]
 pub fn set_locale(locale: &str) {
     rust_i18n::set_locale(locale)
+}
+
+/// Aspen fork: the name assistive technology reads for the Close buttons the kit draws on its
+/// dialogs, sheets, alerts, and notifications, which the app gives in its own language.
+struct CloseLabel(SharedString);
+
+impl gpui::Global for CloseLabel {}
+
+/// Aspen fork: names the kit's Close buttons `label` from the next frame on; "Close" until set.
+pub fn set_close_label(label: impl Into<SharedString>, cx: &mut App) {
+    cx.set_global(CloseLabel(label.into()));
+}
+
+/// Aspen fork: what [`set_close_label`] set.
+pub(crate) fn close_label(cx: &App) -> SharedString {
+    cx.try_global::<CloseLabel>()
+        .map_or_else(|| "Close".into(), |label| label.0.clone())
 }
 
 /// Whether measurement logging is enabled, read once per process.

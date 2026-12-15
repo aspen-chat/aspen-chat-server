@@ -3688,6 +3688,14 @@ impl Interactivity {
         if let Some(value) = &self.aria.value {
             node.set_value(value.to_string());
         }
+        // Aspen fork: AccessKit's adapters name a `Label` by its value alone, as a text element
+        // sets it, so a div given the label role is named by its `aria_label` only through this.
+        if node.role() == accesskit::Role::Label
+            && node.value().is_none()
+            && let Some(label) = &self.aria.label
+        {
+            node.set_value(label.to_string());
+        }
         if let Some(placeholder) = &self.aria.placeholder {
             node.set_placeholder(placeholder.to_string());
         }
@@ -3715,7 +3723,14 @@ impl Interactivity {
         if let Some(count) = self.aria.column_count {
             node.set_column_count(count);
         }
-        if !self.click_listeners.is_empty() {
+        // Aspen fork: a control pressed through its mouse-down listeners (a button that opens a
+        // menu as the button goes down) offers to be pressed too, since the Click action's
+        // fallback (`Window::handle_a11y_action`) presses it as a pointer would. 0.3.0 offers it
+        // only for click listeners, which leaves such a control no way to be pressed from
+        // assistive technology.
+        if !self.click_listeners.is_empty()
+            || (!self.mouse_down_listeners.is_empty() && pressed_like_a_button(node.role()))
+        {
             node.add_action(accesskit::Action::Click);
         }
         if self.tracked_focus_handle.is_some() || self.focusable {
@@ -3725,6 +3740,29 @@ impl Interactivity {
             node.add_action(*action);
         }
     }
+}
+
+/// Aspen fork: the roles of controls a person presses, which offer the Click action when they
+/// respond to a press at all (`Interactivity::write_a11y_info`).
+fn pressed_like_a_button(role: accesskit::Role) -> bool {
+    use accesskit::Role;
+    matches!(
+        role,
+        Role::Button
+            | Role::DefaultButton
+            | Role::Link
+            | Role::CheckBox
+            | Role::RadioButton
+            | Role::Switch
+            | Role::Tab
+            | Role::ComboBox
+            | Role::MenuItem
+            | Role::MenuItemCheckBox
+            | Role::MenuItemRadio
+            | Role::ListBoxOption
+            | Role::TreeItem
+            | Role::DisclosureTriangle
+    )
 }
 
 /// The per-frame state of an interactive element. Used for tracking stateful interactions like clicks
@@ -4622,6 +4660,44 @@ mod tests {
                     ),
             )
         }
+    }
+
+    /// Aspen fork: what `Interactivity::write_a11y_info` says of a control pressed on mouse down,
+    /// and of a div given the label role.
+    #[test]
+    fn test_aspen_a11y_of_pressed_controls_and_labels() {
+        let written = |element: Stateful<Div>, role| {
+            let mut node = accesskit::Node::new(role);
+            element.element.interactivity.write_a11y_info(&mut node);
+            node
+        };
+        let pressed = |role| {
+            div()
+                .id("pressed")
+                .role(role)
+                .on_mouse_down(MouseButton::Left, |_, _, _| {})
+        };
+        let button = written(pressed(accesskit::Role::Button), accesskit::Role::Button);
+        assert!(button.supports_action(accesskit::Action::Click));
+        let group = written(pressed(accesskit::Role::Group), accesskit::Role::Group);
+        assert!(!group.supports_action(accesskit::Action::Click));
+
+        let label = written(
+            div()
+                .id("said")
+                .role(accesskit::Role::Label)
+                .aria_label("Said"),
+            accesskit::Role::Label,
+        );
+        assert_eq!(label.value(), Some("Said"));
+        let heading = written(
+            div()
+                .id("heading")
+                .role(accesskit::Role::Heading)
+                .aria_label("Heading"),
+            accesskit::Role::Heading,
+        );
+        assert_eq!(heading.value(), None);
     }
 
     #[gpui::test]

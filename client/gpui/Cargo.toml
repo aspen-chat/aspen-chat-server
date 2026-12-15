@@ -40,6 +40,13 @@ gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre
 # event while accessibility is off: 0.7.5 unwraps the exception Android throws then, and aborts the
 # app once the service that read the tree has gone.
 accesskit_android = { path = "forks/accesskit_android" }
+# AccessKit's AT-SPI layer, which Linux's adapter reads GPUI's tree through, made to say which
+# landmark a landmark is (`xml-roles`, as browsers do): 0.19.1 exposes main, navigation, and every
+# other landmark alike, so Orca can neither name one nor move to the main one.
+accesskit_atspi_common = { path = "forks/accesskit_atspi_common" }
+# gpui-kit's components, made to name the Close buttons of their dialogs, sheets, alerts, and
+# notifications in the app's language (`set_close_label`): 1.0.0 names them "Close" in every one.
+gpui-component = { path = "forks/gpui-component" }
 # GPUI itself, with two of upstream's fixes from after 0.3.0: a file dropped after typing is
 # dropped, and a key pressed during a click does not cancel it (0.3.0 reads nothing as hovered then).
 gpui = { path = "forks/gpui" }

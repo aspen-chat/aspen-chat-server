@@ -20,6 +20,9 @@ use std::{
 
 pub(crate) struct TestWindowState {
     a11y_callbacks: Option<crate::A11yCallbacks>,
+    // Aspen fork: where the window's accessibility tree goes once an adapter is attached
+    // (`TestWindow::attach_a11y_adapter`).
+    a11y_sink: Option<Box<dyn FnMut(accesskit::TreeUpdate)>>,
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) handle: AnyWindowHandle,
     display: Rc<dyn PlatformDisplay>,
@@ -108,6 +111,24 @@ impl TestWindow {
         }
     }
 
+    /// Aspen fork: hands this window's accessibility to an adapter `attach` makes from the
+    /// window's callbacks, as a platform window does its own (Linux's `accesskit_unix`, say), so
+    /// a headless window is read by assistive technology through the same adapter. `attach`
+    /// answers what takes each tree update. Returns false, attaching nothing, when the window
+    /// has no callbacks to give: accessibility is forcibly disabled, or one is attached already.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn attach_a11y_adapter(
+        &self,
+        attach: impl FnOnce(crate::A11yCallbacks) -> Box<dyn FnMut(accesskit::TreeUpdate)>,
+    ) -> bool {
+        let Some(callbacks) = self.0.lock().a11y_callbacks.take() else {
+            return false;
+        };
+        let sink = attach(callbacks);
+        self.0.lock().a11y_sink = Some(sink);
+        true
+    }
+
     pub(crate) fn new(
         handle: AnyWindowHandle,
         params: WindowParams,
@@ -121,6 +142,7 @@ impl TestWindow {
         };
         Self(Rc::new(Mutex::new(TestWindowState {
             a11y_callbacks: None,
+            a11y_sink: None,
             bounds: params.bounds,
             display,
             platform,
@@ -402,6 +424,13 @@ impl TestWindow {
 impl PlatformWindow for TestWindow {
     fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
         self.0.lock().a11y_callbacks = Some(callbacks);
+    }
+
+    // Aspen fork: an attached adapter takes the tree, as a platform window's does.
+    fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
+        if let Some(sink) = self.0.lock().a11y_sink.as_mut() {
+            sink(tree_update);
+        }
     }
 
     fn visual_viewport_bounds(&self) -> Bounds<Pixels> {

@@ -47,6 +47,16 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     reveals from where the view was laid out, so a list pinned to its end does not jump, and
     revealing the last item of a list aligned to its bottom pins it to its end, as scrolling there
     does (the End key). Upstream has none of these.
+  - In the accessibility tree a frame writes (`Interactivity::write_a11y_info`): a control pressed
+    on mouse down rather than on click (a button, link, check box, tab, menu item, option, and the
+    like, `pressed_like_a_button`) offers the Click action, which GPUI answers by pressing it at its
+    centre; 0.3.0 offers it only for click listeners, so a screen reader finds no way to press
+    gpui-kit's menu triggers, selects, and tabs. And a div given the label role is named by its
+    `aria_label`, set as its value: AccessKit's adapters name a label by its value alone, so 0.3.0
+    reads every such div as empty.
+  - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
+    to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
+    through AT-SPI.
 
   Its manifest is the published one with a `[workspace]` table added and the `[[example]]` targets,
   whose sources are not imported, removed, each marked.
@@ -65,6 +75,7 @@ GPUI at `v0.3.0`:
 cp client/gpui/forks/gpui/src/window.rs <gpui>/crates/gpui/src/
 cp client/gpui/forks/gpui/src/elements/div.rs client/gpui/forks/gpui/src/elements/list.rs \
   <gpui>/crates/gpui/src/elements/
+cp client/gpui/forks/gpui/src/platform/test/window.rs <gpui>/crates/gpui/src/platform/test/
 (cd <gpui> && cargo test -p gpui --features test-support --lib -- \
   test_external_file_drop_after_key_down key_down_does_not_cancel_mouse_click test_aspen_)
 ```
@@ -274,4 +285,70 @@ tests in `src/` run too. Like `gpui_renderer_wgpu`, it is a workspace of its own
 cd client/gpui/forks/markdown
 cp ../../Cargo.lock .   # ignored
 cargo test
+```
+
+## `accesskit_atspi_common`
+
+- **Upstream:** [AccessKit/accesskit](https://github.com/AccessKit/accesskit),
+  `platforms/atspi-common`, version 0.19.1 as published on crates.io (commit `c88605b9`): the layer
+  of AccessKit's Linux adapter (`accesskit_unix` 0.22.1, which `gpui_platform_linux` hands GPUI's
+  tree to) that says each node to AT-SPI. MIT OR Apache-2.0, `LICENSE-MIT` and `LICENSE-APACHE`; the
+  parts derived from Chromium are under `LICENSE.chromium`. The package names these files but does
+  not carry them, so they are the repository root's at the same commit.
+- **Imported in:** the commit "GPUI client: import accesskit_atspi_common 0.19.1 to fork": the
+  published manifest, sources, changelog, and README, with the three licence texts.
+- **What differs:**
+  - A landmark says which landmark it is in its `xml-roles` attribute (`landmark_xml_role`), as
+    Firefox and Chromium say an ARIA role. AT-SPI has one role for every landmark, so 0.19.1 says
+    main, navigation, a region, and the rest alike, and Orca can neither name one nor move to the
+    main one.
+  - A disabled control that cannot be read-only (a button, a link, a menu item) is neither enabled
+    nor sensitive, as Chromium says it. 0.19.1 calls it both, so a screen reader reads a disabled
+    button as one it can press.
+
+  Its manifest has a `[workspace]` table, marked.
+
+- **Upstream's own fix:** none yet. Drop this fork when GPUI's Linux platform moves to an AccessKit
+  adapter that says both; run its tests against it first.
+
+### Running its tests
+
+`node::aspen_tests` holds the changes; upstream's unit tests run beside them. It is a workspace of
+its own:
+
+```sh
+cd client/gpui/forks/accesskit_atspi_common
+cp ../../Cargo.lock .   # ignored
+cargo test
+```
+
+The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
+
+## `gpui-component`
+
+- **Upstream:** [longbridge/gpui-kit](https://github.com/longbridge/gpui-kit), `crates/component`,
+  version 1.0.0 as published on crates.io (commit `9c586e3a`): gpui-kit's components, which
+  `gpui-kit` re-exports as `gpui_kit::component`. Apache-2.0, `LICENSE-APACHE`.
+- **Imported in:** the commit "GPUI client: import gpui-component 1.0.0 to fork": the published
+  manifest, build script, sources, tests, locales, README, and licence, without cargo's
+  `Cargo.toml.orig` and `.cargo_vcs_info.json` or its `Cargo.lock`.
+- **What differs:** the Close buttons it draws on dialogs, sheets, alerts, and notifications are
+  named by `set_close_label`, which the client calls with its own word in the language it shows
+  (`language.rs`); 1.0.0 names them "Close" in every language. Its manifest has a `[workspace]`
+  table, marked.
+- **Upstream's own fix:** none yet. Drop this fork when a release of gpui-kit names its Close
+  buttons in the app's language, and call what it offers from `language.rs`.
+
+### Running its tests
+
+Its unit tests read assets, themes, and fixtures from elsewhere in the gpui-kit repository and do
+not compile here. Run them with the fork's changed sources laid over a checkout of gpui-kit at
+`9c586e3a`, with the client's toolchain:
+
+```sh
+cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.rs} \
+  <gpui-kit>/crates/component/src/
+cp client/gpui/forks/gpui-component/src/dialog/dialog.rs <gpui-kit>/crates/component/src/dialog/
+(cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib -- \
+  dialog:: alert:: sheet:: notification::)
 ```
