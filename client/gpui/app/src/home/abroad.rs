@@ -191,28 +191,22 @@ impl Home {
         let sync = self
             .sync_at(domain.as_deref())
             .unwrap_or_else(|| self.home_sync.clone());
-        let (calls, changed, joining) = Self::make_calls(&sync, &self.io, window, cx);
-        self.every_call
-            .push((domain, calls.clone(), changed, joining));
+        let (calls, changed) = Self::make_calls(&sync, &self.io, window, cx);
+        self.every_call.push((domain, calls.clone(), changed));
         calls
     }
 
-    /// A deployment's calls, and what follows them: the redraw each change asks for, and the
-    /// rule that the user is in one call at a time, wherever it is, so joining one leaves any
-    /// other deployment's.
+    /// A deployment's calls, and the redraw each change asks for. That the user is in one
+    /// call at a time, wherever it is and whichever account's, is the calls' own rule
+    /// (`calls::live::Held`).
     #[cfg(calls)]
     pub(super) fn make_calls(
         sync: &Sync,
         io: &aspen_client_io::Io,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (
-        Entity<crate::calls::live::Calls>,
-        Subscription,
-        Subscription,
-    ) {
-        use crate::calls::live::{Calls, Joining};
-        let calls = cx.new(|cx| Calls::new(sync.clone(), io.clone(), cx));
+    ) -> (Entity<crate::calls::live::Calls>, Subscription) {
+        let calls = cx.new(|cx| crate::calls::live::Calls::new(sync.clone(), io.clone(), cx));
         let changed = cx.observe_in(&calls, window, |home, calls, window, cx| {
             crate::calls::ended::show(&calls, window, cx);
             home.full_screen.follow(&calls, window, cx);
@@ -220,14 +214,7 @@ impl Home {
             home.follow_rings(window, cx);
             cx.notify();
         });
-        let joining = cx.subscribe(&calls, |home, joined, _: &Joining, cx| {
-            for (_, calls, ..) in &home.every_call {
-                if calls != &joined && calls.read(cx).channel().is_some() {
-                    calls.update(cx, |calls, cx| calls.leave(cx));
-                }
-            }
-        });
-        (calls, changed, joining)
+        (calls, changed)
     }
 
     /// The calls the user is in, joining, or failed to join or start, wherever it is, with the

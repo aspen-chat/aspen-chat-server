@@ -95,6 +95,7 @@ impl Home {
         #[cfg(calls)]
         let settings_calls = self.home_calls.clone();
         let deployments = self.deployments.clone();
+        let accounts = self.accounts.clone();
         div()
             .flex_row_dir(cx)
             .flex_none()
@@ -131,6 +132,7 @@ impl Home {
                             &settings_sync,
                             &settings_io,
                             &deployments,
+                            &accounts,
                             #[cfg(calls)]
                             &settings_calls,
                             window,

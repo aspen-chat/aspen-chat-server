@@ -1,10 +1,12 @@
 //! What the app keeps between runs, and the clients made over it.
 
 use aspen_client_api::DeploymentProfile;
-use aspen_client_core::accounts::{Account, PRIMARY_ACCOUNT, foreign_session_key};
+use aspen_client_core::accounts::{
+    Account, PRIMARY_ACCOUNT, account_session_key, foreign_session_key,
+};
 use aspen_client_core::deployments::deployment_url;
 use aspen_client_core::net::{
-    Client, ClientOptions, SERVER_URL_KEY, SESSION_KEY, SessionStore, SessionVault, Storage,
+    Client, ClientOptions, SERVER_URL_KEY, SessionStore, SessionVault, Storage,
     StorageClockOffsetStore, StorageDeviceCredentialStore, StorageSessionStore,
 };
 use aspen_client_core::signed_out::{StartingServer, starting_server};
@@ -22,10 +24,13 @@ pub const LOOPBACK_PLAIN_TEXT: bool = cfg!(any(debug_assertions, feature = "loop
 /// home ([`Saved::abroad`]).
 pub type Abroad = Rc<dyn Fn(&str) -> Client>;
 
-/// The install's storage and saved sign-ins, once they are open.
+/// The install's storage and saved sign-ins, once they are open, as one account of the install
+/// keeps them ([`Saved::for_account`]).
 #[derive(Clone)]
 pub struct Saved {
     pub io: Io,
+    /// The account whose sessions and device credentials this keeps.
+    account: Account,
     storage: Rc<dyn Storage>,
     /// `None` in a browser tab, whose sessions are kept in `storage`.
     vault: Option<SessionVault>,
@@ -44,6 +49,10 @@ impl Saved {
     ) -> Saved {
         Saved {
             io,
+            account: Account {
+                id: PRIMARY_ACCOUNT.to_owned(),
+                server_url: String::new(),
+            },
             storage,
             vault,
             page_origin,
@@ -51,14 +60,31 @@ impl Saved {
         }
     }
 
+    /// What `account` keeps: its sessions and device credentials, apart from every other
+    /// account's, on the same storage and saved sign-ins.
+    pub fn for_account(&self, account: &Account) -> Saved {
+        Saved {
+            account: account.clone(),
+            ..self.clone()
+        }
+    }
+
+    pub fn account(&self) -> &Account {
+        &self.account
+    }
+
     /// The install's storage, where device preferences and what is kept per deployment are.
     pub fn storage(&self) -> &Rc<dyn Storage> {
         &self.storage
     }
 
-    /// The deployment the app starts on: the page's own in a browser tab, otherwise the one
-    /// last chosen, unless it is no longer one this build may reach.
+    /// The deployment the app starts on: the page's own in a browser tab, an added account's
+    /// own once it has one, otherwise the one last chosen, unless it is no longer one this build
+    /// may reach.
     pub fn starting_server(&self) -> StartingServer {
+        if !self.account.is_primary() && !self.account.server_url.is_empty() {
+            return StartingServer::Known(self.account.server_url.clone());
+        }
         starting_server(
             self.page_origin.as_deref(),
             self.storage.get(SERVER_URL_KEY).as_deref(),
@@ -82,8 +108,12 @@ impl Saved {
             .insert(origin.to_owned(), profile);
     }
 
+    /// Remembers `origin` as the server the app starts on; an added account keeps its own with
+    /// the list of accounts instead.
     pub fn remember_server(&self, origin: &str) {
-        self.storage.set(SERVER_URL_KEY, origin);
+        if self.account.is_primary() {
+            self.storage.set(SERVER_URL_KEY, origin);
+        }
     }
 
     fn sessions(&self, key: &str) -> Box<dyn SessionStore> {
@@ -93,22 +123,25 @@ impl Saved {
         }
     }
 
-    /// Whether a session is kept for the account signed in last.
+    /// Whether a session is kept for the account at its home.
     pub fn has_session(&self) -> bool {
-        self.sessions(SESSION_KEY).load().is_some()
+        self.sessions(&account_session_key(&self.account))
+            .load()
+            .is_some()
     }
 
-    /// A client of the deployment at `origin`, as `normalize_server_url` wrote it, keeping its
-    /// session and device credential here.
+    /// A client of the deployment at `origin`, as `normalize_server_url` wrote it, keeping the
+    /// account's session and device credential there.
     pub fn client(&self, origin: String) -> Client {
-        self.client_with(origin, PRIMARY_ACCOUNT, SESSION_KEY)
+        let key = account_session_key(&self.account);
+        self.client_with(origin, &self.account.id, &key)
     }
 
-    /// The clients `account`, signed in at home as `home_user`, uses at other deployments, each
-    /// keeping its session and device credential apart from every other account's and
+    /// The clients the account, signed in at home as `home_user`, uses at other deployments,
+    /// each keeping its session and device credential apart from every other account's and
     /// deployment's.
-    pub fn abroad(&self, account: &Account, home_user: UserId) -> Abroad {
-        let (saved, account) = (self.clone(), account.clone());
+    pub fn abroad(&self, home_user: UserId) -> Abroad {
+        let (saved, account) = (self.clone(), self.account.clone());
         let home_user = home_user.to_string();
         Rc::new(move |domain| {
             let key = foreign_session_key(&account, &home_user, domain);

@@ -11,6 +11,7 @@
 //! on the home whichever deployment is shown (`home_sync`).
 
 mod abroad;
+mod accounts;
 mod channels;
 mod dms;
 mod going;
@@ -34,6 +35,7 @@ use crate::plugin_channel::{PluginChannel, PluginChannelEvent, plugin_channel};
 use crate::theme::ActiveTokens as _;
 use crate::threads::{CloseThread, ThreadPanel};
 use abroad::everywhere;
+pub(crate) use accounts::{AccountSummary, acting_as, switcher};
 use aspen_client_core::channel_list::landing_channel;
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::deployments::{Deployments, DeploymentsOptions, DeploymentsSubscription};
@@ -61,6 +63,7 @@ use gpui_kit::*;
 pub(crate) use header::head_height;
 use pane::{EdgeDrag, Pane};
 use rail::RailState;
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// What a sync told, carried to the window's thread. A sync tells its listener while it writes
@@ -105,6 +108,12 @@ pub struct Home {
     shown: Option<String>,
     deployments: Deployments<Sync>,
     _deployments: DeploymentsSubscription<Sync>,
+    /// The window's accounts, which the switcher and Settings act on.
+    accounts: crate::root::AccountsHandle,
+    /// Whether this account is the one the window shows ([`Home::set_front`]).
+    in_front: Rc<Cell<bool>>,
+    /// Every deployment the account is signed in to, the home first.
+    everywhere: crate::activity::Syncs,
     io: Io,
     /// What the caller wrote in each channel's box and did not send, kept on this device.
     drafts: Drafts,
@@ -171,12 +180,11 @@ pub struct Home {
     #[cfg(calls)]
     home_calls: Entity<crate::calls::live::Calls>,
     /// Each deployment's calls, by domain (`None` for the home), made as each is first shown,
-    /// with the subscriptions [`Home::make_calls`] makes.
+    /// with the redraw [`Home::make_calls`] subscribes.
     #[cfg(calls)]
     every_call: Vec<(
         Option<String>,
         Entity<crate::calls::live::Calls>,
-        Subscription,
         Subscription,
     )>,
     #[cfg(calls)]
@@ -198,6 +206,7 @@ impl Home {
         storage: Rc<dyn Storage>,
         client: Client,
         abroad: crate::saved::Abroad,
+        accounts: crate::root::AccountsHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -262,15 +271,25 @@ impl Home {
         sync.start();
         let starting = deployments.clone();
         spawn(Box::pin(async move { starting.start().await }));
+        let in_front = Rc::new(Cell::new(false));
         let everywhere = everywhere(&sync, &deployments);
-        crate::activity::opened(&everywhere, window);
-        let focus = crate::activity::follow_focus(everywhere, window, cx);
-        crate::profile_card::Reach::register(cx.entity().downgrade(), &io, window, cx);
+        // An account behind reports no activity, so it shows as away and its phones may be woken.
+        let attended: crate::activity::Syncs = {
+            let (in_front, everywhere) = (in_front.clone(), everywhere.clone());
+            Rc::new(move || {
+                if in_front.get() {
+                    everywhere()
+                } else {
+                    Vec::new()
+                }
+            })
+        };
+        let focus = crate::activity::follow_focus(attended, window, cx);
         Media::install(&io, cx);
         let arrivals = Media::global(cx).arrivals().clone();
         let arrivals = cx.subscribe(&arrivals, |_, _, _: &Arrived, cx| cx.notify());
         #[cfg(calls)]
-        let (calls, calls_changed, calls_joining) = Self::make_calls(&sync, &io, window, cx);
+        let (calls, calls_changed) = Self::make_calls(&sync, &io, window, cx);
         let home = cx.entity().downgrade();
         let opened: Opened = Rc::new(move |channel, window, cx| {
             let _ = home.update(cx, |home, cx| home.open(Some(channel), window, cx));
@@ -287,6 +306,9 @@ impl Home {
             shown: None,
             deployments,
             _deployments: deployments_changed,
+            accounts,
+            in_front,
+            everywhere,
             io,
             drafts: Drafts::new(storage),
             community: None,
@@ -323,7 +345,7 @@ impl Home {
             #[cfg(calls)]
             home_calls: calls.clone(),
             #[cfg(calls)]
-            every_call: vec![(None, calls, calls_changed, calls_joining)],
+            every_call: vec![(None, calls, calls_changed)],
             #[cfg(calls)]
             full_screen: Default::default(),
             language_followed: false,
@@ -362,7 +384,10 @@ impl Home {
             });
         }
         self.arrive(window, cx);
-        if !self.language_followed || topics.contains(&Topic::Preference(LANGUAGE.key.to_string()))
+        // Account preferences are the front account's.
+        if self.in_front.get()
+            && (!self.language_followed
+                || topics.contains(&Topic::Preference(LANGUAGE.key.to_string())))
         {
             self.language_followed = crate::language::follow_account(&self.home_sync, cx);
         }
@@ -399,8 +424,13 @@ impl Home {
         #[cfg(calls)]
         let (calls, answered) = {
             let home = cx.entity().downgrade();
+            let accounts = self.accounts.clone();
             let answered: crate::calls::rings::incoming::Answered =
                 std::rc::Rc::new(move |accepted, window, cx| {
+                    // Answering a ring of an account behind brings it to the front.
+                    if accepted.is_some() {
+                        accounts.bring_forward(window, cx);
+                    }
                     let _ = home.update(cx, |home, cx| {
                         if let Some(channel) = accepted {
                             home.show_dm(channel, window, cx);
@@ -939,6 +969,12 @@ impl Render for Home {
                 cx,
             )
         });
+        // Another account's call shows its bar here too; following it brings that account in.
+        #[cfg(calls)]
+        let call_bar = call_bar.or_else(|| {
+            let (calls, sync, open) = self.call_behind(cx)?;
+            crate::calls::bar::bar(&calls, &sync, open, cx)
+        });
         #[cfg(not(calls))]
         let call_bar: Option<AnyElement> = None;
         #[cfg(calls)]
@@ -972,10 +1008,7 @@ impl Render for Home {
                 home.pane.dropped(&home.sync);
                 cx.notify();
             }))
-            .child(crate::activity::listener(&everywhere(
-                &self.home_sync,
-                &self.deployments,
-            )))
+            .child(crate::activity::listener(&self.everywhere))
             .child(rail)
             .child(
                 v_flex()

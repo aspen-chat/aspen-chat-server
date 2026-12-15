@@ -136,11 +136,12 @@ pub enum ShareFailure {
     Unsent,
 }
 
-/// A call is being joined: any other deployment's the user is in is left
-/// (`Home::make_calls`).
-pub struct Joining;
+/// Every account's calls at every deployment it uses, in every window: the user is in one call
+/// at a time, so joining one leaves whichever other they are in (`accounts.md`).
+#[derive(Default)]
+struct Held(Vec<WeakEntity<Calls>>);
 
-impl EventEmitter<Joining> for Calls {}
+impl Global for Held {}
 
 pub struct Calls {
     sync: Sync,
@@ -205,6 +206,10 @@ impl Calls {
     /// The account's calls, told by `sync` of what the stream says of the user's call
     /// (`Sync::on_call_event`).
     pub fn new(sync: Sync, io: Io, cx: &mut Context<Self>) -> Calls {
+        let held = cx.entity().downgrade();
+        let all = &mut cx.default_global::<Held>().0;
+        all.retain(|calls| calls.upgrade().is_some());
+        all.push(held);
         let (events, mut heard) = mpsc::unbounded();
         sync.on_call_event(Rc::new(move |event| {
             let _ = events.unbounded_send(event);
@@ -322,7 +327,22 @@ impl Calls {
         }
         if let Some(engine) = &self.engine {
             engine.join(channel);
-            cx.emit(Joining);
+            let joined = cx.entity_id();
+            // Once this update is over, so no calls are updated inside another's update.
+            cx.defer(move |cx| {
+                let others: Vec<Entity<Calls>> = cx
+                    .default_global::<Held>()
+                    .0
+                    .iter()
+                    .filter_map(WeakEntity::upgrade)
+                    .filter(|calls| calls.entity_id() != joined)
+                    .collect();
+                for calls in others {
+                    if calls.read(cx).channel().is_some() {
+                        calls.update(cx, |calls, cx| calls.leave(cx));
+                    }
+                }
+            });
         }
         cx.notify();
     }

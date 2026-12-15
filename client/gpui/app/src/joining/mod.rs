@@ -361,8 +361,13 @@ pub fn open_add_community(
         form: None,
     });
     view.update(cx, |view, cx| view.go(step, window, cx));
+    // Enter in a field sends that field's form, which closes the dialog once it is done; the
+    // dialog's own Enter would close it first, dropping what was being sent.
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title(tr::add_community()).child(view.clone())
+        dialog
+            .title(tr::add_community())
+            .child(view.clone())
+            .on_ok(|_, _, _| false)
     });
 }
 

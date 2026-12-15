@@ -846,7 +846,13 @@ impl Render for Composer {
         let held = self.held_rows(&store, cx);
         let strip = self.scheduled_strip(&store, cx);
         let offered = self.offered(&store);
+        let acting_as = cx
+            .try_global::<crate::root::ActingAs>()
+            .is_some_and(|several| several.0)
+            .then(|| store.me().cloned())
+            .flatten();
         drop(store);
+        let acting_as = acting_as.map(|me| crate::home::acting_as(&me, &sync, cx));
         let suggestions = offered
             .as_ref()
             .map(|offered| self.suggestion_list(offered, cx));
@@ -989,7 +995,9 @@ impl Render for Composer {
                                             .child(div().min_w_0().truncate().child(placeholder)),
                                     ),
                                 )
-                            }),
+                            })
+                            // Over the box's corner, drawn after it.
+                            .children(acting_as),
                     )
                     .child(self.smiley_button(cx))
                     .child(self.send_button(can_send, cx)),

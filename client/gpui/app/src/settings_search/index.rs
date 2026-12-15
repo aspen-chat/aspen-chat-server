@@ -14,6 +14,10 @@ use aspen_wire::permissions::Permissions;
 pub enum Setting {
     #[strum(serialize = "user.account")]
     UserAccount,
+    #[strum(serialize = "user.accounts")]
+    UserAccounts,
+    #[strum(serialize = "user.accounts.useSeveral")]
+    UserAccountsUseSeveral,
     #[strum(serialize = "user.audio")]
     UserAudio,
     #[strum(serialize = "user.audio.microphone")]
@@ -139,6 +143,15 @@ const fn user(
 /// Everything Settings (`settings.rs`) holds that its search finds, in its order.
 pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
     user(Setting::UserAccount, tr::settings::account, nowhere),
+    user(Setting::UserAccounts, tr::accounts::heading, nowhere),
+    Entry {
+        hint: Some(tr::accounts::use_several_hint),
+        ..user(
+            Setting::UserAccountsUseSeveral,
+            tr::accounts::use_several,
+            || vec![tr::accounts::heading()],
+        )
+    },
     Entry {
         availability: Some(with_calls),
         ..user(Setting::UserAudio, tr::settings::audio, nowhere)

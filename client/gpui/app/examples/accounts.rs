@@ -5,7 +5,10 @@
 //! The account signs in at its home, adds the other server from the rail's add dialog with an
 //! invite to a community there, joins it, and finds it on the rail beside the home's, marked
 //! as another deployment's; it posts there, goes home and back, and leaves the server from
-//! Settings. Both deployments must allow registration without an invite, let their users sign
+//! Settings. Then several accounts are turned on, another account, of the other deployment, is
+//! added with the sign-in screen's forms and brought to the front, the switcher brings the
+//! first back, and the second is signed out from Settings before several accounts are turned
+//! off. Both deployments must allow registration without an invite, let their users sign
 //! in at each other (`aspen-ul settings set --users-emigration open --users-immigration open`),
 //! and be reached over HTTPS: run the driver with `SSL_CERT_FILE` naming a bundle that trusts
 //! their certificates.
@@ -164,8 +167,8 @@ fn main() {
     let home = support::signed_in(&io, &home_origin, &me);
     let home_name = format!("Home base {}", fastrand::u16(..));
     let (_, _) = community_with_invite(&home, &home_name);
-    let host = support::register(&io, &other_origin);
-    let host = support::signed_in(&io, &other_origin, &host);
+    let host_name = support::register(&io, &other_origin);
+    let host = support::signed_in(&io, &other_origin, &host_name);
     let abroad_name = format!("Over there {}", fastrand::u16(..));
     let (abroad, invite) = community_with_invite(&host, &abroad_name);
     let abroad_channel = support::default_channel(&abroad);
@@ -266,4 +269,136 @@ fn main() {
     linger(&mut cx, window, Duration::from_millis(500));
     save(&mut cx, window, &directory, "left");
     println!("other deployments: every step held");
+
+    several_accounts(
+        &mut cx,
+        window,
+        &directory,
+        &other_origin,
+        &me,
+        &host_name,
+        &home_name,
+    );
+    println!("several accounts: every step held");
+}
+
+/// Whether the account shown is the one named `name`: the message box says it posts as them.
+fn posting_as(window: &Window, name: &str) -> bool {
+    shows(window, &tr::accounts::acting_as(name))
+}
+
+/// Clicks the switcher menu's item for the account named `name`, whatever it says awaits there.
+fn choose_account(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+    let unread = tr::accounts::unread(name);
+    settle(cx, window, "the account in the switcher's menu", |window| {
+        !window.find_all_by_role(Role::MenuItem).is_empty()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let item = window
+            .find_all_by_role(Role::MenuItem)
+            .into_iter()
+            .find(|item| {
+                item.label().is_some_and(|label| {
+                    label == name || label == unread || label.starts_with(&format!("{name}, "))
+                })
+            })
+            .unwrap_or_else(|| panic!("no account named {name} in the switcher's menu"));
+        support::drive::click(window, &item, cx);
+    })
+    .unwrap();
+}
+
+/// Turns several accounts on in Settings, adds the account `other` of `other_origin` from there
+/// with the sign-in screen's forms, switches back to `me` from the rail, signs `other` out from
+/// Settings, and turns several accounts off.
+fn several_accounts(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &std::path::Path,
+    other_origin: &str,
+    me: &str,
+    other: &str,
+    home_name: &str,
+) {
+    press_label(cx, window, &tr::settings::title());
+    let several = tr::accounts::use_several();
+    wait_for(cx, window, &several);
+    reveal(cx, window, &several);
+    click_label(cx, window, &several);
+    wait_for(cx, window, &tr::accounts::add());
+    reveal(cx, window, &tr::accounts::add());
+    save(cx, window, directory, "several-on");
+
+    // Adding signs in with the sign-in screen's own forms, here at the other deployment.
+    click_label(cx, window, &tr::accounts::add());
+    wait_for(cx, window, &tr::accounts::add_heading());
+    press_label(cx, window, &tr::change_server());
+    wait_for(cx, window, &tr::deployment_url_label());
+    type_into(cx, window, &tr::deployment_url_label(), other_origin);
+    click_label(cx, window, &tr::r#continue());
+    wait_for(cx, window, &tr::username_label());
+    type_into(cx, window, &tr::username_label(), other);
+    type_into(cx, window, &tr::password_label(), support::PASSWORD);
+    save(cx, window, directory, "add-account");
+    cx.update_window(window, |_, window, cx| window.press("enter", cx))
+        .unwrap();
+    settle(cx, window, "the added account in front", |window| {
+        posting_as(window, other) && shows(window, &tr::accounts::switch())
+    });
+    linger(cx, window, Duration::from_secs(1));
+    save(cx, window, directory, "added-account");
+
+    // The switcher lists both, and brings the first back.
+    click_label(cx, window, &tr::accounts::switch());
+    linger(cx, window, Duration::from_millis(300));
+    save(cx, window, directory, "switcher");
+    choose_account(cx, window, me);
+    settle(cx, window, "the first account in front again", |window| {
+        posting_as(window, me) && shows(window, home_name)
+    });
+    save(cx, window, directory, "switched-back");
+
+    // Turning several accounts off asks first while another is held; keeping them keeps it.
+    press_label(cx, window, &tr::settings::title());
+    wait_for(cx, window, &several);
+    reveal(cx, window, &several);
+    click_label(cx, window, &several);
+    wait_for(cx, window, &tr::accounts::turn_off());
+    reveal(cx, window, &tr::accounts::turn_off());
+    save(cx, window, directory, "turn-off-confirm");
+    click_label(cx, window, &tr::accounts::keep());
+    settle(cx, window, "several accounts kept", |window| {
+        !shows(window, &tr::accounts::turn_off())
+    });
+
+    // Signing the other out, pressed twice, lets go of it; the first stays in front.
+    let sign_out = tr::accounts::sign_out_named(other);
+    wait_for(cx, window, &sign_out);
+    reveal(cx, window, &sign_out);
+    save(cx, window, directory, "accounts-listed");
+    click_label(cx, window, &sign_out);
+    linger(cx, window, Duration::from_millis(300));
+    click_label(cx, window, &sign_out);
+    settle(cx, window, "the other account let go of", |window| {
+        !shows(window, &tr::accounts::switch_to_named(other))
+            && !shows(window, &tr::accounts::sign_out_named(other))
+    });
+    cx.update_window(window, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    settle(cx, window, "the first account alone", |window| {
+        !posting_as(window, me) && shows(window, &tr::message_placeholder("general"))
+    });
+    save(cx, window, directory, "signed-out-other");
+
+    // Alone, turning it off asks nothing, and the switcher goes.
+    press_label(cx, window, &tr::settings::title());
+    wait_for(cx, window, &several);
+    reveal(cx, window, &several);
+    click_label(cx, window, &several);
+    cx.update_window(window, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    settle(cx, window, "no switcher", |window| {
+        !shows(window, &tr::accounts::switch())
+    });
+    save(cx, window, directory, "several-off");
 }

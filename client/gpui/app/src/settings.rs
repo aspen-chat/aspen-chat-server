@@ -1,20 +1,24 @@
 //! The caller's settings (`SettingsDialog.tsx`), in the TypeScript client's order of what this
-//! client has: their account, audio and video (on the builds with calls), notifications, the
-//! language shown, appearance, messages, privacy, and the people they blocked, with About Aspen and Sign out at the foot. Each setting is kept
-//! where the TypeScript client keeps it: on this install (the palette, the colour scheme, the
-//! contrast, the language until the account's is read), on this device as a device preference,
-//! or with the account as an account preference, which every device of theirs follows
-//! (`preferences.md`).
+//! client has: their account, the accounts this install holds, audio and video (on the builds
+//! with calls), notifications, the language shown, appearance, messages, privacy, the people they
+//! blocked, and the other servers they use, with About Aspen and Sign out at the foot. Each setting
+//! is kept where the TypeScript client keeps it: on this install (the palette, the colour scheme,
+//! the contrast, the language until the account's is read, whether several accounts are held), on
+//! this device as a device preference, or with the account as an account preference, which every
+//! device of theirs follows (`preferences.md`).
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::failure::failure_text;
+use crate::home::AccountSummary;
 use crate::icons::Icon;
 use crate::manage::hint;
 use crate::message_text::{self, MessageText};
 use crate::named_menu::NamedDropdownMenu as _;
+use crate::root::AccountsHandle;
 use crate::settings_search::{Setting, anchor};
 use crate::spoken;
 use crate::theme::{self, ActiveTokens as _, Choices, ContrastChoice, Look, Palette, SchemeChoice};
+use aspen_client_core::accounts::MAX_ACCOUNTS;
 use aspen_client_core::deployments::Deployments;
 use aspen_client_core::i18n::{self, ACCENTED, AUTOMATIC, MIRRORED, tr};
 use aspen_client_core::identity::{handle_of, shown_name};
@@ -46,6 +50,7 @@ pub fn open(
     sync: &Sync,
     io: &Io,
     deployments: &Deployments<Sync>,
+    accounts: &AccountsHandle,
     #[cfg(calls)] calls: &Entity<crate::calls::live::Calls>,
     window: &mut Window,
     cx: &mut App,
@@ -60,8 +65,10 @@ pub fn open(
         Settings {
             sync: sync.clone(),
             io: io.clone(),
-            deployments: deployments.clone(),
             other_servers: cx.new(|cx| crate::servers::OtherServers::new(deployments.clone(), cx)),
+            accounts: accounts.clone(),
+            confirming_off: false,
+            confirming_sign_out: None,
             #[cfg(calls)]
             audio,
             search,
@@ -90,9 +97,13 @@ pub fn install(storage: Rc<dyn Storage>, cx: &mut App) {
 pub struct Settings {
     sync: Sync,
     io: Io,
-    /// The account's other deployments, which signing out leaves.
-    deployments: Deployments<Sync>,
     other_servers: Entity<crate::servers::OtherServers>,
+    /// The window's accounts, which the Accounts section lists and signing out signs out of.
+    accounts: AccountsHandle,
+    /// Turning several accounts off was pressed, and waits to be confirmed.
+    confirming_off: bool,
+    /// The account whose Sign out was pressed once, which a second press signs out of.
+    confirming_sign_out: Option<String>,
     #[cfg(calls)]
     audio: AudioSettings,
     /// The settings search's field (`settings_search`).
@@ -300,19 +311,13 @@ impl Settings {
         self.set_account(&LANGUAGE, &choice, window, cx);
     }
 
-    /// Revokes the session, after the account's sessions at its other deployments, so signing
-    /// out at home signs out everywhere. `Root` leaves the signed-in screen when the client
-    /// reports the session ended, as it does for a refresh token the deployment refuses, so nothing more is
-    /// done here; Settings closes as the request starts, which is left to run on its own.
+    /// Signs this account out at home and at every deployment it uses from there; the window's
+    /// root moves to the next account, or to signing in (`AccountsHandle::sign_out`). Settings
+    /// closes as the requests start, which are left to run on their own.
     fn sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let client = self.sync.client().clone();
-        let deployments = self.deployments.clone();
         window.close_all_dialogs(cx);
-        cx.spawn(async move |_, _| {
-            deployments.sign_out_all().await;
-            client.logout().await
-        })
-        .detach();
+        let accounts = self.accounts.clone();
+        accounts.sign_out(accounts.account(), window, cx);
     }
 
     /// Takes the reader to `setting`, which the search picked: empties the field, which brings
@@ -736,6 +741,229 @@ impl Settings {
             .into_any_element()
     }
 
+    /// Whether this install holds several accounts, and which (`AccountsSection.tsx`). It is
+    /// the install's choice rather than an account's, kept with the list of accounts.
+    fn accounts(&self, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self.accounts.enabled(cx);
+        let entries = self.accounts.entries(cx);
+        let others = entries.len().saturating_sub(1);
+        let view = cx.entity().downgrade();
+        let hint = if cfg!(target_arch = "wasm32") {
+            tr::accounts::use_several_hint_web()
+        } else {
+            tr::accounts::use_several_hint()
+        };
+        let several = toggle(
+            "settings-use-several",
+            Setting::UserAccountsUseSeveral,
+            tr::accounts::use_several(),
+            hint,
+            enabled,
+            move |on, window, cx| {
+                let _ = view.update(cx, |settings, cx| {
+                    settings.use_several(on, others, window, cx)
+                });
+            },
+            cx,
+        );
+        let alone = entries.len() == 1;
+        let count = entries.len();
+        let rows: Vec<AnyElement> = entries
+            .iter()
+            .map(|entry| {
+                let summary = AccountSummary::of(entry, None, cx);
+                self.account_row(&entry.account.id, entry.front, alone, &summary, cx)
+            })
+            .collect();
+        let tokens = cx.tokens();
+        section("settings-accounts", tr::accounts::heading(), cx)
+            .child(several)
+            .when(self.confirming_off, |section| {
+                section.child(
+                    v_flex()
+                        .id("settings-accounts-off")
+                        .role(Role::Alert)
+                        .gap_2()
+                        .text_sm()
+                        .child(tr::accounts::turn_off_confirm(others))
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .flex_wrap()
+                                .child(
+                                    Button::new("settings-accounts-turn-off")
+                                        .danger()
+                                        .label(tr::accounts::turn_off())
+                                        .on_click(cx.listener(|settings, _, window, cx| {
+                                            settings.confirming_off = false;
+                                            settings.accounts.set_enabled(false, window, cx);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("settings-accounts-keep")
+                                        .outline()
+                                        .label(tr::accounts::keep())
+                                        .on_click(cx.listener(|settings, _, _, cx| {
+                                            settings.confirming_off = false;
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                )
+            })
+            .when(enabled, |section| {
+                section
+                    .child(v_flex().gap_1().children(rows))
+                    .map(|section| {
+                        if count < MAX_ACCOUNTS {
+                            section.child(
+                                div().child(
+                                    Button::new("settings-accounts-add")
+                                        .outline()
+                                        .label(tr::accounts::add())
+                                        .on_click(cx.listener(|settings, _, window, cx| {
+                                            settings.accounts.add(window, cx)
+                                        })),
+                                ),
+                            )
+                        } else {
+                            section.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(tokens.ink_muted)
+                                    .child(tr::accounts::limit(MAX_ACCOUNTS)),
+                            )
+                        }
+                    })
+            })
+            .into_any_element()
+    }
+
+    /// Turns several accounts on at once, or off once confirmed while others are held.
+    fn use_several(
+        &mut self,
+        on: bool,
+        others: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !on && others > 0 {
+            self.confirming_off = true;
+        } else {
+            self.accounts.set_enabled(on, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// One account held: its picture, name, and handle, a way to switch to it unless it is in
+    /// front, and, while others are held, to sign out of it, pressed twice.
+    fn account_row(
+        &self,
+        id: &str,
+        front: bool,
+        alone: bool,
+        summary: &AccountSummary,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tokens = cx.tokens();
+        let name = summary.name.clone();
+        let confirming = self.confirming_sign_out.as_deref() == Some(id);
+        let (switching, signing_out) = (id.to_owned(), id.to_owned());
+        v_flex()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .border_1()
+            .border_color(tokens.line)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(summary.picture(AvatarSize::Sm, cx))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(tokens.ink_muted)
+                                    .child(summary.line.clone()),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .items_center()
+                    .map(|row| {
+                        if front {
+                            row.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(tokens.ink_muted)
+                                    .child(tr::accounts::current()),
+                            )
+                        } else {
+                            row.child(
+                                Button::new(ElementId::Name(format!("switch-account-{id}").into()))
+                                    .small()
+                                    .outline()
+                                    .label(tr::accounts::switch_to())
+                                    .accessibility_label(tr::accounts::switch_to_named(&name))
+                                    .on_click(cx.listener(move |settings, _, window, cx| {
+                                        window.close_all_dialogs(cx);
+                                        settings.accounts.switch(&switching, window, cx);
+                                    })),
+                            )
+                        }
+                    })
+                    .when(!alone, |row| {
+                        let label = tr::accounts::sign_out_named(&name);
+                        row.child(
+                            Button::new(ElementId::Name(format!("sign-out-account-{id}").into()))
+                                .small()
+                                .map(|button| {
+                                    if confirming {
+                                        button.danger()
+                                    } else {
+                                        button.outline()
+                                    }
+                                })
+                                .label(if confirming {
+                                    tr::accounts::sign_out_confirm()
+                                } else {
+                                    label.clone()
+                                })
+                                .accessibility_label(label)
+                                .on_click(cx.listener(move |settings, _, window, cx| {
+                                    if settings.confirming_sign_out.as_deref()
+                                        == Some(signing_out.as_str())
+                                    {
+                                        settings.confirming_sign_out = None;
+                                        settings.accounts.sign_out(&signing_out, window, cx);
+                                    } else {
+                                        settings.confirming_sign_out = Some(signing_out.clone());
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn blocked(&self, cx: &mut Context<Self>) -> AnyElement {
         let count = self.sync.store().blocked_users().len();
         let sync = self.sync.clone();
@@ -784,6 +1012,7 @@ impl Render for Settings {
             )
         });
         let account = self.account(cx);
+        let accounts = self.accounts(cx);
         #[cfg(calls)]
         let audio = Some(self.audio(cx));
         #[cfg(not(calls))]
@@ -835,6 +1064,7 @@ impl Render for Settings {
                         Some(found) => sections.child(found),
                         None => sections
                             .child(anchor(Setting::UserAccount, account, cx))
+                            .child(anchor(Setting::UserAccounts, accounts, cx))
                             .children(audio.map(|audio| anchor(Setting::UserAudio, audio, cx)))
                             .child(anchor(Setting::UserNotifications, notifications, cx))
                             .child(anchor(Setting::UserLanguage, language, cx))

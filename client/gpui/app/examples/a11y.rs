@@ -5,11 +5,11 @@
 //! (signing in, creating an account, resetting a password where the deployment sends mail, a
 //! sign-in code, the conversation, a message's menu, a dialog, Settings and its search, Sign-in
 //! and security, a channel's pins, message search, a person's menu, the activity feed, saved
-//! messages, and the question a dialog asks before losing what was typed), audits each by the
-//! rules in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked
-//! to be the same in every palette, scheme, and contrast, so the rules hold in each; the colours
-//! are held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any
-//! violation.
+//! messages, the question a dialog asks before losing what was typed, and several accounts:
+//! Settings listing them, adding one, and the switcher's menu), audits each by the rules in
+//! `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked to be the
+//! same in every palette, scheme, and contrast, so the rules hold in each; the colours are held to
+//! WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
 //! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
 //! `gi.repository.Atspi`.
@@ -424,6 +424,45 @@ fn main() {
     linger(&mut cx, window, Duration::from_millis(500));
     audit(&mut cx, &mut auditor, "unsaved-question", json!({}));
     click_label(&mut cx, window, &tr::unsaved::discard());
+    linger(&mut cx, window, Duration::from_millis(300));
+
+    // Several accounts: Settings listing them, adding one with the sign-in forms, and the
+    // switcher's menu.
+    click_label(&mut cx, window, &tr::settings::title());
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::accounts::use_several())
+            .is_some()
+    });
+    reveal(&mut cx, window, &tr::accounts::use_several());
+    click_label(&mut cx, window, &tr::accounts::use_several());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::accounts::add()).is_some()
+    });
+    reveal(&mut cx, window, &tr::accounts::add());
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "settings-accounts", json!({}));
+    click_label(&mut cx, window, &tr::accounts::add());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::username_label()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "add-account", json!({}));
+    type_into(&mut cx, window, &tr::username_label(), &other);
+    type_into(&mut cx, window, &tr::password_label(), support::PASSWORD);
+    press(&mut cx, window, "enter");
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::accounts::acting_as(&other))
+            .is_some()
+    });
+    click_label(&mut cx, window, &tr::accounts::switch());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::accounts::add()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    audit(&mut cx, &mut auditor, "account-switcher", json!({}));
+    press(&mut cx, window, "escape");
 
     let violations = unexplained(auditor.finish());
     if !violations.is_empty() {

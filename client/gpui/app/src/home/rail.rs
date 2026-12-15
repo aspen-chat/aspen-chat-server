@@ -670,6 +670,7 @@ impl Home {
                     .children(drawn),
             )
             .child(self.add_community_button(cx))
+            .children(self.account_switcher(cx))
             .into_any_element()
     }
 

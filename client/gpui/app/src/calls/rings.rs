@@ -113,6 +113,15 @@ impl Rings {
         });
     }
 
+    /// The window's dialogs were closed, the incoming call's among them: the next
+    /// [`Rings::follow`] opens it again while its ring still rings.
+    pub(crate) fn dialogs_closed(&mut self) {
+        #[cfg(calls)]
+        {
+            self.incoming.shown = None;
+        }
+    }
+
     /// Forgets the time it wakes at, so the next [`Rings::follow`] sets the wake again.
     fn woke(&mut self) {
         self.waking_at = None;
@@ -159,7 +168,7 @@ pub mod incoming {
     #[derive(Default)]
     pub(super) struct Incoming {
         /// The ring the dialog shows, and the dialog.
-        shown: Option<(VoiceSessionId, DialogId)>,
+        pub(super) shown: Option<(VoiceSessionId, DialogId)>,
         /// The ring last answered here, shared with the dialog's buttons.
         answered: Rc<Cell<Option<VoiceSessionId>>>,
     }

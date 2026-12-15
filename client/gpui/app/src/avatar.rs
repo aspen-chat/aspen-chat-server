@@ -54,7 +54,8 @@ pub fn avatar(
     sync: &Sync,
     cx: &App,
 ) -> AnyElement {
-    let (size, text) = size.measures();
+    let asked = size;
+    let (size, _) = size.measures();
     let tokens = cx.tokens();
     let held = icon.map(|icon| {
         let store = sync.store();
@@ -94,20 +95,27 @@ pub fn avatar(
             .object_fit(ObjectFit::Cover)
             .bg(tokens.surface_sunken)
             .into_any_element(),
-        None | Some(Seen::Failed) => div()
-            .size(size)
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(tokens.accent_soft)
-            .text_color(tokens.accent_strong)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(text)
-            .line_height(text)
-            .overflow_hidden()
-            .child(initials(name))
-            .into_any_element(),
+        None | Some(Seen::Failed) => initials_avatar(name, asked, cx),
     }
+}
+
+/// A round picture of `name`'s initials, for what has no picture to read.
+pub fn initials_avatar(name: &str, size: AvatarSize, cx: &App) -> AnyElement {
+    let (size, text) = size.measures();
+    let tokens = cx.tokens();
+    div()
+        .size(size)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(tokens.accent_soft)
+        .text_color(tokens.accent_strong)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(text)
+        .line_height(text)
+        .overflow_hidden()
+        .child(initials(name))
+        .into_any_element()
 }

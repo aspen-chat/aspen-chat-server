@@ -232,6 +232,21 @@ impl AccountRegistry {
         self.keep(&state);
     }
 
+    /// Notes that `id` signed in at `server_url`, which an account signed in to again may
+    /// change. With several accounts off, the one account's server is the chosen one.
+    pub fn set_server(&self, chosen_server: &str, id: &str, server_url: &str) {
+        let mut state = self.state(chosen_server);
+        if !state.enabled {
+            return;
+        }
+        for account in &mut state.accounts {
+            if account.id == id {
+                account.server_url = server_url.to_owned();
+            }
+        }
+        self.keep(&state);
+    }
+
     pub fn set_front(&self, chosen_server: &str, id: &str) {
         let state = self.state(chosen_server);
         self.keep(&AccountsState {
@@ -295,6 +310,24 @@ mod tests {
         assert_eq!(state.front, added.id);
         let servers: Vec<&str> = state.accounts.iter().map(|a| &*a.server_url).collect();
         assert_eq!(servers, [HOME, "https://b.example"]);
+    }
+
+    #[test]
+    fn follows_an_account_signed_in_again_elsewhere_only_while_several_are_on() {
+        let accounts = registry(storage());
+        accounts.set_server(HOME, PRIMARY_ACCOUNT, "https://c.example");
+        assert_eq!(accounts.state(HOME).accounts[0].server_url, HOME);
+        accounts.enable(HOME);
+        let added = accounts.draft("https://b.example");
+        assert!(accounts.add(HOME, added.clone()));
+        accounts.set_server(HOME, &added.id, "https://c.example");
+        let servers: Vec<String> = accounts
+            .state(HOME)
+            .accounts
+            .into_iter()
+            .map(|account| account.server_url)
+            .collect();
+        assert_eq!(servers, [HOME, "https://c.example"]);
     }
 
     #[test]
