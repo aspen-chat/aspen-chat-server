@@ -12,6 +12,7 @@ use std::io::Write;
 #[cfg(feature = "database")]
 use strum::VariantArray as _;
 
+#[crate::open]
 #[derive(
     Debug,
     Clone,
@@ -59,6 +60,10 @@ impl ChannelType {
             ChannelType::Dm => "dm",
             ChannelType::GroupDm => "group_dm",
             ChannelType::Plugin => "plugin",
+            // Only a client build reads one, and it stores nothing; PostgreSQL refuses the empty
+            // label, so storing one fails.
+            #[cfg(feature = "unknown_values")]
+            ChannelType::Unrecognized => "",
         }
     }
 }

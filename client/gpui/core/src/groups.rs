@@ -35,6 +35,8 @@ pub fn stands_alone(kind: MessageKind) -> bool {
         | MessageKind::MemberJoined
         | MessageKind::CommunityGrew
         | MessageKind::Warning => true,
+        // A kind a newer deployment added may be a notice, so it is not run on from another.
+        MessageKind::Unrecognized => true,
     }
 }
 

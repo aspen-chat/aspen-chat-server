@@ -7,7 +7,7 @@ use crate::i18n::tr;
 use crate::store::CommunityAccess;
 use aspen_wire::bulk_ban::{BulkBanCandidate, BulkBanSkip};
 use aspen_wire::message_enum::{Community, Role};
-use aspen_wire::permissions::{MODERATION, Override, Permission, Permissions};
+use aspen_wire::permissions::{MODERATION, Override, Permission, Permissions, to_names};
 use aspen_wire::{RoleId, UserId};
 use indexmap::IndexSet;
 
@@ -130,6 +130,20 @@ impl PermissionGroup {
     }
 }
 
+/// `permissions` as the names a request sends, followed by the names in `held` that this build
+/// does not know (a newer deployment's), which no bit stands for. A list the deployment replaces
+/// whole (a role's permissions, an override's allow and deny) keeps them so, as the TypeScript
+/// client, which holds the names themselves, keeps them; dropping one would take it away.
+pub fn names_keeping(permissions: Permissions, held: &[Permission]) -> Vec<Permission> {
+    let mut names = to_names(permissions);
+    names.extend(
+        held.iter()
+            .copied()
+            .filter(|name| matches!(name, Permission::Unrecognized(_))),
+    );
+    names
+}
+
 /// A permission's name, as people read it.
 pub fn permission_name(permission: Permission) -> String {
     match permission {
@@ -167,6 +181,8 @@ pub fn permission_name(permission: Permission) -> String {
         Permission::TransferFiles => tr::permission_names::transfer_files::name(),
         Permission::UseCamera => tr::permission_names::use_camera::name(),
         Permission::BypassChannelMana => tr::permission_names::bypass_channel_mana::name(),
+        // A newer deployment's, by the only name it has.
+        Permission::Unrecognized(name) => name.as_str().to_owned(),
     }
 }
 
@@ -207,6 +223,8 @@ pub fn permission_hint(permission: Permission) -> String {
         Permission::TransferFiles => tr::permission_names::transfer_files::hint(),
         Permission::UseCamera => tr::permission_names::use_camera::hint(),
         Permission::BypassChannelMana => tr::permission_names::bypass_channel_mana::hint(),
+        // Nothing is known of what a newer deployment's lets its holder do.
+        Permission::Unrecognized(_) => String::new(),
     }
 }
 
@@ -647,6 +665,8 @@ pub fn skip_text(skip: BulkBanSkip) -> String {
         BulkBanSkip::SystemAccount => tr::bulk_ban::skips::system_account(),
         BulkBanSkip::AlreadyBanned => tr::bulk_ban::skips::already_banned(),
         BulkBanSkip::Outranks => tr::bulk_ban::skips::outranks(),
+        // A reason this build cannot name, which the TypeScript client also leaves unsaid.
+        BulkBanSkip::Unrecognized => String::new(),
     }
 }
 

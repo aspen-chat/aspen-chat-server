@@ -50,7 +50,11 @@ impl PagedList {
 pub fn further_along(a: &BulkBan, b: &BulkBan) -> bool {
     let ended = |ban: &BulkBan| match ban.status {
         BulkBanStatus::Running => false,
-        BulkBanStatus::Done | BulkBanStatus::Stopped | BulkBanStatus::Failed => true,
+        // As the TypeScript client reads it, every status but running has ended.
+        BulkBanStatus::Done
+        | BulkBanStatus::Stopped
+        | BulkBanStatus::Failed
+        | BulkBanStatus::Unrecognized => true,
     };
     if ended(a) != ended(b) {
         return ended(a);

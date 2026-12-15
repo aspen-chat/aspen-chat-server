@@ -759,6 +759,7 @@ dependencies = [
 name = "aspen_wire"
 version = "0.1.0"
 dependencies = [
+ "arrayvec",
  "aspen_locale",
  "bitflags 2.13.2",
  "chrono",

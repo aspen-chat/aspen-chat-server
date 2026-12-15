@@ -1,3 +1,4 @@
+use super::clock::ClockOffsetStore;
 use super::device::DeviceCredentialStore;
 use super::session::{Session, SessionStore};
 use std::cell::RefCell;
@@ -44,14 +45,48 @@ pub struct StorageDeviceCredentialStore {
 
 impl StorageDeviceCredentialStore {
     pub fn new(storage: Rc<dyn Storage>, base_url: &url::Url) -> Self {
-        let host = match base_url.port() {
-            Some(port) => format!("{}:{port}", base_url.host_str().unwrap_or_default()),
-            None => base_url.host_str().unwrap_or_default().to_owned(),
-        };
         StorageDeviceCredentialStore {
             storage,
-            key: format!("aspen.device.{host}"),
+            key: format!("aspen.device.{}", host(base_url)),
         }
+    }
+}
+
+/// A deployment's host as the TypeScript client keys what it keeps per deployment by: `URL.host`,
+/// the host and any port that is not the scheme's own.
+fn host(base_url: &url::Url) -> String {
+    match base_url.port() {
+        Some(port) => format!("{}:{port}", base_url.host_str().unwrap_or_default()),
+        None => base_url.host_str().unwrap_or_default().to_owned(),
+    }
+}
+
+/// The clock offset of the deployment at `host`, in a [`Storage`], as a JSON number under the
+/// key the TypeScript client's `clockStore` keeps it by, so no deployment's clock is judged by
+/// another's offset. What is kept that is not a finite number reads as none.
+pub struct StorageClockOffsetStore {
+    storage: Rc<dyn Storage>,
+    key: String,
+}
+
+impl StorageClockOffsetStore {
+    pub fn new(storage: Rc<dyn Storage>, base_url: &url::Url) -> Self {
+        StorageClockOffsetStore {
+            storage,
+            key: format!("aspen.clock.{}", host(base_url)),
+        }
+    }
+}
+
+impl ClockOffsetStore for StorageClockOffsetStore {
+    fn load(&self) -> Option<i64> {
+        let kept: f64 = serde_json::from_str(&self.storage.get(&self.key)?).ok()?;
+        // Within `CLOCK_OFFSET_MAX_MS` it is an `i64` exactly; further, `ServerClock` refuses it.
+        kept.is_finite().then(|| kept.round() as i64)
+    }
+
+    fn save(&self, offset_ms: i64) {
+        self.storage.set(&self.key, &offset_ms.to_string());
     }
 }
 
@@ -122,6 +157,30 @@ mod tests {
         assert_eq!(store.load(), None);
         store.clear();
         assert_eq!(storage.get("aspen.session"), None);
+    }
+
+    #[test]
+    fn a_clock_offset_is_kept_by_host_as_a_json_number_and_what_is_not_one_reads_as_none() {
+        let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::default());
+        let url: url::Url = "http://127.0.0.1:18640/".parse().unwrap();
+        let store = StorageClockOffsetStore::new(storage.clone(), &url);
+        assert_eq!(store.load(), None);
+        store.save(-90_000);
+        assert_eq!(
+            storage.get("aspen.clock.127.0.0.1:18640").as_deref(),
+            Some("-90000")
+        );
+        assert_eq!(store.load(), Some(-90_000));
+        // The TypeScript client writes `JSON.stringify` of a number, which may carry a fraction.
+        storage.set("aspen.clock.127.0.0.1:18640", "1500.4");
+        assert_eq!(store.load(), Some(1500));
+        for unreadable in ["\"1500\"", "null", "{not json", "1e400"] {
+            storage.set("aspen.clock.127.0.0.1:18640", unreadable);
+            assert_eq!(store.load(), None, "{unreadable}");
+        }
+        let other =
+            StorageClockOffsetStore::new(storage, &"https://chat.example.org/".parse().unwrap());
+        assert_eq!(other.load(), None);
     }
 
     #[test]

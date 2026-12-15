@@ -27,7 +27,10 @@ fn colour(status: UserOnlineStatus, tokens: &Tokens) -> Rgba {
         UserOnlineStatus::Online => tokens.online,
         UserOnlineStatus::Away => tokens.away,
         UserOnlineStatus::DoNotDisturb => tokens.busy,
-        UserOnlineStatus::Offline | UserOnlineStatus::Invisible => tokens.ink_faint,
+        // A status a newer deployment added is drawn as offline (`presence.md`).
+        UserOnlineStatus::Offline
+        | UserOnlineStatus::Invisible
+        | UserOnlineStatus::Unrecognized => tokens.ink_faint,
     }
 }
 
@@ -111,7 +114,9 @@ fn outline(status: UserOnlineStatus, bounds: Bounds<Pixels>) -> Option<Path> {
             path.arc_to(radii, px(0.), false, true, at(bounds, 3.25, 3.75));
             path.close();
         }
-        UserOnlineStatus::Offline | UserOnlineStatus::Invisible => {
+        UserOnlineStatus::Offline
+        | UserOnlineStatus::Invisible
+        | UserOnlineStatus::Unrecognized => {
             // A ring three units thick on a circle of radius 3.5: from 5 out to 2 in.
             circle(&mut path, bounds, 5., 5., 5., true);
             circle(&mut path, bounds, 5., 5., 2., false);

@@ -33,7 +33,11 @@ impl UnreadPlace {
 pub fn is_dm(channel: &Channel) -> bool {
     match channel.ty {
         ChannelType::Dm | ChannelType::GroupDm => true,
-        ChannelType::Text | ChannelType::Voice | ChannelType::Thread | ChannelType::Plugin => false,
+        ChannelType::Text
+        | ChannelType::Voice
+        | ChannelType::Thread
+        | ChannelType::Plugin
+        | ChannelType::Unrecognized => false,
     }
 }
 

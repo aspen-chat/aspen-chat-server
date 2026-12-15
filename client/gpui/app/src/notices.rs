@@ -81,6 +81,8 @@ pub fn notice(
         | MessageKind::Command
         | MessageKind::ThreadEcho
         | MessageKind::Warning => return None,
+        // A kind a newer deployment added is drawn as a message, its text the deployment's.
+        MessageKind::Unrecognized => return None,
     };
     Some(
         h_flex()

@@ -6,8 +6,9 @@ use std::cell::RefCell;
 const COMMUNITY: &str = "0190f0a0-0000-7000-8000-0000000000c1";
 const USER: &str = "0190f0a0-0000-7000-8000-000000000001";
 
+/// What the stream told, in order, and each `ready` whole.
 #[derive(Default)]
-struct Heard(RefCell<Vec<String>>);
+struct Heard(RefCell<Vec<String>>, RefCell<Vec<Ready>>);
 
 impl StreamHandler for Heard {
     fn event(&self, event: ServerEvent) {
@@ -22,6 +23,7 @@ impl StreamHandler for Heard {
     }
     fn ready(&self, ready: Ready) {
         self.0.borrow_mut().push(format!("ready {}", ready.resumed));
+        self.1.borrow_mut().push(ready);
     }
     fn caught_up(&self) {
         self.0.borrow_mut().push("caught up".into());
@@ -241,4 +243,31 @@ fn what_a_newer_deployment_adds_is_passed_over_and_what_cannot_be_read_is_told()
     assert_eq!(heard.iter().filter(|said| *said == "invalid").count(), 3);
     assert!(!heard.iter().any(|said| said.starts_with("event")));
     assert_eq!(run.last_sequence, Some(2));
+}
+
+#[test]
+fn an_older_deployments_ready_is_read_as_its_absent_fields_mean() {
+    let run = run(
+        vec![vec![
+            Incoming::Text(format!(
+                r#"{{"type":"ready","userId":"{USER}","resumed":false}}"#
+            )),
+            ready(false),
+            closed(1000),
+        ]],
+        1,
+    );
+    let readies = run.heard.1.borrow();
+    let [older, current] = readies.as_slice() else {
+        panic!("two readies, heard {:?}", run.heard.0.borrow());
+    };
+    assert!(older.replay_complete);
+    assert!(!older.catch_up_follows);
+    assert_eq!(older.replayed_since, None);
+    assert_eq!(older.server_time, None);
+    assert!(current.catch_up_follows);
+    assert_eq!(
+        current.server_time.map(|time| time.to_rfc3339()),
+        Some("2027-01-15T08:00:00+00:00".to_owned())
+    );
 }

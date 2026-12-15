@@ -41,6 +41,21 @@ the other's files or both run the same vectors.
   the document changes. `pnpm codegen:regen` in `client/` writes the document afresh, so after a
   server change the GPUI client fails to compile where the server's API no longer fits it, as the
   TypeScript client does.
+- **Values a newer deployment adds.** A deployment may add a value to any string enum (the API
+  changes only by addition), and the TypeScript client, which holds them as strings, takes one it
+  does not know in its stride. So this client builds `aspen_wire` with `unknown_values` (in the
+  workspace's dependency on it), which the server never enables: each enum marked `#[open]` reads
+  such a value as `Unrecognized` rather than failing the record or event, and `api`'s build script
+  gives every enum typify writes for a string schema the same variant. Every match on one names
+  `Unrecognized` with the answer the TypeScript client gives a value it lacks (a message kind allows
+  nothing, a channel type takes the other mark, a notification level tells of nothing).
+  `Unrecognized` is never written back, never offered (it is in no `VariantArray`), and has no
+  `Display`, so it cannot be shown by a wire name it lacks. The permission enums keep the value's
+  name instead (`Unrecognized(UnrecognizedName)`, up to `UNRECOGNIZED_NAME_CAPACITY` bytes), since a
+  role's permissions and an override's allow and deny are replaced whole on save:
+  `community_settings::names_keeping` sends the names this build does not know back beside the ones
+  it does. `api`'s `open_enums` test walks every string enum `openapi.yaml` and `event_schema.json`
+  name and fails on one whose type refuses or rewrites a value it does not know.
 - **The strings.** `core`'s build script reads the TypeScript client's catalogue,
   `client/packages/app/src/i18n/locales/*.json`, as written, and makes a function for each string,
   taking the arguments its English template names; the templates are ICU MessageFormat, formatted

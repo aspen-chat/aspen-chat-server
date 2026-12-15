@@ -556,7 +556,9 @@ impl Inner {
             })
     }
 
-    /// A read refused for going too fast is sent once more after a short `Retry-After`.
+    /// A read refused for going too fast is sent once more after a short `Retry-After`, spread
+    /// as every wait the server asks for is ([`server_delay`]), so the readers it turned away
+    /// together do not all return at one moment.
     async fn authenticated(self: &Rc<Self>, request: Request) -> Result<Response, Error> {
         let response = self.with_session(request.clone()).await?;
         if response.status != 429 || request.method != Method::Get {
@@ -564,7 +566,9 @@ impl Inner {
         }
         match response.retry_after() {
             Some(wait) if wait <= RATE_LIMIT_RETRY_MAX => {
-                self.runtime.sleep(wait).await;
+                self.runtime
+                    .sleep(server_delay(wait, self.runtime.random()))
+                    .await;
                 self.with_session(request).await
             }
             _ => Ok(response),

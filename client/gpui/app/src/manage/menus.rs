@@ -54,6 +54,8 @@ fn level_name(level: NotificationLevel) -> String {
         NotificationLevel::All => tr::notifications::levels::all(),
         NotificationLevel::Tags => tr::notifications::levels::tags(),
         NotificationLevel::Nothing => tr::notifications::levels::nothing(),
+        // Never offered (`LEVELS`), and nothing to call it by.
+        NotificationLevel::Unrecognized => String::new(),
     }
 }
 
@@ -353,10 +355,12 @@ pub fn channel_management(
                     let hint = match ty {
                         ChannelType::Voice => tr::channel_actions::delete_voice_hint(),
                         ChannelType::Plugin => tr::channel_actions::delete_unknown_plugin_hint(),
+                        // One this build cannot read is warned of as holding messages.
                         ChannelType::Text
                         | ChannelType::Thread
                         | ChannelType::Dm
-                        | ChannelType::GroupDm => tr::channel_actions::delete_hint(),
+                        | ChannelType::GroupDm
+                        | ChannelType::Unrecognized => tr::channel_actions::delete_hint(),
                     };
                     open_confirm(
                         &delete_sync,

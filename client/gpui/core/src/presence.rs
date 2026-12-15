@@ -47,6 +47,8 @@ pub fn status_name(status: UserOnlineStatus) -> String {
         UserOnlineStatus::DoNotDisturb => tr::status::do_not_disturb(),
         UserOnlineStatus::Offline => tr::status::offline(),
         UserOnlineStatus::Invisible => tr::status::invisible(),
+        // A status a newer deployment added is drawn and named as offline (`presence.md`).
+        UserOnlineStatus::Unrecognized => tr::status::offline(),
     }
 }
 
@@ -58,8 +60,8 @@ pub fn status_description(status: UserOnlineStatus) -> String {
         UserOnlineStatus::DoNotDisturb => tr::presence::descriptions::do_not_disturb(),
         UserOnlineStatus::Invisible => tr::presence::descriptions::invisible(),
         // Not offered: offline is what the caller is to others when no connection of theirs
-        // is open.
-        UserOnlineStatus::Offline => String::new(),
+        // is open, and a status this build does not know is never one to choose.
+        UserOnlineStatus::Offline | UserOnlineStatus::Unrecognized => String::new(),
     }
 }
 
@@ -68,6 +70,7 @@ pub fn shows_connected(status: UserOnlineStatus) -> bool {
     match status {
         UserOnlineStatus::Online | UserOnlineStatus::Away | UserOnlineStatus::DoNotDisturb => true,
         UserOnlineStatus::Offline | UserOnlineStatus::Invisible => false,
+        UserOnlineStatus::Unrecognized => false,
     }
 }
 
@@ -93,5 +96,14 @@ mod tests {
         assert!(shows_connected(UserOnlineStatus::DoNotDisturb));
         assert!(!shows_connected(UserOnlineStatus::Invisible));
         assert!(!shows_connected(UserOnlineStatus::Offline));
+    }
+
+    #[test]
+    fn a_status_a_newer_deployment_added_is_named_as_offline_and_never_offered() {
+        let unknown: UserOnlineStatus =
+            serde_json::from_value(serde_json::json!("lurking")).unwrap();
+        assert_eq!(status_name(unknown), tr::status::offline());
+        assert!(!shows_connected(unknown));
+        assert_eq!(status_description(unknown), "");
     }
 }

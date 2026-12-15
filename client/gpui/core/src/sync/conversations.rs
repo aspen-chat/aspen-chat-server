@@ -4,6 +4,8 @@
 
 use super::{DM_PAGE, Sent, Sync};
 use crate::net::Error;
+use crate::net::server_delay;
+use crate::net::stream::reconnect_delay;
 use crate::store::Missing;
 use aspen_client_api::operations::{
     self as ops, EchoReplyAnswer, ListDmsQuery, ListReactorsQuery, ReplyInThreadAnswer,
@@ -320,113 +322,163 @@ impl Sync {
 
 impl Sync {
     /// Follows a block made or lifted, here or on another device: what the deployment counts for
-    /// the caller alone, leaving blocked people out, is read again. That is every read state,
-    /// and the reactions of each held window, in reads `around` its messages that each cover
-    /// at most what one read returns; only the messages a read returned take its reactions,
-    /// since a message read without a summary has none.
+    /// the caller alone, leaving blocked people out, is read again
+    /// ([`Sync::reread_blocked_counts`]). A read that fails for a reason that passes is tried
+    /// again, the whole of it, after a spread and growing wait; any other failure reads
+    /// everything held again, as a gap in the stream does, which says so itself when it fails.
     pub(super) fn block_changed(&self) {
+        let generation = {
+            let mut state = self.0.state.borrow_mut();
+            // This read covers whatever one still waiting to try again would have.
+            state.block_reread = None;
+            state.generation
+        };
+        self.reread_after_block(generation, 0);
+    }
+
+    fn reread_after_block(&self, generation: u64, attempt: u32) {
         let sync = self.clone();
-        let generation = self.0.state.borrow().generation;
         self.spawn(async move {
-            let Ok(profile) = sync.0.client.deployment_profile().await else {
+            let Err(error) = sync.reread_blocked_counts(generation).await else {
                 return;
             };
-            let me = "@me".to_owned();
-            let (communities, dms) = futures::join!(
-                sync.0.client.call(ops::list_user_communities(
-                    &me,
-                    &ops::ListUserCommunitiesQuery {
-                        include: Some(vec![aspen_client_api::CommunityInclude::ReadStates]),
-                    },
-                )),
-                sync.0.client.call(ops::list_dms(&ListDmsQuery {
-                    include: Some(vec![DmInclude::ReadStates]),
-                    cursor: None,
-                    limit: Some(DM_PAGE),
-                })),
-            );
             if !sync.current(generation) {
                 return;
             }
-            let states = communities
-                .ok()
-                .and_then(|read| read.included.read_states)
-                .into_iter()
-                .flatten()
-                .chain(
-                    dms.ok()
-                        .and_then(|read| read.included.read_states)
-                        .into_iter()
-                        .flatten(),
-                )
-                .collect::<Vec<_>>();
-            sync.write(|store| {
-                for state in states {
-                    store.put_read_state(state);
-                }
+            log::warn!("reading again what a block changed failed: {error}");
+            if !error.passes() {
+                sync.resync();
+                return;
+            }
+            let random = sync.0.runtime.random();
+            let mut wait = reconnect_delay(attempt, random);
+            if let Some(asked) = error.retry_after() {
+                wait = wait.max(server_delay(asked, random));
+            }
+            let retry = sync.after(wait, move |sync| {
+                sync.reread_after_block(generation, attempt.saturating_add(1));
             });
-            // A read `around` a message returns at most half a read's on each side of it.
-            let run = (profile.limits.messages_per_read as usize / 2) * 2 + 1;
-            let windows: Vec<(ChannelId, Vec<MessageId>)> = {
-                let store = sync.store();
-                store
-                    .held_windows()
-                    .into_iter()
-                    .filter_map(|channel| {
-                        store
-                            .messages(channel)
-                            .map(|window| (channel, window.ids.clone()))
-                    })
-                    .collect()
-            };
-            for (channel, ids) in windows {
-                for run in ids.chunks(run) {
-                    sync.refresh_reactions(channel, run.to_vec(), generation);
-                }
+            sync.0.state.borrow_mut().block_reread = Some(retry);
+        });
+    }
+
+    /// Reads again what the deployment leaves blocked people out of: every read state of the
+    /// caller's communities and of the DMs held, a page at a time for as many pages as the DM
+    /// list holds, and the reactions of each held window, in reads `around` its messages that
+    /// each cover at most what one read returns; only the messages a read returned take its
+    /// reactions, since a message read without a summary has none. A window whose channel is
+    /// gone or refused has none to read: the events that took it say so. Fails as the first
+    /// read that fails does, after keeping what the others read.
+    async fn reread_blocked_counts(&self, generation: u64) -> Result<(), Error> {
+        let profile = self.0.client.deployment_profile().await?;
+        let me = "@me".to_owned();
+        let communities = self
+            .0
+            .client
+            .call(ops::list_user_communities(
+                &me,
+                &ops::ListUserCommunitiesQuery {
+                    include: Some(vec![aspen_client_api::CommunityInclude::ReadStates]),
+                },
+            ))
+            .await?;
+        let mut states = communities.included.read_states.unwrap_or_default();
+        let held_dms = self.store().dms().len();
+        let (mut read_dms, mut cursor) = (0, None);
+        loop {
+            let page = self
+                .0
+                .client
+                .call(ops::list_dms(&ListDmsQuery {
+                    include: Some(vec![DmInclude::ReadStates]),
+                    cursor: cursor.take(),
+                    limit: Some(DM_PAGE),
+                }))
+                .await?;
+            read_dms += page.data.len();
+            states.extend(page.included.read_states.unwrap_or_default());
+            match page.next_cursor {
+                Some(next) if read_dms < held_dms => cursor = Some(next),
+                _ => break,
+            }
+        }
+        if !self.current(generation) {
+            return Ok(());
+        }
+        self.write(|store| {
+            for state in states {
+                store.put_read_state(state);
             }
         });
+        // A read `around` a message returns at most half a read's on each side of it.
+        let run = (profile.limits.messages_per_read as usize / 2) * 2 + 1;
+        let windows: Vec<(ChannelId, Vec<MessageId>)> = {
+            let store = self.store();
+            store
+                .held_windows()
+                .into_iter()
+                .filter_map(|channel| {
+                    store
+                        .messages(channel)
+                        .map(|window| (channel, window.ids.clone()))
+                })
+                .collect()
+        };
+        let reads = windows.iter().flat_map(|(channel, ids)| {
+            ids.chunks(run)
+                .map(|run| self.refresh_reactions(*channel, run.to_vec(), generation))
+        });
+        for read in futures::future::join_all(reads).await {
+            match read {
+                Ok(()) => {}
+                Err(error)
+                    if error.is(ProblemCode::NotFound) || error.is(ProblemCode::Forbidden) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
     /// Reads again the reactions of `ids`, consecutive messages of `channel`'s window, no more
     /// than one read returns.
-    fn refresh_reactions(&self, channel: ChannelId, ids: Vec<MessageId>, generation: u64) {
+    async fn refresh_reactions(
+        &self,
+        channel: ChannelId,
+        ids: Vec<MessageId>,
+        generation: u64,
+    ) -> Result<(), Error> {
         let radius = ids.len() / 2;
         let Some(middle) = ids.get(radius).copied() else {
-            return;
+            return Ok(());
         };
-        let sync = self.clone();
-        self.spawn(async move {
-            let since = sync.0.runtime.now_ms();
-            let read = sync
-                .0
-                .client
-                .call(ops::list_channel_messages(
-                    &channel,
-                    &ops::ListChannelMessagesQuery {
-                        around: Some(middle),
-                        // A lone message is read with the least the deployment takes.
-                        limit: Some((radius as i32).max(1)),
-                        include: Some(vec![aspen_client_api::MessageInclude::Reactions]),
-                        ..Default::default()
-                    },
-                ))
-                .await;
-            let Ok(read) = read else {
-                return;
-            };
-            if !sync.current(generation) {
-                return;
-            }
-            let returned: std::collections::HashSet<MessageId> =
-                read.data.iter().map(|message| message.id).collect();
-            let kept: Vec<MessageId> = ids.into_iter().filter(|id| returned.contains(id)).collect();
-            sync.write(|store| {
-                store.set_reactions(
-                    &kept,
-                    read.included.reactions.unwrap_or_default(),
-                    Some(since),
-                )
-            });
+        let since = self.0.runtime.now_ms();
+        let read = self
+            .0
+            .client
+            .call(ops::list_channel_messages(
+                &channel,
+                &ops::ListChannelMessagesQuery {
+                    around: Some(middle),
+                    // A lone message is read with the least the deployment takes.
+                    limit: Some((radius as i32).max(1)),
+                    include: Some(vec![aspen_client_api::MessageInclude::Reactions]),
+                    ..Default::default()
+                },
+            ))
+            .await?;
+        if !self.current(generation) {
+            return Ok(());
+        }
+        let returned: std::collections::HashSet<MessageId> =
+            read.data.iter().map(|message| message.id).collect();
+        let kept: Vec<MessageId> = ids.into_iter().filter(|id| returned.contains(id)).collect();
+        self.write(|store| {
+            store.set_reactions(
+                &kept,
+                read.included.reactions.unwrap_or_default(),
+                Some(since),
+            )
         });
+        Ok(())
     }
 }

@@ -53,7 +53,8 @@ pub fn held_in_place(held: &HeldMessage) -> bool {
     match held.waiting {
         HeldWaiting::Uploads => true,
         HeldWaiting::Preview => held.awaited_uploads,
-        HeldWaiting::Mana | HeldWaiting::Scheduled => false,
+        // What it waits for unknown, it waits above the message box, where it can be let go.
+        HeldWaiting::Mana | HeldWaiting::Scheduled | HeldWaiting::Unrecognized => false,
     }
 }
 

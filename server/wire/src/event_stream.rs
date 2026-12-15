@@ -91,6 +91,7 @@ pub enum ClientMessage {
 pub const ACTIVITY_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Why the server is closing the connection. Mirrors the WebSocket close code sent alongside.
+#[crate::open]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum EventStreamErrorCode {
@@ -150,6 +151,9 @@ impl EventStreamErrorCode {
             | EventStreamErrorCode::RateLimited => 4429,
             EventStreamErrorCode::ServerBusy => 1013,
             EventStreamErrorCode::Internal => 1011,
+            // A failure this build cannot name is the server's.
+            #[cfg(feature = "unknown_values")]
+            EventStreamErrorCode::Unrecognized => 1011,
         }
     }
 }
@@ -332,7 +336,7 @@ pub(crate) mod tests {
             panic!("not an error");
         };
         assert_eq!(code, EventStreamErrorCode::ServerBusy);
-        assert_eq!(code.to_string(), "serverBusy");
+        assert_eq!(serde_json::to_value(code).unwrap(), "serverBusy");
         assert_eq!(code.close_code(), 1013);
     }
 

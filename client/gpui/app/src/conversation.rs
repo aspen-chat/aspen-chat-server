@@ -41,9 +41,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::skeleton::Skeleton;
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, StyledExt, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
@@ -1179,7 +1177,8 @@ impl Conversation {
                     | MessageKind::Call
                     | MessageKind::MissedCall
                     | MessageKind::MemberJoined
-                    | MessageKind::CommunityGrew => body,
+                    | MessageKind::CommunityGrew
+                    | MessageKind::Unrecognized => body,
                 })
             }
         };
@@ -1507,7 +1506,8 @@ impl Conversation {
                                                 .text_xs()
                                                 .text_color(theme.muted_foreground)
                                                 .child(
-                                                    KitIcon::new(Icon::ArrowBendDownRight)
+                                                    Icon::ArrowBendDownRight
+                                                        .along_text()
                                                         .size(px(12.)),
                                                 )
                                                 .child(tr::threads::replied_in_thread()),

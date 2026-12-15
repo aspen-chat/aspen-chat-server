@@ -296,7 +296,8 @@ impl Layout {
                                     ChannelType::Text
                                     | ChannelType::Thread
                                     | ChannelType::Dm
-                                    | ChannelType::GroupDm,
+                                    | ChannelType::GroupDm
+                                    | ChannelType::Unrecognized,
                                 )
                                 | None => tr::channel_actions::delete_hint(),
                             };
