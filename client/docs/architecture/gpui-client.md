@@ -476,6 +476,15 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   audio and video of one stream (`{user}-camera`, as the voice server names them) in step, as a
   browser does. The loopback test sends the pattern and requires it drawn the right way round on the
   other side and counted in the receiver's `framesDecoded`.
+- **Shared screens.** `WebRtc::open_screen` opens the desktop's own picker (xdg-desktop-portal's
+  ScreenCast), and what the user picks arrives over PipeWire through WebRTC's capturer, up to 60
+  frames a second, marked a screencast so the encoder keeps it sharp. The portal answers over D-Bus,
+  dispatched on a GLib main context the share's own thread makes and iterates. `ShareEvents` hears
+  whether the user picked (`Started`), closed the picker (`Declined`), or the share failed or was
+  stopped from the system's own control (`Ended`). The portal gives no sound, so a share from Linux
+  has none. `ScreenChoice::Pattern` shares the pattern instead, for checks, which never open a
+  picker on the desktop they run on: `webrtc/tests/portal.rs` asks a portal on a D-Bus bus of its
+  own that starts no service, and requires the share to end.
 - **The rest of the platform.** `aspen_client_io::call` gives the engine its HTTP and WebSockets on
   the runtime, TLS, and timeouts the app's own requests use (the engine's HTTP follows no redirect),
   the session token, asked of the account's `Client` on the UI thread (`CallCredentials`, whose

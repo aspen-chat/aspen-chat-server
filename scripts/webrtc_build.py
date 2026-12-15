@@ -112,6 +112,12 @@ LINUX_OBJECT_DIRS = [
     "buildtools/third_party/libc++/libc++",
     "buildtools/third_party/libc++abi/libc++abi",
 ]
+# The modules whose headers the shim reads for cameras and shared screens, whose definitions
+# `build.json` records beside the library's (`captureDefines`).
+CAPTURE_MODULES = [
+    "//modules/desktop_capture:desktop_capture",
+    "//modules/video_capture:video_capture_internal_impl",
+]
 # The directories whose headers the shim may include, relative to the checkout's `src`.
 LINUX_HEADER_DIRS = [
     "api",
@@ -503,6 +509,14 @@ class Build:
             what: self.gn_desc("//pc:peer_connection", what)
             for what in ("defines", "include_dirs", "cflags", "cflags_cc")
         }
+        # The capture modules are compiled with definitions of their own (PipeWire's and X11's),
+        # which their classes' layouts depend on, so what reads their headers needs them too.
+        captured = {
+            define
+            for module in CAPTURE_MODULES
+            for define in self.gn_desc(module, "defines")
+            if define not in described["defines"]
+        }
         (target / "build.json").write_text(
             json.dumps(
                 {
@@ -513,6 +527,7 @@ class Build:
                         {"include_dirs": "includeDirs", "cflags_cc": "cflagsCc"}.get(what, what): value
                         for what, value in described.items()
                     },
+                    "captureDefines": sorted(captured),
                 },
                 indent=2,
             )

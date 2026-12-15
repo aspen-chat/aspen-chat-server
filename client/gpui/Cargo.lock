@@ -760,6 +760,7 @@ dependencies = [
  "cc",
  "futures",
  "log",
+ "pkg-config",
  "serde_json",
  "voice_client",
 ]

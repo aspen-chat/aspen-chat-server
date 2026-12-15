@@ -1,6 +1,9 @@
 //! voice_client's platform traits over the shim (`shim/shim.h`, which says what crosses).
 
-use crate::{Audio, CameraChoice, CameraError, Device, FrameSink, PlayedLevel, VideoFrame};
+use crate::{
+    Audio, CameraChoice, CameraError, Device, FrameSink, PlayedLevel, ScreenChoice, ShareEvents,
+    ShareState, VideoFrame,
+};
 use async_trait::async_trait;
 use futures::channel::oneshot;
 use std::collections::HashMap;
@@ -214,6 +217,12 @@ mod ffi {
             error: *mut c_void,
         ) -> *mut AwrTrack;
         pub fn awr_factory_pattern(factory: *mut AwrFactory, id: AwrStr) -> *mut AwrTrack;
+        pub fn awr_factory_screen(
+            factory: *mut AwrFactory,
+            id: AwrStr,
+            pattern: i32,
+            events: *mut c_void,
+        ) -> *mut AwrTrack;
         pub fn awr_track_watch(
             track: *mut AwrTrack,
             mirror: i32,
@@ -440,6 +449,29 @@ extern "C" fn awr_frame(
     });
 }
 
+/// `events` is a `Sharing`.
+#[unsafe(no_mangle)]
+extern "C" fn awr_share_state(events: *mut c_void, state: i32) {
+    let state = match state {
+        1 => ShareState::Started,
+        2 => ShareState::Declined,
+        // 3, and any the shim may add, ends the share.
+        _ => ShareState::Ended,
+    };
+    // SAFETY: the shim names `events` until it calls `awr_share_done`.
+    let sharing = unsafe { &*events.cast::<Sharing>() };
+    (sharing.0)(state);
+}
+
+/// `events` is a `Sharing`, which the shim names no more.
+#[unsafe(no_mangle)]
+extern "C" fn awr_share_done(events: *mut c_void) {
+    // SAFETY: made by `open_screen` with `Box::into_raw`, given back once.
+    drop(unsafe { Box::from_raw(events.cast::<Sharing>()) });
+}
+
+struct Sharing(ShareEvents);
+
 struct Completion(oneshot::Sender<Result<String, String>>);
 
 impl Completion {
@@ -564,6 +596,7 @@ pub struct WebRtc {
     tracks: Arc<Tracks>,
     microphones: AtomicU64,
     cameras: AtomicU64,
+    screens: AtomicU64,
 }
 
 impl WebRtc {
@@ -588,6 +621,7 @@ impl WebRtc {
             tracks: Arc::default(),
             microphones: AtomicU64::new(0),
             cameras: AtomicU64::new(0),
+            screens: AtomicU64::new(0),
         }))
     }
 
@@ -668,6 +702,30 @@ impl WebRtc {
             failures.push(format!("{}: {error}", camera.name));
         }
         Err(CameraError::Failed(failures.join("; ")))
+    }
+
+    /// A new screen track, for `Engine::start_source` with `MediaSource::Screen`: what the user
+    /// picks in the portal's picker, which opens now, or the pattern. `events` hears whether they
+    /// picked, and when the share ends from outside the app. `None` when WebRTC made no track.
+    pub fn open_screen(&self, choice: ScreenChoice, events: ShareEvents) -> Option<TrackId> {
+        let id = format!("screen-{}", self.screens.fetch_add(1, Ordering::Relaxed));
+        let events = Box::into_raw(Box::new(Sharing(events)));
+        // SAFETY: a live factory; the shim owns `events` from here and hands it back through
+        // `awr_share_done`.
+        let raw = unsafe {
+            ffi::awr_factory_screen(
+                self.call.raw,
+                AwrStr::of(&id),
+                i32::from(choice == ScreenChoice::Pattern),
+                events.cast(),
+            )
+        };
+        (!raw.is_null()).then(|| {
+            self.tracks.put(Track {
+                raw,
+                _factory: self.call.clone(),
+            })
+        })
     }
 
     /// Watches a video track the engine names, this client's camera (`mirror`ed, as a preview of

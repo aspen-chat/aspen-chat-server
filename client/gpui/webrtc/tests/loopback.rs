@@ -6,7 +6,9 @@
 
 #![cfg(webrtc_linked)]
 
-use aspen_client_webrtc::{Audio, CameraChoice, CameraError, PlayedLevel, VideoFrame, WebRtc};
+use aspen_client_webrtc::{
+    Audio, CameraChoice, CameraError, PlayedLevel, ScreenChoice, ShareState, VideoFrame, WebRtc,
+};
 use futures::executor::block_on;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -347,4 +349,48 @@ fn a_camera_asked_of_a_machine_without_one_is_none() {
             );
         }
     }
+}
+
+#[test]
+fn a_shared_screen_is_drawn_on_the_other_side_and_lets_go_of_its_listener() {
+    let (_, played) = level();
+    let sender = tone(0.0, played.clone());
+    let receiver = tone(0.0, played);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let kept = told.clone();
+    let screen = sender
+        .open_screen(
+            ScreenChoice::Pattern,
+            Box::new(move |state| kept.lock().unwrap().push(state)),
+        )
+        .expect("a screen track");
+    assert_eq!(*told.lock().unwrap(), vec![ShareState::Started]);
+    block_on(async {
+        let linked = Linked::new(&sender, &receiver, MediaKind::Video, screen.clone()).await;
+        let received = linked
+            .b
+            .receiver_track(linked.section)
+            .expect("the section has a track");
+        let (seen, sink) = seeing();
+        let _watch = receiver
+            .watch(&received, false, sink)
+            .expect("the received track is watched");
+        linked
+            .until("30 frames of the screen were drawn", || {
+                seen.lock().unwrap().frames >= 30
+            })
+            .await;
+        linked.close();
+    });
+    sender.close_track(&screen);
+    let started = Instant::now();
+    // The listener goes with the source, once nothing holds the track.
+    while Arc::strong_count(&told) > 1 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the share's listener was kept after its track was let go"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(*told.lock().unwrap(), vec![ShareState::Started]);
 }

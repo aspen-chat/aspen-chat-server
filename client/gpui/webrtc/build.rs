@@ -73,10 +73,26 @@ fn main() {
         .include(&include)
         .include(include.join("third_party/abseil-cpp"))
         .include(include.join("third_party/libyuv/include"));
-    for define in build["defines"]
-        .as_array()
-        .expect("build.json names its definitions")
+    // The portal's capturer is declared over GIO's types, and the shim drives GLib's main context.
+    let gio = pkg_config::Config::new()
+        .cargo_metadata(false)
+        .probe("gio-2.0")
+        .expect("GIO's development files (glib2) are installed");
+    // The compiler's own system directory stays where libc++'s `#include_next` expects it.
+    for path in gio
+        .include_paths
+        .iter()
+        .filter(|path| path.as_path() != Path::new("/usr/include"))
     {
+        shim.flag(format!("-isystem{}", path.display()));
+    }
+    // The library's definitions, and those the capture modules were compiled with, whose classes
+    // the shim makes.
+    for define in ["defines", "captureDefines"].into_iter().flat_map(|key| {
+        build[key]
+            .as_array()
+            .unwrap_or_else(|| panic!("build.json names its {key}"))
+    }) {
         let define = define.as_str().expect("a definition is text");
         // The revisions of Chromium's clang and libc++ say which made the library, nothing a
         // header reads.
@@ -94,8 +110,21 @@ fn main() {
         library.join("lib").display()
     );
     println!("cargo::rustc-link-lib=static=webrtc");
-    // WebRTC's typing detection asks X11 whether a key is down.
-    for system in ["dl", "pthread", "m", "rt", "X11"] {
+    // WebRTC's typing detection asks X11 whether a key is down. A shared screen comes through the
+    // desktop portal, reached over D-Bus by GIO, and its frames over PipeWire, which WebRTC loads
+    // itself when a share starts, in shared memory or as DMA-BUFs it imports through GBM and DRM.
+    for system in [
+        "dl",
+        "pthread",
+        "m",
+        "rt",
+        "X11",
+        "gio-2.0",
+        "gobject-2.0",
+        "glib-2.0",
+        "gbm",
+        "drm",
+    ] {
         println!("cargo::rustc-link-lib=dylib={system}");
     }
     println!("cargo::rustc-cfg=webrtc_linked");

@@ -173,6 +173,25 @@ AwrTrack* awr_factory_camera(AwrFactory* factory, AwrStr id, AwrStr device, void
 // for checks, where there is no camera.
 AwrTrack* awr_factory_pattern(AwrFactory* factory, AwrStr id);
 
+// The most frames a second a shared screen is captured at.
+enum { AWR_SCREEN_FPS = 60 };
+
+// What becomes of a share, told to its `events` by `awr_share_state`.
+enum {
+  // Its first frame arrived: the user picked what to share.
+  AWR_SHARE_STARTED = 1,
+  // The user closed the picker without picking.
+  AWR_SHARE_DECLINED = 2,
+  // It failed, or ended from outside the app: the system's own stop control, or the portal gone.
+  AWR_SHARE_ENDED = 3,
+};
+
+// A new video track of a screen or window the user picks in the desktop portal's picker
+// (xdg-desktop-portal's ScreenCast, over PipeWire), or of the pattern, started at once, where
+// `pattern` is set. `events` hears what becomes of it, then `awr_share_done` once nothing will name
+// it again, which is when the last track of it is gone.
+AwrTrack* awr_factory_screen(AwrFactory* factory, AwrStr id, int32_t pattern, void* events);
+
 // Hands each frame of a video track to `awr_frame(context, ...)`, upright, as BGRA, mirrored
 // left to right when `mirror` is set, on whichever thread WebRTC delivers it. Null when the
 // track is not video.
@@ -211,6 +230,10 @@ void awr_log(int32_t severity, const char* message, size_t len);
 // What a tone factory would have played, as its root mean square over the last tenth of a
 // second, from 0 to 1.
 void awr_played(void* played, double rms);
+// What became of a share (`AWR_SHARE_*`), from its capture thread.
+void awr_share_state(void* events, int32_t state);
+// A share's source is gone: `events` is named no more.
+void awr_share_done(void* events);
 // A frame of a watched track: `len` bytes of BGRA, `width * 4` to a row, top row first.
 // `timestamp_us` is when it is to be shown (a received frame) or was captured (one sent), on
 // WebRTC's monotonic clock.

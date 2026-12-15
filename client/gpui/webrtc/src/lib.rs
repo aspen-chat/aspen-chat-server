@@ -68,6 +68,32 @@ pub enum CameraError {
     Failed(String),
 }
 
+/// Where a shared screen's picture comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenChoice {
+    /// A screen or window the user picks in the desktop's own picker (xdg-desktop-portal's
+    /// ScreenCast, over PipeWire), which the system draws and the app never sees.
+    Portal,
+    /// The camera's pattern as a screen, started at once: for checks, which must never open a
+    /// picker on the desktop they run on.
+    Pattern,
+}
+
+/// What became of a share, told from its capture thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShareState {
+    /// Its first frame arrived: the user picked what to share.
+    Started,
+    /// The user closed the picker without picking.
+    Declined,
+    /// It failed, or ended from outside the app (the system's own stop control, or the portal
+    /// gone).
+    Ended,
+}
+
+/// Told what becomes of a share.
+pub type ShareEvents = Box<dyn Fn(ShareState) + Send + Sync>;
+
 /// A frame of a watched video track.
 pub struct VideoFrame<'a> {
     pub width: u32,
@@ -90,7 +116,7 @@ pub const AVAILABLE: bool = cfg!(webrtc_linked);
 
 #[cfg(not(webrtc_linked))]
 mod unlinked {
-    use super::{Audio, CameraChoice, CameraError, Device, FrameSink};
+    use super::{Audio, CameraChoice, CameraError, Device, FrameSink, ScreenChoice, ShareEvents};
     use async_trait::async_trait;
     use std::sync::Arc;
     use voice_client::peer_connection::{
@@ -135,6 +161,10 @@ mod unlinked {
             _mirror: bool,
             _sink: FrameSink,
         ) -> Option<VideoWatch> {
+            match *self {}
+        }
+
+        pub fn open_screen(&self, _choice: ScreenChoice, _events: ShareEvents) -> Option<TrackId> {
             match *self {}
         }
 

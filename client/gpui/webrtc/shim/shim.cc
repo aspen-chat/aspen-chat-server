@@ -2,6 +2,8 @@
 
 #include "shim.h"
 
+#include <glib.h>
+
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -50,6 +52,13 @@
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp8_adapter.h"
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp9_adapter.h"
 #include "modules/audio_device/include/test_audio_device.h"
+#include "modules/desktop_capture/desktop_capture_options.h"
+#include "modules/desktop_capture/desktop_capture_types.h"
+#include "modules/desktop_capture/desktop_capturer.h"
+#include "modules/desktop_capture/desktop_frame.h"
+#include "modules/desktop_capture/linux/wayland/base_capturer_pipewire.h"
+#include "modules/desktop_capture/linux/wayland/shared_screencast_stream.h"
+#include "modules/portal/portal_request_response.h"
 #include "modules/video_capture/video_capture.h"
 #include "modules/video_capture/video_capture_defines.h"
 #include "modules/video_capture/video_capture_factory.h"
@@ -58,6 +67,7 @@
 #include "rtc_base/ssl_adapter.h"
 #include "rtc_base/thread.h"
 #include "rtc_base/time_utils.h"
+#include "libyuv/convert.h"
 #include "libyuv/convert_argb.h"
 #include "libyuv/planar_functions.h"
 
@@ -466,13 +476,18 @@ namespace {
 // every sink of the track, among them the encoders of the connections that send it.
 class FrameSource : public webrtc::VideoTrackSource {
  public:
-  FrameSource() : VideoTrackSource(/*remote=*/false) {}
+  // A screen's source is a screencast, which the encoder keeps sharp, giving up frames rather than
+  // resolution when bandwidth runs short.
+  explicit FrameSource(bool screencast = false)
+      : VideoTrackSource(/*remote=*/false), screencast_(screencast) {}
   void Deliver(const webrtc::VideoFrame& frame) { broadcaster_.OnFrame(frame); }
+  bool is_screencast() const override { return screencast_; }
 
  protected:
   webrtc::VideoSourceInterface<webrtc::VideoFrame>* source() override { return &broadcaster_; }
 
  private:
+  const bool screencast_;
   webrtc::VideoBroadcaster broadcaster_;
 };
 
@@ -502,7 +517,8 @@ class CameraSource : public FrameSource, public webrtc::VideoSinkInterface<webrt
 // capture clock, as a camera's are.
 class PatternSource : public FrameSource {
  public:
-  PatternSource(int width, int height, int fps) : width_(width), height_(height), fps_(fps) {
+  PatternSource(int width, int height, int fps, bool screencast = false)
+      : FrameSource(screencast), width_(width), height_(height), fps_(fps) {
     thread_ = std::thread([this] { Run(); });
   }
   ~PatternSource() override {
@@ -577,6 +593,129 @@ class FrameSink : public webrtc::VideoSinkInterface<webrtc::VideoFrame> {
   // Kept between frames, which are mostly of one size, so a frame allocates nothing.
   std::vector<uint8_t> bgra_;
   std::vector<uint8_t> mirrored_;
+};
+}  // namespace
+
+namespace {
+// WebRTC's PipeWire capturer, remembering how the portal answered, so a picker the user closed is
+// told apart from a failure.
+class PortalCapturer : public webrtc::BaseCapturerPipeWire {
+ public:
+  explicit PortalCapturer(const webrtc::DesktopCaptureOptions& options)
+      : BaseCapturerPipeWire(options, webrtc::CaptureType::kAnyScreenContent) {}
+  void OnScreenCastRequestResult(webrtc::xdg_portal::RequestResponse result,
+                                 uint32_t stream_node_id,
+                                 int fd) override {
+    response = result;
+    BaseCapturerPipeWire::OnScreenCastRequestResult(result, stream_node_id, fd);
+  }
+  webrtc::xdg_portal::RequestResponse response = webrtc::xdg_portal::RequestResponse::kUnknown;
+};
+
+// A screen, or a window, the user picks in the desktop's own picker (xdg-desktop-portal's
+// ScreenCast, its frames over PipeWire), captured on a thread of its own up to `AWR_SCREEN_FPS`
+// while the source lives. The portal answers through D-Bus calls whose replies are dispatched on
+// the thread's default GLib main context, which that thread makes and iterates. What becomes of the share is told to `events` (`awr_share_state`), and
+// `awr_share_done` lets Rust free `events` once the thread is joined.
+class ScreenSource : public FrameSource, public webrtc::DesktopCapturer::Callback {
+ public:
+  explicit ScreenSource(void* events) : FrameSource(/*screencast=*/true), events_(events) {
+    thread_ = std::thread([this] { Run(); });
+  }
+  ~ScreenSource() override {
+    stop_ = true;
+    thread_.join();
+    awr_share_done(events_);
+  }
+
+  void OnCaptureResult(webrtc::DesktopCapturer::Result result,
+                       std::unique_ptr<webrtc::DesktopFrame> frame) override {
+    switch (result) {
+      case webrtc::DesktopCapturer::Result::SUCCESS:
+        Show(*frame);
+        return;
+      case webrtc::DesktopCapturer::Result::ERROR_TEMPORARY:
+        // The picker is open, or the stream not yet flowing.
+        return;
+      case webrtc::DesktopCapturer::Result::ERROR_PERMANENT:
+        ended_ = true;
+        return;
+    }
+  }
+
+ private:
+  void Run() {
+    GMainContext* context = g_main_context_new();
+    g_main_context_push_thread_default(context);
+    {
+      webrtc::DesktopCaptureOptions options;
+      options.set_allow_pipewire(true);
+      options.set_screencast_stream(webrtc::SharedScreenCastStream::CreateDefault());
+      PortalCapturer capturer(options);
+      capturer.SetMaxFrameRate(AWR_SCREEN_FPS);
+      capturer.Start(this);
+      const auto period = std::chrono::microseconds(1'000'000 / AWR_SCREEN_FPS);
+      auto next = std::chrono::steady_clock::now();
+      while (!stop_ && !ended_) {
+        while (g_main_context_iteration(context, 0)) {
+        }
+        capturer.CaptureFrame();
+        next += period;
+        std::this_thread::sleep_until(next);
+      }
+      if (ended_) {
+        Tell(capturer.response == webrtc::xdg_portal::RequestResponse::kUserCancelled
+                 ? AWR_SHARE_DECLINED
+                 : AWR_SHARE_ENDED);
+      }
+    }
+    g_main_context_pop_thread_default(context);
+    g_main_context_unref(context);
+  }
+
+  void Show(const webrtc::DesktopFrame& frame) {
+    const int width = frame.size().width();
+    const int height = frame.size().height();
+    if (width <= 0 || height <= 0) {
+      return;
+    }
+    auto buffer = webrtc::I420Buffer::Create(width, height);
+    libyuv::ARGBToI420(frame.data(), frame.stride(), buffer->MutableDataY(), buffer->StrideY(),
+                       buffer->MutableDataU(), buffer->StrideU(), buffer->MutableDataV(),
+                       buffer->StrideV(), width, height);
+    Deliver(webrtc::VideoFrame::Builder()
+                .set_video_frame_buffer(buffer)
+                .set_timestamp_us(webrtc::TimeMicros())
+                .set_rotation(webrtc::kVideoRotation_0)
+                .build());
+    if (!started_) {
+      started_ = true;
+      Tell(AWR_SHARE_STARTED);
+    }
+  }
+
+  void Tell(int32_t state) { awr_share_state(events_, state); }
+
+  void* const events_;
+  std::atomic<bool> stop_{false};
+  // Only the capture thread reads and writes these.
+  bool ended_ = false;
+  bool started_ = false;
+  std::thread thread_;
+};
+
+// The pattern as a screen, for checks: started at once, as a portal whose user picked a screen.
+class ScreenPatternSource : public PatternSource {
+ public:
+  explicit ScreenPatternSource(void* events)
+      : PatternSource(AWR_CAMERA_WIDTH, AWR_CAMERA_HEIGHT, AWR_SCREEN_FPS, /*screencast=*/true),
+        events_(events) {
+    awr_share_state(events_, AWR_SHARE_STARTED);
+  }
+  ~ScreenPatternSource() override { awr_share_done(events_); }
+
+ private:
+  void* const events_;
 };
 }  // namespace
 
@@ -1165,6 +1304,22 @@ AwrTrack* awr_factory_camera(AwrFactory* factory, AwrStr id, AwrStr device, void
 AwrTrack* awr_factory_pattern(AwrFactory* factory, AwrStr id) {
   auto source = webrtc::make_ref_counted<PatternSource>(AWR_CAMERA_WIDTH, AWR_CAMERA_HEIGHT,
                                                         AWR_CAMERA_FPS);
+  factory->signaling->BlockingCall(
+      [&] { source->SetState(webrtc::MediaSourceInterface::kLive); });
+  auto track = factory->factory->CreateVideoTrack(source, text(id));
+  if (track == nullptr) {
+    return nullptr;
+  }
+  return new AwrTrack{track};
+}
+
+AwrTrack* awr_factory_screen(AwrFactory* factory, AwrStr id, int32_t pattern, void* events) {
+  webrtc::scoped_refptr<FrameSource> source;
+  if (pattern != 0) {
+    source = webrtc::make_ref_counted<ScreenPatternSource>(events);
+  } else {
+    source = webrtc::make_ref_counted<ScreenSource>(events);
+  }
   factory->signaling->BlockingCall(
       [&] { source->SetState(webrtc::MediaSourceInterface::kLive); });
   auto track = factory->factory->CreateVideoTrack(source, text(id));
