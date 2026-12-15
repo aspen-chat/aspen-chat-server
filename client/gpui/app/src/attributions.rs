@@ -5,6 +5,7 @@
 //! unpacked when the page opens, since its texts together are megabytes.
 
 use crate::about;
+use crate::dialogs::{self, Enter};
 use crate::fonts::CODE_FAMILY;
 use crate::manage::hint;
 use crate::theme::ActiveTokens as _;
@@ -12,7 +13,7 @@ use aspen_attributions::{Attributions, Package, PartKind};
 use aspen_client_core::i18n::tr;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -124,7 +125,7 @@ fn open_texts(
         Some(version) => format!("{} {version}", held.name),
         None => held.name.clone(),
     };
-    window.open_dialog(cx, move |dialog, window, cx| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, window, cx| {
         let held = &list.parts[part].packages[package];
         let tokens = cx.tokens();
         let room = (window.viewport_size().height - px(200.)).max(px(200.));

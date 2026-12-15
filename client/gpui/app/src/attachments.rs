@@ -11,6 +11,7 @@
 //! else by a plain cover, each keeping its room. A right click on an attachment offers its own
 //! actions before the message's. Playing a video opens it in the system's browser.
 
+use crate::dialogs::{self, Enter};
 use crate::files;
 use crate::icons::{Icon, Weight};
 use crate::media::{Fit, Head, Media, Seen, Waits};
@@ -905,7 +906,7 @@ pub fn confirm_remove(
         error: None,
     });
     let heading = tr::remove_sent_attachment_heading(name);
-    window.open_dialog(cx, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
         dialog.title(heading.clone()).child(confirm.clone())
     });
 }

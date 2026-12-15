@@ -9,7 +9,6 @@
 //! person's own menu (`person_menu`), on everyone's, the user's own too.
 
 use super::live::Calls;
-use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
 use crate::icons::Icon;
 use crate::named_menu::NamedContextMenu as _;
@@ -62,13 +61,7 @@ pub fn with_participant_menu(
         .child(row)
         .named_context_menu(
             tr::voice::participant_actions(&participant.name),
-            move |popup, window, cx| {
-                let user = participant.user;
-                let bot = sync.store().user(user).is_some_and(|held| held.bot);
-                let thing = if bot { IdThing::Bot } else { IdThing::User };
-                let popup = menu(popup, &sync, &calls, &participant, window, cx);
-                copy_id::menu_item(popup, &sync, user.to_string(), thing)
-            },
+            move |popup, window, cx| menu(popup, &sync, &calls, &participant, window, cx),
         )
         .into_any_element()
 }

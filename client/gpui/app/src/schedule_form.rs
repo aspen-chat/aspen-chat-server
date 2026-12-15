@@ -146,7 +146,7 @@ impl ScheduleForm {
         cx.notify();
     }
 
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pending {
             return;
         }

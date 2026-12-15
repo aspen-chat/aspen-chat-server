@@ -195,6 +195,8 @@ struct Shown {
     month_day_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::MDT>,
     /// A time of day alone: `3:05 PM` in English.
     times: icu_datetime::NoCalendarFormatter<icu_datetime::fieldsets::T>,
+    /// An hour of the day alone: `3 PM` in English.
+    hours: icu_datetime::NoCalendarFormatter<icu_datetime::fieldsets::T>,
     /// A day of the week, a date, and a time of day: `Mon, Dec 14, 2026, 3:05 PM` in English.
     weekday_date_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMDET>,
     /// A date and time all in numbers, its year whole, as a date field holds one:
@@ -387,6 +389,13 @@ pub fn show(resolved: Resolved) {
         )
     })
     .expect("compiled data has English's time format");
+    let hour_fields = icu_datetime::fieldsets::T::short()
+        .with_time_precision(icu_datetime::options::TimePrecision::Hour);
+    let hours = icu_datetime::NoCalendarFormatter::try_new((&locale).into(), hour_fields)
+        .or_else(|_| {
+            icu_datetime::NoCalendarFormatter::try_new((&english_locale).into(), hour_fields)
+        })
+        .expect("compiled data has English's time format");
     let weekday_date_time_fields = icu_datetime::fieldsets::YMDE::medium().with_time_hm();
     let weekday_date_times =
         icu_datetime::DateTimeFormatter::try_new((&locale).into(), weekday_date_time_fields)
@@ -423,6 +432,7 @@ pub fn show(resolved: Resolved) {
         date_times,
         month_day_times,
         times,
+        hours,
         weekday_date_times,
         field_date_times,
         lists: list_formatter(&locale),
@@ -911,6 +921,14 @@ pub fn month_day_time(at: LocalTime) -> String {
 pub fn time_of_day(at: LocalTime) -> String {
     at.fields()
         .map(|(_, time)| current().times.format(&time).to_string())
+        .unwrap_or_default()
+}
+
+/// An hour of the day, from 0 to 23, as the shown locale writes it, as `{ hour: "numeric" }`
+/// does: `3 PM` in English, `15` in a locale reading twenty-four hours. Empty past 23.
+pub fn hour(hour: u8) -> String {
+    icu_time::Time::try_new(hour, 0, 0, 0)
+        .map(|time| current().hours.format(&time).to_string())
         .unwrap_or_default()
 }
 

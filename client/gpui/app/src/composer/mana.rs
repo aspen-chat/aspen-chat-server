@@ -9,6 +9,7 @@
 //! room of its own, so the conversation never moves when it comes or goes.
 
 use super::Composer;
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::manage::bans::open_ban;
 use aspen_client_api::ManaSender;
@@ -21,9 +22,7 @@ use aspen_client_io::Io;
 use aspen_wire::{ChannelId, CommunityId};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{
-    ActiveTheme, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::Duration;
@@ -172,7 +171,7 @@ fn open_top_senders(sync: Sync, io: Io, channel: ChannelId, window: &mut Window,
             .unwrap_or_default(),
     );
     let senders = cx.new(|cx| TopSenders::new(sync, io, channel, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
         dialog.title(heading.clone()).child(senders.clone())
     });
 }

@@ -17,11 +17,13 @@
 //! focused ([`step_in_rail`]), Enter opens a community or opens and closes a folder, and the
 //! Menu key or Shift+F10 opens the menu of the row focused.
 
+use super::dms::{RoundEntry, round_entry};
 use super::marks::{mention_badge, unread_dot};
 use super::rows::{RowKey, Rows, row_key};
 use super::{DragGhost, Home, with_menu};
 use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::{self, IdThing};
+use crate::dialogs::Enter;
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::joining::invites::{offers_invites, open_invites};
@@ -436,15 +438,17 @@ impl Home {
     fn rename_folder(&mut self, folder: RailFolder, window: &mut Window, cx: &mut Context<Self>) {
         let home = cx.entity().downgrade();
         let rename = cx.new(|cx| RenameFolder::new(home, folder, window, cx));
-        // Enter in the name confirms the dialog, which saves through `on_ok`: the dialog holds
-        // the only handle to the view, so it is gone once the dialog closes.
+        // Enter in the name saves it, and closes the dialog where there was a change to save.
+        let enter = Enter::submits(&rename, |rename, window, cx| {
+            if rename.save(window, cx) {
+                window.close_dialog(cx);
+            }
+        });
         let form = rename.clone();
-        crate::unsaved::open(&form, window, cx, move |dialog, _, _| {
-            let saving = rename.clone();
+        crate::unsaved::open(&form, enter, window, cx, move |dialog, _, _| {
             dialog
                 .title(tr::folders::rename_heading())
                 .child(rename.clone())
-                .on_ok(move |_, window, cx| saving.update(cx, |rename, cx| rename.save(window, cx)))
         });
     }
 
@@ -692,68 +696,28 @@ impl Home {
     /// The way to the dashboard (`AdminLink`), with how many report cases await review for a
     /// reviewer.
     fn admin_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let tokens = cx.tokens();
         self.home_sync.ensure_open_reports();
         let reports = self.home_sync.store().open_reports().unwrap_or(0);
-        let label: SharedString = if reports == 0 {
+        let label = if reports == 0 {
             tr::admin::open()
         } else {
             tr::admin::open_with_reports(reports)
-        }
-        .into();
-        let tooltip = label.clone();
-        let shown = self.admin.is_some();
-        let focus = self.admin_focus.clone();
-        let focused = focus.is_focused(window) && window.last_input_was_keyboard();
-        div()
-            .id("rail-admin")
-            .relative()
-            .flex()
-            .justify_center()
-            .w(px(56.))
-            .py_1()
-            .cursor_pointer()
-            .track_focus(&focus)
-            .test_support()
-            .role(Role::Link)
-            .aria_label(label)
-            .aria_selected(shown)
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .on_click(
-                cx.listener(|home, _: &ClickEvent, window, cx| home.open_admin(None, window, cx)),
-            )
-            .on_key_down(cx.listener(|home, event: &KeyDownEvent, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    home.open_admin(None, window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(48.))
-                            .rounded_full()
-                            .map(|tile| {
-                                if shown {
-                                    tile.bg(tokens.accent).text_color(tokens.accent_contrast)
-                                } else {
-                                    tile.bg(tokens.surface_raised)
-                                        .text_color(tokens.ink_muted)
-                                        .hover(|tile| tile.text_color(tokens.accent))
-                                }
-                            })
-                            .child(KitIcon::new(Icon::Gauge).size(px(22.))),
-                    )
-                    .children(ring(shown, focused, false, true, tokens.accent))
-                    .children(corner_badge(reports, cx)),
-            )
-            .into_any_element()
+        };
+        round_entry(
+            RoundEntry {
+                id: "rail-admin",
+                tooltip: label.clone(),
+                label,
+                icon: Icon::Gauge,
+                current: self.admin.is_some(),
+                unread: false,
+                badge: reports,
+                focus: self.admin_focus.clone(),
+            },
+            cx.listener(|home, _: &(), window, cx| home.open_admin(None, window, cx)),
+            window,
+            cx,
+        )
     }
 
     /// The rail's way to make or join a community, after the communities.

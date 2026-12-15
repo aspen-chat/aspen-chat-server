@@ -14,6 +14,7 @@ pub mod search;
 pub mod settings;
 pub mod warning;
 
+use crate::dialogs::{self, Enter};
 use crate::failure::{failure_text, say_failure};
 use aspen_client_core::net::Error;
 use aspen_client_core::sync::Sync;
@@ -279,9 +280,15 @@ impl Render for Confirm {
     }
 }
 
-/// Opens a dialog titled `title` over `view`.
-pub fn open<V: Render>(title: SharedString, view: Entity<V>, window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, move |dialog, _, _| {
+/// Opens a dialog titled `title` over `view`, where Enter does what `enter` says.
+pub fn open<V: Render>(
+    title: SharedString,
+    view: Entity<V>,
+    enter: Enter,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    dialogs::open(window, cx, enter, move |dialog, _, _| {
         dialog.title(title.clone()).child(view.clone())
     });
 }
@@ -302,7 +309,8 @@ pub fn open_name_form(
     let busy: SharedString = aspen_client_core::i18n::tr::community_settings::saving().into();
     let form = cx.new(|cx| NameForm::new(sync, label, button, busy, was, send, window, cx));
     let guarded = form.clone();
-    crate::unsaved::open(&guarded, window, cx, move |dialog, _, _| {
+    let enter = Enter::InFields;
+    crate::unsaved::open(&guarded, enter, window, cx, move |dialog, _, _| {
         dialog.title(title.clone()).child(form.clone())
     });
 }
@@ -321,5 +329,5 @@ pub fn open_confirm(
     cx: &mut App,
 ) {
     let confirm = cx.new(|_| Confirm::new(sync.clone(), hint, button, busy, work));
-    open(title, confirm, window, cx);
+    open(title, confirm, Enter::Nothing, window, cx);
 }

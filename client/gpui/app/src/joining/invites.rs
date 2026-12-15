@@ -4,6 +4,7 @@
 //! invites the deployment lists the caller's own alone, and without Create invites nothing new
 //! is offered. Links and codes show once the deployment has said where its web client is.
 
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
@@ -21,8 +22,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as KitIcon, Selectable as _, Sizable as _, WindowExt as _,
-    h_flex, v_flex,
+    ActiveTheme, Disableable as _, Icon as KitIcon, Selectable as _, Sizable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -533,7 +533,7 @@ pub fn open_invites(sync: &Sync, community: CommunityId, window: &mut Window, cx
     let sync = sync.clone();
     let view = cx.new(|cx| InviteManager::new(sync, community, window, cx));
     let title: SharedString = tr::invite_dialog_heading(name).into();
-    window.open_dialog(cx, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::InFields, move |dialog, _, _| {
         dialog.title(title.clone()).child(view.clone())
     });
 }

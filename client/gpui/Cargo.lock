@@ -834,6 +834,7 @@ dependencies = [
  "icu_segmenter",
  "image",
  "indexmap",
+ "jiff 1.1.1",
  "log",
  "mime_guess",
  "resvg",

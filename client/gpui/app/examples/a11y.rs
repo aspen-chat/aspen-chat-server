@@ -4,16 +4,18 @@
 //! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
 //! (signing in, creating an account, resetting a password where the deployment sends mail, a
 //! sign-in code, the conversation, a message's menu, a dialog, Settings and its search, Sign-in
-//! and security, a channel's pins, message search, a person's menu, the activity feed, saved
-//! messages, the question a dialog asks before losing what was typed, and several accounts:
-//! Settings listing them, adding one, and the switcher's menu), audits each by the rules in
-//! `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked to be the
-//! same in every palette, scheme, and contrast, so the rules hold in each; the colours are held to
-//! WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
+//! and security, Email where the deployment sends mail, a channel's pins, message search, a
+//! person's menu, the activity feed, saved messages, the question a dialog asks before losing
+//! what was typed, and several accounts: Settings listing them, adding one, and the switcher's
+//! menu), audits each by the rules in `support/atspi_audit.py`, and saves its tree and a
+//! picture of it. The tree is checked to be the same in every palette, scheme, and contrast, so
+//! the rules hold in each; the colours are held to WCAG's contrast by `theme.rs`'s tests. Exits
+//! non-zero, listing them, on any violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
 //! Lite), it gives the account the deployment's top role with `admin grant`, allows that role to
-//! review reports and manage their categories with `admin allow`, and audits the
-//! Administration Dashboard's tabs too; without it, it says it left them out.
+//! review reports, manage their categories, and ban users with `admin allow`, and audits the
+//! deployment ban dialog a person's menu opens and the Administration Dashboard's tabs too;
+//! without it, it says it left them out.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
 //! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
 //! `gi.repository.Atspi`.
@@ -177,11 +179,13 @@ fn main() {
     let io = Io::new().unwrap();
     let name = support::register(&io, &origin);
     if !operator.is_empty() {
-        // The top role `admin grant` makes leaves out what the reports tabs need.
-        let commands: [&[&str]; 3] = [
+        // The top role `admin grant` makes leaves out what the reports tabs need, and Ban users,
+        // which the person menu's Ban from this server needs.
+        let commands: [&[&str]; 4] = [
             &["admin", "grant", &name],
             &["admin", "allow", "reviewReports"],
             &["admin", "allow", "manageReportCategories"],
+            &["admin", "allow", "banUsers"],
         ];
         for args in commands {
             let status = std::process::Command::new(&operator[0])
@@ -404,6 +408,34 @@ fn main() {
     audit(&mut cx, &mut auditor, "security", json!({}));
     press(&mut cx, window, "escape");
     linger(&mut cx, window, Duration::from_millis(300));
+    // Email, which Settings offers where the deployment sends mail.
+    let email = cx
+        .update_window(window, |_, window, _| {
+            window
+                .find_all_by_label(&tr::email::open())
+                .iter()
+                .any(|element| element.role() == Some(Role::Button))
+        })
+        .unwrap();
+    if email {
+        reveal(&mut cx, window, &tr::email::open());
+        cx.update_window(window, |_, window, cx| {
+            let button = support::drive::find_with_role(window, &tr::email::open(), Role::Button);
+            support::drive::click(window, &button, cx);
+        })
+        .unwrap();
+        settle(&mut cx, window, |window| {
+            window
+                .try_find_by_label(&tr::email::add_address())
+                .is_some()
+        });
+        linger(&mut cx, window, Duration::from_secs(1));
+        audit(&mut cx, &mut auditor, "email", json!({}));
+        press(&mut cx, window, "escape");
+        linger(&mut cx, window, Duration::from_millis(300));
+    } else {
+        println!("email was not audited: the deployment sends no mail");
+    }
 
     // Arrivals are read out only once the reader asks, and then never their own.
     let quiet = "Posted while arrivals are not read out";
@@ -477,7 +509,18 @@ fn main() {
     });
     linger(&mut cx, window, Duration::from_millis(500));
     audit(&mut cx, &mut auditor, "person-menu", json!({}));
-    press(&mut cx, window, "escape");
+    if operator.is_empty() {
+        press(&mut cx, window, "escape");
+    } else {
+        // Ban from this server, which Ban users offers, opens the dashboard's ban dialog.
+        click_label(&mut cx, window, &tr::deployments::ban());
+        settle(&mut cx, window, |window| {
+            window.try_find_by_label(&tr::members::ban_now()).is_some()
+        });
+        linger(&mut cx, window, Duration::from_millis(500));
+        audit(&mut cx, &mut auditor, "person-ban-deployment", json!({}));
+        press(&mut cx, window, "escape");
+    }
     linger(&mut cx, window, Duration::from_millis(300));
 
     click_label(&mut cx, window, &tr::activity::open());

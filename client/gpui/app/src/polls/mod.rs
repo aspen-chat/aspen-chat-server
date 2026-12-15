@@ -12,6 +12,7 @@
 pub mod create;
 
 use crate::avatar::{AvatarSize, avatar};
+use crate::dialogs::{self, Enter};
 use crate::failure::{failure_text, say_failure};
 use crate::icons::{Icon, Weight};
 use crate::manage::Confirm;
@@ -31,9 +32,7 @@ use gpui_kit::base::{A11yDisabledExt as _, LogicalStyledExt as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::skeleton::Skeleton;
-use gpui_kit::component::{
-    Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -678,6 +677,7 @@ fn confirm_removal(
     crate::manage::open(
         tr::poll::remove_write_in_heading().into(),
         confirm,
+        Enter::Nothing,
         window,
         cx,
     );
@@ -715,7 +715,7 @@ fn open_voters(
         }
         dialog
     });
-    window.open_dialog(cx, move |modal, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |modal, _, _| {
         modal.title(title.clone()).w(px(440.)).child(dialog.clone())
     });
 }

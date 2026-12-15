@@ -4,6 +4,7 @@
 //! (`CropDialog.tsx`, [`crop`]), then uploaded as an icon the patch names.
 
 use crate::avatar::{AvatarSize, avatar};
+use crate::dialogs::{self, Enter};
 use crate::emoji_picker;
 use crate::failure::failure_text;
 use crate::manage::{failed, hint, labelled};
@@ -35,7 +36,8 @@ pub fn open(sync: &Sync, io: &Io, window: &mut Window, cx: &mut App) {
     let editor =
         cx.new(|cx| EditProfile::new(sync.clone(), io.clone(), ProfileForm::of(&me), window, cx));
     let form = editor.clone();
-    crate::unsaved::open(&form, window, cx, move |dialog, _, _| {
+    let enter = Enter::submits(&editor, EditProfile::save);
+    crate::unsaved::open(&form, enter, window, cx, move |dialog, _, _| {
         dialog
             .w(px(440.))
             .title(tr::profile::heading())
@@ -571,7 +573,7 @@ pub mod crop {
         cx: &mut App,
     ) {
         let dialog = cx.new(|cx| CropDialog::new(sync.clone(), bytes, on_cropped, window, cx));
-        window.open_dialog(cx, move |modal, _, _| {
+        dialogs::open(window, cx, Enter::Nothing, move |modal, _, _| {
             modal
                 .w(px(420.))
                 .title(tr::crop::heading())

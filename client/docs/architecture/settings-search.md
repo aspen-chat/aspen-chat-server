@@ -50,6 +50,10 @@ compile. `anchors.test.ts` reads every component's source and fails for an entry
 anywhere but exactly once. A setting drawn one of two ways (zoom, a slider or a sentence saying what
 zooms instead) names its id through one constant.
 
+The GPUI client's indexes name their settings by these ids (`client/gpui/app/src/settings_search`).
+`scripts/check_lockstep.py settings-search-ids` fails on an id of its that no index here has, so an
+id renamed here is renamed there in the same commit.
+
 A new control on one of these surfaces gets an entry and an anchor.
 
 ## Matching

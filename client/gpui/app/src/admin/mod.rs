@@ -15,7 +15,7 @@ mod moderation_log;
 pub(crate) mod parts;
 mod report_categories;
 mod reports;
-mod users;
+pub(crate) mod users;
 
 use crate::home::marks::mention_badge;
 use crate::icons::Icon;

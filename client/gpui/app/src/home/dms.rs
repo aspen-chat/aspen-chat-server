@@ -19,7 +19,7 @@ use crate::icons::{Icon, Weight};
 use crate::people_picker::{self, Choosing};
 use crate::profile_card::{self, Place};
 use crate::theme::ActiveTokens as _;
-use aspen_client_core::channel_list::{ChannelRow, PlaceMarks, RailMarks, dm_row, place_label};
+use aspen_client_core::channel_list::{ChannelRow, RailMarks, dm_row, place_label};
 use aspen_client_core::dms::{dm_title_of, other_recipients};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
@@ -97,7 +97,8 @@ impl Home {
                 tooltip: tr::dms::label(),
                 icon: Icon::ChatsTeardrop,
                 current,
-                marks,
+                unread: marks.unread,
+                badge: marks.tags,
                 focus: self.dms_focus.clone(),
             },
             cx.listener(|home, _: &(), window, cx| home.choose_dms(window, cx)),
@@ -121,7 +122,8 @@ impl Home {
                 tooltip: tr::activity::open(),
                 icon: Icon::Tray,
                 current,
-                marks: PlaceMarks::default(),
+                unread: false,
+                badge: 0,
                 focus: self.personal_focus.clone(),
             },
             cx.listener(|home, _: &(), window, cx| home.go(Destination::Activity, window, cx)),
@@ -749,21 +751,26 @@ impl Home {
     }
 }
 
-/// What a round entry at the head of the rail shows.
-struct RoundEntry {
-    id: &'static str,
-    label: String,
-    tooltip: String,
-    icon: Icon,
+/// What a round entry of the rail shows.
+pub(super) struct RoundEntry {
+    pub id: &'static str,
+    pub label: String,
+    pub tooltip: String,
+    pub icon: Icon,
     /// Whether what it opens is shown, which rings it.
-    current: bool,
-    marks: PlaceMarks,
-    focus: FocusHandle,
+    pub current: bool,
+    /// Whether to dot it as unread.
+    pub unread: bool,
+    /// The count in its corner, none at zero: the unread messages tagging the reader, or the
+    /// report cases awaiting review.
+    pub badge: i64,
+    pub focus: FocusHandle,
 }
 
-/// One of the round entries at the head of the rail (`railLinkClass`): a link, pressed by a
-/// click, Enter, or Space, filled with the accent while what it opens is shown.
-fn round_entry(
+/// One of the rail's round entries to a page of its own (`railLinkClass`): the activity feed,
+/// the DMs, and the dashboard. A link, pressed by a click, Enter, or Space, its icon in the
+/// accent while hovered or while what it opens is shown, which rings it too.
+pub(super) fn round_entry(
     entry: RoundEntry,
     on_press: impl Fn(&(), &mut Window, &mut App) + 'static,
     window: &Window,
@@ -776,10 +783,10 @@ fn round_entry(
         tooltip,
         icon,
         current,
-        marks,
+        unread,
+        badge,
         focus,
     } = entry;
-    let PlaceMarks { unread, tags } = marks;
     let focused = focus.is_focused(window) && window.last_input_was_keyboard();
     let tooltip: SharedString = tooltip.into();
     let on_press = std::rc::Rc::new(on_press);
@@ -817,17 +824,19 @@ fn round_entry(
                         .justify_center()
                         .size(px(48.))
                         .rounded_full()
+                        .bg(tokens.surface_raised)
                         .map(|tile| {
                             if current {
-                                tile.bg(tokens.accent).text_color(tokens.accent_contrast)
+                                tile.text_color(tokens.accent)
                             } else {
-                                tile.bg(tokens.surface_raised).text_color(tokens.ink_muted)
+                                tile.text_color(tokens.ink_muted)
+                                    .hover(|tile| tile.text_color(tokens.accent))
                             }
                         })
-                        .child(KitIcon::new(icon).size(px(24.))),
+                        .child(KitIcon::new(icon).size(px(22.))),
                 )
                 .children(ring(current, focused, false, true, tokens.accent))
-                .children(corner_badge(tags, cx)),
+                .children(corner_badge(badge, cx)),
         )
         .into_any_element()
 }

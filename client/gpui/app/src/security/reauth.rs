@@ -4,6 +4,7 @@
 //! identity provider linked to the account, and is then tried once more. Declining is told apart
 //! from failing: the change answers `Ok(None)`.
 
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::manage::{failed, hint, labelled};
 use aspen_client_api::{
@@ -43,8 +44,8 @@ where
     let _ = cx.update(|window, cx| {
         let dialog =
             cx.new(|cx| ReauthDialog::new(client_for_dialog, io, settings, answer, window, cx));
-        window.open_dialog(cx, move |modal, _, _| {
-            super::closes_by_its_buttons(modal)
+        dialogs::open(window, cx, Enter::InFields, move |modal, _, _| {
+            modal
                 .w(px(420.))
                 .title(tr::security::reauth_heading())
                 .child(dialog.clone())

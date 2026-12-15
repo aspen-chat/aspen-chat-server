@@ -5,6 +5,7 @@
 
 use super::picker::MemberPicker;
 use super::{failed, hint};
+use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::named_menu::NamedDropdownMenu as _;
@@ -793,7 +794,8 @@ pub fn open_access(
     };
     let view = cx.new(|cx| AccessView::new(sync.clone(), target, community, window, cx));
     let guarded = view.clone();
-    crate::unsaved::open(&guarded, window, cx, move |dialog, _, _| {
+    let enter = Enter::Nothing;
+    crate::unsaved::open(&guarded, enter, window, cx, move |dialog, _, _| {
         dialog.title(title.clone()).w(px(640.)).child(view.clone())
     });
 }

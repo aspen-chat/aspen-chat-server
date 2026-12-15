@@ -12,6 +12,7 @@
 //! that adds a reaction, and reacts with what is picked.
 
 use crate::custom_emoji::{Glyph, TEXT_BOX};
+use crate::dialogs::{self, Enter};
 use crate::emoji_picker::{EmojiPicker, POPOVER_HEIGHT, POPOVER_WIDTH, PickedEmoji, Placement};
 use crate::failure::{failure_text, say_failure};
 use crate::icons::Icon;
@@ -377,7 +378,7 @@ pub fn pick_reaction(
             cx,
         )
     });
-    window.open_dialog(cx, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
         dialog
             .title(tr::add_reaction())
             .w(POPOVER_WIDTH + px(32.))
@@ -409,7 +410,7 @@ pub fn open_reactions(
         chosen: emoji,
         lists: HashMap::new(),
     });
-    window.open_dialog(cx, move |modal, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |modal, _, _| {
         modal
             .title(tr::reactions_heading())
             .w(px(480.))

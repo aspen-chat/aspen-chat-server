@@ -9,6 +9,7 @@ use super::held;
 use super::parts::{note, read_failed, section};
 use crate::avatar::{AvatarSize, avatar};
 use crate::composer::describe::keep_within;
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::manage::bans::BanFields;
 use crate::manage::report::aspect_list;
@@ -318,7 +319,7 @@ impl Reports {
         let reports = cx.entity().downgrade();
         let dialog =
             cx.new(|cx| Resolve::new(sync, id, kind, subject, aspects, reports, window, cx));
-        window.open_dialog(cx, move |dialog_box, _, _| {
+        dialogs::open(window, cx, Enter::Nothing, move |dialog_box, _, _| {
             dialog_box
                 .title(title.clone())
                 .w(px(560.))

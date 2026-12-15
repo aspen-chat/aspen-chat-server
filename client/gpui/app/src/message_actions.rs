@@ -5,6 +5,7 @@
 //! offers everything, the quick reactions first and deleting last, away from the rest.
 
 use crate::copy_id::IdThing;
+use crate::dialogs::{self, Enter};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::named_menu::NamedDropdownMenu as _;
@@ -518,7 +519,7 @@ fn confirm_delete(message: MessageId, sync: &Sync, window: &mut Window, cx: &mut
         pending: false,
         error: None,
     });
-    window.open_dialog(cx, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
         dialog
             .title(tr::delete_message_heading())
             .child(confirm.clone())

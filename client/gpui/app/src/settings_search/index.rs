@@ -2,7 +2,7 @@
 //! ids (`userSettings.ts`, `communitySettings.ts`) where it has the same thing. Only what this
 //! client draws is listed; each entry is anchored once where it is drawn.
 
-use super::{Entry, allowed_if, offered_if};
+use super::{Entry, SettingDialog, allowed_if, offered_if};
 use aspen_client_core::community_settings::{CommunityTab, community_tabs_for};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::store::RecordStore;
@@ -14,6 +14,32 @@ use aspen_wire::permissions::Permissions;
 pub enum Setting {
     #[strum(serialize = "user.account")]
     UserAccount,
+    #[strum(serialize = "user.security")]
+    UserSecurity,
+    #[strum(serialize = "user.security.password")]
+    UserSecurityPassword,
+    #[strum(serialize = "user.security.authenticator")]
+    UserSecurityAuthenticator,
+    #[strum(serialize = "user.security.passkeys")]
+    UserSecurityPasskeys,
+    #[strum(serialize = "user.security.identities")]
+    UserSecurityIdentities,
+    #[strum(serialize = "user.security.recovery")]
+    UserSecurityRecovery,
+    #[strum(serialize = "user.security.devices")]
+    UserSecurityDevices,
+    #[strum(serialize = "user.security.signIns")]
+    UserSecuritySignIns,
+    #[strum(serialize = "user.security.deleteAccount")]
+    UserSecurityDeleteAccount,
+    #[strum(serialize = "user.email")]
+    UserEmail,
+    #[strum(serialize = "user.email.address")]
+    UserEmailAddress,
+    #[strum(serialize = "user.email.showOnProfile")]
+    UserEmailShowOnProfile,
+    #[strum(serialize = "user.email.digest")]
+    UserEmailDigest,
     #[strum(serialize = "user.accounts")]
     UserAccounts,
     #[strum(serialize = "user.accounts.useSeveral")]
@@ -100,6 +126,10 @@ pub enum Setting {
     CommunityTabRoles,
     #[strum(serialize = "community.tab.members")]
     CommunityTabMembers,
+    #[strum(serialize = "community.banned")]
+    CommunityBanned,
+    #[strum(serialize = "community.voiceMuted")]
+    CommunityVoiceMuted,
 }
 
 impl Setting {
@@ -118,6 +148,11 @@ pub struct UserContext {
     /// A platform whose reader may keep the system's title bar (`title_bar::CHOOSABLE`).
     pub title_bar: bool,
     pub desktop: Desktop,
+    /// The account is of this deployment rather than of another, whose home keeps its password,
+    /// its identity providers, its sign-ins, and the account itself.
+    pub home: bool,
+    /// The deployment sends email and the account is a person of it (`email::offered`).
+    pub email: bool,
 }
 
 /// Which of the desktop app's choices its shell offers (`background::offered`).
@@ -131,6 +166,18 @@ pub struct Desktop {
 
 fn nowhere() -> Vec<String> {
     Vec::new()
+}
+
+fn account() -> Vec<String> {
+    vec![tr::settings::account()]
+}
+
+fn security() -> Vec<String> {
+    vec![tr::settings::account(), tr::security::title()]
+}
+
+fn email() -> Vec<String> {
+    vec![tr::settings::account(), tr::email::title()]
 }
 
 fn audio() -> Vec<String> {
@@ -173,6 +220,31 @@ fn with_open_at_login(context: &UserContext) -> super::Availability {
     offered_if(context.desktop.open_at_login)
 }
 
+fn at_home(context: &UserContext) -> super::Availability {
+    offered_if(context.home)
+}
+
+fn with_email(context: &UserContext) -> super::Availability {
+    offered_if(context.email)
+}
+
+/// A part of Email, which picking it opens.
+const fn in_email(id: Setting, label: fn() -> String) -> Entry<UserContext, ()> {
+    Entry {
+        dialog: Some(SettingDialog::Email),
+        availability: Some(with_email),
+        ..user(id, label, email)
+    }
+}
+
+/// A section of Sign-in and security, which picking it opens.
+const fn in_security(id: Setting, label: fn() -> String) -> Entry<UserContext, ()> {
+    Entry {
+        dialog: Some(SettingDialog::Security),
+        ..user(id, label, security)
+    }
+}
+
 /// A user setting with no tab, hint, or tags.
 const fn user(
     id: Setting,
@@ -186,6 +258,7 @@ const fn user(
         place,
         tags: None,
         tab: None,
+        dialog: None,
         availability: None,
     }
 }
@@ -193,6 +266,61 @@ const fn user(
 /// Everything Settings (`settings.rs`) holds that its search finds, in its order.
 pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
     user(Setting::UserAccount, tr::settings::account, nowhere),
+    user(Setting::UserSecurity, tr::security::open, account),
+    Entry {
+        availability: Some(at_home),
+        ..in_security(
+            Setting::UserSecurityPassword,
+            tr::security::password_heading,
+        )
+    },
+    in_security(
+        Setting::UserSecurityAuthenticator,
+        tr::security::authenticator_heading,
+    ),
+    in_security(
+        Setting::UserSecurityPasskeys,
+        tr::security::passkeys_heading,
+    ),
+    Entry {
+        availability: Some(at_home),
+        ..in_security(
+            Setting::UserSecurityIdentities,
+            tr::security::identities_heading,
+        )
+    },
+    in_security(
+        Setting::UserSecurityRecovery,
+        tr::security::recovery_heading,
+    ),
+    Entry {
+        availability: Some(at_home),
+        ..in_security(Setting::UserSecurityDevices, tr::device_link::heading)
+    },
+    Entry {
+        availability: Some(at_home),
+        ..in_security(Setting::UserSecuritySignIns, tr::security::sign_ins_heading)
+    },
+    Entry {
+        availability: Some(at_home),
+        ..in_security(
+            Setting::UserSecurityDeleteAccount,
+            tr::security::delete_account_heading,
+        )
+    },
+    Entry {
+        availability: Some(with_email),
+        ..user(Setting::UserEmail, tr::email::open, account)
+    },
+    in_email(Setting::UserEmailAddress, tr::email::address_heading),
+    Entry {
+        hint: Some(tr::email::show_on_profile_hint),
+        ..in_email(Setting::UserEmailShowOnProfile, tr::email::show_on_profile)
+    },
+    Entry {
+        hint: Some(tr::email::digest_hint),
+        ..in_email(Setting::UserEmailDigest, tr::email::digest)
+    },
     user(Setting::UserAccounts, tr::accounts::heading, nowhere),
     Entry {
         hint: Some(tr::accounts::use_several_hint),
@@ -408,6 +536,8 @@ pub struct CommunityContext {
     pub moderator: bool,
     pub member: bool,
     pub owner: bool,
+    pub ban_members: bool,
+    pub manage_calls: bool,
 }
 
 impl CommunityContext {
@@ -415,18 +545,19 @@ impl CommunityContext {
     /// the Overview's sections by.
     pub fn of(store: &RecordStore, community: CommunityId) -> Self {
         let access = store.access(community);
+        let has = |permission| access.as_ref().is_some_and(|access| access.has(permission));
         let member = store
             .my_user_id()
             .and_then(|me| store.member_roles(community, me))
             .is_some();
         Self {
             tabs: community_tabs_for(access.as_ref()),
-            manage: access
-                .as_ref()
-                .is_some_and(|access| access.has(Permissions::MANAGE_COMMUNITY)),
+            manage: has(Permissions::MANAGE_COMMUNITY),
             moderator: access.as_ref().is_some_and(|access| access.moderator),
             member,
             owner: access.as_ref().is_some_and(|access| access.owner),
+            ban_members: has(Permissions::BAN_MEMBERS),
+            manage_calls: has(Permissions::MANAGE_CALLS),
         }
     }
 }
@@ -440,6 +571,10 @@ fn joining() -> Vec<String> {
         tr::community_settings::overview_tab(),
         tr::community_settings::joining_heading(),
     ]
+}
+
+fn members() -> Vec<String> {
+    vec![tr::community_settings::members_tab()]
 }
 
 fn ownership() -> Vec<String> {
@@ -463,6 +598,7 @@ const fn community(
         place,
         tags: None,
         tab: Some(tab),
+        dialog: None,
         availability: None,
     }
 }
@@ -571,6 +707,24 @@ pub static COMMUNITY_SETTINGS: &[Entry<CommunityContext, CommunityTab>] = &[
         nowhere,
         CommunityTab::Members,
     ),
+    Entry {
+        availability: Some(|c| allowed_if(c.ban_members)),
+        ..community(
+            Setting::CommunityBanned,
+            tr::members::banned_heading,
+            members,
+            CommunityTab::Members,
+        )
+    },
+    Entry {
+        availability: Some(|c| allowed_if(c.manage_calls)),
+        ..community(
+            Setting::CommunityVoiceMuted,
+            tr::members::voice_muted_heading,
+            members,
+            CommunityTab::Members,
+        )
+    },
 ];
 
 #[cfg(test)]

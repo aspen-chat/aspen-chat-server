@@ -3,6 +3,7 @@
 //! out, and at most `max` may be chosen. Confirming runs `confirm` with the choice; the dialog
 //! closes once that succeeds and says why otherwise.
 
+use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
@@ -38,7 +39,7 @@ pub struct Choosing {
 pub fn open(choosing: Choosing, sync: &Sync, window: &mut Window, cx: &mut App) {
     let heading = choosing.heading.clone();
     let picker = cx.new(|cx| PeoplePicker::new(choosing, sync.clone(), window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
         dialog.title(heading.clone()).child(picker.clone())
     });
 }

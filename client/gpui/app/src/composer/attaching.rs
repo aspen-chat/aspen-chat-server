@@ -15,6 +15,7 @@
 
 use super::Composer;
 use super::describe::Describe;
+use crate::dialogs::Enter;
 use crate::gallery::Gallery;
 use crate::icons::{Icon, Weight};
 use crate::media::{Fit, Media, Seen};
@@ -751,7 +752,8 @@ impl Composer {
             )
         });
         let guarded = form.clone();
-        crate::unsaved::open(&guarded, window, cx, move |dialog, _, _| {
+        let enter = Enter::submits(&form, Describe::save);
+        crate::unsaved::open(&guarded, enter, window, cx, move |dialog, _, _| {
             dialog.title(heading.clone()).child(form.clone())
         });
     }

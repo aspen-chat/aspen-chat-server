@@ -104,12 +104,25 @@ impl Roles {
                 .default_value(f32::from(FIRST_HUE))
         });
         let events = vec![
-            cx.subscribe_in(&name, window, |roles, input, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    let typed = input.read(cx).value().to_string();
-                    roles.change(cx, |draft| draft.name = typed);
-                }
-            }),
+            cx.subscribe_in(
+                &name,
+                window,
+                |roles, input, event: &InputEvent, window, cx| {
+                    match event {
+                        InputEvent::Change => {
+                            let typed = input.read(cx).value().to_string();
+                            roles.change(cx, |draft| draft.name = typed);
+                        }
+                        // As the Save button does, which is offered while a change waits.
+                        InputEvent::PressEnter { .. } => {
+                            if roles.draft.is_some() && !roles.saving {
+                                roles.save(window, cx);
+                            }
+                        }
+                        InputEvent::Focus | InputEvent::Blur => {}
+                    }
+                },
+            ),
             cx.subscribe_in(&hue, window, |roles, _, event: &SliderEvent, _, cx| {
                 let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
                 let hue = (value.start().round() as i16).rem_euclid(360);

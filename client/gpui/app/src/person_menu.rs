@@ -7,15 +7,19 @@
 //!   in (where that box is shown and the reader may tag members), and their username;
 //! - between the two of them: the reader's own nickname, on their own menu in a community; and
 //!   blocking, unblocking, and reporting someone else's profile or nickname;
-//! - moderating them in the community: giving and taking roles, clearing their nickname, and
-//!   removing and banning them.
+//! - moderating them: giving and taking roles in the community, clearing their nickname there,
+//!   removing and banning them from it, and banning a user of this deployment from all of it;
+//!
+//! and last, while the ID wizard is on, their id to copy.
 //!
 //! What decides each is the card's ([`CardReach`], [`member_moderation`], [`assignable_roles`]),
 //! so the two never offer different things. A member whose membership the reader does not hold
 //! is read when the menu opens, for a reader who could act on members, and the menu is built
 //! again once it arrives.
 
+use crate::admin::users::open_user_ban;
 use crate::blocking::{confirm_block, set_blocked};
+use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
 use crate::icons::Icon;
 use crate::manage::bans::open_ban;
@@ -122,8 +126,25 @@ fn facts(store: &RecordStore, user: UserId, place: Place) -> Option<CardFacts> {
 }
 
 /// `user`'s items, appended to `popup`: Profile among them unless `profile` is false (a menu
-/// opened from somewhere their card is already offered). Nothing for someone not yet held.
+/// opened from somewhere their card is already offered), and their id last while the ID wizard
+/// is on. Only the id for someone not yet held.
 pub fn items(
+    popup: PopupMenu,
+    sync: &Sync,
+    user: UserId,
+    place: Place,
+    profile: bool,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let bot = sync.store().user(user).is_some_and(|held| held.bot);
+    let popup = actions(popup, sync, user, place, profile, window, cx);
+    let thing = if bot { IdThing::Bot } else { IdThing::User };
+    copy_id::menu_item(popup, sync, user.to_string(), thing)
+}
+
+/// What the reader may do with `user`, in [`items`]' groups.
+fn actions(
     popup: PopupMenu,
     sync: &Sync,
     user: UserId,
@@ -179,7 +200,14 @@ pub fn items(
         })
         .unwrap_or_default();
     let roles = community.and_then(|community| roles(&store, community, user));
+    // Bans a user of this deployment; one of another is banned by their home.
+    let ban_everywhere = other
+        && held.home_domain.is_none()
+        && store
+            .deployment_permissions()
+            .any(|permission| permission == DeploymentPermission::BanUsers);
     drop(store);
+    let io = home.map(|(_, io)| io);
 
     let mut popup = popup;
     if profile {
@@ -304,10 +332,14 @@ pub fn items(
     }
 
     let clear_nickname = moderation.may_clear_nickname && nickname.is_some();
-    let ban = moderating
-        .filter(|_| moderation.may_ban)
-        .zip(home.map(|(_, io)| io));
-    if roles.is_some() || clear_nickname || moderation.may_remove || ban.is_some() {
+    let ban = moderating.filter(|_| moderation.may_ban).zip(io.clone());
+    let ban_everywhere = io.filter(|_| ban_everywhere);
+    if roles.is_some()
+        || clear_nickname
+        || moderation.may_remove
+        || ban.is_some()
+        || ban_everywhere.is_some()
+    {
         popup = popup.separator();
     }
     if let (Some(community), Some(choices)) = (community, roles) {
@@ -369,7 +401,7 @@ pub fn items(
         );
     }
     if let Some((community, io)) = ban {
-        let sync = sync.clone();
+        let (sync, name) = (sync.clone(), name.clone());
         popup = popup.item(
             PopupMenuItem::new(tr::user_menu::ban())
                 .icon(Icon::Gavel)
@@ -385,6 +417,17 @@ pub fn items(
                         window,
                         cx,
                     )
+                }),
+        );
+    }
+    if let Some(io) = ban_everywhere {
+        let (sync, bot) = (sync.clone(), held.bot);
+        popup = popup.item(
+            PopupMenuItem::new(tr::deployments::ban())
+                .icon(Icon::Shield)
+                .danger()
+                .on_click(move |_, window, cx| {
+                    open_user_ban(&sync, &io, user, name.clone(), bot, None, window, cx)
                 }),
         );
     }
