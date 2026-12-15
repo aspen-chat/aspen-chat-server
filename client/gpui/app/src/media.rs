@@ -9,7 +9,7 @@
 //! read from its bytes, until it is let go.
 
 use aspen_client_core::media::text::{Heads, TextHead};
-use aspen_client_core::net::{FileBody, MediaReader};
+use aspen_client_core::net::{FileBody, MediaReader, Runtime, backoff};
 use aspen_client_core::sync::PictureSize;
 use aspen_client_io::Io;
 use gpui_kit::*;
@@ -45,11 +45,19 @@ const KEPT_BYTES: usize = 256 << 20;
 /// The most pictures, failures included, that are remembered at once.
 const KEPT_PICTURES: usize = 1024;
 
-/// How long a picture that could not be read is taken as failed before it is tried again. A
-/// file storage refused, or that is no picture, fails the same way the next time; one that went
-/// unanswered may not, but trying again at once on every frame drawn would only hammer a
-/// connection that is down.
-const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// A picture or text file that could not be read is read again when next drawn after a wait
+/// anywhere within this, doubling with each failure in a row up to [`RETRY_CAP`]
+/// (`net::backoff`): one that went unanswered may come the next time, while trying again on every
+/// frame drawn would only hammer a connection that is down, and every reader of a storage that
+/// failed at one moment would come back at one moment. A file storage refused, or that is no
+/// picture, likely fails the same way again, which the growing wait makes cheap.
+const RETRY_BASE: Duration = Duration::from_secs(30);
+/// The longest a failed picture or text file waits to be read again.
+const RETRY_CAP: Duration = Duration::from_secs(10 * 60);
+
+/// The most text files whose first lines are on their way or failed that are remembered at
+/// once; past it the oldest failures are forgotten, and read again when next drawn.
+const KEPT_HEAD_FAILURES: usize = 1024;
 
 /// What the addresses of pictures on this device begin with; no deployment's can.
 const LOCAL_SCHEME: &str = "aspen-local:";
@@ -77,10 +85,18 @@ pub struct Arrivals;
 
 impl EventEmitter<Arrived> for Arrivals {}
 
+/// A picture kept, or why it is not: `failures` counts the reads of it that failed in a row.
 enum Slot {
     Reading,
     Ready(Decoded),
-    Failed,
+    /// Its last read failed, and it waits to be read again.
+    Failed {
+        failures: u32,
+    },
+    /// Its last read failed, and it is read again when next drawn.
+    Due {
+        failures: u32,
+    },
 }
 
 struct Decoded {
@@ -93,13 +109,14 @@ struct Decoded {
 /// The pictures and text files' lines every view in the app reads, one for the whole app.
 pub struct Media {
     reader: Rc<dyn MediaReader>,
+    /// Spreads the waits before a failed read is tried again.
+    runtime: Rc<dyn Runtime>,
     /// By address, the least recently drawn first.
     pictures: Rc<RefCell<IndexMap<String, Slot>>>,
     heads: Rc<Heads>,
-    /// Text files whose lines are on their way or could not be read; those read are kept by
-    /// `heads`. A failure is let go after [`RETRY_AFTER`], so it stays within the files a
-    /// reader has asked for in that time.
-    asked_heads: Rc<RefCell<HashMap<String, HeadSlot>>>,
+    /// Text files whose lines are on their way or could not be read, the oldest first, within
+    /// [`KEPT_HEAD_FAILURES`]; those read are kept by `heads`.
+    asked_heads: Rc<RefCell<IndexMap<String, HeadSlot>>>,
     /// The files on this device pictures are read from, by the address each is held under.
     locals: Rc<RefCell<HashMap<String, FileBody>>>,
     next_local: Cell<u64>,
@@ -118,6 +135,7 @@ impl Media {
         let media = Media {
             heads: Rc::new(Heads::new(reader.clone())),
             reader,
+            runtime: Rc::new(io.clone()),
             pictures: Rc::default(),
             asked_heads: Rc::default(),
             locals: Rc::default(),
@@ -146,7 +164,7 @@ impl Media {
         self.pictures.borrow().get(url).map(|slot| match slot {
             Slot::Reading => Seen::Reading,
             Slot::Ready(decoded) => Seen::Ready(decoded.image.clone()),
-            Slot::Failed => Seen::Failed,
+            Slot::Failed { .. } | Slot::Due { .. } => Seen::Failed,
         })
     }
 
@@ -163,18 +181,22 @@ impl Media {
 
     fn seen(&self, url: &str, cx: &App, of: impl Fn(&Decoded) -> Arc<RenderImage>) -> Seen {
         let mut pictures = self.pictures.borrow_mut();
-        if let Some(at) = pictures.get_index_of(url) {
-            let last = pictures.len() - 1;
-            pictures.move_index(at, last);
-            return match &pictures[last] {
-                Slot::Reading => Seen::Reading,
-                Slot::Ready(decoded) => Seen::Ready(of(decoded)),
-                Slot::Failed => Seen::Failed,
-            };
-        }
+        let failures = match pictures.get_index_of(url) {
+            Some(at) => {
+                let last = pictures.len() - 1;
+                pictures.move_index(at, last);
+                match &pictures[last] {
+                    Slot::Reading => return Seen::Reading,
+                    Slot::Ready(decoded) => return Seen::Ready(of(decoded)),
+                    Slot::Failed { .. } => return Seen::Failed,
+                    Slot::Due { failures } => *failures,
+                }
+            }
+            None => 0,
+        };
         pictures.insert(url.to_owned(), Slot::Reading);
         drop(pictures);
-        self.read(url.to_owned(), cx);
+        self.read(url.to_owned(), failures, cx);
         Seen::Reading
     }
 
@@ -204,12 +226,14 @@ impl Media {
         url.starts_with(LOCAL_SCHEME)
     }
 
-    fn read(&self, url: String, cx: &App) {
+    /// Reads the picture at `url`, whose reads have failed `failures` times in a row.
+    fn read(&self, url: String, failures: u32, cx: &App) {
         let (reader, pictures, arrivals) = (
             self.reader.clone(),
             self.pictures.clone(),
             self.arrivals.clone(),
         );
+        let wait = backoff(RETRY_BASE, RETRY_CAP, failures, self.runtime.random());
         let local = self.locals.borrow().get(&url).cloned();
         let background = cx.background_executor().clone();
         cx.spawn(async move |cx| {
@@ -219,7 +243,7 @@ impl Media {
                     .await;
                 // A file on this device that is no picture stays failed: unlike storage's
                 // answer, it will not be different the next time.
-                cx.update(|cx| settle(&pictures, &arrivals, &url, decoded, cx));
+                cx.update(|cx| settle(&pictures, &arrivals, &url, decoded, failures, cx));
                 return;
             }
             let read = reader
@@ -240,12 +264,14 @@ impl Media {
                 Err(_) => None,
             };
             let failed = decoded.is_none();
-            cx.update(|cx| settle(&pictures, &arrivals, &url, decoded, cx));
+            cx.update(|cx| settle(&pictures, &arrivals, &url, decoded, failures, cx));
             if failed {
-                background.timer(RETRY_AFTER).await;
+                background.timer(wait).await;
                 let mut pictures = pictures.borrow_mut();
-                if matches!(pictures.get(&url), Some(Slot::Failed)) {
-                    pictures.shift_remove(&url);
+                if let Some(slot) = pictures.get_mut(&url)
+                    && let Slot::Failed { failures } = *slot
+                {
+                    *slot = Slot::Due { failures };
                 }
             }
         })
@@ -259,13 +285,15 @@ impl Media {
             return Head::Read(head);
         }
         let mut asked = self.asked_heads.borrow_mut();
-        match asked.get(url) {
+        let failures = match asked.get(url) {
             Some(HeadSlot::Reading) => return Head::Reading,
-            Some(HeadSlot::Failed) => return Head::Failed,
-            None => {}
-        }
+            Some(HeadSlot::Failed { .. }) => return Head::Failed,
+            Some(HeadSlot::Due { failures }) => *failures,
+            None => 0,
+        };
         asked.insert(url.to_owned(), HeadSlot::Reading);
         drop(asked);
+        let wait = backoff(RETRY_BASE, RETRY_CAP, failures, self.runtime.random());
         let read = self.heads.head(url, mime_type);
         let (url, arrivals, asked) = (
             url.to_owned(),
@@ -276,21 +304,33 @@ impl Media {
         cx.spawn(async move |cx| {
             let failed = match read.await {
                 Ok(_) => {
-                    asked.borrow_mut().remove(&url);
+                    asked.borrow_mut().shift_remove(&url);
                     false
                 }
                 Err(failure) => {
                     log::debug!("a text file's first lines were not read: {failure:?}");
-                    asked.borrow_mut().insert(url.clone(), HeadSlot::Failed);
+                    let mut asked = asked.borrow_mut();
+                    // Kept last, as the newest, unless it was forgotten while on its way.
+                    if asked.shift_remove(&url).is_some() {
+                        asked.insert(
+                            url.clone(),
+                            HeadSlot::Failed {
+                                failures: failures + 1,
+                            },
+                        );
+                        forget_oldest_failures(&mut asked);
+                    }
                     true
                 }
             };
             cx.update(|cx| arrivals.update(cx, |_, cx| cx.emit(Arrived(url.clone()))));
             if failed {
-                background.timer(RETRY_AFTER).await;
+                background.timer(wait).await;
                 let mut asked = asked.borrow_mut();
-                if matches!(asked.get(&url), Some(HeadSlot::Failed)) {
-                    asked.remove(&url);
+                if let Some(slot) = asked.get_mut(&url)
+                    && let HeadSlot::Failed { failures } = *slot
+                {
+                    *slot = HeadSlot::Due { failures };
                 }
             }
         })
@@ -337,18 +377,43 @@ pub enum Head {
     Failed,
 }
 
+/// A text file's first lines not read yet: `failures` counts the reads of them that failed in a
+/// row.
 enum HeadSlot {
     Reading,
-    Failed,
+    /// The last read failed, and they wait to be read again.
+    Failed {
+        failures: u32,
+    },
+    /// The last read failed, and they are read again when next drawn.
+    Due {
+        failures: u32,
+    },
 }
 
-/// Keeps what was decoded of the picture at `url`, or that it failed, and tells whoever drew it
-/// meanwhile; nothing when it was let go meanwhile, since what it was read for has gone too.
+/// Forgets the oldest failures past [`KEPT_HEAD_FAILURES`]; a read on its way is never
+/// forgotten, since what it was asked for waits on it.
+fn forget_oldest_failures(asked: &mut IndexMap<String, HeadSlot>) {
+    let mut at = 0;
+    while asked.len() > KEPT_HEAD_FAILURES && at < asked.len() {
+        match asked[at] {
+            HeadSlot::Reading => at += 1,
+            HeadSlot::Failed { .. } | HeadSlot::Due { .. } => {
+                asked.shift_remove_index(at);
+            }
+        }
+    }
+}
+
+/// Keeps what was decoded of the picture at `url`, or that it failed once more after
+/// `failures`, and tells whoever drew it meanwhile; nothing when it was let go meanwhile, since
+/// what it was read for has gone too.
 fn settle(
     pictures: &RefCell<IndexMap<String, Slot>>,
     arrivals: &Entity<Arrivals>,
     url: &str,
     decoded: Option<Decoded>,
+    failures: u32,
     cx: &mut App,
 ) {
     let evicted = {
@@ -356,7 +421,13 @@ fn settle(
         if !pictures.contains_key(url) {
             return;
         }
-        pictures.insert(url.to_owned(), decoded.map_or(Slot::Failed, Slot::Ready));
+        let slot = decoded.map_or(
+            Slot::Failed {
+                failures: failures + 1,
+            },
+            Slot::Ready,
+        );
+        pictures.insert(url.to_owned(), slot);
         keep_within(&mut pictures)
     };
     for decoded in evicted {
@@ -374,7 +445,7 @@ fn keep_within(pictures: &mut IndexMap<String, Slot>) -> Vec<Decoded> {
         .values()
         .map(|slot| match slot {
             Slot::Ready(decoded) => decoded.bytes,
-            Slot::Reading | Slot::Failed => 0,
+            Slot::Reading | Slot::Failed { .. } | Slot::Due { .. } => 0,
         })
         .sum();
     let mut evicted = Vec::new();
@@ -383,7 +454,7 @@ fn keep_within(pictures: &mut IndexMap<String, Slot>) -> Vec<Decoded> {
     while at + 1 < pictures.len() && (held > KEPT_BYTES || pictures.len() > KEPT_PICTURES) {
         match pictures[at] {
             Slot::Reading => at += 1,
-            Slot::Ready(_) | Slot::Failed => {
+            Slot::Ready(_) | Slot::Failed { .. } | Slot::Due { .. } => {
                 if let Some((_, Slot::Ready(decoded))) = pictures.shift_remove_index(at) {
                     held -= decoded.bytes;
                     evicted.push(decoded);

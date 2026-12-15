@@ -180,7 +180,7 @@ fn live(
     let mut h = harness(respond, vec![Connection::open(heard)]);
     h.sync.start();
     h.run();
-    assert_eq!(h.sync.status(), Status::Live);
+    assert_eq!(h.sync.status(), Status::Live, "{:?}", h.sync.last_error());
     h
 }
 
@@ -2078,3 +2078,102 @@ fn a_plugin_s_events_reach_each_listener_until_it_stops_listening() {
 }
 
 mod uploads;
+
+/// A deployment where the caller has two DMs, listed a page each, whose read states it counts
+/// with `mentions` once the caller has blocked someone, and whose communities read answers
+/// `communities` then.
+fn blocking_deployment(
+    blocked: Rc<Cell<bool>>,
+    communities: Rc<Cell<u16>>,
+) -> impl Fn(&Request) -> Option<Response> + 'static {
+    const DMS: [&str; 2] = [
+        "b10cb10c-b10c-7b10-8b10-000000000001",
+        "b10cb10c-b10c-7b10-8b10-000000000002",
+    ];
+    move |request| match path(request).as_str() {
+        "/api/v1/users/@me/dms" => {
+            let page = usize::from(the_query(request, "cursor").is_some());
+            let mentions = if blocked.get() { 0 } else { 3 };
+            Some(json(
+                200,
+                json!({
+                    "data": [record_json("channel", json!({ "id": DMS[page], "ty": "dm", "recipients": [ME, AUTHOR] }))],
+                    "included": { "readStates": [{
+                        "channel": DMS[page], "lastRead": message_at(1), "lastMessage": message_at(2),
+                        "mentions": mentions,
+                    }] },
+                    "nextCursor": if page == 0 { json!("second") } else { Value::Null },
+                }),
+            ))
+        }
+        "/api/v1/users/@me/communities" if blocked.get() && communities.get() != 200 => {
+            Some(problem(communities.get(), "serverBusy"))
+        }
+        _ => None,
+    }
+}
+
+fn blocked_event(blocked: bool) -> ServerEvent {
+    serde_json::from_value(
+        json!({ "serverEvent": "userBlockChanged", "user": AUTHOR, "blocked": blocked }),
+    )
+    .unwrap()
+}
+
+fn mentions(h: &Harness, page: usize) -> Option<i32> {
+    const DMS: [&str; 2] = [
+        "b10cb10c-b10c-7b10-8b10-000000000001",
+        "b10cb10c-b10c-7b10-8b10-000000000002",
+    ];
+    let dm: ChannelId = serde_json::from_value(json!(DMS[page])).unwrap();
+    h.sync.store().read_state(dm).map(|state| state.mentions)
+}
+
+#[test]
+fn a_block_reads_again_the_read_state_of_every_dm_held() {
+    let blocked = Rc::new(Cell::new(false));
+    let mut h = live(
+        blocking_deployment(Rc::clone(&blocked), Rc::new(Cell::new(200))),
+        vec![],
+    );
+    assert!(h.pool.run_until(h.sync.load_more_dms()).is_ok());
+    assert_eq!((mentions(&h, 0), mentions(&h, 1)), (Some(3), Some(3)));
+    blocked.set(true);
+    h.sync.on_event(blocked_event(true));
+    h.run();
+    assert_eq!((mentions(&h, 0), mentions(&h, 1)), (Some(0), Some(0)));
+}
+
+#[test]
+fn a_block_whose_reread_fails_for_a_while_tries_again_after_a_spread_wait() {
+    let (blocked, communities) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(503)));
+    let mut h = live(
+        blocking_deployment(Rc::clone(&blocked), Rc::clone(&communities)),
+        vec![],
+    );
+    blocked.set(true);
+    h.sync.on_event(blocked_event(true));
+    h.run();
+    // Nothing is kept of a read that failed, and nothing claims it was read.
+    assert_eq!(mentions(&h, 0), Some(3));
+    assert_eq!(h.sync.status(), Status::Live);
+    communities.set(200);
+    // The first wait is anywhere within a second; the harness's `random` of 1 takes all of it.
+    h.pass(1_000, Duration::from_secs(1));
+    assert_eq!(mentions(&h, 0), Some(0));
+}
+
+#[test]
+fn a_block_whose_reread_is_refused_reads_everything_again() {
+    let (blocked, communities) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(403)));
+    let mut h = live(
+        blocking_deployment(Rc::clone(&blocked), Rc::clone(&communities)),
+        vec![],
+    );
+    let bootstraps = h.asked("/api/v1/users/@me");
+    blocked.set(true);
+    h.sync.on_event(blocked_event(true));
+    h.run();
+    assert!(h.heard.statuses.borrow().contains(&Status::Resyncing));
+    assert_eq!(h.asked("/api/v1/users/@me"), bootstraps + 1);
+}

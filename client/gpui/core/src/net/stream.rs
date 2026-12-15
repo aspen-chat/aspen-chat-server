@@ -2,7 +2,7 @@
 //! identifying with the session token, resuming from the last event handed on, dropping repeated
 //! copies of an event, and reconnecting after spread, growing waits.
 
-use super::{Runtime, server_delay};
+use super::{Runtime, backoff, server_delay};
 use crate::i18n;
 use aspen_wire::ephemeral::{EphemeralEvent, EphemeralEventKind};
 use aspen_wire::event_stream::{
@@ -33,10 +33,7 @@ const SEEN_EVENT_IDS: usize = 4096;
 /// server restarting, a network coming back) do not all come back at one moment, and keep
 /// spreading out the longer the server cannot take them.
 pub fn reconnect_delay(attempt: u32, random: f64) -> Duration {
-    let window = RECONNECT_BASE
-        .saturating_mul(2u32.saturating_pow(attempt))
-        .min(RECONNECT_CAP);
-    window.mul_f64(random.clamp(0.0, 1.0))
+    backoff(RECONNECT_BASE, RECONNECT_CAP, attempt, random)
 }
 
 /// The event stream's address for a deployment's origin, over the WebSocket scheme matching its

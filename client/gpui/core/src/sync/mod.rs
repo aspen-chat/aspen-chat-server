@@ -210,6 +210,8 @@ struct State {
     reread_wanted: bool,
     reload_attempt: u32,
     reload: Option<Abort>,
+    /// Reading again what a block changed, waiting to try once more after a read failed.
+    block_reread: Option<Abort>,
     stream_task: Option<Abort>,
     /// Each channel's read of its window on its way, by the number that tells it from the next.
     window_loads: HashMap<ChannelId, (u64, Load)>,
@@ -284,6 +286,7 @@ impl Default for State {
             reread_wanted: false,
             reload_attempt: 0,
             reload: None,
+            block_reread: None,
             stream_task: None,
             window_loads: HashMap::new(),
             latest_loads: HashMap::new(),
@@ -817,13 +820,7 @@ impl Sync {
     /// spread as a reconnect's is, and is at least what the deployment's `Retry-After` asked.
     /// Anything else waits for the person to try again.
     fn retry_later(&self, error: &Error) {
-        let status = match error {
-            Error::Unreachable { .. } => 0,
-            Error::Problem(problem) => problem.status,
-            Error::Status(status) => *status,
-            Error::PuzzleRefused { .. } | Error::Malformed { .. } => return,
-        };
-        if !(status == 0 || status == 408 || status == 429 || status >= 500) {
+        if !error.passes() {
             return;
         }
         let attempt = {

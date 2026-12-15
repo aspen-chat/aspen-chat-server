@@ -97,6 +97,18 @@ impl Error {
     }
 
     /// How long the deployment asked to wait before asking again, when it refused with a wait.
+    /// Whether this failure passes, so that trying again later may succeed: no answer at all,
+    /// or an answer [`super::status_passes`] says passes. A refused puzzle or an answer this
+    /// build cannot read would be the same the next time.
+    pub fn passes(&self) -> bool {
+        match self {
+            Error::Unreachable { .. } => true,
+            Error::Problem(problem) => super::status_passes(problem.status),
+            Error::Status(status) => super::status_passes(*status),
+            Error::PuzzleRefused { .. } | Error::Malformed { .. } => false,
+        }
+    }
+
     pub fn retry_after(&self) -> Option<std::time::Duration> {
         self.problem().and_then(|problem| problem.retry_after)
     }
