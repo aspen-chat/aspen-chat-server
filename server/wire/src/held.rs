@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// What a held message waits for before it is posted.
+#[crate::open]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
 )]
@@ -35,6 +36,7 @@ crate::text_sql_traits!(HeldWaiting);
 
 /// What a held message is. A `message` or a `command` waits for its files to be uploaded, and
 /// then for their previews; the rest wait only for mana.
+#[crate::open]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
 )]
@@ -61,6 +63,7 @@ crate::wire_name_traits!(HeldKind);
 crate::text_sql_traits!(HeldKind);
 
 /// How a scheduled message stands.
+#[crate::open]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
 )]

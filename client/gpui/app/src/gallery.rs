@@ -14,7 +14,7 @@ use aspen_client_core::media::Picture;
 use aspen_wire::AttachmentId;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::skeleton::Skeleton;
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Icon as Glyph, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -264,7 +264,7 @@ fn fitted_blur(
 }
 
 /// The gallery's round controls, light on the darkened window.
-fn control(id: impl Into<ElementId>, icon: Icon, label: String) -> Button {
+fn control(id: impl Into<ElementId>, icon: Glyph, label: String) -> Button {
     Button::new(id)
         .rounded(px(999.))
         .icon(icon)
@@ -336,17 +336,23 @@ impl Render for Gallery {
                                         controls.child(
                                             control(
                                                 "gallery-open",
-                                                Icon::ArrowSquareOut,
+                                                Icon::ArrowSquareOut.into(),
                                                 tr::gallery::open(),
                                             )
                                             .on_click(move |_, _, cx| cx.open_url(&original)),
                                         )
                                     })
                                     .child(
-                                        control("gallery-close", Icon::X, tr::gallery::close())
-                                            .on_click(cx.listener(|gallery, _, window, cx| {
+                                        control(
+                                            "gallery-close",
+                                            Icon::X.into(),
+                                            tr::gallery::close(),
+                                        )
+                                        .on_click(
+                                            cx.listener(|gallery, _, window, cx| {
                                                 gallery.close(window, cx)
-                                            })),
+                                            }),
+                                        ),
                                     ),
                             ),
                     )
@@ -360,7 +366,7 @@ impl Render for Gallery {
                                 div().occlude().child(
                                     control(
                                         "gallery-previous",
-                                        Icon::CaretLeft,
+                                        Icon::CaretLeft.along_text(),
                                         tr::gallery::previous(),
                                     )
                                     .disabled(at_start)
@@ -372,11 +378,15 @@ impl Render for Gallery {
                             .child(stage)
                             .child(
                                 div().occlude().child(
-                                    control("gallery-next", Icon::CaretRight, tr::gallery::next())
-                                        .disabled(at_end)
-                                        .on_click(cx.listener(move |gallery, _, _, cx| {
-                                            gallery.go(next, cx)
-                                        })),
+                                    control(
+                                        "gallery-next",
+                                        Icon::CaretRight.along_text(),
+                                        tr::gallery::next(),
+                                    )
+                                    .disabled(at_end)
+                                    .on_click(
+                                        cx.listener(move |gallery, _, _, cx| gallery.go(next, cx)),
+                                    ),
                                 ),
                             ),
                     )

@@ -153,7 +153,10 @@ impl SignIn {
         if let Step::SecondFactor { method, .. } = &mut self.step {
             *method = match method {
                 TypedSecondFactor::Totp => TypedSecondFactor::RecoveryCode,
-                TypedSecondFactor::RecoveryCode => TypedSecondFactor::Totp,
+                // Never held: this client chooses the method, from those it knows.
+                TypedSecondFactor::RecoveryCode | TypedSecondFactor::Unrecognized => {
+                    TypedSecondFactor::Totp
+                }
             };
             self.error = None;
             cx.notify();
@@ -199,7 +202,8 @@ impl Render for SignIn {
                 methods, method, ..
             } => {
                 let (prompt, label, other) = match method {
-                    TypedSecondFactor::Totp => (
+                    // Never held: this client chooses the method, from those it knows.
+                    TypedSecondFactor::Totp | TypedSecondFactor::Unrecognized => (
                         tr::two_factor::totp_prompt(),
                         tr::two_factor::totp_label(),
                         tr::two_factor::use_recovery_code(),

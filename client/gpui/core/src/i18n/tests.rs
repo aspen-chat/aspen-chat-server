@@ -276,3 +276,31 @@ fn a_day_is_the_readers_own() {
     assert_eq!(east.day(), utc(at).day() + 1);
     assert_eq!(utc(at).day(), utc(at - 23 * 3_600_000).day());
 }
+
+#[test]
+fn a_calls_length_passes_the_vectors_the_typescript_client_passes() {
+    let spec: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../../spec/call_length_vectors.json")).unwrap();
+    let vectors = spec["vectors"].as_array().unwrap();
+    assert!(!vectors.is_empty());
+    for vector in vectors {
+        let locale = vector["locale"].as_str().unwrap();
+        let seconds = vector["seconds"].as_u64().unwrap();
+        assert_eq!(
+            call_length_in(locale, seconds),
+            vector["text"].as_str().unwrap(),
+            "{}",
+            vector["name"]
+        );
+    }
+}
+
+#[test]
+fn a_calls_length_is_written_in_the_shown_language() {
+    show(resolve("es", &[]));
+    assert_eq!(call_length(125), "2 minutos y 5 segundos");
+    // A pseudo-locale writes English's units, as it writes English's plurals.
+    show(resolve(ACCENTED, &[]));
+    assert_eq!(call_length(3600), "1 hour");
+    show(resolve(ENGLISH, &[]));
+}

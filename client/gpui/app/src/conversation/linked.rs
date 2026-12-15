@@ -56,7 +56,8 @@ impl Conversation {
                     skeleton(*id, cx)
                 }
                 Some(link) => match (link.state, store.message(*id)) {
-                    (LinkedState::Unavailable, _) => {
+                    // A state this build cannot read is taken as one the reader cannot follow.
+                    (LinkedState::Unavailable | LinkedState::Unrecognized, _) => {
                         notice(*id, tr::reports::embed_unavailable(), cx)
                     }
                     (LinkedState::Deleted, _) | (LinkedState::Available, None) => {

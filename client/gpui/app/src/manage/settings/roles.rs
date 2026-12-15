@@ -10,13 +10,15 @@ use crate::icons::Icon;
 use crate::manage::colors::{drawn, hue_color};
 use crate::manage::{failed, hint};
 use crate::theme::{Look, Scheme};
-use aspen_client_core::community_settings::{PermissionGroup, permission_hint, permission_name};
+use aspen_client_core::community_settings::{
+    PermissionGroup, names_keeping, permission_hint, permission_name,
+};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::name_colors::hue_colors;
 use aspen_client_core::sync::Sync;
 use aspen_wire::message_enum::Role;
 use aspen_wire::message_enum::request::RoleUpdateRequest;
-use aspen_wire::permissions::{Permission, Permissions, from_names, to_names};
+use aspen_wire::permissions::{Permission, Permissions, from_names};
 use aspen_wire::{CommunityId, RoleId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -45,6 +47,21 @@ impl Draft {
             permissions: from_names(&role.permissions),
             hue: role.hue,
             hoist: role.hoist,
+        }
+    }
+
+    /// What saving it asks of `role`: each field that changed. Changed permissions keep those
+    /// of `role` this build does not know (`names_keeping`), which the deployment would
+    /// otherwise take away.
+    fn changes(&self, role: &Role) -> RoleUpdateRequest {
+        let saved = Draft::of(role);
+        let name = self.name.trim().to_owned();
+        RoleUpdateRequest {
+            name: (!role.everyone && name != saved.name && !name.is_empty()).then_some(name),
+            permissions: (self.permissions != saved.permissions)
+                .then(|| names_keeping(self.permissions, &role.permissions)),
+            hue: (self.hue != saved.hue).then_some(self.hue),
+            hoist: (self.hoist != saved.hoist).then_some(self.hoist),
         }
     }
 }
@@ -199,15 +216,7 @@ impl Roles {
         let (Some(role), Some(draft)) = (self.role(), self.draft.clone()) else {
             return;
         };
-        let saved = Draft::of(&role);
-        let name = draft.name.trim().to_owned();
-        let request = RoleUpdateRequest {
-            name: (!role.everyone && name != saved.name && !name.is_empty()).then_some(name),
-            permissions: (draft.permissions != saved.permissions)
-                .then(|| to_names(draft.permissions)),
-            hue: (draft.hue != saved.hue).then_some(draft.hue),
-            hoist: (draft.hoist != saved.hoist).then_some(draft.hoist),
-        };
+        let request = draft.changes(&role);
         self.saving = true;
         self.error = None;
         let sync = self.sync.clone();
@@ -639,5 +648,35 @@ impl Render for Roles {
         let list = self.list(role.as_ref().map(|role| role.id), cx);
         let editor = role.map(|role| self.editor(&role, window, cx));
         h_flex().items_start().gap_4().child(list).children(editor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Draft;
+    use aspen_wire::message_enum::Role;
+    use aspen_wire::permissions::Permissions;
+    use serde_json::json;
+
+    #[test]
+    fn a_role_saved_here_keeps_the_permissions_a_newer_deployment_added() {
+        let role: Role = serde_json::from_value(json!({
+            "id": "eeeeeeee-eeee-7eee-8eee-000000000001",
+            "community": "cccccccc-cccc-7ccc-8ccc-000000000009",
+            "name": "Moderators",
+            "permissions": ["sendMessages", "moderateForums"],
+            "position": 1,
+            "everyone": false,
+            "hue": null,
+            "hoist": false,
+        }))
+        .unwrap();
+        let mut draft = Draft::of(&role);
+        draft.permissions |= Permissions::ADD_REACTIONS;
+        let request = serde_json::to_value(draft.changes(&role)).unwrap();
+        assert_eq!(
+            request,
+            json!({ "permissions": ["sendMessages", "addReactions", "moderateForums"] })
+        );
     }
 }

@@ -28,7 +28,10 @@ impl<'a> Original<'a> {
     pub(crate) fn of(id: MessageId, store: &'a RecordStore) -> Original<'a> {
         match store.linked_message(id).map(|link| link.state) {
             Some(LinkedState::Deleted) => return Original::Deleted,
-            Some(LinkedState::Unavailable) => return Original::Unavailable,
+            // A state this build cannot read is taken as one the reader cannot follow.
+            Some(LinkedState::Unavailable | LinkedState::Unrecognized) => {
+                return Original::Unavailable;
+            }
             Some(LinkedState::Available) | None => {}
         }
         match store.message(id) {

@@ -249,7 +249,9 @@ fn message_name(message: &str, place: &Place, store: &RecordStore) -> String {
     }
     match store.linked_message(message).map(|link| link.state) {
         Some(LinkedState::Deleted) => tr::self_links::deleted_message(),
-        Some(LinkedState::Available | LinkedState::Unavailable) | None => tr::self_links::message(),
+        // A state this build cannot read names the message as one whose state is unknown.
+        Some(LinkedState::Available | LinkedState::Unavailable | LinkedState::Unrecognized)
+        | None => tr::self_links::message(),
     }
 }
 

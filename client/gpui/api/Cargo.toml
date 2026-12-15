@@ -7,7 +7,7 @@ publish.workspace = true
 description = "The REST API as the GPUI client calls it, generated from openapi.yaml: aspen_wire's records and requests, the rest of the document's schemas, and a typed function per operation."
 
 [dependencies]
-aspen_wire = { path = "../../../server/wire" }
+aspen_wire.workspace = true
 chrono = { version = "0.4", features = ["serde"] }
 # `Option` fields that may be absent but not null, as typify writes them (Oxide, Apache-2.0).
 json-serde = "1.1"

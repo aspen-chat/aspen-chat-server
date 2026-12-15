@@ -521,7 +521,8 @@ impl RecordStore {
         match self.notification_level(message.channel_id).level {
             NotificationLevel::All => true,
             NotificationLevel::Tags => self.mentions_me(message),
-            NotificationLevel::Nothing => false,
+            // As the TypeScript client reads it, only all and tags tell.
+            NotificationLevel::Nothing | NotificationLevel::Unrecognized => false,
         }
     }
 

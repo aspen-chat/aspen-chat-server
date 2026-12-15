@@ -9,6 +9,7 @@ use utoipa::ToSchema;
 
 /// Why a bulk ban passes over someone its window picked, as a ban of that one person would
 /// refuse them, or as a bulk ban leaves alone those banned already.
+#[crate::open]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
 )]
@@ -54,6 +55,7 @@ pub struct BulkBanCandidate {
 }
 
 /// How a bulk ban stands.
+#[crate::open]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
 )]

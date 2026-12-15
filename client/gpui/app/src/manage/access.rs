@@ -703,11 +703,12 @@ fn disclosure(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(cx.theme().muted_foreground)
         .child(
-            KitIcon::new(if open {
-                Icon::CaretDown
+            // Closed, it points along the text, as `<details>`' marker does.
+            if open {
+                KitIcon::new(Icon::CaretDown)
             } else {
-                Icon::CaretRight
-            })
+                Icon::CaretRight.along_text()
+            }
             .small(),
         )
         .child(label)

@@ -11,6 +11,7 @@ use crate::manage::bans::{ban_terms_line, open_ban, open_bulk_ban};
 use crate::manage::colors::{name_color, role_color};
 use crate::manage::search::{MemberSearch, Offered};
 use crate::manage::{failed, hint, labelled};
+use crate::profile_card::Place;
 use crate::replies::person_name;
 use aspen_client_core::community_settings::{BanChoice, assignable_roles, member_moderation};
 use aspen_client_core::i18n::tr;
@@ -379,15 +380,38 @@ impl Members {
                         .items_center()
                         .gap_2()
                         .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .when_some(
-                                    name_color(&self.sync, user, Some(self.community), cx),
-                                    |name, color| name.text_color(color),
-                                )
-                                .child(shown),
+                            crate::profile_card::picture_button(
+                                ("member-picture", at),
+                                &self.sync,
+                                user,
+                                &name,
+                                held_user.icon,
+                                Place {
+                                    community: Some(self.community),
+                                    channel: None,
+                                },
+                                cx,
+                            )
+                            .flex_none(),
+                        )
+                        .child(
+                            crate::profile_card::name_button(
+                                ("member-name", at),
+                                &self.sync,
+                                user,
+                                shown,
+                                Place {
+                                    community: Some(self.community),
+                                    channel: None,
+                                },
+                            )
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .when_some(
+                                name_color(&self.sync, user, Some(self.community), cx),
+                                |name, color| name.text_color(color),
+                            ),
                         )
                         .children(owner.then(|| {
                             h_flex()

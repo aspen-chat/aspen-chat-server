@@ -30,7 +30,8 @@ pub use device::{
 pub use problem::{Code, Error, Problem, failure_text};
 pub use session::{MemorySessionStore, Session, SessionStore};
 pub use storage::{
-    MemoryStorage, SERVER_URL_KEY, Storage, StorageDeviceCredentialStore, StorageSessionStore,
+    MemoryStorage, SERVER_URL_KEY, Storage, StorageClockOffsetStore, StorageDeviceCredentialStore,
+    StorageSessionStore,
 };
 pub use vault::{SESSION_KEY, SessionVault, Spawn, VaultBackend, VaultOpening, VaultRead};
 
@@ -187,6 +188,23 @@ pub trait Runtime {
 /// client's `serverDelayMs`.
 pub fn server_delay(retry_after: Duration, random: f64) -> Duration {
     retry_after.mul_f64(1.0 + random.clamp(0.0, 1.0))
+}
+
+/// How long to wait before trying again after `attempt` failures in a row, the first being `0`:
+/// anywhere in a window of `base`, doubling with each attempt up to `cap`. Each wait is spread
+/// over its whole window, so clients that failed at one moment (a server restarting, a network
+/// coming back) do not all return at one moment, and keep spreading out the longer it lasts.
+/// Where the server said how long to wait, wait at least [`server_delay`] of it too.
+pub fn backoff(base: Duration, cap: Duration, attempt: u32, random: f64) -> Duration {
+    let window = base.saturating_mul(2u32.saturating_pow(attempt)).min(cap);
+    window.mul_f64(random.clamp(0.0, 1.0))
+}
+
+/// Whether an answer with `status` is a failure that passes, which trying again later may
+/// meet with success: `408`, `429`, and `5xx`, as the TypeScript client's sync judges a
+/// bootstrap that failed. Any other answer would be the same the next time.
+pub fn status_passes(status: u16) -> bool {
+    status == 408 || status == 429 || status >= 500
 }
 
 /// Whether plain `http:` and `ws:` may reach this machine's own addresses, as a development

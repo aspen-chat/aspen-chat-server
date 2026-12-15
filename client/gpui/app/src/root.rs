@@ -5,7 +5,7 @@ use crate::sign_in::SignedIn;
 use crate::signed_out::SignedOut;
 use crate::theme::{self, Choices, Look};
 use aspen_client_core::age_gate::{AgeSignal, Gate, gate_after, store_age_answer};
-use aspen_client_core::i18n::{self, Direction, tr};
+use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{
     self, Client, Runtime, SessionVault, Spawn, Storage, VaultBackend, VaultOpening,
 };
@@ -13,7 +13,6 @@ use aspen_client_core::signed_out::StartingServer;
 use aspen_client_io::{Io, Profile};
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui_kit::base::LayoutDirection;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::*;
@@ -61,13 +60,8 @@ enum Screen {
 impl Root {
     pub fn new(io: Io, profile: Profile, window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::fonts::fall_back(window);
-        // Laid out in the direction of the language shown, which gpui-kit takes from the
-        // system's otherwise.
-        match i18n::shown().direction {
-            Direction::LeftToRight => LayoutDirection::Ltr,
-            Direction::RightToLeft => LayoutDirection::Rtl,
-        }
-        .set_global(cx);
+        crate::language::install(profile.storage.clone(), cx);
+        crate::settings::install(profile.storage.clone(), cx);
         theme::apply(Choices::stored(&*profile.storage), window.appearance(), cx);
         let appearance = cx.observe_window_appearance(window, |_, window, cx| {
             let choices = cx.global::<Look>().choices;

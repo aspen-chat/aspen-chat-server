@@ -924,3 +924,104 @@ fn record_attributes(meta: &ParseNestedMeta) -> Vec<Attribute> {
         ),
     }
 }
+
+/// A string enum a newer deployment may add values to. A client built with `aspen_wire`'s
+/// `unknown_values` feature reads a value it does not know as `Unrecognized` rather than refusing
+/// the record or event that holds it; without the feature, as the server builds, the enum is as
+/// written. The variant is not `Unknown` because some enums have a value of that name (a gate the
+/// deployment cannot tell). `#[open(keep_names)]` keeps the value's name
+/// (`Unrecognized(aspen_wire::UnrecognizedName)`), written back as it came, for a list a client
+/// sends back whole (a role's permissions); without it, `Unrecognized` holds nothing and cannot be
+/// serialized, so a client never sends a value it did not understand.
+///
+/// `strum::VariantArray` in the enum's derives becomes an impl listing the variants written, so
+/// what iterates every variant (a chooser, a list of permissions) never offers `Unrecognized`.
+#[proc_macro_attribute]
+#[proc_macro_error]
+pub fn open(
+    attr: proc_macro::TokenStream,
+    input: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
+    let attr = proc_macro2::TokenStream::from(attr);
+    let keep_names = match attr.clone().into_iter().collect::<Vec<_>>().as_slice() {
+        [] => false,
+        [proc_macro2::TokenTree::Ident(word)] if word == "keep_names" => true,
+        _ => abort!(attr.span(), "open takes nothing, or `keep_names`"),
+    };
+    let mut item: ItemEnum = parse_macro_input!(input);
+    if let Some(variant) = item
+        .variants
+        .iter()
+        .find(|variant| !matches!(variant.fields, Fields::Unit))
+    {
+        abort!(
+            variant.span(),
+            "open is for enums of unit variants, which serde writes as strings"
+        );
+    }
+    if let Some(variant) = item.variants.iter().find(|v| v.ident == "Unrecognized") {
+        abort!(
+            variant.span(),
+            "open adds `Unrecognized` itself; name this variant otherwise"
+        );
+    }
+    let written: Vec<Ident> = item.variants.iter().map(|v| v.ident.clone()).collect();
+    let mut variant_array = false;
+    for attribute in &mut item.attrs {
+        if !attribute.path().is_ident("derive") {
+            continue;
+        }
+        let paths = attribute
+            .parse_args_with(syn::punctuated::Punctuated::<syn::Path, Token![,]>::parse_terminated)
+            .unwrap_or_else(|error| abort!(attribute.span(), "{}", error));
+        let kept: syn::punctuated::Punctuated<syn::Path, Token![,]> = paths
+            .into_iter()
+            .filter(|path| {
+                let is_variant_array = path
+                    .segments
+                    .last()
+                    .is_some_and(|last| last.ident == "VariantArray");
+                variant_array |= is_variant_array;
+                !is_variant_array
+            })
+            .collect();
+        *attribute = parse_quote!(#[derive(#kept)]);
+    }
+    item.attrs.retain(|attribute| {
+        !attribute
+            .meta
+            .require_list()
+            .is_ok_and(|list| list.path.is_ident("derive") && list.tokens.is_empty())
+    });
+    let unrecognized: syn::Variant = if keep_names {
+        parse_quote! {
+            /// A value this build does not know, from a newer deployment, kept by its name and
+            /// written back as it came. Only a client reads one (`unknown_values`).
+            #[cfg(feature = "unknown_values")]
+            #[serde(untagged)]
+            Unrecognized(::aspen_wire::UnrecognizedName)
+        }
+    } else {
+        parse_quote! {
+            /// A value this build does not know, from a newer deployment. Only a client reads one
+            /// (`unknown_values`), and none is ever written.
+            #[cfg(feature = "unknown_values")]
+            #[serde(other, skip_serializing)]
+            Unrecognized
+        }
+    };
+    item.variants.push(unrecognized);
+    let ident = &item.ident;
+    let variants = variant_array.then(|| {
+        quote! {
+            impl ::strum::VariantArray for #ident {
+                const VARIANTS: &'static [Self] = &[#(Self::#written),*];
+            }
+        }
+    });
+    quote! {
+        #item
+        #variants
+    }
+    .into()
+}

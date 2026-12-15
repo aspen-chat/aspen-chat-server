@@ -4,7 +4,7 @@
 
 use super::Sync;
 use crate::net::Error;
-use crate::preferences::{AccountValue, DevicePreference, PreferenceStore};
+use crate::preferences::{AccountValue, DevicePreference, PreferenceStore, TYPING_NOTICES};
 use crate::store::Topic;
 use aspen_client_api::operations as ops;
 use aspen_client_api::{UserPreferences, UserPreferencesPatch};
@@ -78,6 +78,10 @@ impl Sync {
     fn tell_preferences(&self, keys: Vec<String>) {
         if keys.is_empty() {
             return;
+        }
+        if keys.iter().any(|key| *key == TYPING_NOTICES.key) {
+            let on = self.preferences().account(&TYPING_NOTICES);
+            self.set_typing_notices(on);
         }
         let topics: Vec<Topic> = keys.into_iter().map(Topic::Preference).collect();
         let listener = self.0.listener.borrow().clone();

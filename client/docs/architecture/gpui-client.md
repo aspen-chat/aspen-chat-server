@@ -41,6 +41,21 @@ the other's files or both run the same vectors.
   the document changes. `pnpm codegen:regen` in `client/` writes the document afresh, so after a
   server change the GPUI client fails to compile where the server's API no longer fits it, as the
   TypeScript client does.
+- **Values a newer deployment adds.** A deployment may add a value to any string enum (the API
+  changes only by addition), and the TypeScript client, which holds them as strings, takes one it
+  does not know in its stride. So this client builds `aspen_wire` with `unknown_values` (in the
+  workspace's dependency on it), which the server never enables: each enum marked `#[open]` reads
+  such a value as `Unrecognized` rather than failing the record or event, and `api`'s build script
+  gives every enum typify writes for a string schema the same variant. Every match on one names
+  `Unrecognized` with the answer the TypeScript client gives a value it lacks (a message kind allows
+  nothing, a channel type takes the other mark, a notification level tells of nothing).
+  `Unrecognized` is never written back, never offered (it is in no `VariantArray`), and has no
+  `Display`, so it cannot be shown by a wire name it lacks. The permission enums keep the value's
+  name instead (`Unrecognized(UnrecognizedName)`, up to `UNRECOGNIZED_NAME_CAPACITY` bytes), since a
+  role's permissions and an override's allow and deny are replaced whole on save:
+  `community_settings::names_keeping` sends the names this build does not know back beside the ones
+  it does. `api`'s `open_enums` test walks every string enum `openapi.yaml` and `event_schema.json`
+  name and fails on one whose type refuses or rewrites a value it does not know.
 - **The strings.** `core`'s build script reads the TypeScript client's catalogue,
   `client/packages/app/src/i18n/locales/*.json`, as written, and makes a function for each string,
   taking the arguments its English template names; the templates are ICU MessageFormat, formatted
@@ -109,6 +124,7 @@ the other's files or both run the same vectors.
   | `spec/schedule_time_vectors.json`               | `core/src/composer/schedule.rs`                     | `packages/app/src/features/messages/scheduleTimes.test.ts`                                            |
   | `spec/permission_vectors.json`                  | `core/src/community_settings.rs`                    | `packages/protocol/test/permissions.test.ts`                                                          |
   | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                           | `packages/app/src/theme/nameColors.test.ts`                                                           |
+  | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                            | `packages/app/src/features/messages/callLength.test.ts`                                               |
 
 ## What a message shows besides its text
 
@@ -149,7 +165,10 @@ What differs from the TypeScript client:
   kept for the run: the TypeScript client's picker keeps its own in its own storage, not among the
   preferences either client reads.
 - **The tools beside the box** are one list (`Composer::tools`), drawn as buttons on a medium window
-  and folded into the + menu on a narrow one, as the TypeScript client folds them.
+  and folded into the + menu on a narrow one, as the TypeScript client folds them: attaching a file,
+  opening a poll (where the caller holds Create polls), and choosing a time, the last two never in a
+  thread not made yet. A choice of emoji that may be none (a poll option's) is
+  `emoji_picker::choice_popover`, whose button under the picker clears it.
 - **A time typed by hand** is `app::date_field::DateField`, a segment per part in the order and with
   the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
   the arrows and typed with digits as a browser's own date field is. Each is named by the field's
@@ -419,6 +438,70 @@ the client resumes, so a join is followed by a moment of reconnecting.
 
 `app/examples/joining.rs` drives the empty home, joining with a pasted code, making a community from
 the rail, and an invite expired, revoked, and of a community the reader is in.
+
+## Polls and system notices
+
+- **A poll** is drawn in its message by `app::polls::card`, an entity kept while its row is drawn
+  (`use_keyed_state`), so what is typed in its write-in field outlives a redraw of the list. What it
+  decides (the answers and their indexes, the outcome, the time left, each share) is `core::polls`,
+  as `poll.ts` decides it; the tally is the poll record's `results`, which every vote republishes,
+  so nothing counts votes. The time left is drawn again each second in the poll's last hour and each
+  minute before, on the deployment's clock. A poll's row is laid out again on its topic, and when
+  the card's own state changes its height. The voters dialog reads a page at a time
+  (`Sync::load_voters`); a write-in's removal asks first (`manage::Confirm`).
+- **Opening one** is the message box's poll tool (`polls::create`), bounded by the deployment's
+  limits as the request is (`Sync::create_poll`, which holds a poll the channel's mana holds back as
+  any held message).
+- **System notices** (`app::notices`) stand alone, under no header and with no actions or menu, as
+  `NoticeRow` draws them: a DM call's record, a missed call, someone joining, a community growing
+  large, and a poll's closing with a link back to it. `core::groups::stands_alone` decides which
+  kinds group. A call's length is written out by ICU4X's unit formatting (`i18n::call_length`, the
+  `icu_experimental` crate, whose version follows the other ICU4X crates'), as `Intl.NumberFormat`
+  writes it in `callLength.ts`; `spec/call_length_vectors.json` holds the two to the same words. A
+  person named in a notice is `app::person_chip`, whose press opens their card
+  (`profile_card::open`).
+
+`app/examples/polls.rs` drives these against a deployment whose large-community threshold is two
+members. A call's notice cannot be caused by a request, so `core::notices`' tests hold its words.
+
+## Profiles, settings, and presence
+
+- **Profile cards** (`app::profile_card`) open from a name or picture over a message, a reactor, a
+  member in the community's settings, and the names in a DM's header, through `name_button` and
+  `picture_button`, and from a person named in a notice as a chip (`app::person_chip`); whatever
+  else names a person opens it through one of these. A card shows what `ProfileCard.tsx` shows: the
+  picture with the person's presence, their name in its name colour, the bot and system badges, the
+  name they go by elsewhere when a nickname stands in for it, the handle and pronouns, their status,
+  a bot's maker, and their email and bio. What it offers follows `core::profile::CardReach`:
+  Message, which opens or makes the DM and shows it; Block, which asks for a second press first, and
+  Unblock; Report profile, and Report nickname where they have one; and, by
+  `community_settings::member_moderation`, the roles given and taken, Clear nickname, and Ban. The
+  caller's own card sets their nickname where Change nickname allows. Nothing of the system
+  account's is offered. The card opens as a dialog in the window's middle, where the TypeScript
+  client anchors a popover by the name.
+- **The caller's profile** (`app::edit_profile`): the picture, display name, pronouns, status with
+  its emoji, and bio, each cut to the deployment's `Limits`, saved as one merge patch
+  (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a
+  circle (`core::crop`) whose square is cut and uploaded as a PNG of at most 512 pixels.
+- **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, in its
+  order: the account, notifications, the language, appearance (palette, colour scheme, contrast,
+  message text size, line spacing, name colours), messages, privacy, and the people blocked, with
+  About and Sign out at its foot. Each is kept where `preferences.md` keeps it: the palette, scheme,
+  and contrast on the install (`theme::Choices`), the device's preferences with the device, and the
+  account's with the account. Blocked users open in a dialog of their own, drawn a row at a time as
+  the list scrolls and searched by name or handle without regard to case or accents
+  (`core::profile::finds`).
+- **The language** (`app::language`) is the install's choice until the account's preferences are
+  read, and the account's after (`FollowLanguagePreference`); automatic follows the system's
+  languages through `sys-locale`. Showing one sets the catalogue and the layout's direction.
+- **Presence** (`app::presence`) is drawn as a shape as well as a colour: a disc online, a crescent
+  away, a barred disc for do not disturb, and a ring offline or invisible. The user bar's menu
+  chooses online, or away, do not disturb, or invisible for one of `core::presence::DURATIONS`. The
+  window reports activity (`app::activity`) as `activity.ts` does: a press, a move, a wheel, or a
+  key, and the window gaining focus; it stops attending when the window loses focus. GPUI has no
+  signal for a window hidden or shown, so only focus says so.
+
+`app/examples/profiles.rs` drives these against a deployment as the other drivers do.
 
 ## Forks
 

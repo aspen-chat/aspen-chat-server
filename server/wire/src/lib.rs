@@ -3,6 +3,13 @@
 //! types the records hold, and, with the `database` feature, how each is stored in the database.
 //! Without it the crate needs no database library, so a client of the API (`voice_client`,
 //! `aspen_bench`) decodes the same types the server writes.
+//!
+//! A client may build it with `unknown_values`, which the server never enables: each string enum
+//! marked `#[open]` then reads a value a newer deployment added as `Unrecognized` rather than
+//! failing the record or event that holds it, and the permission enums keep such a value's name
+//! (`UnrecognizedName`) to send back. The server's enums stay closed, so a request naming a value
+//! it does not know is refused rather than stored, and the schemas it writes name no
+//! `Unrecognized`.
 
 // `message_gen` names what it needs from this crate as `::aspen_wire::…`, which then resolves
 // here as it does in every crate that uses its attributes.
@@ -56,9 +63,27 @@ pub mod user;
 pub mod voice;
 
 /// `Display` and `FromStr` for a unit-variant enum through its serde names, so the names it
-/// has on the wire are the only ones it has anywhere.
+/// has on the wire are the only ones it has anywhere. A client build (`unknown_values`) has no
+/// `Display`: an `Unrecognized` value has no name, so a client shows each value in words of its
+/// own, decided by name, and cannot show one by its wire name by mistake.
 #[macro_export]
 macro_rules! wire_name_traits {
+    ($type_name:ty) => {
+        $crate::__wire_name_display!($type_name);
+
+        impl std::str::FromStr for $type_name {
+            type Err = serde_json::Error;
+            fn from_str(name: &str) -> Result<Self, Self::Err> {
+                serde_json::from_value(serde_json::Value::String(name.to_string()))
+            }
+        }
+    };
+}
+
+#[doc(hidden)]
+#[cfg(not(feature = "unknown_values"))]
+#[macro_export]
+macro_rules! __wire_name_display {
     ($type_name:ty) => {
         impl std::fmt::Display for $type_name {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -68,14 +93,14 @@ macro_rules! wire_name_traits {
                 }
             }
         }
-
-        impl std::str::FromStr for $type_name {
-            type Err = serde_json::Error;
-            fn from_str(name: &str) -> Result<Self, Self::Err> {
-                serde_json::from_value(serde_json::Value::String(name.to_string()))
-            }
-        }
     };
+}
+
+#[doc(hidden)]
+#[cfg(feature = "unknown_values")]
+#[macro_export]
+macro_rules! __wire_name_display {
+    ($type_name:ty) => {};
 }
 
 /// Diesel's `FromSql` and `ToSql` for a `bitflags` set stored as a `BIGINT`, so rows load and
@@ -108,7 +133,9 @@ macro_rules! bigint_sql_traits {
 }
 
 /// Diesel's `FromSql` and `ToSql` for a type stored as `TEXT` in its `Display` form and read
-/// back through `FromStr`, such as an enum with `wire_name_traits!`.
+/// back through `FromStr`, such as an enum with `wire_name_traits!`. A client build
+/// (`unknown_values`) stores nothing and has no `Display` for those enums, so it has neither.
+#[cfg(not(feature = "unknown_values"))]
 #[macro_export]
 macro_rules! text_sql_traits {
     ($type_name:ty) => {
@@ -133,6 +160,12 @@ macro_rules! text_sql_traits {
             }
         }
     };
+}
+
+#[cfg(feature = "unknown_values")]
+#[macro_export]
+macro_rules! text_sql_traits {
+    ($type_name:ty) => {};
 }
 
 /// Diesel's `FromSql` and `ToSql` for a serde type stored as `JSONB`, which Postgres sends and
@@ -270,7 +303,69 @@ id_type!(UserIdentityId);
 // A bulk ban (`app::bulk_ban`), the id of the job that carries it out.
 id_type!(BulkBanId);
 
-pub use message_gen::{merge_patch, sent};
+pub use message_gen::{merge_patch, open, sent};
+
+/// The longest name an unknown value kept by `#[open(keep_names)]` may have: over twice the
+/// longest permission name (`manageRegistrationInvites`, 25 bytes), so a deployment's new
+/// permissions fit, while the name stays a fixed size and `Copy`. A longer one fails to decode, as
+/// a value the client cannot keep.
+#[cfg(feature = "unknown_values")]
+pub const UNRECOGNIZED_NAME_CAPACITY: usize = 64;
+
+/// The name of a value a newer deployment sent that this build does not know, kept so that a
+/// list the client sends back whole (a role's permissions) still holds it. Written back exactly
+/// as it was read.
+#[cfg(feature = "unknown_values")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct UnrecognizedName(arrayvec::ArrayString<UNRECOGNIZED_NAME_CAPACITY>);
+
+#[cfg(feature = "unknown_values")]
+impl UnrecognizedName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[cfg(feature = "unknown_values")]
+impl Serialize for UnrecognizedName {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+#[cfg(feature = "unknown_values")]
+impl<'de> Deserialize<'de> for UnrecognizedName {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        arrayvec::ArrayString::from(&name).map(Self).map_err(|_| {
+            serde::de::Error::custom(format_args!(
+                "a value of {} bytes, over the {UNRECOGNIZED_NAME_CAPACITY} an unknown name may have",
+                name.len()
+            ))
+        })
+    }
+}
+
+#[cfg(feature = "unknown_values")]
+impl utoipa::PartialSchema for UnrecognizedName {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        String::schema()
+    }
+}
+
+#[cfg(feature = "unknown_values")]
+impl utoipa::ToSchema for UnrecognizedName {}
+
+#[cfg(feature = "unknown_values")]
+impl schemars::JsonSchema for UnrecognizedName {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        String::schema_name()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        String::json_schema(generator)
+    }
+}
 
 /// A request body that is a JSON Merge Patch built by the rules `message_gen` holds: every
 /// `{Entity}UpdateRequest` it generates, and every struct `#[merge_patch]` makes. Implemented by
@@ -287,4 +382,56 @@ where
     D: Deserializer<'de>,
 {
     Option::<T>::deserialize(deserializer).map(Some)
+}
+
+#[cfg(all(test, feature = "unknown_values"))]
+mod unrecognized_tests {
+    use crate::channel::ChannelType;
+    use crate::deployment::DeploymentPermission;
+    use crate::permissions::Permission;
+    use crate::{UNRECOGNIZED_NAME_CAPACITY, UnrecognizedName};
+    use serde_json::json;
+    use strum::VariantArray;
+
+    #[test]
+    fn a_value_this_build_does_not_know_reads_as_unrecognized_and_is_never_written() {
+        let read: Vec<ChannelType> = serde_json::from_value(json!(["text", "forum"])).unwrap();
+        assert_eq!(read, [ChannelType::Text, ChannelType::Unrecognized]);
+        assert!(serde_json::to_value(ChannelType::Unrecognized).is_err());
+        assert!(!ChannelType::VARIANTS.contains(&ChannelType::Unrecognized));
+    }
+
+    #[test]
+    fn an_unrecognized_permission_keeps_its_name_and_is_written_back_as_it_came() {
+        let read: Vec<Permission> =
+            serde_json::from_value(json!(["sendMessages", "moderateForums"])).unwrap();
+        let [Permission::SendMessages, Permission::Unrecognized(name)] = read[..] else {
+            panic!("read {read:?}");
+        };
+        assert_eq!(name.as_str(), "moderateForums");
+        assert_eq!(
+            serde_json::to_value(&read).unwrap(),
+            json!(["sendMessages", "moderateForums"])
+        );
+        assert!(
+            !Permission::VARIANTS
+                .iter()
+                .any(|p| matches!(p, Permission::Unrecognized(_)))
+        );
+        let read: DeploymentPermission = serde_json::from_value(json!("auditLogs")).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), json!("auditLogs"));
+    }
+
+    #[test]
+    fn a_name_longer_than_the_capacity_fails_to_decode() {
+        let fits = "a".repeat(UNRECOGNIZED_NAME_CAPACITY);
+        let read: Permission = serde_json::from_value(json!(fits)).unwrap();
+        assert_eq!(
+            serde_json::to_value(read).unwrap(),
+            json!("a".repeat(UNRECOGNIZED_NAME_CAPACITY))
+        );
+        let over = "a".repeat(UNRECOGNIZED_NAME_CAPACITY + 1);
+        assert!(serde_json::from_value::<Permission>(json!(over.clone())).is_err());
+        assert!(serde_json::from_value::<UnrecognizedName>(json!(over)).is_err());
+    }
 }

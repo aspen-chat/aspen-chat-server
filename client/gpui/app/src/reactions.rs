@@ -173,19 +173,8 @@ impl Chips<'_> {
                     .child(shown)
                     .child(reactions.count.to_string()),
             )
-            .on_click(move |_, _, cx| {
-                let (sync, emoji) = (sync.clone(), emoji.clone());
-                cx.spawn(async move |_| {
-                    let done = if mine {
-                        sync.remove_reaction(message, emoji).await
-                    } else {
-                        sync.add_reaction(message, emoji).await
-                    };
-                    if let Err(error) = done {
-                        log::warn!("changing a reaction failed: {error}");
-                    }
-                })
-                .detach();
+            .on_click(move |_, window, cx| {
+                toggle_reaction(&sync, message, emoji.clone(), mine, window, cx)
             });
         // A right click shows who reacted rather than the message's menu.
         div()
@@ -612,7 +601,21 @@ impl Render for ReactionsDialog {
                     .px_1()
                     .py_1()
                     .text_sm()
-                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .child(
+                        crate::profile_card::name_button(
+                            ("reactor", at),
+                            &self.sync,
+                            user,
+                            name.clone(),
+                            crate::profile_card::Place {
+                                community: self.community,
+                                channel: None,
+                            },
+                        )
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
+                    )
                     .when(removable, |row| {
                         let label = tr::remove_reactor(&name);
                         row.child(

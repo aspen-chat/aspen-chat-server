@@ -118,6 +118,7 @@ impl Permissions {
 
 /// Something a member may be allowed to do. The first group holds across the community; the
 /// second is what a channel or category override may allow or deny.
+#[crate::open(keep_names)]
 #[derive(
     Debug,
     Clone,
@@ -208,6 +209,9 @@ impl Permission {
             Permission::TransferFiles => Permissions::TRANSFER_FILES,
             Permission::UseCamera => Permissions::USE_CAMERA,
             Permission::BypassChannelMana => Permissions::BYPASS_CHANNEL_MANA,
+            // No bit this build knows: a client keeps the name beside the bits, to send back.
+            #[cfg(feature = "unknown_values")]
+            Permission::Unrecognized(_) => Permissions::empty(),
         }
     }
 }

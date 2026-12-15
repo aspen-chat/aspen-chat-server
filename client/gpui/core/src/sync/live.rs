@@ -204,10 +204,10 @@ impl Sync {
     }
 
     /// Whether others may see that the caller is typing: the caller's typing notices
-    /// preference, which the shell reads and hands here, since the sync holds no preferences.
-    /// Turning it off says at once that the caller stopped wherever they were typing. On until
-    /// set; it outlasts `stop`.
-    pub fn set_typing_notices(&self, on: bool) {
+    /// preference (`TYPING_NOTICES`), which the sync follows as it changes. Turning it off says
+    /// at once that the caller stopped wherever they were typing. On until set; it outlasts
+    /// `stop`.
+    pub(super) fn set_typing_notices(&self, on: bool) {
         let typing: Vec<ChannelId> = {
             let mut state = self.0.state.borrow_mut();
             state.typing_notices = on;
