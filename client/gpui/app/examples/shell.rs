@@ -134,7 +134,7 @@ fn reveal_in_settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle, labe
                         delta: ScrollDelta::Pixels(point(px(0.), px(step))),
                         modifiers: Modifiers::default(),
                         touch_phase: TouchPhase::Moved,
-                        source: ScrollSource::Pointer,
+                        source: ScrollSource::default(),
                     }),
                     cx,
                 );
@@ -158,7 +158,6 @@ fn main() {
     let name = support::register(&io, &origin);
     let shipped: &'static aspen_gpui::about::Shipped =
         Box::leak(Box::new(aspen_gpui::about::Shipped {
-            version: "0.1.0",
             commit: Some("0123456789ab"),
             modified: true,
             source: "https://github.com/Xaeroxe/aspen-chat-server",
@@ -352,6 +351,47 @@ fn main() {
         ctrl_wheel(&mut cx, window, ScrollDelta::Lines(point(0., 1.)));
         assert_eq!(zoom(&mut cx, window), 1.25);
     }
+
+    // As large as it goes, where narrow panes must still keep their controls in view.
+    zoom_key(&mut cx, window, "0", 1.);
+    for expected in [1.1, 1.25, 1.5, 1.75, 2.] {
+        zoom_key(&mut cx, window, "=", expected);
+    }
+    linger(&mut cx, window, Duration::from_millis(300));
+    save(&mut cx, window, &directory, "zoomed-200");
+    // The empty home is taller than its pane at this size, and scrolls to its join form.
+    let continues = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let pane = window.find("no-communities").bounds();
+            let join = window.find_by_label(&tr::invite_input_label()).bounds();
+            pane.contains(&join.center())
+        })
+        .unwrap()
+    };
+    assert!(!continues(&mut cx), "the join form starts below the fold");
+    cx.update_window(window, |_, window, cx| {
+        let pane = window.find("no-communities").bounds();
+        window.dispatch_event(
+            PlatformInput::Scroll(ScrollEvent {
+                position: pane.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-400.))),
+                modifiers: Modifiers::default(),
+                touch_phase: TouchPhase::Moved,
+                source: ScrollSource::default(),
+            }),
+            cx,
+        );
+    })
+    .unwrap();
+    settle(&mut cx, window, |_| true);
+    assert!(continues(&mut cx), "the join form scrolls into view");
+    save(&mut cx, window, &directory, "zoomed-200-scrolled");
+    for expected in [2.5, 3., 3.] {
+        zoom_key(&mut cx, window, "=", expected);
+    }
+    linger(&mut cx, window, Duration::from_millis(300));
+    save(&mut cx, window, &directory, "zoomed-300");
 
     zoom_key(&mut cx, window, "0", 1.);
     for expected in [0.9, 0.8, 0.75, 0.67] {

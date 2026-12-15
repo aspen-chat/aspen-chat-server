@@ -27,7 +27,7 @@ fn main() {
     )
     .unwrap_or_else(|error| panic!("listing what the app ships: {error}"));
     let info = aspen_attributions::build_info::read(&repository)
-        .unwrap_or_else(|error| panic!("reading the build's version: {error}"));
+        .unwrap_or_else(|error| panic!("reading the commit the build is of: {error}"));
     let gpui = listed
         .versions
         .get("gpui")
@@ -38,7 +38,6 @@ fn main() {
     let shipped = format!(
         "/// What this build is and ships, for About Aspen and the attributions page.\n\
          pub static SHIPPED: aspen_gpui::about::Shipped = aspen_gpui::about::Shipped {{\n\
-         \x20   version: env!(\"CARGO_PKG_VERSION\"),\n\
          \x20   commit: {commit:?},\n\
          \x20   modified: {modified},\n\
          \x20   source: {source:?},\n\

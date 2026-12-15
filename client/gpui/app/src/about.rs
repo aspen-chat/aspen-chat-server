@@ -17,11 +17,12 @@ use gpui_kit::*;
 /// The Mozilla Public License 2.0, which Aspen is under.
 const LICENSE_URL: &str = "https://www.mozilla.org/en-US/MPL/2.0/";
 
-/// What a binary says of itself: its version, the commit it was built from, and what it ships,
-/// written by its build script (`aspen_attributions`) and handed to the app as it starts
-/// ([`install`]).
+/// The client's version, from `client/package.json` (`build.rs`).
+pub const VERSION: &str = env!("ASPEN_CLIENT_VERSION");
+
+/// What a binary says of itself: the commit it was built from and what it ships, written by its
+/// build script (`aspen_attributions`) and handed to the app as it starts ([`install`]).
 pub struct Shipped {
-    pub version: &'static str,
     /// Twelve characters of the commit; `None` when the build was given none.
     pub commit: Option<&'static str>,
     /// Whether the checkout had changes of its own.
@@ -53,25 +54,10 @@ pub fn shipped(cx: &App) -> Option<&'static Shipped> {
 /// The app's version as the Aspen app row shows it: with the commit and whether it had changes,
 /// when the build knows them.
 fn app_version(shipped: Option<&Shipped>) -> String {
-    match shipped {
-        None => env!("CARGO_PKG_VERSION").to_owned(),
-        Some(Shipped {
-            version,
-            commit: None,
-            ..
-        }) => (*version).to_owned(),
-        Some(Shipped {
-            version,
-            commit: Some(commit),
-            modified: false,
-            ..
-        }) => tr::about::app_version(*version, *commit),
-        Some(Shipped {
-            version,
-            commit: Some(commit),
-            modified: true,
-            ..
-        }) => tr::about::app_version_modified(*version, *commit),
+    match shipped.and_then(|shipped| Some((shipped.commit?, shipped.modified))) {
+        None => VERSION.to_owned(),
+        Some((commit, false)) => tr::about::app_version(VERSION, commit),
+        Some((commit, true)) => tr::about::app_version_modified(VERSION, commit),
     }
 }
 
@@ -286,7 +272,6 @@ mod tests {
 
     fn shipped(commit: Option<&'static str>, modified: bool) -> Shipped {
         Shipped {
-            version: "1.2.3",
             commit,
             modified,
             source: "https://example.com/aspen",
@@ -298,14 +283,15 @@ mod tests {
     #[::core::prelude::v1::test]
     fn the_version_names_the_commit_and_its_changes() {
         aspen_client_core::i18n::show(aspen_client_core::i18n::resolve("en", &[]));
-        assert_eq!(app_version(Some(&shipped(None, false))), "1.2.3");
+        assert_eq!(app_version(None), VERSION);
+        assert_eq!(app_version(Some(&shipped(None, false))), VERSION);
         assert_eq!(
             app_version(Some(&shipped(Some("0123456789ab"), false))),
-            "1.2.3, built from 0123456789ab"
+            format!("{VERSION}, built from 0123456789ab")
         );
         assert_eq!(
             app_version(Some(&shipped(Some("0123456789ab"), true))),
-            "1.2.3, built from 0123456789ab with changes"
+            format!("{VERSION}, built from 0123456789ab with changes")
         );
     }
 }

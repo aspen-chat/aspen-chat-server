@@ -726,9 +726,12 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
   deployment, the versions of the app (with the commit and whether its checkout had changes), of
   GPUI in the desktop app's row, of the server and the protocol each speaks, the links to the
   attributions and the deployment's policies, and the reader's rights under the licence with the
-  source of the build. What a build says of itself is `about::Shipped`, which the desktop app's
-  build script writes and `main.rs` installs as the app starts; a build that installs none shows the
-  app's version alone and lists no packages.
+  source of the build. The version is the client's (`about::VERSION`), which `app`'s build script
+  reads from `client/package.json`, so the one command that sets every package's version
+  ([desktop updates](desktop-updates.md)) sets this client's too; the GPUI crates' own versions in
+  their manifests are not it. What else a build says of itself is `about::Shipped`, which the
+  desktop app's build script writes and `main.rs` installs as the app starts; a build that installs
+  none shows the version alone and lists no packages.
 - **Pages in place of the screen** (`app::pages`): the Open Source Attributions and the deployment's
   Privacy Policy and Terms of Use, signed in or out, as `/attributions`, `/privacy`, and `/terms`
   are in the TypeScript client. Opening one closes the dialogs over the screen; the screen stays

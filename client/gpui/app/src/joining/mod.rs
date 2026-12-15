@@ -357,9 +357,10 @@ pub fn empty_home(
 ) -> AnyElement {
     let tokens = cx.tokens();
     let (sync, navigate) = (sync.clone(), navigate.clone());
-    v_flex()
-        .id("no-communities")
-        .flex_1()
+    // Centred while it fits, and scrolled where a large zoom or a short window leaves it taller
+    // than the pane.
+    let content = v_flex()
+        .min_h(relative(1.))
         .items_center()
         .justify_center()
         .gap_2()
@@ -398,6 +399,14 @@ pub fn empty_home(
                 .text_color(tokens.ink_faint)
                 .child(tr::or_join()),
         )
-        .child(div().w_full().max_w(px(384.)).child(join.clone()))
+        .child(div().w_full().max_w(px(384.)).child(join.clone()));
+    div()
+        .id("no-communities")
+        .role(Role::ScrollView)
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(content)
+        .test_support()
         .into_any_element()
 }

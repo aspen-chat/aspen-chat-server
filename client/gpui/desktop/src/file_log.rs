@@ -234,7 +234,7 @@ pub fn start(directory: Option<PathBuf>) {
     }
     log::info!(
         "Aspen {} started: {} {} {}, GPUI {}",
-        env!("CARGO_PKG_VERSION"),
+        aspen_gpui::about::VERSION,
         std::env::consts::OS,
         os_release(),
         std::env::consts::ARCH,
