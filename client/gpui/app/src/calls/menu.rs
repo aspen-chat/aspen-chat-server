@@ -1,17 +1,26 @@
-//! Someone else's menu in a call (`ParticipantMenu.tsx`): how loud they are to this user alone,
-//! 0 to [`MAX_USER_VOLUME`] in steps of five percent, and muting them for this user, which
-//! keeps their volume; or, while they are blocked, that they are silenced. Both are this
-//! install's preferences, which the TypeScript client reads too, and the call applies them at
-//! once ([`Calls::preferences_changed`]).
+//! Someone's menu in a call (`ParticipantMenu.tsx`), titled Actions for them, opening on a right
+//! click on their row. For someone else: how loud they are to this user alone, 0 to
+//! [`MAX_USER_VOLUME`] in steps of five percent, and while they share a screen how loud its
+//! sound is, apart from their voice; muting either for this user alone, which keeps its volume;
+//! or, while they are blocked, that they are silenced. Those are this install's preferences,
+//! which the TypeScript client reads too, and the call applies them at once
+//! ([`Calls::preferences_changed`]). With Manage calls in the call's community, Server mute or
+//! unmute, which the community keeps past the call, and Remove from call. Everyone's menu, the
+//! user's own too, offers their profile.
 
 use super::live::Calls;
+use crate::failure::say_failure;
 use crate::icons::Icon;
+use crate::profile_card::{self, Place};
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::preferences::{MAX_USER_VOLUME, user_muted, user_volume};
+use aspen_client_core::preferences::{
+    DevicePreference, MAX_USER_VOLUME, stream_muted, stream_volume, user_muted, user_volume,
+};
 use aspen_client_core::sync::Sync;
-use aspen_wire::UserId;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use aspen_wire::permissions::Permissions;
+use aspen_wire::{ChannelId, UserId};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -20,88 +29,268 @@ use gpui_kit::*;
 /// The slider's step, in percent.
 const STEP: f32 = 5.;
 
-/// `row` with `user`'s call menu opening on a right click.
+/// Who a menu is for, as their row shows them.
+#[derive(Clone)]
+pub struct Participant {
+    pub user: UserId,
+    pub name: String,
+    pub channel: ChannelId,
+    pub place: Place,
+    pub me: bool,
+    pub blocked: bool,
+    pub sharing: bool,
+    /// Muted, as their participant record says: what Server mute offers to undo until the
+    /// community's own record of their mute is read.
+    pub muted: bool,
+}
+
+/// `row` with `participant`'s call menu opening on a right click.
 pub fn with_participant_menu(
     row: impl IntoElement,
     sync: &Sync,
     calls: &Entity<Calls>,
-    user: UserId,
-    name: String,
-    blocked: bool,
+    participant: Participant,
 ) -> AnyElement {
     let (sync, calls) = (sync.clone(), calls.clone());
     div()
-        .id(ElementId::Name(format!("voice-menu-{}", user.0).into()))
+        .id(ElementId::Name(
+            format!("voice-menu-{}", participant.user.0).into(),
+        ))
         .child(row)
-        .context_menu(move |popup, _, cx| {
-            let muted = sync.preferences().device(&user_muted(user));
-            let gain = sync.preferences().device(&user_volume(user));
-            let percent = (gain * 100.).round() as f32;
-            let slider = cx.new(|_| {
-                SliderState::new()
-                    .min(0.)
-                    .max((MAX_USER_VOLUME * 100.) as f32)
-                    .step(STEP)
-                    .default_value(percent)
-            });
-            let (setting, told) = (sync.clone(), calls.clone());
-            cx.subscribe(&slider, move |_, _, event: &SliderEvent, cx| {
-                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-                let gain = f64::from(value.start()) / 100.;
-                setting.set_device_preference(&user_volume(user), &gain);
-                told.update(cx, |calls, cx| calls.preferences_changed(cx));
+        .context_menu(move |popup, window, cx| menu(popup, &sync, &calls, &participant, window, cx))
+        .into_any_element()
+}
+
+fn menu(
+    popup: PopupMenu,
+    sync: &Sync,
+    calls: &Entity<Calls>,
+    participant: &Participant,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let Participant {
+        user,
+        ref name,
+        channel,
+        place,
+        me,
+        blocked,
+        sharing,
+        muted,
+    } = *participant;
+    let profile = sync.clone();
+    let popup = popup
+        .accessibility_label(tr::voice::participant_actions(name))
+        .when(!me, |popup| {
+            let voice = slider(sync, calls, user_volume(user), cx);
+            let stream =
+                (sharing && !blocked).then(|| slider(sync, calls, stream_volume(user), cx));
+            let voice_muted = sync.preferences().device(&user_muted(user));
+            let stream_muted_here = sync.preferences().device(&stream_muted(user));
+            popup.item(PopupMenuItem::element(move |_, cx| {
+                volumes(
+                    &voice,
+                    stream.as_ref(),
+                    voice_muted || blocked,
+                    stream_muted_here,
+                    blocked,
+                    sharing,
+                    cx,
+                )
+            }))
+        })
+        .item(
+            PopupMenuItem::new(tr::user_menu::profile())
+                .icon(Icon::User)
+                .on_click(move |_, window, cx| {
+                    profile_card::open(&profile, user, place, window, cx)
+                }),
+        );
+    if me {
+        return popup;
+    }
+    let popup = popup
+        .when(!blocked, |popup| {
+            popup.item(toggle(
+                sync,
+                calls,
+                user_muted(user),
+                tr::voice::unmute_for_me(),
+                tr::voice::mute_for_me(),
+                (Icon::SpeakerHigh, Icon::SpeakerSlash),
+            ))
+        })
+        .when(!blocked && sharing, |popup| {
+            popup.item(toggle(
+                sync,
+                calls,
+                stream_muted(user),
+                tr::voice::unmute_stream_for_me(),
+                tr::voice::mute_stream_for_me(),
+                (Icon::Monitor, Icon::Monitor),
+            ))
+        });
+    let store = sync.store();
+    let community = place.community;
+    let moderates = community.is_some()
+        && store
+            .channel_access(channel)
+            .contains(Permissions::MANAGE_CALLS);
+    let Some(community) = community.filter(|_| moderates) else {
+        return popup;
+    };
+    let known = store.voice_muted(community, user);
+    drop(store);
+    if known.is_none() {
+        let reading = sync.clone();
+        window
+            .spawn(cx, async move |_| {
+                if let Err(error) = reading.load_voice_mute(community, user).await {
+                    log::warn!("reading whether {user:?} is muted in calls failed: {error}");
+                }
             })
             .detach();
-            let toggling = (sync.clone(), calls.clone());
-            popup
-                .accessibility_label(tr::voice::participant_actions(&name))
-                .item(PopupMenuItem::element(move |_, cx| {
-                    volume_item(&slider, muted || blocked, blocked, cx)
-                }))
-                .when(!blocked, |popup| {
-                    popup.item(
-                        PopupMenuItem::new(if muted {
-                            tr::voice::unmute_for_me()
-                        } else {
-                            tr::voice::mute_for_me()
+    }
+    let server_muted = known.unwrap_or(muted);
+    let (muting, removing) = (sync.clone(), sync.clone());
+    popup
+        .separator()
+        .item(
+            PopupMenuItem::new(if server_muted {
+                tr::voice::server_unmute()
+            } else {
+                tr::voice::server_mute()
+            })
+            .icon(Icon::MicrophoneSlash)
+            .on_click(move |_, window, cx| {
+                let sync = muting.clone();
+                window
+                    .spawn(cx, async move |cx| {
+                        let done = sync
+                            .mute_voice_participant(channel, user, !server_muted)
+                            .await;
+                        if let Err(error) = done {
+                            cx.update(|window, cx| say_failure(&sync, &error, window, cx))
+                                .ok();
+                        }
+                    })
+                    .detach();
+            }),
+        )
+        .item(
+            PopupMenuItem::new(tr::voice::remove_from_call())
+                .icon(Icon::PhoneDisconnect)
+                .on_click(move |_, window, cx| {
+                    let sync = removing.clone();
+                    window
+                        .spawn(cx, async move |cx| {
+                            if let Err(error) = sync.kick_voice_participant(channel, user).await {
+                                cx.update(|window, cx| say_failure(&sync, &error, window, cx))
+                                    .ok();
+                            }
                         })
-                        .icon(if muted {
-                            Icon::SpeakerHigh
-                        } else {
-                            Icon::SpeakerSlash
-                        })
-                        .on_click(move |_, _, cx| {
-                            let (sync, calls) = &toggling;
-                            sync.set_device_preference(&user_muted(user), &!muted);
-                            calls.update(cx, |calls, cx| calls.preferences_changed(cx));
-                        }),
-                    )
-                })
+                        .detach();
+                }),
+        )
+}
+
+/// A slider of the volume kept as `preference`, in percent, which sets it as it moves.
+fn slider(
+    sync: &Sync,
+    calls: &Entity<Calls>,
+    preference: DevicePreference<f64>,
+    cx: &mut Context<PopupMenu>,
+) -> Entity<SliderState> {
+    let percent = (sync.preferences().device(&preference) * 100.).round() as f32;
+    let slider = cx.new(|_| {
+        SliderState::new()
+            .min(0.)
+            .max((MAX_USER_VOLUME * 100.) as f32)
+            .step(STEP)
+            .default_value(percent)
+    });
+    let (setting, told) = (sync.clone(), calls.clone());
+    cx.subscribe(&slider, move |_, _, event: &SliderEvent, cx| {
+        let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+        let gain = f64::from(value.start()) / 100.;
+        setting.set_device_preference(&preference, &gain);
+        told.update(cx, |calls, cx| calls.preferences_changed(cx));
+    })
+    .detach();
+    slider
+}
+
+/// An item that flips the mute kept as `preference`: `unmute` while it is set, else `mute`.
+fn toggle(
+    sync: &Sync,
+    calls: &Entity<Calls>,
+    preference: DevicePreference<bool>,
+    unmute: String,
+    mute: String,
+    (unmute_icon, mute_icon): (Icon, Icon),
+) -> PopupMenuItem {
+    let muted = sync.preferences().device(&preference);
+    let (sync, calls) = (sync.clone(), calls.clone());
+    PopupMenuItem::new(if muted { unmute } else { mute })
+        .icon(if muted { unmute_icon } else { mute_icon })
+        .on_click(move |_, _, cx| {
+            sync.set_device_preference(&preference, &!muted);
+            calls.update(cx, |calls, cx| calls.preferences_changed(cx));
+        })
+}
+
+/// The voice's volume, labelled Voice volume while a screen's sound has its own beside it, and
+/// the screen's; or that someone blocked is silenced.
+fn volumes(
+    voice: &Entity<SliderState>,
+    stream: Option<&Entity<SliderState>>,
+    voice_disabled: bool,
+    stream_disabled: bool,
+    blocked: bool,
+    sharing: bool,
+    cx: &App,
+) -> AnyElement {
+    let tokens = cx.tokens();
+    let voice_label = if sharing {
+        tr::voice::voice_volume()
+    } else {
+        tr::voice::volume()
+    };
+    v_flex()
+        .w(px(220.))
+        .gap_2()
+        .py_1()
+        .child(volume(voice, voice_label, voice_disabled, cx))
+        .when_some(stream, |item, stream| {
+            item.child(volume(
+                stream,
+                tr::voice::stream_volume(),
+                stream_disabled,
+                cx,
+            ))
+        })
+        .when(blocked, |item| {
+            item.child(
+                div()
+                    .text_xs()
+                    .text_color(tokens.ink_muted)
+                    .child(tr::blocking::blocked_in_call()),
+            )
         })
         .into_any_element()
 }
 
-fn volume_item(
-    slider: &Entity<SliderState>,
-    disabled: bool,
-    blocked: bool,
-    cx: &App,
-) -> AnyElement {
+fn volume(slider: &Entity<SliderState>, label: String, disabled: bool, cx: &App) -> AnyElement {
     let tokens = cx.tokens();
     let percent = slider.read(cx).value().start().round();
     v_flex()
-        .w(px(220.))
         .gap_1()
-        .py_1()
         .child(
             h_flex()
                 .justify_between()
                 .text_sm()
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(tr::voice::volume()),
-                )
+                .child(div().font_weight(FontWeight::MEDIUM).child(label.clone()))
                 .child(
                     div()
                         .text_color(tokens.ink_muted)
@@ -111,15 +300,7 @@ fn volume_item(
         .child(
             Slider::new(slider)
                 .disabled(disabled)
-                .accessibility_label(tr::voice::volume()),
+                .accessibility_label(label),
         )
-        .when(blocked, |item| {
-            item.child(
-                div()
-                    .text_xs()
-                    .text_color(tokens.ink_muted)
-                    .child(tr::blocking::blocked_in_call()),
-            )
-        })
         .into_any_element()
 }

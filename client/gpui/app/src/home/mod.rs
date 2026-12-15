@@ -418,6 +418,25 @@ impl Home {
         }
     }
 
+    /// Opens voice channel `channel` and joins its call, muted first if `muted`, as its menu's
+    /// Join the call and Join muted do.
+    #[cfg(calls)]
+    pub(crate) fn join_call(
+        &mut self,
+        channel: ChannelId,
+        muted: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open(Some(channel), window, cx);
+        self.calls.update(cx, |calls, cx| {
+            calls.join(channel, cx);
+            if muted {
+                calls.set_muted(true);
+            }
+        });
+    }
+
     /// Shows the caller's DM `dm` among their DMs, as a profile card's Message does.
     pub(crate) fn show_dm(&mut self, dm: ChannelId, window: &mut Window, cx: &mut Context<Self>) {
         self.dms = true;

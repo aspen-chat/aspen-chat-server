@@ -17,6 +17,7 @@ pub mod engine;
 pub mod live;
 #[cfg(calls)]
 mod menu;
+pub mod muted_list;
 pub mod participants;
 pub mod screen;
 #[cfg(calls)]
@@ -31,4 +32,57 @@ pub fn may_join(sync: &aspen_client_core::sync::Sync, channel: aspen_wire::Chann
     sync.store()
         .channel_access(channel)
         .contains(aspen_wire::permissions::Permissions::JOIN_VOICE)
+}
+
+/// A voice channel's own items at the head of its menu (`ChannelMenu.tsx`): Leave while the user
+/// is in its call or joining it, or else, where they may join, Join the call and Join muted,
+/// each of which opens the channel as pressing it does.
+#[cfg(calls)]
+pub fn voice_channel_items(
+    popup: gpui_kit::component::menu::PopupMenu,
+    sync: &aspen_client_core::sync::Sync,
+    calls: &gpui_kit::Entity<live::Calls>,
+    home: &gpui_kit::WeakEntity<crate::home::Home>,
+    channel: aspen_wire::ChannelId,
+    cx: &gpui_kit::App,
+) -> gpui_kit::component::menu::PopupMenu {
+    use crate::icons::Icon;
+    use aspen_client_core::i18n::tr;
+    use gpui_kit::component::menu::PopupMenuItem;
+    use voice_client::state::CallStatus;
+    let held = calls.read(cx);
+    let in_call = held.channel() == Some(channel)
+        && match held.state().status {
+            CallStatus::Joining | CallStatus::Connected | CallStatus::Rejoining => true,
+            CallStatus::Idle | CallStatus::Failed => false,
+        };
+    if in_call {
+        let calls = calls.clone();
+        return popup.item(
+            PopupMenuItem::new(tr::voice::leave())
+                .icon(Icon::PhoneDisconnect)
+                .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.leave(cx))),
+        );
+    }
+    if !may_join(sync, channel) {
+        return popup;
+    }
+    let join = |muted: bool| {
+        let home = home.clone();
+        move |_: &gpui_kit::ClickEvent, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+            home.update(cx, |home, cx| home.join_call(channel, muted, window, cx))
+                .ok();
+        }
+    };
+    popup
+        .item(
+            PopupMenuItem::new(tr::voice::join_call())
+                .icon(Icon::Phone)
+                .on_click(join(false)),
+        )
+        .item(
+            PopupMenuItem::new(tr::context_menu::join_muted())
+                .icon(Icon::MicrophoneSlash)
+                .on_click(join(true)),
+        )
 }

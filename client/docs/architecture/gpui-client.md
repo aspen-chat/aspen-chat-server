@@ -765,12 +765,21 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   window one wake however many arrive before it takes them, and the window makes each newest frame
   an image, letting the one it replaces go from the sprite atlas.
 
-  Pressing a voice channel opens it and joins its call, where Join voice lets the user. A right
-  click on another participant opens their volume (0 to 200%) and Mute for me, kept in the account's
-  preferences under the TypeScript client's keys (`voice.volume.{user}`, `voice.muted.{user}`, held
-  together by `spec/preference_vectors.json`); the gain the engine is given for each is that volume
-  times `audio.outputVolume`, or nothing for someone silenced (blocked here or on another deployment
-  the user uses), and the sound of their share likewise its own volume and mute
+  Pressing a voice channel opens it and joins its call, where Join voice lets the user; its menu
+  (`calls::voice_channel_items`, ahead of the channel menu's own items) offers Join the call and
+  Join muted, or Leave while its call is the one joined. A right click on a participant
+  (`calls::menu`) opens their profile; for someone else, their volume and Mute for me; and for a
+  reader with Manage calls in the community, Server mute (or Unmute, as the store's `voiceMute`
+  records say, read once if it holds none) and Remove from call, as the TypeScript client's
+  `ParticipantMenu` does. Community settings' Members list who is muted in calls to such a reader
+  (`calls::muted_list`), by the server's pages, each with Unmute. `--example call_moderation` drives
+  these against a deployment, with a member in the call whom the app's user blocks, server mutes,
+  unmutes from the list, and removes, and an owner who mutes and removes the app's user. The volume
+  (0 to 200%) and Mute for me are kept in the account's preferences under the TypeScript client's
+  keys (`voice.volume.{user}`, `voice.muted.{user}`, held together by
+  `spec/preference_vectors.json`); the gain the engine is given for each is that volume times
+  `audio.outputVolume`, or nothing for someone silenced (blocked here or on another deployment the
+  user uses), and the sound of their share likewise its own volume and mute
   (`voice.streamVolume.{user}`, `voice.streamMuted.{user}`), told again whenever a preference or a
   block changes. Drivers give the app a tone for a microphone through the `CallAudio` global, and
   the pattern for a camera and a screen through `CallCamera` and `CallScreen`.

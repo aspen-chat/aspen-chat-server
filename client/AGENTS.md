@@ -488,6 +488,9 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   drives the app's calls the same way, with the second account in the call from an engine of its
   own: who is in the call from the sidebar, joining by pressing the channel, the call bar, mute and
   deafen, a person's volume and Mute for me, and leaving, checking what each side plays and sees.
+  `--example call_moderation -- <origin> <directory>` drives blocking someone in a call, server
+  muting and removing them from the participant menu, the Muted in calls list, being muted and
+  removed by the owner, and joining and leaving from a voice channel's menu.
 
 ## Verification before handing work back
 

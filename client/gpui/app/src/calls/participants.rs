@@ -2,8 +2,8 @@
 //! each person's small picture, ringed in green while they speak, their name, and marks for on
 //! hold, muted, deafened, sharing a screen, and muted for this user. Past
 //! [`VOICE_LIST_LIMIT`], those who spoke most recently, and how many more there are. A press
-//! shows the person's card; where this build has calls, a right click on someone else opens how
-//! loud they are to this user.
+//! shows the person's card; where this build has calls, a right click opens their call menu
+//! (`menu`).
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::icons::Icon;
@@ -223,8 +223,19 @@ fn row(
             }
         });
     #[cfg(calls)]
-    if !me {
-        return super::menu::with_participant_menu(row, sync, calls, user, name, blocked);
+    {
+        let participant = super::menu::Participant {
+            user,
+            name,
+            channel: participant.channel,
+            place,
+            me,
+            blocked,
+            sharing: participant.sharing_screen,
+            muted: participant.muted,
+        };
+        super::menu::with_participant_menu(row, sync, calls, participant)
     }
+    #[cfg(not(calls))]
     row.into_any_element()
 }

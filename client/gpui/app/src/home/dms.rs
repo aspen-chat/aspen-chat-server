@@ -440,7 +440,7 @@ impl Home {
         dm: &ListedDm,
         cx: &Context<Self>,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
-        let channel_items = self.channel_menu(dm.id, &dm.title, ChannelType::Dm);
+        let channel_items = self.channel_menu(dm.id, &dm.title, ChannelType::Dm, cx);
         let sync = self.sync.clone();
         let (id, other, group, title) = (dm.id, dm.other, dm.group, dm.title.clone());
         let home = cx.entity().downgrade();
