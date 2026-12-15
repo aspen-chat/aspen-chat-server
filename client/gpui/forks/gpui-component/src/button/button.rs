@@ -209,6 +209,8 @@ pub struct Button {
     label: Option<SharedString>,
     /// The announced name, when the visible content is not it.
     accessibility_label: Option<SharedString>,
+    /// Aspen fork: what is announced after the name.
+    accessibility_description: Option<SharedString>,
     children: Vec<AnyElement>,
     disabled: bool,
     pub(crate) selected: bool,
@@ -267,6 +269,7 @@ impl Button {
             icon: None,
             label: None,
             accessibility_label: None,
+            accessibility_description: None,
             children: Vec::new(),
             disabled: false,
             selected: false,
@@ -415,6 +418,13 @@ impl Button {
     /// name without adding anything to the screen.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// Aspen fork: set what a screen reader announces after the name, which
+    /// otherwise is a named button's tooltip.
+    pub fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.accessibility_description = Some(description.into());
         self
     }
 
@@ -686,6 +696,23 @@ impl RenderOnce for Button {
         let hover_group_held = self.hover_group_held;
         let (border_corners, border_edges) =
             super::logical_corners_edges(self.border_corners, self.border_edges, cx);
+        // Aspen fork: an icon-only button's name and its tooltip are one text,
+        // so the pointer and the screen reader are told the same: a name given
+        // alone is shown as the tooltip too, and a tooltip given alone names it
+        // (below).
+        let mut tooltip = self.tooltip;
+        if self.icon.is_some() && self.label.is_none() && self.children.is_empty() {
+            match (&self.accessibility_label, &tooltip) {
+                (Some(name), None) if self.tooltip_builder.is_none() => {
+                    tooltip = Some((name.clone(), None));
+                }
+                (Some(name), Some((shown, _))) => debug_assert_eq!(
+                    name, shown,
+                    "an icon-only button's tooltip is its name; a hint is its accessibility_description"
+                ),
+                _ => {}
+            }
+        }
         let mut base = self.base;
         let children = self.children;
         let instance_style = base.style().clone();
@@ -831,15 +858,21 @@ impl RenderOnce for Button {
         // has neither, so its tooltip becomes the name, as it does for Toggle
         // and as an HTML `title` is the last-resort name; a named button keeps
         // the tooltip as its description.
-        let tooltip = self.tooltip.as_ref().map(|(tooltip, _)| tooltip.clone());
+        let shown = tooltip.as_ref().map(|(tooltip, _)| tooltip.clone());
         let (accessibility_label, description) = match self
             .accessibility_label
             .clone()
             .or_else(|| self.label.clone())
         {
-            Some(label) => (Some(label), tooltip),
-            None => (tooltip, None),
+            Some(label) => (Some(label), shown),
+            None => (shown, None),
         };
+        // Aspen fork: a tooltip that says the name again is not said twice.
+        let description = self
+            .accessibility_description
+            .clone()
+            .or(description)
+            .filter(|description| Some(description) != accessibility_label.as_ref());
         // A loading button with no icon shows the spinner where an icon would sit.
         let icon = self.icon.or_else(|| {
             self.loading.then(|| {
@@ -984,7 +1017,7 @@ impl RenderOnce for Button {
                     tooltip_show_delay,
                     move |window, cx| builder(window, cx),
                 )
-            } else if let Some((tooltip, action)) = self.tooltip {
+            } else if let Some((tooltip, action)) = tooltip {
                 this.managed_tooltip_with(
                     tooltip_placement,
                     tooltip_show_delay,
@@ -1523,7 +1556,9 @@ mod tests {
 
     /// An icon-only button has no visible text, so its tooltip is the
     /// accessible name, not a description repeated after it. A button that
-    /// already has a name keeps the tooltip as its description.
+    /// already has a name keeps the tooltip as its description. Aspen fork: a
+    /// hint is said after the name only when given as one, and a tooltip that
+    /// repeats the name is not said twice.
     #[cfg(feature = "test-support")]
     #[gpui::test]
     fn an_icon_only_button_is_named_by_its_tooltip(cx: &mut gpui::TestAppContext) {
@@ -1549,7 +1584,13 @@ mod tests {
                         Button::new("named")
                             .icon(IconName::Plus)
                             .accessibility_label("Create")
-                            .tooltip("Adds an item"),
+                            .accessibility_description("Adds an item"),
+                    )
+                    .child(
+                        Button::new("said-once")
+                            .icon(IconName::Plus)
+                            .accessibility_label("Create")
+                            .tooltip("Create"),
                     )
             }
         }
@@ -1574,7 +1615,35 @@ mod tests {
             let named = find("named");
             assert_eq!(named.label(), Some("Create"));
             assert_eq!(named.description(), Some("Adds an item"));
+
+            let said_once = find("said-once");
+            assert_eq!(said_once.label(), Some("Create"));
+            assert_eq!(said_once.description(), None);
         });
+    }
+
+    /// Aspen fork: an icon-only button whose tooltip says something other than
+    /// its name tells a pointer one thing and a screen reader another.
+    #[cfg(all(feature = "test-support", debug_assertions))]
+    #[gpui::test]
+    #[should_panic(expected = "an icon-only button's tooltip is its name")]
+    fn an_icon_only_buttons_tooltip_is_its_name(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, Render};
+
+        struct Disagreeing;
+
+        impl Render for Disagreeing {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                Button::new("disagreeing")
+                    .icon(IconName::Plus)
+                    .accessibility_label("Create")
+                    .tooltip("Adds an item")
+            }
+        }
+
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| Disagreeing);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
     #[gpui::test]

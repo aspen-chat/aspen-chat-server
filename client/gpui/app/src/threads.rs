@@ -338,8 +338,8 @@ impl ThreadPanel {
                     })
                     .selected(following)
                     .loading(self.following.is_some())
-                    .accessibility_label(label.clone())
-                    .tooltip(format!("{label}. {}", tr::threads::follow_hint()))
+                    .tooltip(label)
+                    .accessibility_description(tr::threads::follow_hint())
                     .on_click(cx.listener(move |panel, _, window, cx| {
                         panel.set_following(thread, !following, window, cx)
                     }))

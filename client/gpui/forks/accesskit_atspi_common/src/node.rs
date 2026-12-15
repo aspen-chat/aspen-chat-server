@@ -431,6 +431,15 @@ impl NodeWrapper<'_> {
         if let Some(xml_role) = landmark_xml_role(self.0.role()) {
             attributes.insert("xml-roles", xml_role.to_string());
         }
+        // Aspen fork: a live region and what lies in it say so, as browsers say `aria-live`
+        // (`live` on the region, `container-live` on it and within it), which Orca reads to
+        // tell a region's additions from the rest of the page's.
+        if let Some(politeness) = live_name(self.0.live()) {
+            attributes.insert("container-live", politeness.to_string());
+            if let Some(own) = self.0.data().live().and_then(live_name) {
+                attributes.insert("live", own.to_string());
+            }
+        }
 
         attributes
     }
@@ -653,6 +662,15 @@ impl NodeWrapper<'_> {
                 adapter.emit_object_event(self.id(), ObjectEvent::ChildRemoved(child));
             }
         }
+    }
+}
+
+/// Aspen fork: how a live region speaks, as ARIA names it; `None` for one that is not live.
+fn live_name(live: Live) -> Option<&'static str> {
+    match live {
+        Live::Off => None,
+        Live::Polite => Some("polite"),
+        Live::Assertive => Some("assertive"),
     }
 }
 
@@ -2025,5 +2043,20 @@ mod aspen_tests {
         assert_eq!(kind(Role::Region).as_deref(), Some("region"));
         assert_eq!(kind(Role::ContentInfo).as_deref(), Some("contentinfo"));
         assert_eq!(kind(Role::Button), None);
+    }
+
+    #[test]
+    fn a_live_region_says_so() {
+        let mut region = NodeData::new(Role::Group);
+        region.set_live(Live::Polite);
+        let attributes = read(region, |node| node.attributes());
+        assert_eq!(attributes.get("live").map(String::as_str), Some("polite"));
+        assert_eq!(
+            attributes.get("container-live").map(String::as_str),
+            Some("polite")
+        );
+        let attributes = read(NodeData::new(Role::Group), |node| node.attributes());
+        assert_eq!(attributes.get("live"), None);
+        assert_eq!(attributes.get("container-live"), None);
     }
 }

@@ -54,6 +54,10 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     gpui-kit's menu triggers, selects, and tabs. And a div given the label role is named by its
     `aria_label`, set as its value: AccessKit's adapters name a label by its value alone, so 0.3.0
     reads every such div as empty.
+  - An element with click listeners answers the Click action by calling them, as Enter from the
+    keyboard does (`press_click_listeners_from_a11y`). 0.3.0 presses the pointer at the element's
+    centre, which lands on nothing, or on something else, when the element is scrolled out of its
+    view or covered, so a screen reader cannot press a check box below the fold of a dialog.
   - `Window::attach_a11y_adapter` (with `test-support`) hands a headless window's accessibility tree
     to an adapter, as a platform window hands its own, so the client's `a11y` driver reads it back
     through AT-SPI.
@@ -305,6 +309,10 @@ cargo test
   - A disabled control that cannot be read-only (a button, a link, a menu item) is neither enabled
     nor sensitive, as Chromium says it. 0.19.1 calls it both, so a screen reader reads a disabled
     button as one it can press.
+  - A node inside a live region says so, as a browser says an ARIA live region to AT-SPI: its
+    `container-live` attribute names the politeness, and the region itself also says `live`. 0.19.1
+    announces a live region's changes but says nothing of it otherwise, so a reader browsing the
+    tree cannot tell the announcer from any other group.
 
   Its manifest has a `[workspace]` table, marked.
 
@@ -332,12 +340,22 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
 - **Imported in:** the commit "GPUI client: import gpui-component 1.0.0 to fork": the published
   manifest, build script, sources, tests, locales, README, and licence, without cargo's
   `Cargo.toml.orig` and `.cargo_vcs_info.json` or its `Cargo.lock`.
-- **What differs:** the Close buttons it draws on dialogs, sheets, alerts, and notifications are
-  named by `set_close_label`, which the client calls with its own word in the language it shows
-  (`language.rs`); 1.0.0 names them "Close" in every language. Its manifest has a `[workspace]`
-  table, marked.
+- **What differs:**
+  - The Close buttons it draws on dialogs, sheets, alerts, and notifications are named by
+    `set_close_label`, which the client calls with its own word in the language it shows
+    (`language.rs`); 1.0.0 names them "Close" in every language.
+  - An icon-only `Button`'s name and its tooltip are one text: a name given alone
+    (`accessibility_label`) is shown as its tooltip too, and a tooltip differing from the name fails
+    a debug assertion; a hint goes in `accessibility_description`, which is new. A tooltip that
+    repeats the name is not said again as the description. 1.0.0 shows no tooltip for a button named
+    alone and says a differing tooltip after the name, so a pointer and a screen reader can be told
+    different things.
+
+  Its manifest has a `[workspace]` table, marked.
+
 - **Upstream's own fix:** none yet. Drop this fork when a release of gpui-kit names its Close
-  buttons in the app's language, and call what it offers from `language.rs`.
+  buttons in the app's language, and call what it offers from `language.rs`, and keeps an icon-only
+  button's name and tooltip one text.
 
 ### Running its tests
 
@@ -349,6 +367,7 @@ not compile here. Run them with the fork's changed sources laid over a checkout 
 cp client/gpui/forks/gpui-component/src/{lib.rs,alert.rs,sheet.rs,notification.rs} \
   <gpui-kit>/crates/component/src/
 cp client/gpui/forks/gpui-component/src/dialog/dialog.rs <gpui-kit>/crates/component/src/dialog/
+cp client/gpui/forks/gpui-component/src/button/button.rs <gpui-kit>/crates/component/src/button/
 (cd <gpui-kit> && cargo +1.100.0 test -p gpui-component --features test-support --lib -- \
-  dialog:: alert:: sheet:: notification::)
+  button:: dialog:: alert:: sheet:: notification::)
 ```
