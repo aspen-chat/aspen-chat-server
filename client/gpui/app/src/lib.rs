@@ -36,6 +36,7 @@ pub mod plugin_channel;
 mod polls;
 mod presence;
 mod profile_card;
+mod qr;
 mod reactions;
 mod replies;
 mod root;

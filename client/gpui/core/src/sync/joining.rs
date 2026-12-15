@@ -3,11 +3,12 @@
 //! community's invites, a page at a time, as their managers make, change, and revoke them.
 
 use super::{LIST_PAGE, Sync};
+use crate::invite_links::{InviteLinks, share_base};
 use crate::net::Error;
 use crate::store::PagedList;
 use aspen_client_api::operations::{
-    self as ops, GetInviteQuery, GetRegistrationInviteHeaders, GetRegistrationInviteQuery,
-    ListCommunityInvitesQuery,
+    self as ops, AuthMethodsHeaders, GetInviteQuery, GetRegistrationInviteHeaders,
+    GetRegistrationInviteQuery, ListCommunityInvitesQuery,
 };
 use aspen_client_api::{Included, InviteCreateRequest, InviteInclude};
 use aspen_wire::CommunityId;
@@ -205,6 +206,22 @@ impl Sync {
             .await?;
         self.write(|store| store.upsert_invite(invite.clone()));
         Ok(invite)
+    }
+
+    /// What a community's invites are shared by: the deployment's web client, as its profile
+    /// names it (`page`, the web client serving the page in a browser, where the profile cannot
+    /// be read), and its name among deployments, which a link names with `?at=` (none where it
+    /// takes no part in federation, or cannot say).
+    pub async fn invite_links(&self, page: Option<String>) -> InviteLinks {
+        let client = &self.0.client;
+        let (profile, methods) = futures::join!(
+            client.deployment_profile(),
+            client.call(ops::auth_methods(&AuthMethodsHeaders::default())),
+        );
+        InviteLinks {
+            base: share_base(profile.ok().map(|profile| profile.web_client_url), page),
+            domain: methods.ok().and_then(|methods| methods.federation_domain),
+        }
     }
 
     pub async fn revoke_invite(&self, code: &str) -> Result<(), Error> {

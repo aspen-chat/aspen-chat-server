@@ -40,7 +40,7 @@ pub fn media_url(url: &str, loopback_plain_text: bool) -> Option<String> {
 }
 
 /// What `encodeURIComponent` leaves as it is: letters, digits, and `-_.!~*'()`.
-const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+pub(crate) const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
     .remove(b'.')

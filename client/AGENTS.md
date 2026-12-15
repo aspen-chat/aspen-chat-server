@@ -469,7 +469,8 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   drives managing a community (channels, settings, roles, bans) as its owner, and what a member is
   and is not offered, reporting a message among it, checking what the deployment holds after each.
   `--example links -- <origin> <directory>` presses links in messages and saves where each leads.
-  `--example joining -- <origin> <directory>` joins and makes communities and opens invites.
+  `--example joining -- <origin> <directory>` joins and makes communities, opens invites, and
+  manages a community's invites, reading their QR codes back from the screen.
   `--example polls -- <origin> <directory>` drives polls (opening one from the box, voting,
   write-ins, the voters dialog, closing) and the join and growth notices, on a deployment whose
   large-community threshold is two members (`aspen-ul settings set --large-community-members 2`).

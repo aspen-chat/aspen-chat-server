@@ -5,6 +5,7 @@
 //! ([`invite::InviteScreen`]).
 
 pub mod invite;
+pub mod invites;
 
 use crate::conversation::home_host;
 use crate::failure::failure_text;

@@ -436,8 +436,38 @@ deployment tells of the membership alone, then reads it whole and opens it.
 The deployment drops the stream of someone who joins a community no stream of that server reads, and
 the client resumes, so a join is followed by a moment of reconnecting.
 
+A community's invites (`InviteManager`, `joining::invites`) open from the user-plus button in the
+channels' header, for holders of Create invites or Manage invites, and from Add new…'s people
+choice, as `InviteDialog` and `AddDialog` open them. It makes an invite lasting a week, a day, an
+hour, or for ever, counted on the deployment's clock, with a code of the maker's choosing where they
+hold Manage invites; lists the invites a page at a time, a further page by the cursor the last gave
+(`Sync::load_invites`); and on each offers its link to copy, its QR code, a new end, and revoking to
+its maker and to holders of Manage invites (`core::invite_links`). An invite's end is judged against
+when the list opened, a label rather than a timer. Without Manage invites the deployment lists the
+caller's own alone, so the list is read again when that permission changes. Links are made under the
+deployment's web client as `GET /deployment` names it, naming the deployment with `?at=` where
+`GET /auth/methods` gives it a federation domain (`Sync::invite_links`); where the profile cannot be
+read, under the page in a browser and `aspen://app` in the apps, as `shareUrl` makes them. No link
+or code shows before the deployment has answered.
+
+A QR code (`core::qr`, drawn by `app::qr`) is laid out as `qrDrawing.ts` lays it out
+([QR codes](qr-codes.md)): error correction high, a four-module quiet zone, black on white whatever
+the theme, and the modules under the middle patch left light for Aspen's line mark. The mark is the
+TypeScript client's own file, `client/brand/aspen-mark-line.svg`, which both read. The modules are
+painted as quads, each a whole number of the screen's pixels across, and the mark is drawn over them
+as an image. Download saves the code as the same SVG document `qrSvgDocument` writes, or as a
+1024-pixel PNG rendered from it with resvg, through the system's save dialog (a download in a
+browser). `core::qr`'s tests read codes of every size the app makes back with rqrr, the patch empty
+and the mark left out, and `app::qr`'s read a saved PNG back with the mark drawn.
+
+Dual invites (an invite that also makes an account), a registration invite's code, and scanning a
+code with a phone's camera are not built.
+
 `app/examples/joining.rs` drives the empty home, joining with a pasted code, making a community from
-the rail, and an invite expired, revoked, and of a community the reader is in.
+the rail, an invite expired, revoked, and of a community the reader is in, and a community's
+invites: a member's own alone, and its owner's, making one with a code and an end, reading its QR
+code back from the screen, copying its link, changing its end, and revoking it, checking what the
+deployment holds after each.
 
 ## Polls and system notices
 

@@ -322,3 +322,49 @@ fn an_invite_made_given_a_new_end_and_revoked_is_held_so_at_once() {
     h.pool.run_until(h.sync.revoke_invite("mine")).unwrap();
     assert!(h.sync.store().invite("mine").is_none());
 }
+
+/// What `GET /auth/methods` says, naming the deployment `domain` among deployments.
+fn methods(domain: Option<&str>) -> Response {
+    json(
+        200,
+        json!({
+            "federationDomain": domain, "identityProviders": [], "passkeys": null,
+            "protocol": { "version": 1, "minimum": 1 }, "push": null,
+            "registrationInviteRequired": false,
+            "software": { "name": "aspen", "version": "1" }, "twoFactorRequired": false,
+        }),
+    )
+}
+
+#[test]
+fn invite_links_are_under_the_web_client_and_name_the_deployment() {
+    let mut h = live(
+        |request| {
+            (path(request) == "/api/v1/auth/methods").then(|| methods(Some("chat.example:8443")))
+        },
+        vec![],
+    );
+    let links = h.pool.run_until(h.sync.invite_links(None));
+    assert_eq!(
+        links.link("Xy9"),
+        format!("{ORIGIN}/invite/Xy9?at=chat.example:8443")
+    );
+    h.run();
+}
+
+#[test]
+fn invite_links_fall_back_to_the_page_then_the_app_and_name_no_deployment_that_cannot_say() {
+    let deployment_fails = |request: &Request| match path(request).as_str() {
+        "/api/v1/deployment" => Some(problem(404, "notFound")),
+        "/api/v1/auth/methods" => Some(problem(404, "notFound")),
+        _ => None,
+    };
+    let mut h = harness(deployment_fails, vec![]);
+    let links = h
+        .pool
+        .run_until(h.sync.invite_links(Some("https://page.example".into())));
+    assert_eq!(links.link("abc"), "https://page.example/invite/abc");
+    let links = h.pool.run_until(h.sync.invite_links(None));
+    assert_eq!(links.link("abc"), "aspen://app/invite/abc");
+    h.run();
+}
