@@ -16,6 +16,7 @@ use crate::failure::{failure_text, say_failure};
 use crate::icons::{Icon, Weight};
 use crate::manage::Confirm;
 use crate::person_chip::name_in;
+use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::WriteInRequestLabel;
 use aspen_client_core::i18n::tr;
@@ -108,6 +109,8 @@ impl PollCard {
             |card, input, event, window, cx| match event {
                 InputEvent::PressEnter { .. } => card.add_write_in(window, cx),
                 InputEvent::Change => {
+                    // What was refused is being corrected: the refusal no longer applies.
+                    card.write_in_error = None;
                     let max = card
                         .sync
                         .client()
@@ -539,11 +542,8 @@ impl Render for PollCard {
             .aria_label(tr::poll::label(&poll.question))
             .test_support()
             .child(
-                div()
-                    .id("poll-question")
-                    .font_weight(FontWeight::MEDIUM)
-                    .role(Role::Heading)
-                    .child(poll.question.clone()),
+                spoken::heading("poll-question", 3, poll.question.clone())
+                    .font_weight(FontWeight::MEDIUM),
             )
             .child(
                 v_flex()

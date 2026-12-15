@@ -7,6 +7,7 @@ use super::{failed, hint, labelled};
 use crate::composer::describe::keep_within;
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::named_menu::NamedDropdownMenu as _;
 use aspen_client_api::{
     MessageReportRequestExplanation, NicknameReportRequestExplanation,
     ProfileReportRequestExplanation,
@@ -21,7 +22,7 @@ use futures::FutureExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
@@ -290,7 +291,7 @@ impl ReportForm {
             .label(shown)
             .icon(KitIcon::new(Icon::CaretDown).small())
             .accessibility_label(label.clone())
-            .dropdown_menu(move |menu, _, _| {
+            .named_menu(label.clone(), move |menu, _, _| {
                 categories.iter().fold(menu, |menu, category| {
                     let (form, id) = (form.clone(), category.id);
                     let (name, description) = (category.name.clone(), category.description.clone());

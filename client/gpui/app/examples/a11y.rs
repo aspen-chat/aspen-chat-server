@@ -1,0 +1,268 @@
+//! Audits the app as a screen reader on Linux reads it: through AT-SPI, from AccessKit's Unix
+//! adapter, inside a D-Bus session of its own (`support/atspi.rs`):
+//! `cargo run -p aspen_gpui --example a11y -- http://127.0.0.1:19620 <directory>`.
+//! Drives each screen and dialog the TypeScript client's axe audit covers that this client has
+//! (signing in, the conversation, a message's menu, a dialog, Settings), audits each by the rules
+//! in `support/atspi_audit.py`, and saves its tree and a picture of it. The tree is checked to be
+//! the same in every palette, scheme, and contrast, so the rules hold in each; the colours are
+//! held to WCAG's contrast by `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
+//! Registers accounts to sign in with, so the deployment must allow registration without an
+//! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), and Python's
+//! `gi.repository.Atspi`.
+
+#[path = "support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "what the drivers share serves each driver's part of the app; this one's is not all"
+)]
+mod support;
+
+#[path = "support/atspi.rs"]
+mod atspi;
+
+use aspen_client_core::i18n::tr;
+use aspen_client_core::net::MemoryStorage;
+use aspen_client_io::{Io, Profile};
+use aspen_gpui::theme::{Choices, Contrast, ContrastChoice, Look, Palette, SchemeChoice};
+use gpui_kit::test::TestQueryExt;
+use gpui_kit::*;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use support::drive::{
+    Kept, answer_yes, click_label, hover_newest, linger, open, press, save, settle, type_into,
+};
+
+/// Why a violation the run finds is left standing.
+#[derive(Debug, Clone, Copy)]
+enum Known {
+    /// gpui-base's `Popover` sets `Role::Dialog` on its content, which a menu's popover cannot
+    /// unset (gpui-base `popover.rs`), so a screen reader says "dialog" before every menu.
+    MenuInPopoverDialog,
+}
+
+/// The violations left standing, each by the screen it is found on and its rule. The run fails
+/// when one is not found, so the fix that removes it removes its entry too.
+const KNOWN: &[(&str, &str, Known)] =
+    &[("message-menu", "menu-in-dialog", Known::MenuInPopoverDialog)];
+
+/// `violations` less those [`KNOWN`] leaves standing, with a violation of its own for each entry
+/// of it that matched nothing.
+fn unexplained(violations: Vec<String>) -> Vec<String> {
+    let known = |violation: &str, (screen, rule, _): &(&str, &str, Known)| {
+        violation.starts_with(&format!("{screen}: {rule}: "))
+    };
+    let mut left: Vec<String> = violations
+        .iter()
+        .filter(|violation| !KNOWN.iter().any(|entry| known(violation, entry)))
+        .cloned()
+        .collect();
+    for entry in KNOWN {
+        match violations.iter().find(|violation| known(violation, entry)) {
+            Some(violation) => println!("left standing ({:?}): {violation}", entry.2),
+            None => left.push(format!(
+                "{}: {}: no longer found; remove it from KNOWN ({:?})",
+                entry.0, entry.1, entry.2
+            )),
+        }
+    }
+    left
+}
+
+/// Checks what was announced since last asked is `expected`, each politely, keeping a violation
+/// under `step` otherwise.
+fn expect_heard(auditor: &mut atspi::Auditor, step: &str, expected: &[String]) {
+    let heard = auditor.heard(1.);
+    let said: Vec<(&str, &str)> = heard
+        .iter()
+        .map(|heard| {
+            (
+                heard["text"].as_str().unwrap_or_default(),
+                heard["politeness"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    let wanted: Vec<(&str, &str)> = expected
+        .iter()
+        .map(|text| (text.as_str(), "polite"))
+        .collect();
+    println!("heard after {step}: {said:?}");
+    if said != wanted {
+        auditor
+            .violations
+            .push(format!("{step}: heard {said:?}, not {wanted:?}"));
+    }
+}
+
+fn main() {
+    atspi::own_session();
+    let mut args = std::env::args().skip(1);
+    let origin = args.next().expect("the deployment's origin");
+    let directory = PathBuf::from(args.next().expect("the directory to save screens in"));
+    std::fs::create_dir_all(&directory).unwrap();
+    let io = Io::new().unwrap();
+    let name = support::register(&io, &origin);
+    let other = support::register(&io, &origin);
+    let seeded = support::seed_community(&io, &origin, &name, &other);
+
+    let mut auditor = atspi::Auditor::start();
+    let mut cx = support::drive::app();
+    let profile = Profile {
+        storage: Rc::new(MemoryStorage::default()),
+        vault: Some(Rc::new(Kept::default())),
+        page_origin: None,
+    };
+    let window = open(&mut cx, &io, profile);
+    atspi::attach(&mut cx, window);
+    let audit =
+        |cx: &mut HeadlessAppContext, auditor: &mut atspi::Auditor, screen: &str, expect: Value| {
+            settle(cx, window, |_| true);
+            save(cx, window, &directory, screen);
+            auditor.audit(&directory, screen, expect)
+        };
+
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::age_gate::question())
+            .is_some()
+    });
+    audit(&mut cx, &mut auditor, "age-gate", json!({}));
+    answer_yes(&mut cx, window);
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::deployment_url_label())
+            .is_some()
+    });
+    audit(&mut cx, &mut auditor, "server-form", json!({}));
+    type_into(&mut cx, window, &tr::deployment_url_label(), &origin);
+    click_label(&mut cx, window, &tr::r#continue());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::username_label()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_secs(1));
+    audit(&mut cx, &mut auditor, "sign-in", json!({}));
+    type_into(&mut cx, window, &tr::username_label(), &name);
+    type_into(&mut cx, window, &tr::password_label(), support::PASSWORD);
+    press(&mut cx, window, "enter");
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::message_placeholder("general"))
+            .is_some()
+    });
+    linger(&mut cx, window, Duration::from_secs(2));
+    let home = audit(
+        &mut cx,
+        &mut auditor,
+        "conversation",
+        json!({ "named": [{ "role": "landmark", "kind": "main", "name": "" }] }),
+    );
+
+    // The tree is the same in every appearance, so what the rules found of it holds in each.
+    for palette in Palette::ALL {
+        for scheme in [SchemeChoice::Light, SchemeChoice::Dark] {
+            for contrast in [ContrastChoice::Standard, ContrastChoice::More] {
+                let choices = Choices {
+                    palette,
+                    scheme,
+                    contrast,
+                };
+                cx.update(|cx| {
+                    aspen_gpui::theme::apply(choices, WindowAppearance::Light, cx);
+                    cx.refresh_windows();
+                });
+                let screen = format!(
+                    "conversation-{}-{}-{}",
+                    palette.name(),
+                    scheme.name(),
+                    contrast.name()
+                );
+                settle(&mut cx, window, |_| true);
+                let tree = auditor.dump();
+                if tree != home {
+                    auditor
+                        .violations
+                        .push(format!("{screen}: the tree differs from the default's"));
+                }
+            }
+        }
+    }
+    cx.update(|cx| {
+        aspen_gpui::theme::apply(Choices::default(), WindowAppearance::Light, cx);
+        cx.refresh_windows();
+    });
+
+    // Contrast: System, the default, follows the desktop portal's contrast as it changes.
+    for (high, drawn) in [(true, Contrast::More), (false, Contrast::Standard)] {
+        auditor.ask_contrast(high);
+        let started = Instant::now();
+        loop {
+            linger(&mut cx, window, Duration::from_millis(50));
+            if cx.update(|cx| cx.global::<Look>().contrast) == drawn {
+                break;
+            }
+            if started.elapsed() > Duration::from_secs(10) {
+                auditor.violations.push(format!(
+                    "system contrast: the portal asking {} did not draw {drawn:?}",
+                    if high { "high" } else { "none" }
+                ));
+                break;
+            }
+        }
+    }
+
+    hover_newest(&mut cx, window, "general");
+    click_label(&mut cx, window, &tr::more_message_actions());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::delete_message()).is_some()
+    });
+    audit(&mut cx, &mut auditor, "message-menu", json!({}));
+    press(&mut cx, window, "escape");
+
+    click_label(&mut cx, window, &tr::invite_people());
+    linger(&mut cx, window, Duration::from_secs(1));
+    audit(&mut cx, &mut auditor, "invite-dialog", json!({}));
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
+
+    click_label(&mut cx, window, &tr::settings::title());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::sign_out()).is_some()
+    });
+    linger(&mut cx, window, Duration::from_secs(1));
+    audit(&mut cx, &mut auditor, "settings", json!({}));
+
+    // Arrivals are read out only once the reader asks, and then never their own.
+    let quiet = "Posted while arrivals are not read out";
+    support::post(&io, &origin, &other, &seeded.channel, quiet);
+    linger(&mut cx, window, Duration::from_secs(2));
+    expect_heard(&mut auditor, "arrival unasked for", &[]);
+    // Past the ten seconds an arrival is read out within, as the web client's
+    // (`announce::FRESH_MS`), so turning the setting on does not read it.
+    linger(&mut cx, window, Duration::from_secs(10));
+    // Pressed as a screen reader presses it, below the fold of Settings' scrolled sections.
+    auditor.press("check box", &tr::settings::announce_messages());
+    linger(&mut cx, window, Duration::from_millis(300));
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(500));
+    let arriving = "Is the release out yet?";
+    support::post(&io, &origin, &other, &seeded.channel, arriving);
+    support::post(&io, &origin, &name, &seeded.channel, "Posted by the reader");
+    linger(&mut cx, window, Duration::from_secs(2));
+    // A new account shows its name, as nothing else is set.
+    expect_heard(
+        &mut auditor,
+        "arrival",
+        &[tr::notifications::announced(&other, arriving)],
+    );
+
+    let violations = unexplained(auditor.finish());
+    if !violations.is_empty() {
+        eprintln!("{} accessibility violations:", violations.len());
+        for violation in &violations {
+            eprintln!("  {violation}");
+        }
+        std::process::exit(1);
+    }
+    println!("no accessibility violations");
+}

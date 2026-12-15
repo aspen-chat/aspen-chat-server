@@ -37,6 +37,9 @@ pub struct Root {
     gate_focus: FocusHandle,
     /// Redraws in the scheme the system turns to, while the reader follows the system's.
     _appearance: Subscription,
+    _system_contrast: Task<()>,
+    /// The window's title as last set, which the system shows and assistive technology reads.
+    title: String,
 }
 
 enum Screen {
@@ -69,6 +72,7 @@ impl Root {
         crate::fonts::fall_back(window);
         crate::language::install(profile.storage.clone(), cx);
         crate::settings::install(profile.storage.clone(), cx);
+        crate::named_menu::bind_menu_key(cx);
         theme::apply(Choices::stored(&*profile.storage), window.appearance(), cx);
         let appearance = cx.observe_window_appearance(window, |_, window, cx| {
             let choices = cx.global::<Look>().choices;
@@ -82,6 +86,8 @@ impl Root {
             links: Vec::new(),
             gate_focus: cx.focus_handle(),
             _appearance: appearance,
+            _system_contrast: crate::system_contrast::follow(window, cx),
+            title: String::new(),
         };
         match root.io.ask_age() {
             None => root.pass_gate(AgeSignal::None, window, cx),
@@ -337,6 +343,22 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Titled after where the reader is, no more closely than a community, as the TypeScript
+        // client titles its page (`documentTitle.ts`).
+        let page = match &self.screen {
+            Screen::Home { home, .. } => Some(home.read(cx).sidebar_title()),
+            _ => None,
+        }
+        .filter(|page| !page.is_empty());
+        let title = match page {
+            Some(page) => tr::document_title(page, tr::app_name()),
+            None => tr::app_name(),
+        };
+        if title != self.title {
+            window.set_window_title(&title);
+            self.title = title;
+        }
+        let home = matches!(self.screen, Screen::Home { .. });
         let content = match &self.screen {
             Screen::AgeChecking { .. } => div().into_any_element(),
             Screen::AgeQuestion => age_gate::question(
@@ -360,11 +382,24 @@ impl Render for Root {
             Screen::SignedOut { signed_out, .. } => signed_out.clone().into_any_element(),
             Screen::Home { home, .. } => home.clone().into_any_element(),
         };
+        // Home marks its own main region, the conversation, beside its sidebars; every other
+        // screen is the main region whole.
+        let content = if home {
+            content
+        } else {
+            div()
+                .id("main")
+                .role(Role::Main)
+                .size_full()
+                .child(content)
+                .into_any_element()
+        };
         // A phone's status and navigation bars, a display cutout, and the soft keyboard cover
         // these edges (none on a desktop). The background is drawn beneath them and everything
         // else is kept clear of them, so the message box stays above the keyboard.
         let insets = window.insets().effective();
         div()
+            .relative()
             .size_full()
             .pt(insets.top)
             .pr(insets.right)
@@ -373,5 +408,6 @@ impl Render for Root {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(content)
+            .child(crate::announce::announcer(cx))
     }
 }

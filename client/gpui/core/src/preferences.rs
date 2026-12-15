@@ -304,6 +304,15 @@ pub const NAME_COLORS: DevicePreference<bool> = Preference {
     scope: PhantomData,
 };
 
+/// Whether a screen reader reads out each message that arrives in the conversation on screen
+/// (`ANNOUNCE_MESSAGES`). Off until turned on on this device.
+pub const ANNOUNCE_MESSAGES: DevicePreference<bool> = Preference {
+    key: Cow::Borrowed("a11y.announceMessages"),
+    fallback: || false,
+    parse: Value::as_bool,
+    scope: PhantomData,
+};
+
 /// The loudest a person's voice, or a call's own volume, may be set: a gain, 1 being as sent.
 pub const MAX_USER_VOLUME: f64 = 2.;
 

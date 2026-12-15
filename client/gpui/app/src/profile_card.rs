@@ -19,6 +19,7 @@ use crate::manage::bans::open_ban;
 use crate::manage::colors::{name_color, role_color};
 use crate::manage::report::{ReportTarget, open_report};
 use crate::manage::{failed, hint, labelled};
+use crate::named_menu::NamedDropdownMenu as _;
 use crate::presence;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::community_settings::{BanChoice, assignable_roles, member_moderation};
@@ -35,7 +36,7 @@ use aspen_wire::permissions::Permissions;
 use aspen_wire::{ChannelId, CommunityId, IconId, RoleId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
@@ -219,10 +220,12 @@ impl ProfileCard {
                 &field,
                 window,
                 |card, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        card.save_nickname(window, cx);
+                    match event {
+                        InputEvent::PressEnter { .. } => card.save_nickname(window, cx),
+                        // What was refused is being corrected: the refusal no longer applies.
+                        InputEvent::Change => card.naming.error = None,
+                        InputEvent::Focus | InputEvent::Blur => {}
                     }
-                    card.naming.error = None;
                     cx.notify();
                 },
             ));
@@ -498,7 +501,7 @@ impl ProfileCard {
                 .accessibility_label(tr::profile::add_role(name))
                 .tooltip(tr::profile::add_role(name))
                 .disabled(pending)
-                .dropdown_menu(move |menu, _, _| {
+                .named_menu(tr::profile::add_role(name), move |menu, _, _| {
                     addable.iter().fold(menu, |menu, (role, role_name)| {
                         let (view, role) = (view.clone(), *role);
                         menu.item(PopupMenuItem::new(role_name.clone()).on_click(

@@ -13,7 +13,7 @@ use super::Composer;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::schedule_form::ScheduleForm;
-use crate::welcome::said;
+use crate::spoken::said;
 use aspen_client_core::i18n::{self, LocalTime, tr};
 use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::Sync;
@@ -459,7 +459,7 @@ impl ScheduledList {
 
 /// A scheduled or held message's text as its row shows it: spoilers hidden first, since a name
 /// may hold what would read as a marker, then its tags and the community's emoji read as names.
-pub(super) fn line_of(
+pub(crate) fn line_of(
     content: &str,
     store: &RecordStore,
     community: Option<CommunityId>,

@@ -7,6 +7,7 @@ use super::picker::MemberPicker;
 use super::{failed, hint};
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::named_menu::NamedDropdownMenu as _;
 use aspen_client_core::community_settings::{
     Layer, PermissionGroup, Preset, Reason, current_preset, explain, permission_name, preset_plan,
     selects,
@@ -18,7 +19,7 @@ use aspen_wire::permissions::{Override, Permission, Permissions};
 use aspen_wire::{CategoryId, ChannelId, CommunityId, RoleId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
@@ -460,7 +461,7 @@ impl AccessView {
             .label(shown)
             .icon(KitIcon::new(Icon::CaretDown).small())
             .accessibility_label(tr::access::role_label())
-            .dropdown_menu(move |menu, _, _| {
+            .named_menu(tr::access::role_label(), move |menu, _, _| {
                 roles.iter().fold(menu, |menu, (role, name)| {
                     let (role, view) = (*role, view.clone());
                     menu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {

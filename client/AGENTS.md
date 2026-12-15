@@ -478,6 +478,11 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   `--example profiles -- <origin> <directory>` drives people's cards from each place they open,
   blocking from one, editing the caller's profile and picture, their presence, and each setting,
   among them the pseudo-locales and more contrast, checking what the deployment holds after each.
+- **The accessibility driver.** `cargo run -p aspen_gpui --example a11y -- <origin> <directory>`
+  audits the screens a screen reader on Linux reads through AT-SPI, as the TypeScript client's axe
+  audit does its pages (The GPUI client's Accessibility says what it holds), and exits non-zero on a
+  violation. It runs in a D-Bus session of its own and never reads the desktop's; it needs
+  `dbus-run-session`, `at-spi-bus-launcher` (at-spi2-core), and Python's `gi.repository.Atspi`.
 - **Calls.** Calls need the WebRTC library `scripts/webrtc_build.py build --platform linux` builds
   into `target/webrtc/linux-x64/` at the repository root (about a minute and a half once the Android
   checkout is there); without it `aspen_client_webrtc` builds without calls, and its loopback test

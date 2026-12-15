@@ -269,37 +269,42 @@ fn screens(
     let key =
         |user: Option<UserId>| user.map_or_else(|| "own".to_owned(), |user| user.0.to_string());
     let thumbnails = (video.screens.len() > 1).then(|| {
-        h_flex()
-            .id("voice-screen-thumbnails")
-            .gap_2()
-            .overflow_x_scroll()
-            .children(video.screens.iter().map(|(user, shown)| {
-                let calls = calls.clone();
-                let user = *user;
-                let selected = user == focused.0;
-                div()
-                    .id(ElementId::Name(
-                        format!("voice-screen-pick-{}", key(user)).into(),
-                    ))
-                    .role(Role::Button)
-                    .aria_label(label(user))
-                    .aria_selected(selected)
-                    .flex_none()
-                    .w(THUMBNAIL.width)
-                    .h(THUMBNAIL.height)
-                    .rounded_lg()
-                    .border_2()
-                    .border_color(if selected { tokens.accent } else { tokens.line })
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| {
-                        calls.update(cx, |calls, cx| calls.focus_screen(user, cx));
-                    })
-                    .child(picture(
-                        shown,
-                        format!("voice-screen-thumbnail-{}", key(user)),
-                        label(user),
-                    ))
-            }))
+        let row = h_flex().id("voice-screen-thumbnails").gap_2();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a row of buttons, each a stop of its own"
+        )]
+        let row = row.overflow_x_scroll();
+        row.children(video.screens.iter().map(|(user, shown)| {
+            let calls = calls.clone();
+            let user = *user;
+            let selected = user == focused.0;
+            div()
+                .id(ElementId::Name(
+                    format!("voice-screen-pick-{}", key(user)).into(),
+                ))
+                .role(Role::Button)
+                .aria_label(label(user))
+                .aria_selected(selected)
+                // A stop of its own, where Enter and Space press it as a click does.
+                .tab_index(0)
+                .focus_visible(|style| style.border_color(tokens.ink))
+                .flex_none()
+                .w(THUMBNAIL.width)
+                .h(THUMBNAIL.height)
+                .rounded_lg()
+                .border_2()
+                .border_color(if selected { tokens.accent } else { tokens.line })
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    calls.update(cx, |calls, cx| calls.focus_screen(user, cx));
+                })
+                .child(picture(
+                    shown,
+                    format!("voice-screen-thumbnail-{}", key(user)),
+                    label(user),
+                ))
+        }))
     });
     Some(
         v_flex()

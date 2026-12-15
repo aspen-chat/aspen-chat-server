@@ -11,6 +11,7 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, labelled};
 use crate::navigate::{Navigate, invite_page};
+use crate::spoken;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::route::Destination;
@@ -142,8 +143,11 @@ impl CreateCommunity {
         let input = cx.new(|cx| InputState::new(window, cx));
         input.update(cx, |input, cx| input.focus(window, cx));
         let events = cx.subscribe_in(&input, window, |form, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                form.submit(window, cx);
+            match event {
+                InputEvent::PressEnter { .. } => form.submit(window, cx),
+                // What was refused is being corrected: the refusal no longer applies.
+                InputEvent::Change => form.error = None,
+                InputEvent::Focus | InputEvent::Blur => {}
             }
             cx.notify();
         });
@@ -276,11 +280,8 @@ impl Render for AddCommunity {
                                 })),
                         )
                         .child(
-                            div()
-                                .id("add-community-heading")
-                                .role(Role::Heading)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(heading),
+                            spoken::heading("add-community-heading", 2, heading)
+                                .font_weight(FontWeight::SEMIBOLD),
                         ),
                 )
                 .child(form);
@@ -358,7 +359,6 @@ pub fn empty_home(
     let (sync, navigate) = (sync.clone(), navigate.clone());
     v_flex()
         .id("no-communities")
-        .role(Role::Main)
         .flex_1()
         .items_center()
         .justify_center()

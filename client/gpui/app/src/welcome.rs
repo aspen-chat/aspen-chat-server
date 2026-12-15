@@ -3,6 +3,7 @@
 //! `DeploymentWelcome` and `AspenIcon`; `aspen_client_core::signed_out` decides what it shows.
 
 use crate::saved::{LOOPBACK_PLAIN_TEXT, Saved};
+use crate::spoken::said;
 use aspen_client_api::Icon;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{Client, Method, Request, Transport};
@@ -130,17 +131,6 @@ impl Welcome {
 /// Whether the window has room for the signed-out screens' icons at full size.
 pub fn icon_size(window: &Window) -> Pixels {
     px(icon_px(crate::layout::medium_window(window)))
-}
-
-/// `text` as a paragraph that assistive technology reads, which text alone in GPUI is not. The
-/// caller ends it with `test_support`, after its styles, so UI tests find it by its words.
-pub fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
-    let text = text.into();
-    div()
-        .id(id)
-        .role(Role::Label)
-        .aria_label(text.clone())
-        .child(text)
 }
 
 /// Aspen's own icon at `size`, decorative: the welcome beside it says the same.

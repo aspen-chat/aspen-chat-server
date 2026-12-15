@@ -7,6 +7,7 @@
 
 use super::live::{Calls, chosen};
 use crate::icons::Icon;
+use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{
@@ -16,7 +17,7 @@ use aspen_client_core::preferences::{
 use aspen_client_core::sync::Sync;
 use aspen_client_webrtc::Device;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -150,7 +151,7 @@ pub fn device_select(kind: Kind, sync: &Sync, calls: &Entity<Calls>, cx: &App) -
                     .label(shown)
                     .icon(KitIcon::new(Icon::CaretDown).xsmall())
                     .accessibility_label(kind.label())
-                    .dropdown_menu(move |menu, _, cx| {
+                    .named_menu(kind.label(), move |menu, _, cx| {
                         let offered = choices(kind, &sync, calls.read(cx));
                         with_choices(menu, kind, offered, &sync, &calls)
                     }),
@@ -242,7 +243,7 @@ pub fn arrow(kind: Kind, sync: &Sync, calls: &Entity<Calls>) -> AnyElement {
         .icon(KitIcon::new(Icon::CaretUp).xsmall())
         .accessibility_label(label.clone())
         .tooltip(label.clone())
-        .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, cx| {
+        .named_menu(label.clone(), move |menu, _, cx| {
             calls.update(cx, |calls, cx| calls.list_devices(cx));
             let offered = choices(kind, &sync, calls.read(cx));
             let menu = with_choices(
@@ -267,5 +268,6 @@ pub fn arrow(kind: Kind, sync: &Sync, calls: &Entity<Calls>) -> AnyElement {
                 None => menu,
             }
         })
+        .anchor(Anchor::BottomLeft)
         .into_any_element()
 }

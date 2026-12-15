@@ -6,12 +6,13 @@
 
 use super::live::Calls;
 use crate::icons::Icon;
+use crate::named_menu::NamedContextMenu as _;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{MAX_USER_VOLUME, user_muted, user_volume};
 use aspen_client_core::sync::Sync;
 use aspen_wire::UserId;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -33,51 +34,54 @@ pub fn with_participant_menu(
     div()
         .id(ElementId::Name(format!("voice-menu-{}", user.0).into()))
         .child(row)
-        .context_menu(move |popup, _, cx| {
-            let muted = sync.preferences().device(&user_muted(user));
-            let gain = sync.preferences().device(&user_volume(user));
-            let percent = (gain * 100.).round() as f32;
-            let slider = cx.new(|_| {
-                SliderState::new()
-                    .min(0.)
-                    .max((MAX_USER_VOLUME * 100.) as f32)
-                    .step(STEP)
-                    .default_value(percent)
-            });
-            let (setting, told) = (sync.clone(), calls.clone());
-            cx.subscribe(&slider, move |_, _, event: &SliderEvent, cx| {
-                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-                let gain = f64::from(value.start()) / 100.;
-                setting.set_device_preference(&user_volume(user), &gain);
-                told.update(cx, |calls, cx| calls.preferences_changed(cx));
-            })
-            .detach();
-            let toggling = (sync.clone(), calls.clone());
-            popup
-                .accessibility_label(tr::voice::participant_actions(&name))
-                .item(PopupMenuItem::element(move |_, cx| {
-                    volume_item(&slider, muted || blocked, blocked, cx)
-                }))
-                .when(!blocked, |popup| {
-                    popup.item(
-                        PopupMenuItem::new(if muted {
-                            tr::voice::unmute_for_me()
-                        } else {
-                            tr::voice::mute_for_me()
-                        })
-                        .icon(if muted {
-                            Icon::SpeakerHigh
-                        } else {
-                            Icon::SpeakerSlash
-                        })
-                        .on_click(move |_, _, cx| {
-                            let (sync, calls) = &toggling;
-                            sync.set_device_preference(&user_muted(user), &!muted);
-                            calls.update(cx, |calls, cx| calls.preferences_changed(cx));
-                        }),
-                    )
+        .named_context_menu(
+            tr::voice::participant_actions(&name),
+            move |popup, _, cx| {
+                let muted = sync.preferences().device(&user_muted(user));
+                let gain = sync.preferences().device(&user_volume(user));
+                let percent = (gain * 100.).round() as f32;
+                let slider = cx.new(|_| {
+                    SliderState::new()
+                        .min(0.)
+                        .max((MAX_USER_VOLUME * 100.) as f32)
+                        .step(STEP)
+                        .default_value(percent)
+                });
+                let (setting, told) = (sync.clone(), calls.clone());
+                cx.subscribe(&slider, move |_, _, event: &SliderEvent, cx| {
+                    let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                    let gain = f64::from(value.start()) / 100.;
+                    setting.set_device_preference(&user_volume(user), &gain);
+                    told.update(cx, |calls, cx| calls.preferences_changed(cx));
                 })
-        })
+                .detach();
+                let toggling = (sync.clone(), calls.clone());
+                popup
+                    .accessibility_label(tr::voice::participant_actions(&name))
+                    .item(PopupMenuItem::element(move |_, cx| {
+                        volume_item(&slider, muted || blocked, blocked, cx)
+                    }))
+                    .when(!blocked, |popup| {
+                        popup.item(
+                            PopupMenuItem::new(if muted {
+                                tr::voice::unmute_for_me()
+                            } else {
+                                tr::voice::mute_for_me()
+                            })
+                            .icon(if muted {
+                                Icon::SpeakerHigh
+                            } else {
+                                Icon::SpeakerSlash
+                            })
+                            .on_click(move |_, _, cx| {
+                                let (sync, calls) = &toggling;
+                                sync.set_device_preference(&user_muted(user), &!muted);
+                                calls.update(cx, |calls, cx| calls.preferences_changed(cx));
+                            }),
+                        )
+                    })
+            },
+        )
         .into_any_element()
 }
 

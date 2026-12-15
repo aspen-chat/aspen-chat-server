@@ -7,6 +7,7 @@
 use super::{failed, hint, labelled};
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::named_menu::NamedDropdownMenu as _;
 use crate::replies::person_name;
 use aspen_client_api::{CommunityBanRequestReason, CommunityBulkBanRequestReason};
 use aspen_client_core::community_settings::{
@@ -22,7 +23,7 @@ use aspen_wire::{BulkBanId, CommunityId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::radio::{Radio, RadioGroup};
@@ -134,7 +135,7 @@ impl BanFields {
             .label(name(current))
             .icon(KitIcon::new(Icon::CaretDown).small())
             .accessibility_label(label.clone())
-            .dropdown_menu(move |menu, _, _| {
+            .named_menu(label.clone(), move |menu, _, _| {
                 all.iter().fold(menu, |menu, choice| {
                     let (fields, choice) = (fields.clone(), *choice);
                     menu.item(

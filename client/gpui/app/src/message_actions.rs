@@ -6,6 +6,7 @@
 
 use crate::failure::say_failure;
 use crate::icons::Icon;
+use crate::named_menu::NamedDropdownMenu as _;
 use crate::reactions::{open_reactions, pick_reaction, quick_row};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::message_actions::MessageActions;
@@ -13,7 +14,7 @@ use aspen_client_core::sync::{Echoed, Sync};
 use aspen_wire::{CommunityId, MessageId};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{
@@ -189,7 +190,7 @@ pub fn bar(
         })
         .child(
             button("more", Icon::DotsThree.into(), tr::more_message_actions())
-                .dropdown_menu(move |popup, _, _| {
+                .named_menu(tr::message_actions_label(), move |popup, _, _| {
                     menu(popup, &menu_target, &menu_chosen, &menu_sync)
                 })
                 .on_open_change(on_menu),

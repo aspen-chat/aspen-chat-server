@@ -482,6 +482,21 @@ fn arrivals_and_departures_remember_the_latest() {
     assert!(store.departed_at(mid(MAX_ARRIVALS + 1)).is_some());
 }
 
+/// An arrival is fresh for as long as asked, by the clock that stamped it, and a message read in
+/// with history never arrived.
+#[test]
+fn an_arrival_is_fresh_within_the_time_asked() {
+    let (mut store, clock) = store();
+    clock.set(50_000);
+    store.apply_event(created(message(1, 1, json!({}))));
+    assert!(store.arrived_within(mid(1), 10_000));
+    clock.set(60_000);
+    assert!(store.arrived_within(mid(1), 10_000));
+    clock.set(60_001);
+    assert!(!store.arrived_within(mid(1), 10_000));
+    assert!(!store.arrived_within(mid(2), 10_000));
+}
+
 /// What a long session holds is bounded by what its communities are and what is shown, never
 /// by how long it ran: a day of messages, people, and threads arriving in channels not followed
 /// live leaves the store no larger than an hour of them did.

@@ -636,11 +636,16 @@ members. A call's notice cannot be caused by a request, so `core::notices`' test
 - **Settings** (`app::settings`) holds what `SettingsDialog.tsx` holds and this client has, in its
   order: the account, audio and video (on the builds with calls; see Calls), notifications, the
   language, appearance (palette, colour scheme, contrast, message text size, line spacing, name
-  colours), messages, privacy, and the people blocked, with About and Sign out at its foot. Each is
-  kept where `preferences.md` keeps it: the palette, scheme, and contrast on the install
-  (`theme::Choices`), the device's preferences with the device, and the account's with the account.
-  Blocked users open in a dialog of their own, drawn a row at a time as the list scrolls and
-  searched by name or handle without regard to case or accents (`core::profile::finds`).
+  colours), messages, accessibility, privacy, and the people blocked, with About and Sign out at its
+  foot. Each is kept where `preferences.md` keeps it: the palette, scheme, and contrast on the
+  install (`theme::Choices`), the device's preferences with the device, and the account's with the
+  account. Contrast: System follows the system's contrast (`app::system_contrast`): on Linux the XDG
+  desktop portal's `org.freedesktop.appearance` `contrast`, read when the window opens and followed
+  as it changes, a desktop with no portal or one that refuses the read drawing Standard; on macOS
+  and Windows GPUI reports no contrast setting, so System draws Standard there. Neither client
+  follows the system's text size on a desktop (the TypeScript client does only on iOS), so this one
+  does not either. Blocked users open in a dialog of their own, drawn a row at a time as the list
+  scrolls and searched by name or handle without regard to case or accents (`core::profile::finds`).
 - **The language** (`app::language`) is the install's choice until the account's preferences are
   read, and the account's after (`FollowLanguagePreference`); automatic follows the system's
   languages through `sys-locale`. Showing one sets the catalogue and the layout's direction.
@@ -770,18 +775,71 @@ phones' Swift and Kotlin layers do, and draws its `CallState`.
   keeps its factory alive, since a track's proxy calls into the factory's signalling thread when it
   is released.
 
+## Accessibility
+
+What a screen reader meets is GPUI's AccessKit tree, which a node joins only when its element has an
+id and a role: text drawn as a div's child makes none. The app holds the rules the TypeScript
+client's axe audit holds by construction where it can:
+
+- **Landmarks and the title.** Every screen draws inside one main landmark (`Root`, and the home's
+  conversation column); the home's sidebar is a region named by its title (the community's name, or
+  Direct messages, `Home::sidebar_title`), as the rail is a navigation landmark. The window's title
+  is the page and the app's name (`documentTitle`), as the web client's document title is.
+- **Text a screen reader must find** is drawn through `spoken`: `said` for a paragraph and `heading`
+  for a heading, each named by the text it draws.
+- **Menus are named** by the control that opens them, or by what they are of, as the web client's
+  `ContextMenu` takes a `label`: `named_menu`'s `NamedDropdownMenu::named_menu` and
+  `NamedContextMenu::named_context_menu` take the name, and `app/clippy.toml` refuses gpui-kit's
+  unnamed `dropdown_menu` and `context_menu` everywhere else. `named_menu::bind_menu_key` binds the
+  Menu key to what Shift+F10 does, so it opens the menu of whatever holds focus.
+- **The kit's Close buttons** are named in the app's language (`language.rs`, through the
+  `gpui-component` fork's `set_close_label`).
+- **An icon-only button's tooltip is its name**: the `gpui-component` fork shows a name given alone
+  as the tooltip, names a button by a tooltip given alone, and fails a debug assertion where the two
+  differ; a hint is its `accessibility_description`, as the thread's follow button's is.
+- **A region scrolling sideways** is `sideways::Sideways`, a tab stop the arrow keys, Home, and End
+  scroll, as a text attachment's lines are; `app/clippy.toml` refuses `overflow_x_scroll` and
+  `overflow_scroll` elsewhere, but for a row of buttons each Tab reaches itself, marked `#[expect]`.
+- **A refused field is corrected in place**: every form that shows why a submission was refused
+  clears it when its field is edited (`InputEvent::Change`), as the web client's invalid fields do.
+- **Announcements.** `announce::announcer`, drawn once by `Root`, is the one polite live region:
+  each of the last five announcements (`announce::announce`) is a node of its own, so the same words
+  said twice are heard twice. The conversation reads out arrivals through it while the device's
+  Accessibility setting asks (`ANNOUNCE_MESSAGES`, Settings' Accessibility section), as
+  [Announcing arrivals](message-list/announcing-arrivals.md) describes for the web client: a message
+  whose arrival the store stamped within the last ten seconds (`RecordStore::arrived_within`), as
+  its author's name and its text as a notification words it, leaving out the reader's own and
+  blocked people's.
+
+`app/examples/a11y.rs` reads the tree as a screen reader on Linux does: it hands its headless
+window's tree to AccessKit's Unix adapter (`Window::attach_a11y_adapter`) inside a D-Bus session of
+its own with an AT-SPI bus, reads it back through `gi.repository.Atspi`
+(`examples/support/atspi_audit.py`), and audits each screen by rules after axe's: every control
+named and pressable, images named, headings and labels not empty, dialogs named, list items in
+lists, every landmark saying its kind, one main landmark, named regions named by their headings, no
+content outside landmarks, no duplicate ids, menus named, and exactly one polite live region. It
+presses Settings' announce switch through AT-SPI, as a screen reader would, and checks that a
+message posted by someone else is heard and the reader's own is not, and that nothing is heard while
+the setting is off. It checks the tree is the same in every palette, scheme, and contrast, whose
+colours `theme.rs`'s tests hold to WCAG's contrast. A violation the kit causes and this client does
+not fork is listed in its `KNOWN`, with the reason, and the run fails when one is no longer found.
+
 ## Forks
 
-Five crates are built from copies under `client/gpui/forks/`. Four are put in place of the published
+Seven crates are built from copies under `client/gpui/forks/`. Six are put in place of the published
 ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input counts as the
-pointer's, a base text style for the window, a scale of the text within part of it, and what the
-message list needs to hold the view still; `gpui_renderer_wgpu`, whose text system draws a variable
-font at the weight asked for and paints COLRv1 colour glyphs; `markdown` (markdown-rs), which reads
-`*` and `_` written against each other as micromark does; and `accesskit_android`, which sends
-Android no accessibility event while accessibility is off. The fourth, `gpui_platform_android`, is
-GPUI's Android platform, which `aspen-android` names by path (see Android). Each changes as little
-as it can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its
-own directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
+pointer's, a base text style for the window, a scale of the text within part of it, what the message
+list needs to hold the view still, and what its accessibility tree says of pressed controls and
+labels, and Click pressing an element wherever it is; `gpui_renderer_wgpu`, whose text system draws
+a variable font at the weight asked for and paints COLRv1 colour glyphs; `markdown` (markdown-rs),
+which reads `*` and `_` written against each other as micromark does; `accesskit_android`, which
+sends Android no accessibility event while accessibility is off; `accesskit_atspi_common`, which
+tells AT-SPI which landmark a landmark is, that a disabled button is disabled, and which nodes are
+in a live region; and `gpui-component`, whose Close buttons are named in the app's language and
+whose icon-only buttons' tooltips are their names. The seventh, `gpui_platform_android`, is GPUI's
+Android platform, which `aspen-android` names by path (see Android). Each changes as little as it
+can, marks each change `Aspen fork:`, and is a workspace of its own, its tests run from its own
+directory. `forks/README.md` says what each changes, how to run its tests, and when it can be
 dropped.
 
 ## Android

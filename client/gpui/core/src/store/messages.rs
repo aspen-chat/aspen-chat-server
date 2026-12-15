@@ -75,6 +75,13 @@ impl RecordStore {
         self.arrivals.get(&message).copied()
     }
 
+    /// Whether a message arrived (`arrived_at`) no more than `within` milliseconds ago, by the
+    /// store's clock, which stamped it.
+    pub fn arrived_within(&self, message: MessageId, within: i64) -> bool {
+        self.arrived_at(message)
+            .is_some_and(|at| (self.now)() - at <= within)
+    }
+
     /// When a message was deleted, by the store's clock, if that happened while the app was
     /// open; for drawing it going.
     pub fn departed_at(&self, message: MessageId) -> Option<i64> {

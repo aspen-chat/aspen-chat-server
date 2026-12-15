@@ -6,6 +6,7 @@ use super::Home;
 use crate::avatar::{AvatarSize, avatar};
 use crate::foot::foot_height;
 use crate::icons::Icon;
+use crate::named_menu::{NamedContextMenu as _, NamedDropdownMenu as _};
 use crate::presence;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
@@ -14,7 +15,6 @@ use aspen_client_core::presence::status_name;
 use aspen_client_core::profile::status_line;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -29,6 +29,7 @@ impl Home {
             let status = me.online_status;
             let line = me.status.as_ref().map(status_line);
             let (sync, io) = (self.sync.clone(), self.io.clone());
+            let menu_name = tr::presence::change(status_name(status));
             let menu_sync = sync.clone();
             let menu_io = io.clone();
             let trigger = Button::new("presence-menu")
@@ -37,7 +38,7 @@ impl Home {
                 .min_w_0()
                 .h_auto()
                 .p_1()
-                .accessibility_label(tr::presence::change(status_name(status)))
+                .accessibility_label(menu_name.clone())
                 .child(
                     div()
                         .flex_row_dir(cx)
@@ -75,16 +76,17 @@ impl Home {
                                 })),
                         ),
                 )
-                .dropdown_menu_with_anchor(Anchor::BottomLeft, move |popup, window, cx| {
+                .named_menu(menu_name.clone(), move |popup, window, cx| {
                     presence::menu(popup, &menu_sync, &menu_io, window, cx)
-                });
+                })
+                .anchor(Anchor::BottomLeft);
             // A right click on the caller's own name opens the same menu.
             div()
                 .id("presence-menu-holder")
                 .flex_1()
                 .min_w_0()
                 .child(trigger)
-                .context_menu(move |popup, window, cx| {
+                .named_context_menu(menu_name, move |popup, window, cx| {
                     presence::menu(popup, &sync, &io, window, cx)
                 })
         });

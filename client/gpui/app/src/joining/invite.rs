@@ -272,7 +272,6 @@ impl Render for InviteScreen {
         };
         v_flex()
             .id("invite-screen")
-            .role(Role::Main)
             .flex_1()
             .items_center()
             .justify_center()

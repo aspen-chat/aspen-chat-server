@@ -11,8 +11,10 @@ use crate::manage::bans::{ban_terms_line, open_ban, open_bulk_ban};
 use crate::manage::colors::{name_color, role_color};
 use crate::manage::search::{MemberSearch, Offered};
 use crate::manage::{failed, hint, labelled};
+use crate::named_menu::NamedDropdownMenu as _;
 use crate::profile_card::Place;
 use crate::replies::person_name;
+use crate::spoken;
 use aspen_client_core::community_settings::{BanChoice, assignable_roles, member_moderation};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
@@ -24,7 +26,7 @@ use aspen_wire::{CommunityId, RoleId, UserId};
 use futures::future::LocalBoxFuture;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
@@ -279,7 +281,7 @@ impl Members {
                 .icon(KitIcon::new(Icon::CaretDown).xsmall())
                 .accessibility_label(tr::members::roles_of(&name))
                 .disabled(pending)
-                .dropdown_menu(move |menu, _, _| {
+                .named_menu(tr::members::roles_of(&name), move |menu, _, _| {
                     choices
                         .iter()
                         .fold(menu, |menu, (role, role_name, has, changes)| {
@@ -545,12 +547,8 @@ impl Members {
             .border_t_1()
             .border_color(theme.border)
             .child(
-                div()
-                    .id("banned-heading")
-                    .role(gpui_kit::Role::Heading)
-                    .aria_level(3)
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(tr::members::banned_heading()),
+                spoken::heading("banned-heading", 3, tr::members::banned_heading())
+                    .font_weight(FontWeight::MEDIUM),
             )
             .child(body)
             .children(failed("bans-failed", self.bans_error.clone(), cx))

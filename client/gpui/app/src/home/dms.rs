@@ -30,7 +30,7 @@ use aspen_wire::{ChannelId, UserId};
 use futures::FutureExt as _;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem, ShowContextMenu};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::v_flex;
@@ -137,7 +137,7 @@ impl Home {
     /// "Direct messages", heading the DMs, with the button that starts one.
     pub(super) fn dms_header(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens();
-        let title = tr::dms::label();
+        let title = self.sidebar_title();
         div()
             .flex_row_dir(cx)
             .flex_none()
@@ -296,9 +296,6 @@ impl Home {
                         };
                         match row_key(&event.keystroke, at, keys.len()) {
                             Some(RowKey::Focus(to)) => home.list.rows.focus(&keys[to], window, cx),
-                            Some(RowKey::Menu) => {
-                                window.dispatch_action(Box::new(ShowContextMenu), cx)
-                            }
                             // DMs keep the order of their latest messages.
                             Some(RowKey::Move(_)) | None => return,
                         }
@@ -430,7 +427,12 @@ impl Home {
                 .children(mention_badge(i64::from(*tags), cx))
                 .children(bell)
                 .child(menu_button);
-        super::with_menu(format!("channel-{key}"), row, self.dm_menu(dm, cx))
+        super::with_menu(
+            format!("channel-{key}"),
+            tr::mute::options(&dm.title),
+            row,
+            self.dm_menu(dm, cx),
+        )
     }
 
     /// A DM's menu: the channel's items, then blocking or unblocking the other person of a

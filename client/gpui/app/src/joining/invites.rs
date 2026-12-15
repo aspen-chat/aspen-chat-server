@@ -8,6 +8,7 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
 use crate::media::Media;
+use crate::named_menu::NamedDropdownMenu as _;
 use crate::qr::invite_qr;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::invite_links::{InviteEnd, InviteLifetime, InviteLinks, revocable};
@@ -18,7 +19,7 @@ use aspen_wire::CommunityId;
 use aspen_wire::permissions::Permissions;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as KitIcon, Selectable as _, Sizable as _, WindowExt as _,
     h_flex, v_flex,
@@ -89,8 +90,15 @@ impl InviteManager {
             &code,
             window,
             |manager, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    manager.create(window, cx);
+                match event {
+                    InputEvent::PressEnter { .. } => manager.create(window, cx),
+                    // What was refused is being corrected: the refusal no longer applies.
+                    InputEvent::Change => {
+                        if manager.error.take().is_some() {
+                            cx.notify();
+                        }
+                    }
+                    InputEvent::Focus | InputEvent::Blur => {}
                 }
             },
         );
@@ -241,7 +249,7 @@ impl InviteManager {
             .label(lifetime_name(lifetime))
             .icon(KitIcon::new(Icon::CaretDown).small())
             .accessibility_label(tr::expiry_label())
-            .dropdown_menu(move |menu, _, _| {
+            .named_menu(tr::expiry_label(), move |menu, _, _| {
                 InviteLifetime::ALL.into_iter().fold(menu, |menu, choice| {
                     let manager = manager.clone();
                     menu.item(
@@ -323,7 +331,7 @@ impl InviteManager {
                 .small()
                 .label(tr::change_expiry())
                 .accessibility_label(tr::change_invite_expiry(code.clone()))
-                .dropdown_menu(move |menu, _, _| {
+                .named_menu(tr::change_invite_expiry(code.clone()), move |menu, _, _| {
                     InviteLifetime::ALL.into_iter().fold(menu, |menu, choice| {
                         let (manager, code) = (manager.clone(), code.clone());
                         menu.item(PopupMenuItem::new(lifetime_name(choice)).on_click(
