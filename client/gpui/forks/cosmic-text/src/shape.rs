@@ -151,6 +151,9 @@ fn shape_fallback(
     // among it).
     buffer.set_pre_context(&line[..start_run]);
     buffer.set_post_context(&line[end_run..]);
+    if let Some(script) = run_script(line, start_run, end_run) {
+        buffer.set_script(script);
+    }
     buffer.guess_segment_properties();
 
     let rtl = matches!(buffer.direction(), harfrust::Direction::RightToLeft);
@@ -427,10 +430,88 @@ fn shape_run(
     font_system.shape_buffer.scripts = scripts;
 }
 
+/// Aspen fork: the script `line[start..end]` is shaped in where it has none of its own, only
+/// characters of the Common and Inherited scripts (digits, punctuation, spaces): the script of the
+/// nearest such character before it in the line, or else after it, as UAX #24 resolves them and
+/// Chromium shapes them. `None` where the run has a script of its own, which shaping finds, or the
+/// line has none. A number after Hebrew is shaped as Hebrew, whose shaper applies no `GPOS` from
+/// a face without Hebrew in it, and so is not kerned, as Chromium draws it.
+fn run_script(line: &str, start: usize, end: usize) -> Option<harfrust::Script> {
+    let strong = |character: char| match character.script() {
+        Script::Common | Script::Inherited | Script::Unknown => None,
+        script => Some(script),
+    };
+    if line[start..end].chars().any(|character| strong(character).is_some()) {
+        return None;
+    }
+    let script = line[..start]
+        .chars()
+        .rev()
+        .find_map(strong)
+        .or_else(|| line[end..].chars().find_map(strong))?;
+    let code: [u8; 4] = script.short_name().as_bytes().try_into().ok()?;
+    harfrust::Script::from_iso15924_tag(harfrust::Tag::new(&code))
+}
+
+/// Aspen fork: how a grapheme asks to be drawn (UTS #51): as an emoji where it holds variation
+/// selector 16, as text where it holds variation selector 15.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presentation {
+    Emoji,
+    Text,
+    /// Asks for neither: drawn by the first face that has it.
+    Either,
+}
+
+impl Presentation {
+    pub fn of(grapheme: &str) -> Self {
+        if grapheme.contains('\u{FE0F}') {
+            Self::Emoji
+        } else if grapheme.contains('\u{FE0E}') {
+            Self::Text
+        } else {
+            Self::Either
+        }
+    }
+
+    /// Whether a face, colour or not, draws this presentation.
+    pub fn drawn_by(self, colour: bool) -> bool {
+        match self {
+            Self::Emoji => colour,
+            Self::Text => !colour,
+            Self::Either => true,
+        }
+    }
+}
+
+/// Aspen fork: whether a face draws `grapheme` as Chromium chooses one: it has every character
+/// shaping does not hide (`has`), and it is a colour face where the grapheme asks for an emoji
+/// and not one where it asks for text. Where no face does, a caller takes the first face that
+/// has every character, and where none has, the first that has the grapheme's first.
+pub fn face_draws(grapheme: &str, has: impl Fn(char) -> bool, colour: bool) -> bool {
+    Presentation::of(grapheme).drawn_by(colour) && face_has(grapheme, has)
+}
+
+/// Aspen fork: whether `has` holds for every character of `grapheme` shaping does not hide.
+pub fn face_has(grapheme: &str, has: impl Fn(char) -> bool) -> bool {
+    grapheme
+        .chars()
+        .all(|character| harfrust::is_default_ignorable(character) || has(character))
+}
+
+/// Aspen fork: whether `font` draws in colour (`COLR`, `CBDT`, or `sbix`), as an emoji face does.
+#[cfg(feature = "swash")]
+pub fn is_colour(font: &Font) -> bool {
+    let swash = font.as_swash();
+    [b"COLR", b"CBDT", b"sbix"]
+        .iter()
+        .any(|tag| swash.table(swash::tag_from_bytes(tag)).is_some())
+}
+
 /// Aspen fork: shapes `line[start_run..end_run]` by grapheme coverage
 /// ([`crate::FontSystem::set_lays_out_unwrapped`]): each grapheme in the first face the fallback
-/// order gives that has all its characters (or, where none has, its first character), each run
-/// of graphemes in one face shaped together with the rest of the line as context.
+/// order gives that draws it ([`face_draws`]), each run of graphemes in one face shaped together
+/// with the rest of the line as context.
 #[cfg(feature = "swash")]
 #[allow(clippy::too_many_arguments)]
 fn shape_run_by_coverage(
@@ -447,20 +528,19 @@ fn shape_run_by_coverage(
         font.as_swash().charmap().map(character) != 0
     }
 
-    let mut fonts: Vec<alloc::sync::Arc<Font>> = vec![first];
+    let mut fonts: Vec<(alloc::sync::Arc<Font>, bool)> = vec![(first.clone(), is_colour(&first))];
     let mut exhausted = false;
     let mut segments: Vec<(usize, usize, usize)> = Vec::new();
     for (offset, grapheme) in line[start_run..end_run].grapheme_indices(true) {
-        let covers = |font: &Font| {
-            grapheme
-                .chars()
-                .all(|character| harfrust::is_default_ignorable(character) || has(font, character))
+        let draws = |(font, colour): &(alloc::sync::Arc<Font>, bool)| {
+            face_draws(grapheme, |character| has(font, character), *colour)
         };
-        let mut chosen = fonts.iter().position(|font| covers(font));
+        let mut chosen = fonts.iter().position(draws);
         while chosen.is_none() && !exhausted {
             match font_iter.next() {
                 Some(font) => {
-                    if covers(&font) {
+                    let font = (font.clone(), is_colour(&font));
+                    if draws(&font) {
                         chosen = Some(fonts.len());
                     }
                     fonts.push(font);
@@ -468,13 +548,19 @@ fn shape_run_by_coverage(
                 None => exhausted = true,
             }
         }
-        let chosen = chosen.unwrap_or_else(|| {
-            grapheme
-                .chars()
-                .next()
-                .and_then(|base| fonts.iter().position(|font| has(font, base)))
-                .unwrap_or(0)
-        });
+        let chosen = chosen
+            .or_else(|| {
+                fonts
+                    .iter()
+                    .position(|(font, _)| face_has(grapheme, |character| has(font, character)))
+            })
+            .unwrap_or_else(|| {
+                grapheme
+                    .chars()
+                    .next()
+                    .and_then(|base| fonts.iter().position(|(font, _)| has(font, base)))
+                    .unwrap_or(0)
+            });
         let start = start_run + offset;
         let end = start + grapheme.len();
         match segments.last_mut() {
@@ -493,7 +579,7 @@ fn shape_run_by_coverage(
         shape_fallback(
             scratch,
             glyphs,
-            &fonts[font],
+            &fonts[font].0,
             line,
             attrs_list,
             start,

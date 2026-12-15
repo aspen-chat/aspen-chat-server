@@ -126,13 +126,33 @@ cp client/gpui/forks/gpui/src/elements/div.rs client/gpui/forks/gpui/src/element
   Emoji, and Arabic or Devanagari faces with no Latin.
 
   Faces without a weight axis are chosen and drawn as before. Its manifest is the published one with
-  a `[workspace]` table and a `[[test]]` added, both marked.
+  a `[workspace]` table, a `[patch.crates-io]` naming the `gpui`, `cosmic-text`, and `harfrust`
+  forks by path for its own tests, and a `[[test]]` added, all marked.
 
   For GPUI's cluster layout (under `gpui` above), it hands GPUI each glyph's pen position and
   advance as cosmic-text laid it out (`GlyphMetrics`), and sets its font system to shape each line
   whole (`set_lays_out_unwrapped`, under `cosmic-text` below). `CosmicTextSystem::face_source` gives
   the bytes, index, family, and weight a `FontId` is drawn from, which the client's text checks
   shape again with HarfBuzz to compare.
+
+  It chooses the face of a font's fallback chain that draws a grapheme as cosmic-text's shaping does
+  (`pick_covering_slot`, through `cosmic_text::face_draws`): the first face that has all of the
+  grapheme, and a colour face where it asks for an emoji (variation selector 16) or one that is not
+  where it asks for text (variation selector 15), leaving a grapheme no face of the chain draws so
+  to the system's faces. Upstream chooses by the grapheme's first character alone, and sends every
+  grapheme starting with an ASCII character to the primary face, so a keycap (`1️⃣`) was drawn from
+  FreeMono's outline keycap, `©️` as text, and `☺︎` as an emoji.
+
+  A line's ascent and descent, which place its baseline in its line height, are those of the fonts
+  its runs ask for (`asked_extent`), as CSS places a line's baseline by its first available font.
+  Upstream takes the largest of every face that draws part of the line, so a line in Mongolian,
+  Tibetan, Javanese, Korean, or another script drawn from a fallback face with its own metrics sat
+  up to four points above or below where Chromium draws it, and moved when such a face appeared in
+  it.
+
+  Upstream's unit test `index_for_position_past_line_width` is ignored, with the reason: it looks
+  for a trailing zero-width space drawn past the line's width, which GPUI's cluster layout does not
+  draw.
 
 - **For Android:** `CosmicTextSystem::new_with_font_dirs`, which `gpui_platform_android` builds its
   text system with, reads the fonts of the directories it is given (`/system/fonts`, which fontdb
@@ -177,19 +197,27 @@ versions the client builds:
 
 ```sh
 cd client/gpui/forks/gpui_renderer_wgpu
-cp ../../Cargo.lock .   # ignored; cargo adds the fork's dev-dependencies to it
+cp ../../Cargo.lock .   # not ignored: remove it afterwards
 cargo test --test variable_weight --test colr
+rm Cargo.lock
 ```
 
-Upstream's unit tests (`src/`) read fixture fonts from the GPUI repository and do not compile here.
-Run them, with the fork's sources laid over and `tiny-skia` added for `src/colr.rs`, in a checkout
-of GPUI at `v0.3.0` with `client/gpui/fonts` linked at its root as `fonts`, so Aspen's tests find
-their fonts there too:
+Upstream's unit tests (`src/`), Aspen's among them, read fixture fonts from the GPUI repository and
+do not compile here. Run them in a checkout of GPUI at `v0.3.0` with the `gpui` and
+`gpui_renderer_wgpu` forks' sources laid over its crates, the dependencies they add named in its
+manifests, the `cosmic-text` and `harfrust` forks patched in, and `client/gpui/fonts` linked at its
+root as `fonts`, so Aspen's tests find their fonts there too:
 
 ```sh
-cp -r client/gpui/forks/gpui_renderer_wgpu/{src,tests} <gpui>/crates/gpui_renderer_wgpu/
+forks="$PWD/client/gpui/forks"
+rm -r <gpui>/crates/gpui/src && cp -r "$forks/gpui/src" <gpui>/crates/gpui/
+cp -r "$forks"/gpui_renderer_wgpu/{src,tests} <gpui>/crates/gpui_renderer_wgpu/
 ln -s "$PWD/client/gpui/fonts" <gpui>/fonts
+(cd <gpui> && cargo add -p gpui icu_properties@2 --no-default-features -F compiled_data,unicode_bidi)
+(cd <gpui> && cargo add -p gpui unicode-bidi@0.3)
 (cd <gpui> && cargo add -p gpui_renderer_wgpu tiny-skia@0.12 --no-default-features -F std,simd)
+printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%s" }\n' \
+  "$forks/cosmic-text" "$forks/harfrust" >> <gpui>/Cargo.toml
 (cd <gpui> && cargo test -p gpui_renderer_wgpu --all-features)
 ```
 
@@ -212,9 +240,20 @@ ln -s "$PWD/client/gpui/fonts" <gpui>/fonts
     face and splices the clusters that face lacks in from another face's shaping of the whole run,
     which can split a cluster between two faces.
 
+  A grapheme that asks for an emoji (variation selector 16) is drawn from the first colour face that
+  has it, and one that asks for text (variation selector 15) from the first face that is not colour
+  (`Presentation`, `face_draws`, `is_colour`), as Chromium draws them; where no face draws it so,
+  the first face that has it. GPUI's text system chooses within a font's fallback chain by the same
+  rule.
+
   And for every caller, `shape_fallback` hands the shaper the text around the run it shapes as
-  context, which Arabic joining reads across a change of face. Its manifest has a `[workspace]`
-  table and names the `harfrust` fork below by path, both marked.
+  context, which Arabic joining reads across a change of face, and shapes a run of only Common and
+  Inherited characters (digits, punctuation, spaces) in the script of the text before it, or after
+  it at the line's start (`run_script`), as UAX #24 resolves them and Chromium shapes them. Upstream
+  lets the shaper guess the script from the run alone, so a number after Hebrew was shaped as Common
+  and kerned, where HarfBuzz's Hebrew shaper applies no `GPOS` from a face without Hebrew in it and
+  Chromium does not kern it. Its manifest has a `[workspace]` table and names the `harfrust` fork
+  below by path, both marked.
 
 - **Upstream's own fix:** none. Drop this fork if cosmic-text gains a way to shape lines unwrapped
   whole and by coverage, or if GPUI's text system moves off cosmic-text.
@@ -226,8 +265,9 @@ Upstream's tests run with the change off, as upstream's callers have it; the cli
 
 ```sh
 cd client/gpui/forks/cosmic-text
-cp ../../Cargo.lock .
+cp ../../Cargo.lock .   # not ignored: remove it afterwards
 cargo test
+rm Cargo.lock
 ```
 
 ## `harfrust`
@@ -261,8 +301,9 @@ its own:
 
 ```sh
 cd client/gpui/forks/harfrust
-cp ../../Cargo.lock .
+cp ../../Cargo.lock .   # not ignored: remove it afterwards
 cargo test
+rm Cargo.lock
 ```
 
 ## `gpui-base`
@@ -315,8 +356,9 @@ are the ones its changes touch:
 
 ```sh
 cd client/gpui/forks/gpui-base
-cp ../../Cargo.lock .
+cp ../../Cargo.lock .   # not ignored: remove it afterwards
 cargo test --features test-support --lib -- input::
+rm Cargo.lock
 ```
 
 ## `gpui_platform_android`

@@ -42,13 +42,25 @@ pub fn shape(
         font.set_variations(&[hb::Variation::new(b"wght", f32::from(face.weight))]);
     }
     let buffer = hb::UnicodeBuffer::new()
-        .add_str_item(text, &text[range])
+        .add_str_item(text, &text[range.clone()])
         .set_direction(if rtl {
             hb::Direction::Rtl
         } else {
             hb::Direction::Ltr
-        })
-        .guess_segment_properties();
+        });
+    // The script of the run the item lies in (UAX #24), which for an item of digits or other
+    // Common characters is the script of the text around it, not one HarfBuzz would guess from
+    // the item alone: Hebrew's shaper, for one, applies no GPOS from a face without Hebrew in it.
+    let buffer = match script_runs(text)
+        .into_iter()
+        .find(|(run, _)| run.contains(&range.start))
+    {
+        Some((_, script)) if script != "Zyyy" => {
+            buffer.set_script(script.parse().expect("an ISO 15924 code is a tag"))
+        }
+        _ => buffer,
+    }
+    .guess_segment_properties();
     let output = hb::shape(&font, buffer, &[]);
     let scale = font_size / upem;
     let mut pen = 0.;

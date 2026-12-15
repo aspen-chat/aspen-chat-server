@@ -13,6 +13,8 @@
 //
 // `--check` writes nothing and exits 1 if the file differs from what Chromium answers now.
 
+/* global document, getSelection -- what `page.evaluate` runs, runs in the page */
+
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
