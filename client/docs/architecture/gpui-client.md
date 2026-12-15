@@ -102,6 +102,7 @@ the other's files or both run the same vectors.
   | `spec/schedule_time_vectors.json`               | `core/src/composer/schedule.rs`                     | `packages/app/src/features/messages/scheduleTimes.test.ts`                                            |
   | `spec/permission_vectors.json`                  | `core/src/community_settings.rs`                    | `packages/protocol/test/permissions.test.ts`                                                          |
   | `spec/name_color_vectors.json`                  | `core/src/name_colors.rs`                           | `packages/app/src/theme/nameColors.test.ts`                                                           |
+  | `spec/call_length_vectors.json`                 | `core/src/i18n/tests.rs`                            | `packages/app/src/features/messages/callLength.test.ts`                                               |
 
 ## What a message shows besides its text
 
@@ -142,7 +143,10 @@ What differs from the TypeScript client:
   kept for the run: the TypeScript client's picker keeps its own in its own storage, not among the
   preferences either client reads.
 - **The tools beside the box** are one list (`Composer::tools`), drawn as buttons on a medium window
-  and folded into the + menu on a narrow one, as the TypeScript client folds them.
+  and folded into the + menu on a narrow one, as the TypeScript client folds them: attaching a file,
+  opening a poll (where the caller holds Create polls), and choosing a time, the last two never in a
+  thread not made yet. A choice of emoji that may be none (a poll option's) is
+  `emoji_picker::choice_popover`, whose button under the picker clears it.
 - **A time typed by hand** is `app::date_field::DateField`, a segment per part in the order and with
   the separators ICU gives the reader's language (`i18n::date_field_layout`), each segment moved by
   the arrows and typed with digits as a browser's own date field is. Each is named by the field's
@@ -348,6 +352,31 @@ state.
   said in a toast once the dialog has gone, where the TypeScript client says it in the picker.
 
 `app/examples/dms.rs` drives these against a deployment as the sidebar's driver does.
+
+## Polls and system notices
+
+- **A poll** is drawn in its message by `app::polls::card`, an entity kept while its row is drawn
+  (`use_keyed_state`), so what is typed in its write-in field outlives a redraw of the list. What it
+  decides (the answers and their indexes, the outcome, the time left, each share) is `core::polls`,
+  as `poll.ts` decides it; the tally is the poll record's `results`, which every vote republishes,
+  so nothing counts votes. The time left is drawn again each second in the poll's last hour and each
+  minute before, on the deployment's clock. A poll's row is laid out again on its topic, and when
+  the card's own state changes its height. The voters dialog reads a page at a time
+  (`Sync::load_voters`); a write-in's removal asks first (`manage::Confirm`).
+- **Opening one** is the message box's poll tool (`polls::create`), bounded by the deployment's
+  limits as the request is (`Sync::create_poll`, which holds a poll the channel's mana holds back as
+  any held message).
+- **System notices** (`app::notices`) stand alone, under no header and with no actions or menu, as
+  `NoticeRow` draws them: a DM call's record, a missed call, someone joining, a community growing
+  large, and a poll's closing with a link back to it. `core::groups::stands_alone` decides which
+  kinds group. A call's length is written out by ICU4X's unit formatting (`i18n::call_length`, the
+  `icu_experimental` crate, whose version follows the other ICU4X crates'), as `Intl.NumberFormat`
+  writes it in `callLength.ts`; `spec/call_length_vectors.json` holds the two to the same words. A
+  person named in a notice is `app::person_chip`, whose press opens their card
+  (`person_chip::open_person_card`), which only logs until the app draws one.
+
+`app/examples/polls.rs` drives these against a deployment whose large-community threshold is two
+members. A call's notice cannot be caused by a request, so `core::notices`' tests hold its words.
 
 ## Forks
 

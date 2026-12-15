@@ -193,6 +193,8 @@ struct Shown {
     field_date_times: icu_datetime::DateTimeFormatter<icu_datetime::fieldsets::YMDT>,
     /// Lists joined as the shown locale joins things: `A, B, and C` in English.
     lists: icu_list::ListFormatter,
+    /// Hours, minutes, and seconds named in full: `2 minutes` in English.
+    durations: Durations,
 }
 
 thread_local! {
@@ -376,6 +378,7 @@ pub fn show(resolved: Resolved) {
         weekday_date_times,
         field_date_times,
         lists: list_formatter(&locale),
+        durations: Durations::of(&locale),
         plurals: plural_rules(&locale, PluralRuleType::Cardinal),
         ordinals: plural_rules(&locale, PluralRuleType::Ordinal),
         english_plurals: plural_rules(&english_locale, PluralRuleType::Cardinal),
@@ -656,6 +659,88 @@ impl writeable::PartsWrite for ListPieces {
         let written = write(self);
         self.in_item = was;
         written
+    }
+}
+
+/// How long a call lasted, in words of the shown language (`callLength.ts`): hours, minutes,
+/// and seconds, each named in full and joined as a list ("1 hour and 5 minutes"), leaving out
+/// parts that are zero, and seconds once it reached an hour. A call of no time at all lasted "0
+/// seconds". `spec/call_length_vectors.json` holds it to the TypeScript client's.
+pub fn call_length(seconds: u64) -> String {
+    let shown = current();
+    call_length_with(&shown.durations, &shown.lists, seconds)
+}
+
+/// [`call_length`] as `tag`'s locale writes it, whatever is shown.
+pub fn call_length_in(tag: &str, seconds: u64) -> String {
+    let locale = locale_of(tag);
+    call_length_with(&Durations::of(&locale), &list_formatter(&locale), seconds)
+}
+
+fn call_length_with(units: &Durations, lists: &icu_list::ListFormatter, seconds: u64) -> String {
+    let hours = seconds / 3600;
+    let minutes = seconds % 3600 / 60;
+    let rest = seconds % 60;
+    let mut parts = Vec::with_capacity(2);
+    if hours > 0 {
+        parts.push(Durations::write(&units.hour, hours));
+    }
+    if minutes > 0 {
+        parts.push(Durations::write(&units.minute, minutes));
+    }
+    if rest > 0 && hours == 0 {
+        parts.push(Durations::write(&units.second, rest));
+    }
+    if parts.is_empty() {
+        return Durations::write(&units.second, 0);
+    }
+    use writeable::Writeable as _;
+    lists.format(parts.iter()).write_to_string().into_owned()
+}
+
+/// The units of time a locale names in full (`Intl.NumberFormat`'s `unitDisplay: "long"`), or
+/// English's where compiled data has none for it.
+struct Durations {
+    hour: DurationUnit,
+    minute: DurationUnit,
+    second: DurationUnit,
+}
+
+type DurationUnit = icu_experimental::dimension::units::categorized_formatter::CategorizedFormatter<
+    icu_experimental::measure::category::Duration,
+>;
+
+impl Durations {
+    fn of(locale: &Locale) -> Durations {
+        use icu_experimental::measure::category::Duration;
+        let unit = |unit: fn() -> icu_experimental::measure::category::CategorizedMeasureUnit<
+            Duration,
+        >| {
+            let options = icu_experimental::dimension::units::options::UnitsFormatterOptions::from(
+                icu_experimental::dimension::units::options::Width::Long,
+            );
+            DurationUnit::try_new_core(locale.into(), unit(), options)
+                .or_else(|_| {
+                    DurationUnit::try_new_core(
+                        (&ENGLISH.parse::<Locale>().expect("en is a locale")).into(),
+                        unit(),
+                        options,
+                    )
+                })
+                .expect("compiled data has English's units of time")
+        };
+        Durations {
+            hour: unit(Duration::hour),
+            minute: unit(Duration::minute),
+            second: unit(Duration::second),
+        }
+    }
+
+    fn write(unit: &DurationUnit, value: u64) -> String {
+        use writeable::Writeable as _;
+        unit.format_fixed_decimal(&fixed_decimal::Decimal::from(value))
+            .write_to_string()
+            .into_owned()
     }
 }
 

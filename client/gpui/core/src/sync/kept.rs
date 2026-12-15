@@ -8,20 +8,21 @@ use super::{State, Sync, not_found};
 use crate::net::Error;
 use crate::store::Missing;
 use aspen_client_api::operations::{
-    self as ops, GetPollQuery, ListFrequentEmojiQuery, ReadSavedMessagesQuery,
+    self as ops, CreatePollAnswer, GetPollQuery, ListFrequentEmojiQuery, ListVotersQuery,
+    ReadSavedMessagesQuery,
 };
 use aspen_client_api::{
-    HeldMessageId, Included, MessageInclude, PollInclude, ScheduledMessageCreateRequest,
-    ScheduledMessageCreateRequestContent, ScheduledMessageInclude, ScheduledMessageUpdateRequest,
-    WriteInRequest, WriteInRequestLabel, WriteInResult,
+    HeldMessage, HeldMessageId, Included, MessageInclude, PageUser, PollCreateRequest, PollInclude,
+    ScheduledMessageCreateRequest, ScheduledMessageCreateRequestContent, ScheduledMessageInclude,
+    ScheduledMessageUpdateRequest, WriteInRequest, WriteInRequestLabel, WriteInResult,
 };
 use aspen_wire::channel::ChannelType;
 use aspen_wire::held::ScheduledMessage;
 use aspen_wire::message_enum::Attachment;
-use aspen_wire::message_enum::Message;
 use aspen_wire::message_enum::server_event::{
     ChannelEvent, MessageAnnotationEvent, MessageEvent, ServerEvent, UserAnnotationEvent,
 };
+use aspen_wire::message_enum::{Message, Poll};
 use aspen_wire::{AttachmentId, ChannelId, CommunityId, MessageId, PollId};
 use chrono::{DateTime, Utc};
 use futures::FutureExt;
@@ -35,6 +36,19 @@ pub type Load = Shared<LocalBoxFuture<'static, Result<(), Error>>>;
 
 /// How many messages one page of saved messages holds.
 pub const SAVED_PAGE: i32 = 50;
+
+/// How many people one page of an answer's voters holds (`VOTERS_PAGE`).
+pub const VOTERS_PAGE: i32 = 50;
+
+/// What opening a poll came to.
+#[derive(Debug, Clone)]
+pub enum PollMade {
+    /// The poll, held at once; the message showing it arrives on the stream.
+    Posted(Box<Poll>),
+    /// The poll waits for the channel's mana, shown waiting with the caller's held messages
+    /// until it is posted.
+    Held(HeldMessage),
+}
 
 /// What a read of listed messages (saved messages) brings with each, so it renders as in a
 /// channel.
@@ -518,6 +532,62 @@ impl Sync {
             })
         });
         Ok(())
+    }
+
+    /// Opens a poll in `channel`, as a holder of Create polls there may.
+    pub async fn create_poll(
+        &self,
+        channel: ChannelId,
+        request: &PollCreateRequest,
+    ) -> Result<PollMade, Error> {
+        match self
+            .0
+            .client
+            .call(ops::create_poll(&channel, request))
+            .await?
+        {
+            CreatePollAnswer::Status201(poll) => {
+                self.write(|store| store.add_poll(poll.clone()));
+                Ok(PollMade::Posted(Box::new(poll)))
+            }
+            CreatePollAnswer::Status202(held) => {
+                self.write(|store| store.put_held_message(held.clone()));
+                Ok(PollMade::Held(held))
+            }
+        }
+    }
+
+    /// One page of who voted for `option`, earliest first, after the page `cursor` names; their
+    /// records are kept, so each is named as anywhere else.
+    pub async fn load_voters(
+        &self,
+        poll: PollId,
+        option: u32,
+        cursor: Option<String>,
+    ) -> Result<PageUser, Error> {
+        let since = self.0.runtime.now_ms();
+        let page = self
+            .0
+            .client
+            .call(ops::list_voters(
+                &poll,
+                &option_index(option),
+                &ListVotersQuery {
+                    cursor,
+                    limit: Some(VOTERS_PAGE),
+                },
+            ))
+            .await?;
+        self.write(|store| {
+            store.ingest(
+                Included {
+                    users: Some(page.data.clone()),
+                    ..Default::default()
+                },
+                Some(since),
+            )
+        });
+        Ok(page)
     }
 
     /// Closes a poll before its deadline, as its creator or a holder of Manage messages; the
