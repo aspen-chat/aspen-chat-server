@@ -5,10 +5,11 @@
 //! mapping of its own, returned to the system when the block is freed, but raises that threshold
 //! each time such a block is freed, up to 32 MiB. Past that, decoded pictures (a few hundred KiB to
 //! tens of MiB each) are carved from its heaps, and what they leave when let go stays with the
-//! process. Reading back through a channel of pictures, the app held about 830 MB with the
-//! threshold rising and 440 MB with it fixed. mimalloc and jemalloc, each tried as the global
-//! allocator instead, held as much as the rising threshold, and more at rest (about 220 and 490 MB
-//! in a channel of text, against 170), since each keeps freed spans for reuse.
+//! process. Reading back through a channel of pictures, the app's own memory (anonymous PSS, the
+//! median of three runs) was about 730 MB with the threshold rising and 300 MB with it fixed.
+//! mimalloc and jemalloc, each tried as the global allocator instead, held about 720 and 710 MB
+//! there (mimalloc 520 MB purging freed pages at once), and more in a channel of text (110 and
+//! 380 MB, against glibc's 45), since each keeps freed spans for reuse.
 //!
 //! Windows', macOS's, and Android's allocators give blocks of this size back to the system on
 //! their own; nothing is set there.
