@@ -1,9 +1,9 @@
+use super::clusters::{Clusters, Row};
 use crate::{
     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
     SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
     WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
 };
-use super::clusters::{Clusters, Row};
 use derive_more::{Deref, DerefMut};
 use smallvec::SmallVec;
 use std::{

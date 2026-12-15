@@ -168,6 +168,9 @@ pub struct FontSystem {
 
     /// List of fallbacks
     pub(crate) fallbacks: Fallbacks,
+
+    /// Aspen fork: see [`FontSystem::set_lays_out_unwrapped`].
+    pub(crate) lays_out_unwrapped: bool,
 }
 
 impl fmt::Debug for FontSystem {
@@ -269,7 +272,19 @@ impl FontSystem {
             shape_buffer: ShapeBuffer::default(),
             dyn_fallback: Box::new(impl_fallback),
             fallbacks,
+            lays_out_unwrapped: false,
         }
+    }
+
+    /// Aspen fork: shapes text for a caller that wraps lines itself, laying lines out with
+    /// [`crate::Wrap::None`]. Each run of one direction is then shaped whole, not word by word,
+    /// so kerning and contextual forms reach across the places a line may break; and each
+    /// grapheme is drawn from the first face of the fallback order that has every character of
+    /// it, each run of graphemes in one face shaped together, rather than shaped in the first
+    /// face and the clusters it lacks spliced in from another's shaping of the whole run, which
+    /// can cut a syllable in two.
+    pub fn set_lays_out_unwrapped(&mut self, lays_out_unwrapped: bool) {
+        self.lays_out_unwrapped = lays_out_unwrapped;
     }
 
     /// Create a new [`FontSystem`] with a pre-specified locale and font database.

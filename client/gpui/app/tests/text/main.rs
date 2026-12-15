@@ -255,7 +255,7 @@ fn shaping_matches_harfbuzz() {
                 .iter()
                 .filter(|glyph| range.contains(&glyph.index))
                 .collect();
-            if let Some(difference) = compare(&expected, &actual) {
+            if let Some(difference) = compare(text, range.clone(), &expected, &actual) {
                 report.fail(
                     &case,
                     format!(
@@ -303,26 +303,56 @@ fn items(text: &str, line: &Line, bidi: &reference::Bidi) -> Vec<(Range<usize>, 
 /// The first way GPUI's glyphs differ from HarfBuzz's, or `None` where they agree. The order glyphs
 /// come in is not compared (HarfBuzz gives a run's left to right, GPUI by cluster, and the bidi and
 /// caret checks hold what order decides); each side's are put in one order, by cluster, glyph, and
-/// position from that side's leftmost pen position, and compared glyph by glyph.
-fn compare(expected: &[reference::Glyph], actual: &[&Glyph]) -> Option<String> {
-    fn sorted(glyphs: impl Iterator<Item = (usize, u32, f32, f32)>) -> Vec<(usize, u32, f32, f32)> {
-        let mut glyphs: Vec<_> = glyphs.collect();
-        let left = glyphs.iter().map(|g| g.2).fold(f32::INFINITY, f32::min);
+/// position from that side's leftmost inked glyph's pen position, and compared glyph by glyph. A
+/// glyph of a cluster that draws no ink ([`reference::is_inkless`]) is compared but not its place,
+/// which cannot be seen: harfrust and HarfBuzz 11 order a right-to-left space and the joiner after
+/// it differently, both drawn with the space glyph. Its advance is still held, by where the inked
+/// glyphs after it sit.
+fn compare(
+    text: &str,
+    range: Range<usize>,
+    expected: &[reference::Glyph],
+    actual: &[&Glyph],
+) -> Option<String> {
+    type Placed = (usize, u32, f32, f32, bool);
+    let starts: BTreeSet<usize> = expected.iter().map(|glyph| glyph.cluster).collect();
+    let inkless = |cluster: usize| {
+        let end = starts
+            .range(cluster + 1..)
+            .next()
+            .copied()
+            .unwrap_or(range.end);
+        reference::is_inkless(&text[cluster..end])
+    };
+    let sorted = |glyphs: Vec<(usize, u32, f32, f32)>| -> Vec<Placed> {
+        let mut glyphs: Vec<Placed> = glyphs
+            .into_iter()
+            .map(|(cluster, id, x, y)| (cluster, id, x, y, inkless(cluster)))
+            .collect();
+        let left = glyphs
+            .iter()
+            .filter(|glyph| !glyph.4)
+            .map(|glyph| glyph.2)
+            .fold(f32::INFINITY, f32::min);
         for glyph in &mut glyphs {
             glyph.2 -= left;
         }
         glyphs.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
         glyphs
-    }
-    let expected = sorted(expected.iter().map(|g| (g.cluster, g.id, g.x, g.y)));
-    let actual = sorted(actual.iter().map(|g| (g.index, g.id, g.x, g.y)));
-    let ids = |glyphs: &[(usize, u32, f32, f32)]| -> Vec<(usize, u32)> {
-        glyphs.iter().map(|g| (g.0, g.1)).collect()
     };
+    let expected = sorted(
+        expected
+            .iter()
+            .map(|g| (g.cluster, g.id, g.x, g.y))
+            .collect(),
+    );
+    let actual = sorted(actual.iter().map(|g| (g.index, g.id, g.x, g.y)).collect());
+    let ids =
+        |glyphs: &[Placed]| -> Vec<(usize, u32)> { glyphs.iter().map(|g| (g.0, g.1)).collect() };
     if ids(&expected) != ids(&actual) {
         return Some("the glyphs or their clusters differ".to_owned());
     }
-    for (expected, actual) in expected.iter().zip(&actual) {
+    for (expected, actual) in expected.iter().zip(&actual).filter(|(glyph, _)| !glyph.4) {
         if (expected.2 - actual.2).abs() > POSITION_TOLERANCE
             || (expected.3 - actual.3).abs() > POSITION_TOLERANCE
         {
@@ -626,10 +656,14 @@ const DRAWN_WITH_MARKS: [&str; 8] = [
     "devanagari-conjuncts",
 ];
 
+/// Marks written beside their letter rather than on it: holam, a dot at its letter's upper left.
+const BESIDE_THEIR_BASE: [char; 1] = ['\u{05B9}'];
+
 /// Every combining mark that takes no room of its own (a glyph its face's GDEF classes as a mark,
 /// to which HarfBuzz gives no advance; spacing vowel signs are drawn beside their consonant) is
 /// drawn on its base: in the same cluster as a base glyph, its ink overlapping the base's across.
-/// A mark drawn from a face other than its base's, and so after it, fails here.
+/// A mark drawn from a face other than its base's, and so after it, fails here, as does one whose
+/// face has no anchor to attach it to its base by.
 #[test]
 fn marks_sit_on_their_bases() {
     let stack = Stack::new();
@@ -646,8 +680,8 @@ fn marks_sit_on_their_bases() {
                 }
             }
         }
-        let mut clusters: BTreeMap<usize, (Vec<(f32, f32)>, Vec<(u32, f32, f32)>, bool)> =
-            BTreeMap::new();
+        type Marks = Vec<(u32, f32, f32, String)>;
+        let mut clusters: BTreeMap<usize, (Vec<(f32, f32)>, Marks, bool)> = BTreeMap::new();
         for glyph in &line.glyphs {
             let source = stack.face(glyph.font);
             let mut face = ttf_parser::Face::parse((*source.data).as_ref(), source.index).unwrap();
@@ -665,13 +699,16 @@ fn marks_sit_on_their_bases() {
                     glyph.x + f32::from(bounds.x_max) * scale,
                 )
             });
+            let beside = BESIDE_THEIR_BASE
+                .iter()
+                .any(|&mark| face.glyph_index(mark) == Some(id));
             let (bases, marks, has_base) = clusters.entry(glyph.index).or_default();
             if face.tables().gdef.and_then(|gdef| gdef.glyph_class(id))
                 == Some(ttf_parser::gdef::GlyphClass::Mark)
                 && nonspacing.contains(&(glyph.index, glyph.id))
             {
-                if let Some((left, right)) = ink {
-                    marks.push((glyph.id, left, right));
+                if let Some((left, right)) = ink.filter(|_| !beside) {
+                    marks.push((glyph.id, left, right, source.family.clone()));
                 }
             } else {
                 *has_base = true;
@@ -695,13 +732,13 @@ fn marks_sit_on_their_bases() {
             }
             let left = bases.iter().map(|b| b.0).fold(f32::INFINITY, f32::min);
             let right = bases.iter().map(|b| b.1).fold(f32::NEG_INFINITY, f32::max);
-            for (id, mark_left, mark_right) in marks {
+            for (id, mark_left, mark_right, family) in marks {
                 if mark_right < left - MARK_TOLERANCE || mark_left > right + MARK_TOLERANCE {
                     report.fail(
                         &case,
                         format!(
-                            "{}: mark glyph {id} is inked from {mark_left:.2} to {mark_right:.2}, \
-                             off its base's {left:.2} to {right:.2}",
+                            "{}: mark glyph {id} of {family} is inked from {mark_left:.2} to \
+                             {mark_right:.2}, off its base's {left:.2} to {right:.2}",
                             describe(text, range.clone())
                         ),
                     );

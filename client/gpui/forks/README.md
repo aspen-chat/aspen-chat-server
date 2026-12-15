@@ -47,6 +47,28 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     reveals from where the view was laid out, so a list pinned to its end does not jump, and
     revealing the last item of a list aligned to its bottom pins it to its end, as scrolling there
     does (the End key). Upstream has none of these.
+  - Lines laid out from their clusters (`src/text_system/clusters.rs`), where the text system gives
+    each glyph's pen position and advance (`GlyphMetrics`, carried in `ShapedGlyphs`; the cosmic-text
+    text system below gives them, macOS's and Windows' do not and lay out as upstream does). GPUI
+    takes from the shaper only each cluster's glyphs and width: clusters start on grapheme
+    boundaries, levels come from the bidi algorithm (UAX #9, with ICU4X's classes), a wrapped line
+    is broken in reading order at UAX #14's opportunities, with trailing spaces hanging, and each
+    row is reordered on its own (L1 and L2) and drawn from its first glyph's pen
+    (`LineLayout::pen_at`). Upstream wraps the drawn line from left to right in the order the
+    platform's bidi put it, so a right-to-left paragraph's first row holds its last words, and a
+    right-to-left run cut by a wrap reads backwards.
+  - Carets, hit tests, selections, and arrow-key neighbours answered from the same clusters, by
+    grapheme and in either direction: `ShapedLine::x_for_index`, `index_for_x`,
+    `closest_index_for_x`, `selected_spans`, `visual_neighbor`, and `is_rtl`, and on
+    `WrappedLineLayout` its own `position_for_index` and `index_for_position`, `selection_bounds`
+    (one box per run of adjacent selected clusters in each row, reaching up and down to the ink of
+    the row's glyphs, measured by `TextSystem::glyph_ink`), `visual_neighbor`, `is_rtl`, and
+    `row_ranges`. Upstream answers by glyph, left to right.
+  - `LineWrapper::break_indices` finds break opportunities with ICU4X's dictionary segmenter, so
+    Thai, Lao, Khmer, and Myanmar break between words; upstream's breaks them only at spaces.
+
+  `client/gpui/app/tests/text` holds these against HarfBuzz, ICU4X, and UAX #9 over
+  `spec/text/corpus.json`.
 
   Its manifest is the published one with a `[workspace]` table added and the `[[example]]` targets,
   whose sources are not imported, removed, each marked.
@@ -94,6 +116,12 @@ cp client/gpui/forks/gpui/src/elements/div.rs client/gpui/forks/gpui/src/element
 
   Faces without a weight axis are chosen and drawn as before. Its manifest is the published one with
   a `[workspace]` table and a `[[test]]` added, both marked.
+
+  For GPUI's cluster layout (under `gpui` above), it hands GPUI each glyph's pen position and
+  advance as cosmic-text laid it out (`GlyphMetrics`), and sets its font system to shape each line
+  whole (`set_lays_out_unwrapped`, under `cosmic-text` below). `CosmicTextSystem::face_source` gives
+  the bytes, index, family, and weight a `FontId` is drawn from, which the client's text checks
+  shape again with HarfBuzz to compare.
 
 - **For Android:** `CosmicTextSystem::new_with_font_dirs`, which `gpui_platform_android` builds its
   text system with, reads the fonts of the directories it is given (`/system/fonts`, which fontdb
@@ -152,6 +180,78 @@ cp -r client/gpui/forks/gpui_renderer_wgpu/{src,tests} <gpui>/crates/gpui_render
 ln -s "$PWD/client/gpui/fonts" <gpui>/fonts
 (cd <gpui> && cargo add -p gpui_renderer_wgpu tiny-skia@0.12 --no-default-features -F std,simd)
 (cd <gpui> && cargo test -p gpui_renderer_wgpu --all-features)
+```
+
+## `cosmic-text`
+
+- **Upstream:** [pop-os/cosmic-text](https://github.com/pop-os/cosmic-text), version 0.19.0 as
+  published on crates.io. MIT OR Apache-2.0, `LICENSE-MIT` and `LICENSE-APACHE`.
+- **Imported in:** the commit "GPUI client: import cosmic-text 0.19.0 to fork": the published
+  manifest, sources, tests, test fonts, benches, sample texts, documents, and licences, without
+  cargo's `Cargo.toml.orig` and `.cargo_vcs_info.json` or upstream's screenshots.
+- **What differs:** `FontSystem::set_lays_out_unwrapped`, which the GPUI text system sets, shapes
+  for a caller that wraps lines itself, as GPUI does:
+  - each run of one direction is shaped whole (`ShapeSpan::build` makes the span one word, its
+    spaces kept in it), where upstream shapes each UAX #14 word apart, so kerning and contextual
+    forms never reach across a place a line may break (Japanese, Tibetan, and Latin kerning were
+    lost);
+  - each grapheme is drawn from the first face of the fallback order that has every character of it
+    but the ones shaping hides (`shape_run_by_coverage`, with harfrust's `is_default_ignorable`),
+    and each run of graphemes in one face is shaped together. Upstream shapes the run in its first
+    face and splices the clusters that face lacks in from another face's shaping of the whole run,
+    which can split a cluster between two faces.
+
+  And for every caller, `shape_fallback` hands the shaper the text around the run it shapes as
+  context, which Arabic joining reads across a change of face. Its manifest has a `[workspace]`
+  table and names the `harfrust` fork below by path, both marked.
+
+- **Upstream's own fix:** none. Drop this fork if cosmic-text gains a way to shape lines unwrapped
+  whole and by coverage, or if GPUI's text system moves off cosmic-text.
+
+### Running its tests
+
+Upstream's tests run with the change off, as upstream's callers have it; the client's text checks
+(`client/gpui/app/tests/text`) hold the change against HarfBuzz. It is a workspace of its own:
+
+```sh
+cd client/gpui/forks/cosmic-text
+cp ../../Cargo.lock .
+cargo test
+```
+
+## `harfrust`
+
+- **Upstream:** [harfbuzz/harfrust](https://github.com/harfbuzz/harfrust), version 0.5.2 as published
+  on crates.io, the version cosmic-text 0.19.0 shapes with. MIT, `LICENSE`, which the published
+  crate does not carry, so it is the repository's, as 0.15.0 publishes it.
+- **Imported in:** the commit "GPUI client: import harfrust 0.5.2 to fork": the published manifest,
+  README, and sources, without cargo's `Cargo.toml.orig`, `.cargo_vcs_info.json`, and `Cargo.lock`.
+- **What differs:**
+  - `SequenceContextFormat3::would_apply` (`src/hb/ot/contextual.rs`) matches the sequence against
+    all of its coverages, the first glyph's among them, as HarfBuzz does. 0.5.2 matches it against
+    one more glyph than there are coverages, so it never matches; the Indic shapers ask it whether a
+    consonant has a below-base form when finding a syllable's base, and Noto Sans Bengali forms
+    ra-phala with a format 3 lookup, so every প্র and দ্র was drawn as a visible virama and a whole
+    র.
+  - `is_default_ignorable`, the characters shaping hides, made public for the `cosmic-text` fork,
+    which then need not keep a list of its own.
+
+  Its manifest has a `[workspace]` table, marked.
+
+- **Upstream's own fix:** harfrust 0.14.0 matches format 3 as HarfBuzz does, behind a new API that
+  cosmic-text 0.19.0 does not use; usvg's harfrust 0.12, for text in SVG pictures, still has the
+  bug. Drop this fork when the client's cosmic-text shapes with harfrust 0.14 or later.
+
+### Running its tests
+
+The published crate's unit tests run here; upstream's shaping tests are not published. The client's
+shaping check (`client/gpui/app/tests/text`, the `bengali` case) holds the fix. It is a workspace of
+its own:
+
+```sh
+cd client/gpui/forks/harfrust
+cp ../../Cargo.lock .
+cargo test
 ```
 
 ## `gpui_platform_android`

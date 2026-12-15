@@ -97,12 +97,15 @@ impl Clusters {
             text,
             rtl.map(|rtl| if rtl { Level::rtl() } else { Level::ltr() }),
         );
-        let paragraph_level = info
-            .paragraphs
-            .first()
-            .map_or(rtl.map_or(Level::ltr(), |rtl| {
-                if rtl { Level::rtl() } else { Level::ltr() }
-            }), |paragraph| paragraph.level);
+        let paragraph_level = info.paragraphs.first().map_or(
+            rtl.map_or(
+                Level::ltr(),
+                |rtl| {
+                    if rtl { Level::rtl() } else { Level::ltr() }
+                },
+            ),
+            |paragraph| paragraph.level,
+        );
 
         struct Source {
             glyph: ShapedGlyph,
@@ -168,7 +171,9 @@ impl Clusters {
         }
         if !exact {
             // Each cluster reaches to the next one drawn to its right.
-            let mut by_x: Vec<usize> = (0..clusters.len()).filter(|&ix| pens[ix].is_some()).collect();
+            let mut by_x: Vec<usize> = (0..clusters.len())
+                .filter(|&ix| pens[ix].is_some())
+                .collect();
             by_x.sort_by(|&a, &b| pens[a].unwrap().0.total_cmp(&pens[b].unwrap().0));
             for (order, &ix) in by_x.iter().enumerate() {
                 let next = by_x
@@ -219,7 +224,9 @@ impl Clusters {
     ) -> Vec<Row> {
         let mut breakable = vec![false; self.clusters.len()];
         for index in opportunities {
-            if let Ok(ix) = self.clusters.binary_search_by_key(&index, |cluster| cluster.range.start)
+            if let Ok(ix) = self
+                .clusters
+                .binary_search_by_key(&index, |cluster| cluster.range.start)
             {
                 breakable[ix] = true;
             }
@@ -328,7 +335,11 @@ impl Clusters {
                         let same_run = runs.last().is_some_and(|run| run.0 == glyph.font_id);
                         boundaries.push(WrapBoundary {
                             run_ix: if same_run { runs.len() - 1 } else { runs.len() },
-                            glyph_ix: if same_run { runs.last().unwrap().1.len() } else { 0 },
+                            glyph_ix: if same_run {
+                                runs.last().unwrap().1.len()
+                            } else {
+                                0
+                            },
                         });
                         first = false;
                     }
@@ -378,7 +389,9 @@ impl Clusters {
 
     /// The grapheme boundary at or before `index`.
     fn grapheme_floor(&self, index: usize) -> usize {
-        let at = self.graphemes.partition_point(|&boundary| boundary <= index);
+        let at = self
+            .graphemes
+            .partition_point(|&boundary| boundary <= index);
         self.graphemes[at.saturating_sub(1)]
     }
 
@@ -468,9 +481,10 @@ impl Clusters {
     /// The start of the grapheme drawn over `x` in `row`, from the row's start, or `None` past
     /// either end of the row.
     pub fn index_at(&self, row: &Row, x: Pixels) -> Option<usize> {
-        let placed = row.placed.iter().find(|placed| {
-            x >= placed.x && x < placed.x + self.clusters[placed.cluster].width
-        })?;
+        let placed = row
+            .placed
+            .iter()
+            .find(|placed| x >= placed.x && x < placed.x + self.clusters[placed.cluster].width)?;
         let stops = self.stops(placed);
         // The graphemes' starts, each the edge of its span that comes first in its direction.
         stops
@@ -486,7 +500,11 @@ impl Clusters {
     /// The spans of `row` that `selected` covers, from the row's start, left to right: each run
     /// of adjacent clusters with a grapheme selected, the part of a ligature its selected
     /// graphemes take.
-    pub fn selected_spans(&self, row: &Row, selected: Range<usize>) -> SmallVec<[Range<Pixels>; 2]> {
+    pub fn selected_spans(
+        &self,
+        row: &Row,
+        selected: Range<usize>,
+    ) -> SmallVec<[Range<Pixels>; 2]> {
         let mut spans: SmallVec<[Range<Pixels>; 2]> = SmallVec::new();
         for placed in &row.placed {
             let cluster = &self.clusters[placed.cluster];
@@ -495,10 +513,13 @@ impl Clusters {
             if start >= end {
                 continue;
             }
-            let (from, to) = (self.share(cluster, start), self.share(cluster, end).max(
-                // A selection ending inside a cluster's last grapheme takes all of it.
-                if end == cluster.range.end { 1. } else { 0. },
-            ));
+            let (from, to) = (
+                self.share(cluster, start),
+                self.share(cluster, end).max(
+                    // A selection ending inside a cluster's last grapheme takes all of it.
+                    if end == cluster.range.end { 1. } else { 0. },
+                ),
+            );
             let (left, right) = if placed.level.is_rtl() {
                 (
                     placed.x + cluster.width * (1. - to),
@@ -525,14 +546,17 @@ impl Clusters {
         row: &'a Row,
     ) -> impl Iterator<Item = (FontId, GlyphId, bool, Point<Pixels>)> + 'a {
         row.placed.iter().flat_map(move |placed| {
-            self.clusters[placed.cluster].glyphs.iter().map(move |glyph| {
-                (
-                    glyph.font_id,
-                    glyph.id,
-                    glyph.is_emoji,
-                    point(placed.x + glyph.offset.x, glyph.offset.y),
-                )
-            })
+            self.clusters[placed.cluster]
+                .glyphs
+                .iter()
+                .map(move |glyph| {
+                    (
+                        glyph.font_id,
+                        glyph.id,
+                        glyph.is_emoji,
+                        point(placed.x + glyph.offset.x, glyph.offset.y),
+                    )
+                })
         })
     }
 

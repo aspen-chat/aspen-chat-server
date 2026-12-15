@@ -5,8 +5,8 @@
 
 use gpui_renderer_wgpu::FaceSource;
 use harfbuzz_rs_now as hb;
-use icu_properties::props::{BidiClass, Script};
-use icu_properties::{CodePointMapData, PropertyNamesShort};
+use icu_properties::props::{BidiClass, DefaultIgnorableCodePoint, Script, WhiteSpace};
+use icu_properties::{CodePointMapData, CodePointSetData, PropertyNamesShort};
 use icu_segmenter::options::LineBreakOptions;
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use std::ops::Range;
@@ -157,4 +157,14 @@ pub fn grapheme_starts(text: &str) -> Vec<usize> {
         .segment_str(text)
         .filter(|&index| index != text.len())
         .collect()
+}
+
+/// Whether `text` draws no ink in any face: only white space and default-ignorable characters,
+/// which HarfBuzz draws with the face's space glyph (UAX #44's `White_Space` and
+/// `Default_Ignorable_Code_Point`).
+pub fn is_inkless(text: &str) -> bool {
+    let white = CodePointSetData::new::<WhiteSpace>();
+    let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
+    text.chars()
+        .all(|character| white.contains(character) || ignorable.contains(character))
 }

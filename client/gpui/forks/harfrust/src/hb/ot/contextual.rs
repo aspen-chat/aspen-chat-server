@@ -153,10 +153,15 @@ impl Apply for SequenceContextFormat2<'_> {
 
 impl WouldApply for SequenceContextFormat3<'_> {
     fn would_apply(&self, ctx: &WouldApplyContext) -> bool {
+        // Aspen fork: unlike formats 1 and 2, the coverages include the first glyph's, so the
+        // sequence is as long as they are and glyph `i` is matched against coverage `i`, as
+        // HarfBuzz and `ChainedSequenceContextFormat3` below match it. Indic shapers ask this
+        // when finding a syllable's base, and Noto Sans Bengali's below-base forms are format 3.
         let coverages = self.coverages();
-        ctx.glyphs.len() == coverages.len() + 1
+        ctx.glyphs.len() == coverages.len()
             && coverages
                 .iter()
+                .skip(1)
                 .enumerate()
                 .all(|(i, coverage)| covered(coverage, ctx.glyphs[i + 1]))
     }

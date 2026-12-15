@@ -147,6 +147,10 @@ fn shape_fallback(
     } else {
         buffer.push_str(run);
     }
+    // Aspen fork: the text around the run, which shaping reads past its ends (Arabic joining
+    // among it).
+    buffer.set_pre_context(&line[..start_run]);
+    buffer.set_post_context(&line[end_run..]);
     buffer.guess_segment_properties();
 
     let rtl = matches!(buffer.direction(), harfrust::Direction::RightToLeft);
@@ -302,6 +306,7 @@ fn shape_run(
     let attrs = attrs_list.get_span(start_run);
 
     let fonts = font_system.get_font_matches(&attrs);
+    let lays_out_unwrapped = font_system.lays_out_unwrapped;
 
     let default_families = [&attrs.family];
     let mut font_iter = FontFallbackIter::new(
@@ -314,6 +319,15 @@ fn shape_run(
     );
 
     let font = font_iter.next().expect("no default font found");
+
+    #[cfg(feature = "swash")]
+    if lays_out_unwrapped {
+        shape_run_by_coverage(
+            glyphs, font_iter, font, line, attrs_list, start_run, end_run, span_rtl,
+        );
+        font_system.shape_buffer.scripts = scripts;
+        return;
+    }
 
     let glyph_start = glyphs.len();
     let mut missing = {
@@ -411,6 +425,82 @@ fn shape_run(
 
     // Restore the scripts buffer.
     font_system.shape_buffer.scripts = scripts;
+}
+
+/// Aspen fork: shapes `line[start_run..end_run]` by grapheme coverage
+/// ([`crate::FontSystem::set_lays_out_unwrapped`]): each grapheme in the first face the fallback
+/// order gives that has all its characters (or, where none has, its first character), each run
+/// of graphemes in one face shaped together with the rest of the line as context.
+#[cfg(feature = "swash")]
+#[allow(clippy::too_many_arguments)]
+fn shape_run_by_coverage(
+    glyphs: &mut Vec<ShapeGlyph>,
+    mut font_iter: FontFallbackIter<'_>,
+    first: alloc::sync::Arc<Font>,
+    line: &str,
+    attrs_list: &AttrsList,
+    start_run: usize,
+    end_run: usize,
+    span_rtl: bool,
+) {
+    fn has(font: &Font, character: char) -> bool {
+        font.as_swash().charmap().map(character) != 0
+    }
+
+    let mut fonts: Vec<alloc::sync::Arc<Font>> = vec![first];
+    let mut exhausted = false;
+    let mut segments: Vec<(usize, usize, usize)> = Vec::new();
+    for (offset, grapheme) in line[start_run..end_run].grapheme_indices(true) {
+        let covers = |font: &Font| {
+            grapheme
+                .chars()
+                .all(|character| harfrust::is_default_ignorable(character) || has(font, character))
+        };
+        let mut chosen = fonts.iter().position(|font| covers(font));
+        while chosen.is_none() && !exhausted {
+            match font_iter.next() {
+                Some(font) => {
+                    if covers(&font) {
+                        chosen = Some(fonts.len());
+                    }
+                    fonts.push(font);
+                }
+                None => exhausted = true,
+            }
+        }
+        let chosen = chosen.unwrap_or_else(|| {
+            grapheme
+                .chars()
+                .next()
+                .and_then(|base| fonts.iter().position(|font| has(font, base)))
+                .unwrap_or(0)
+        });
+        let start = start_run + offset;
+        let end = start + grapheme.len();
+        match segments.last_mut() {
+            Some(segment) if segment.2 == chosen => segment.1 = end,
+            _ => segments.push((start, end, chosen)),
+        }
+    }
+
+    // A right-to-left run's glyphs come in the order they are drawn, as one shaping of it would
+    // give them: its last segment's first.
+    if span_rtl {
+        segments.reverse();
+    }
+    let scratch = font_iter.shape_caches();
+    for (start, end, font) in segments {
+        shape_fallback(
+            scratch,
+            glyphs,
+            &fonts[font],
+            line,
+            attrs_list,
+            start,
+            end,
+            span_rtl,
+        );
+    }
 }
 
 #[cfg(feature = "shape-run-cache")]
@@ -966,8 +1056,16 @@ impl ShapeSpan {
             cached_words.extend(words.drain(..).rev());
         }
 
+        // Aspen fork: the whole span as one word, for a caller that wraps lines itself
+        // ([`crate::FontSystem::set_lays_out_unwrapped`]).
+        let breaks: Vec<(usize, unicode_linebreak::BreakOpportunity)> =
+            if font_system.lays_out_unwrapped {
+                vec![(span.len(), unicode_linebreak::BreakOpportunity::Mandatory)]
+            } else {
+                unicode_linebreak::linebreaks(span).collect()
+            };
         let mut start_word = 0;
-        for (end_lb, _) in unicode_linebreak::linebreaks(span) {
+        for (end_lb, _) in breaks {
             // Check if this break opportunity splits a likely ligature (e.g. "|>" or "!=")
             if end_lb > 0 && end_lb < span.len() {
                 let start_idx = span_range.start;
@@ -1036,7 +1134,13 @@ impl ShapeSpan {
             }
 
             let mut start_lb = end_lb;
-            for (i, c) in span[start_word..end_lb].char_indices().rev() {
+            // Aspen fork: a span shaped whole keeps its spaces in its one word.
+            let trailing = if font_system.lays_out_unwrapped {
+                ""
+            } else {
+                &span[start_word..end_lb]
+            };
+            for (i, c) in trailing.char_indices().rev() {
                 // TODO: Not all whitespace characters are linebreakable, e.g. 00A0 (No-break
                 // space)
                 // https://www.unicode.org/reports/tr14/#GL

@@ -5,9 +5,10 @@ use cosmic_text::{
 };
 use gpui::{
     Bounds, DevicePixels, FallbackFontClass, Font, FontFallbacks, FontFeatures, FontId,
-    FontMetrics, FontRun, GlyphId, GlyphMetrics, IsZero as _, LineLayout, MissingGlyph, MissingGlyphSink, Pixels,
-    PlatformTextSystem, RenderGlyphParams, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ShapedGlyph,
-    ShapedRun, SharedString, Size, TextRenderingMode, point, size,
+    FontMetrics, FontRun, GlyphId, GlyphMetrics, IsZero as _, LineLayout, MissingGlyph,
+    MissingGlyphSink, Pixels, PlatformTextSystem, RenderGlyphParams, SUBPIXEL_VARIANTS_X,
+    SUBPIXEL_VARIANTS_Y, ShapedGlyph, ShapedRun, SharedString, Size, TextRenderingMode, point,
+    size,
 };
 
 use gpui_util::collections::FxHashMap;
@@ -247,7 +248,7 @@ impl CosmicTextSystem {
     }
 
     pub fn new(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new();
+        let font_system = lays_out_unwrapped(FontSystem::new());
 
         Self(RwLock::new(CosmicTextSystemState {
             font_system,
@@ -265,10 +266,10 @@ impl CosmicTextSystem {
     }
 
     pub fn new_without_system_fonts(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new_with_locale_and_db(
+        let font_system = lays_out_unwrapped(FontSystem::new_with_locale_and_db(
             "en-US".to_string(),
             cosmic_text::fontdb::Database::new(),
-        );
+        ));
 
         Self(RwLock::new(CosmicTextSystemState {
             font_system,
@@ -304,7 +305,7 @@ impl CosmicTextSystem {
             db.load_fonts_dir(dir);
         }
         Self(RwLock::new(CosmicTextSystemState {
-            font_system: FontSystem::new_with_locale_and_db(locale, db),
+            font_system: lays_out_unwrapped(FontSystem::new_with_locale_and_db(locale, db)),
             scratch: ShapeBuffer::default(),
             swash_scale_context: ScaleContext::new(),
             pending_glyph_images: FxHashMap::default(),
@@ -317,6 +318,14 @@ impl CosmicTextSystem {
             missing_glyph_sink: None,
         }))
     }
+}
+
+/// Aspen fork: `font_system` set to shape for GPUI, which wraps lines itself: each run of one
+/// direction shaped whole, and each grapheme drawn from a face that has all of it
+/// (`FontSystem::set_lays_out_unwrapped`, in Aspen's fork of cosmic-text).
+fn lays_out_unwrapped(mut font_system: FontSystem) -> FontSystem {
+    font_system.set_lays_out_unwrapped(true);
+    font_system
 }
 
 impl PlatformTextSystem for CosmicTextSystem {

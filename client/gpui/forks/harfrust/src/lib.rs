@@ -29,6 +29,14 @@ pub use hb::ot_shape_plan::{hb_ot_shape_plan_t as ShapePlan, ShapePlanKey};
 /// Type alias for a normalized variation coordinate.
 pub type NormalizedCoord = read_fonts::types::F2Dot14;
 
+/// Aspen fork: whether shaping hides `character` (draws it with the space glyph and no advance)
+/// rather than drawing it from the font, as HarfBuzz hides `Default_Ignorable_Code_Point`
+/// characters. A caller choosing a face for text need not find these in it.
+pub fn is_default_ignorable(character: char) -> bool {
+    use hb::unicode::CharExt;
+    u32::from(character).is_default_ignorable()
+}
+
 bitflags::bitflags! {
     /// Flags for buffers.
     #[derive(Default, Debug, Clone, Copy)]

@@ -73,7 +73,8 @@ mod text_parser;
 mod unicode_emoji_table;
 #[rustfmt::skip]
 mod ucd_table;
-mod unicode;
+// Aspen fork: visible to `crate::is_default_ignorable`.
+pub(crate) mod unicode;
 
 use read_fonts::types::Tag as hb_tag_t;
 

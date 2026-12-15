@@ -122,7 +122,11 @@ impl ShapedGlyphs {
 
     /// Aspen fork: [`Self::from_vec`], with each glyph's metrics, one for each glyph.
     pub fn from_vec_with_metrics(glyphs: Vec<ShapedGlyph>, metrics: Vec<GlyphMetrics>) -> Self {
-        assert_eq!(glyphs.len(), metrics.len(), "one glyph's metrics for each glyph");
+        assert_eq!(
+            glyphs.len(),
+            metrics.len(),
+            "one glyph's metrics for each glyph"
+        );
         Self {
             metrics,
             ..Self::from_vec(glyphs)
@@ -786,8 +790,8 @@ impl WrappedLineLayout {
             for (font_id, glyph_id, is_emoji, position) in rows.clusters.row_glyphs(row) {
                 let glyph = ink(font_id, glyph_id, is_emoji);
                 if glyph.size.height > Pixels::ZERO {
-                    let glyph_top = line_height * row_ix as f32 + baseline + position.y
-                        + glyph.origin.y;
+                    let glyph_top =
+                        line_height * row_ix as f32 + baseline + position.y + glyph.origin.y;
                     top = top.min(glyph_top);
                     bottom = bottom.max(glyph_top + glyph.size.height);
                 }
@@ -816,7 +820,9 @@ impl WrappedLineLayout {
     /// deciding (UAX #9, P2 and P3); its rows then align to the right, as a browser aligns text
     /// whose direction is `auto` to its start.
     pub fn is_rtl(&self) -> bool {
-        self.rows.as_ref().is_some_and(|rows| rows.clusters.is_rtl())
+        self.rows
+            .as_ref()
+            .is_some_and(|rows| rows.clusters.is_rtl())
     }
 
     /// Aspen fork: the byte ranges of the line's rows, in order.
