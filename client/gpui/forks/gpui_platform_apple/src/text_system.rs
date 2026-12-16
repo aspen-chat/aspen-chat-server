@@ -1292,6 +1292,18 @@ impl AppleTextSystemState {
                     .downcast::<CTFont>()
                     .unwrap()
             };
+            // Aspen fork: the advance the font gives each glyph, which `pens` reads.
+            let run_glyphs = run.glyphs();
+            let mut nominal = vec![CGSize::new(0., 0.); run_glyphs.len()];
+            // SAFETY: `nominal` has room for an advance for each of the run's glyphs.
+            unsafe {
+                font.get_advances_for_glyphs(
+                    kCTFontOrientationHorizontal,
+                    run_glyphs.as_ptr(),
+                    nominal.as_mut_ptr(),
+                    run_glyphs.len() as CFIndex,
+                )
+            };
             // Aspen fork: upstream's zed-industries/gpui#477. PostScript names don't distinguish
             // feature and fallback configurations, nor a variable face's weights, nor the slices
             // of a family cut by Unicode range. Use the source run's ID unless Core Text
@@ -1327,17 +1339,6 @@ impl AppleTextSystemState {
                 }
             };
             let positions = run.positions();
-            let run_glyphs = run.glyphs();
-            let mut nominal = vec![CGSize::new(0., 0.); run_glyphs.len()];
-            // SAFETY: `nominal` has room for an advance for each of the run's glyphs.
-            unsafe {
-                font.get_advances_for_glyphs(
-                    kCTFontOrientationHorizontal,
-                    run_glyphs.as_ptr(),
-                    nominal.as_mut_ptr(),
-                    run_glyphs.len() as CFIndex,
-                )
-            };
             for (((&glyph_id, position), &glyph_utf16_ix), nominal) in run_glyphs
                 .iter()
                 .zip(positions.iter())

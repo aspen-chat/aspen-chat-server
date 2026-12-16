@@ -348,11 +348,14 @@ printf '[patch.crates-io]\ncosmic-text = { path = "%s" }\nharfrust = { path = "%
     Upstream's unit test of it (`test_layout_line_breaks_ligatures_between_runs`) is changed to
     match, and `test_layout_line_reuses_sized_fonts` given runs of two fonts, both marked.
   - For GPUI's cluster layout (under `gpui` above), each glyph's pen and advance (`GlyphMetrics`,
-    `pens`). Core Text measures an advance from where a glyph is drawn, its pen and offset together,
-    so a mark drawn off its pen takes the offset back in its advance, and Geeza Pro draws a cluster
-    of Arabic over the one before it with a negative advance; a glyph's pen is the furthest the
-    line's pen has come, so the overlapping cluster is placed after the one before and drawn back
-    over it by its glyphs' offsets, and the advances come to the line's width.
+    `pens`), as HarfBuzz gives them. Core Text gives only where each glyph is drawn, and its
+    advances are the distances between those places, so a mark drawn right of its base, which a
+    right-to-left run puts before its base, advances backwards. A glyph its font gives no advance (a
+    mark, a joiner) is set at the pen and moves it nowhere; every other glyph moves the pen to where
+    the next such glyph is drawn, never back, so a cluster Geeza Pro draws over the one before it is
+    placed after it, and the advances come to the line's width. Core Text folds a cursive
+    attachment's offset (Arabic's, Adlam's) into the place a glyph is drawn, so a cluster's pen is
+    where its base is drawn, up to a pixel from HarfBuzz's pen before the offset.
   - A glyph's y is Core Text's negated: Core Text measures y up and GPUI paints a glyph at the
     baseline plus its y, down, so 0.3.0 (and upstream's `main`) lowers every mark Core Text raises
     (Arabic's harakat stacked over a shadda, a second accent over a first) by as much instead.
